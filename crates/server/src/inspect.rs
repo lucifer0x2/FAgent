@@ -149,6 +149,10 @@ fn fields(requested: Option<&[String]>) -> Result<Vec<&'static str>> {
 
 fn project(node: &Value, fields: &[&str]) -> Value {
     let mut out = json!({"id": node["id"], "effectiveTheme":node["effectiveTheme"]});
+    // A `visible:false` node: zero bounds at the parent's origin, no lines.
+    if node["hidden"] == true {
+        out["hidden"] = json!(true);
+    }
     for field in fields {
         out[*field] = node[*field].clone();
     }

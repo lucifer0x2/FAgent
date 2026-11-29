@@ -16,7 +16,8 @@ pub struct Shadow {
     pub inset: bool,
 }
 impl Shadow {
-    pub(crate) fn valid(&self) -> bool {
+    /// Finite offsets, blur and spread inside the scene limits, with a solid color.
+    pub fn valid(&self) -> bool {
         [
             (self.x, -10000., 10000.),
             (self.y, -10000., 10000.),

@@ -57,3 +57,12 @@ pub fn reorder(id: &str, index: usize) -> Operation {
 pub fn delete(id: &str) -> Operation {
     Operation::DeleteSubtree { id: id.into() }
 }
+
+pub fn duplicate(id: &str, prefix: &str, parent: Option<&str>, index: Option<usize>) -> Operation {
+    Operation::DuplicateSubtree {
+        id: id.into(),
+        prefix: prefix.into(),
+        parent_id: parent.map(Into::into),
+        index,
+    }
+}

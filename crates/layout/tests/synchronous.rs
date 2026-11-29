@@ -166,3 +166,25 @@ fn trait_objects_are_supported_without_a_text_crate_dependency() {
     let measurer: &mut dyn TextMeasurer = &mut provider;
     assert!(compute_with_measurer(&fixed_text(), measurer).is_ok());
 }
+
+/// FB-36: an authored `clip:true` is marked for diagnostics; a frame's default clip is not.
+#[test]
+fn authored_clip_is_marked_and_default_or_disabled_clips_are_not() {
+    let mut input = fixed_text();
+    let mut second = input.nodes[1].clone();
+    second.id = "group".into();
+    second.kind = "group".into();
+    second.props.text = None;
+    input.nodes.push(second);
+    for (clip, expected) in [(Some(true), Some(true)), (None, None), (Some(false), None)] {
+        input.nodes[0].props.clip = clip;
+        input.nodes[2].props.clip = clip;
+        let scene = to_value(cached_scene(&input)).unwrap();
+        let frame = &scene["nodes"][0];
+        assert_eq!(frame["clip"], clip.unwrap_or(true), "{clip:?}");
+        assert_eq!(frame["clipAuthored"].as_bool(), expected, "{clip:?}");
+        let group = &scene["nodes"][2];
+        assert_eq!(group["clip"], clip.unwrap_or(false), "{clip:?}");
+        assert_eq!(group["clipAuthored"].as_bool(), expected, "{clip:?}");
+    }
+}

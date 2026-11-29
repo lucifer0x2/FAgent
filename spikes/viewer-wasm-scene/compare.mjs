@@ -53,6 +53,7 @@ export function compare(native, wasm) {
       wb = b.diagnostics[i];
     if (
       na?.code === "TEXT_CONTENT_OUTSIDE_BOX" ||
+      na?.code === "TEXT_CLIPPED_BY_ANCESTOR" ||
       na?.code === "TEXT_OVERFLOW_SUMMARY"
     ) {
       remove(na, wb, "sourceSceneKey", `$.diagnostics[${i}]`);

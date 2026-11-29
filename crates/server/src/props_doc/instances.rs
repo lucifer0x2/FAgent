@@ -35,8 +35,8 @@ const INTRO: &str = "\n## Components and instances\n\n\
 
 const REST: &str = "Stroke objects merge; shadow arrays \
      replace all layers; states merge per state and visual property (including stroke). \
-     Patching hover preserves focus/pressed and unpatched hover properties. State shadow \
-     remains unsupported. Image \
+     Patching hover preserves focus/pressed and unpatched hover properties. A state shadow \
+     replaces all layers. Image \
      references use `assetId`; token references use `{tokenId: \"...\"}`. Font keys, \
      `x`/`y`, structure and component references cannot be overridden. \
      Master root/child states are inherited by the corresponding expanded nodes. \

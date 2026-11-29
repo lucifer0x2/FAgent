@@ -49,6 +49,7 @@ pub(crate) fn check(
             UpdateNode { id, props, .. } => (id, None, Some(props)),
             ReparentNode { id, parent_id, .. } => (id, Some(parent_id.as_str()), None),
             ReorderNode { id, .. } | DeleteSubtree { id } => (id, None, None),
+            DuplicateSubtree { id, parent_id, .. } => (id, parent_id.as_deref(), None),
             CreateNote { .. } | ReplyNote { .. } | UpdateNote { .. } | DeleteNote { .. } => {
                 continue
             }
@@ -82,6 +83,19 @@ pub(crate) fn check(
             {
                 return Err(unsupported(
                     "Root-frame deletion, reparent or reorder requires strict mode",
+                ));
+            }
+            // A copy of a page or root frame (including one this batch created), or one
+            // placed on a page, is a new root, possibly inserted mid-list.
+            DuplicateSubtree { prefix, .. }
+                if [before, after]
+                    .into_iter()
+                    .any(|view| is_page(view, id) || is_root(view, id))
+                    || is_root(after, &format!("{prefix}{id}"))
+                    || parent.is_some_and(|p| is_page(after, p)) =>
+            {
+                return Err(unsupported(
+                    "Duplicating a page or root frame, or onto a page, requires strict mode",
                 ));
             }
             _ => {}
@@ -152,6 +166,7 @@ pub(crate) fn result(
         committed_revision: prepared.revision(),
         changed_ids: prepared.changed_ids().to_vec(),
         deleted_note_ids: prepared.deleted_note_ids().to_vec(),
+        id_map: prepared.id_map().clone(),
         render_status: "pending".into(),
         ..Default::default()
     };
@@ -165,7 +180,8 @@ pub(crate) fn result(
         .map(|t| t.id.as_str())
         .chain(meta.styles.iter().map(|s| s.id.as_str()))
         .collect();
-    let ours = concurrent::batch_writes(operations, &result.changed_ids, |id| {
+    let copies = result.id_map.values().flat_map(|m| m.values());
+    let ours = concurrent::batch_writes(operations, &result.changed_ids, copies, |id| {
         after.node(id).is_some() || after.note(id).is_some() || resources.contains(id)
     });
     concurrent::report(&mut result, expected, current, commits, &ours);

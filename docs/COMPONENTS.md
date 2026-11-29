@@ -29,6 +29,12 @@ descendants and structure stay inherited from the master. A merged size is valid
 where the node is placed, so a `fill` inside a hug axis still fails under
 `props.overrides.<id>.width`.
 
+A `text` override follows the same space collapse as authored text: leading and
+trailing spaces of each paragraph do not render, and `get_design_context` reports
+`TEXT_SPACE_COLLAPSED` for the virtual node (`<instanceId>/<descendantId>`). Shift
+text with padding instead of spaces: a `layout` override on its parent, or the
+instance's own `layout` when the parent is the master root.
+
 The master root is not an override target: set its props on the instance itself,
 next to `componentId` (`overrides.<masterRootId>` fails and lists the instance
 keys). A key `<nestedInstanceId>/<descendantId>` reaches through an instance nested
@@ -75,12 +81,13 @@ master descendant's own declarations on its virtual child. Theme refs resolve
 after expansion. A child never receives a parent's state override implicitly.
 An instance may author its own root `states` and `overrides.<childId>.states`; both
 merge per state over the master declarations (a key set for `hover` replaces only
-that key of the master's `hover`), and the merged result is validated like authored
-`states`.
+that key of the master's `hover`; a state `shadow` array replaces the master's list
+whole), and the merged result is validated like authored `states`.
 
 `statesMode:"resolved"` exposes differing variants on instance roots, virtual
 nodes in expand mode, and nodes inside reference `components` definitions.
 Compact resource reads retain tokens/styles referenced only by these variants.
-An override `visible:false` remains hidden in every rendered state, while keeping
-layout space. State preview and geometry semantics follow
+An override `visible:false` remains hidden in every rendered state and takes no
+layout space (CSS `display:none`), like `visible:false` on any node below the scene
+root. State preview and geometry semantics follow
 [Interaction states](INTERACTION-STATES.md).

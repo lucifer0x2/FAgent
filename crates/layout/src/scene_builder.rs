@@ -3,7 +3,7 @@ use crate::measurement::MeasurementSource;
 use crate::model::*;
 use crate::util::*;
 use crate::{MAX_PIXELS, RENDERER_VERSION, SCENE_VERSION};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use taffy::prelude::*;
 
 pub(crate) fn build(
@@ -19,28 +19,37 @@ pub(crate) fn build(
     let mut nodes = Vec::new();
     let mut diagnostics = Vec::new();
     let mut positions: HashMap<usize, (f32, f32)> = HashMap::new();
+    // `order` lists parents before their children, so a parent's flag is always known.
+    let mut hidden_nodes: HashSet<usize> = HashSet::new();
     for idx in order {
         let n = &input.nodes[idx];
         let p = &n.props;
+        let parent = n.parent_id.as_deref().and_then(|s| by_id.get(s)).copied();
+        let hidden = idx != root_idx
+            && (p.visible == Some(false) || parent.is_some_and(|i| hidden_nodes.contains(&i)));
         let l = tree.layout(ids[&idx]).map_err(|e| err(e.to_string()))?;
         let parent_xy = if idx == root_idx {
             (0.0, 0.0)
         } else {
-            n.parent_id
-                .as_deref()
-                .and_then(|s| by_id.get(s))
-                .and_then(|i| positions.get(i))
+            parent
+                .and_then(|i| positions.get(&i))
                 .copied()
                 .unwrap_or_default()
         };
-        let (x, y) = if idx == root_idx {
-            (0.0, 0.0)
+        // A hidden node and its subtree sit at the parent's origin with zero size.
+        let (x, y, width, height) = if idx == root_idx {
+            (0.0, 0.0, l.size.width, l.size.height)
+        } else if hidden {
+            hidden_nodes.insert(idx);
+            (parent_xy.0, parent_xy.1, 0.0, 0.0)
         } else {
-            (parent_xy.0 + l.location.x, parent_xy.1 + l.location.y)
+            let (x, y) = (parent_xy.0 + l.location.x, parent_xy.1 + l.location.y);
+            (x, y, l.size.width, l.size.height)
         };
         positions.insert(idx, (x, y));
         let mut ascent = 0.0;
-        let lines = if n.kind == "text" {
+        // Hidden text is never measured: no lines, decoration or diagnostics.
+        let lines = if n.kind == "text" && !hidden {
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
@@ -68,8 +77,8 @@ pub(crate) fn build(
             bounds: Bounds {
                 x: quantize(x),
                 y: quantize(y),
-                width: quantize(l.size.width),
-                height: quantize(l.size.height),
+                width: quantize(width),
+                height: quantize(height),
             },
             lines,
             font_id: p.font_id.clone().or_else(|| {
@@ -82,7 +91,7 @@ pub(crate) fn build(
             font_size: p.font_size.unwrap_or(16.0),
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
-            decoration: crate::text_lines::decoration(p, ascent),
+            decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
             fill: p.fill.clone().unwrap_or_else(|| {
                 if n.kind == "text" {
                     "#182230".into()
@@ -96,6 +105,7 @@ pub(crate) fn build(
                 .into(),
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
+            clip_authored: p.clip == Some(true),
             radius: p.radius.as_ref().map_or(Sides::All(0.0), |r| match r {
                 Sides::All(v) => Sides::All(*v),
                 _ => Sides::Each(r.each()),
@@ -107,6 +117,7 @@ pub(crate) fn build(
                 .as_ref()
                 .filter(|_| n.kind != "text")
                 .and_then(StrokeInput::scene),
+            hidden,
         });
     }
     if !misses.is_empty() {
