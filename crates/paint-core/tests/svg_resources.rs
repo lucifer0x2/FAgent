@@ -192,3 +192,32 @@ fn svg_honors_cancellation_pipeline_identity_and_upstream_readiness() {
         "RESOURCE_NOT_READY"
     );
 }
+
+/// FB-18: a hidden (`visible:false`) text or image writes no SVG element, so a font or
+/// image missing from the manifest does not fail it; the same nodes shown still do.
+#[test]
+fn hidden_nodes_need_no_svg_resource() {
+    let node = |id: &str, kind: &str, hidden: bool| {
+        json!({"id":id,"parentId":null,"kind":kind,
+            "bounds":{"x":0,"y":0,"width":0,"height":0},"lines":[],
+            "fontId":(kind == "text").then_some("gone"),"fontSize":16,"lineHeight":24,
+            "fill":"#000000","assetId":(kind == "image").then_some("gone"),"fit":"cover",
+            "opacity":1,"clip":false,"radius":0,"crop":null,"hidden":hidden})
+    };
+    let mut hidden = scene(json!([]), json!([]));
+    hidden.nodes = serde_json::from_value(json!([
+        node("copy", "text", true),
+        node("photo", "image", true)
+    ]))
+    .unwrap();
+    let ready =
+        inspect_svg_resources(&hidden, &Resources::default(), &RenderOptions::default()).unwrap();
+    assert!(ready.is_empty());
+    for kind in ["text", "image"] {
+        let mut shown = hidden.clone();
+        shown.nodes = serde_json::from_value(json!([node("shown", kind, false)])).unwrap();
+        let error = inspect_svg_resources(&shown, &Resources::default(), &RenderOptions::default())
+            .unwrap_err();
+        assert_eq!(error.code, "RESOURCE_NOT_READY", "{kind}");
+    }
+}

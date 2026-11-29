@@ -136,3 +136,55 @@ fn max_lines_with_ellipsis_keeps_a_one_line_box_free_of_overflow() {
     assert!(lines[0]["text"].as_str().unwrap().ends_with('\u{2026}'));
     assert!(lines[0]["width"].as_f64().unwrap() <= 120.0);
 }
+
+/// FB-36: a 900-high overlay with an authored clip:true over a taller column cuts a label
+/// that fits its own box; that is info, not a warning. An instance keeps its master's flag.
+#[test]
+fn an_authored_overlay_clip_is_info_and_instances_keep_the_flag() {
+    let mut snapshot = snapshot();
+    snapshot["nodes"] = json!([
+        {"id":"page","parentId":null,"sortKey":0,"kind":"page","props":{}},
+        {"id":"column","parentId":"page","sortKey":0,"kind":"frame",
+            "props":{"width":400,"height":1400}},
+        {"id":"overlay","parentId":"column","sortKey":0,"kind":"frame",
+            "props":{"width":400,"height":900,"x":0,"y":0,"clip":true}},
+        {"id":"text","parentId":"overlay","sortKey":0,"kind":"text",
+            "props":{"text":"Label","fontId":"font","fontSize":16,"lineHeight":24,
+                "width":200,"height":24,"x":20,"y":1000}},
+        {"id":"card","parentId":"page","sortKey":1,"kind":"frame",
+            "props":{"component":{"name":"Card"},"width":100,"height":50,"clip":true}},
+        {"id":"placed","parentId":"column","sortKey":1,"kind":"instance",
+            "props":{"componentId":"card","x":0,"y":0}}
+    ]);
+    let mut engine = SceneEngine::new();
+    engine.load_font("font", HASH, FONT).unwrap();
+    let scene: Value = serde_json::from_str(
+        &engine
+            .compute_json(&snapshot.to_string(), "column", 400., 1400., "default")
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(overflow(&scene).is_empty(), "{}", scene["diagnostics"]);
+    let items: Vec<_> = scene["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "TEXT_CLIPPED_BY_ANCESTOR")
+        .collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["severity"], "info");
+    assert_eq!(items[0]["examples"][0]["clipNodeIds"], json!(["overlay"]));
+    let node = |id: &str| {
+        scene["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(node("overlay")["clipAuthored"], true);
+    assert_eq!(node("column")["clip"], true);
+    assert!(node("column").get("clipAuthored").is_none());
+    assert_eq!(node("placed")["clipAuthored"], true);
+}

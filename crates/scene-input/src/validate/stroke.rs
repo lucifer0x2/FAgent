@@ -1,5 +1,6 @@
-//! The `stroke` property: `{color, width?, align?}` where color and width take one value
-//! or exactly 4 in CSS order [top, right, bottom, left].
+//! The `stroke` property: `{color, width?, align?, dash?}` where color and width take one
+//! value or 1–4 in CSS order [top, right, bottom, left], and `dash` is `[on, off]` in px
+//! (`[]` for solid).
 use super::{scope::Resolver, values::*};
 use crate::error::*;
 use serde_json::Value;
@@ -27,15 +28,26 @@ impl Resolver<'_> {
 /// which is reserved for the key-level check.
 pub(super) fn validate_stroke(v: &Value) -> Result<()> {
     let stroke = v.as_object().ok_or_else(|| {
-        StorageError::validation("stroke", "Stroke must be an object {color, width?, align?}")
+        StorageError::validation(
+            "stroke",
+            "Stroke must be an object {color, width?, align?, dash?}",
+        )
     })?;
     if let Some(key) = stroke
         .keys()
-        .find(|k| !matches!(k.as_str(), "color" | "width" | "align"))
+        .find(|k| !matches!(k.as_str(), "color" | "width" | "align" | "dash"))
     {
+        let lower = key.to_ascii_lowercase();
+        let hint = if lower == "style" || lower.contains("dash") {
+            "; for a dashed stroke use dash:[on, off]"
+        } else {
+            ""
+        };
         return Err(StorageError::validation(
             &format!("stroke.{key}"),
-            &format!("Unsupported stroke key '{key}'; stroke takes color, width and align"),
+            &format!(
+                "Unsupported stroke key '{key}'; stroke takes color, width, align and dash{hint}"
+            ),
         ));
     }
     let color_message = format!(
@@ -62,5 +74,53 @@ pub(super) fn validate_stroke(v: &Value) -> Result<()> {
             ));
         }
     }
+    // `dash: []` (and a stored `dash: null`) is a solid stroke. An instance override merges
+    // stroke keys as given, so `{"stroke":{"dash":[]}}` removes a master's dash; the array
+    // survives merge writes, which delete a `null`.
+    if let Some(dash) = stroke.get("dash").filter(|d| !solid_dash(d)) {
+        validate_dash(dash, color_value, stroke.get("width"))?;
+    }
     Ok(())
+}
+
+/// `null` or `[]`: no dash.
+fn solid_dash(dash: &Value) -> bool {
+    dash.is_null() || dash.as_array().is_some_and(Vec::is_empty)
+}
+
+/// `[on, off]`: two literal lengths in px. A dash runs around the whole box, so it needs
+/// one width and one color on every side (checked after their own validation). Lengths are
+/// checked as the `f32` the scene carries, like layout and the painters do.
+fn validate_dash(dash: &Value, color: &Value, width: Option<&Value>) -> Result<()> {
+    let pair = dash.as_array().and_then(|d| match d.as_slice() {
+        [on, off] => Some([on.as_f64()? as f32, off.as_f64()? as f32]),
+        _ => None,
+    });
+    if !pair.is_some_and(fagent_layout::valid_dash) {
+        return Err(StorageError::validation(
+            "stroke.dash",
+            "Stroke dash must be [on, off]: two lengths in px, each greater than 0 and at most 10000, or [] for solid",
+        ));
+    }
+    if width.is_some_and(|w| !uniform(w, |a, b| a.as_f64() == b.as_f64())) {
+        return Err(StorageError::validation(
+            "stroke.dash",
+            "A dashed stroke needs one width on every side",
+        ));
+    }
+    if !uniform(color, |a, b| a == b) {
+        return Err(StorageError::validation(
+            "stroke.dash",
+            "A dashed stroke needs one color on every side",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether every part of a scalar or 1–4 shorthand equals the first one.
+fn uniform(v: &Value, same: impl Fn(&Value, &Value) -> bool) -> bool {
+    match v.as_array() {
+        Some(parts) => parts.iter().all(|p| same(p, &parts[0])),
+        None => true,
+    }
 }

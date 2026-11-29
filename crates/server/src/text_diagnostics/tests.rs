@@ -60,6 +60,19 @@ fn ancestor_clip_is_evidence_even_when_own_box_fits_and_hidden_text_is_ignored()
     assert_eq!(example["advance"]["outsideOwnBox"], false);
     assert_eq!(example["ink"]["outsideOwnBox"], false);
     assert_eq!(example["clipNodeIds"], json!(["frame"]));
+    assert_eq!(
+        value["diagnostics"][0]["severity"], "warning",
+        "frames clip by default"
+    );
+    // FB-36: the same cut by an authored clip:true is info under its own code.
+    value["diagnostics"] = json!([]);
+    value["nodes"][0]["clipAuthored"] = json!(true);
+    append(&mut value, &[]);
+    let item = &value["diagnostics"][0];
+    assert_eq!(item["code"], "TEXT_CLIPPED_BY_ANCESTOR");
+    assert_eq!(item["severity"], "info");
+    assert_eq!(item["examples"][0]["clipNodeIds"], json!(["frame"]));
+    assert_eq!(value["diagnostics"][1]["reportedNodes"], 1);
     value["diagnostics"] = json!([]);
     value["nodes"][0]["opacity"] = json!(0);
     append(&mut value, &[]);

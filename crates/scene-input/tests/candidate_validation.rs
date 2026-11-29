@@ -168,3 +168,27 @@ fn a_mistyped_override_target_suggests_a_master_descendant() {
     let suggestion = error.node.as_ref().and_then(|n| n.suggestion.as_deref());
     assert_eq!(suggestion, Some("outer_deep"), "{error:?}");
 }
+
+/// Copies of a page, a frame and the master pass full validation; a copied page keeps
+/// its outside links, and a frame copied onto another page keeps its instances valid.
+#[test]
+fn duplicated_pages_frames_and_masters_validate() {
+    let mut before = fixture(2, 5);
+    before
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "text1")
+        .unwrap()
+        .props["links"] = json!([{"on":"click","action":"navigate","to":"frame0"}]);
+    let dup = |id: &str, prefix: &str, parent: Option<&str>| Operation::DuplicateSubtree {
+        id: id.into(),
+        prefix: prefix.into(),
+        parent_id: parent.map(Into::into),
+        index: None,
+    };
+    validate(&before, &[dup("page1", "c-", None)]).unwrap();
+    validate(&before, &[dup("frame0", "c-", Some("page1"))]).unwrap();
+    validate(&before, &[dup("master", "c-", None)]).unwrap();
+    let all = [dup("page0", "a-", None), dup("page0", "b-", None)];
+    validate(&before, &all).unwrap();
+}

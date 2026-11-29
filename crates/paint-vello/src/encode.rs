@@ -183,7 +183,8 @@ struct Encoder<'a> {
 
 impl Encoder<'_> {
     fn draw<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
-        if depth > MAX_DEPTH {
+        // A hidden node (`visible:false`) and its subtree are never painted.
+        if depth > MAX_DEPTH || self.nodes[i].hidden {
             return;
         }
         if let Some(view) = self.options.viewport {
@@ -219,7 +220,10 @@ impl Encoder<'_> {
             + usize::from(n.decoration.is_some())
             + usize::from(stroke::edges(n).is_some())
             + n.shadow.len()
-            + self.children[i].len()
+            + self.children[i]
+                .iter()
+                .filter(|&&c| !self.nodes[c].hidden)
+                .count()
     }
 
     fn contents<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {

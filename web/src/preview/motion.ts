@@ -5,7 +5,7 @@
  * (an infinite animation stays at rest).
  */
 import type { Scene } from "../../../renderer/types";
-import { buildAnimation, type BuiltAnimation } from "./keyframes";
+import { buildAnimation, type BuiltAnimation } from "./keyframes.ts";
 import type { NodeMotion } from "./model";
 import type { SceneDom, NodeElements } from "./sceneDom";
 import type { TokenTable } from "./tokens";
@@ -111,6 +111,8 @@ export function wireMotion(
     target.addEventListener(type, handler);
     cleanups.push(() => target.removeEventListener(type, handler));
   };
+  // Scene nodes carry `hidden` down a `visible:false` subtree.
+  const hidden = new Set(scene.nodes.filter((n) => n.hidden).map((n) => n.id));
   for (const node of scene.nodes) {
     const declared = motion.get(node.id);
     const elements = dom.elements.get(node.id);
@@ -137,13 +139,19 @@ export function wireMotion(
       if (!result.animation) continue;
       const trigger = result.animation.trigger;
       const explicit = def.triggerNodeId !== undefined;
+      const triggerId = def.triggerNodeId ?? node.id;
       const source =
-        trigger === "hover"
-          ? dom.elements.get(def.triggerNodeId ?? node.id)?.node
-          : undefined;
+        trigger === "hover" ? dom.elements.get(triggerId)?.node : undefined;
       if (trigger === "hover" && !source) {
         warnings.push(
           `${id}: hover trigger "${def.triggerNodeId}" is missing from the preview; animation skipped`,
+        );
+        continue;
+      }
+      // A hidden (`visible:false`) trigger is `display:none` and never gets a pointer event.
+      if (trigger === "hover" && hidden.has(triggerId)) {
+        warnings.push(
+          `${id}: hover trigger "${triggerId}" is hidden (visible:false) in the preview; animation skipped`,
         );
         continue;
       }

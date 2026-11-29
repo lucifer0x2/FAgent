@@ -90,6 +90,10 @@ fn other_syntax_errors() {
     assert_eq!(at("@frob x\n"), (1, 1));
     assert_eq!(at("@in card\n  text \"x\"\n"), (2, 3));
     assert_eq!(at("@del a b=1\n"), (1, 8));
+    assert_eq!(at("@dup card\n"), (1, 1));
+    assert_eq!(at("@dup card v2- row first\n"), (1, 19));
+    assert_eq!(at("@dup card v2. row\n"), (1, 11));
+    assert_eq!(at("@dup card v2- name=x\n"), (1, 15));
     assert_eq!(at("// only a comment\n\n"), (1, 1));
 }
 

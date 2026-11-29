@@ -191,6 +191,12 @@ async fn schema_rejections_name_the_failing_field() {
             "operations[0].token.value",
             Some(0),
         ),
+        (
+            "apply_batch",
+            json!({"projectId":p,"idempotencyKey":"k","operations":[{"op":"duplicate_subtree","id":"x","prefix":"v 2"}]}),
+            "operations[0].prefix",
+            Some(0),
+        ),
     ];
     for (tool, args, field, op_index) in cases {
         let error = &s.call(tool, args.clone()).await["error"];

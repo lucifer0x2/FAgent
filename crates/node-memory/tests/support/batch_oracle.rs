@@ -121,6 +121,13 @@ pub fn round(
                     changed
                 ));
             }
+            if prepared.id_map() != after.id_map() {
+                diff(format!(
+                    "idMap {:?} vs {:?}",
+                    prepared.id_map(),
+                    after.id_map()
+                ));
+            }
             if prepared.rows() != expected_rows(snapshot, &after, &changed) {
                 diff("rows differ".into());
             }

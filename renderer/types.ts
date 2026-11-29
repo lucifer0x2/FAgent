@@ -72,10 +72,14 @@ export interface SceneNode {
   fit: string;
   opacity: number;
   clip: boolean;
+  /** Present when the author set `clip: true` (not a frame default); diagnostics only. */
+  clipAuthored?: boolean;
   radius: number | Quad;
   shadow?: SceneShadow[];
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
+  /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
+  hidden?: boolean;
 }
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }
@@ -86,6 +90,8 @@ export interface SceneStroke {
   color: [string, string, string, string];
   width: [number, number, number, number];
   align: "inside" | "center" | "outside";
+  /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
+  dash?: [number, number];
 }
 export interface Provenance {
   projectId: string;

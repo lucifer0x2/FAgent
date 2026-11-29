@@ -7,7 +7,7 @@ mod text;
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
-pub use stroke::{SceneStroke, Sides, StrokeInput};
+pub use stroke::{SceneStroke, Sides, StrokeInput, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -94,6 +94,9 @@ pub struct Props {
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeInput>,
+    /// `false` takes the node out of layout (`Display::None`) unless it is the scene root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -154,12 +157,19 @@ pub struct SceneNode {
     pub fit: String,
     pub opacity: f32,
     pub clip: bool,
+    /// The author set `clip: true` (not the frame default). Diagnostics only: painting reads `clip`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_authored: bool,
     pub radius: Sides<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,
+    /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
+    /// parent origin, no lines, never painted or hit. Omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

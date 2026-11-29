@@ -105,6 +105,9 @@ signed advance; glyphs are not moved or painted into this extra metric area.
 - Width/fit uses **ceil64**, not the old spike round64. LF/CR normalization, only
   TAB/FF/VT/ASCII-space collapse, NBSP/NNBSP/WJ/BOM word gluing, and emergency
   grapheme breaks match the current renderer algorithm. Empty paragraphs persist.
+  Collapse drops a paragraph's leading/trailing collapsible spaces (pre-line), so
+  they never shift text; the server reports `TEXT_SPACE_COLLAPSED` and authors
+  indent with padding instead.
 - `maxLines` keeps the first N wrapped lines (height N × lineHeight). With
   `textOverflow:"ellipsis"` and a cut, `ellipsize` ends line N with U+2026 (`...` when
   the cmap lacks it): longest fitting grapheme prefix, trailing whitespace trimmed,

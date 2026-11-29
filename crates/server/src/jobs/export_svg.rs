@@ -28,8 +28,10 @@ pub async fn images(
         return Err(not_ready("Scene resources are not ready"));
     }
     let mut wanted: Vec<(String, String)> = Vec::new();
+    // A hidden image (`visible:false`) writes no element, so its bytes are never read.
     for node in scene["nodes"].as_array().into_iter().flatten() {
-        let Some(id) = node["assetId"].as_str().filter(|_| node["kind"] == "image") else {
+        let painted = node["kind"] == "image" && node["hidden"] != true;
+        let Some(id) = node["assetId"].as_str().filter(|_| painted) else {
             continue;
         };
         if wanted.iter().any(|(have, _)| have == id) {

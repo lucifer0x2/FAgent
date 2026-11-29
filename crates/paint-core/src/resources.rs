@@ -140,7 +140,8 @@ impl Resources<'_> {
                 "ASSET_DECODE_FAILED",
             ));
         }
-        for n in &scene.nodes {
+        // Hidden nodes (`visible:false`) are never painted, so they need no font or image.
+        for n in scene.nodes.iter().filter(|n| !n.hidden) {
             options.check()?;
             let font = n.font_id.as_ref().and_then(|id| p.fonts.get(id));
             let missing = (n.kind == "text" && font.is_none())

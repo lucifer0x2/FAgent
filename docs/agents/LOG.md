@@ -170,6 +170,35 @@ Append-only. Rules for entries:
 
 - Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
 
+### Task 48 (conflict keys, export retention config) — 2026-11-30
+
+- Assignment: Task 46 item 9 as [Task 48](../../tasks/48-feedback-conflict-keys-export-config.md) on `feat/feedback-conflict-keys` (PR base `fix/feedback-overrides`); a paused worker's WIP commit was finished by a subagent.
+- Decisions, decided while the user was away (orchestrator acting for the user; open to revision): `conflictKeys` inside `changedSince`, computed by the server from storage `conflict_keys`, capped at 200 with the shared `truncated`, "our" writes from the request (no descendant expansion); retention in whole seconds and MiB with ranges.
+- Result: FB-6 and FB-11 done; `tools/list` 32,756 B (cap 32,768) after trimming the `export_nodes` description; details in the task's "Result".
+- Verified: storage `concurrent` and `guard`, the server conflict/scoped/OCD/notes/batch/authoring, `startup_env`, `export_retention`, `tools_budget`, `skill_layer`, `discovery_workflow` tests, the bin and `export_store` unit tests, clippy `-D warnings`, fmt, public-content check. Only the prerender note test and two PostgreSQL `startup_env` tests fail, the same on `e13f74e`.
+
+### Task 45 (agent feedback, phase 3) — 2026-11-30
+
+- Assignment: implement [Task 45](../../tasks/45-feedback-phase3-semantic-changes.md), all four items. Decisions: the task's recommended option for each item, applied while the user was away; open to revision. FB-18 hidden takes no space; FB-36/47 (a) authored-clip info and (b) ink tolerance max(1.5 px, 0.1 em); FB-44 shadow in states; FB-34 option (a), document plus `TEXT_SPACE_COLLAPSED`.
+- Paused once by the user (token budget); wip was kept on `draft/*` branches, which were deleted when the real branches were pushed. Rebased onto `main` after PR #12 (Task 44) merged.
+- Process: a plan, implementation and two code-review rounds per item by subagents; one PR per item against `main`, plus CodeRabbit.
+- Result: per-item table and open points in the task's "Result". No scene or renderer version bump (additive optional fields).
+- Verified: per-crate tests, clippy `-D warnings`, fmt, web `npm test`/typecheck, `test:renderer` and the public-content check pass. Failures that also fail on `main`: storage `instances_override_readonly_inuse_and_atomic_errors`, `multi_viewport`, `native_layout_parity` (missing font fixture), and Chromium tests without a built renderer.
+
+### Task 51 (duplicate_subtree) — 2026-11-30
+
+- Assignment (orchestrator, user away): implement FB-41 as [Task 51](../../tasks/51-duplicate-subtree.md) on `feat/duplicate-subtree` from `fix/feedback-overrides` (rebased onto `d840235`).
+- Decisions (orchestrator acting for the user; open to revision): one apply-time planner shared by `Candidate` and node-memory; ids `prefix + id`; links and hover triggers inside the copy remapped, `flowStart` dropped, no notes; masters copied as new masters; result `idMap` per operation index; 10,000 nodes per op; scoped mode rejects page and root-frame copies.
+- Result: JSON op, OCD `@dup`, `idMap` on commit/dry run/replay, scoped guard and same-batch-delete fix done; details and verification in the task's "Result". `tools/list` fits its cap by dropping the redundant `minLength: 1` of the shared id schemas (32,752 B to 32,400 B).
+- Review round 1 fixes: scoped guard covers in-batch root frames, per-op node-cap, note-id and outside-trigger checks in the planner, `placement` for beside-the-source copies, OCD `idMap` keys documented; see the task's "Result".
+
+### Task 49 (dashed strokes) — 2026-11-30
+
+- Assignment (orchestrator acting for the user): implement FB-39 as [Task 49](../../tasks/49-dashed-strokes.md) on `feat/dashed-strokes` from `main`; decisions (`dash:[on, off]`, uniform width/color, Vello only, no version bump) are in the task file.
+- Result: validation, scene model, `paint-core` check, Vello `dash.rs`, state scenes, HTML preview and docs done; deviations and open items in the task's "Result".
+- Verified: crate tests for scene-input, layout, paint-core, paint-vello (`export`), engine-wasm, storage stroke/instance tests, `fagent-server` lib and the stroke/state/instance/budget/native integration tests pass (Chromium tests with `PLAYWRIGHT_BROWSERS_PATH`); clippy `-D warnings`, fmt, web `npm test`/typecheck, `check:renderer`, `test:renderer`, `test:pipeline`, public-content check.
+- Review round 1: `dash: []` is solid (merge patches delete `null`), dash corners and positions no longer depend on the device scale, and all validators check dash lengths as `f32`; tests added, see the task's "Result".
+
 ### Task 50 (text maxLines and ellipsis) — 2026-11-30
 
 - Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
