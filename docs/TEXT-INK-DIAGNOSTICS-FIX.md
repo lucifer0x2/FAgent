@@ -30,7 +30,10 @@ Measured destination geometry (all dimensions in scene pixels; IDs have prefix
 | tok0-x | 46.609375 | 0 | 47.312316895 | right0.702941895 |
 | bn-success-ig | 9.40625 | 0 | 10 | right0.59375 |
 
-## Correction
+## Correction (superseded by the Task 45 revision below)
+
+The 1 px snug allowance below is now the silent floor; overhang past it is graded
+by the Task 45 revision. Kept as the Task 21 record.
 
 `text_diagnostics/overflow.rs` permits at most1 horizontal scene pixel of ink
 overhang only when both advance edges match the own box within the existing
@@ -88,3 +91,37 @@ No native service restart, authored mutation, DB manipulation, commit or push
 was performed. Private captures and generated PNG stayed outside the repository.
 This verifies the reported U07 frame and regression cases; it does not establish
 pixel parity between operating systems or identify the exact rasterizer cause.
+
+## Task 45 revision (FB-36, FB-47) — 2026-11-30
+
+The user relaxed two parts of Task 21's "do not broadly suppress overflow
+diagnostics" decision. Advance and clip checks keep their 0.5 px threshold; only
+the severity of two cases changes, and every case is still reported.
+
+- **Authored ancestor clips (FB-36).** Scene nodes carry `clipAuthored: true` when
+  the author set `clip: true` (absent for a frame's default clip and for
+  `clip: false`; instances inherit it from their master). An explicit `clip: true`
+  (including a bare OCD `clip`) marks the clip as intentional even where it equals
+  the frame default. Text whose advance fits its own box, whose ink fits or
+  overhangs it only within the ink tolerance below, and that is cut only by
+  ancestors with `clipAuthored` gets the info `TEXT_CLIPPED_BY_ANCESTOR`, with the
+  same evidence fields (plus `inkOnly`/`inkTolerance` when the ink overhangs). A cut
+  by a default clip, or by the text's own clip, stays the warning
+  `TEXT_CONTENT_OUTSIDE_BOX`; so does text that overflows its own box anywhere.
+- **Small ink overhang (FB-47).** Per edge, ink past the own box up to the silent
+  floor (1 px horizontally for a snug advance box, otherwise 0.5 px) is not
+  reported. Past the floor and up to `max(1.5 px, 0.1 × fontSize)` it is the info
+  `TEXT_CONTENT_OUTSIDE_BOX` with `inkOnly: true` and `inkTolerance`; past that it
+  is a warning. A leading "J" with ink at −1.14 px in a 16 px fill-width box is
+  info; −2 px still warns at 16 px (info at 24 px).
+- Ink flush against a default-clip parent is still a warning, since the clip cuts
+  pixels: add padding or use a non-clipping parent.
+- `Intentional overflow:` notes still lower the warning to info. Records, context
+  reads and `inspect_layout` pages count both item codes together. Items are
+  stored warnings first (node order within a severity), and every cap or budget
+  drop removes info items before any warning. Measurement, rendering and authored
+  data are unchanged.
+
+Regression: `crates/server/src/text_diagnostics/overflow_policy_tests.rs`, the
+updated `overflow_rounding_tests.rs` (the ten Task 21 cases still report nothing),
+and `crates/scene-wasm/tests/advisories.rs`.
