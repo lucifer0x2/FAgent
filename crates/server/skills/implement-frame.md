@@ -72,6 +72,7 @@ This address does not grant access to any remote system or filesystem path.
 | `minWidth`/`maxWidth`, `minHeight`/`maxHeight` | Corresponding size constraints |
 | Children of `free` | Authored x/y relative to that parent; useful for overlays |
 | `opacity` on a frame or group | CSS `opacity` on that element; the group fades as one image, so do not multiply it into children |
+| `visible:false` | `display:none`: the node and its subtree take no space (no gap, no size) and are not drawn; layout reads report a zero box at the parent's origin with `hidden:true` |
 | `stroke` `align:"inside"` (default) | `border` (`box-sizing:border-box`); width/color arrays are [top, right, bottom, left] |
 | `stroke` `align:"outside"` or `"center"` | Paint only (`outline`/`box-shadow` spread); does not move children |
 | `radius` 1–4 values | `border-radius` shorthand [top-left, top-right, bottom-right, bottom-left] |

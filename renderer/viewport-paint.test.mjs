@@ -5,12 +5,12 @@ import { build } from "esbuild";
 
 const bundle = await build({
   stdin: {
-    contents: 'export { paintTree } from "./layers"; export { paintScene } from "./paint"; export { indexScene } from "./scene-tree";',
+    contents: 'export { paintTree } from "./layers"; export { paintScene } from "./paint"; export { indexScene } from "./scene-tree"; export { drawScene } from "./drawing";',
     resolveDir: new URL(".", import.meta.url).pathname,
   },
   bundle: true, format: "esm", write: false,
 });
-const { paintTree, paintScene, indexScene } = await import(
+const { paintTree, paintScene, indexScene, drawScene } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 
@@ -217,4 +217,38 @@ test("custom own painters can transform descendants without leaking to siblings"
   });
   assert.deepEqual(calls, ["parent", "child"]);
   assert.equal(ctx.reads, 2);
+});
+
+test("hidden subtrees issue no paint commands and leave ancestor extents alone", () => {
+  const nodes = [
+    node("parent", 10, { fill: "transparent", opacity: 0.5 }),
+    node("ghost", 10, { parentId: "parent", hidden: true, bounds: { x: 10, y: 10, width: 0, height: 0 },
+      shadow: [{ x: 0, y: 0, blur: 40, spread: 0, color: "#000", inset: false }] }),
+    node("ghost-child", 10, { parentId: "ghost", hidden: true }),
+    node("shown", 30, { parentId: "parent" }),
+  ];
+  const tree = indexScene({ nodes }, resources());
+  assert.equal(tree.extent.get("ghost"), null);
+  assert.equal(tree.units.get("parent"), 1, "only the shown child counts as a unit");
+  assert.deepEqual(ids(painted(nodes)), ["parent", "shown"]);
+});
+
+test("strict drawing needs no font or image for hidden nodes", () => {
+  const provenance = { rendererVersion: "web-4", sceneVersion: "scene-3", sourceSceneKey: "key",
+    viewport: { width: 40, height: 40 } };
+  const ghosts = [
+    node("text", 10, { kind: "text", fontId: "gone", hidden: true }),
+    node("image", 10, { kind: "image", assetId: "gone", hidden: true }),
+  ];
+  const loaded = { fonts: new Map(), images: new Map(), assetHashes: new Map(), diagnostics: [] };
+  const draw = (nodes) => {
+    const ctx = { ...context(), clearRect() {} };
+    const target = { width: 0, height: 0, getContext: () => ctx };
+    return drawScene(target, { provenance, nodes, fonts: [], assets: [] }, loaded);
+  };
+  assert.equal(draw(ghosts).drawnLines, 0);
+  for (const ghost of ghosts) {
+    const { hidden, ...shown } = ghost;
+    assert.throws(() => draw([shown]), { code: "RESOURCE_NOT_READY" });
+  }
 });

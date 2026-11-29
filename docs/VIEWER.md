@@ -207,6 +207,10 @@ Selection, actions, links and inspector stay frame-local; healthy current frames
 inspectable during progressive loading and partial failure. Board revision changes keep
 older scenes on screen until each frame revalidates (unchanged frames immediately); they
 never expose old geometry as current to hit testing or the inspector.
+Hidden nodes (`visible:false`, scene `hidden: true`) take no layout space and are skipped by
+every paint path (Vello, Canvas2D, Chromium export, SVG, the DOM preview with
+`display:none`) and by both hit tests (`web/src/canvasHitTest.ts`, the engine's `hit_test`);
+selecting one in Layers shows a zero-size outline at its parent's origin.
 
 See [ALL-FRAMES-REPORT.md](ALL-FRAMES-REPORT.md) for checks and the macOS Chromium
 launch limitation. Unit regressions run in `npm --prefix web test`; the isolated
