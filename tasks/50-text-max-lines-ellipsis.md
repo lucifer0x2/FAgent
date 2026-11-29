@@ -41,7 +41,9 @@ Decided while the user was away (orchestrator acting for the user, 2026-11-30); 
 cargo test -p fagent-text -p fagent-layout -p fagent-scene-input
 cargo test -p fagent-storage --test text_props
 cargo test -p fagent-scene-wasm --test advisories
-cargo test -p fagent-server --lib capabilities / ocd / props_doc
+cargo test -p fagent-server --lib capabilities
+cargo test -p fagent-server --lib ocd
+cargo test -p fagent-server --lib props_doc
 cargo test -p fagent-server --test instances_feedback --test discovery_workflow --test tools_budget --test skill_layer --test props_reference
 cargo clippy -p fagent-text -p fagent-layout -p fagent-scene-input -p fagent-scene-wasm -p fagent-server --all-targets -- -D warnings
 cargo fmt --all --check

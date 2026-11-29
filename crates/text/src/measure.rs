@@ -71,12 +71,15 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     // The last kept line before its marker also sizes a hug box, so measuring again at the
     // reported width keeps the same lines.
     let mut cut_line = None;
+    let mut inserted_marker = None;
     if let Some(kept) = r.max_lines.map(|n| n as usize) {
         if texts.len() > kept {
             texts.truncate(kept);
             if r.text_overflow.as_deref() == Some("ellipsis") {
                 let last = texts.pop().unwrap_or_default();
-                texts.push(ellipsize(&last, marker(font)?, &mut fits));
+                let mark = marker(font)?;
+                texts.push(ellipsize(&last, mark, &mut fits));
+                inserted_marker = Some(mark);
                 cut_line = Some(last);
             }
         }
@@ -92,6 +95,12 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
         missing: font.missing_codepoints(&rendered)?,
         ..Measurement::default()
     };
+    if let Some(mark) = inserted_marker {
+        // A font with neither U+2026 nor a full stop paints the marker as missing glyphs.
+        measurement.missing.extend(font.missing_codepoints(mark)?);
+        measurement.missing.sort_unstable();
+        measurement.missing.dedup();
+    }
     if let Some(line) = cut_line {
         let run = font.positioned_run(&line, r.font_size, spacing)?;
         measurement.width = ceil64(run.advance);
