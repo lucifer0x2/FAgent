@@ -82,6 +82,43 @@ fn scene_stroke_is_normalized_and_absent_without_width() {
     let none = scene(json!({"width": 50, "height": 50,
                             "stroke": {"color": "#000", "width": [0, 0, 0, 0]}}));
     assert!(none.nodes.iter().all(|n| n.stroke.is_none()));
+    let stroke = wire["nodes"][1]["stroke"].as_object().unwrap();
+    assert!(
+        !stroke.contains_key("dash"),
+        "a solid stroke has no dash key"
+    );
+}
+
+#[test]
+fn dash_is_paint_only() {
+    let dashed = json!({"color": "#000", "width": [3, 3, 3, 3], "dash": [4, 2]});
+    let s = scene(column(dashed, json!("hug")));
+    let node = s.nodes.iter().find(|n| n.id == "box").unwrap();
+    assert_eq!(node.stroke.as_ref().unwrap().dash, Some([4.0, 2.0]));
+    let wire = serde_json::to_value(&s).unwrap();
+    assert_eq!(wire["nodes"][1]["stroke"]["dash"], json!([4.0, 2.0]));
+    let solid = scene(column(json!({"color": "#000", "width": 3}), json!("hug")));
+    for id in ["box", "child"] {
+        let (a, b) = (bounds(&s, id), bounds(&solid, id));
+        assert_eq!(
+            (a.x, a.y, a.width, a.height),
+            (b.x, b.y, b.width, b.height),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_or_null_dash_is_a_solid_stroke_without_a_scene_dash() {
+    // `[]` is how an override clears a master dash; per-side widths are fine without a dash.
+    for dash in [json!([]), Value::Null] {
+        let stroke = json!({"color": "#000", "width": [1, 2, 3, 4], "dash": dash});
+        let s = scene(column(stroke, json!("hug")));
+        let node = s.nodes.iter().find(|n| n.id == "box").unwrap();
+        assert_eq!(node.stroke.as_ref().unwrap().dash, None, "{dash}");
+        let wire = serde_json::to_value(&s).unwrap();
+        assert!(wire["nodes"][1]["stroke"].get("dash").is_none(), "{dash}");
+    }
 }
 
 #[test]
@@ -89,6 +126,11 @@ fn rejects_non_finite_width_and_unknown_align() {
     for stroke in [
         json!({"color": "#000", "width": -1}),
         json!({"color": "#000", "align": "middle"}),
+        json!({"color": "#000", "dash": [0, 2]}),
+        json!({"color": "#000", "dash": [1e-46, 2]}),
+        json!({"color": "#000", "dash": [10001, 2]}),
+        json!({"color": "#000", "width": [1, 2], "dash": [4, 2]}),
+        json!({"color": ["#000", "#fff"], "dash": [4, 2]}),
     ] {
         let input: LayoutInput = serde_json::from_value(json!({
             "schemaVersion": 1, "projectId": "p", "revision": 1, "frameId": "f",

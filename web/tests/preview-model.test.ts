@@ -101,6 +101,19 @@ test("state differences become !important rules on the state selector", () => {
   assert.ok(!styles.css.includes('"b"'));
 });
 
+test("a dashed state stroke previews as a CSS dashed border", () => {
+  const stroke = (dash?: [number, number]): SceneNode["stroke"] => ({
+    color: ["#00f", "#00f", "#00f", "#00f"],
+    width: [1, 1, 1, 1],
+    align: "inside",
+    ...(dash ? { dash } : {}),
+  });
+  const base = scene([sceneNode("a", { stroke: stroke() })]);
+  const hover = scene([sceneNode("a", { stroke: stroke([4, 2]) })]);
+  const css = stateStyles(base, { hover }).css;
+  assert.match(css, /:hover>\.oc-stroke\{[^}]*border-style:dashed !important/);
+});
+
 test("a state shadow becomes a box-shadow rule; an inset-only state adds the inset overlay", () => {
   const ring = { x: 0, y: 8, blur: 0, spread: 0, color: "#000", inset: false };
   const inner = { x: 0, y: 0, blur: 0, spread: 2, color: "#00f", inset: true };

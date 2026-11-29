@@ -42,6 +42,11 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 } else {
                     node["stroke"] = json!({"color":sides(&value["color"]),"width":width,
                         "align":value["align"].as_str().unwrap_or("inside")});
+                    // `dash: []` (or `null`) is solid: the scene carries no dash.
+                    let dashed = |d: &&Value| d.as_array().is_some_and(|d| !d.is_empty());
+                    if let Some(dash) = value.get("dash").filter(dashed) {
+                        node["stroke"]["dash"] = dash.clone();
+                    }
                 }
             } else if key == "shadow" {
                 // A state list replaces the resting list; `[]` clears it, like the scene omits it.

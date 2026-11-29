@@ -191,3 +191,10 @@ Append-only. Rules for entries:
 - Decisions (orchestrator acting for the user; open to revision): one apply-time planner shared by `Candidate` and node-memory; ids `prefix + id`; links and hover triggers inside the copy remapped, `flowStart` dropped, no notes; masters copied as new masters; result `idMap` per operation index; 10,000 nodes per op; scoped mode rejects page and root-frame copies.
 - Result: JSON op, OCD `@dup`, `idMap` on commit/dry run/replay, scoped guard and same-batch-delete fix done; details and verification in the task's "Result". `tools/list` fits its cap by dropping the redundant `minLength: 1` of the shared id schemas (32,752 B to 32,400 B).
 - Review round 1 fixes: scoped guard covers in-batch root frames, per-op node-cap, note-id and outside-trigger checks in the planner, `placement` for beside-the-source copies, OCD `idMap` keys documented; see the task's "Result".
+
+### Task 49 (dashed strokes) — 2026-11-30
+
+- Assignment (orchestrator acting for the user): implement FB-39 as [Task 49](../../tasks/49-dashed-strokes.md) on `feat/dashed-strokes` from `main`; decisions (`dash:[on, off]`, uniform width/color, Vello only, no version bump) are in the task file.
+- Result: validation, scene model, `paint-core` check, Vello `dash.rs`, state scenes, HTML preview and docs done; deviations and open items in the task's "Result".
+- Verified: crate tests for scene-input, layout, paint-core, paint-vello (`export`), engine-wasm, storage stroke/instance tests, `fagent-server` lib and the stroke/state/instance/budget/native integration tests pass (Chromium tests with `PLAYWRIGHT_BROWSERS_PATH`); clippy `-D warnings`, fmt, web `npm test`/typecheck, `check:renderer`, `test:renderer`, `test:pipeline`, public-content check.
+- Review round 1: `dash: []` is solid (merge patches delete `null`), dash corners and positions no longer depend on the device scale, and all validators check dash lengths as `f32`; tests added, see the task's "Result".

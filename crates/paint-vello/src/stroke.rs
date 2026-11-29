@@ -1,5 +1,6 @@
 //! CSS borders: an even-odd ring between the outer and inner rounded rects, and
 //! per-side colors as the ring clipped to each side's wedge (as Chrome draws them).
+//! A uniform stroke with `dash` is drawn by [`crate::dash`].
 use crate::color;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
@@ -62,7 +63,7 @@ pub(crate) fn edges(n: &SceneNode) -> Option<Edges> {
 /// A zero-width side makes both outlines share that edge; opposite windings cancel
 /// its antialiased coverage exactly, whereas even-odd turns two half-covered pixels
 /// into a full one (a hairline on sides that must stay unpainted).
-fn ring_path(e: &Edges) -> BezPath {
+pub(crate) fn ring_path(e: &Edges) -> BezPath {
     let mut p = geometry::rounded(e.outer, e.outer_r);
     if e.inner.width() > 0.0 && e.inner.height() > 0.0 {
         // Overlapping inner ellipses are reduced again here; tiny-skia keeps them
@@ -73,7 +74,7 @@ fn ring_path(e: &Edges) -> BezPath {
     p
 }
 
-fn ring<P: Painter>(p: &mut P, e: &Edges, s: &str, alpha: f32) {
+pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, s: &str, alpha: f32) {
     let Some(c) = color::solid(s, alpha) else {
         return;
     };
@@ -87,6 +88,11 @@ pub(crate) fn paint<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32, device_sca
         return;
     };
     let s = n.stroke.as_ref().expect("edges require a stroke");
+    if let Some(dash) = s.uniform_dash() {
+        let w = f64::from(s.width[0]);
+        return crate::dash::paint(p, &e, &s.color[0], w, dash, alpha, device_scale);
+    }
+    // A dash with per-side widths or colors (rejected upstream) draws solid.
     let colors: Vec<_> = (0..4)
         .filter(|i| s.width[*i] > 0.0)
         .map(|i| &s.color[i])

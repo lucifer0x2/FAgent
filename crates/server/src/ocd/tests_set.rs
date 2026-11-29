@@ -49,6 +49,10 @@ fn layout_keys_flags_and_fields_merge_into_the_stored_layout() {
         ops("@set card stroke.width=2 stroke.color=$line"),
         merged(json!({"stroke":{"width":2,"color":{"tokenId":"line"}}}))
     );
+    assert_eq!(
+        ops("@set card stroke.dash=4,2"),
+        merged(json!({"stroke":{"dash":[4,2]}}))
+    );
 }
 
 #[test]

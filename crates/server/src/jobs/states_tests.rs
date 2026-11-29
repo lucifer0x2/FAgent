@@ -62,3 +62,23 @@ fn hidden_node_keeps_zero_opacity_with_a_state_shadow() {
     assert_eq!(node["opacity"], json!(0));
     assert_eq!(node["shadow"][0]["y"], json!(8.));
 }
+
+fn state_stroke(dash: Value) -> Value {
+    let mut scene = json!({"nodes":[{"id":"b"}],"diagnostics":[]});
+    let stroke = json!({"color":"#000","width":2,"dash":dash});
+    let input = json!({"state":"hover",
+        "nodes":[{"id":"b","props":{"states":{"hover":{"stroke":stroke}}}}]});
+    apply(&mut scene, &input);
+    scene["nodes"][0]["stroke"].take()
+}
+
+#[test]
+fn a_state_stroke_keeps_its_dash_and_null_or_empty_means_solid() {
+    let c = "#000";
+    let solid = json!({"color":[c,c,c,c],"width":[2,2,2,2],"align":"inside"});
+    let mut dashed = solid.clone();
+    dashed["dash"] = json!([4, 2]);
+    assert_eq!(state_stroke(json!([4, 2])), dashed);
+    assert_eq!(state_stroke(Value::Null), solid);
+    assert_eq!(state_stroke(json!([])), solid);
+}
