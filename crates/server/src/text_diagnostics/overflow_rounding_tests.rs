@@ -17,6 +17,10 @@ fn example(value: &mut Value) -> Value {
     value["diagnostics"][0]["examples"][0].clone()
 }
 
+fn severity(value: &Value) -> &str {
+    value["diagnostics"][0]["severity"].as_str().unwrap()
+}
+
 #[test]
 fn ten_u07_snug_advance_boxes_allow_bounded_horizontal_ink_overhang() {
     // No authored strings or resources are needed: diagnostics only use measured geometry.
@@ -45,39 +49,75 @@ fn genuine_advance_and_significant_ink_overflow_still_warn() {
     let mut advance = snug(20., 0., 20.);
     advance["nodes"][1]["lines"][0]["width"] = json!(20.6);
     assert_eq!(example(&mut advance)["advance"]["outsideOwnBox"], true);
+    assert_eq!(severity(&advance), "warning");
+    // FB-47: past the 1 px snug floor but within max(1.5 px, 0.1 em) is ink-only info.
     for (x, width) in [(-1.01, 20.), (0., 21.01)] {
         let mut value = snug(20., x, width);
         assert_eq!(example(&mut value)["ink"]["outsideOwnBox"], true);
+        assert_eq!(severity(&value), "info");
+        assert_eq!(value["diagnostics"][0]["inkOnly"], true);
+        assert_eq!(value["diagnostics"][0]["inkTolerance"], 1.5);
+    }
+    for (x, width) in [(-1.51, 20.), (0., 21.51)] {
+        let mut value = snug(20., x, width);
+        assert_eq!(example(&mut value)["ink"]["outsideOwnBox"], true);
+        assert_eq!(severity(&value), "warning");
+        assert!(value["diagnostics"][0].get("inkOnly").is_none());
     }
 }
 
 #[test]
 fn allowance_requires_both_advance_edges_snug_to_own_box() {
+    // Without a snug advance the silent floor is 0.5 px; the overhang is reported as info.
     let mut shorter = snug(20., -0.6, 20.);
     shorter["nodes"][1]["lines"][0]["width"] = json!(19.5);
     assert_eq!(example(&mut shorter)["ink"]["outsideOwnBox"], true);
+    assert_eq!(severity(&shorter), "info");
     let mut shifted = snug(20., -1.1, 20.);
     shifted["nodes"][1]["lines"][0]["x"] = json!(0.5);
     assert_eq!(example(&mut shifted)["ink"]["outsideOwnBox"], true);
+    assert_eq!(severity(&shifted), "info");
 }
 
 #[test]
 fn vertical_and_subpixel_own_or_ancestor_clipping_remain_evidence() {
-    for (ink_y, ink_height) in [(-14.6, 12.), (-10., 16.6)] {
+    for (ink_y, ink_height, expected) in [
+        (-14.6, 12., "info"),
+        (-10., 16.6, "info"),
+        (-15.6, 12., "warning"),
+        (-10., 17.6, "warning"),
+    ] {
         let mut value = snug(20., 0., 20.);
         value["nodes"][1]["lines"][0]["inkBounds"]["y"] = json!(ink_y);
         value["nodes"][1]["lines"][0]["inkBounds"]["height"] = json!(ink_height);
         assert_eq!(example(&mut value)["ink"]["outsideOwnBox"], true);
+        assert_eq!(severity(&value), expected, "{ink_y} {ink_height}");
     }
-    let mut own = snug(20., 0., 20.6);
-    own["nodes"][1]["clip"] = json!(true);
-    let evidence = example(&mut own);
-    assert_eq!(evidence["ink"]["outsideOwnBox"], false);
-    assert_eq!(evidence["clipNodeIds"], json!(["label"]));
+    // The advance fits and the ink stays within the 1 px snug floor: only the text's own
+    // authored clip cuts it, and that is never an ancestor's deliberate cut.
+    for ink_width in [20.6, 20.8] {
+        let mut own = snug(20., 0., ink_width);
+        own["nodes"][1]["clip"] = json!(true);
+        own["nodes"][1]["clipAuthored"] = json!(true);
+        let evidence = example(&mut own);
+        assert_eq!(evidence["advance"]["outsideOwnBox"], false);
+        assert_eq!(evidence["ink"]["outsideOwnBox"], false);
+        assert_eq!(evidence["clipNodeIds"], json!(["label"]));
+        assert_eq!(
+            severity(&own),
+            "warning",
+            "the text's own clip stays strict: {ink_width}"
+        );
+    }
     let mut ancestor = snug(20., 0., 20.6);
     ancestor["nodes"][0]["clip"] = json!(true);
     ancestor["nodes"][0]["bounds"] = ancestor["nodes"][1]["bounds"].clone();
     assert_eq!(example(&mut ancestor)["clipNodeIds"], json!(["frame"]));
+    assert_eq!(
+        severity(&ancestor),
+        "warning",
+        "a default clip stays strict"
+    );
 }
 
 #[test]

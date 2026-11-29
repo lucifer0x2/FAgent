@@ -68,6 +68,8 @@ export interface SceneNode {
   fit: string;
   opacity: number;
   clip: boolean;
+  /** Present when the author set `clip: true` (not a frame default); diagnostics only. */
+  clipAuthored?: boolean;
   radius: number | Quad;
   shadow?: SceneShadow[];
   crop: { x: number; y: number; width: number; height: number } | null;
