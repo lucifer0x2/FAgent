@@ -179,6 +179,8 @@ labels are valid. Do not merge existing layers without evidence of source and in
 Inspect `TEXT_FRAGMENTATION_SUSPECTED` and `TEXT_CONTENT_OUTSIDE_BOX` diagnostics:
 they describe bounded examples from the complete scope before paging/filtering,
 not a rejection or an instruction to change the design automatically.
+Text cut only by an authored `clip:true` ancestor is the info `TEXT_CLIPPED_BY_ANCESTOR`,
+and small glyph ink overhang is info with `inkOnly:true`; a default frame clip still warns.
 Check the same revision, fonts, theme and state at the intended width and a second
 relevant width; compare text lines, ink/advance evidence and pixels. State which
 parts reflow, which are intentional fixed art, and which are approximations.

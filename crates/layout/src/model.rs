@@ -150,6 +150,9 @@ pub struct SceneNode {
     pub fit: String,
     pub opacity: f32,
     pub clip: bool,
+    /// The author set `clip: true` (not the frame default). Diagnostics only: painting reads `clip`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_authored: bool,
     pub radius: Sides<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
