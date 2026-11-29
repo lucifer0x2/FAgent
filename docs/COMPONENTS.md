@@ -21,7 +21,9 @@ keeps the inner row's padding and gap, and an instance's own `layout:{"padding":
 moves the master's children. A patch changes the base rule only: at a width where a
 master breakpoint applies, that full rule still wins, so patch `breakpoints` as well.
 A stroke patch `{"dash":[4,2]}` dashes the master stroke (it needs one width and color on
-every side, also after later master edits); `{"dash":null}` draws a dashed master stroke solid.
+every side, also after later master edits); `{"dash":[]}` draws a dashed master stroke solid.
+Use `[]`, not `null`: a merging write (`update_node` `merge:true`, OCD `@set`) deletes a
+`null`, so the instance would stay dashed; `null` stored by a replacing write also means solid.
 Font keys (`fontSize`, `lineHeight`, `fontId`, `fontWeight`, `fontStyle`), `x`/`y` of
 descendants and structure stay inherited from the master. A merged size is validated
 where the node is placed, so a `fill` inside a hug axis still fails under

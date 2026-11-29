@@ -211,6 +211,11 @@ fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
             json!({"color":{"tokenId":"line"},"width":{"tokenId":"hairline"},"dash":[4,2],
                 "align":"center"}),
         ),
+        // `[]` is solid, so per-side widths and colors are fine.
+        rect(
+            "e",
+            json!({"color":["#000","#fff"],"width":[1,2],"dash":[]}),
+        ),
         create(
             "d",
             NodeKind::Rectangle,
@@ -238,6 +243,8 @@ fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
             bad_dash,
         ),
         (json!({"color":"#000","dash":[10001,1]}), bad_dash),
+        // Positive in f64 but 0 as the f32 a scene carries.
+        (json!({"color":"#000","dash":[1e-46,2]}), bad_dash),
         (json!({"color":"#000","dash":4}), bad_dash),
         (
             json!({"color":"#000","width":[1,2],"dash":[4,2]}),

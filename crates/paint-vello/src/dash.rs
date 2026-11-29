@@ -5,7 +5,9 @@
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
 use crate::stroke::{self, Edges};
-use vello_common::kurbo::{self, BezPath, Cap, Join, PathEl, Point, Rect, Stroke, StrokeOpts};
+use vello_common::kurbo::{
+    self, BezPath, Cap, Join, PathEl, Point, Rect, Shape, Stroke, StrokeOpts,
+};
 
 /// Patterns finer than this many device px per period, or with more periods than
 /// [`MAX_PERIODS`], draw as a solid ring at the dash's mean coverage.
@@ -40,20 +42,15 @@ pub(crate) fn paint<P: Painter>(
     {
         return stroke::ring(p, e, c, alpha * (on / period) as f32);
     }
+    let centreline = centreline(mid, e, h);
+    if on >= centreline.perimeter(1e-3) {
+        // One dash covers the whole loop: kurbo would stroke it as a closed path, which
+        // leaves a hole at a rounded start corner.
+        return stroke::ring(p, e, c, alpha);
+    }
     // Overshoot the ring by 2 device px per side; the clip draws the antialiased edges.
-    let width = w + 4.0 / device_scale;
-    let mid_r: Radii = e.outer_r.map(|r| {
-        let r = [r[0] - h, r[1] - h];
-        // A centreline radius below half the stroke would invert the inner offset:
-        // keep that corner sharp (mitred); the clip restores the outer curve.
-        if r[0] < width / 2.0 || r[1] < width / 2.0 {
-            [0.0; 2]
-        } else {
-            r
-        }
-    });
-    let centreline = without_empty(&geometry::rounded(mid, geometry::reduced(mid, mid_r)));
-    let style = Stroke::new(width)
+    // Only the dash width depends on the device scale, never where the dashes fall.
+    let style = Stroke::new(w + 4.0 / device_scale)
         .with_caps(Cap::Butt)
         .with_join(Join::Miter)
         .with_dashes(0.0, [on, off]);
@@ -66,6 +63,22 @@ pub(crate) fn paint<P: Painter>(
     p.set_paint(color.into());
     p.fill_path(&dashes);
     p.pop_layer();
+}
+
+/// The ring's centreline `mid` with the outer radii less half the width `h`. A centreline
+/// radius below `h` would invert the inner offset inside the ring: that corner stays sharp
+/// (mitred) and the clip restores the outer curve. A radius of at least `h` can only invert
+/// the overshoot beyond the ring's inner edge, which the clip removes.
+pub(crate) fn centreline(mid: Rect, e: &Edges, h: f64) -> BezPath {
+    let mid_r: Radii = e.outer_r.map(|r| {
+        let r = [r[0] - h, r[1] - h];
+        if r[0] < h || r[1] < h {
+            [0.0; 2]
+        } else {
+            r
+        }
+    });
+    without_empty(&geometry::rounded(mid, geometry::reduced(mid, mid_r)))
 }
 
 /// Drops zero-length segments (square corners, pill sides), which have no tangent.

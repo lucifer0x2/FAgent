@@ -1,7 +1,10 @@
 //! Dashed strokes drawn by `vello_cpu`, checked pixel by pixel against the solid ring.
 use crate::tests::{node, px, render, scene};
-use crate::EncodeOptions;
+use crate::{encode, EncodeOptions, Resources};
 use serde_json::{json, Value};
+use vello_common::kurbo::Affine;
+use vello_common::peniko::ImageAlphaType;
+use vello_cpu::{Pixmap, RenderContext};
 
 /// Straight RGBA8 pixels of one stroked frame on a `w`×`h` canvas.
 fn draw(b: [f32; 4], stroke: Value, radius: f32, w: f64, h: f64) -> (Vec<u8>, u16) {
@@ -93,9 +96,21 @@ fn rounded_dashes_stay_inside_the_solid_ring_with_their_share_of_ink() {
     }
 }
 
+/// `dashed` equals `solid` (straight RGBA8 on a 56-px-wide canvas) outside `skip(x, y)`.
+fn same_ink_outside(dashed: &[u8], solid: &[u8], skip: impl Fn(usize, usize) -> bool) {
+    for (i, (d, s)) in alphas(dashed).zip(alphas(solid)).enumerate() {
+        let (x, y) = (i % 56, i / 56);
+        assert!(
+            skip(x, y) || d.abs_diff(s) <= 1,
+            "pixel ({x}, {y}): dashed {d}, solid {s}"
+        );
+    }
+}
+
 #[test]
 fn a_corner_radius_below_half_the_width_keeps_the_solid_outline() {
-    // One dash longer than the perimeter covers the whole ring, sharp inner corners included.
+    // Centreline (12,12)-(44,34), perimeter 108: [60, 1] leaves one gap on the bottom edge
+    // (x 37..38) and covers every sharp inner corner.
     let b = [8.0, 8.0, 40.0, 30.0];
     let solid = draw(
         b,
@@ -107,15 +122,14 @@ fn a_corner_radius_below_half_the_width_keeps_the_solid_outline() {
     .0;
     let dashed = draw(
         b,
-        stroke(json!([8, 8, 8, 8]), "inside", Some([1000.0, 1.0])),
+        stroke(json!([8, 8, 8, 8]), "inside", Some([60.0, 1.0])),
         2.0,
         56.0,
         46.0,
     )
     .0;
-    for (i, (d, s)) in alphas(&dashed).zip(alphas(&solid)).enumerate() {
-        assert!(d.abs_diff(s) <= 1, "pixel {i}: dashed {d}, solid {s}");
-    }
+    same_ink_outside(&dashed, &solid, |x, y| (35..=40).contains(&x) && y >= 28);
+    assert_eq!(px(&dashed, 56, 37, 34)[3], 0, "the gap");
 }
 
 #[test]
@@ -168,4 +182,85 @@ fn per_side_widths_with_a_dash_draw_the_solid_border() {
     )
     .0;
     assert_eq!(dashed, solid);
+}
+
+#[test]
+fn a_centreline_radius_of_half_the_width_stays_round_inside_the_solid_outline() {
+    // Inside, w = 8, outer radius 9: centreline radius 5 >= 4 keeps the corners round; the
+    // overshoot's inverted inner offset falls outside the ring and is clipped away. The
+    // centreline perimeter is about 99: [60, 1] leaves one gap on the bottom edge (x 27..29).
+    let b = [8.0, 8.0, 40.0, 30.0];
+    let solid = draw(
+        b,
+        stroke(json!([8, 8, 8, 8]), "inside", None),
+        9.0,
+        56.0,
+        46.0,
+    )
+    .0;
+    let dashed = draw(
+        b,
+        stroke(json!([8, 8, 8, 8]), "inside", Some([60.0, 1.0])),
+        9.0,
+        56.0,
+        46.0,
+    )
+    .0;
+    same_ink_outside(&dashed, &solid, |x, y| (24..=29).contains(&x) && y >= 28);
+    let gap = (24..=29).map(|x| px(&dashed, 56, x, 34)[3]).min();
+    assert!(gap < Some(128), "the gap: {gap:?}");
+    // One dash longer than the loop draws the solid ring.
+    let whole = draw(
+        b,
+        stroke(json!([8, 8, 8, 8]), "inside", Some([1000.0, 1.0])),
+        9.0,
+        56.0,
+        46.0,
+    )
+    .0;
+    same_ink_outside(&whole, &solid, |_, _| false);
+}
+
+/// Alpha of `nodes` drawn with the camera scaled by `scale`, on the viewport times `scale`.
+fn scaled_alphas(s: &crate::PaintScene, scale: f64, w: u16, h: u16) -> Vec<u8> {
+    let mut ctx = RenderContext::new(w, h);
+    encode(
+        &mut ctx,
+        s,
+        &mut Resources::new(),
+        Affine::scale(scale),
+        EncodeOptions::default(),
+    );
+    ctx.flush();
+    let mut pixmap = Pixmap::new(w, h);
+    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    alphas(&pixmap.take_rgba8(ImageAlphaType::Alpha)).collect()
+}
+
+#[test]
+fn dash_placement_and_corners_do_not_depend_on_the_device_scale() {
+    // Inside, w = 2, radius 4: centreline radius 3. The 2-device-px overshoot is 4 px wide at
+    // 0.5x; it must not turn the corners sharp there and shift the dashes after them.
+    let s = scene(
+        vec![node(
+            "box",
+            None,
+            "frame",
+            [4.0, 4.0, 54.0, 34.0],
+            json!({"stroke": stroke(json!([2, 2, 2, 2]), "inside", Some([8.0, 4.0])), "radius": 4}),
+        )],
+        64.0,
+        44.0,
+    );
+    let full = scaled_alphas(&s, 1.0, 64, 44);
+    let half = scaled_alphas(&s, 0.5, 32, 22);
+    let mut worst = 0.0f64;
+    for y in 0..22 {
+        for x in 0..32 {
+            let at = |dx: usize, dy: usize| f64::from(full[(2 * y + dy) * 64 + 2 * x + dx]);
+            let mean = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4.0;
+            worst = worst.max((mean - f64::from(half[y * 32 + x])).abs());
+        }
+    }
+    assert!(worst < 48.0, "0.5x differs from 1x downsampled by {worst}");
 }

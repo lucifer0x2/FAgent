@@ -267,3 +267,53 @@ async fn set_overrides_null_clears_before_descendant_writes() {
         json!({"b":{"visible":false}})
     );
 }
+
+/// Task 49: `@set` writes descendant overrides as a merge patch, which deletes a `null`, so
+/// `dash:[]` is how an instance draws a dashed master stroke solid.
+#[tokio::test]
+async fn set_an_empty_dash_draws_a_dashed_master_stroke_solid() {
+    let s = Server::start().await;
+    let p = fixture(&s).await;
+    let dashed = json!({"color":"#000","width":2,"dash":[4,2]});
+    let ops = json!([
+        master("dashed", 1200, json!({"width":40,"height":20})),
+        op(
+            "edge",
+            "rectangle",
+            "dashed",
+            json!({"width":40,"height":20,"stroke":dashed})
+        ),
+        op(
+            "i_dashed",
+            "instance",
+            "frame",
+            json!({"componentId":"dashed"})
+        ),
+        op(
+            "i_kept",
+            "instance",
+            "frame",
+            json!({"componentId":"dashed"})
+        ),
+    ]);
+    assert_eq!(s.batch(&p, 1, ops).await["committedRevision"], 2);
+    let source = r#"@set i_dashed edge.stroke={"dash":[]}"#;
+    let args = json!({"projectId":p,"expectedRevision":2,"idempotencyKey":"solid","source":source});
+    let result = s.call("apply_batch", args).await;
+    assert_eq!(result["committedRevision"], 3, "{result}");
+    let read = s
+        .call("get_subtree", json!({"projectId":p,"nodeId":"i_dashed"}))
+        .await;
+    assert_eq!(
+        read["nodes"][0]["props"]["overrides"],
+        json!({"edge":{"stroke":{"dash":[]}}})
+    );
+    let scene = scene(&s, &p, 3).await;
+    let stroke = &node(&scene, "i_dashed/edge")["stroke"];
+    assert_eq!(stroke["width"], json!([2.0, 2.0, 2.0, 2.0]), "{stroke}");
+    assert!(stroke.get("dash").is_none(), "{stroke}");
+    assert_eq!(
+        node(&scene, "i_kept/edge")["stroke"]["dash"],
+        json!([4.0, 2.0])
+    );
+}
