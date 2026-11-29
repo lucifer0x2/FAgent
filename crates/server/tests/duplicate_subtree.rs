@@ -88,6 +88,8 @@ async fn ocd_dup_compiles_to_the_operation_and_errors_name_the_operation() {
     let error = &s.call("apply_batch", bad).await["error"];
     assert_eq!(error["code"], "INVALID_REQUEST", "{error}");
     assert_eq!(error["field"], "operations[0].prefix", "{error}");
+    let card = json!({"projectId":p,"nodeId":"card","depth":0});
+    let before = s.call("get_subtree", card.clone()).await;
     let taken = json!({"projectId":p,"expectedRevision":2,"idempotencyKey":"taken",
         "operations":[{"op":"update_node","id":"card","props":{"name":"Card"}},
             {"op":"duplicate_subtree","id":"card","prefix":"a-"}]});
@@ -95,7 +97,9 @@ async fn ocd_dup_compiles_to_the_operation_and_errors_name_the_operation() {
     assert_eq!(error["code"], "VALIDATION_FAILED", "{error}");
     assert_eq!(error["field"], "prefix", "{error}");
     assert_eq!(error["opIndex"], 1, "{error}");
-    // The failed batch rolled back its earlier update: revision 2 is still current.
+    // The failed batch rolled back its earlier update: `card` reads the same and
+    // revision 2 is still current.
+    assert_eq!(s.call("get_subtree", card).await, before);
     let retry = json!({"projectId":p,"expectedRevision":2,"idempotencyKey":"retry",
         "strict":true,"operations":[{"op":"duplicate_subtree","id":"card","prefix":"c-"}]});
     let result = s.call("apply_batch", retry).await;
