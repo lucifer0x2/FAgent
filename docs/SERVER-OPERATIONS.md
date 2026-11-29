@@ -55,8 +55,8 @@ before and gains:
 100 commits. `truncated: true` means the list is incomplete (more IDs or commits, or missing log
 rows); fall back to `get_changes` or a readback. It is omitted when `expectedRevision` is not
 below `currentRevision`, or when the log cannot be read (the plain conflict is returned). Agent
-rule: if `truncated` is false and no changed ID is a node you edit or one of its ancestors,
-resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the body changed);
+rule: if `truncated` is false and no changed ID is a node you edit, one of its ancestors, or
+(for a `delete_subtree`) one of its descendants, resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the body changed);
 otherwise re-read those IDs with `find_nodes {ids}`. Storage validates every batch again, so a
 wrong rebase fails with `VALIDATION_FAILED` rather than writing bad data.
 
