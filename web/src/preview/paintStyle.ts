@@ -70,7 +70,7 @@ export function strokeDeclarations(
     right: px(-r * f),
     bottom: px(-b * f),
     left: px(-l * f),
-    "border-style": "solid",
+    "border-style": stroke.dash ? "dashed" : "solid",
     "border-width": stroke.width.map(px).join(" "),
     "border-color": stroke.color.join(" "),
     "border-radius": `${radii.map((c) => px(c[0])).join(" ")} / ${radii

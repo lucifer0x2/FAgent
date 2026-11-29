@@ -1,6 +1,8 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
-use fagent_layout::{Gradient, Paint, Radius, SceneNode, RENDERER_VERSION, SCENE_VERSION};
+use fagent_layout::{
+    valid_dash, Gradient, Paint, Radius, SceneNode, RENDERER_VERSION, SCENE_VERSION,
+};
 use std::collections::BTreeSet;
 
 pub(crate) fn resource_identities(
@@ -173,6 +175,8 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     if let Some(s) = &n.stroke {
         if !s.width.into_iter().all(positive)
             || !["inside", "center", "outside"].contains(&s.align.as_str())
+            || s.dash
+                .is_some_and(|d| !valid_dash(d) || s.uniform_dash().is_none())
         {
             return Err(invalid());
         }

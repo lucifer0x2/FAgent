@@ -7,7 +7,7 @@ use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext};
 
-fn node(id: &str, parent: Option<&str>, kind: &str, b: [f32; 4], extra: Value) -> Value {
+pub(crate) fn node(id: &str, parent: Option<&str>, kind: &str, b: [f32; 4], extra: Value) -> Value {
     let mut n = json!({
         "id": id, "parentId": parent, "kind": kind,
         "bounds": {"x": b[0], "y": b[1], "width": b[2], "height": b[3]},
@@ -20,7 +20,7 @@ fn node(id: &str, parent: Option<&str>, kind: &str, b: [f32; 4], extra: Value) -
     n
 }
 
-fn scene(nodes: Vec<Value>, w: f64, h: f64) -> PaintScene {
+pub(crate) fn scene(nodes: Vec<Value>, w: f64, h: f64) -> PaintScene {
     serde_json::from_value(
         json!({"provenance": {"viewport": {"width": w, "height": h}}, "nodes": nodes}),
     )
@@ -28,7 +28,7 @@ fn scene(nodes: Vec<Value>, w: f64, h: f64) -> PaintScene {
 }
 
 /// Straight RGBA8 pixels and encode stats.
-fn render(s: &PaintScene, options: EncodeOptions) -> (Vec<u8>, u16, EncodeStats) {
+pub(crate) fn render(s: &PaintScene, options: EncodeOptions) -> (Vec<u8>, u16, EncodeStats) {
     let (w, h) = s.device_size(1.0).unwrap();
     let (w, h) = (w as u16, h as u16);
     let mut ctx = RenderContext::new(w, h);
@@ -45,7 +45,7 @@ fn render(s: &PaintScene, options: EncodeOptions) -> (Vec<u8>, u16, EncodeStats)
     (pixmap.take_rgba8(ImageAlphaType::Alpha), w, stats)
 }
 
-fn px(data: &[u8], w: u16, x: usize, y: usize) -> [u8; 4] {
+pub(crate) fn px(data: &[u8], w: u16, x: usize, y: usize) -> [u8; 4] {
     let i = (y * usize::from(w) + x) * 4;
     data[i..i + 4].try_into().unwrap()
 }

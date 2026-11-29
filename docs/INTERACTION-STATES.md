@@ -4,7 +4,7 @@ Every non-page drawing node may author `props.states`, an object keyed by `hover
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
 Only `fill`, `opacity`, `radius` and `stroke` (frame/group/rectangle/image) are
 accepted. Text color uses `fill`. Base property types, ranges and typed references
-apply. The real stroke schema is `{color,width?,align?}`, including four-side
+apply. The real stroke schema is `{color,width?,align?,dash?}`, including four-side
 arrays; `strokeColor` and `strokeWidth` are aliases rejected by the base catalog.
 Font weight and shadow have no base property and are unsupported in states.
 
