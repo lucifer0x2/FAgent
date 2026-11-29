@@ -80,6 +80,10 @@ pub struct Props {
     pub text_align: Option<String>,
     pub text_decoration: Option<String>,
     pub text_transform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lines: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_overflow: Option<String>,
     pub fill: Option<Paint>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,

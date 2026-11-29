@@ -33,6 +33,8 @@ pub fn request(text: &str) -> MeasureRequest {
         width: None,
         letter_spacing: None,
         text_transform: None,
+        max_lines: None,
+        text_overflow: None,
     }
 }
 

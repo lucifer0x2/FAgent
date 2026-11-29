@@ -44,9 +44,8 @@ impl Resolver<'_> {
                 "x" | "y" => number(v, -100_000., 100_000., k)?,
                 "radius" => super::quad::radius(v)?,
                 "fontSize" | "lineHeight" => number(v, 1., 10000., k)?,
-                "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform" => {
-                    super::text_props::text_property(k, v)?
-                }
+                "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform"
+                | "maxLines" | "textOverflow" => super::text_props::text_property(k, v)?,
                 "opacity" => number(v, 0., 1., k)?,
                 "fill" => super::paint::paint(v, &n.kind)?,
                 "shadow" => super::shadow::shadow(v)?,

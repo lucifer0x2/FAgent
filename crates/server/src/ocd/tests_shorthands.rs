@@ -138,6 +138,14 @@ fn text_metrics_and_fonts() {
         props("@set t text=2024 name=42"),
         json!({"text":"2024","name":"42"})
     );
+    assert_eq!(
+        props("@set t maxLines=2 textOverflow=ellipsis"),
+        json!({"maxLines":2,"textOverflow":"ellipsis"})
+    );
+    assert_eq!(
+        props("use#a card title.maxLines=1"),
+        json!({"componentId":"card","overrides":{"title":{"maxLines":1}}})
+    );
 }
 
 #[test]

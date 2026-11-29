@@ -4,6 +4,8 @@ mod engine;
 mod free_fill_tests;
 #[cfg(test)]
 mod hidden_tests;
+#[cfg(test)]
+mod max_lines_tests;
 mod measurement;
 mod model;
 #[cfg(test)]

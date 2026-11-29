@@ -1,4 +1,4 @@
-use fagent_text::{transform_text, wrap_text};
+use fagent_text::{ellipsize, transform_text, wrap_text};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[test]
@@ -64,5 +64,24 @@ fn casing_has_expansions_context_and_preserves_authored_source() {
     assert_eq!(
         transform_text("123abc 45éclair", Some("capitalize")).unwrap(),
         "123abc 45éclair"
+    );
+}
+
+#[test]
+fn ellipsize_trims_whole_graphemes_and_trailing_whitespace() {
+    let fits = |n: usize| move |s: &str| s.chars().count() <= n;
+    assert_eq!(ellipsize("abc def", "...", fits(10)), "abc def...");
+    assert_eq!(ellipsize("abc def", "...", fits(9)), "abc de...");
+    assert_eq!(ellipsize("abc def", "...", fits(8)), "abc d...");
+    // "abc " never ends before the marker; NBSP is trimmed as well.
+    assert_eq!(ellipsize("abc def", "...", fits(7)), "abc...");
+    assert_eq!(ellipsize("ab\u{a0} ", "...", fits(9)), "ab...");
+    assert_eq!(ellipsize("abc", "...", fits(0)), "...");
+    assert_eq!(ellipsize("", "\u{2026}", fits(0)), "\u{2026}");
+    let cluster = "u\u{308}\u{301}x";
+    assert_eq!(ellipsize(cluster, ".", |s| s.chars().count() <= 3), ".");
+    assert_eq!(
+        ellipsize(cluster, ".", |s| s.chars().count() <= 4),
+        "u\u{308}\u{301}."
     );
 }

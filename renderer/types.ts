@@ -44,6 +44,10 @@ export interface MeasureRequest {
   width: number | null;
   letterSpacing?: number;
   textTransform?: string;
+  /** Set by layout for `maxLines`; measureBatch ignores it (layout clips the extra lines). */
+  maxLines?: number;
+  /** Only "ellipsis"; measureBatch ignores it (layout reports TEXT_ELLIPSIS_UNAVAILABLE). */
+  textOverflow?: string;
 }
 export interface Bounds {
   x: number;

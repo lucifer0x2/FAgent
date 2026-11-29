@@ -74,6 +74,13 @@ pub(crate) fn request(
         },
         letter_spacing: node.props.letter_spacing,
         text_transform: node.props.text_transform.clone(),
+        max_lines: node.props.max_lines,
+        // `clip` is the default; a marker needs a line limit.
+        text_overflow: node
+            .props
+            .text_overflow
+            .clone()
+            .filter(|o| o == "ellipsis" && node.props.max_lines.is_some()),
     };
     r.key = hash(&(RENDERER_VERSION, &r));
     Ok(r)

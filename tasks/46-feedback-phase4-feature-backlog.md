@@ -8,7 +8,7 @@
 
 | Item | Feature | Size | Notes |
 | --- | --- | --- | --- |
-| FB-15 | Text `maxLines` and `textOverflow:"ellipsis"` | M–L | See 1 |
+| FB-15 | Text `maxLines` and `textOverflow:"ellipsis"` | M–L | See 1 → [Task 50](50-text-max-lines-ellipsis.md) |
 | FB-39 | Dashed strokes | M–L | See 2 → [Task 49](49-dashed-strokes.md) |
 | FB-41 | Duplicate a node subtree with new ids | L | See 3 → [Task 51](51-duplicate-subtree.md) |
 | FB-24 | Slots: an instance holds authored children | L | See 4 |

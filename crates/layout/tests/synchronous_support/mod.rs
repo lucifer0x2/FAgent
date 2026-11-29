@@ -15,6 +15,7 @@ pub fn oracle(request: &MeasureRequest) -> Measurement {
     let chars: Vec<_> = text.chars().collect();
     let lines: Vec<_> = chars
         .chunks(capacity)
+        .take(request.max_lines.map_or(usize::MAX, |n| n as usize))
         .enumerate()
         .map(|(i, chunk)| TextLine {
             text: chunk.iter().collect(),
@@ -104,6 +105,10 @@ pub fn fixture(width: f64) -> LayoutInput {
                 }))
                 .unwrap(),
             );
+        }
+        if i == 0 {
+            // A synthetic 4+ line text capped at two lines (Task 50).
+            input.nodes.last_mut().unwrap().props.max_lines = Some(2);
         }
         input.nodes.push(
             serde_json::from_value(json!({

@@ -108,6 +108,11 @@ signed advance; glyphs are not moved or painted into this extra metric area.
   Collapse drops a paragraph's leading/trailing collapsible spaces (pre-line), so
   they never shift text; the server reports `TEXT_SPACE_COLLAPSED` and authors
   indent with padding instead.
+- `maxLines` keeps the first N wrapped lines (height N × lineHeight). With
+  `textOverflow:"ellipsis"` and a cut, `ellipsize` ends line N with U+2026 (`...` when
+  the cmap lacks it): longest fitting grapheme prefix, trailing whitespace trimmed,
+  marker never transformed. Width also counts line N before the marker, so measuring
+  again at the reported width is a fixpoint, unless the cut last line is a nonbreaking word wider than the box (the reported width then exceeds it and a re-measure keeps a longer prefix). Nowrap is never cut horizontally.
 - Full upper/lower casing includes expansions and contextual Greek final sigma;
   capitalize uses simple single-scalar titlecase (ß/ﬃ stay unchanged), without
   lowercasing word tails. Canvas-only segment-separator normalization happens in

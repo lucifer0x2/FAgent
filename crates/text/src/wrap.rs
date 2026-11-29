@@ -38,3 +38,47 @@ pub fn wrap_text(text: &str, mut fits: impl FnMut(&str) -> bool) -> Vec<String> 
     }
     lines
 }
+
+/// The last kept line of a `maxLines` cut, ended with `marker`: the longest grapheme prefix
+/// whose trimmed text plus marker `fits` (the marker alone when nothing does). Trailing
+/// whitespace, NBSP included, never precedes the marker; clusters are never split.
+/// Gallops down from the whole line, then bisects, so a long overfull glued word costs
+/// O(log n) `fits` calls; the result is the first fit from the end while widths grow
+/// with the prefix.
+pub fn ellipsize(line: &str, marker: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+    let line = line.trim_end();
+    let ends: Vec<usize> = line
+        .grapheme_indices(true)
+        .map(|(start, g)| start + g.len())
+        .collect();
+    let candidate = |kept: usize| {
+        let text = match kept {
+            0 => "",
+            k => line[..ends[k - 1]].trim_end(),
+        };
+        format!("{text}{marker}")
+    };
+    let mut fits_at = |kept: usize| kept == 0 || fits(&candidate(kept));
+    let all = ends.len();
+    if fits_at(all) {
+        return candidate(all);
+    }
+    let (mut overfull, mut step) = (all, 1);
+    let mut fit = loop {
+        let kept = all.saturating_sub(step);
+        if fits_at(kept) {
+            break kept;
+        }
+        overfull = kept;
+        step *= 2;
+    };
+    while overfull - fit > 1 {
+        let mid = fit + (overfull - fit) / 2;
+        if fits_at(mid) {
+            fit = mid;
+        } else {
+            overfull = mid;
+        }
+    }
+    candidate(fit)
+}

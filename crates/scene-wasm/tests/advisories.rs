@@ -109,6 +109,34 @@ fn master_and_instance_notes_apply_to_resolved_placed_text() {
     }
 }
 
+#[test]
+fn max_lines_with_ellipsis_keeps_a_one_line_box_free_of_overflow() {
+    let mut base = snapshot();
+    base["nodes"][2]["props"] = json!({"text":"A long sentence that wraps past one line",
+        "fontId":"font","fontSize":16,"lineHeight":24,"width":120,"height":24,"x":10,"y":10});
+    let scene = compute(&base);
+    assert_eq!(
+        overflow(&scene).len(),
+        1,
+        "wrapping text overflows one line"
+    );
+    let mut clamped = base.clone();
+    clamped["nodes"][2]["props"]["maxLines"] = json!(1);
+    clamped["nodes"][2]["props"]["textOverflow"] = json!("ellipsis");
+    let scene = compute(&clamped);
+    assert!(overflow(&scene).is_empty(), "{}", scene["diagnostics"]);
+    let text = scene["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "text")
+        .unwrap();
+    let lines = text["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0]["text"].as_str().unwrap().ends_with('\u{2026}'));
+    assert!(lines[0]["width"].as_f64().unwrap() <= 120.0);
+}
+
 /// FB-36: a 900-high overlay with an authored clip:true over a taller column cuts a label
 /// that fits its own box; that is info, not a warning. An instance keeps its master's flag.
 #[test]

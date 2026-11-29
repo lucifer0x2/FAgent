@@ -103,7 +103,7 @@ use PropScope::{Any, Container, Frame, Image, Layer, Rendered, Text};
 pub const PROPS: &[PropSpec] = &[
     prop("component", Frame, false, "object {name: string}; reusable master, no links or animations in its subtree", &[]),
     prop("componentId", PropScope::Instance, true, "ID of a component frame", &[]),
-    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: text, fill, visible, styleId, assetId, name, stroke, shadow, states, opacity, radius, clip, textDecoration, textTransform, textAlign, letterSpacing, textWrap, width, height, minWidth, maxWidth, minHeight, maxHeight, layout (stroke and layout merge per key)", &[]),
+    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: see Components and instances", &[]),
     prop("theme", PropScope::Themed, false, "string: default or a theme declared by at least one token; nearest scoped ancestor wins over render/export fallback", &[]),
     prop("visible", Any, false, "boolean; false hides the node and descendants and takes them out of layout (CSS display:none); the scene root stays laid out", &[]),
     prop("name", Any, false, "string, at most 256 bytes", &["title"]),
@@ -129,12 +129,14 @@ pub const PROPS: &[PropSpec] = &[
     prop("textAlign", Text, false, "left (default), center or right; aligns measured lines in the box", &["textAlignHorizontal", "horizontalAlign", "text-align", "alignText"]),
     prop("textDecoration", Text, false, "none (default), underline or line-through; continuous ink (no skip-ink)", &["decoration", "textDecorationLine", "underline", "strikethrough"]),
     prop("textTransform", Text, false, "none (default), uppercase, lowercase or capitalize; preserves authored source text", &["textCase", "case", "text-transform", "uppercase", "capitalize"]),
+    prop("maxLines", Text, false, "integer 1..10000; hug height = lines × lineHeight", &["lineClamp", "numberOfLines"]),
+    prop("textOverflow", Text, false, "clip (default) or ellipsis; needs maxLines", &["truncate", "ellipsis"]),
     prop("fill", Any, false, "solid hex color, color token {\"tokenId\"} or fill style {\"styleId\"}; boxes also accept {type:\"linear\",angle?:180,stops:[[position,color],...]}, or {type:\"radial\",center?:[0.5,0.5],radius?:number|[rx,ry],stops}; 2..16 ordered stops 0..1, angle -360..360, center -10..10, radius >0..100000 px (omitted: farthest-corner ellipse). Text fill is solid; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient"]),
     prop("opacity", Any, false, "number 0..1 or number token; on a container, fades the subtree as one group (CSS opacity)", &["alpha"]),
     prop("clip", Any, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
     prop("radius", Any, false, "number 0..100000 or dimension token, or 1–4 values with CSS shorthand [top-left,top-right,bottom-right,bottom-left]; each value can be a dimension token; overlapping radii scale together like CSS", &["cornerRadius", "borderRadius", "corner_radius", "rx"]),
     prop("stroke", PropScope::Box, false, "object {color, width?, align?, dash?}: color is a solid hex, color token or solid fill style, or 1–4 in CSS shorthand [top,right,bottom,left]; width (default 1) a number 0..100000 or dimension token, or 1–4 values; align \"inside\" (default, takes layout space like a CSS border), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color (Vello only). Painted above children", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline"]),
-    prop("shadow", PropScope::Box, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top. x/y -10000..10000 and spread -1000..1000 accept number tokens; blur 0..1000 accepts dimension tokens; color accepts solid hex/color token/solid fill style. Wrap text in a frame for a box shadow. A state shadow replaces all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "effects", "elevation"]),
+    prop("shadow", PropScope::Box, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top. x/y -10000..10000 and spread -1000..1000 accept number tokens; blur 0..1000 accepts dimension tokens; color accepts solid hex/color token/solid fill style. Wrap text in a frame for a box shadow; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "effects", "elevation"]),
     prop("assetId", Image, true, "ID of an imported image asset (import_asset, list_assets)", &["asset", "src", "image", "imageId", "url"]),
     prop("fit", Image, false, "\"fit\" (stretch to bounds, CSS object-fit: fill), \"contain\" (default, whole image inside) or \"cover\" (fill bounds, crop); the same names appear in resolvedProps and scenes", &["objectFit", "scaleMode", "resize"]),
     prop("crop", Image, false, "object {x, y, width, height} normalized 0..1, staying inside the source image", &["cropRect", "sourceRect"]),
@@ -182,10 +184,11 @@ pub const NODE_KINDS: [NodeKind; 7] = [
 #[cfg(test)]
 mod tests {
     #[test]
-    fn overrides_entry_lists_every_override_key() {
+    fn overrides_entry_points_to_the_generated_key_list() {
+        // props.md renders OVERRIDE_KEYS in "Components and instances" (checked by the
+        // server's props_doc tests); repeating them here would cost the doc budget twice.
         let value = super::prop_spec("overrides").unwrap().value;
-        for key in crate::instances::OVERRIDE_KEYS {
-            assert!(value.contains(&format!(" {key}")), "{key}");
-        }
+        assert!(value.contains("Keys: see Components and instances"));
+        assert!(!value.contains("textDecoration"));
     }
 }

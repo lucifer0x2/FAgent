@@ -198,3 +198,9 @@ Append-only. Rules for entries:
 - Result: validation, scene model, `paint-core` check, Vello `dash.rs`, state scenes, HTML preview and docs done; deviations and open items in the task's "Result".
 - Verified: crate tests for scene-input, layout, paint-core, paint-vello (`export`), engine-wasm, storage stroke/instance tests, `fagent-server` lib and the stroke/state/instance/budget/native integration tests pass (Chromium tests with `PLAYWRIGHT_BROWSERS_PATH`); clippy `-D warnings`, fmt, web `npm test`/typecheck, `check:renderer`, `test:renderer`, `test:pipeline`, public-content check.
 - Review round 1: `dash: []` is solid (merge patches delete `null`), dash corners and positions no longer depend on the device scale, and all validators check dash lengths as `f32`; tests added, see the task's "Result".
+
+### Task 50 (text maxLines and ellipsis) — 2026-11-30
+
+- Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
+- Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
+- Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).

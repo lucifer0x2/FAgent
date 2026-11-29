@@ -29,14 +29,12 @@ const INTRO: &str = "\n## Components and instances\n\n\
      A reusable master is a `frame` with `component: {name: \"TableRow\"}`. Its children \
      are authored normally. Masters may use fill/hug sizing; a rendered root frame \
      still needs a numeric width. Create an `instance` leaf with `componentId` pointing \
-     to the master. It inherits the master's layout and paint; its own name, visibility, \
-     position, sizing, paint and layout replace or patch the corresponding root \
-     properties. ";
+     to the master. It inherits the master's layout and paint. ";
 
 const REST: &str = "Stroke objects merge; shadow arrays \
-     replace all layers; states merge per state and visual property (including stroke). \
-     Patching hover preserves focus/pressed and unpatched hover properties. A state shadow \
-     replaces all layers. Image \
+     (also a state's) replace all layers; states merge per state and visual property \
+     (including stroke). Patching hover preserves focus/pressed and unpatched hover \
+     properties. Image \
      references use `assetId`; token references use `{tokenId: \"...\"}`. Font keys, \
      `x`/`y`, structure and component references cannot be overridden. \
      Master root/child states are inherited by the corresponding expanded nodes. \
@@ -45,11 +43,11 @@ const REST: &str = "Stroke objects merge; shadow arrays \
      Frames and instances accept `theme: \"night\"`: the name must occur in a token's \
      themes (or be `default`), otherwise `UNKNOWN_THEME`. The nearest scope wins; \
      render/export theme is the global fallback. Expanded instances inherit scopes at \
-     their placement, never the master's ancestors. A master root theme is inherited, \
-     and an explicit instance theme replaces it. Nested frame scopes still win below it. \
-     Context node `effectiveTheme` and `resolvedProps` describe that node's scope; resource \
-     token/style `resolvedValue` describes the requested global fallback theme. Scene and \
-     inspect nodes also expose `effectiveTheme`. Authored source remains unchanged.\n\n\
+     their placement, never the master's ancestors; an explicit instance theme replaces an \
+     inherited master root theme, and nested frame scopes still win below it. Context, scene \
+     and inspect nodes expose `effectiveTheme`; context `resolvedProps` describe that node's \
+     scope, resource token/style `resolvedValue` the requested global fallback theme. \
+     Authored source remains unchanged.\n\n\
      Expanded children have stable IDs `<instanceId>/<masterChildId>` and are read-only: \
      update the instance's `props.overrides` instead (`INSTANCE_CHILD_READONLY`). \
      Instances cannot have authored children. Nesting is limited to 8 component levels; \
