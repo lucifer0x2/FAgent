@@ -111,6 +111,22 @@ impl Prepared {
         }
     }
 
+    /// Heap bytes this structure owns: the allocated capacity of every Vec it holds
+    /// (the per-node child lists included), not counting `self` or allocator overhead.
+    /// Reports what a prepared scene costs in memory (Task 37).
+    pub fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let lists = self.children.capacity() * size_of::<Vec<usize>>()
+            + self
+                .children
+                .iter()
+                .map(|c| c.capacity() * size_of::<usize>())
+                .sum::<usize>();
+        lists
+            + self.roots.capacity() * size_of::<usize>()
+            + self.extents.capacity() * size_of::<Rect>()
+    }
+
     /// Scene-px extent of everything the scene can paint (culling bounds of its roots).
     pub fn extent(&self) -> Option<Rect> {
         self.roots

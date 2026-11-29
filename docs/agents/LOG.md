@@ -204,3 +204,6 @@ Append-only. Rules for entries:
 - Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
 - Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
 - Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).
+
+### Task 37 items 1, 3, 5 (native bench, prepared paint cache) — 2026-11-30
+- Assigned: native bench (item 1), prebuilt colors/paths in `Prepared` (item 3), `docs/VIEWER.md` before/after (item 5); item 4 only if time allows. Branch `perf/paint-prepared-cache` from `main` ce4dd2e.

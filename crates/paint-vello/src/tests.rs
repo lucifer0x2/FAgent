@@ -430,3 +430,26 @@ fn hidden_subtrees_are_never_painted() {
     assert_eq!(px(&data, w, 25, 5), [0, 0, 255, 255]);
     assert_eq!(stats.nodes, 1);
 }
+
+#[test]
+fn prepared_heap_bytes_counts_its_lists() {
+    use crate::Prepared;
+    use std::mem::size_of;
+    assert_eq!(Prepared::default().heap_bytes(), 0);
+    let b = [0.0, 0.0, 10.0, 10.0];
+    let s = scene(
+        vec![
+            node("root", None, "frame", b, json!({})),
+            node("a", Some("root"), "rectangle", b, json!({})),
+            node("b", Some("root"), "rectangle", b, json!({})),
+        ],
+        10.0,
+        10.0,
+    );
+    // Three child lists, two children, one root and three extents at least.
+    let least = 3 * size_of::<Vec<usize>>()
+        + 2 * size_of::<usize>()
+        + size_of::<usize>()
+        + 3 * size_of::<Rect>();
+    assert!(Prepared::new(&s).heap_bytes() >= least);
+}
