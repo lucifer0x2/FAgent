@@ -107,7 +107,8 @@ the severity of two cases changes, and every case is still reported.
   ancestors with `clipAuthored` gets the info `TEXT_CLIPPED_BY_ANCESTOR`, with the
   same evidence fields (plus `inkOnly`/`inkTolerance` when the ink overhangs). A cut
   by a default clip, or by the text's own clip, stays the warning
-  `TEXT_CONTENT_OUTSIDE_BOX`; so does text that overflows its own box anywhere.
+  `TEXT_CONTENT_OUTSIDE_BOX`; so does text whose advance overflows its own box or
+  whose ink overhangs it past `inkTolerance` (smaller ink overhang is info, below).
 - **Small ink overhang (FB-47).** Per edge, ink past the own box up to the silent
   floor (1 px horizontally for a snug advance box, otherwise 0.5 px) is not
   reported. Past the floor and up to `max(1.5 px, 0.1 × fontSize)` it is the info
