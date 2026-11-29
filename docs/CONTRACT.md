@@ -66,7 +66,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `stroke {color[4], width[4], align}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -267,11 +267,11 @@ Poll jobs then repeat the same read from page one until ready before consuming
 continuations. Complete node bounds are indivisible pagination items; the normal
 64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
 `CONTEXT_ITEM_TOO_LARGE` errors apply, including to fixed metadata, except that
-measured overflow advisories (`TEXT_CONTENT_OUTSIDE_BOX` items and their per-job
+measured overflow advisories (`TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items and their per-job
 `TEXT_OVERFLOW_SUMMARY`) never cause it on their own: they get at most a quarter
 of the byte budget and are compacted in fixed steps (drop per-job provenance, drop
-item evidence, drop items round-robin, one read-wide summary), identically on every
-page of a read, with `compaction {step, droppedNodes, retrieve}` and updated
+item evidence, drop items round-robin with info before warnings, one read-wide
+summary), identically on every page of a read, with `compaction {step, droppedNodes, retrieve}` and updated
 `reportedNodes`/`omittedNodes` on the summary. Items reference the job by
 `sourceSceneKey`; the full provenance travels once per job on its summary. Viewport count
 and total pixel violations return `INVALID_REQUEST`, with no partial page.

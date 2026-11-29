@@ -867,14 +867,15 @@ time-sampled render (P07c/P07d stay out of scope), and it sends only GET request
 
 **Data.** The authored snapshot gives animations, links, states, tokens/styles and the root
 frame picker. The default-state scene (`state=default`, default theme) gives bounds, fill,
-opacity, radius, stroke, text lines, fonts and assets. For each state declared in the frame
+opacity, radius, stroke, shadow, text lines, fonts and assets. For each state declared in the frame
 (including masters of its instances) the scene is also fetched with `state=<name>`; per-node
 differences against the default scene become the state visuals, so the server keeps owning
 theme/token resolution. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
 `useScene`. Width/height default to the authored frame size (800×600 fallback).
 
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
-radius, clip and children, then `.oc-stroke`, a border overlay outside the node's own clip,
+radius, outer `box-shadow`, clip and children, with an `.oc-inset` overlay for inset shadow
+layers, then `.oc-stroke`, a border overlay outside the node's own clip,
 sized like `renderer/stroke.ts`). Text is SVG `<text>` at the scene's baseline positions, so the
 browser never re-wraps; images use the shared `placeImage` with crop. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the worker PNG in under 1% of pixels (text
@@ -909,7 +910,9 @@ antialiasing) on the smoke fixture.
 (the **Disabled state** toggle, shown only when declared). They therefore beat the resting
 inline styles. Animations own `translate`/`scale`/`rotate`; for `opacity` and `fill`, an active
 state that declares the property wins over the animated value, and the animation shows again
-when the state ends. A state stroke replaces the whole stroke overlay.
+when the state ends. A state stroke replaces the whole stroke overlay. A state shadow
+replaces the `box-shadow` of `.oc-box` (outer layers) and of `.oc-inset` (inset layers); a
+node gets the inset overlay when its default scene or any state scene has an inset layer.
 
 **Links.** A click link `navigate` pushes `?frame=<to>` and shows that frame; `back` goes back
 through preview history (a toast when there is none). `overlay`/`close` show a "not supported in

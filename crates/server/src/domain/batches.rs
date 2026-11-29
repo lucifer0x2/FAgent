@@ -57,6 +57,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         }
     };
     let notes_only = fagent_storage::is_note_batch(&args["operations"]);
+    // Only a strict batch is rejected for later commits; its operations name the conflict keys.
+    let requested = (args["strict"] == json!(true)).then(|| args["operations"].clone());
     if let Some(pages) = &page_ids {
         args["pageIds"] = pages.clone();
     }
@@ -78,7 +80,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
             })
             .await
             .map_err(locate);
-        let mut result = conflict::checked(state, &project, expected, result).await?;
+        let mut result =
+            conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
         let revision = if dry_run {
             result["baseRevision"].clone()
         } else {
@@ -106,7 +109,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         })
         .await
         .map_err(locate);
-    let mut result = conflict::checked(state, &project, expected, result).await?;
+    let mut result =
+        conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
     report(&mut result);
     Ok((result, notes_only))
 }
