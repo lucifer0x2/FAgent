@@ -33,6 +33,15 @@ pub enum Operation {
     DeleteSubtree {
         id: String,
     },
+    /// Copies `id` and its descendants as `prefix + id` (see `validate::duplicate`).
+    DuplicateSubtree {
+        id: String,
+        prefix: String,
+        #[serde(default, rename = "parentId", skip_serializing_if = "Option::is_none")]
+        parent_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    },
     UpsertToken {
         token: Token,
     },
@@ -93,6 +102,10 @@ pub struct BatchResult {
     /// sorted; omitted when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted_note_ids: Vec<String>,
+    /// Per `duplicate_subtree` operation index, each original id and its copy's id;
+    /// omitted when the batch copied nothing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub id_map: IdMap,
     pub render_status: String,
     pub replayed: bool,
     /// Writes of commits after `expectedRevision` that this batch overwrote (last
@@ -106,6 +119,9 @@ pub struct BatchResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub concurrent_unknown: bool,
 }
+
+/// `duplicate_subtree` results: operation index -> original id -> new id.
+pub type IdMap = BTreeMap<usize, BTreeMap<String, String>>;
 
 /// One property another commit wrote after the batch's base revision. `key` is a
 /// top-level props key, `placement`, `created` or `deleted`; tokens, styles and

@@ -308,8 +308,9 @@ current revision the success result adds `concurrent` (≤20 `{nodeId, key, revi
 by node and key: writes of later commits that this batch overwrote; `key` is a props key,
 `placement`, `created` or `deleted`, or `token`/`style`/`note` for those ids) and
 `concurrentTotal`, computed from durable commit history so every engine and commit path
-reports the same pairs; history no longer retained (or over 1,000 commits / 8 MiB) gives
-`concurrentUnknown: true` instead. Renumbered siblings are a side effect, never a pair.
+reports the same pairs (history keeps no id map, so another commit's `duplicate_subtree`
+lists only its copy root as `created`, plus `placement` without `parentId` or with `index`);
+history no longer retained (or over 1,000 commits / 8 MiB) gives `concurrentUnknown: true` instead. Renumbered siblings are a side effect, never a pair.
 Only invalid batches reject: missing/deleted nodes or parents, cycles, components in use,
 schema/props/validation errors, virtual-child writes and limits; their errors name the node,
 field and current value. `strict:true` (requires `expectedRevision`) keeps the optimistic
@@ -390,7 +391,7 @@ font ID may be registered by one item only; identical bytes in two items share o
 result has the commit fields at the top level (`projectId`, `committedRevision`, `changedIds`,
 `replayed`, …; `apply_batch` and `import_asset` share them, and a batch may add the optional
 `deletedNoteIds`: sorted, omitted when empty, listing the notes removed with deleted nodes,
-except notes recreated later in the same batch) and `items: [{asset, font?}]` in request order. `expectedRevision` must be
+except notes recreated later in the same batch, and `idMap` of `duplicate_subtree`) and `items: [{asset, font?}]` in request order. `expectedRevision` must be
 current, as for `import_asset`; replay hashes the media types, content hashes and fonts in
 order, never sources or paths. A one-item call is the same canonical request as
 `import_asset`. History stores one internal `import_asset` entry per item, which bundle
@@ -754,7 +755,10 @@ sources join `changedIds`, so `get_changes` reports them under `nodes`. Deleting
 and recreating a frame ID in one batch keeps links. A `to` that never existed
 still fails; committed snapshots and bundles never hold dangling links.
 `delete_subtree` also deletes the notes on the deleted nodes and returns them in
-`deletedNoteIds` in the batch result and the dry run.
+`deletedNoteIds` in the batch result and the dry run. `duplicate_subtree` points the
+`links[].to` inside its copy that name a node of the copied subtree at that node's copy,
+keeps the others and drops `flowStart` (see
+[`SERVER-OPERATIONS.md`](SERVER-OPERATIONS.md#duplicating-a-subtree-duplicate_subtree)).
 
 `get_design_context` adds `navigation` on the first page when the frame has any
 outgoing link in its subtree, any incoming link or a `flowStart`:

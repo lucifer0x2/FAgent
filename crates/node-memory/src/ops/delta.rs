@@ -1,6 +1,7 @@
 //! Rows a successful batch changed, for a persistence layer and for callers that
 //! report changed ids.
 use crate::store::Store;
+use fagent_scene_input::IdMap;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,6 +30,10 @@ pub struct Delta {
     /// Notes removed with their anchor node by `delete_subtree` and absent after the
     /// batch (`BatchResult::deleted_note_ids`); also listed in `changed_ids`. Sorted.
     pub deleted_with_nodes: Vec<String>,
+    /// Per `duplicate_subtree` operation index, each original id and its copy
+    /// (`BatchResult::id_map`).
+    #[serde(skip_serializing_if = "IdMap::is_empty")]
+    pub id_map: IdMap,
 }
 
 impl Delta {
@@ -90,5 +95,6 @@ pub(super) fn build(
         styles: styles.into_iter().collect(),
         transient,
         deleted_with_nodes,
+        id_map: IdMap::new(),
     }
 }
