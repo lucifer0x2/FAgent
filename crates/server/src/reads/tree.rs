@@ -167,6 +167,7 @@ pub(super) fn read_scoped(
             &scope_notes,
             &resolved,
             root,
+            req.budget.unwrap_or(65536),
         );
         // Navigation is frame metadata: on the first page only, absent when the frame has none.
         if offset == 0 {

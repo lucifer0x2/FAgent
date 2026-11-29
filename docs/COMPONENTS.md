@@ -25,6 +25,12 @@ descendants and structure stay inherited from the master. A merged size is valid
 where the node is placed, so a `fill` inside a hug axis still fails under
 `props.overrides.<id>.width`.
 
+A `text` override follows the same space collapse as authored text: leading and
+trailing spaces of each paragraph do not render, and `get_design_context` reports
+`TEXT_SPACE_COLLAPSED` for the virtual node (`<instanceId>/<descendantId>`). Shift
+text with padding instead of spaces: a `layout` override on its parent, or the
+instance's own `layout` when the parent is the master root.
+
 The master root is not an override target: set its props on the instance itself,
 next to `componentId` (`overrides.<masterRootId>` fails and lists the instance
 keys). A key `<nestedInstanceId>/<descendantId>` reaches through an instance nested
