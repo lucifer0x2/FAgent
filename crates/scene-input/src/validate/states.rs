@@ -8,18 +8,31 @@ pub const STATES: [&str; 4] = ["hover", "pressed", "focus", "disabled"];
 fn keys(kind: &NodeKind) -> Vec<&'static str> {
     let mut keys = vec!["fill", "opacity", "radius"];
     if PropScope::Box.allows(kind) {
-        keys.push("stroke");
+        keys.extend(["stroke", "shadow"]);
     }
     keys
 }
 
 fn unknown(field: &str, allowed: &[&str]) -> StorageError {
-    let message = if field.ends_with(".shadow") {
-        "Shadow is not supported in interaction states yet; keep it on the resting node (it shows in every state) and vary fill, opacity, radius or stroke per state"
-    } else {
-        "Unsupported interaction state or visual property"
-    };
-    let mut e = StorageError::validation(field, message);
+    with_allowed(
+        StorageError::validation(field, "Unsupported interaction state or visual property"),
+        allowed,
+    )
+}
+
+/// A state key outside this kind's list; a shadow on a non-box kind says how to get one.
+fn unknown_key(prefix: &str, key: &str, allowed: &[&str]) -> StorageError {
+    let field = format!("{prefix}.{key}");
+    if key != "shadow" {
+        return unknown(&field, allowed);
+    }
+    with_allowed(
+        StorageError::validation(&field, "Shadow in an interaction state requires a frame, group, rectangle or image node; wrap text in a frame to give it a box shadow"),
+        allowed,
+    )
+}
+
+fn with_allowed(mut e: StorageError, allowed: &[&str]) -> StorageError {
     e.node_context().allowed_keys = Some(allowed.iter().map(|k| (*k).into()).collect());
     e
 }
@@ -27,7 +40,10 @@ fn unknown(field: &str, allowed: &[&str]) -> StorageError {
 fn at(mut e: StorageError, prefix: &str, key: &str) -> StorageError {
     let suffix = e.field.as_deref().unwrap_or(key);
     e.field = Some(
-        if suffix.starts_with("stroke.") || suffix.starts_with("fill.") {
+        if suffix.starts_with("stroke.")
+            || suffix.starts_with("fill.")
+            || suffix.starts_with("shadow[")
+        {
             format!("{prefix}.{suffix}")
         } else {
             format!("{prefix}.{key}")
@@ -53,11 +69,14 @@ impl Resolver<'_> {
             })?;
             for (key, value) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
+                    return Err(unknown_key(&prefix, key, &allowed));
                 }
                 // Refs are checked by resolve_states; literals (gradients included) share the
                 // base prop checks.
-                if value.is_object() && key != "stroke" && value.get("type").is_none() {
+                if value.is_object()
+                    && !matches!(key.as_str(), "stroke" | "shadow")
+                    && value.get("type").is_none()
+                {
                     continue;
                 }
                 let result = match key.as_str() {
@@ -65,6 +84,7 @@ impl Resolver<'_> {
                     "opacity" => number(value, 0., 1., key),
                     "radius" => super::quad::radius(value),
                     "stroke" => validate_stroke(value),
+                    "shadow" => super::shadow::shadow(value),
                     _ => unreachable!(),
                 };
                 result.map_err(|e| at(e, &prefix, key))?;
@@ -89,10 +109,11 @@ impl Resolver<'_> {
             })?;
             for (key, v) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
+                    return Err(unknown_key(&prefix, key, &allowed));
                 }
                 let result = match key.as_str() {
                     "stroke" => self.resolve_stroke(v),
+                    "shadow" => self.resolve_shadow(v),
                     "fill" => self.resolve_paint(v).map(|resolved| *v = resolved),
                     "radius" => self.resolve_quad(v, "dimension", "radius"),
                     key => self

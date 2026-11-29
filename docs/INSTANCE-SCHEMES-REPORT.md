@@ -18,7 +18,9 @@ listener restart, or write to the user's data root was performed.
   instance fill/stroke/shadow/radius/opacity apply to the expanded root. The
   validator checks fully merged properties in their placed scopes, with
   `props.overrides.<target>...` error paths. Structure/layout/sizing/component
-  overrides and interaction-state shadow remain unsupported.
+  overrides and interaction-state shadow remain unsupported. (2026-11-30: the
+  state-shadow part is superseded by Task 45 item 3 (FB-44): state shadow is
+  supported on box kinds.)
 - Styles, aliases, state paint, shadows and exact font selection use the effective
   node theme. Authored snapshots and bundle content remain authored. Scene and
   inspect nodes expose `effectiveTheme`; context exposes it once outside
