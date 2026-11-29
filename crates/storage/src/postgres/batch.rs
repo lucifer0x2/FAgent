@@ -171,6 +171,7 @@ fn preview_once(
         base_revision: revision,
         changed_ids: prepared.changed_ids().to_vec(),
         deleted_note_ids: prepared.deleted_note_ids().to_vec(),
+        id_map: prepared.id_map().clone(),
         diagnostics: vec![],
     }))
 }

@@ -45,6 +45,8 @@ impl<'a> FontReferences<'a> {
             notes: BTreeMap::new(),
             deleted: BTreeSet::new(),
             cascaded_notes: BTreeSet::new(),
+            applied: 0,
+            id_map: Default::default(),
         };
         let themes = candidate.validate_tokens()?;
         Ok(Self {

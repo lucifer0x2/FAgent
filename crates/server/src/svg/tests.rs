@@ -199,3 +199,17 @@ fn xml_invalid_characters_are_dropped_from_font_family() {
     let family = named(&doc, "text")[0].attribute("font-family");
     assert_eq!(family, Some("'Family'"));
 }
+
+#[test]
+fn hidden_subtrees_write_no_markup() {
+    let scene = json!({"provenance":{"viewport":{"width":40,"height":20}},"fonts":[],"assets":[],"nodes":[
+        node("frame", None, "frame", [0.0, 0.0, 40.0, 20.0], json!({"fill":"#ffffff"})),
+        node("ghost", Some("frame"), "frame", [0.0, 0.0, 0.0, 0.0], json!({"fill":"#ff0000","hidden":true})),
+        node("ghost-child", Some("ghost"), "rectangle", [0.0, 0.0, 0.0, 0.0], json!({"fill":"#00ff00","hidden":true})),
+        node("shown", Some("frame"), "rectangle", [10.0, 0.0, 10.0, 10.0], json!({"fill":"#0000ff"})),
+    ]});
+    let markup = scene_to_svg(&scene, &HashMap::new(), true).unwrap().markup;
+    assert!(markup.contains("id=\"shown\""));
+    assert!(!markup.contains("ghost"), "{markup}");
+    assert!(!markup.contains("#ff0000") && !markup.contains("#00ff00"));
+}

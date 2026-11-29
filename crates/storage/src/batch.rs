@@ -16,6 +16,9 @@ pub struct DryRunResult {
     /// anchor node; omitted when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub deleted_note_ids: Vec<String>,
+    /// As `BatchResult::id_map`; omitted when empty.
+    #[serde(skip_serializing_if = "IdMap::is_empty")]
+    pub id_map: IdMap,
     pub diagnostics: Vec<Value>,
 }
 

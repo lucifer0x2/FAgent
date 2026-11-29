@@ -1,7 +1,7 @@
 //! How many measured overflow items a response shows. A job's scene stores every item (up to
 //! 500, counted beyond that by its summary); a render record and the context reads built on it
-//! show the first [`REPORTED`], as before; `inspect_layout` pages the stored list.
-use super::budget::{ITEM, SUMMARY};
+//! show [`REPORTED`], warnings before info; `inspect_layout` pages the stored list.
+use super::budget::{is_item, is_warning, SUMMARY};
 use serde_json::{json, Value};
 
 /// Overflow items a job record shows, with its summary counting the rest as omitted.
@@ -9,25 +9,28 @@ pub(crate) const REPORTED: usize = 12;
 /// Largest `diagnosticsLimit` of one `inspect_layout` page.
 pub(crate) const MAX_PAGE: usize = 500;
 
-/// A job record's diagnostics from its scene's: every other diagnostic as is, the first
-/// [`REPORTED`] overflow items, and the summary with `reportedNodes`/`omittedNodes` matching.
+/// A job record's diagnostics from its scene's: every other diagnostic as is, [`REPORTED`]
+/// overflow items in their stored order (the first warnings, then the first info items while
+/// room remains), and the summary with `reportedNodes`/`omittedNodes` matching.
 pub(crate) fn reported(scene: &Value) -> Value {
     let Some(list) = scene.as_array() else {
         return scene.clone();
     };
-    let items = list.iter().filter(|d| d["code"] == ITEM).count();
+    let items = list.iter().filter(|d| is_item(d)).count();
     if items <= REPORTED {
         return scene.clone();
     }
     let dropped = (items - REPORTED) as u64;
-    let mut seen = 0;
+    let warnings = list.iter().filter(|d| is_item(d) && is_warning(d)).count();
+    let mut room = [REPORTED.min(warnings), REPORTED.saturating_sub(warnings)];
     let mut out = Vec::with_capacity(list.len());
     for diagnostic in list {
-        if diagnostic["code"] == ITEM {
-            seen += 1;
-            if seen > REPORTED {
+        if is_item(diagnostic) {
+            let slot = &mut room[usize::from(!is_warning(diagnostic))];
+            if *slot == 0 {
                 continue;
             }
+            *slot -= 1;
         }
         let mut diagnostic = diagnostic.clone();
         if diagnostic["code"] == SUMMARY {
@@ -51,7 +54,7 @@ pub(crate) fn page(diagnostics: &mut Vec<Value>, offset: usize, limit: usize) ->
     let end = offset.saturating_add(limit);
     let mut index = 0;
     diagnostics.retain(|d| {
-        if d["code"] != ITEM {
+        if !is_item(d) {
             return true;
         }
         index += 1;
@@ -63,7 +66,7 @@ pub(crate) fn page(diagnostics: &mut Vec<Value>, offset: usize, limit: usize) ->
 
 /// Overflow items in `diagnostics`.
 pub(crate) fn items(diagnostics: &[Value]) -> usize {
-    diagnostics.iter().filter(|d| d["code"] == ITEM).count()
+    diagnostics.iter().filter(|d| is_item(d)).count()
 }
 
 /// Page metadata once a byte budget kept the first `kept` of the `shown` items of a page:
@@ -91,10 +94,12 @@ pub(crate) fn resume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text_diagnostics::budget::ITEMS;
 
+    /// Items alternate between both codes: records and pages count them together.
     fn job(items: usize) -> Value {
         let mut list: Vec<Value> = (0..items)
-            .map(|i| json!({"code":ITEM,"nodeId":format!("t{i}")}))
+            .map(|i| json!({"code":ITEMS[i % 2],"nodeId":format!("t{i}")}))
             .collect();
         list.insert(0, json!("STATE_NOT_DECLARED"));
         list.push(json!({"code":SUMMARY,"reportedNodes":items,"omittedNodes":0}));
@@ -111,6 +116,22 @@ mod tests {
         assert_eq!(list[12]["nodeId"], "t11");
         assert_eq!(list[13]["reportedNodes"], 12);
         assert_eq!(list[13]["omittedNodes"], 8);
+    }
+
+    /// A record keeps warnings even when [`REPORTED`] info items come first.
+    #[test]
+    fn records_keep_warnings_before_earlier_info_items() {
+        let mut list: Vec<Value> = (0..REPORTED)
+            .map(|i| json!({"code":ITEMS[1],"severity":"info","nodeId":format!("i{i}")}))
+            .collect();
+        list.push(json!({"code":ITEMS[0],"severity":"warning","nodeId":"w"}));
+        list.push(json!({"code":SUMMARY,"reportedNodes":REPORTED + 1,"omittedNodes":0}));
+        let shown = reported(&Value::Array(list));
+        let shown = shown.as_array().unwrap();
+        assert_eq!(items(shown), REPORTED);
+        assert_eq!(shown[REPORTED - 1]["nodeId"], "w", "stored order holds");
+        assert_eq!(shown[REPORTED - 2]["nodeId"], format!("i{}", REPORTED - 2));
+        assert_eq!(shown[REPORTED]["omittedNodes"], 1);
     }
 
     #[test]

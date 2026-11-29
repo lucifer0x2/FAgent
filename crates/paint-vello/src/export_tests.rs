@@ -180,6 +180,21 @@ fn strict_contract_codes_readiness_and_diagnostics() {
     let mut color = scene();
     color["nodes"][0]["shadow"][0]["color"] = json!("red");
     cases.push(("SCENE_INVALID", parse(color), Some(FONT), Some(&png), 1.0));
+    // A dash needs two positive lengths and one width and color on every side.
+    for (key, value, dash) in [
+        ("width", json!([2, 2, 4, 2]), json!([4, 2])),
+        (
+            "color",
+            json!(["#223344", "#223344", "#223344", "#ffffff"]),
+            json!([4, 2]),
+        ),
+        ("width", json!([2, 2, 2, 2]), json!([0, 2])),
+    ] {
+        let mut dashed = scene();
+        dashed["nodes"][0]["stroke"][key] = value;
+        dashed["nodes"][0]["stroke"]["dash"] = dash;
+        cases.push(("SCENE_INVALID", parse(dashed), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");
@@ -255,5 +270,81 @@ fn png_bytes_are_deterministic_across_runs() {
     let first = render();
     for _ in 0..3 {
         assert_eq!(sha(&render()), sha(&first));
+    }
+}
+
+#[test]
+fn dashed_stroke_png_is_deterministic_and_differs_from_the_solid_one() {
+    let png = png_bytes();
+    let (font_hash, image_hash) = (sha(FONT), sha(&png));
+    let render = |dash: Option<Value>| {
+        let mut r = Resources::default();
+        r.fonts.insert(
+            "noto".into(),
+            ResourceBytes {
+                hash: &font_hash,
+                bytes: FONT,
+            },
+        );
+        r.assets.insert(
+            "img".into(),
+            ResourceBytes {
+                hash: &image_hash,
+                bytes: &png,
+            },
+        );
+        let mut s = scene();
+        if let Some(d) = dash {
+            s["nodes"][0]["stroke"]["dash"] = d;
+        }
+        let o = RenderOptions {
+            scale: 2.0,
+            ..Default::default()
+        };
+        sha(&encode_png(&export::render(&parse(s), &r, &o).unwrap()).unwrap())
+    };
+    let dashed = render(Some(json!([6, 3])));
+    assert_eq!(render(Some(json!([6, 3]))), dashed);
+    assert_ne!(render(None), dashed);
+    // `dash: []` passes scene validation and paints the solid stroke.
+    assert_eq!(render(Some(json!([]))), render(None));
+}
+
+/// FB-18: hidden (`visible:false`) text and images are never painted, so a strict export
+/// needs neither their font nor their image, even when both are absent from the manifest.
+#[test]
+fn hidden_nodes_need_no_font_or_image() {
+    let png = png_bytes();
+    let mut s = scene();
+    let nodes = s["nodes"].as_array_mut().unwrap();
+    nodes.push(node(
+        "ghost-text",
+        Some("card"),
+        "text",
+        [4.0, 4.0, 0.0, 0.0],
+        json!({"fontId":"gone","hidden":true}),
+    ));
+    nodes.push(node(
+        "ghost-image",
+        Some("card"),
+        "image",
+        [4.0, 4.0, 0.0, 0.0],
+        json!({"assetId":"gone","hidden":true}),
+    ));
+    let hidden = parse(s.clone());
+    let base = export_outcome(&parse(scene()), Some(FONT), Some(&png), 1.0);
+    let with_hidden = export_outcome(&hidden, Some(FONT), Some(&png), 1.0);
+    assert!(with_hidden.get("code").is_none(), "{with_hidden}");
+    assert_eq!(with_hidden["readiness"], base["readiness"]);
+    assert_eq!(with_hidden["lines"], base["lines"]);
+    // Shown, the same nodes fail the strict export.
+    for index in [3, 4] {
+        let mut shown = s.clone();
+        shown["nodes"][index]
+            .as_object_mut()
+            .unwrap()
+            .remove("hidden");
+        let outcome = export_outcome(&parse(shown), Some(FONT), Some(&png), 1.0);
+        assert_eq!(outcome["code"], "RESOURCE_NOT_READY", "{outcome}");
     }
 }

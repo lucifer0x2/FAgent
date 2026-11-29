@@ -11,6 +11,8 @@ fn server() -> Command {
         "FAGENT_DATA_ROOT",
         "HOME",
         "RENDER_BACKEND",
+        "FAGENT_EXPORT_TTL_SECS",
+        "FAGENT_EXPORT_BUDGET_MIB",
     ] {
         command.env_remove(variable);
     }
@@ -220,6 +222,33 @@ fn sqlite_ignores_postgres_limits() {
             .env("DATABASE_PROVIDER", "sqlite")
             .env("DATABASE_POOL_SIZE", "0")
             .env("DATABASE_STATEMENT_TIMEOUT_MS", SECRET)
+            .output()
+            .unwrap(),
+        "Data root is required",
+    );
+}
+
+#[test]
+fn export_retention_flags_and_env_are_validated() {
+    assert_failure(
+        server()
+            .env("FAGENT_EXPORT_TTL_SECS", "59")
+            .output()
+            .unwrap(),
+        "FAGENT_EXPORT_TTL_SECS must be a whole number of seconds from 60 to 604800",
+    );
+    assert_failure(
+        server()
+            .args(["--export-budget-mib", "47"])
+            .output()
+            .unwrap(),
+        "--export-budget-mib must be a whole number of MiB from 48 to 8192",
+    );
+    // A valid flag wins over an invalid variable; startup then stops at the data root.
+    assert_failure(
+        server()
+            .env("FAGENT_EXPORT_TTL_SECS", SECRET)
+            .args(["--export-ttl-secs", "3600"])
             .output()
             .unwrap(),
         "Data root is required",
