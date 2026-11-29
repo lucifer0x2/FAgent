@@ -16,6 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         render_backend,
         viewer_overscan,
         note_limits,
+        export_retention,
     }) = startup::Startup::from_env()?
     else {
         println!("{}", startup::HELP);
@@ -38,6 +39,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Note limits: {notes} notes, {text} text characters, {replies} replies, {author} author characters"
         );
     }
+    let fagent_server::ExportRetention { ttl, max_bytes } = export_retention;
+    let defaults = fagent_server::ExportRetention::default();
+    if ttl != defaults.ttl || max_bytes != defaults.max_bytes {
+        println!(
+            "Export files: kept {} s, {} MiB in memory",
+            ttl.as_secs(),
+            max_bytes / (1024 * 1024)
+        );
+    }
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((host, port))).await?;
     let public_listener = match public_viewer {
         Some((port, viewer)) => {
@@ -49,6 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let actual = listener.local_addr()?.port();
     let mut config = Config::for_backend(workspace, actual, render_backend);
     config.viewer_overscan = viewer_overscan;
+    config.export_files = export_retention;
     let state = AppState::new(storage.open()?, config);
     if host.is_unspecified() {
         println!("FAgent http://127.0.0.1:{actual} | MCP /mcp | bound to 0.0.0.0:{actual}");

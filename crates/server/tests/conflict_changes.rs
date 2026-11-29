@@ -36,7 +36,7 @@ async fn a_lost_batch_learns_what_changed_and_rebases() {
     );
     assert_eq!(
         error["changedSince"],
-        json!({"fromRevision":1,"toRevision":3,"changedIds":["other"],"truncated":false})
+        json!({"fromRevision":1,"toRevision":3,"changedIds":["other"],"conflictKeys":[],"truncated":false})
     );
     // Disjoint from the edited node: rebase with the new revision and a new key.
     let retried = s.batch(&p, 3, "loser-2", update("text", "mine")).await;
@@ -87,10 +87,65 @@ async fn conflicts_without_a_usable_range_stay_plain_or_truncated() {
     let gap = strict(&s, &p, 0, "gap", update("text", "d")).await;
     assert_eq!(
         gap["error"]["changedSince"],
-        json!({"fromRevision":0,"toRevision":2,"changedIds":[],"truncated":true})
+        json!({"fromRevision":0,"toRevision":2,"changedIds":[],"conflictKeys":[],"truncated":true})
     );
     // Other errors are untouched.
     let invalid = s.batch(&p, 2, "invalid", update("missing", "e")).await;
     assert_eq!(invalid["error"]["code"], "VALIDATION_FAILED");
     assert!(invalid["error"].get("changedSince").is_none());
+}
+
+#[tokio::test]
+async fn conflict_keys_name_what_the_lost_batch_also_wrote() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    s.batch(&p, 0, "initial", design()).await;
+    let winner = json!([{"op":"update_node","id":"text","props":{"text":"theirs","name":"Title"}}]);
+    s.batch(&p, 1, "winner", winner).await;
+    let ops = json!([{"op":"update_node","id":"text","props":{"text":"mine"}},
+        {"op":"update_node","id":"frame","props":{"fill":"#000000"}}]);
+    let lost = strict(&s, &p, 1, "loser", ops.clone()).await;
+    assert_eq!(
+        lost["error"]["changedSince"],
+        json!({"fromRevision":1,"toRevision":2,"changedIds":["text"],
+            "conflictKeys":[{"nodeId":"text","key":"text","revision":2}],"truncated":false}),
+        "{lost}"
+    );
+    // A page-guarded strict batch reports the same keys.
+    s.batch(&p, 2, "winner-2", update("text", "again")).await;
+    let scoped = s
+        .call(
+            "apply_batch",
+            json!({"projectId":p,"expectedRevision":1,"strict":true,
+        "pageIds":["page"],"idempotencyKey":"scoped-loser","operations":ops}),
+        )
+        .await;
+    assert_eq!(scoped["error"]["code"], "REVISION_CONFLICT", "{scoped}");
+    assert_eq!(
+        scoped["error"]["changedSince"]["conflictKeys"],
+        json!([{"nodeId":"text","key":"text","revision":3}])
+    );
+    assert_eq!(scoped["error"]["changedSince"]["truncated"], false);
+}
+
+#[tokio::test]
+async fn conflict_keys_are_capped_with_the_shared_truncated_flag() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    s.batch(&p, 0, "initial", design()).await;
+    let ids: Vec<String> = (0..30).map(|i| format!("r{i:02}")).collect();
+    let create: Vec<_> = ids.iter().map(|id| json!({"op":"create_node","id":id,"kind":"rectangle","parentId":"frame","props":{"width":1,"height":1}})).collect();
+    s.batch(&p, 1, "rects", json!(create)).await;
+    let props = json!({"x":1,"y":1,"width":2,"height":2,"fill":"#000000","opacity":0.5,"name":"R","radius":1});
+    let edit: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"op":"update_node","id":id,"props":props}))
+        .collect();
+    let won = s.batch(&p, 2, "winner", json!(edit)).await;
+    assert_eq!(won["committedRevision"], 3, "{won}");
+    let lost = strict(&s, &p, 2, "loser", json!(edit)).await;
+    let since = &lost["error"]["changedSince"];
+    assert_eq!(since["changedIds"].as_array().unwrap().len(), 30, "{since}");
+    assert_eq!(since["conflictKeys"].as_array().unwrap().len(), 200);
+    assert_eq!(since["truncated"], true);
 }
