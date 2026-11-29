@@ -150,3 +150,22 @@ Append-only. Rules for entries:
 - Packaged [Task 47](../../tasks/47-native-desktop-app.md) at the user's request: `fagent-server` stays the headless binary; new `fagent-desktop` runs the viewer with an optional in-process server sharing one `Storage`/`NodeMemory`. Cases C0–C5 (default: local SQLite, MCP off), settings with port/database probes, remote-server mode, tray.
 - Phase 0 is a decision gate (native `vello_gpu` + UI toolkit choice).
 - Revised after a code check and user decisions: SQLite `.instance.lock` makes a shared `~/.fagent` one-process-at-a-time (locked-root flow added); PostgreSQL probe must not call `with_config` (it initializes the schema); a port change rebuilds `AppState` (`base_url` is fixed per `Config`); live updates are in-process only; tray hides and freezes state; tabs; External mode includes loopback servers; every MCP change restarts `AppState`; PostgreSQL is user-managed (no cross-process live updates).
+
+### Viewer lag on large boards (investigation) — 2026-11-28
+
+- User question: why zoom/pan still lags on a large project although LOD exists. Read-only; measured with `fagentEngine.status().lastRender` on a 399-frame, ~46k-node board (WebGPU, DPR 2).
+- Result: draw cost grows with the nodes in view, not with pixels. At fit (device scale ~0.007, a frame ~10 device px wide) every draw encodes ~46k nodes, ~12.5k clip/opacity layers and ~24k greeked bars: encode 20–41 ms + submit 5–13 ms (~45 ms p50), so the image updates at ~20 fps and a pan past the 2.5% overscan shows blank strips. At scale ≥0.3 a draw is ≤3 ms.
+- Causes: no size-based culling (subtrees below a device pixel are still encoded), clip/image layers pushed regardless of size, the whole board re-encoded on every camera change (no per-frame thumbnail or tile cache in the engine). Not measured: GPU raster time, main-thread overlay (pane hidden).
+
+### Task 44 (agent feedback, phase 2) — 2026-11-28
+
+- User request: implement [Task 44](../../tasks/44-feedback-phase2-instance-overrides.md) on `fix/feedback-overrides` from `main` at `2983fd4`; item 5 by a subagent on `fix/feedback-context-size`.
+- Result: every item fixed; user decisions, the item 2 cause and the per-item table are in the task's "Result". `components` in `get_design_context` is now a paged array (breaking; no viewer code read it).
+- Verified: crate tests show 41 failures, all also failing on `main` at `2983fd4` (Chromium render worker, the prerender note test, PostgreSQL/listener `startup_env` tests); the seven new Task 44 tests and the item 5 tests fail on `main`; clippy `-D warnings`, fmt, public-content check.
+- Open: the `get_design_context` tool text does not describe `components` paging (`tools/list` 32 KiB cap); the `instances_mcp` paging assert after a render step does not run without Chromium; pushed to `fix/feedback-overrides` at the user's request; PR #12 opened later.
+- Code review (subagent, `code-review` skill): no blocking findings. Fixed the OCD error for a path whose first segment spells a prop shorthand (`w/label`); documented that a master breakpoint rule still wins over an instance `layout` patch and that `@set overrides={}` changes nothing (`overrides=null` clears); a bare `use` key equal to a layout shorthand now patches the instance root, like other instance keys (left as is).
+- PR #12 CodeRabbit round 1 (2026-11-30): `@set x overrides=null` is now a whole write, so descendant writes in the same statement replace the stored overrides instead of merging into them (OCD and server tests). Log trimmed to point at the task's "Result". `fagent-server` tests: the same 41 failures as on `4eddb1c`; clippy `-D warnings`, fmt, public-content check pass. Round 2: restored the task file heading that a scripted edit had broken.
+
+### Large-board zoom and pan follow-up — 2026-11-28
+
+- Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.

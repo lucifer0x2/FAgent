@@ -18,11 +18,24 @@ pub fn check(parts: &[Part], descendants: Option<&[String]>) -> Result<()> {
             Some((target, _)) => (target, true),
             None => (key.text.as_str(), false),
         };
-        let known = descendants.is_some_and(|ids| ids.iter().any(|id| id == target));
+        // A path through nested instances (`btn/label`): this source only knows the first
+        // master, so only the first segment is checked here; storage checks the rest.
+        let first = target.split('/').next().unwrap_or(target);
+        let known = descendants.is_some_and(|ids| ids.iter().any(|id| id == first));
         if known || (!dotted && (key.text == "props" || instance_key(target))) {
             continue;
         }
-        let at = key.slice(0, Some(target.chars().count()));
+        let at = key.slice(0, Some(first.chars().count()));
+        if first.len() < target.len() {
+            // A path segment is never a prop: it must be a nested instance's ID.
+            let Some(ids) = descendants else { continue };
+            let near = suggest_among(first, ids.iter().map(String::as_str));
+            return Err(at
+                .error(format!(
+                    "`{first}` is not a descendant of the master component; the segment before / names an instance inside it"
+                ))
+                .suggest(near));
+        }
         if !dotted && effective_key(target).is_some() {
             return Err(at.error(format!(
                 "`{target}` is not an instance property; override a master descendant with <descendantId>.{target}=…"
