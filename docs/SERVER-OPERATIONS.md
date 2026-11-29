@@ -67,8 +67,9 @@ rejected batch's own operations also write, by the same rule as last-writer-wins
 on either side matches every key on that ID), with the latest revision that wrote each. A
 `delete_subtree` is matched on its own ID, not its descendants. At most 200 entries, from the
 same commits as `changedIds`; overflow, or history or operations the server cannot read, set the
-shared `truncated`. An empty list with `truncated:false` means no key overlaps: the conflict came
-only from the stale revision or a page guard. `import_asset` conflicts carry no `conflictKeys`.
+shared `truncated`. An empty list means no direct key overlap, not that a resend is safe: a `delete_subtree` on
+either side can still cover the other side's nodes, so check `changedIds` for ancestors and
+descendants too. `import_asset` conflicts carry no `conflictKeys`.
 
 ## Notes
 

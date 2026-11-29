@@ -62,7 +62,7 @@ fn parse(
     )?;
     Ok(ExportRetention {
         ttl: ttl.map_or(defaults.ttl, Duration::from_secs),
-        max_bytes: budget.map_or(defaults.max_bytes, |mib| mib as usize * MIB),
+        max_bytes: budget.map_or(defaults.max_bytes, |mib| (mib as usize).saturating_mul(MIB)),
     })
 }
 
