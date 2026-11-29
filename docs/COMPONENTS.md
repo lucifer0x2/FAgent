@@ -83,6 +83,7 @@ whole), and the merged result is validated like authored `states`.
 `statesMode:"resolved"` exposes differing variants on instance roots, virtual
 nodes in expand mode, and nodes inside reference `components` definitions.
 Compact resource reads retain tokens/styles referenced only by these variants.
-An override `visible:false` remains hidden in every rendered state, while keeping
-layout space. State preview and geometry semantics follow
+An override `visible:false` remains hidden in every rendered state and takes no
+layout space (CSS `display:none`), like `visible:false` on any node below the scene
+root. State preview and geometry semantics follow
 [Interaction states](INTERACTION-STATES.md).

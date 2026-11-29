@@ -9,6 +9,8 @@ export interface ComputedNode {
   bounds: { x: number; y: number; width: number; height: number };
   kind: string;
   lines: number;
+  /** `visible:false` here or on an ancestor: a zero box that takes no layout space. */
+  hidden?: boolean;
 }
 
 function Property({ name, value }: { name: string; value: unknown }) {
@@ -95,7 +97,12 @@ export const Inspector = memo(function Inspector({
                     />
                   ))}
                 </dl>
-                {computed.kind === "text" && (
+                {computed.hidden && (
+                  <p className="section-note">
+                    Hidden (visible:false): takes no layout space
+                  </p>
+                )}
+                {computed.kind === "text" && !computed.hidden && (
                   <p className="section-note">
                     {computed.lines} precomputed text{" "}
                     {computed.lines === 1 ? "line" : "lines"}

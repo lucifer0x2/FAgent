@@ -61,6 +61,8 @@ fn pure_frame_input_keeps_placed_scope_order_resources_and_authored_revision() {
     assert_eq!(nodes[2]["props"]["fill"], "#eeeeee");
     assert_eq!(nodes[2]["props"]["effectiveTheme"], "night");
     assert_eq!(nodes[2]["props"]["opacity"], 0);
+    // Layout reads `visible` too: a hidden node takes no space (FB-18).
+    assert_eq!(nodes[2]["props"]["visible"], false);
     assert_eq!(
         input["fonts"],
         json!([{"id":"font_bundled","family":"Noto","hash":"abc",
@@ -72,6 +74,7 @@ fn pure_frame_input_keeps_placed_scope_order_resources_and_authored_revision() {
     );
     let typed: fagent_layout::LayoutInput = serde_json::from_value(input).unwrap();
     assert_eq!(typed.nodes.len(), 4);
+    assert_eq!(typed.nodes[2].props.visible, Some(false));
 }
 
 #[test]

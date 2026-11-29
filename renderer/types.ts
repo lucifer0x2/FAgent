@@ -74,6 +74,8 @@ export interface SceneNode {
   shadow?: SceneShadow[];
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
+  /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
+  hidden?: boolean;
 }
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }

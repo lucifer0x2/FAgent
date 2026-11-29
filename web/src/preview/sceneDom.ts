@@ -98,6 +98,8 @@ export function buildSceneDom(
       height: `${node.bounds.height}px`,
       ...nodeDeclarations(node),
     });
+    // Hidden nodes take no space and paint nothing; the element stays in the map.
+    if (node.hidden) element.style.display = "none";
     const box = document.createElement("div");
     box.className = "oc-box";
     apply(box, boxDeclarations(node));
