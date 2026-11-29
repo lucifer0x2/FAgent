@@ -70,6 +70,37 @@ pub(crate) fn report(
         result.concurrent_unknown = true;
         return;
     };
+    let hits = overlaps(ours, &theirs);
+    result.concurrent_total = Some(hits.len());
+    result.concurrent = Some(hits.into_iter().take(MAX_REPORTED).map(write).collect());
+}
+
+/// For `REVISION_CONFLICT`: the keys `commits` wrote that the rejected batch's own
+/// `operations` also write, by the same rule as `concurrent` (a create or delete on
+/// either side matches every key on that id), each with the latest revision that wrote
+/// it, sorted and uncapped. Deletes are not expanded to descendants. `None` when an
+/// operation array is not understood.
+pub fn conflict_keys(
+    operations: &Value,
+    commits: &[crate::Commit],
+) -> Option<Vec<ConcurrentWrite>> {
+    let ours: Writes = writes::operation_writes(operations)?.into_iter().collect();
+    let mut theirs: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    for commit in commits {
+        let operations = crate::scoped::operations(commit.operations.clone());
+        for (id, key) in writes::operation_writes(&operations)? {
+            let latest = theirs.entry(id).or_default().entry(key).or_default();
+            *latest = (*latest).max(commit.revision);
+        }
+    }
+    Some(overlaps(&ours, &theirs).into_iter().map(write).collect())
+}
+
+/// `(id, their key, revision)` for each of `ours` that `theirs` also wrote.
+fn overlaps(
+    ours: &Writes,
+    theirs: &BTreeMap<String, BTreeMap<String, u64>>,
+) -> BTreeSet<(String, String, u64)> {
     let mut hits = BTreeSet::new();
     for (id, key) in ours {
         let Some(written) = theirs.get(id.as_str()) else {
@@ -83,17 +114,15 @@ pub(crate) fn report(
             }
         }
     }
-    result.concurrent_total = Some(hits.len());
-    result.concurrent = Some(
-        hits.into_iter()
-            .take(MAX_REPORTED)
-            .map(|(node_id, key, revision)| ConcurrentWrite {
-                node_id,
-                key,
-                revision,
-            })
-            .collect(),
-    );
+    hits
+}
+
+fn write((node_id, key, revision): (String, String, u64)) -> ConcurrentWrite {
+    ConcurrentWrite {
+        node_id,
+        key,
+        revision,
+    }
 }
 
 /// For each id, the keys commits in `(base, current]` wrote with the latest

@@ -46,7 +46,8 @@ object keeps `code`, `message`, `retryable`, HTTP status and `currentRevision` e
 before and gains:
 
 ```json
-"changedSince":{"fromRevision":3,"toRevision":5,"changedIds":["card","title"],"truncated":false}
+"changedSince":{"fromRevision":3,"toRevision":5,"changedIds":["card","title"],
+  "conflictKeys":[{"nodeId":"title","key":"text","revision":5}],"truncated":false}
 ```
 
 `fromRevision` is the request's `expectedRevision`, `toRevision` the `currentRevision`;
@@ -54,10 +55,24 @@ before and gains:
 100 commits. `truncated: true` means the list is incomplete (more IDs or commits, or missing log
 rows); fall back to `get_changes` or a readback. It is omitted when `expectedRevision` is not
 below `currentRevision`, or when the log cannot be read (the plain conflict is returned). Agent
-rule: if `truncated` is false and no changed ID is a node you edit or one of its ancestors,
-resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the body changed);
-otherwise re-read those IDs with `find_nodes {ids}`. Storage validates every batch again, so a
+rule: if `truncated` is false and no changed ID is a node, token, style or note you write, an
+ancestor of a node you write, or (for a `delete_subtree`) one of its descendants, resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the body changed);
+otherwise re-read those nodes with `find_nodes {ids}` and those tokens, styles or notes, then
+rebuild the batch. Storage validates every batch again, so a
 wrong rebase fails with `VALIDATION_FAILED` rather than writing bad data.
+
+`conflictKeys` is present only when a strict `apply_batch` (or `apply_batch_file`) loses. It
+lists, as `{nodeId, key, revision}` sorted by ID and key, the keys those commits wrote that the
+rejected batch's own operations also write, by the same rule as last-writer-wins `concurrent`
+(a props key, `placement`, `created`, `deleted`, `token`, `style` or `note`; a create or delete
+on either side matches every key on that ID), with the latest revision that wrote each. A
+`delete_subtree` is matched on its own ID, not its descendants. At most 200 entries, from the
+same commits as `changedIds`; overflow, or commit operations in the log the server cannot parse,
+set the shared `truncated`. When the log itself cannot be read, the plain conflict is returned
+without `changedSince`. With `truncated:true` an empty list means overlap is unknown. With
+`truncated:false` it means no direct key overlap, not that a resend is safe: a `delete_subtree` on
+either side can still cover the other side's nodes, so check `changedIds` for ancestors and
+descendants too. `import_asset` conflicts carry no `conflictKeys`.
 
 ## Notes
 
