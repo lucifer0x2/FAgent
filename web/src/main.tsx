@@ -1,18 +1,14 @@
-import { lazy, StrictMode } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ViewerGate } from "./auth/ViewerGate";
-import { RouteBoundary } from "./app/RouteBoundary";
+import { RouteBoundary, routeModule } from "./app/RouteBoundary";
 import { isPreviewPath } from "./preview/route";
 import { SessionDataProvider } from "./data/SessionDataProvider";
 import "./styles.css";
 
-const App = lazy(() =>
-  import("./App").then((module) => ({ default: module.App })),
-);
-const PreviewApp = lazy(() =>
-  import("./preview/PreviewApp").then((module) => ({
-    default: module.PreviewApp,
-  })),
+const App = routeModule(() => import("./App").then((module) => module.App));
+const PreviewApp = routeModule(() =>
+  import("./preview/PreviewApp").then((module) => module.PreviewApp),
 );
 
 createRoot(document.getElementById("root")!).render(

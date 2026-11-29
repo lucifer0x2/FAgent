@@ -7,11 +7,16 @@
 /** Page init script: records engine messages as [type, ms, ...] in `window.__load.events`. */
 export const LOAD_PROBE = () => {
   const events = [];
-  // Start of the first `/snapshot` request (Resource Timing, page clock).
+  // Start of the first `/snapshot` request and end of the first viewer access check
+  // (Resource Timing, page clock).
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries())
-      if (!events.some((e) => e[0] === "snapshot") && new URL(entry.name).pathname.endsWith("/snapshot"))
+    for (const entry of list.getEntries()) {
+      const path = new URL(entry.name).pathname;
+      if (!events.some((e) => e[0] === "snapshot") && path.endsWith("/snapshot"))
         events.push(["snapshot", entry.startTime]);
+      if (!events.some((e) => e[0] === "access") && path === "/api/v1/viewer/auth")
+        events.push(["access", entry.responseEnd]);
+    }
   }).observe({ type: "resource", buffered: true });
   const load = {
     events,
@@ -231,6 +236,8 @@ export function summarize(events, longTasks, engine, log = []) {
   }
   return {
     marks: {
+      /** The viewer access check returned (responseEnd); ViewerGate opens right after. */
+      accessOpen: at("access"),
       worker: at("worker"),
       snapshotRequest: at("snapshot"),
       ready: at("ready"),
@@ -247,6 +254,8 @@ export function summarize(events, longTasks, engine, log = []) {
           ? round((events.slice(lastIndex, syncedIndex).findLast((e) => e[0] === "drawn") ?? first("drawn", syncedIndex))?.[1])
           : null,
     },
+    /** `/snapshot` request start − `accessOpen`: route chunk, App mount and project read. */
+    accessToSnapshot: at("snapshot") != null && at("access") != null ? round(at("snapshot") - at("access")) : null,
     /** `synced` − `backend`: what the load costs once a backend can draw. */
     syncedAfterBackend: synced != null && backend != null ? round(synced - backend) : null,
     /** Engine calls per method in the whole run, whatever their time (scene work counts). */
@@ -298,6 +307,7 @@ export function aggregate(runs) {
   return {
     marks,
     syncedAfterBackend: stat(runs.map((r) => r.syncedAfterBackend)),
+    accessToSnapshot: stat(runs.map((r) => r.accessToSnapshot)),
     fontWindowMs: stat(runs.map((r) => r.fonts?.windowMs)),
     fontFetchMs: stat(runs.map((r) => r.fonts?.fetchMs)),
     calls,

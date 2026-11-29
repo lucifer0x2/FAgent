@@ -204,3 +204,7 @@ Append-only. Rules for entries:
 - Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
 - Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
 - Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).
+
+### Task 36 rest (Suspense delay, parallel fonts/images, re-measure) — 2026-11-30
+
+- Assignment (orchestrator, user away): finish [Task 36](../../tasks/36-viewer-cold-load-quick-wins.md) items 3, 4 and 6 on `perf/viewer-cold-load-rest` from `main` (`ce4dd2e`). The approved test instance is not available on this machine: measurements use the script's temporary SQLite fixture, before and after on the same machine. Decided while the user was away; open to revision.
