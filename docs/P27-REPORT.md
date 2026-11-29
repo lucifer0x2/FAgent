@@ -12,6 +12,8 @@ There is no base `fontWeight` or shadow property. State allowlists therefore
 accept fill/opacity/radius and stroke on box kinds, rejecting those nonexistent
 properties and all layout/navigation/animation keys. This avoids introducing
 typographic layout changes through state overrides.
+(2026-11-30: superseded by Task 45 item 3 (FB-44): box kinds also accept shadow in a
+state.)
 
 Storage's focused `validate/states.rs` handles state shape/key/range validation
 and typed reference resolution. Candidate validation already walks every named

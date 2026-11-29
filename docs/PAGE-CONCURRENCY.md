@@ -62,7 +62,11 @@ returns the original committed revision. Changing scope, revision or operations
 under a used key returns `IDEMPOTENCY_KEY_REUSED`.
 
 On `REVISION_CONFLICT`, inspect `changedSince`/`get_changes`, reread the affected
-authored pages and dependencies, rebuild the batch and use a new key. On
+authored pages and dependencies, rebuild the batch and use a new key.
+`changedSince.conflictKeys` lists the keys the later commits wrote that this
+batch also writes. An empty list does not prove a resend is safe: deletes are
+not expanded to descendants, so still check `changedIds` for ancestors and
+descendants of the nodes the batch touches. On
 `SCOPED_OPERATION_UNSUPPORTED`, review the restriction below and reread before
 using strict mode. Raising the revision alone discards the concurrency guard.
 

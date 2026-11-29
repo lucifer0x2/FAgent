@@ -3,21 +3,21 @@
 ## Design context memory
 
 Before reading or inspecting the design, follow the project design memory checklist
-in `skill://fagent/author-frame.md`. Read the selected project's
+in `skill://fagent/author-frame.md`: read the selected project's
 `<configured-data-root>/<project-slug>/AGENTS.md` (default
-`~/.fagent/<project>/AGENTS.md`) only through authorized client filesystem access.
-Prefer it over session-private design memory for understanding design intent, subject
-to user and higher-priority directives. It governs design context only, not the code,
-build, test or repository work used to implement that design. MCP has no project-memory
-read/write tool: explain unavailable access and never claim a read, initialization or
-save that did not happen. Do not create another project or access arbitrary paths.
+`~/.fagent/<project>/AGENTS.md`) only through authorized client filesystem access,
+and prefer it over session-private design memory for design intent, subject to user
+and higher-priority directives. It governs design context only, not the code, build,
+test or repository work implementing it. MCP has no project-memory read/write tool:
+explain unavailable access and never claim a read, initialization or save that did
+not happen. Do not create another project or access arbitrary paths.
 
 ## Element addresses copied from the viewer
 
 `http://127.0.0.1:<port>/?project=<projectId>&page=<pageId>&frame=<frameId>&node=<nodeId>`
 identifies one element using stable design IDs. Parse URL query values with a URL
 parser (percent-decode once; a virtual node can contain `/`). The port is the local
-server address, not design identity. No revision or viewport is encoded: read the
+server, not design identity. No revision or viewport is encoded: read the
 latest authored revision intentionally.
 
 1. Call `find_nodes {projectId, ids:[nodeId]}` to confirm identity. Use the exact ID;
@@ -72,7 +72,7 @@ This address does not grant access to any remote system or filesystem path.
 | `minWidth`/`maxWidth`, `minHeight`/`maxHeight` | Corresponding size constraints |
 | Children of `free` | Authored x/y relative to that parent; useful for overlays |
 | `opacity` on a frame or group | CSS `opacity` on that element; the group fades as one image, so do not multiply it into children |
-| `visible:false` | `display:none`: the node and its subtree take no space (no gap, no size) and are not drawn; layout reads report a zero box at the parent's origin with `hidden:true`. The rendered frame root is the exception: it keeps its box and is only transparent |
+| `visible:false` | `display:none`: the node and subtree take no space (no size, no gap) and are not drawn; layout reads give `hidden:true` and a zero box at the parent's origin. The rendered frame root keeps its box and is only transparent |
 | `stroke` `align:"inside"` (default) | `border` (`box-sizing:border-box`); width/color arrays are [top, right, bottom, left] |
 | `stroke` `align:"outside"` or `"center"` | Paint only (`outline`/`box-shadow` spread); does not move children |
 | `radius` 1–4 values | `border-radius` shorthand [top-left, top-right, bottom-right, bottom-left] |
@@ -85,21 +85,21 @@ the padding box, so subtract the parent's inside `border-left`/`border-top`.
 These are starting rules, not a CSS equivalence guarantee. Without `align`/`justify`
 the engine uses start alignment, and it never shrinks fixed siblings. Alignment
 overflow is unsafe like CSS: a centered child wider than its stack spills on both
-sides. `align`/`justify` move boxes, not the lines inside a text box. Respect explicit fixed sizes
-and test fill/min/max combinations rather than assuming browser flex defaults.
-In particular, text with `height:"hug"` grows as its authored width changes and
-lines wrap. Keep its height automatic; a measured line count is not a height rule.
+sides. `align`/`justify` move boxes, not the lines inside a text box. Respect fixed sizes
+and test fill/min/max combinations instead of assuming browser flex defaults.
+Text with `height:"hug"` grows as its width changes and lines wrap: keep its
+height automatic; a measured line count is not a height rule.
 Wrap is opt-in (missing/false means nowrap). Preserve positive `minWidth` on each
 direct fill child of a wrapping row and the row's definite width/fill chain.
 Gap applies both across and between lines; fill cards share each line separately,
 so the final card may take the full line. Hug row height sums each line's maximum
 height plus gaps/padding. Fixed row heights and oversized minima may overflow.
 
-Apply `layout.breakpoints` by ascending `maxWidth`. The first threshold at
-or above the frame viewport width supplies the entire layout rule. Each
-alternative can switch free positioning to a stack or change a stack's direction
-and spacing. Above all thresholds use the base rule. Preserve the same children,
-order and authored dimensions in each layout. Check both sides of each threshold.
+Apply `layout.breakpoints` by ascending `maxWidth`: the first threshold at or above
+the frame viewport width supplies the whole layout rule (it can switch free
+positioning to a stack or change a stack's direction and spacing); above all
+thresholds the base rule applies. Keep the same children, order and authored
+dimensions in each layout, and check both sides of each threshold.
 
 ## Text and verification
 
@@ -112,58 +112,53 @@ order and authored dimensions in each layout. Check both sides of each threshold
   Measured positions alone do not require hundreds of positioned spans. Preserve
   intentional lettering/animation; do not automatically merge art. If spaces/order
   or source are missing, report the limitation instead of inventing copy.
-- Text node y is its box position, not a browser baseline. Computed line positions
-  are rendering output for that font/runtime/viewport, not a CSS layout contract.
-  Avoid copying line y values into CSS or offsetting text
-  by eye to compensate for an unloaded/different font.
+- Text node y is its box position, not a browser baseline. Line positions are
+  rendering output for that font/runtime/viewport, not a CSS contract: do not copy
+  line y values into CSS or nudge text by eye for an unloaded/different font.
 - Render at the same revision, viewport, theme and state; compare `render_frame`
   pixels with `inspect_layout` bounds/text lines for that scene key. The
   `render_frame` response omits the computed scene to stay small; read it through
-  `inspect_layout` (paged, `fields:["bounds"]` is smallest) rather than passing
-  `includeScene:true`, which returns the whole scene inline. Wait for a
-  pending job with `render_frame {jobId, waitMs}` (up to 10000) instead of
-  polling in a tight loop; it returns as soon as the job is ready or failed. Use a
-  second viewport to check declared stacks. Their presence alone does not promise that
-  the entire design fits every width.
+  `inspect_layout` (paged; `fields:["bounds"]` is smallest), not `includeScene:true`
+  (the whole scene inline). Wait for a pending job with `render_frame {jobId, waitMs}`
+  (up to 10000), not a tight poll; it returns once the job is ready or failed. Use a
+  second viewport to check declared stacks; their presence alone does not promise
+  the design fits every width.
 - Check horizontal overflow and content wrapping. Ask about required behavior
   when the authored rules cannot express it.
-- Declared motion is `props.animations`. `get_design_context` summarizes tracks
-  in `animated` as `{ref: "<nodeId>:<name>", on}` with `triggerNodeId` when
-  authored. When `animatedTruncated:true`, page `find_nodes` with the same
-  `frameId` and `revision`, `properties:["animations"]`, and either known node
-  `ids` or `kinds:["frame","group","rectangle","text","image"]`. Use your
-  framework's animation primitives. Keyframes carry `offset` and per-keyframe
-  `easing`, times are milliseconds, `translateX/Y` offsets the laid-out position,
-  `scale`/`rotate` turn around the center, and missing 0/1 keyframes use the
-  authored props. `fillMode` defaults to `both`. `on:"click"` restarts on each
-  click. Keep token references from authored `animations`. On the web, for
-  example, use CSS `@keyframes`/`animation` or `el.animate()`.
-- Group `on:"hover"` tracks by source (`triggerNodeId`, or the animated node's
-  ID when omitted). Use framework-native hover state or pointer handlers for
-  one region per source. Start each target's own track with its declared
-  keyframe, timing and delay. Moving between descendants keeps progress, and
-  leaving the region reverses each track from its current progress. For
-  explicit sources, ignore touch contact. Keep `states` variants and `links`
-  independent of the motion trigger. If a nested frame's source
-  lies outside the requested scope, read it by ID with `find_nodes` at the
-  same revision or read the enclosing root frame.
+- Declared motion is `props.animations`; `get_design_context` summarizes tracks
+  in `animated` as `{ref: "<nodeId>:<name>", on}` (plus authored `triggerNodeId`).
+  On `animatedTruncated:true`, page `find_nodes` with the same `frameId` and
+  `revision`, `properties:["animations"]`, and known `ids` or
+  `kinds:["frame","group","rectangle","text","image"]`. Use your framework's
+  animation primitives (on the web, CSS `@keyframes`/`animation` or `el.animate()`).
+  Keyframes carry `offset` and per-keyframe `easing`, times are milliseconds,
+  `translateX/Y` offsets the laid-out position, `scale`/`rotate` turn around the
+  center, missing 0/1 keyframes use the authored props, `fillMode` defaults to
+  `both` and `on:"click"` restarts on each click. Keep token references from
+  authored `animations`.
+- Group `on:"hover"` tracks by source (`triggerNodeId`, else the animated node)
+  and use native hover state or pointer handlers, one region per source. Each
+  target starts its own track with its keyframe, timing and delay; moving between
+  descendants keeps progress, and leaving the region
+  reverses each track from its current progress. Explicit sources ignore touch
+  contact. Keep `states` variants and `links` independent of the motion trigger.
+  Read a nested frame's source outside the requested scope by ID with `find_nodes`
+  at the same revision, or through the enclosing root frame.
 - A node whose authored props carry `exportSettings` is an image asset: call
   `export_nodes {projectId, nodeIds}` and download each file `url` over HTTP
   right away instead of rebuilding it in code or cropping a frame PNG. Pass
   `settings` (e.g. `[{"scale":2}]`) to export any other node the same way.
-  Skip nodes reported `hidden:true` (and their descendants): they have no box,
-  so their export fails with `EMPTY_BOUNDS`.
+  Skip `hidden:true` nodes and their descendants: with no box, export fails
+  `EMPTY_BOUNDS`.
   Prefer `[{"format":"svg"}]` for icons, logos and shapes: one self-contained
   vector file. Text in SVG is not outlined (`SVG_TEXT_NOT_OUTLINED`);
   production export embeds the used font bytes. Compare the actual job diagnostics
-  and capabilities; SVG text remains font-shaped rather than outlined. Use semantic
-  text for UI labels and PNG when a raster reference is needed.
+  and capabilities. Use semantic text for UI labels and PNG when a raster reference is needed.
 - Navigation is declared: `get_design_context.navigation` lists `out` links (from
-  nodes in the frame) and `in` links (from other screens), plus `flowStart`.
-  `navigate` → go to the route built from frame `to`; `overlay` → a modal or
-  popover built from frame `to`; `back` → history back; `close` → close the
-  enclosing overlay. `in` tells you where a screen opens from, so choose route
-  or overlay. A `flowStart` frame is the initial route of that flow.
+  nodes in the frame), `in` links (from other screens) and `flowStart` (the
+  initial route of that flow). `navigate` → the route built from frame `to`;
+  `overlay` → a modal or popover built from frame `to`; `back` → history back;
+  `close` → close the enclosing overlay. Use `in` to choose route or overlay.
 - Route paths, transitions, guards, motion beyond `animations` and real data are not in the
   design and require user requirements. Request `statesMode:"resolved"` for declared
   `props.states` variants; map hover/pressed/focus/disabled to CSS :hover/:active/
@@ -175,10 +170,10 @@ order and authored dimensions in each layout. Check both sides of each threshold
 ## Finding nodes
 
 - `find_nodes` ANDs `kinds`, `nameContains`, `textContains`, `ids` and `parentId`
-  (direct children of that node only); at least one is required. Matching is case-insensitive substring without accent folding, so
-  "Cafe" does not find "Café"; search with the accents the design uses.
-- `totalMatches: 0` with `matches: []` means nothing matched; it is not an error.
-  `truncated: true` with `nextCursor` means more pages of matches.
+  (direct children of that node only); at least one is required. Matching is a case-insensitive substring without accent folding
+  ("Cafe" misses "Café"); search with the design's accents.
+- `totalMatches: 0` (`matches: []`) means no match, not an error.
+  `truncated: true` with `nextCursor` means more pages.
 - `find_nodes` skips nodes inside instances unless `instances:"expand"`
   (`skippedInstanceMatches` counts them); `ids`/`parentId` still reach them.
 - Position ("the card on the right") is not searchable. Narrow candidates by name,

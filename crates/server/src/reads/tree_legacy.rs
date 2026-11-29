@@ -156,7 +156,12 @@ pub(super) fn read(
         compact::mark(&mut response, compact.as_ref());
         response["viewport"] = json!(req.viewport);
         response["diagnostics"] = diagnostics::for_scope(full_scope);
-        let text_diagnostics = crate::text_diagnostics::authored(s, &resolved, root.unwrap());
+        let text_diagnostics = crate::text_diagnostics::authored(
+            s,
+            &resolved,
+            root.unwrap(),
+            req.budget.unwrap_or(65536),
+        );
         // Navigation is frame metadata: on the first page only, absent when the frame has none.
         if let Some(nav) = root
             .filter(|_| offset == 0)

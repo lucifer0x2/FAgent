@@ -170,6 +170,13 @@ Append-only. Rules for entries:
 
 - Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
 
+### Task 48 (conflict keys, export retention config) — 2026-11-30
+
+- Assignment: Task 46 item 9 as [Task 48](../../tasks/48-feedback-conflict-keys-export-config.md) on `feat/feedback-conflict-keys` (PR base `fix/feedback-overrides`); a paused worker's WIP commit was finished by a subagent.
+- Decisions, decided while the user was away (orchestrator acting for the user; open to revision): `conflictKeys` inside `changedSince`, computed by the server from storage `conflict_keys`, capped at 200 with the shared `truncated`, "our" writes from the request (no descendant expansion); retention in whole seconds and MiB with ranges.
+- Result: FB-6 and FB-11 done; `tools/list` 32,756 B (cap 32,768) after trimming the `export_nodes` description; details in the task's "Result".
+- Verified: storage `concurrent` and `guard`, the server conflict/scoped/OCD/notes/batch/authoring, `startup_env`, `export_retention`, `tools_budget`, `skill_layer`, `discovery_workflow` tests, the bin and `export_store` unit tests, clippy `-D warnings`, fmt, public-content check. Only the prerender note test and two PostgreSQL `startup_env` tests fail, the same on `e13f74e`.
+
 ### Task 45 (agent feedback, phase 3) — 2026-11-30
 
 - Assignment: implement [Task 45](../../tasks/45-feedback-phase3-semantic-changes.md), all four items. Decisions: the task's recommended option for each item, applied while the user was away; open to revision. FB-18 hidden takes no space; FB-36/47 (a) authored-clip info and (b) ink tolerance max(1.5 px, 0.1 em); FB-44 shadow in states; FB-34 option (a), document plus `TEXT_SPACE_COLLAPSED`.

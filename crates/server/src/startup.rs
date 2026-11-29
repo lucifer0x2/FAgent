@@ -1,10 +1,11 @@
 mod artifacts;
+mod export_retention;
 mod note_limits;
 mod options;
 mod postgres_env;
 mod storage;
 
-use fagent_server::{PublicViewer, RenderBackend};
+use fagent_server::{ExportRetention, PublicViewer, RenderBackend};
 use fagent_storage::NoteLimits;
 use options::{
     bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, viewer_overscan,
@@ -16,7 +17,7 @@ pub const HELP: &str =
     "fagent-server [--data-root DIR] [--port NUMBER] [--workspace DIR] [--host 127.0.0.1|0.0.0.0]
 [--public-viewer-port 3848 --public-viewer-origin https://machine.tailnet.ts.net]
 [--public-viewer-live-updates on|off]
-[--render-backend chromium|vello]
+[--render-backend chromium|vello] [--export-ttl-secs SECONDS] [--export-budget-mib MIB]
 RENDER_BACKEND defaults to the backend chosen at build time by FAGENT_RENDER_BACKEND (chromium
 unless the binary was built with vello). --render-backend overrides RENDER_BACKEND. chromium
 needs the Node worker runtime (worker/, renderer/dist, layout-step) in the workspace; a build
@@ -47,7 +48,12 @@ report it as the overscan ratio in /api/v1/viewer.
 Note limits can only be raised: FAGENT_MAX_NOTES per project (default 20000, at most 1000000),
 FAGENT_MAX_NOTE_TEXT characters per note or reply (2000, at most 100000),
 FAGENT_MAX_NOTE_REPLIES per note (100, at most 1000) and FAGENT_MAX_NOTE_AUTHOR characters
-(64, at most 256).";
+(64, at most 256).
+Export download files are kept in memory only, so a restart ends every download URL.
+--export-ttl-secs or FAGENT_EXPORT_TTL_SECS sets how long (default 86400, from 60 to 604800);
+--export-budget-mib or FAGENT_EXPORT_BUDGET_MIB sets their total size (default 512, from 48 to
+8192), evicting the oldest exports first, which can end a URL before its expiresAt. Each flag
+overrides its variable.";
 
 pub struct Startup {
     pub storage: StorageOptions,
@@ -60,6 +66,8 @@ pub struct Startup {
     pub viewer_overscan: f64,
     /// Note limits from `FAGENT_MAX_NOTE*`; the defaults when unset.
     pub note_limits: NoteLimits,
+    /// Export file lifetime and byte budget from the flags or `FAGENT_EXPORT_*`.
+    pub export_retention: ExportRetention,
 }
 
 impl Startup {
@@ -75,6 +83,8 @@ impl Startup {
         let mut public_origin = None;
         let mut public_live = None;
         let mut backend = None;
+        let mut export_ttl = None;
+        let mut export_budget = None;
         let mut workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut args = env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -129,6 +139,12 @@ impl Startup {
                             .map_err(|_| "--render-backend must be chromium or vello")?,
                     )
                 }
+                "--export-ttl-secs" => {
+                    export_ttl = Some(args.next().ok_or("--export-ttl-secs needs a number")?)
+                }
+                "--export-budget-mib" => {
+                    export_budget = Some(args.next().ok_or("--export-budget-mib needs a number")?)
+                }
                 _ => return Err("Unknown server option".into()),
             }
         }
@@ -136,6 +152,7 @@ impl Startup {
         let render_backend = render_backend(backend)?;
         let viewer_overscan = viewer_overscan()?;
         let note_limits = note_limits::note_limits()?;
+        let export_retention = export_retention::export_retention(export_ttl, export_budget)?;
         let port = match port {
             Some(port) => port,
             None => env_port()?,
@@ -182,6 +199,7 @@ impl Startup {
             render_backend,
             viewer_overscan,
             note_limits,
+            export_retention,
         }))
     }
 }
