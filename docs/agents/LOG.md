@@ -169,3 +169,11 @@ Append-only. Rules for entries:
 ### Large-board zoom and pan follow-up — 2026-11-28
 
 - Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
+
+### Task 45 (agent feedback, phase 3) — 2026-11-30
+
+- Assignment: implement [Task 45](../../tasks/45-feedback-phase3-semantic-changes.md), all four items. Decisions: the task's recommended option for each item, applied while the user was away; open to revision. FB-18 hidden takes no space; FB-36/47 (a) authored-clip info and (b) ink tolerance max(1.5 px, 0.1 em); FB-44 shadow in states; FB-34 option (a), document plus `TEXT_SPACE_COLLAPSED`.
+- Paused once by the user (token budget); wip was kept on `draft/*` branches, which were deleted when the real branches were pushed. Rebased onto `main` after PR #12 (Task 44) merged.
+- Process: a plan, implementation and two code-review rounds per item by subagents; one PR per item against `main`, plus CodeRabbit.
+- Result: per-item table and open points in the task's "Result". No scene or renderer version bump (additive optional fields).
+- Verified: per-crate tests, clippy `-D warnings`, fmt, web `npm test`/typecheck, `test:renderer` and the public-content check pass. Failures that also fail on `main`: storage `instances_override_readonly_inuse_and_atomic_errors`, `multi_viewport`, `native_layout_parity` (missing font fixture), and Chromium tests without a built renderer.

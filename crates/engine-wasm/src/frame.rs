@@ -58,6 +58,9 @@ pub struct NodeBounds {
     pub width: f32,
     pub height: f32,
     pub lines: usize,
+    /// `visible:false` here or on an ancestor: a zero box that takes no layout space.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// What a persistent record (`record.rs`) needs besides the paint scene and the summary.
@@ -180,7 +183,8 @@ impl Frame {
     }
 
     /// Topmost node containing frame-local (`x`, `y`) whose clipping ancestors also
-    /// contain it; the same rule as `web/src/canvasHitTest.ts` (edges inclusive).
+    /// contain it, skipping hidden nodes; the same rule as `web/src/canvasHitTest.ts`
+    /// (edges inclusive).
     pub fn hit_test(&self, x: f64, y: f64) -> Option<&str> {
         let inside = |n: &SceneNode| {
             let b = &n.bounds;
@@ -193,7 +197,8 @@ impl Frame {
             .iter()
             .rev()
             .find(|n| {
-                if !inside(n) {
+                // Hidden nodes carry `hidden` down their subtree and are never hit.
+                if n.hidden || !inside(n) {
                     return false;
                 }
                 let mut parent = n.parent_id.as_deref().and_then(|id| self.node(id));
@@ -225,6 +230,7 @@ impl Frame {
                 width: n.bounds.width,
                 height: n.bounds.height,
                 lines: n.lines.len(),
+                hidden: n.hidden,
             })
             .collect()
     }

@@ -34,7 +34,8 @@ pub fn inspect_svg_resources(
         failed |= !ready;
         observed.push(readiness(&asset.id, "asset", ready, "ASSET_DECODE_FAILED"));
     }
-    for node in &scene.nodes {
+    // A hidden node (`visible:false`) writes no SVG element, so it needs no resource.
+    for node in scene.nodes.iter().filter(|n| !n.hidden) {
         options.check()?;
         let wanted = match node.kind.as_str() {
             "text" => Some((node.font_id.as_deref(), "font")),

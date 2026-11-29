@@ -206,7 +206,12 @@ fn scene_bounds(job: &Value, ids: &HashSet<String>) -> Option<BTreeMap<String, V
         {
             return None;
         }
-        out.insert(id.into(), bounds.clone());
+        let mut bounds = bounds.clone();
+        // A `visible:false` node keeps zero bounds at the parent's origin, marked hidden.
+        if node["hidden"] == true {
+            bounds["hidden"] = json!(true);
+        }
+        out.insert(id.into(), bounds);
     }
     (out.len() == ids.len()).then_some(out)
 }

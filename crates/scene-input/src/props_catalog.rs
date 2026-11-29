@@ -105,7 +105,7 @@ pub const PROPS: &[PropSpec] = &[
     prop("componentId", PropScope::Instance, true, "ID of a component frame", &[]),
     prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: text, fill, visible, styleId, assetId, name, stroke, shadow, states, opacity, radius, clip, textDecoration, textTransform, textAlign, letterSpacing, textWrap, width, height, minWidth, maxWidth, minHeight, maxHeight, layout (stroke and layout merge per key)", &[]),
     prop("theme", PropScope::Themed, false, "string: default or a theme declared by at least one token; nearest scoped ancestor wins over render/export fallback", &[]),
-    prop("visible", Any, false, "boolean; false hides the node and its descendants", &[]),
+    prop("visible", Any, false, "boolean; false hides the node and its descendants and takes them out of layout (CSS display:none: no size, no gap); the scene root stays laid out", &[]),
     prop("name", Any, false, "string, at most 256 bytes", &["title"]),
     prop("styleId", Any, false, "ID of a fill style (any kind) or a text style (text nodes only); its values apply under the node's own props", &["style", "textStyle", "fillStyle", "textStyleId", "fillStyleId"]),
     prop("x", Any, false, "number -100000..100000, or {\"tokenId\"} of a number token; used by a free parent", &["left"]),

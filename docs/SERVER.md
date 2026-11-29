@@ -420,6 +420,10 @@ Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted onl
 Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
 scene order; following `nextCursor` returns every selected node exactly once.
+A `visible:false` node (or a descendant of one, below the scene root) takes no layout space:
+it is reported with `hidden: true`, zero-size `bounds` at its parent's origin and no `lines`;
+`get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
+fails with `EMPTY_BOUNDS`.
 
 - A call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return

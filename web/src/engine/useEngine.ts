@@ -60,6 +60,7 @@ export interface Inspection {
     bounds: { x: number; y: number; width: number; height: number };
     kind: string;
     lines: number;
+    hidden?: boolean;
   };
   source?: { rendererVersion: string; coordinateSpace: string };
 }
@@ -106,6 +107,7 @@ export function useEngineInspection(
       bounds: { height: value.height, width: value.width, x: value.x, y: value.y },
       kind: value.kind,
       lines: value.lines,
+      hidden: value.hidden,
     },
   };
 }

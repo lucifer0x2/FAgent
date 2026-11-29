@@ -138,3 +138,15 @@ test("labels stay 12 CSS pixels at 27% and 5%, with Fit clearance on common pane
     }
   }
 });
+
+test("hidden nodes are never hit, even at their zero box on the parent origin", () => {
+  const nodes = [
+    { id: "frame", parentId: null, bounds: { x: 0, y: 0, width: 300, height: 600 }, clip: true },
+    { id: "card", parentId: "frame", bounds: { x: 24, y: 32, width: 50, height: 40 } },
+    { id: "ghost", parentId: "card", hidden: true, bounds: { x: 24, y: 32, width: 0, height: 0 } },
+    { id: "ghost-child", parentId: "ghost", hidden: true, bounds: { x: 24, y: 32, width: 0, height: 0 } },
+  ];
+  const frames = [{ id: "frame", width: 300, height: 600, scene: { nodes }, revision: 1 }];
+  const layout = [{ x: 0, y: 0 }];
+  assert.equal(boardHitTest(frames, layout, 24, 32, 1)?.id, "card");
+});
