@@ -9,14 +9,15 @@ Big batches: `apply_batch_file` an inbox `x.ocd`.
 line  := indent (node | directive) [// comment]   indent = 2 spaces
 node  := kind[#id][.styleId] {attr | flag | WxH} ["text"]
 kind  := page | frame | group | rect | text | image | comp | use <componentId>
-attr  := key=value   value: number | fill | hug | 50% | #hex | $token | a,b,c
-                            | "json string" | {json} | [json]   (no spaces outside quotes)
+attr  := key=value   (no spaces outside quotes)
+value := number | fill | hug | 50% | #hex | $token | a,b,c | "json string" | {json} | [json]
 flag  := row | col | free | wrap | clip (clip=true)
-@token id value [type=] [name=] {theme=value}   @style id [name=] {attr}
-@set id {attr}   @del id (with its notes)   @move id parentId [index]   @order id index
-@note nodeId "text" [id=] [author=]   @reply noteId "text" [author=]   @resolve noteId
-@note-set noteId ["text"] [resolved=] [node=]   @note-del noteId
-@in parentId   (indented new nodes with #id under an existing node)
+@token id value [type=] [name=] {theme=value}  @style id [name=] {attr}
+@set id {attr}  @del id (+ notes)  @move id parentId [index]  @order id index
+@dup id prefix [parentId [index]]  (copy as prefix+id)
+@note nodeId "text" [id=] [author=]  @reply noteId "text" [author=]  @resolve noteId
+@note-set noteId ["text"] [resolved=] [node=]  @note-del noteId
+@in parentId  (indented #id nodes under an existing node)
 ```
 
 | Shorthand | Writes |

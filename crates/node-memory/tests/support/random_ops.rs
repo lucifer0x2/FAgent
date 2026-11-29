@@ -116,7 +116,8 @@ impl Gen<'_> {
             76..=85 => Operation::DeleteSubtree {
                 id: self.pick(pool),
             },
-            86..=94 => self.note(pool),
+            86..=92 => self.note(pool),
+            93..=95 => self.duplicate(pool),
             _ => self.resource(),
         }
     }
@@ -162,6 +163,34 @@ impl Gen<'_> {
             kind,
             parent_id,
             props,
+            index: self.index(),
+        }
+    }
+
+    /// Mostly a fresh prefix beside the source or under a container; sometimes a bad
+    /// or reused prefix, a missing or virtual source, or a non-container parent.
+    fn duplicate(&mut self, pool: &mut Pool) -> Operation {
+        self.counter += 1;
+        let id = self.pick(pool);
+        let prefix = match self.rng.below(20) {
+            0 => "bad prefix".into(),
+            1 => "d-".into(),
+            _ => format!("d{}-", self.counter),
+        };
+        let containers = [NodeKind::Frame, NodeKind::Group, NodeKind::Page];
+        let parent_id = match self.rng.below(4) {
+            0 | 1 => None,
+            2 => Some(self.pick_kind(pool, &containers)),
+            _ => Some(self.pick(pool)),
+        };
+        if let Some((_, kind)) = pool.nodes.iter().find(|(n, _)| *n == id) {
+            let copy = (format!("{prefix}{id}"), kind.clone());
+            pool.nodes.push(copy);
+        }
+        Operation::DuplicateSubtree {
+            id,
+            prefix,
+            parent_id,
             index: self.index(),
         }
     }

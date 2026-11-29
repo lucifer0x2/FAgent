@@ -13,7 +13,7 @@ mod rows;
 use crate::engine::{HotProject, Stats};
 use crate::{Delta, Staged};
 use fagent_scene_input::read_scope::ReadView;
-use fagent_scene_input::{Operation, Result, StorageError};
+use fagent_scene_input::{IdMap, Operation, Result, StorageError};
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -68,6 +68,13 @@ impl<'a> Prepared<'a> {
     pub fn deleted_note_ids(&self) -> &[String] {
         let staged = self.staged.as_ref().expect("batch is staged");
         &staged.delta().deleted_with_nodes
+    }
+
+    /// Per `duplicate_subtree` operation index, each original id and its copy
+    /// (`BatchResult::id_map`).
+    pub fn id_map(&self) -> &IdMap {
+        let staged = self.staged.as_ref().expect("batch is staged");
+        &staged.delta().id_map
     }
 
     /// The rows that differ from the base revision.

@@ -23,6 +23,9 @@ snake_case values. `BatchRequest` contains `projectId`, `expectedRevision`,
   nested layout/crop objects are replaced, and null is not a delete instruction.
 - `reparent_node`: `id`, `parentId`, optional `index` (append by default).
 - `reorder_node`: `id`, `index` among siblings; `delete_subtree`: `id`.
+- `duplicate_subtree`: `id`, `prefix`, optional `parentId` and `index`; copies `id` and its
+  descendants as `prefix + id`, applied at commit time by `validate::plan_duplicate` (see
+  `docs/SERVER-OPERATIONS.md`); the result's `idMap` maps each original id to its copy.
 - `upsert_token`: `token: {id,name,type,value}`; types color/dimension/number,
   literals only. `upsert_style`: `style: {id,name,kind,value}`; kinds fill/text.
 

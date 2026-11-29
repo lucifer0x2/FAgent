@@ -68,13 +68,14 @@ pub enum Stmt {
 }
 
 /// Positional arguments each directive takes (min, max) before its parts, and its usage.
-const DIRECTIVES: [(&str, usize, usize, &str); 12] = [
+const DIRECTIVES: [(&str, usize, usize, &str); 13] = [
     ("token", 2, 2, "@token id value, e.g. @token ink #111827"),
     ("style", 1, 1, "@style id key=value…"),
     ("set", 1, 1, "@set id key=value…"),
     ("del", 1, 1, "@del id"),
     ("move", 2, 3, "@move id parentId [index]"),
     ("order", 2, 2, "@order id index"),
+    ("dup", 2, 4, "@dup id prefix [parentId] [index]"),
     ("note", 1, 1, "@note nodeId \"text\" [id=] [author=]"),
     ("reply", 1, 1, "@reply noteId \"text\""),
     (
@@ -94,7 +95,7 @@ pub fn statement(line: Line) -> Result<Stmt> {
     if let Some(name) = head.text.strip_prefix('@') {
         let Some(&(_, min, max, usage)) = DIRECTIVES.iter().find(|d| d.0 == name) else {
             return Err(head.error(format!(
-                "Unknown directive `{}`; use @token, @style, @set, @del, @move, @order, @in or a note directive (@note, @reply, @note-set, @resolve, @note-del)",
+                "Unknown directive `{}`; use @token, @style, @set, @del, @move, @order, @dup, @in or a note directive (@note, @reply, @note-set, @resolve, @note-del)",
                 head.text
             )));
         };

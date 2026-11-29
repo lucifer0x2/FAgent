@@ -118,6 +118,7 @@ pub fn round(state: &mut ProjectState, ops: &[Operation], tally: &mut Tally, at:
             if let Some(diff) = changed_difference(&delta, &changed) {
                 panic!("{at}: {diff}");
             }
+            assert_eq!(&delta.id_map, candidate.id_map(), "{at}: idMap");
             assert_rebuild_matches(state);
             assert_eq!(delta.revision, before.revision + 1);
             tally.accepted += 1;

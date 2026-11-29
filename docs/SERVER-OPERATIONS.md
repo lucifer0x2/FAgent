@@ -59,6 +59,37 @@ resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the b
 otherwise re-read those IDs with `find_nodes {ids}`. Storage validates every batch again, so a
 wrong rebase fails with `VALIDATION_FAILED` rather than writing bad data.
 
+## Duplicating a subtree: `duplicate_subtree`
+
+`{"op":"duplicate_subtree","id":"card","prefix":"v2-","parentId":"row","index":0}` copies
+`id` and its descendants (same kind, props and child order) as `prefix + id`; OCD writes it
+`@dup card v2- row 0`. It is applied at commit time on the stored state by one planner
+(`fagent_scene_input::validate::plan_duplicate`) and each engine's `create_node` path, so the
+stored operation stays the operation and idempotent replay is unchanged.
+
+- Placement: without `parentId` (or with the source's parent) and without `index` the copy
+  goes right after the source; under another parent without `index` it is appended.
+  `parentId` may lie inside the source subtree: the subtree is read before any write and
+  copied once.
+- Inside the copy, `links[].to` and `animations[].triggerNodeId` that name a node of the
+  source subtree point at its copy; other references are kept (and must still be valid where
+  the copy lands). `flowStart` is dropped (flow names are unique); notes are not copied. A
+  copied master is a new master with the same `component.name`; copied instances keep
+  `componentId` and `overrides`.
+- The result (and the dry run and a replay) carries `idMap`
+  `{"<opIndex>": {"<originalId>": "<newId>"}}`, omitted when no operation copied anything.
+  `changedIds` lists the copies and renumbered siblings.
+- Errors (`opIndex` set): a virtual `id` or `parentId` is `INSTANCE_CHILD_READONLY`; a
+  `prefix` that is not 1–127 of `[A-Za-z0-9_-]` is `INVALID_REQUEST` at
+  `operations[i].prefix` (storage: `VALIDATION_FAILED` field `prefix`); a missing source or a
+  subtree of more than 10,000 nodes fails on `id`; a copy id over 128 characters or one that
+  already exists fails on `prefix` with the node named; note-id collisions, parents, depth
+  and index fail as for `create_node`. The project node cap still applies.
+- Scoped batches (`pageIds`): the source and destination pages must be guarded; copying a
+  page or root frame, or onto a page, is `SCOPED_OPERATION_UNSUPPORTED`.
+- `concurrent`: this batch's copies are created ids, so deleting a copy later in the batch is
+  not a `deleted` write; another commit's copy is reported by its copy root only.
+
 ## Notes
 
 Design intent the props cannot carry (behavior, constraints, effects the renderer lacks) is a
@@ -133,7 +164,8 @@ Versioned backup/export/import/restore are public **storage APIs**, documented i
 `apply_batch` and `import_asset` answer with the same top-level commit fields:
 `projectId`, `committedRevision`, `changedIds`, `renderStatus` and `replayed`; a batch that
 deletes noted nodes adds the optional `deletedNoteIds` (sorted, omitted when empty; notes
-recreated later in the same batch are excluded).
+recreated later in the same batch are excluded), and one with `duplicate_subtree` adds
+`idMap` (see [Duplicating a subtree](#duplicating-a-subtree-duplicate_subtree)).
 `import_asset` adds `asset` (the stored metadata) and still repeats the commit
 fields under `result`, the earlier nested shape, so existing clients keep working.
 Read `committedRevision` at the top level for the next `expectedRevision`

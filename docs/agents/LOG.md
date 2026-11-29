@@ -169,3 +169,9 @@ Append-only. Rules for entries:
 ### Large-board zoom and pan follow-up — 2026-11-28
 
 - Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
+
+### Task 51 (duplicate_subtree) — 2026-11-30
+
+- Assignment (orchestrator, user away): implement FB-41 as [Task 51](../../tasks/51-duplicate-subtree.md) on `feat/duplicate-subtree` from `fix/feedback-overrides` (rebased onto `d840235`).
+- Decisions (orchestrator acting for the user; open to revision): one apply-time planner shared by `Candidate` and node-memory; ids `prefix + id`; links and hover triggers inside the copy remapped, `flowStart` dropped, no notes; masters copied as new masters; result `idMap` per operation index; 10,000 nodes per op; scoped mode rejects page and root-frame copies.
+- Result: JSON op, OCD `@dup`, `idMap` on commit/dry run/replay, scoped guard and same-batch-delete fix done; details and verification in the task's "Result". `tools/list` fits its cap by dropping the redundant `minLength: 1` of the shared id schemas (32,752 B to 32,400 B).
