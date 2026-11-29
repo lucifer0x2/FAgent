@@ -96,6 +96,7 @@ pub(crate) fn build(
                 .into(),
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
+            clip_authored: p.clip == Some(true),
             radius: p.radius.as_ref().map_or(Sides::All(0.0), |r| match r {
                 Sides::All(v) => Sides::All(*v),
                 _ => Sides::Each(r.each()),

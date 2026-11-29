@@ -415,7 +415,7 @@ Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted onl
 | `limit` | 1–200 nodes per page, default 200. |
 | `budget` | 1,024–65,536 bytes of `structuredContent` per page. **Omitted means no byte cap**, which is the v1 behaviour. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
 | `cursor` | `nextCursor` of the previous page; repeat `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
-| `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` items: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
+| `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items, counted together: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
 
 Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
@@ -475,10 +475,17 @@ an exception, including component source notes for virtual instance descendants.
 
 Render jobs append `TEXT_CONTENT_OUTSIDE_BOX` from immutable measured line advance
 and optional glyph `inkBounds`, including ancestor clips. Bounded examples omit
-source text. Each item names its job with `sourceSceneKey`; the job adds one
+source text. Severity: advance past the own box, ink past it by more than
+`max(1.5 px, 0.1 × fontSize)` on an edge, or a cut by a default clip or the text's
+own clip is a warning; smaller ink-only overhang is info with `inkOnly: true` and
+`inkTolerance` (1 px snug or 0.5 px floor stays silent); text that fits its box and is
+cut only by ancestors whose `clip: true` is authored (scene `clipAuthored`) is the info
+`TEXT_CLIPPED_BY_ANCESTOR` with the same fields (`docs/TEXT-INK-DIAGNOSTICS-FIX.md`).
+Each item names its job with `sourceSceneKey`; the job adds one
 `TEXT_OVERFLOW_SUMMARY` (`sourceSceneKey`, `reportedNodes`, `omittedNodes`) that
 carries the full scene/font/asset-manifest/viewport/theme/state `provenance` once.
-The job's scene stores every item up to 500 (the summary counts the rest as
+The job's scene stores every item up to 500, warnings first and node order within a
+severity, so caps drop info before any warning (the summary counts the rest as
 `omittedNodes`); the render record and context reads show the first 12 with
 `reportedNodes` ≤ 12, as before, and `inspect_layout` pages all stored items with
 `diagnosticsOffset`/`diagnosticsLimit`, its `nodeIds` filter reaching any of them.
@@ -493,8 +500,9 @@ These advisories never make a read fail on their own. In context (and in
 `inspect_layout` given an explicit `budget`) they may use at most `budget / 4`
 bytes (16 KiB at the 64 KiB default). Larger sets are compacted, first step that
 fits: (1) summaries drop `provenance`; (2) items keep only `code, severity, nodeId,
-sourceSceneKey, intentionalOverflow, outsideLineCount, inkEvidence`; (3) the fewest
-items are dropped, round-robin across jobs in viewport order; (4) one read-wide
+sourceSceneKey, intentionalOverflow, outsideLineCount, inkEvidence` and, when
+present, `inkOnly, inkTolerance`; (3) the fewest items are dropped, info before any
+warning, round-robin across jobs in viewport order within a severity; (4) one read-wide
 summary with the total `omittedNodes`. Compacted summaries carry
 `compaction {step, droppedNodes, retrieve}`, and `reportedNodes`/`omittedNodes`
 describe what this read shows. Compaction depends only on the jobs and the budget,
