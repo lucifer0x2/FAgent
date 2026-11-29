@@ -264,3 +264,26 @@ fn dash_placement_and_corners_do_not_depend_on_the_device_scale() {
     }
     assert!(worst < 48.0, "0.5x differs from 1x downsampled by {worst}");
 }
+
+#[test]
+fn a_ring_without_a_hole_draws_the_solid_square() {
+    // 6x6 box, inside width 4: the centreline is non-empty but the ring has no hole.
+    let b = [4.0, 4.0, 6.0, 6.0];
+    let solid = draw(
+        b,
+        stroke(json!([4, 4, 4, 4]), "inside", None),
+        0.0,
+        14.0,
+        14.0,
+    )
+    .0;
+    let dashed = draw(
+        b,
+        stroke(json!([4, 4, 4, 4]), "inside", Some([4.0, 2.0])),
+        0.0,
+        14.0,
+        14.0,
+    )
+    .0;
+    assert_eq!(dashed, solid);
+}

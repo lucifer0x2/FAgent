@@ -33,8 +33,13 @@ pub(crate) fn paint<P: Painter>(
         e.outer.x1 - h,
         e.outer.y1 - h,
     );
-    if mid.width() <= 0.0 || mid.height() <= 0.0 {
-        // The ring has no hole: nothing to run a dash along.
+    if mid.width() <= 0.0
+        || mid.height() <= 0.0
+        || e.inner.width() <= 0.0
+        || e.inner.height() <= 0.0
+    {
+        // The ring has no hole: nothing to run a dash along (and a dash would notch the
+        // filled square at its corners).
         return stroke::ring(p, e, c, alpha);
     }
     if period * device_scale < MIN_PERIOD_PX
