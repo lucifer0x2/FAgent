@@ -248,3 +248,22 @@ async fn set_overrides_merges_per_descendant() {
         json!({"b/t":{"text":"Deep","visible":false}})
     );
 }
+
+/// `overrides=null` with descendant writes in one statement clears the stored overrides of
+/// other descendants instead of merging into them.
+#[tokio::test]
+async fn set_overrides_null_clears_before_descendant_writes() {
+    let s = Server::start().await;
+    let p = fixture(&s).await;
+    let source = r#"@set i_card overrides=null b.visible=false"#;
+    let args = json!({"projectId":p,"expectedRevision":1,"idempotencyKey":"null","source":source});
+    let result = s.call("apply_batch", args).await;
+    assert_eq!(result["committedRevision"], 2, "{result}");
+    let read = s
+        .call("get_subtree", json!({"projectId":p,"nodeId":"i_card"}))
+        .await;
+    assert_eq!(
+        read["nodes"][0]["props"]["overrides"],
+        json!({"b":{"visible":false}})
+    );
+}

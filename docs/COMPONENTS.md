@@ -40,7 +40,8 @@ past its edge. Full authoring rules are in `skill://fagent/props.md`. Render, in
 with stable virtual IDs such as `row3/cmpRow-q`; writes to those IDs fail with
 `INSTANCE_CHILD_READONLY`. Change the instance's `props.overrides`: `update_node`
 replaces the whole object unless `merge:true`; OCD `@set x overrides={…}` merges per
-descendant (`"<id>":null` removes one, `overrides=null` clears all, `{}` changes nothing).
+descendant (`"<id>":null` removes one, `overrides=null` clears all before the statement's
+descendant writes such as `t.text=`, `{}` changes nothing).
 
 In a row or column with `align:"stretch"` whose cross size hugs its content, a
 cross-axis `fill` (`height:"fill"` in a row) stretches the child to the line. This is
