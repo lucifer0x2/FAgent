@@ -3,7 +3,7 @@ use serde_json::json;
 
 fn ours(ops: Value, changed: &[&str], gone: &[&str]) -> Writes {
     let changed: Vec<String> = changed.iter().map(|s| s.to_string()).collect();
-    batch_writes(&ops, &changed, |id| !gone.contains(&id))
+    batch_writes(&ops, &changed, &[] as &[String], |id| !gone.contains(&id))
 }
 
 fn run(base: u64, commits: &[(u64, Value)], ours: &Writes) -> BatchResult {
@@ -208,4 +208,34 @@ fn strict_requires_a_base_and_checks_are_mode_dependent() {
     assert!(strict.check(5, true).is_ok());
     assert_eq!(strict.history_after(3, true), Some(3));
     assert_eq!(lww.history_after(3, false), None);
+}
+
+#[test]
+fn duplicates_list_the_copy_root_and_copies_are_not_deletes() {
+    let ops = json!([{"op":"duplicate_subtree","id":"card","prefix":"v2-","index":1},
+        {"op":"delete_subtree","id":"v2-label"},
+        {"op":"duplicate_subtree","id":"row","prefix":"c-"}]);
+    let pairs = writes::operation_writes(&ops).unwrap();
+    assert_eq!(
+        pairs,
+        [
+            ("v2-card".to_owned(), "created".to_owned()),
+            ("v2-card".into(), "placement".into()),
+            ("v2-label".into(), "deleted".into()),
+            ("c-row".into(), "created".into()),
+        ]
+    );
+    assert!(writes::operation_writes(&json!([{"op":"duplicate_subtree","id":"a"}])).is_none());
+    // A copied descendant removed with its deleted copy root is no `deleted` write.
+    let ops = json!([{"op":"duplicate_subtree","id":"card","prefix":"v2-"},
+        {"op":"delete_subtree","id":"v2-card"}]);
+    let changed: Vec<String> = ["v2-card", "v2-label"].map(Into::into).to_vec();
+    let deleted = |writes: Writes| -> Vec<String> {
+        let gone = writes.into_iter().filter(|(_, key)| key == "deleted");
+        gone.map(|(id, _)| id).collect()
+    };
+    let with = batch_writes(&ops, &changed, &changed, |_| false);
+    assert_eq!(deleted(with), ["v2-card"]);
+    let without = batch_writes(&ops, &changed, &[] as &[String], |_| false);
+    assert_eq!(deleted(without), ["v2-card", "v2-label"]);
 }

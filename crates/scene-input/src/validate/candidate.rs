@@ -1,5 +1,6 @@
 use super::values::*;
 use crate::{error::*, model::*};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone)]
 pub struct Candidate {
@@ -14,6 +15,10 @@ pub struct Candidate {
     pub(super) deleted: BTreeSet<String>,
     /// Note IDs removed with a node deleted by this batch (`cascade_notes`).
     pub(super) cascaded_notes: BTreeSet<String>,
+    /// Operations applied so far: the index of the next one.
+    pub(super) applied: usize,
+    /// `duplicate_subtree` id maps by operation index (`BatchResult::id_map`).
+    pub(super) id_map: IdMap,
 }
 impl Candidate {
     pub fn from_snapshot(s: &Snapshot) -> Self {
@@ -42,7 +47,15 @@ impl Candidate {
             notes: s.notes.iter().cloned().map(|x| (x.id.clone(), x)).collect(),
             deleted: BTreeSet::new(),
             cascaded_notes: BTreeSet::new(),
+            applied: 0,
+            id_map: IdMap::new(),
         }
+    }
+
+    /// Per `duplicate_subtree` operation index (counted over [`Self::apply`] calls),
+    /// each original id and its copy: `BatchResult::id_map`.
+    pub fn id_map(&self) -> &IdMap {
+        &self.id_map
     }
 
     /// Notes removed because this batch deleted their anchor node and not recreated,
@@ -126,7 +139,44 @@ impl Candidate {
         }
         Ok(())
     }
+    fn create(
+        &mut self,
+        key: &str,
+        kind: &NodeKind,
+        parent_id: Option<&str>,
+        props: &Value,
+        index: Option<usize>,
+        changed: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        id(key)?;
+        if self.nodes.contains_key(key) {
+            return Err(super::structural::duplicate_node(key));
+        }
+        if self.notes.contains_key(key) {
+            return Err(StorageError::validation(
+                "id",
+                "ID already belongs to a note",
+            ));
+        }
+        let parent_id = parent_id.map(str::to_owned);
+        self.nodes.insert(
+            key.to_owned(),
+            Node {
+                id: key.to_owned(),
+                kind: kind.clone(),
+                parent_id: parent_id.clone(),
+                props: props.clone(),
+                sort_key: 0,
+            },
+        );
+        self.node(&self.nodes[key])?;
+        self.place(key, parent_id, index, changed)?;
+        changed.insert(key.to_owned());
+        Ok(())
+    }
     pub fn apply(&mut self, op: &Operation, changed: &mut BTreeSet<String>) -> Result<()> {
+        let at = self.applied;
+        self.applied += 1;
         self.instance_write_guard(op)?;
         match op {
             Operation::CreateNode {
@@ -135,30 +185,19 @@ impl Candidate {
                 parent_id,
                 props,
                 index,
+            } => self.create(key, kind, parent_id.as_deref(), props, *index, changed)?,
+            Operation::DuplicateSubtree {
+                id: key,
+                prefix,
+                parent_id,
+                index,
             } => {
-                id(key)?;
-                if self.nodes.contains_key(key) {
-                    return Err(super::structural::duplicate_node(key));
+                let plan = super::plan_duplicate(self, key, prefix, parent_id.as_deref(), *index)?;
+                for c in &plan.copies {
+                    let parent = c.parent_id.as_deref();
+                    self.create(&c.id, &c.kind, parent, &c.props, c.index, changed)?;
                 }
-                if self.notes.contains_key(key) {
-                    return Err(StorageError::validation(
-                        "id",
-                        "ID already belongs to a note",
-                    ));
-                }
-                self.nodes.insert(
-                    key.clone(),
-                    Node {
-                        id: key.clone(),
-                        kind: kind.clone(),
-                        parent_id: parent_id.clone(),
-                        props: props.clone(),
-                        sort_key: 0,
-                    },
-                );
-                self.node(&self.nodes[key])?;
-                self.place(key, parent_id.clone(), *index, changed)?;
-                changed.insert(key.clone());
+                self.id_map.insert(at, plan.id_map);
             }
             Operation::UpdateNode {
                 id: key,

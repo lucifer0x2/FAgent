@@ -50,11 +50,12 @@ pub fn invalid_operation(operations: &[Value]) -> Option<usize> {
 pub fn tools() -> Vec<Tool> {
     catalog().0.clone()
 }
+// No `minLength`: the `+` patterns already reject "" (fewer `tools/list` bytes).
 fn id() -> Value {
-    json!({"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"})
+    json!({"type":"string","maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"})
 }
 fn node_id() -> Value {
-    json!({"type":"string","minLength":1,"maxLength":1160,"pattern":"^[A-Za-z0-9_/-]+$"})
+    json!({"type":"string","maxLength":1160,"pattern":"^[A-Za-z0-9_/-]+$"})
 }
 fn count(max: u64) -> Value {
     json!({"type":"integer","minimum":1,"maximum":max})

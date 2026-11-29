@@ -35,6 +35,8 @@ impl ScopedResources {
             notes: BTreeMap::new(),
             deleted: Default::default(),
             cascaded_notes: Default::default(),
+            applied: 0,
+            id_map: Default::default(),
         };
         let themes = candidate.validate_tokens()?;
         Ok(Self { candidate, themes })

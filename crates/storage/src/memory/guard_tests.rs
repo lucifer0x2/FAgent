@@ -144,7 +144,14 @@ fn cases() -> Vec<Value> {
         json!([{"op":"update_note","id":"note","nodeId":"r1"}]),
         json!([{"op":"delete_note","id":"note"}]),
         json!([{"op":"create_note","id":"n2","nodeId":"r1","text":"x"},{"op":"delete_subtree","id":"r1"}]),
+        json!([{"op":"duplicate_subtree","id":"r1","prefix":"c-"}]),
+        json!([{"op":"duplicate_subtree","id":"r1","prefix":"c-","parentId":"f2"}]),
+        json!([{"op":"duplicate_subtree","id":"r1","prefix":"c-","parentId":"p2"}]),
+        json!([{"op":"duplicate_subtree","id":"tail","prefix":"c-"}]),
+        json!([{"op":"duplicate_subtree","id":"p2","prefix":"c-"}]),
+        json!([{"op":"duplicate_subtree","id":"r1","prefix":"c-"},{"op":"delete_subtree","id":"c-r1"}]),
         // Rejected by validation: per-operation and end-of-batch.
+        json!([{"op":"duplicate_subtree","id":"r1","prefix":"a b"}]),
         json!([{"op":"update_node","id":"missing","props":{"name":"No"}}]),
         json!([{"op":"update_node","id":"r1","props":{"width":-1}}]),
         json!([{"op":"update_node","id":"r1","props":{"fill":{"tokenId":"missing"}}}]),
@@ -306,6 +313,31 @@ fn format(golden: &Value) -> String {
         items(&golden["errors"], &|error| format!("    {}", line(error))),
         items(&golden["cases"], &case),
     )
+}
+
+/// Scoped `duplicate_subtree`: the source and destination pages are guarded; a copy of
+/// a page or root frame, or one placed on a page, is a new root and needs strict mode.
+#[test]
+fn duplicates_guard_both_pages_and_never_add_roots() {
+    let (before, ..) = fixture();
+    let engine = engine();
+    let project = engine.load(before.clone()).unwrap();
+    let check = |operations: Value, pages: &[&str]| {
+        let operations = ops(operations);
+        let prepared = ready(project.begin(before.revision, &operations));
+        let request = request(&before, before.revision, &operations);
+        let pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
+        public(guard::check(&prepared, &request, &pages, &[])).map_err(|e| e["code"].clone())
+    };
+    let dup = |id: &str, parent: Option<&str>| json!([{"op":"duplicate_subtree","id":id,"prefix":"c-","parentId":parent}]);
+    let unsupported = Err(json!("SCOPED_OPERATION_UNSUPPORTED"));
+    assert_eq!(check(dup("r1", None), &["p1"]), Ok(()));
+    assert_eq!(check(dup("r1", None), &["p2"]), unsupported);
+    assert_eq!(check(dup("r1", Some("f2")), &["p1"]), unsupported);
+    assert_eq!(check(dup("r1", Some("f2")), &["p1", "p2"]), Ok(()));
+    assert_eq!(check(dup("r1", Some("p2")), &["p1", "p2"]), unsupported);
+    assert_eq!(check(dup("tail", None), &["p1"]), unsupported);
+    assert_eq!(check(dup("p2", None), &["p1", "p2"]), unsupported);
 }
 
 #[test]
