@@ -151,6 +151,8 @@ order and authored dimensions in each layout. Check both sides of each threshold
   `export_nodes {projectId, nodeIds}` and download each file `url` over HTTP
   right away instead of rebuilding it in code or cropping a frame PNG. Pass
   `settings` (e.g. `[{"scale":2}]`) to export any other node the same way.
+  Skip nodes reported `hidden:true` (and their descendants): they have no box,
+  so their export fails with `EMPTY_BOUNDS`.
   Prefer `[{"format":"svg"}]` for icons, logos and shapes: one self-contained
   vector file. Text in SVG is not outlined (`SVG_TEXT_NOT_OUTLINED`);
   production export embeds the used font bytes. Compare the actual job diagnostics
