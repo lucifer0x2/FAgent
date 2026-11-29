@@ -192,7 +192,8 @@ impl Candidate {
                 parent_id,
                 index,
             } => {
-                let plan = super::plan_duplicate(self, key, prefix, parent_id.as_deref(), *index)?;
+                let (parent, max) = (parent_id.as_deref(), MAX_NODES);
+                let plan = super::plan_duplicate(self, key, prefix, parent, *index, max)?;
                 for c in &plan.copies {
                     let parent = c.parent_id.as_deref();
                     self.create(&c.id, &c.kind, parent, &c.props, c.index, changed)?;

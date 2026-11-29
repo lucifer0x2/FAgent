@@ -47,11 +47,12 @@ pub(crate) fn operation_writes(operations: &Value) -> Option<Vec<(String, String
             }
             "reparent_node" | "reorder_node" => out.extend(pair(id, "placement")),
             "delete_subtree" => out.extend(pair(id, "deleted")),
-            // History holds no id map: only the copy root is listed.
+            // History holds no id map: only the copy root is listed. Without `parentId`
+            // the copy is inserted right after its source, a placement like an index.
             "duplicate_subtree" => {
                 let copy = format!("{}{}", op["prefix"].as_str()?, id.as_str()?);
                 out.push((copy.clone(), "created".to_owned()));
-                if !op["index"].is_null() {
+                if !op["index"].is_null() || op["parentId"].is_null() {
                     out.push((copy, "placement".to_owned()));
                 }
             }

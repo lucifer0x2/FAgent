@@ -307,8 +307,8 @@ by node and key: writes of later commits that this batch overwrote; `key` is a p
 `placement`, `created` or `deleted`, or `token`/`style`/`note` for those ids) and
 `concurrentTotal`, computed from durable commit history so every engine and commit path
 reports the same pairs (history keeps no id map, so another commit's `duplicate_subtree`
-lists only its copy root as `created`); history no longer retained (or over 1,000 commits /
-8 MiB) gives `concurrentUnknown: true` instead. Renumbered siblings are a side effect, never a pair.
+lists only its copy root as `created`, plus `placement` without `parentId` or with `index`);
+history no longer retained (or over 1,000 commits / 8 MiB) gives `concurrentUnknown: true` instead. Renumbered siblings are a side effect, never a pair.
 Only invalid batches reject: missing/deleted nodes or parents, cycles, components in use,
 schema/props/validation errors, virtual-child writes and limits; their errors name the node,
 field and current value. `strict:true` (requires `expectedRevision`) keeps the optimistic

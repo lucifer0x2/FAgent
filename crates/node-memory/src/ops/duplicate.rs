@@ -16,7 +16,8 @@ impl Txn<'_> {
         index: Option<usize>,
     ) -> Result<()> {
         checks::not_virtual(id, parent_id)?;
-        let plan = plan_duplicate(&*self.store, id, prefix, parent_id, index)?;
+        let max = self.max_nodes;
+        let plan = plan_duplicate(&*self.store, id, prefix, parent_id, index, max)?;
         for c in &plan.copies {
             let parent = c.parent_id.as_deref();
             self.create(&c.id, &c.kind, parent, &c.props, c.index)?;

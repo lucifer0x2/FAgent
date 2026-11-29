@@ -7,13 +7,14 @@
 //! taken before any write, so a destination inside the source subtree copies it once.
 //!
 //! Inside the copy, `links[].to` and `animations[].triggerNodeId` naming a node of the
-//! source subtree point at its copy; other references are kept. `flowStart` is dropped
+//! source subtree point at its copy; other references are kept (an outside trigger only
+//! where it is still an ancestor of the copy, else the plan fails). `flowStart` is dropped
 //! (flow names are unique) and notes are not copied. A copied master is a new master
 //! with the same name; instances keep `componentId` and `overrides`.
 use super::{structural, Lookup};
 use crate::{error::*, model::*};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 #[path = "duplicate_tests.rs"]
@@ -48,25 +49,32 @@ pub struct DuplicatePlan {
 ///
 /// Without `parentId` (or with the source's own parent) and without `index` the copy
 /// goes right after the source; under another parent without `index` it is appended.
+/// `max_nodes` is the engine's project node cap: the copies must fit under it now, so a
+/// batch of large copies stops at the first one that overflows.
 pub fn plan_duplicate(
     lookup: &dyn Lookup,
     id: &str,
     prefix: &str,
     parent_id: Option<&str>,
     index: Option<usize>,
+    max_nodes: usize,
 ) -> Result<DuplicatePlan> {
     check_prefix(prefix)?;
     let source = lookup
         .node(id)
         .ok_or_else(|| structural::missing_node(id))?;
-    let count = 1 + lookup.descendants(id).len();
+    let nodes = preorder(lookup, source);
+    let count = nodes.len();
     if count > MAX_DUPLICATE_NODES {
         let message = format!(
             "Subtree has {count} nodes; duplicate_subtree copies at most {MAX_DUPLICATE_NODES}"
         );
         return Err(on(StorageError::validation("id", &message), id));
     }
-    let nodes = preorder(lookup, source);
+    if lookup.node_count() + count > max_nodes {
+        let message = format!("Project exceeds {max_nodes} authored nodes");
+        return Err(StorageError::validation("nodes", &message));
+    }
     let mut id_map = BTreeMap::new();
     for node in &nodes {
         let new = format!("{prefix}{}", node.id);
@@ -83,11 +91,21 @@ pub fn plan_duplicate(
             error.field = Some("prefix".into());
             return Err(error);
         }
+        if lookup.note(&new).is_some() {
+            let message = format!(
+                "Copy id `{new}` of `{}` already belongs to a note; use another prefix",
+                node.id
+            );
+            return Err(on(StorageError::validation("prefix", &message), &new));
+        }
         id_map.insert(node.id.clone(), new);
     }
     let parent = parent_id
         .map(str::to_owned)
         .or_else(|| source.parent_id.clone());
+    if let Some(parent) = parent.as_deref() {
+        check_outside_triggers(lookup, &nodes, &id_map, parent)?;
+    }
     let beside = parent_id.is_none() || parent_id == source.parent_id.as_deref();
     let index = index.or_else(|| beside.then(|| position(lookup, source) + 1));
     let copies = nodes
@@ -147,6 +165,42 @@ fn position(lookup: &dyn Lookup, source: &Node) -> usize {
     };
     let found = siblings.iter().position(|n| n.id == source.id);
     found.unwrap_or(siblings.len())
+}
+
+/// An `animations[].triggerNodeId` outside the source subtree is kept, so its target
+/// must still be a strict ancestor of the copy: the destination `parent` or one of its
+/// ancestors. A missing `parent` is left to `create_node`'s parent check.
+fn check_outside_triggers(
+    lookup: &dyn Lookup,
+    nodes: &[&Node],
+    id_map: &BTreeMap<String, String>,
+    parent: &str,
+) -> Result<()> {
+    if lookup.node(parent).is_none() {
+        return Ok(());
+    }
+    let mut above = BTreeSet::new();
+    let mut next = Some(parent);
+    while let Some(id) = next.filter(|id| above.insert(*id)) {
+        next = lookup.node(id).and_then(|n| n.parent_id.as_deref());
+    }
+    for node in nodes {
+        let animations = node.props.get("animations").and_then(Value::as_array);
+        for (i, animation) in animations.into_iter().flatten().enumerate() {
+            let trigger = animation.get("triggerNodeId").and_then(Value::as_str);
+            let Some(trigger) = trigger.filter(|t| !id_map.contains_key(*t)) else {
+                continue;
+            };
+            if !above.contains(trigger) {
+                let message = format!(
+                    "Copy `{}` of `{}` keeps animations[{i}].triggerNodeId `{trigger}`, which is not an ancestor of `{parent}`; place the copy inside `{trigger}` or remove the trigger first",
+                    id_map[&node.id], node.id
+                );
+                return Err(on(StorageError::validation("parentId", &message), &node.id));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The props of a copy: references into the source subtree remapped, `flowStart` dropped.

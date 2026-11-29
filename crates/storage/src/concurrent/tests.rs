@@ -214,7 +214,8 @@ fn strict_requires_a_base_and_checks_are_mode_dependent() {
 fn duplicates_list_the_copy_root_and_copies_are_not_deletes() {
     let ops = json!([{"op":"duplicate_subtree","id":"card","prefix":"v2-","index":1},
         {"op":"delete_subtree","id":"v2-label"},
-        {"op":"duplicate_subtree","id":"row","prefix":"c-"}]);
+        {"op":"duplicate_subtree","id":"row","prefix":"c-"},
+        {"op":"duplicate_subtree","id":"row","prefix":"d-","parentId":"list"}]);
     let pairs = writes::operation_writes(&ops).unwrap();
     assert_eq!(
         pairs,
@@ -223,6 +224,8 @@ fn duplicates_list_the_copy_root_and_copies_are_not_deletes() {
             ("v2-card".into(), "placement".into()),
             ("v2-label".into(), "deleted".into()),
             ("c-row".into(), "created".into()),
+            ("c-row".into(), "placement".into()),
+            ("d-row".into(), "created".into()),
         ]
     );
     assert!(writes::operation_writes(&json!([{"op":"duplicate_subtree","id":"a"}])).is_none());

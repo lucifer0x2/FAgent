@@ -85,10 +85,13 @@ pub(crate) fn check(
                     "Root-frame deletion, reparent or reorder requires strict mode",
                 ));
             }
-            // A copy of a page or root frame, or one placed on a page, is a new root.
-            DuplicateSubtree { .. }
-                if is_page(before, id)
-                    || is_root(before, id)
+            // A copy of a page or root frame (including one this batch created), or one
+            // placed on a page, is a new root, possibly inserted mid-list.
+            DuplicateSubtree { prefix, .. }
+                if [before, after]
+                    .into_iter()
+                    .any(|view| is_page(view, id) || is_root(view, id))
+                    || is_root(after, &format!("{prefix}{id}"))
                     || parent.is_some_and(|p| is_page(after, p)) =>
             {
                 return Err(unsupported(

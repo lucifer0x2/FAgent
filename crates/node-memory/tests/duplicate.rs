@@ -3,7 +3,7 @@
 //! (renumbered siblings included) and every error, message and node context included.
 mod support;
 
-use fagent_node_memory::{Delta, Operation, ProjectState};
+use fagent_node_memory::{Delta, Limits, Operation, ProjectState};
 use fagent_scene_input::NodeKind;
 use serde_json::json;
 use support::oracle::Expected;
@@ -124,6 +124,13 @@ fn every_error_matches_the_reference() {
         text: "x".into(),
         author: None,
     };
+    // `gt` triggers on `g`, which is no ancestor of a copy under `f2`.
+    let hover = update(
+        "gt",
+        json!({"animations":[{"name":"fade","on":"hover","triggerNodeId":"g",
+            "duration":200,"keyframes":[{"opacity":0.5}]}]}),
+        true,
+    );
     let long = "p".repeat(127);
     let cases: Vec<(Vec<Operation>, &str, Option<&str>)> = vec![
         (
@@ -164,7 +171,12 @@ fn every_error_matches_the_reference() {
         (
             vec![note, duplicate("g", "d-", None, None)],
             "VALIDATION_FAILED",
-            Some("id"),
+            Some("prefix"),
+        ),
+        (
+            vec![hover, duplicate("gt", "d-", Some("f2"), None)],
+            "VALIDATION_FAILED",
+            Some("parentId"),
         ),
         (
             vec![duplicate("g", "d-", Some("nowhere"), None)],
@@ -207,4 +219,25 @@ fn copies_of_copies_stack_their_prefixes() {
     same_acceptance(&mut state, &ops);
     let delta = same_acceptance(&mut state, &[duplicate("c0-p1", "x", None, None)]);
     assert_eq!(delta.id_map[&0]["c0-gt"], "xc0-gt");
+}
+
+#[test]
+fn a_copy_over_the_node_cap_fails_on_its_operation_before_any_create() {
+    let snapshot = small();
+    // Room for 8 more authored nodes: `a` (1) fits, then the page `p1` (8) does not.
+    let limits = Limits {
+        max_nodes: snapshot.nodes.len() + 8,
+    };
+    let mut state = ProjectState::from_snapshot_with(snapshot, limits).unwrap();
+    let ops = [
+        duplicate("a", "x-", None, None),
+        duplicate("p1", "d-", None, None),
+    ];
+    let error = state.apply(&ops).expect_err("over the cap");
+    assert_eq!(error.field.as_deref(), Some("nodes"), "{}", brief(&error));
+    assert_eq!(error.op_index, Some(1));
+    assert!(error
+        .message
+        .contains(&format!("exceeds {}", limits.max_nodes)));
+    assert!(state.node("x-a").is_none());
 }
