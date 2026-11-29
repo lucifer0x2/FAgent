@@ -16,6 +16,12 @@ pub fn scene(frame: &Value, node_id: &str) -> Result<Value> {
     let (Some(x), Some(y), Some(width), Some(height)) = (x, y, width, height) else {
         return Err(ApiError::new("WORKER_FAILED", "Scene node has no bounds"));
     };
+    if root["hidden"] == true {
+        return Err(ApiError::new(
+            "EMPTY_BOUNDS",
+            "Node is hidden (visible:false) and takes no layout space",
+        ));
+    }
     if width <= 0.0 || height <= 0.0 {
         return Err(ApiError::new(
             "EMPTY_BOUNDS",
@@ -89,5 +95,15 @@ mod tests {
     fn zero_size_node_is_empty_bounds() {
         let frame = json!({"provenance":{},"nodes":[node("line", None, 0.0, 0.0, 0.0, 20.0)]});
         assert_eq!(scene(&frame, "line").unwrap_err().0.code, "EMPTY_BOUNDS");
+    }
+
+    #[test]
+    fn hidden_node_is_empty_bounds_with_its_own_message() {
+        let mut ghost = node("ghost", None, 0.0, 0.0, 0.0, 0.0);
+        ghost["hidden"] = json!(true);
+        let frame = json!({"provenance":{},"nodes":[ghost]});
+        let error = scene(&frame, "ghost").unwrap_err().0;
+        assert_eq!(error.code, "EMPTY_BOUNDS");
+        assert!(error.message.contains("visible:false"), "{}", error.message);
     }
 }

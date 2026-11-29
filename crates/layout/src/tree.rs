@@ -63,6 +63,11 @@ pub(crate) fn build(
         };
         stack::apply(&mut style, layout, insets);
     }
+    // A hidden node takes no layout space (CSS `display:none`); the scene root keeps its
+    // viewport box. Taffy lays the subtree out as zero boxes and never measures its text.
+    if !root && p.visible == Some(false) {
+        style.display = Display::None;
+    }
     let hugs = root && root_hugs_height(p, input.viewport.width);
     if root {
         style.size = Size {

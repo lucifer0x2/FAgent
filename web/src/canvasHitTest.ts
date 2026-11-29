@@ -5,7 +5,8 @@ export function hitTest(scene: Scene, x: number, y: number) {
   const inside = (b: { x: number; y: number; width: number; height: number }) =>
     x >= b.x && y >= b.y && x <= b.x + b.width && y <= b.y + b.height;
   return [...scene.nodes].reverse().find((node) => {
-    if (!inside(node.bounds)) return false;
+    // Hidden nodes (`visible:false`) carry `hidden` down their subtree and are never hit.
+    if (node.hidden || !inside(node.bounds)) return false;
     let parent = byId.get(node.parentId ?? "");
     let guard = 0;
     while (parent && guard++ <= scene.nodes.length) {

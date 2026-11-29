@@ -123,7 +123,12 @@ export function useWorkspaceView(input: Input) {
   const node = scene?.nodes.find((entry) => entry.id === input.nodeId);
   const computed: ComputedNode | undefined = vello
     ? inspection.computed
-    : node && { bounds: node.bounds, kind: node.kind, lines: node.lines.length };
+    : node && {
+        bounds: node.bounds,
+        kind: node.kind,
+        lines: node.lines.length,
+        hidden: node.hidden,
+      };
   const source = vello
     ? inspection.source
     : scene && {

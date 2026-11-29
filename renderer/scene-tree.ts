@@ -149,6 +149,8 @@ export function indexScene(scene: Scene, resources: Resources): SceneTree {
       );
     }
     tree.units.set(n.id, units);
+    // A hidden subtree (`visible:false`) paints nothing and never widens an ancestor.
+    if (n.hidden) extent = null;
     tree.extent.set(n.id, extent);
     return extent;
   };
