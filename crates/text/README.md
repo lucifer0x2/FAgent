@@ -105,6 +105,11 @@ signed advance; glyphs are not moved or painted into this extra metric area.
 - Width/fit uses **ceil64**, not the old spike round64. LF/CR normalization, only
   TAB/FF/VT/ASCII-space collapse, NBSP/NNBSP/WJ/BOM word gluing, and emergency
   grapheme breaks match the current renderer algorithm. Empty paragraphs persist.
+- `maxLines` keeps the first N wrapped lines (height N × lineHeight). With
+  `textOverflow:"ellipsis"` and a cut, `ellipsize` ends line N with U+2026 (`...` when
+  the cmap lacks it): longest fitting grapheme prefix, trailing whitespace trimmed,
+  marker never transformed. Width also counts line N before the marker, so measuring
+  again at the reported width is a fixpoint. Nowrap is never cut horizontally.
 - Full upper/lower casing includes expansions and contextual Greek final sigma;
   capitalize uses simple single-scalar titlecase (ß/ﬃ stay unchanged), without
   lowercasing word tails. Canvas-only segment-separator normalization happens in

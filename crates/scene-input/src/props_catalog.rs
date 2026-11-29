@@ -103,7 +103,7 @@ use PropScope::{Any, Container, Frame, Image, Layer, Rendered, Text};
 pub const PROPS: &[PropSpec] = &[
     prop("component", Frame, false, "object {name: string}; reusable master, no links or animations in its subtree", &[]),
     prop("componentId", PropScope::Instance, true, "ID of a component frame", &[]),
-    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: text, fill, visible, styleId, assetId, name, stroke, shadow, states, opacity, radius, clip, textDecoration, textTransform, textAlign, letterSpacing, textWrap, width, height, minWidth, maxWidth, minHeight, maxHeight, layout (stroke and layout merge per key)", &[]),
+    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: see Components and instances", &[]),
     prop("theme", PropScope::Themed, false, "string: default or a theme declared by at least one token; nearest scoped ancestor wins over render/export fallback", &[]),
     prop("visible", Any, false, "boolean; false hides the node and its descendants", &[]),
     prop("name", Any, false, "string, at most 256 bytes", &["title"]),
@@ -129,6 +129,8 @@ pub const PROPS: &[PropSpec] = &[
     prop("textAlign", Text, false, "left (default), center or right; aligns measured lines in the box", &["textAlignHorizontal", "horizontalAlign", "text-align", "alignText"]),
     prop("textDecoration", Text, false, "none (default), underline or line-through; continuous ink (no skip-ink)", &["decoration", "textDecorationLine", "underline", "strikethrough"]),
     prop("textTransform", Text, false, "none (default), uppercase, lowercase or capitalize; preserves authored source text", &["textCase", "case", "text-transform", "uppercase", "capitalize"]),
+    prop("maxLines", Text, false, "integer 1..10000; hug height = lines × lineHeight", &["lineClamp", "numberOfLines"]),
+    prop("textOverflow", Text, false, "clip (default) or ellipsis; needs maxLines", &["truncate", "ellipsis"]),
     prop("fill", Any, false, "solid hex color, color token {\"tokenId\"} or fill style {\"styleId\"}; boxes also accept {type:\"linear\",angle?:180,stops:[[position,color],...]}, or {type:\"radial\",center?:[0.5,0.5],radius?:number|[rx,ry],stops}; 2..16 ordered stops 0..1, angle -360..360, center -10..10, radius >0..100000 px (omitted: farthest-corner ellipse). Text fill is solid; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient"]),
     prop("opacity", Any, false, "number 0..1 or number token; on a container, fades the subtree as one group (CSS opacity)", &["alpha"]),
     prop("clip", Any, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
@@ -182,10 +184,11 @@ pub const NODE_KINDS: [NodeKind; 7] = [
 #[cfg(test)]
 mod tests {
     #[test]
-    fn overrides_entry_lists_every_override_key() {
+    fn overrides_entry_points_to_the_generated_key_list() {
+        // props.md renders OVERRIDE_KEYS in "Components and instances" (checked by the
+        // server's props_doc tests); repeating them here would cost the doc budget twice.
         let value = super::prop_spec("overrides").unwrap().value;
-        for key in crate::instances::OVERRIDE_KEYS {
-            assert!(value.contains(&format!(" {key}")), "{key}");
-        }
+        assert!(value.contains("Keys: see Components and instances"));
+        assert!(!value.contains("textDecoration"));
     }
 }

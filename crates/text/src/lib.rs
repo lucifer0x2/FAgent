@@ -23,7 +23,7 @@ pub use measurer::FontSetMeasurer;
 pub use metrics::FontMetrics;
 pub use shaping::{PositionedGlyph, PositionedRun};
 pub use transform::transform_text;
-pub use wrap::wrap_text;
+pub use wrap::{ellipsize, wrap_text};
 // Re-export the exact outline API/version used by shaping for renderer integration.
 pub use skrifa::{DrawMemory, GlyphId, PathSink, ScalerFont};
 

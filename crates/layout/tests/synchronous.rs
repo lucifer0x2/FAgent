@@ -37,6 +37,9 @@ fn synchronous_scene_equals_batched_cache_with_responsive_wrap_and_typography() 
         assert_eq!(scene.provenance.scene_version, SCENE_VERSION);
         assert_eq!(scene.provenance.renderer_version, RENDERER_VERSION);
         assert!(measurer.0.iter().any(|r| r.width.is_none()), "nowrap");
+        let capped = scene.nodes.iter().find(|n| n.id == "text0-1").unwrap();
+        assert!(capped.lines.len() <= 2 && capped.bounds.height <= 48.0);
+        assert!(measurer.0.iter().any(|r| r.max_lines == Some(2)));
         for node in scene.nodes.iter().filter(|n| n.kind == "text") {
             let source = input.nodes.iter().find(|n| n.id == node.id).unwrap();
             let final_width = if source.props.text_wrap.as_deref() == Some("nowrap") {

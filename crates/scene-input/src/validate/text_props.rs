@@ -6,6 +6,16 @@ use serde_json::Value;
 pub(super) fn text_property(key: &str, value: &Value) -> Result<()> {
     let allowed: &[&str] = match key {
         "letterSpacing" => return number(value, -1000., 1000., key),
+        "maxLines" => {
+            return match value.as_u64() {
+                Some(1..=10_000) => Ok(()),
+                _ => Err(StorageError::validation(
+                    key,
+                    "maxLines must be an integer from 1 to 10000",
+                )),
+            }
+        }
+        "textOverflow" => &["clip", "ellipsis"],
         "textWrap" => &["wrap", "nowrap"],
         "textAlign" => &["left", "center", "right"],
         "textDecoration" => &["none", "underline", "line-through"],

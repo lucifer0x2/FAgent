@@ -19,6 +19,12 @@ pub struct MeasureRequest {
     pub letter_spacing: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_transform: Option<String>,
+    /// Authored `maxLines`; a measurer returns at most this many lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lines: Option<u32>,
+    /// Only `Some("ellipsis")`, and only with `max_lines`: end a cut last line with a marker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_overflow: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
