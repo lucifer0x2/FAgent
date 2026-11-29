@@ -473,6 +473,28 @@ free placement. Intentional lettering/wordmarks/motion remain valid; no mutation
 rejection is performed. `Intentional lettering:` notes on a node or ancestor record
 an exception, including component source notes for virtual instance descendants.
 
+Text measurement and rendering collapse spaces like CSS `white-space: pre-line`:
+each LF/CR paragraph drops its leading and trailing ASCII spaces, tabs, FF and VT,
+and runs of them inside a paragraph become one space (NBSP and other Unicode spaces
+are kept). The same scan reports visible text nodes, including instance `text`
+overrides, whose paragraph content starts or ends with collapsed spaces, without
+source text. One `TEXT_SPACE_COLLAPSED_SUMMARY` comes first (`severity:"info"`,
+`frameId`, `scope`, `reportedNodes`, `omittedNodes`, `message`), then at most 8
+`TEXT_SPACE_COLLAPSED` items (`nodeId`, `edges` `leading`/`trailing`,
+`paragraphCount`, and `copies` when other instance copies of the same master
+descendant with the same text fold into it). `reportedNodes`/`omittedNodes` count
+nodes, so an item adds 1 plus its `copies`. Authored nodes are listed before
+virtual instance copies, each group in tree preorder with siblings in `sortKey`
+order; a copy whose `text` override differs is its own item.
+The advisory is fixed metadata on every page and may use 1/8 of the byte budget.
+Steps, the first that fits wins: fewer items with the full summary; the same with a
+compact summary (`code`, `severity`, `reportedNodes`, `omittedNodes`); the compact
+summary alone. It never makes a read fail on its own.
+Indent with the parent container's layout padding or gap instead of spaces; for an
+instance descendant, use a `layout` override on its parent or the instance's own
+`layout` (`docs/COMPONENTS.md`). The advisory is only in `get_design_context`;
+render and `inspect_layout` diagnostics do not repeat it.
+
 Render jobs append `TEXT_CONTENT_OUTSIDE_BOX` from immutable measured line advance
 and optional glyph `inkBounds`, including ancestor clips. Bounded examples omit
 source text. Each item names its job with `sourceSceneKey`; the job adds one
