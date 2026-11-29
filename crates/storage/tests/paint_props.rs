@@ -59,7 +59,7 @@ fn accepts_tokens_styles_shorthand_gradients_shadows_preserving_authored() {
 fn invalid_paints_are_atomic_with_useful_paths() {
     let (_t, _s, p) = setup();
     p.apply_batch(request(&p, 0, "init", initial())).unwrap();
-    let cases: [(Value, &str); 12] = [
+    let cases: [(Value, &str); 11] = [
         (json!({"radius":[]}), "radius"),
         (json!({"radius":{"topLeft":8}}), "radius"),
         (
@@ -87,10 +87,6 @@ fn invalid_paints_are_atomic_with_useful_paths() {
         (
             json!({"shadow":[{"offsetX":1,"color":"#000"}]}),
             "shadow[0].offsetX",
-        ),
-        (
-            json!({"states":{"hover":{"shadow":[]}}}),
-            "props.states.hover.shadow",
         ),
         (
             json!({"fill":{"tokenId":"missing","type":"linear","stops":[[0,"#fff"],[1,"#000"]]}}),

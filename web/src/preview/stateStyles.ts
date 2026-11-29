@@ -27,12 +27,16 @@ export interface StateStyles {
   css: string;
   /** Nodes whose stroke overlay is needed by the default scene or by some state. */
   strokeIds: Set<string>;
+  /** Nodes whose inset-shadow overlay is needed by the default scene or by some state. */
+  insetIds: Set<string>;
   /** Nodes that differ in at least one state, per state. */
   changedIds: Map<StateName, string[]>;
 }
 
 export const nodeSelector = (id: string) =>
   `[data-oc-id="${id.replace(/["\\]/g, (c) => `\\${c}`)}"]`;
+
+const hasInset = (node: SceneNode) => !!node.shadow?.some((s) => s.inset);
 
 const rule = (selector: string, declarations: Declarations) => {
   const body = Object.entries(declarations)
@@ -70,6 +74,7 @@ export function stateStyles(
   const strokeIds = new Set(
     base.nodes.filter((n) => n.stroke).map((n) => n.id),
   );
+  const insetIds = new Set(base.nodes.filter(hasInset).map((n) => n.id));
   const byId = new Map(base.nodes.map((node) => [node.id, node]));
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
@@ -81,6 +86,7 @@ export function stateStyles(
       const resting = byId.get(node.id);
       if (!resting) continue;
       if (node.stroke) strokeIds.add(node.id);
+      if (hasInset(node)) insetIds.add(node.id);
       const rules = nodeRules(
         `${nodeSelector(node.id)}${condition}`,
         resting,
@@ -93,5 +99,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeIds, changedIds };
+  return { css: css.join("\n"), strokeIds, insetIds, changedIds };
 }
