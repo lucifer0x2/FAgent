@@ -12,7 +12,7 @@ keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
 - Override keys (per master descendant): `text`, `fill`, `visible`, `styleId`,
   `assetId`, `name`, `stroke`, `shadow`, `states`, `opacity`, `radius`, `clip`,
   `textDecoration`, `textTransform`, `textAlign`, `letterSpacing`, `textWrap`,
-  `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`.
+  `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`.
 
 `stroke` and `layout` merge key by key (a `layout` patch's `breakpoints` replace
 the master's whole list) and `states` merges per state; every other key replaces

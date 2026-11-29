@@ -1,6 +1,6 @@
 //! Position measured lines in their final box; never remeasure or mutate source strings.
 use crate::model::*;
-use crate::util::err;
+use crate::util::{err, quantize};
 
 pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
     for (value, allowed) in [
@@ -24,11 +24,38 @@ pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
     {
         return Err(err("Letter spacing must be finite pixels -1000..1000"));
     }
+    if p.text_overflow
+        .as_deref()
+        .is_some_and(|v| !["clip", "ellipsis"].contains(&v))
+    {
+        return Err(err("Text overflow must be clip or ellipsis"));
+    }
+    if p.max_lines.is_some_and(|n| !(1..=10_000).contains(&n)) {
+        return Err(err("Max lines must be an integer 1..10000"));
+    }
     Ok(())
 }
 
+/// The lines kept under `maxLines`. A measurer that honours the request field already
+/// cut them; one that ignores it (the Chromium export worker) is cut here, without a marker.
+pub(crate) fn visible<'m>(m: &'m Measurement, p: &Props) -> &'m [TextLine] {
+    let kept = p.max_lines.map_or(usize::MAX, |n| n as usize);
+    &m.lines[..m.lines.len().min(kept)]
+}
+
+/// The measured box after the `maxLines` cut: widest kept line, kept lines × lineHeight.
+pub(crate) fn size(m: &Measurement, p: &Props) -> (f32, f32) {
+    let lines = visible(m, p);
+    if lines.len() == m.lines.len() {
+        return (m.width, m.height);
+    }
+    let width = lines.iter().fold(0.0f32, |w, line| w.max(line.width));
+    let line_height = p.line_height.unwrap_or(24.0);
+    (width, quantize(lines.len() as f32 * line_height))
+}
+
 pub(crate) fn align(m: &Measurement, p: &Props, width: f32) -> Vec<TextLine> {
-    m.lines
+    visible(m, p)
         .iter()
         .cloned()
         .map(|mut line| {
@@ -77,6 +104,10 @@ pub(crate) fn diagnostics(out: &mut Vec<String>, node: &AuthoredNode, m: &Measur
             String::new()
         };
         out.push(format!("MISSING_GLYPH node={} font={font}: cmap has no mapping for {codes}{more}; fallback and cluster shaping unverified", node.id));
+    }
+    let p = &node.props;
+    if p.text_overflow.as_deref() == Some("ellipsis") && visible(m, p).len() < m.lines.len() {
+        out.push(format!("TEXT_ELLIPSIS_UNAVAILABLE node={}: measurer does not apply textOverflow:ellipsis; lines clipped at maxLines", node.id));
     }
 }
 

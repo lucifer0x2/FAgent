@@ -99,10 +99,14 @@ fn compute_with_source(
                         }
                     };
                     match source.get(&req) {
-                        Ok(Some(measure)) => Size {
-                            width: known.width.unwrap_or(measure.width),
-                            height: known.height.unwrap_or(measure.height),
-                        },
+                        Ok(Some(measure)) => {
+                            let props = &input.nodes[*idx].props;
+                            let (width, height) = crate::text_lines::size(measure, props);
+                            Size {
+                                width: known.width.unwrap_or(width),
+                                height: known.height.unwrap_or(height),
+                            }
+                        }
                         Ok(None) => {
                             misses.insert(req.key.clone(), req);
                             Size {

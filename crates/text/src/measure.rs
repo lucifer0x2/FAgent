@@ -1,5 +1,5 @@
 use crate::{
-    transform_text, wrap_text, Font, MeasureRequest, Measurement, TextError, TextLine,
+    ellipsize, transform_text, wrap_text, Font, MeasureRequest, Measurement, TextError, TextLine,
     MAX_TEXT_BYTES,
 };
 use std::collections::HashMap;
@@ -11,6 +11,15 @@ fn round64(value: f64) -> f32 {
     (value * 64.0 + 0.5).floor() as f32 / 64.0
 }
 
+/// U+2026 when the font maps it, else three full stops. Never text-transformed.
+fn marker(font: &Font) -> Result<&'static str, TextError> {
+    Ok(if font.missing_codepoints("\u{2026}")?.is_empty() {
+        "\u{2026}"
+    } else {
+        "..."
+    })
+}
+
 pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError> {
     if r.text.len() > MAX_TEXT_BYTES {
         return Err(TextError::TextLimit);
@@ -18,6 +27,10 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     if !r.line_height.is_finite()
         || !(0.0..=10000.0).contains(&r.line_height)
         || r.width.is_some_and(|w| !w.is_finite())
+        || r.max_lines == Some(0)
+        || r.text_overflow
+            .as_deref()
+            .is_some_and(|o| o != "clip" && o != "ellipsis")
     {
         return Err(TextError::InvalidRequest);
     }
@@ -29,7 +42,7 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     let max_width = r.width.map_or(f32::INFINITY, |w| w.max(0.0));
     let mut widths = HashMap::<String, f32>::new();
     let mut error = None;
-    let texts = wrap_text(&rendered, |text| {
+    let mut fits = |text: &str| {
         if error.is_some() {
             return true;
         }
@@ -53,7 +66,21 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
             }
         };
         width <= max_width
-    });
+    };
+    let mut texts = wrap_text(&rendered, &mut fits);
+    // The last kept line before its marker also sizes a hug box, so measuring again at the
+    // reported width keeps the same lines.
+    let mut cut_line = None;
+    if let Some(kept) = r.max_lines.map(|n| n as usize) {
+        if texts.len() > kept {
+            texts.truncate(kept);
+            if r.text_overflow.as_deref() == Some("ellipsis") {
+                let last = texts.pop().unwrap_or_default();
+                texts.push(ellipsize(&last, marker(font)?, &mut fits));
+                cut_line = Some(last);
+            }
+        }
+    }
     if let Some(err) = error {
         return Err(err);
     }
@@ -65,6 +92,10 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
         missing: font.missing_codepoints(&rendered)?,
         ..Measurement::default()
     };
+    if let Some(line) = cut_line {
+        let run = font.positioned_run(&line, r.font_size, spacing)?;
+        measurement.width = ceil64(run.advance);
+    }
     for (index, text) in texts.into_iter().enumerate() {
         let run = font.positioned_run(&text, r.font_size, spacing)?;
         let width = ceil64(run.advance);

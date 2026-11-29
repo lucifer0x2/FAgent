@@ -155,3 +155,105 @@ fn invalid_text_values_and_late_token_branches_rollback_atomically() {
         .is_err());
     assert_eq!(p.snapshot().unwrap(), before);
 }
+
+fn set_props(id: &str, props: Value) -> Operation {
+    Operation::UpdateNode {
+        merge: true,
+        id: id.into(),
+        props,
+    }
+}
+
+#[test]
+fn max_lines_and_text_overflow_validate_on_nodes_and_overrides_only() {
+    let (_temp, _store, p) = setup();
+    p.apply_batch(request(&p, 0, "initial", initial())).unwrap();
+    let mut revision = 1;
+    for valid in [
+        json!({"maxLines":1}),
+        json!({"maxLines":10000,"textOverflow":"ellipsis"}),
+        json!({"textOverflow":"clip"}),
+        json!({"textOverflow":"ellipsis"}),
+    ] {
+        let key = format!("valid{revision}");
+        p.apply_batch(request(&p, revision, &key, vec![set_props("text", valid)]))
+            .unwrap();
+        revision += 1;
+    }
+    let before = p.snapshot().unwrap();
+    let attempt = std::cell::Cell::new(0);
+    let rejected = |op: Operation, message: &str| {
+        attempt.set(attempt.get() + 1);
+        let error = p
+            .apply_batch(request(
+                &p,
+                revision,
+                &format!("invalid{}", attempt.get()),
+                vec![set_props("rect", json!({"name":"must rollback"})), op],
+            ))
+            .unwrap_err();
+        assert_eq!(error.code, "VALIDATION_FAILED");
+        assert!(error.message.contains(message), "{}", error.message);
+        assert_eq!(p.snapshot().unwrap(), before);
+    };
+    for bad in [
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!("2"),
+        json!(10001),
+        json!({"tokenId":"tracking"}),
+    ] {
+        rejected(
+            set_props("text", json!({"maxLines":bad})),
+            "maxLines must be an integer from 1 to 10000",
+        );
+    }
+    rejected(
+        set_props("text", json!({"textOverflow":"fade"})),
+        "textOverflow must be clip or ellipsis",
+    );
+    for key in [json!({"maxLines":2}), json!({"textOverflow":"ellipsis"})] {
+        rejected(
+            style("clamped", key.clone()),
+            "Unsupported text style property",
+        );
+        rejected(set_props("rect", key), "");
+    }
+    p.apply_batch(request(
+        &p,
+        revision,
+        "override",
+        vec![
+            create(
+                "master",
+                NodeKind::Frame,
+                Some("page"),
+                json!({"component":{"name":"Card"},"width":200,"height":80}),
+            ),
+            create(
+                "label",
+                NodeKind::Text,
+                Some("master"),
+                json!({"text":"Title","fontId":"font_bundled","fontSize":14,"lineHeight":20}),
+            ),
+            create(
+                "card",
+                NodeKind::Instance,
+                Some("frame"),
+                json!({"componentId":"master","overrides":{"label":{"maxLines":2,"textOverflow":"ellipsis"}}}),
+            ),
+        ],
+    ))
+    .unwrap();
+    let resolved = resolved_expanded_nodes(&p.snapshot().unwrap(), "default").unwrap();
+    let label = &resolved
+        .iter()
+        .find(|n| n.id == "card/label")
+        .unwrap()
+        .props;
+    assert_eq!(
+        (&label["maxLines"], &label["textOverflow"]),
+        (&json!(2), &json!("ellipsis"))
+    );
+}

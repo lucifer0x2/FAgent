@@ -169,3 +169,9 @@ Append-only. Rules for entries:
 ### Large-board zoom and pan follow-up — 2026-11-28
 
 - Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
+
+### Task 50 (text maxLines and ellipsis) — 2026-11-30
+
+- Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
+- Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
+- Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).

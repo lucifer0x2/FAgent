@@ -32,6 +32,8 @@ pub const OVERRIDE_KEYS: &[&str] = &[
     "textAlign",
     "letterSpacing",
     "textWrap",
+    "maxLines",
+    "textOverflow",
     "width",
     "height",
     "minWidth",
