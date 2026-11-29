@@ -95,4 +95,10 @@ async fn ocd_dup_compiles_to_the_operation_and_errors_name_the_operation() {
     assert_eq!(error["code"], "VALIDATION_FAILED", "{error}");
     assert_eq!(error["field"], "prefix", "{error}");
     assert_eq!(error["opIndex"], 1, "{error}");
+    // The failed batch rolled back its earlier update: revision 2 is still current.
+    let retry = json!({"projectId":p,"expectedRevision":2,"idempotencyKey":"retry",
+        "strict":true,"operations":[{"op":"duplicate_subtree","id":"card","prefix":"c-"}]});
+    let result = s.call("apply_batch", retry).await;
+    assert_eq!(result["committedRevision"], 3, "{result}");
+    assert_eq!(result["idMap"], json!({"0":{"card":"c-card"}}));
 }
