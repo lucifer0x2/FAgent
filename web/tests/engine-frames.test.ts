@@ -3,6 +3,8 @@ import test from "node:test";
 import type { EngineApi } from "../src/engine/engineApi.ts";
 import { FrameLoader } from "../src/engine/frameLoader.ts";
 import type { WorkerMessage } from "../src/engine/protocol.ts";
+import type { StoredRecord } from "../src/engine/recordStore.ts";
+import type { SceneCache } from "../src/engine/sceneCache.ts";
 import type { Snapshot } from "../src/types.ts";
 
 const HASH = "a".repeat(64);
@@ -22,9 +24,24 @@ const snapshot = (revision: number): Snapshot =>
     truncated: false,
   }) as unknown as Snapshot;
 
-/** Records engine calls; frames with the same digest at a later revision are reused. */
-function fakeEngine(digests: Record<string, string>) {
+/**
+ * Records engine calls; frames with the same digest at a later revision are reused.
+ * `required` names each frame's fonts (default: `font`), `assets` each summary's images
+ * (default: `img`); `requested` lists the frames `required_fonts` was asked for.
+ */
+function fakeEngine(
+  digests: Record<string, string>,
+  options: { required?: Record<string, string[]>; assets?: string[] } = {},
+) {
   const calls: string[] = [];
+  const requested: string[] = [];
+  const summary = (frameId: string, revision: number) =>
+    JSON.stringify({
+      frameId,
+      revision,
+      assets: (options.assets ?? ["img"]).map((id) => ({ id, hash: "b".repeat(64) })),
+      diagnostics: [],
+    });
   const fonts = new Set<string>();
   const shown = new Map<string, string>();
   const staged = new Map<string, string>();
@@ -38,7 +55,12 @@ function fakeEngine(digests: Record<string, string>) {
         })),
       ),
     reuse: (id: string, digest: string) => shown.get(id) === digest,
-    required_fonts: () => JSON.stringify([{ id: "font", hash: HASH }]),
+    shows: (id: string, digest: string) => shown.get(id) === digest,
+    required_fonts: (_revision: number, id: string) => {
+      requested.push(id);
+      const fonts = options.required?.[id] ?? ["font"];
+      return JSON.stringify(fonts.map((font) => ({ id: font, hash: HASH })));
+    },
     has_font: (id: string) => fonts.has(id),
     load_font: (id: string) => {
       fonts.add(id);
@@ -47,7 +69,12 @@ function fakeEngine(digests: Record<string, string>) {
     compute: (revision: number, id: string, _w: number, _h: number, digest: string) => {
       calls.push(`compute:${id}@${revision}`);
       staged.set(id, digest);
-      return JSON.stringify({ frameId: id, revision, assets: [{ id: "img", hash: "b".repeat(64) }], diagnostics: [] });
+      return summary(id, revision);
+    },
+    import_record: (_bytes: Uint8Array, revision: number, id: string, _w: number, _h: number, digest: string) => {
+      calls.push(`import:${id}`);
+      staged.set(id, digest);
+      return summary(id, revision);
     },
     has_image: () => false,
     add_image: (id: string) => calls.push(`image:${id}`),
@@ -65,12 +92,16 @@ function fakeEngine(digests: Record<string, string>) {
       calls.push("layout");
     },
   };
-  return { engine: engine as unknown as EngineApi, calls };
+  return { engine: engine as unknown as EngineApi, calls, requested };
 }
 
 function loader(
   engine: EngineApi,
-  options: { fetch?: (id: string) => Promise<ArrayBuffer>; yieldTask?: () => Promise<void> } = {},
+  options: {
+    fetch?: (id: string) => Promise<ArrayBuffer>;
+    yieldTask?: () => Promise<void>;
+    cache?: SceneCache;
+  } = {},
 ) {
   const posted: WorkerMessage[] = [];
   let renders = 0;
@@ -82,6 +113,7 @@ function loader(
     fetchBytes: (manifest) =>
       options.fetch ? options.fetch(manifest.id) : Promise.resolve(new ArrayBuffer(4)),
     decodeImage: async () => ({ data: new Uint8Array(4), width: 1, height: 1 }),
+    cache: options.cache,
   });
   return { frames, posted, renders: () => renders };
 }
@@ -244,4 +276,246 @@ test("a layout forgets the frames it releases, and another project starts empty"
     frames: [],
   });
   assert.deepEqual(told(), [], "a project switch forgets the previous project's frames");
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+  reject(cause: unknown): void;
+}
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const withResources = (revision: number, fonts: string[], assets: string[]): Snapshot =>
+  ({
+    ...snapshot(revision),
+    fonts: fonts.map((id) => ({ id, family: "F", weight: 400, style: "normal", contentHash: HASH })),
+    assets: assets.map((id) => ({ id, contentHash: "b".repeat(64), mediaType: "image/png" })),
+  }) as unknown as Snapshot;
+const syncFrames = (generation: number, revision: number, ids: string[], resources: Snapshot) => ({
+  type: "sync" as const,
+  generation,
+  projectId: "p",
+  revision,
+  snapshot: resources,
+  frames: ids.map((frameId) => ({ frameId, width: 100, height: 100 })),
+  bypass: false,
+});
+/** Lets every pending promise reaction run. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const frameMessages = (posted: WorkerMessage[]) =>
+  posted.filter((m): m is Extract<WorkerMessage, { type: "frame" }> => m.type === "frame");
+
+test("a frame's fonts are fetched at once and loaded in the order required_fonts lists them", async () => {
+  const { engine, calls } = fakeEngine({}, { required: { a: ["f1", "f2", "f3"], b: [] }, assets: [] });
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  const { frames } = loader(engine, {
+    fetch: (id) => {
+      const fetch = deferred<ArrayBuffer>();
+      pending.set(id, fetch);
+      return fetch.promise;
+    },
+  });
+  const running = frames.sync(syncFrames(1, 3, ["a", "b"], withResources(3, ["f1", "f2", "f3"], [])));
+  await settle();
+  assert.deepEqual([...pending.keys()], ["f1", "f2", "f3"], "every font is in flight before any arrives");
+  pending.get("f3")!.resolve(new ArrayBuffer(1));
+  pending.get("f2")!.resolve(new ArrayBuffer(1));
+  await settle();
+  assert.ok(!calls.some((call) => call.startsWith("font:")), "f1 loads first");
+  pending.get("f1")!.resolve(new ArrayBuffer(1));
+  await running;
+  assert.deepEqual(calls.filter((call) => /^(font|compute)/.test(call)), [
+    "font:f1",
+    "font:f2",
+    "font:f3",
+    "compute:a@3",
+    "compute:b@3",
+  ]);
+});
+
+test("a frame's images are fetched at once; missing ones keep the summary's order", async () => {
+  const assets = ["i1", "i2", "i3", "i4"];
+  const { engine, calls } = fakeEngine({}, { required: { a: [] }, assets });
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  const { frames, posted } = loader(engine, {
+    fetch: (id) => {
+      const fetch = deferred<ArrayBuffer>();
+      pending.set(id, fetch);
+      return fetch.promise;
+    },
+  });
+  const running = frames.sync(syncFrames(1, 3, ["a"], withResources(3, [], assets)));
+  await settle();
+  assert.deepEqual([...pending.keys()], assets, "every image is in flight before any arrives");
+  pending.get("i4")!.reject(new Error("404"));
+  pending.get("i3")!.resolve(new ArrayBuffer(1));
+  pending.get("i2")!.reject(new Error("404"));
+  pending.get("i1")!.resolve(new ArrayBuffer(1));
+  await running;
+  assert.deepEqual(calls.filter((call) => /^(image|commit)/.test(call)), ["image:i1", "image:i3", "commit:a"]);
+  assert.deepEqual(frameMessages(posted)[0].missing, ["Missing asset: i2", "Missing asset: i4"]);
+});
+
+test("the lookahead fetches later frames' fonts once, before the first frame computes", async () => {
+  const { engine, calls, requested } = fakeEngine(
+    {},
+    { required: { a: ["fa"], b: ["fb"], c: ["fc", "fa"] }, assets: [] },
+  );
+  const fetched: string[] = [];
+  const { frames, posted } = loader(engine, {
+    fetch: async (id) => {
+      fetched.push(id);
+      calls.push(`fetch:${id}`);
+      return new ArrayBuffer(1);
+    },
+  });
+  await frames.sync(syncFrames(1, 3, ["a", "b", "c"], withResources(3, ["fa", "fb", "fc"], [])));
+  assert.deepEqual(calls.filter((call) => /^(fetch|compute)/.test(call)).slice(0, 4), [
+    "fetch:fa",
+    "fetch:fb",
+    "fetch:fc",
+    "compute:a@3",
+  ]);
+  assert.deepEqual(fetched, ["fa", "fb", "fc"], "each font is fetched once");
+  assert.deepEqual(requested, ["a", "b", "c"], "required_fonts runs once per frame");
+  assert.deepEqual(calls.filter((call) => call.startsWith("font:")), ["font:fa", "font:fb", "font:fc"]);
+  assert.ok(frameMessages(posted).every((m) => m.summary && !m.error));
+});
+
+test("a font that fails to fetch breaks exactly the frames that need it, fetched once", async () => {
+  const { engine } = fakeEngine(
+    {},
+    { required: { a: ["fa"], b: ["bad"], c: ["bad", "fa"], d: ["fd"] }, assets: [] },
+  );
+  const fetched: string[] = [];
+  const { frames, posted } = loader(engine, {
+    fetch: async (id) => {
+      fetched.push(id);
+      if (id === "bad") throw new Error("offline");
+      return new ArrayBuffer(1);
+    },
+  });
+  await frames.sync(syncFrames(1, 3, ["a", "b", "c", "d"], withResources(3, ["fa", "bad", "fd"], [])));
+  assert.deepEqual(
+    frameMessages(posted).map((m) => [m.frameId, m.error ?? "shown"]),
+    [
+      ["a", "shown"],
+      ["b", "Missing font: bad (offline)"],
+      ["c", "Missing font: bad"],
+      ["d", "shown"],
+    ],
+  );
+  assert.equal(fetched.filter((id) => id === "bad").length, 1);
+});
+
+test("a failed fetch an older sync started is retried by the newer sync, with no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (cause: unknown) => unhandled.push(cause);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const { engine, calls } = fakeEngine({}, { assets: [] });
+    const attempts: Deferred<ArrayBuffer>[] = [];
+    let gate: () => void = () => {};
+    let first = true;
+    const { frames, posted } = loader(engine, {
+      fetch: () => {
+        const fetch = deferred<ArrayBuffer>();
+        attempts.push(fetch);
+        return fetch.promise;
+      },
+      // The older sync waits in its first yield (as for the backend) with its lookahead fetch out.
+      yieldTask: () =>
+        first
+          ? new Promise<void>((resolve) => {
+              first = false;
+              gate = resolve;
+            })
+          : Promise.resolve(),
+    });
+    const older = frames.sync(sync(1, 3));
+    await settle();
+    assert.equal(attempts.length, 1, "the older sync fetches ahead");
+    const newer = frames.sync(sync(2, 4));
+    await settle();
+    assert.equal(attempts.length, 1, "the newer sync shares the running fetch");
+    attempts[0].reject(new Error("aborted"));
+    await settle();
+    assert.equal(attempts.length, 2, "the newer sync fetches again once");
+    attempts[1].resolve(new ArrayBuffer(1));
+    gate();
+    await Promise.all([older, newer]);
+    await settle();
+    assert.deepEqual(calls.filter((call) => /^(font|compute)/.test(call)), [
+      "font:font",
+      "compute:a@4",
+      "compute:b@4",
+    ]);
+    assert.ok(posted.every((m) => "generation" in m && m.generation === 2));
+    assert.ok(frameMessages(posted).every((m) => !m.error));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("a superseded sync never loads the font it awaited; the newer sync loads the shared fetch once", async () => {
+  const { engine, calls } = fakeEngine({}, { assets: [] });
+  const attempts: Deferred<ArrayBuffer>[] = [];
+  const { frames, posted } = loader(engine, {
+    fetch: () => {
+      const fetch = deferred<ArrayBuffer>();
+      attempts.push(fetch);
+      return fetch.promise;
+    },
+  });
+  const older = frames.sync(sync(1, 3));
+  await settle(); // the older sync's first frame awaits the font
+  const newer = frames.sync(sync(2, 4));
+  await settle();
+  attempts[0].resolve(new ArrayBuffer(1));
+  await Promise.all([older, newer]);
+  assert.equal(attempts.length, 1, "one fetch");
+  assert.deepEqual(calls.filter((call) => /^(font|compute)/.test(call)), [
+    "font:font",
+    "compute:a@4",
+    "compute:b@4",
+  ]);
+  assert.ok(posted.every((m) => "generation" in m && m.generation === 2));
+});
+
+test("frames the scene cache may restore are not asked for their fonts ahead", async () => {
+  const { engine, calls, requested } = fakeEngine({ a: "da", b: "db" }, { assets: [] });
+  const stored = {
+    frameId: "a",
+    digest: "da",
+    bytes: new ArrayBuffer(1),
+    fonts: [{ id: "font", hash: HASH }],
+  } as unknown as StoredRecord;
+  const cache = {
+    lookup: () =>
+      new Map([
+        ["a", Promise.resolve(stored)],
+        ["b", Promise.resolve(undefined)],
+      ]),
+    imported: () => undefined,
+    rejected: () => undefined,
+    computed: () => undefined,
+    flush: async () => undefined,
+  } as unknown as SceneCache;
+  const { frames } = loader(engine, { cache });
+  await frames.sync(sync(1, 3));
+  assert.deepEqual(requested, ["b"], "only the frame that missed the cache, once");
+  assert.deepEqual(calls.filter((call) => /^(font|import|compute)/.test(call)), [
+    "font:font",
+    "import:a",
+    "compute:b@3",
+  ]);
 });
