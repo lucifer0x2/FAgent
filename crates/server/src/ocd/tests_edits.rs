@@ -1,5 +1,5 @@
 //! Note directives (`@note … author=`, `@reply`, `@note-set`, `@resolve`, `@note-del`),
-//! `@order`, and override targets on `use` (typos fail with a suggestion).
+//! `@order`, `@dup`, and override targets on `use` (typos fail with a suggestion).
 use super::tests::ops;
 use super::{compile, OcdError};
 use serde_json::json;
@@ -72,6 +72,25 @@ fn bad_note_and_order_lines_point_at_the_problem() {
         assert_eq!((e.line, e.column), at, "{source}: {}", e.message);
         assert!(e.message.contains(message), "{source}: {}", e.message);
     }
+}
+
+#[test]
+fn dup_takes_an_optional_parent_then_index() {
+    let source = "@dup card v2-\n@dup card v3- row\n@dup card v4_ row 0\n";
+    assert_eq!(
+        ops(source),
+        vec![
+            json!({"op":"duplicate_subtree","id":"card","prefix":"v2-"}),
+            json!({"op":"duplicate_subtree","id":"card","prefix":"v3-","parentId":"row"}),
+            json!({"op":"duplicate_subtree","id":"card","prefix":"v4_","parentId":"row","index":0}),
+        ]
+    );
+    let e = error("@dup card");
+    assert!(
+        e.message.contains("@dup id prefix [parentId] [index]"),
+        "{}",
+        e.message
+    );
 }
 
 const MASTER: &str = "page#p\n  comp#input 10x10\n    text#ph \"x\"\n    rect#icon 1x1\n";

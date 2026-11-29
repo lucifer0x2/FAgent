@@ -4,6 +4,7 @@
 mod create;
 mod delete;
 mod delta;
+mod duplicate;
 mod finish;
 mod notes;
 mod place;
@@ -14,7 +15,7 @@ mod update;
 
 use crate::store::{Key, Store};
 pub use delta::{Delta, RowChanges};
-use fagent_scene_input::Operation;
+use fagent_scene_input::{IdMap, Operation};
 pub(crate) use rejection::Rejection;
 use std::collections::{BTreeSet, HashMap};
 
@@ -31,6 +32,10 @@ pub(crate) struct Txn<'a> {
     cascaded: BTreeSet<String>,
     /// Siblings renumbered by placements; touched (as existing) when the batch ends.
     renumbered: Vec<Key>,
+    /// Operations applied so far: the index of the next one.
+    applied: usize,
+    /// `duplicate_subtree` id maps by operation index.
+    id_map: IdMap,
     max_nodes: usize,
     /// Stamp of the pending revision (offset from the load revision).
     rev: u32,
@@ -46,6 +51,8 @@ impl<'a> Txn<'a> {
             styles: BTreeSet::new(),
             cascaded: BTreeSet::new(),
             renumbered: Vec::new(),
+            applied: 0,
+            id_map: IdMap::new(),
             max_nodes,
             rev,
         }
@@ -54,6 +61,8 @@ impl<'a> Txn<'a> {
     /// Applies one operation with `Candidate::apply`'s checks, in its order, on the
     /// working state: a rejection carries `Candidate`'s error.
     pub(crate) fn apply(&mut self, op: &Operation) -> std::result::Result<(), Rejection> {
+        let at = self.applied;
+        self.applied += 1;
         match op {
             Operation::CreateNode {
                 id,
@@ -70,6 +79,12 @@ impl<'a> Txn<'a> {
             } => self.reparent(id, parent_id, *index)?,
             Operation::ReorderNode { id, index } => self.reorder(id, *index)?,
             Operation::DeleteSubtree { id } => self.delete(id)?,
+            Operation::DuplicateSubtree {
+                id,
+                prefix,
+                parent_id,
+                index,
+            } => self.duplicate(at, id, prefix, parent_id.as_deref(), *index)?,
             Operation::UpsertToken { token } => self.upsert_token(token)?,
             Operation::UpsertStyle { style } => self.upsert_style(style)?,
             Operation::CreateNote { .. }
@@ -115,13 +130,15 @@ impl<'a> Txn<'a> {
                 }
             }
         }
-        delta::build(
+        let mut delta = delta::build(
             self.store,
             std::mem::take(&mut self.nodes),
             std::mem::take(&mut self.notes),
             std::mem::take(&mut self.tokens),
             std::mem::take(&mut self.styles),
             std::mem::take(&mut self.cascaded),
-        )
+        );
+        delta.id_map = std::mem::take(&mut self.id_map);
+        delta
     }
 }

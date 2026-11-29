@@ -184,3 +184,10 @@ Append-only. Rules for entries:
 - Process: a plan, implementation and two code-review rounds per item by subagents; one PR per item against `main`, plus CodeRabbit.
 - Result: per-item table and open points in the task's "Result". No scene or renderer version bump (additive optional fields).
 - Verified: per-crate tests, clippy `-D warnings`, fmt, web `npm test`/typecheck, `test:renderer` and the public-content check pass. Failures that also fail on `main`: storage `instances_override_readonly_inuse_and_atomic_errors`, `multi_viewport`, `native_layout_parity` (missing font fixture), and Chromium tests without a built renderer.
+
+### Task 51 (duplicate_subtree) — 2026-11-30
+
+- Assignment (orchestrator, user away): implement FB-41 as [Task 51](../../tasks/51-duplicate-subtree.md) on `feat/duplicate-subtree` from `fix/feedback-overrides` (rebased onto `d840235`).
+- Decisions (orchestrator acting for the user; open to revision): one apply-time planner shared by `Candidate` and node-memory; ids `prefix + id`; links and hover triggers inside the copy remapped, `flowStart` dropped, no notes; masters copied as new masters; result `idMap` per operation index; 10,000 nodes per op; scoped mode rejects page and root-frame copies.
+- Result: JSON op, OCD `@dup`, `idMap` on commit/dry run/replay, scoped guard and same-batch-delete fix done; details and verification in the task's "Result". `tools/list` fits its cap by dropping the redundant `minLength: 1` of the shared id schemas (32,752 B to 32,400 B).
+- Review round 1 fixes: scoped guard covers in-batch root frames, per-op node-cap, note-id and outside-trigger checks in the planner, `placement` for beside-the-source copies, OCD `idMap` keys documented; see the task's "Result".
