@@ -179,7 +179,8 @@ labels are valid. Do not merge existing layers without evidence of source and in
 Inspect `TEXT_FRAGMENTATION_SUSPECTED` and `TEXT_CONTENT_OUTSIDE_BOX` diagnostics:
 they describe bounded examples from the complete scope before paging/filtering,
 not a rejection or an instruction to change the design automatically.
-Leading/trailing spaces in a text paragraph (or a `text` override) never render;
+Leading/trailing ASCII space, tab, form feed and vertical tab in a text paragraph
+(or a `text` override) never render (NBSP and other Unicode spaces are kept);
 on `TEXT_SPACE_COLLAPSED`, indent with the parent container's layout padding or
 gap instead (for an instance descendant, a `layout` override on its parent or the
 instance's own `layout`).
