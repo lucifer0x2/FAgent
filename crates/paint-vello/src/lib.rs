@@ -11,6 +11,7 @@ mod geometry;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod painter;
+mod prepared;
 mod resources;
 pub mod shadow;
 mod stroke;
@@ -32,5 +33,7 @@ pub use vello_common;
 mod dash_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod prepared_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod tests;

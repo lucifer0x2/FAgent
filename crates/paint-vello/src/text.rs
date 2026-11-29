@@ -6,16 +6,18 @@ use crate::painter::{GlyphRun, Painter};
 use crate::resources::Font;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect};
+use vello_common::peniko::Color;
 
-/// Returns the number of glyphs drawn.
+/// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
+    fill: Option<Color>,
     font: &mut Font,
     alpha: f32,
     camera: Affine,
 ) -> usize {
-    let Some(c) = color::solid(n.fill.as_solid(), alpha) else {
+    let Some(c) = color::solid_color(fill, alpha) else {
         return 0;
     };
     let Some(scale) = font.scale(n.font_size) else {
@@ -71,8 +73,13 @@ pub(crate) fn paint<P: Painter>(
 
 /// Level-of-detail stand-in for text too small to read: one bar per line over the
 /// x-height band, at 40% of the text alpha. Returns the number of lines drawn.
-pub(crate) fn greek<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32) -> usize {
-    let Some(c) = color::solid(n.fill.as_solid(), alpha * 0.4) else {
+pub(crate) fn greek<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    fill: Option<Color>,
+    alpha: f32,
+) -> usize {
+    let Some(c) = color::solid_color(fill, alpha * 0.4) else {
         return 0;
     };
     p.set_paint(c.into());

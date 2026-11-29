@@ -61,8 +61,9 @@ fn parses_css_hex_colors_and_rejects_others() {
     for bad in ["red", "#ggg", "#12345", "", "#"] {
         assert_eq!(rgba(bad), None, "{bad}");
     }
-    assert!(color::solid("#ff000000", 1.0).is_none());
-    assert!(color::opaque(&"#fff".into()) && !color::opaque(&"#fff8".into()));
+    assert!(color::solid_color(color::parse("#ff000000"), 1.0).is_none());
+    let opaque = |s: &str| color::opaque(&s.into(), color::parse(s));
+    assert!(opaque("#fff") && !opaque("#fff8"));
 }
 
 #[test]

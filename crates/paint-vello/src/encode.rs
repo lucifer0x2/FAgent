@@ -3,15 +3,15 @@
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
+pub use crate::prepared::Prepared;
 use crate::resources::{Image, Resources};
 use crate::shadow::{self, Shadows};
 use crate::{cull, stroke, text};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
-use std::collections::HashMap;
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::{self, PaintType};
-use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
+use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
 
 /// The parts of a scene-3 document the painter reads; other fields are ignored.
 #[derive(Clone, Debug, Deserialize)]
@@ -74,67 +74,10 @@ pub struct EncodeStats {
 
 const MAX_DEPTH: usize = 128;
 
-/// Scene structure the encoder walks: children, roots and (lazily) culling extents.
-/// Build it once per scene and reuse it across frames ([`encode_prepared`]).
-#[derive(Clone, Debug, Default)]
-pub struct Prepared {
-    children: Vec<Vec<usize>>,
-    roots: Vec<usize>,
-    extents: Vec<Rect>,
-}
-
-impl Prepared {
-    pub fn new(scene: &PaintScene) -> Self {
-        Self::from_nodes(&scene.nodes)
-    }
-
-    /// [`Prepared::new`] for a scene's node list.
-    pub fn from_nodes(nodes: &[SceneNode]) -> Self {
-        let index: HashMap<&str, usize> = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (n.id.as_str(), i))
-            .collect();
-        let mut children = vec![Vec::new(); nodes.len()];
-        let mut roots = Vec::new();
-        for (i, n) in nodes.iter().enumerate() {
-            match n.parent_id.as_deref().and_then(|id| index.get(id)) {
-                Some(&parent) if parent != i => children[parent].push(i),
-                _ => roots.push(i),
-            }
-        }
-        let extents = cull::extents(nodes, &children, &roots);
-        Self {
-            children,
-            roots,
-            extents,
-        }
-    }
-
-    /// Heap bytes this structure owns: the allocated capacity of every Vec it holds
-    /// (the per-node child lists included), not counting `self` or allocator overhead.
-    /// Reports what a prepared scene costs in memory (Task 37).
-    pub fn heap_bytes(&self) -> usize {
-        use std::mem::size_of;
-        let lists = self.children.capacity() * size_of::<Vec<usize>>()
-            + self
-                .children
-                .iter()
-                .map(|c| c.capacity() * size_of::<usize>())
-                .sum::<usize>();
-        lists
-            + self.roots.capacity() * size_of::<usize>()
-            + self.extents.capacity() * size_of::<Rect>()
-    }
-
-    /// Scene-px extent of everything the scene can paint (culling bounds of its roots).
-    pub fn extent(&self) -> Option<Rect> {
-        self.roots
-            .iter()
-            .map(|&i| self.extents[i])
-            .reduce(|a, b| a.union(b))
-    }
-}
+/// Placeholder colors: `#ffe4e6` behind a missing image, `#9f1239` / `#be123c` ink.
+pub(crate) const PLACEHOLDER_BACKGROUND: Color = Color::from_rgba8(0xff, 0xe4, 0xe6, 0xff);
+pub(crate) const MISSING_IMAGE_INK: Color = Color::from_rgba8(0x9f, 0x12, 0x39, 0xff);
+pub(crate) const MISSING_FONT_INK: Color = Color::from_rgba8(0xbe, 0x12, 0x3c, 0xff);
 
 /// Records `scene` into `p`; `camera` maps scene px to device px.
 pub fn encode<P: Painter>(
@@ -171,8 +114,7 @@ pub fn encode_nodes<P: Painter>(
     let [a, b, c, d, _, _] = camera.as_coeffs();
     let mut e = Encoder {
         nodes,
-        children: &prepared.children,
-        extents: &prepared.extents,
+        prepared,
         resources,
         camera,
         options,
@@ -188,8 +130,7 @@ pub fn encode_nodes<P: Painter>(
 
 struct Encoder<'a> {
     nodes: &'a [SceneNode],
-    children: &'a [Vec<usize>],
-    extents: &'a [Rect],
+    prepared: &'a Prepared,
     resources: &'a mut Resources,
     camera: Affine,
     options: EncodeOptions,
@@ -204,7 +145,7 @@ impl Encoder<'_> {
             return;
         }
         if let Some(view) = self.options.viewport {
-            if !cull::visible(self.extents[i], self.camera, view) {
+            if !cull::visible(self.prepared.extents[i], self.camera, view) {
                 self.stats.culled += 1;
                 return;
             }
@@ -230,28 +171,30 @@ impl Encoder<'_> {
 
     fn units(&self, i: usize) -> usize {
         let n = &self.nodes[i];
-        let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill);
+        let fill = self.prepared.paints[i].fill;
+        let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
         usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
             + usize::from(n.decoration.is_some())
             + usize::from(stroke::edges(n).is_some())
             + n.shadow.len()
-            + self.children[i]
+            + self.prepared.children[i]
                 .iter()
                 .filter(|&&c| !self.nodes[c].hidden)
                 .count()
     }
 
     fn contents<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
-        let (nodes, children) = (self.nodes, self.children);
+        let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        shadow::paint(p, n, alpha, false, self.options.shadows);
+        let c = prepared.cached(i, n);
+        shadow::paint(p, n, c, alpha, false, self.options.shadows);
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
-            if let Some((paint, at)) = color::fill(&n.fill, b, alpha) {
+            if let Some((paint, at)) = color::fill(&n.fill, c.fill, c.stops, b, alpha) {
                 p.set_paint(paint);
                 p.set_paint_transform(at);
-                p.fill_path(&geometry::node_path(n));
+                p.fill_path(c.path());
                 p.reset_paint_transform();
             }
         }
@@ -264,9 +207,11 @@ impl Encoder<'_> {
                 Some(_)
                     if f64::from(n.font_size) * self.device_scale < self.options.greek_below_px =>
                 {
-                    self.stats.greeked += text::greek(p, n, alpha);
+                    self.stats.greeked += text::greek(p, n, c.fill, alpha);
                 }
-                Some(font) => self.stats.glyphs += text::paint(p, n, font, alpha, self.camera),
+                Some(font) => {
+                    self.stats.glyphs += text::paint(p, n, c.fill, font, alpha, self.camera);
+                }
                 None => self.placeholder(p, n, alpha),
             },
             "image" => match n
@@ -274,13 +219,13 @@ impl Encoder<'_> {
                 .as_ref()
                 .and_then(|a| self.resources.images.get(a))
             {
-                Some(image) => draw_image(p, n, image, alpha),
+                Some(image) => draw_image(p, n, c.path(), image, alpha),
                 None => self.placeholder(p, n, alpha),
             },
             _ => {}
         }
-        shadow::paint(p, n, alpha, true, self.options.shadows);
-        let kids = &children[i];
+        shadow::paint(p, n, c, alpha, true, self.options.shadows);
+        let kids = &prepared.children[i];
         if !kids.is_empty() {
             let b = &n.bounds;
             if !n.clip {
@@ -289,7 +234,7 @@ impl Encoder<'_> {
                 }
             } else if b.width > 0.0 && b.height > 0.0 {
                 self.stats.layers += 1;
-                p.push_clip_layer(&geometry::node_path(n));
+                p.push_clip_layer(c.path());
                 for &c in kids {
                     self.draw(p, c, alpha, depth + 1);
                 }
@@ -297,7 +242,7 @@ impl Encoder<'_> {
             }
         }
         // Deliberately after descendants, outside this node's own clip.
-        stroke::paint(p, n, alpha, self.device_scale);
+        stroke::paint(p, n, c, alpha, self.device_scale);
     }
 
     /// "MISSING FONT/IMAGE" in a 3x5 bitmap alphabet, as the other painters draw it.
@@ -306,17 +251,17 @@ impl Encoder<'_> {
         let image = n.kind == "image";
         let b = geometry::rect(&n.bounds);
         if image {
-            if let Some(c) = color::solid("#ffe4e6", alpha) {
+            if let Some(c) = color::solid_color(Some(PLACEHOLDER_BACKGROUND), alpha) {
                 p.set_paint(c.into());
                 p.fill_rect(&b);
             }
         }
         let (label, ink) = if image {
-            ("MISSING IMAGE", "#9f1239")
+            ("MISSING IMAGE", MISSING_IMAGE_INK)
         } else {
-            ("MISSING FONT", "#be123c")
+            ("MISSING FONT", MISSING_FONT_INK)
         };
-        let Some(c) = color::solid(ink, alpha) else {
+        let Some(c) = color::solid_color(Some(ink), alpha) else {
             return;
         };
         p.set_paint(c.into());
@@ -352,7 +297,7 @@ fn bits(c: char) -> [u8; 5] {
 
 /// `fit`/`fill` stretch, `contain` letterboxes, `cover` crops; always centered and
 /// clipped to the node's rounded box. `crop` selects a normalized source rect first.
-fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, image: &Image, alpha: f32) {
+fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Image, alpha: f32) {
     let b = geometry::rect(&n.bounds);
     let [cx, cy, cw, ch] = n
         .crop
@@ -387,7 +332,7 @@ fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, image: &Image, alpha: f32) {
             alpha,
         },
     };
-    p.push_clip_layer(&geometry::node_path(n));
+    p.push_clip_layer(path);
     p.set_paint(PaintType::Image(brush));
     p.set_paint_transform(
         Affine::translate((x, y))
