@@ -2,17 +2,22 @@
 //! makes a read fail on its own: it is compacted in fixed, deterministic steps instead,
 //! and every step leaves an omission summary that says what was dropped and where to
 //! read it in full.
+use fagent_scene_input::scene_diagnostics::{
+    TEXT_CLIPPED_BY_ANCESTOR, TEXT_CONTENT_OUTSIDE_BOX, TEXT_OVERFLOW_SUMMARY,
+};
 use serde_json::{json, Value};
 
-pub(crate) const ITEM: &str = "TEXT_CONTENT_OUTSIDE_BOX";
-pub(crate) const SUMMARY: &str = "TEXT_OVERFLOW_SUMMARY";
+/// Measured overflow item codes: own-box or default-clip overflow, and text that fits its box
+/// but is cut by an ancestor's authored `clip:true` (FB-36).
+pub(crate) const ITEMS: [&str; 2] = [TEXT_CONTENT_OUTSIDE_BOX, TEXT_CLIPPED_BY_ANCESTOR];
+pub(crate) const SUMMARY: &str = TEXT_OVERFLOW_SUMMARY;
 /// Measured advisories may use at most this fraction (1/n) of a read's byte budget.
 pub(crate) const BUDGET_SHARE: usize = 4;
 const SCOPE: &str = "complete-measured-scene-before-pagination";
 /// Fits the single-summary step in the 256-byte share of the minimum 1024-byte budget.
 const RETRIEVE: &str = "All items: inspect_layout diagnosticsOffset per job";
 /// Item fields kept once examples, box, font and message are dropped.
-const COMPACT_FIELDS: [&str; 7] = [
+const COMPACT_FIELDS: [&str; 9] = [
     "code",
     "severity",
     "nodeId",
@@ -20,16 +25,28 @@ const COMPACT_FIELDS: [&str; 7] = [
     "intentionalOverflow",
     "outsideLineCount",
     "inkEvidence",
+    "inkOnly",
+    "inkTolerance",
 ];
 
+pub(crate) fn is_item(issue: &Value) -> bool {
+    issue["code"]
+        .as_str()
+        .is_some_and(|code| ITEMS.contains(&code))
+}
+
+pub(crate) fn is_warning(issue: &Value) -> bool {
+    issue["severity"] == "warning"
+}
+
 pub(crate) fn is_overflow(issue: &Value) -> bool {
-    matches!(issue["code"].as_str(), Some(ITEM | SUMMARY))
+    is_item(issue) || issue["code"] == SUMMARY
 }
 
 /// `groups` holds the overflow diagnostics of one job each, in request order. Steps, the
 /// first that fits wins: full; per-job provenance dropped (items keep `sourceSceneKey`);
-/// item evidence reduced to counts; fewest items dropped, round-robin across jobs; one
-/// summary for the whole read.
+/// item evidence reduced to counts; fewest items dropped, info before any warning and
+/// round-robin across jobs within a severity; one summary for the whole read.
 pub(crate) fn fit(groups: Vec<Vec<Value>>, allowance: usize) -> Vec<Value> {
     let full: Vec<Value> = groups.iter().flatten().cloned().collect();
     if size(&full) <= allowance {
@@ -45,7 +62,7 @@ pub(crate) fn fit(groups: Vec<Vec<Value>>, allowance: usize) -> Vec<Value> {
     }
     let total: usize = all.iter().sum();
     for kept in (0..total).rev() {
-        let fitted = render(&groups, Step::Nodes, &round_robin(&all, kept));
+        let fitted = render(&groups, Step::Nodes, &warnings_first(&groups, kept));
         if size(&fitted) <= allowance {
             return fitted;
         }
@@ -87,20 +104,27 @@ enum Step {
 }
 
 struct Group {
+    /// Warnings first, each severity in job order.
     items: Vec<Value>,
+    warnings: usize,
     summary: Value,
 }
 
 impl Group {
     fn new(issues: Vec<Value>) -> Option<Self> {
-        let (summaries, items): (Vec<_>, Vec<_>) =
+        let (summaries, mut items): (Vec<_>, Vec<_>) =
             issues.into_iter().partition(|d| d["code"] == SUMMARY);
+        items.sort_by_key(|item| !is_warning(item));
+        let warnings = items.iter().filter(|item| is_warning(item)).count();
         let summary = summaries.into_iter().next().unwrap_or_else(|| {
             json!({"code":SUMMARY,"scope":SCOPE,"sourceSceneKey":items.first().map(|i| i["sourceSceneKey"].clone()),
                 "reportedNodes":items.len(),"omittedNodes":0})
         });
-        (!items.is_empty() || summary["omittedNodes"].as_u64() > Some(0))
-            .then_some(Self { items, summary })
+        (!items.is_empty() || summary["omittedNodes"].as_u64() > Some(0)).then_some(Self {
+            items,
+            warnings,
+            summary,
+        })
     }
 }
 
@@ -134,7 +158,21 @@ fn render(groups: &[Group], step: Step, keep: &[usize]) -> Vec<Value> {
     out
 }
 
-/// Keeps `kept` items in total, taking one per job per round so every job stays represented.
+/// How many of each job's items to keep for `kept` in total (fewer than all): warnings
+/// before any info, each severity shared round-robin across jobs.
+fn warnings_first(groups: &[Group], kept: usize) -> Vec<usize> {
+    let warnings: Vec<usize> = groups.iter().map(|g| g.warnings).collect();
+    let info: Vec<usize> = groups.iter().map(|g| g.items.len() - g.warnings).collect();
+    let kept_warnings = kept.min(warnings.iter().sum());
+    round_robin(&warnings, kept_warnings)
+        .into_iter()
+        .zip(round_robin(&info, kept - kept_warnings))
+        .map(|(w, i)| w + i)
+        .collect()
+}
+
+/// Keeps `kept` (at most the sum of `lengths`) in total, taking one per job per round so
+/// every job stays represented.
 fn round_robin(lengths: &[usize], mut kept: usize) -> Vec<usize> {
     let mut keep = vec![0; lengths.len()];
     let mut round = 0;

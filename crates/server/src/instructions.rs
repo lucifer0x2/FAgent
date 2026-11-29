@@ -68,7 +68,7 @@ without pageIds expectedRevision must be current; with pageIds storage guards th
 their transitive dependencies (notes need anchor pages; shared-resource/flowStart writes, page \
 delete/reorder/edits, root-frame delete/reparent/reorder and a new project-first page or root \
 frame need strict without pageIds). A strict REVISION_CONFLICT carries changedSince \
-{fromRevision, toRevision, changedIds, truncated}: reread, rebuild and use a new key; never \
+{fromRevision, toRevision, changedIds, conflictKeys (changed keys this batch also writes), truncated}: reread, rebuild and use a new key; never \
 blindly retry it. Mutations need caller-chosen IDs and a stable idempotencyKey. After a lost \
 response retry the exact same body and key. After success use committedRevision without an \
 unnecessary revision-only read. Full validation runs on every commit. \
