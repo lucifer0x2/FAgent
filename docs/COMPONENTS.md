@@ -71,8 +71,8 @@ master descendant's own declarations on its virtual child. Theme refs resolve
 after expansion. A child never receives a parent's state override implicitly.
 An instance may author its own root `states` and `overrides.<childId>.states`; both
 merge per state over the master declarations (a key set for `hover` replaces only
-that key of the master's `hover`), and the merged result is validated like authored
-`states`.
+that key of the master's `hover`; a state `shadow` array replaces the master's list
+whole), and the merged result is validated like authored `states`.
 
 `statesMode:"resolved"` exposes differing variants on instance roots, virtual
 nodes in expand mode, and nodes inside reference `components` definitions.

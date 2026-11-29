@@ -97,6 +97,18 @@ mod tests {
     }
 
     #[test]
+    fn state_shadow_override_replaces_the_whole_master_list() {
+        let mut base = json!({"states":{"focus":{"shadow":[{"y":2,"color":"#000"},
+            {"blur":4,"color":"#111"}],"fill":"#fff"}}});
+        let patch = json!({"states":{"focus":{"shadow":[{"y":8,"color":"#222"}]}}});
+        merge_props(&mut base, patch.as_object().unwrap());
+        assert_eq!(
+            base,
+            json!({"states":{"focus":{"shadow":[{"y":8,"color":"#222"}],"fill":"#fff"}}})
+        );
+    }
+
+    #[test]
     fn outer_overrides_win_per_key() {
         let mut inner = json!({"t":{"text":"inner","fill":"#000"},"u":{"visible":false}});
         let outer = json!({"t":{"text":"outer"},"v":{"text":"new"}});

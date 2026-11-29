@@ -1,5 +1,6 @@
 //! Paint interaction overrides after layout/measurement, including inside stroke changes.
 //! A variant never changes bounds, line wrapping, or descendant positions.
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -28,6 +29,7 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             .unwrap()
             .push(json!("STATE_NOT_DECLARED"));
     }
+    let mut invalid_shadow = false;
     for node in scene["nodes"].as_array_mut().unwrap() {
         let Some((overrides, hidden)) = variants.get(node["id"].as_str().unwrap()) else {
             continue;
@@ -40,6 +42,16 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 } else {
                     node["stroke"] = json!({"color":sides(&value["color"]),"width":width,
                         "align":value["align"].as_str().unwrap_or("inside")});
+                }
+            } else if key == "shadow" {
+                // A state list replaces the resting list; `[]` clears it, like the scene omits it.
+                match shadow_layers(value) {
+                    Some(layers) if layers.is_empty() => {
+                        node.as_object_mut().unwrap().remove(key);
+                    }
+                    Some(layers) => node[key] = json!(layers),
+                    // Validation should have caught it; never let a bad list erase the resting one.
+                    None => invalid_shadow = true,
                 }
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
@@ -64,6 +76,22 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             node["opacity"] = json!(0);
         }
     }
+    if invalid_shadow {
+        scene["diagnostics"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(STATE_SHADOW_INVALID));
+    }
+}
+
+/// Reported once per scene when a state shadow cannot be painted; the resting shadow stays.
+const STATE_SHADOW_INVALID: &str = "STATE_SHADOW_INVALID";
+
+/// Normalized state layers (defaults filled in), or `None` when any layer is malformed or out
+/// of the scene limits, or the list is longer than the 8 layers a box accepts.
+fn shadow_layers(value: &Value) -> Option<Vec<fagent_layout::Shadow>> {
+    let layers = Vec::<fagent_layout::Shadow>::deserialize(value).ok()?;
+    (layers.len() <= 8 && layers.iter().all(fagent_layout::Shadow::valid)).then_some(layers)
 }
 
 fn sides(value: &Value) -> Vec<Value> {
@@ -75,3 +103,7 @@ fn sides(value: &Value) -> Vec<Value> {
         None => vec![value.clone(); 4],
     }
 }
+
+#[cfg(test)]
+#[path = "states_tests.rs"]
+mod tests;
