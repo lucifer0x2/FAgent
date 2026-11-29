@@ -66,7 +66,7 @@ pretend that memory has been read, initialized or saved.
    with a **new** key. Only invalid batches fail; errors name the node, field and
    current value, so fix the batch rather than re-reading everything. Need the
    old check? `strict:true` rejects a stale revision with `REVISION_CONFLICT` and
-   `changedSince` (with `pageIds`, only changes to those pages and their
+   `changedSince` and its `conflictKeys` (with `pageIds`, only changes to those pages and their
    dependencies conflict; limits are in the server instructions): rebuild from a fresh
    read with a new key; never blindly retry or just raise the revision.
 

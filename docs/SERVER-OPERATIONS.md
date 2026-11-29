@@ -46,7 +46,8 @@ object keeps `code`, `message`, `retryable`, HTTP status and `currentRevision` e
 before and gains:
 
 ```json
-"changedSince":{"fromRevision":3,"toRevision":5,"changedIds":["card","title"],"truncated":false}
+"changedSince":{"fromRevision":3,"toRevision":5,"changedIds":["card","title"],
+  "conflictKeys":[{"nodeId":"title","key":"text","revision":5}],"truncated":false}
 ```
 
 `fromRevision` is the request's `expectedRevision`, `toRevision` the `currentRevision`;
@@ -58,6 +59,16 @@ rule: if `truncated` is false and no changed ID is a node you edit or one of its
 resend with `expectedRevision: toRevision` and a **new** `idempotencyKey` (the body changed);
 otherwise re-read those IDs with `find_nodes {ids}`. Storage validates every batch again, so a
 wrong rebase fails with `VALIDATION_FAILED` rather than writing bad data.
+
+`conflictKeys` is present only when a strict `apply_batch` (or `apply_batch_file`) loses. It
+lists, as `{nodeId, key, revision}` sorted by ID and key, the keys those commits wrote that the
+rejected batch's own operations also write, by the same rule as last-writer-wins `concurrent`
+(a props key, `placement`, `created`, `deleted`, `token`, `style` or `note`; a create or delete
+on either side matches every key on that ID), with the latest revision that wrote each. A
+`delete_subtree` is matched on its own ID, not its descendants. At most 200 entries, from the
+same commits as `changedIds`; overflow, or history or operations the server cannot read, set the
+shared `truncated`. An empty list with `truncated:false` means no key overlaps: the conflict came
+only from the stale revision or a page guard. `import_asset` conflicts carry no `conflictKeys`.
 
 ## Notes
 
