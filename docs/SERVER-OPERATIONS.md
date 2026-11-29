@@ -72,23 +72,29 @@ stored operation stays the operation and idempotent replay is unchanged.
   `parentId` may lie inside the source subtree: the subtree is read before any write and
   copied once.
 - Inside the copy, `links[].to` and `animations[].triggerNodeId` that name a node of the
-  source subtree point at its copy; other references are kept (and must still be valid where
-  the copy lands). `flowStart` is dropped (flow names are unique); notes are not copied. A
-  copied master is a new master with the same `component.name`; copied instances keep
-  `componentId` and `overrides`.
+  source subtree point at its copy; other references are kept. A kept trigger must still be
+  an ancestor of the copy (the destination parent or above it), otherwise the operation
+  fails on `parentId` naming the copy. `flowStart` is dropped (flow names are unique); notes
+  are not copied. A copied master is a new master with the same `component.name`; copied
+  instances keep `componentId` and `overrides`.
 - The result (and the dry run and a replay) carries `idMap`
   `{"<opIndex>": {"<originalId>": "<newId>"}}`, omitted when no operation copied anything.
-  `changedIds` lists the copies and renumbered siblings.
+  `changedIds` lists the copies and renumbered siblings. With OCD `source` the keys index the
+  compiled operations (source first, then JSON `operations`), not source lines; find a
+  `@dup` by its source id in the inner map, or give each `@dup` its own prefix.
 - Errors (`opIndex` set): a virtual `id` or `parentId` is `INSTANCE_CHILD_READONLY`; a
   `prefix` that is not 1–127 of `[A-Za-z0-9_-]` is `INVALID_REQUEST` at
   `operations[i].prefix` (storage: `VALIDATION_FAILED` field `prefix`); a missing source or a
   subtree of more than 10,000 nodes fails on `id`; a copy id over 128 characters or one that
-  already exists fails on `prefix` with the node named; note-id collisions, parents, depth
-  and index fail as for `create_node`. The project node cap still applies.
+  already names a node or a note fails on `prefix` with the node named; copies that would
+  take the project over its node cap fail on `nodes` before any is created; parents, depth
+  and index fail as for `create_node`.
 - Scoped batches (`pageIds`): the source and destination pages must be guarded; copying a
-  page or root frame, or onto a page, is `SCOPED_OPERATION_UNSUPPORTED`.
+  page or root frame (also one created earlier in the batch), onto a page, or any
+  copy that ends the batch as a root frame is `SCOPED_OPERATION_UNSUPPORTED`.
 - `concurrent`: this batch's copies are created ids, so deleting a copy later in the batch is
-  not a `deleted` write; another commit's copy is reported by its copy root only.
+  not a `deleted` write; another commit's copy is reported by its copy root only (`created`,
+  and `placement` when it has no `parentId` or has an `index`).
 
 ## Notes
 

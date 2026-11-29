@@ -35,8 +35,11 @@ Decided while the user was away (orchestrator acting for the user, 2026-11-30); 
 | References inside the copy | Remap `links[].to` and `animations[].triggerNodeId` that point inside; drop `flowStart` (flow names are unique); no notes | Rename the flow `prefix + name` |
 | Masters and instances | Copied master stays a master (new identity, same name); instances keep `componentId` and `overrides` | Remap `componentId` and override keys to copied masters |
 | Result | `idMap: {"<opIndex>": {"<originalId>": "<newId>"}}`, omitted when empty | One flat `{originalId: newId}` |
-| Size | At most 10,000 nodes per op, plus the project node cap | No per-op cap |
-| Scoped mode | Both pages guarded; page, root-frame and onto-a-page copies rejected | Allow appending root frames |
+| Size | At most 10,000 nodes per op; the planner also checks current nodes + copies against the engine's node cap (field `nodes`, op index set), so oversized batches stop early | No per-op cap; only the end-of-batch cap |
+| Trigger outside the copy | Kept; the planner rejects the op (field `parentId`, naming the copy) unless its target is the destination parent or an ancestor of it | Drop or rewrite the trigger; leave it to end-of-batch validation |
+| Copy id that is a note id | Planner rejects it like a node collision (field `prefix`) | Let `create_node` report field `id` |
+| OCD `idMap` keys | Compiled-operation indexes (documented in `SERVER-OPERATIONS.md`); inner keys are source ids | Key by OCD line |
+| Scoped mode | Both pages guarded; copies of a page or root frame (in the base or the final state, so also one created earlier in the batch), onto a page, or ending the batch as a root frame rejected | Allow appending root frames |
 | Same-batch delete of a copy | Copy ids (from `idMap`) count as created in `concurrent::batch_writes` | Document the false `deleted` write |
 | `tools/list` bytes | Drop `minLength: 1` from the shared `id()`/`node_id()` schemas (their `+` patterns already reject `""`) | Raise `TOTAL_MAX`; trim `apply_batch` prose |
 
@@ -64,4 +67,5 @@ Done 2026-11-30 (orchestrator, user away). Every AC is covered by tests: `valida
 
 - `tools/list`: 32,752 B before, 32,400 B after (cap 32,768); `apply_batch` 6,275 B to 6,525 B (cap 8,192). The new variant and its description need ~530 B, so the shared `id()`/`node_id()` schemas no longer repeat `minLength: 1`, which their `+` patterns already enforce (validator unchanged; an empty id now reports the pattern). `ocd.md` 4,091 B to 4,094 B (cap 4,096): the `value` grammar line and directive spacing were tightened to fit `@dup`.
 - Verify: all commands above pass. Full `fagent-scene-input`, `fagent-node-memory`, `fagent-storage` and `fagent-server` suites: 42 failures, each also failing on the base (`e13f74e`): Chromium render worker tests, `notes::a_notes_only_commit_enqueues_no_prerender`, two PostgreSQL `startup_env` tests and storage `instances::instances_override_readonly_inuse_and_atomic_errors`.
+- Review round 1 (2026-11-30): the scoped guard also rejects copies of root frames created in the batch and copies that end as root frames; the planner checks the node cap per operation, note-id collisions (field `prefix`) and outside triggers (field `parentId`); a copy without `parentId` is a `placement` write in `concurrent`; OCD `idMap` keys documented as compiled-operation indexes.
 - Open: the PostgreSQL commit and preview paths share `guard::result` and `Prepared::id_map` but were not run against a live database; older releases cannot parse histories or bundles holding the new operation.

@@ -130,8 +130,9 @@ Scoped v1 explicitly rejects:
 - Page deletion, reordering, insertion before existing pages, effective page
   property changes and the first page of a project.
 - `flowStart` writes and root-frame deletion, reparenting or reordering.
-- `duplicate_subtree` of a page or root frame, or onto a page (a new root); other copies
-  need the source's and the destination's pages guarded.
+- `duplicate_subtree` of a page or root frame (also one created earlier in the batch),
+  onto a page, or whose copy ends the batch as a root frame; other copies need the
+  source's and the destination's pages guarded.
 - A root frame that becomes the project's first, or root creation with an
   explicit index. Appending roots without `index` is supported; harmless numeric
   sort-key compaction preserves relative root order.

@@ -2,7 +2,7 @@
 //! remapping and every planner error.
 use super::super::Candidate;
 use super::*;
-use crate::{Operation, Snapshot};
+use crate::{Operation, Snapshot, MAX_NODES};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -109,12 +109,6 @@ fn explicit_parent_appends_and_index_places() {
     assert_eq!(children(&c, "home"), ["xafter", "card", "after", "i"]);
     let (c, _) = run(&[dup("dot", "x", Some("home"), None)]).unwrap();
     assert_eq!(children(&c, "home"), ["card", "after", "i", "xdot"]);
-    // Outside references are kept: a hover trigger outside the copy must still hold.
-    let e = error(&[dup("card", "x", Some("detail"), None)]);
-    assert_eq!(
-        e.field.as_deref(),
-        Some("props.animations[0].triggerNodeId")
-    );
 }
 
 #[test]
@@ -197,7 +191,7 @@ fn virtual_ids_and_create_errors_are_reported_as_create_node_does() {
     assert_eq!(e.code, "VALIDATION_FAILED");
     let e = error(&[dup("p", "x", Some("home"), None)]);
     assert_eq!(e.code, "VALIDATION_FAILED");
-    // A copy id that is a note id fails like create_node.
+    // A copy id that is a note id is a prefix collision, like an existing node id.
     let note = Operation::CreateNote {
         id: "v2-bg".into(),
         node_id: "home".into(),
@@ -205,8 +199,45 @@ fn virtual_ids_and_create_errors_are_reported_as_create_node_does() {
         author: None,
     };
     let e = error(&[note, dup("card", "v2-", None, None)]);
-    assert_eq!((e.field.as_deref(), e.op_index), (Some("id"), Some(1)));
+    assert_eq!((e.field.as_deref(), e.op_index), (Some("prefix"), Some(1)));
+    let node = e.node.as_ref().and_then(|n| n.node_id.as_deref());
+    assert_eq!(node, Some("v2-bg"), "{}", e.message);
     assert!(e.message.contains("note"), "{}", e.message);
+}
+
+#[test]
+fn an_outside_trigger_must_stay_an_ancestor_of_the_copy() {
+    // `dot` triggers on `home`, outside `card`: fine under `home` or inside the card.
+    for parent in [None, Some("home"), Some("card")] {
+        let (c, _) = run(&[dup("card", "v2-", parent, None)]).unwrap();
+        let dot = &c.nodes["v2-dot"].props["animations"][0];
+        assert_eq!(dot["triggerNodeId"], "home");
+        let bg = &c.nodes["v2-bg"].props["animations"][0];
+        assert_eq!(bg["triggerNodeId"], "v2-card");
+    }
+    // Under `detail` it would not be an ancestor: rejected on the operation, naming it.
+    let e = error(&[dup("card", "v2-", Some("detail"), None)]);
+    assert_eq!(
+        (e.field.as_deref(), e.op_index),
+        (Some("parentId"), Some(0))
+    );
+    let node = e.node.as_ref().and_then(|n| n.node_id.as_deref());
+    assert_eq!(node, Some("dot"), "{}", e.message);
+    assert!(e.message.contains("v2-dot"), "{}", e.message);
+}
+
+#[test]
+fn copies_that_would_overflow_the_node_cap_fail_on_their_operation() {
+    let c = Candidate::from_snapshot(&snapshot());
+    let room = c.nodes.len() + 3;
+    plan_duplicate(&c, "card", "x", None, None, room).unwrap();
+    let e = plan_duplicate(&c, "card", "x", None, None, room - 1).unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("nodes"));
+    assert!(
+        e.message.contains(&format!("exceeds {}", room - 1)),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
@@ -221,10 +252,10 @@ fn more_than_the_cap_is_rejected_before_any_copy() {
         s.nodes.push(node);
     }
     let c = Candidate::from_snapshot(&s);
-    let e = plan_duplicate(&c, "detail", "x", None, None).unwrap_err();
+    let e = plan_duplicate(&c, "detail", "x", None, None, MAX_NODES).unwrap_err();
     assert_eq!(e.field.as_deref(), Some("id"));
     assert!(e.message.contains("10001 nodes"), "{}", e.message);
-    let plan = plan_duplicate(&c, "home", "x", None, None).unwrap();
+    let plan = plan_duplicate(&c, "home", "x", None, None, MAX_NODES).unwrap();
     assert_eq!(plan.copies[0].index, Some(1));
     assert_eq!(plan.copies[1].index, None);
 }

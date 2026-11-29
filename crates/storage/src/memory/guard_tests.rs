@@ -338,6 +338,20 @@ fn duplicates_guard_both_pages_and_never_add_roots() {
     assert_eq!(check(dup("r1", Some("p2")), &["p1", "p2"]), unsupported);
     assert_eq!(check(dup("tail", None), &["p1"]), unsupported);
     assert_eq!(check(dup("p2", None), &["p1", "p2"]), unsupported);
+    // A root frame created earlier in the batch, or one moved off its page afterwards:
+    // the copy would still be a root frame inserted mid-list.
+    let roots = json!([
+        {"op":"create_node","id":"f","kind":"frame","parentId":"p1","props":{"width":10,"height":10}},
+        {"op":"create_node","id":"g","kind":"frame","parentId":"p1","props":{"width":10,"height":10}},
+        {"op":"duplicate_subtree","id":"f","prefix":"c-"}
+    ]);
+    assert_eq!(check(roots, &["p1"]), unsupported);
+    let moved = json!([
+        {"op":"create_node","id":"f","kind":"frame","parentId":"p1","props":{"width":10,"height":10}},
+        {"op":"duplicate_subtree","id":"f","prefix":"c-"},
+        {"op":"reparent_node","id":"f","parentId":"f1"}
+    ]);
+    assert_eq!(check(moved, &["p1"]), unsupported);
 }
 
 #[test]
