@@ -63,6 +63,15 @@ impl MemoryBackend {
     pub fn calls(&self) -> Vec<&'static str> {
         self.calls.lock().unwrap().clone()
     }
+    /// Replaces a project's nodes as the next revision, without validation or a commit:
+    /// read checks seed a design that a builtin backend already validated.
+    #[allow(dead_code)] // Only some test crates that include this fixture seed nodes.
+    pub fn seed(&self, key: &str, nodes: Vec<Node>) {
+        let mut state = self.state.lock().unwrap();
+        let document = state.get_mut(key).unwrap();
+        document.snapshot.nodes = nodes;
+        document.snapshot.revision += 1;
+    }
 }
 impl StorageBackend for MemoryBackend {
     fn list_projects(&self) -> Result<Vec<ProjectMeta>> {
