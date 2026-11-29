@@ -68,7 +68,8 @@ on either side matches every key on that ID), with the latest revision that wrot
 `delete_subtree` is matched on its own ID, not its descendants. At most 200 entries, from the
 same commits as `changedIds`; overflow, or commit operations in the log the server cannot parse,
 set the shared `truncated`. When the log itself cannot be read, the plain conflict is returned
-without `changedSince`. An empty list means no direct key overlap, not that a resend is safe: a `delete_subtree` on
+without `changedSince`. With `truncated:true` an empty list means overlap is unknown. With
+`truncated:false` it means no direct key overlap, not that a resend is safe: a `delete_subtree` on
 either side can still cover the other side's nodes, so check `changedIds` for ancestors and
 descendants too. `import_asset` conflicts carry no `conflictKeys`.
 
