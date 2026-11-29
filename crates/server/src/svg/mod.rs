@@ -48,6 +48,8 @@ struct Node {
     #[serde(default)]
     radius: Radius,
     crop: Option<Bounds>,
+    #[serde(default)]
+    hidden: bool,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -148,6 +150,10 @@ impl Writer<'_> {
     fn node(&mut self, out: &mut String, node: &Node, depth: usize) -> Result<()> {
         if depth > self.depth {
             return Err(ApiError::new("SCENE_INVALID", "Scene cycle"));
+        }
+        // A hidden node (`visible:false`) and its subtree write nothing, as they paint nothing.
+        if node.hidden {
+            return Ok(());
         }
         let children = self.children.get(node.id.as_str()).cloned();
         // CSS group opacity, as the renderer composites it: a node with children, or text whose

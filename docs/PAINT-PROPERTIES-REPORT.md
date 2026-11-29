@@ -31,9 +31,14 @@ gradient on the current Chromium pipeline. The pipeline is still the unreleased 
   state is still rejected**, error `props.states.<state>.shadow` says so explicitly: not
   supported yet, put the shadow on the resting node and change fill/opacity/radius/stroke
   per state.
+  (2026-11-30: superseded by Task 45 item 3 (FB-44): state shadow is supported on box
+  kinds; a state list replaces the resting list.)
 - **Instance**: a `fill` override (including gradient) is validated like the base prop;
   radius/shadow/stroke come from the master; a shadow override is rejected at
   `props.overrides.<id>.shadow`.
+  (Superseded by the instance-schemes work: instance and descendant shadow overrides are
+  accepted and replace the master's whole list; since Task 45 item 3 (FB-44), 2026-11-30,
+  so do state shadow overrides.)
 - **SVG production**: radii → `<path>` (arcs, CSS factor), gradient →
   `<linearGradient>`/`<radialGradient>` with expanded stops (see A). Shadow and stroke are
   not drawn, and each file reports `SVG_SHADOW_NOT_EXPORTED` / `SVG_STROKE_NOT_EXPORTED`;
@@ -143,7 +148,8 @@ max 86 at scale 2, ≤ 7 px / max 8 at scale 1.
 ## Published limits and open risks
 
 - SVG: shadow/stroke are not drawn, with a per-file diagnostic; export PNG if needed.
-- Not supported: blur, conic gradient, gradient/shadow on text, shadow in a state.
+- Not supported: blur, conic gradient, gradient/shadow on text. (Shadow in a state: supported on box kinds since Task 45 item 3
+  (FB-44), 2026-11-30.)
 - Preview: a center stroke with odd width places the overlay at half a CSS px, and Chromium
   snaps (1140 px / max 208 at scale 1, width `[3,9,5,13]`) — a pre-existing fractional-DOM
   geometry limit; tests use even widths for center.

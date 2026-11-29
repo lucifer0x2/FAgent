@@ -62,6 +62,8 @@ export interface NodeBounds {
   width: number;
   height: number;
   lines: number;
+  /** `visible:false` here or on an ancestor: a zero box that takes no layout space. */
+  hidden?: boolean;
 }
 
 export type PageMessage =

@@ -48,6 +48,10 @@ pub(crate) fn extents(nodes: &[SceneNode], children: &[Vec<usize>], roots: &[usi
     while let Some((i, done)) = stack.pop() {
         if done {
             let n = &nodes[i];
+            if n.hidden {
+                // Hidden subtrees paint nothing, so they never widen an ancestor.
+                continue;
+            }
             let mut r = own(n);
             let b = geometry::rect(&n.bounds);
             for &c in &children[i] {

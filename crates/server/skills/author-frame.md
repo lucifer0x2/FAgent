@@ -66,7 +66,7 @@ pretend that memory has been read, initialized or saved.
    with a **new** key. Only invalid batches fail; errors name the node, field and
    current value, so fix the batch rather than re-reading everything. Need the
    old check? `strict:true` rejects a stale revision with `REVISION_CONFLICT` and
-   `changedSince` (with `pageIds`, only changes to those pages and their
+   `changedSince` and its `conflictKeys` (with `pageIds`, only changes to those pages and their
    dependencies conflict; limits are in the server instructions): rebuild from a fresh
    read with a new key; never blindly retry or just raise the revision.
 
@@ -115,12 +115,12 @@ overrides the master descendant `label`. The second batch edits text with `updat
 ]
 ```
 
-The dry run performs full candidate validation and returns `dryRun:true`,
-`baseRevision`, would-be `changedIds` and `diagnostics`, without writes/events,
-a revision increment or key consumption. To commit this same token update, call
-the last object again with `dryRun:false` (or omit the field), keeping revision 2
-and the same key. Its success supplies revision 3. Dry run is not a reservation:
-a concurrent write can still land first (and conflict under `strict:true`).
+The dry run fully validates the candidate and returns `dryRun:true`, `baseRevision`,
+would-be `changedIds` and `diagnostics`, with no writes/events, revision increment or
+key consumption. To commit this same token update, resend the last object with
+`dryRun:false` (or without it), revision 2 and the same key; success supplies
+revision 3. A dry run reserves nothing: a concurrent write can still land first
+(and conflict under `strict:true`).
 
 For large or iterative batches, prefer `apply_batch_file` when you have authorized
 access to the selected project's confirmed inbox: write OCD as `<name>.ocd`,
@@ -139,12 +139,12 @@ Then submit this MCP call (it never evaluates JS or other executable code):
 {"name":"apply_batch_file","arguments":{"projectId":"PROJECT_ID","expectedRevision":3,"idempotencyKey":"author-file","path":"ops.json","dryRun":true}}
 ```
 
-Commit by setting `dryRun:false`. Keep file contents, revision and key stable
-after a lost response; replay uses canonical operation contents, not just path.
-File calls share validation/atomicity and the 500-op limit, plus a 2 MiB byte cap;
-they do not auto-chunk. Split larger input into explicit atomic batches, each
-using the last successful revision and its own key. Without authorized
-filesystem access, use inline batches; never claim a file was written.
+Commit with `dryRun:false`. After a lost response keep file contents, revision and
+key; replay uses canonical operation contents, not just the path. File calls share
+validation, atomicity and the 500-op limit, add a 2 MiB cap and never auto-chunk:
+split larger input into atomic batches, each with the last successful revision and
+its own key. Without authorized filesystem access use inline batches; never claim
+a file was written.
 
 Import images and fonts the same way (`path` + `mediaType`, no base64), or copy
 another project's via `sourceProjectId` + `fontId`/`assetId`; several at once in
@@ -161,24 +161,29 @@ Text needs a valid font (for example `fontId:"font_bundled"`), `fontSize`, and
 `lineHeight`, or a valid text style providing those fields.
 
 Keep UI copy semantic: one text node per paragraph or coherent label with its full
-source string, meaningful spaces and intentional hard breaks. Use fixed/fill width
-and hug height for wrapping paragraphs. Measured line breaks are output for one
-viewport; do not turn them into authored line or character nodes to match a capture.
-Read `skill://fagent/props.md` and `fagent://capabilities` before a workaround;
-cache capabilities by its fingerprint and pipeline versions. Support differs between
-authored data, Canvas/PNG, HTML preview and SVG. Runtime readiness and glyph coverage
-still require job evidence. Record unsupported behavior and approximations with
-`create_note`; never invent a property or use positioned glyphs to hide engine errors.
+source string, meaningful spaces and intentional hard breaks; wrapping paragraphs
+use fixed/fill width and hug height. Measured line breaks hold for one viewport;
+never author them as line or character nodes to match a capture.
+Read `skill://fagent/props.md` and `fagent://capabilities` before a workaround.
+Support differs between authored data, Canvas/PNG, HTML preview and SVG; runtime
+readiness and glyph coverage need job evidence. Record unsupported behavior and
+approximations with `create_note`; never invent a property or hide engine errors
+with positioned glyphs.
 
-Character/line layers remain valid for intentional lettering, wordmarks, monograms
-and per-letter motion. Preserve grapheme clusters and source copy. A note beginning
-`Intentional lettering:` on the group records the exception for the advisory heuristic.
-Use `Intentional overflow:` for deliberately overflowing text; measured overflow is
-then informational. These are note conventions, not new props. Single-character
-labels are valid. Do not merge existing layers without evidence of source and intent.
-Inspect `TEXT_FRAGMENTATION_SUSPECTED` and `TEXT_CONTENT_OUTSIDE_BOX` diagnostics:
-they describe bounded examples from the complete scope before paging/filtering,
-not a rejection or an instruction to change the design automatically.
+Character/line layers stay valid for intentional lettering, wordmarks, monograms
+and per-letter motion; preserve grapheme clusters and source copy. A group note
+starting `Intentional lettering:` exempts it from the advisory heuristic;
+`Intentional overflow:` makes measured overflow of deliberately overflowing text
+informational. These are note conventions, not props. Single-character labels are
+valid. Do not merge existing layers without evidence of source and intent.
+`TEXT_FRAGMENTATION_SUSPECTED` and `TEXT_CONTENT_OUTSIDE_BOX` give bounded examples
+from the complete scope before paging/filtering, not a rejection or an order to
+change the design. Leading/trailing ASCII space, tab, form feed and vertical tab of
+a paragraph or `text` override never render (NBSP and other Unicode spaces stay); on
+`TEXT_SPACE_COLLAPSED` indent with the parent's layout padding or gap (in an
+instance: a `layout` override on the parent, or the instance's `layout`).
+Text cut only by an authored `clip:true` ancestor is info `TEXT_CLIPPED_BY_ANCESTOR`;
+small glyph ink overhang is info with `inkOnly:true`; a default frame clip warns.
 Check the same revision, fonts, theme and state at the intended width and a second
 relevant width; compare text lines, ink/advance evidence and pixels. State which
 parts reflow, which are intentional fixed art, and which are approximations.
@@ -199,8 +204,7 @@ children whose cross size is unset; numbers, percentages and `hug` keep their si
 stack overflows both sides (clipped by frames); use start when it may not fit.
 Frames and instances clip children (groups do not): set `clip:false` on the
 parent to show a child's outside stroke, shadow or overhang.
-`update_node` replaces the whole layout object: resend `mode` and every other
-layout key with the one you change, or send `merge:true` to patch it.
+Replacing vs patching `layout` with `update_node`: see `skill://fagent/props.md`.
 
 For an authored mobile stack, set a numeric size on the root frame and declare
 the base and narrow layout together.

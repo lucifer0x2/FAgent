@@ -51,6 +51,8 @@ Note limits can be raised, never lowered, through the environment; an empty vari
 
 The `apply_batch` schema publishes the text and author limits in use, `get_edit_context` returns the project's `noteCount` and the `noteLimit` in use, and project bundles are checked against the same note count. A server with lower limits (the variables removed again, or a rollback to an older release) still admits and serves a stored project over them, as node memory does for any invalid stored data; it judges a batch that writes such a note, or raises the note count, by its own limits and rejects bundles over them.
 
+`--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` (seconds, default 86400, from 60 to 604800) and `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` (MiB, default 512, from 48 to 8192) set how long and how many bytes of export download files the server keeps in memory; see "Retention" under `export_nodes`.
+
 `--host` takes `127.0.0.1` (default) or `0.0.0.0`, which listens on every interface for a container whose port is published on host loopback only; Host/Origin checks are unchanged, and worker callbacks and `imageUrl` still use `http://127.0.0.1:<port>`, so no other address is accepted. See "Docker" in `README.md`.
 
 The backend serves the built viewer. For frontend development, `npm --prefix web run dev` proxies `/api` to port 3847. No frontend call mutates design data.
@@ -314,9 +316,11 @@ schema/props/validation errors, virtual-child writes and limits; their errors na
 field and current value. `strict:true` (requires `expectedRevision`) keeps the optimistic
 check: without `pageIds` the revision must be current, with `pageIds` the page guard of
 `docs/PAGE-CONCURRENCY.md` applies; both reject with `REVISION_CONFLICT` and
-`changedSince`. Without `strict`, `pageIds` is recorded but guards nothing. A revision
-ahead of the project is a conflict in both modes. Idempotent replay precedes every check
-and returns the stored result, `concurrent` included. `import_asset` keeps its exact
+`changedSince` (with `conflictKeys`, the keys the later commits wrote that this batch also
+writes; see `docs/SERVER-OPERATIONS.md`). Without `strict`, `pageIds` is recorded but
+guards nothing. A revision ahead of the project is a conflict in both modes. Idempotent
+replay precedes every check and returns the stored result, `concurrent` included.
+`import_asset` keeps its exact
 `expectedRevision`. Storage stages every batch in the in-memory project (`NodeMemory`, always
 on), checks the page guard and history on its views, and persists only the rows that changed
 before publishing; a cold project is loaded and fully validated once on first access. A batch
@@ -416,11 +420,15 @@ Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted onl
 | `limit` | 1–200 nodes per page, default 200. |
 | `budget` | 1,024–65,536 bytes of `structuredContent` per page. **Omitted means no byte cap**, which is the v1 behaviour. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
 | `cursor` | `nextCursor` of the previous page; repeat `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
-| `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` items: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
+| `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items, counted together: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
 
 Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
 scene order; following `nextCursor` returns every selected node exactly once.
+A `visible:false` node (or a descendant of one, below the scene root) takes no layout space:
+it is reported with `hidden: true`, zero-size `bounds` at its parent's origin and no `lines`;
+`get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
+fails with `EMPTY_BOUNDS`.
 
 - A call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
@@ -441,11 +449,11 @@ scene order; following `nextCursor` returns every selected node exactly once.
 - Settings come from the call's `settings` (applied to every node), else the node's `exportSettings` prop, else one PNG at 1x. A PNG setting is `{format?:"png", scale?:0.01–4 | width?:1–16384 | height?:1–16384, suffix?}`, at most one of the three sizes. A target width/height derives the scale from the node bounds; outside 0.01–4 the item fails with `EXPORT_SCALE_RANGE`. The file name is the node `name` (else its ID, with `/ \ : * ? " < > |` and control characters replaced by `_`, cut to 100 bytes) + suffix + `.png`; the suffix defaults to `@<scale>x` when scale is not 1, else empty. An invalid `settings` argument fails the whole call with `VALIDATION_FAILED` and `field` such as `settings[1].scale`, by the same rules as the prop (`skill://fagent/props.md`).
 - `exportSettings` is a node prop (every kind except page): an array of 0–8 settings. `[]` clears it (or `update_node` `merge:true` with `null` removes the key). Two settings yielding the same file name, unknown keys (`constraint` → use scale/width/height, `type` → `format`) and formats other than `png` and `svg` are rejected with `field` `exportSettings[i]…`.
 - SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
-- The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working; no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
+- The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
 - Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (16,000,000 pixels per file, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - `GET /api/v1/jobs/{job}/files/{index}` serves a file with its MIME type and `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`; `FILE_NOT_FOUND` (404) for a wrong index or a render job, `IMAGE_NOT_READY` (409) while pending or failed, `EXPORT_EXPIRED` (410) once the files expired, `JOB_NOT_FOUND` (404) for an unknown job (including any job from before a server restart); both messages say to re-run `export_nodes`. `GET /api/v1/jobs/{job}` returns the export record (`kind:"export"`, `nodeId`, `files`, `expiresAt`, `provenance`, `readiness`; no `scene`, no `imageUrl`).
-- Retention: a ready export's files move to an in-memory export store separate from the 32 retained job records, so render and prerender churn never evicts them (the job record itself may go; its URLs keep working, and a repeat call then makes a new job). Files stay 24 hours after the job finishes, within 512 MiB of export files in total: a new export first drops the oldest exports that no longer fit (the newest is always kept; one job holds at most 48 MiB). Expired files also drop their job record, so an identical call never returns a dead URL. Nothing is written to disk and a restart forgets every export. Defaults live in `ExportRetention` (`Config::export_files`); there is no environment override. The public viewer admits a file URL by its export's project as before. No filesystem path is returned or accepted.
+- Retention: a ready export's files move to an in-memory export store separate from the 32 retained job records, so render and prerender churn never evicts them (the job record itself may go; its URLs keep working, and a repeat call then makes a new job). Files stay `--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` seconds after the job finishes (default 86400 = 24 hours, from 60 to 604800), within `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` MiB of export files in total (default 512, from 48 to 8192; the flag overrides the variable, an empty variable is unset, any other invalid value stops startup and names the flag or variable): a new export first drops the oldest exports that no longer fit (the newest is always kept; one job holds at most 48 MiB). Expired files also drop their job record, so an identical call never returns a dead URL. Budget eviction can therefore end a URL before its `expiresAt`, and the URL then answers `EXPORT_EXPIRED` (410). Nothing is written to disk and a restart forgets every export (its URLs answer `JOB_NOT_FOUND`); a larger budget is RAM held by the server process. Library callers set `ExportRetention` through `Config::export_files`; a server started with non-default values prints them once. The public viewer admits a file URL by its export's project as before. No filesystem path is returned or accepted.
 
 ## MCP skill resources and context diagnostics
 
@@ -474,12 +482,41 @@ free placement. Intentional lettering/wordmarks/motion remain valid; no mutation
 rejection is performed. `Intentional lettering:` notes on a node or ancestor record
 an exception, including component source notes for virtual instance descendants.
 
+Text measurement and rendering collapse spaces like CSS `white-space: pre-line`:
+each LF/CR paragraph drops its leading and trailing ASCII spaces, tabs, FF and VT,
+and runs of them inside a paragraph become one space (NBSP and other Unicode spaces
+are kept). The same scan reports visible text nodes, including instance `text`
+overrides, whose paragraph content starts or ends with collapsed spaces, without
+source text. One `TEXT_SPACE_COLLAPSED_SUMMARY` comes first (`severity:"info"`,
+`frameId`, `scope`, `reportedNodes`, `omittedNodes`, `message`), then at most 8
+`TEXT_SPACE_COLLAPSED` items (`nodeId`, `edges` `leading`/`trailing`,
+`paragraphCount`, and `copies` when other instance copies of the same master
+descendant with the same text fold into it). `reportedNodes`/`omittedNodes` count
+nodes, so an item adds 1 plus its `copies`. Authored nodes are listed before
+virtual instance copies, each group in tree preorder with siblings in `sortKey`
+order; a copy whose `text` override differs is its own item.
+The advisory is fixed metadata on every page and may use 1/8 of the byte budget.
+Steps, the first that fits wins: fewer items with the full summary; the same with a
+compact summary (`code`, `severity`, `reportedNodes`, `omittedNodes`); the compact
+summary alone. It never makes a read fail on its own.
+Indent with the parent container's layout padding or gap instead of spaces; for an
+instance descendant, use a `layout` override on its parent or the instance's own
+`layout` (`docs/COMPONENTS.md`). The advisory is only in `get_design_context`;
+render and `inspect_layout` diagnostics do not repeat it.
+
 Render jobs append `TEXT_CONTENT_OUTSIDE_BOX` from immutable measured line advance
 and optional glyph `inkBounds`, including ancestor clips. Bounded examples omit
-source text. Each item names its job with `sourceSceneKey`; the job adds one
+source text. Severity: advance past the own box, ink past it by more than
+`max(1.5 px, 0.1 × fontSize)` on an edge, or a cut by a default clip or the text's
+own clip is a warning; smaller ink-only overhang is info with `inkOnly: true` and
+`inkTolerance` (1 px snug or 0.5 px floor stays silent); text that fits its box and is
+cut only by ancestors whose `clip: true` is authored (scene `clipAuthored`) is the info
+`TEXT_CLIPPED_BY_ANCESTOR` with the same fields (`docs/TEXT-INK-DIAGNOSTICS-FIX.md`).
+Each item names its job with `sourceSceneKey`; the job adds one
 `TEXT_OVERFLOW_SUMMARY` (`sourceSceneKey`, `reportedNodes`, `omittedNodes`) that
 carries the full scene/font/asset-manifest/viewport/theme/state `provenance` once.
-The job's scene stores every item up to 500 (the summary counts the rest as
+The job's scene stores every item up to 500, warnings first and node order within a
+severity, so caps drop info before any warning (the summary counts the rest as
 `omittedNodes`); the render record and context reads show the first 12 with
 `reportedNodes` ≤ 12, as before, and `inspect_layout` pages all stored items with
 `diagnosticsOffset`/`diagnosticsLimit`, its `nodeIds` filter reaching any of them.
@@ -494,8 +531,9 @@ These advisories never make a read fail on their own. In context (and in
 `inspect_layout` given an explicit `budget`) they may use at most `budget / 4`
 bytes (16 KiB at the 64 KiB default). Larger sets are compacted, first step that
 fits: (1) summaries drop `provenance`; (2) items keep only `code, severity, nodeId,
-sourceSceneKey, intentionalOverflow, outsideLineCount, inkEvidence`; (3) the fewest
-items are dropped, round-robin across jobs in viewport order; (4) one read-wide
+sourceSceneKey, intentionalOverflow, outsideLineCount, inkEvidence` and, when
+present, `inkOnly, inkTolerance`; (3) the fewest items are dropped, info before any
+warning, round-robin across jobs in viewport order within a severity; (4) one read-wide
 summary with the total `omittedNodes`. Compacted summaries carry
 `compaction {step, droppedNodes, retrieve}`, and `reportedNodes`/`omittedNodes`
 describe what this read shows. Compaction depends only on the jobs and the budget,

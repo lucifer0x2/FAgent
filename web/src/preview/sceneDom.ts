@@ -75,6 +75,7 @@ export function buildSceneDom(
   scene: Scene,
   resources: Resources,
   strokeIds: Set<string>,
+  insetIds: Set<string>,
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -97,6 +98,8 @@ export function buildSceneDom(
       height: `${node.bounds.height}px`,
       ...nodeDeclarations(node),
     });
+    // Hidden nodes take no space and paint nothing; the element stays in the map.
+    if (node.hidden) element.style.display = "none";
     const box = document.createElement("div");
     box.className = "oc-box";
     apply(box, boxDeclarations(node));
@@ -104,7 +107,7 @@ export function buildSceneDom(
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
     if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    if (node.shadow?.some(s=>s.inset)) {
+    if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);
     }
