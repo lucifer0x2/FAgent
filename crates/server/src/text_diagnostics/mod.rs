@@ -4,6 +4,8 @@ mod fragmentation;
 mod intent;
 mod overflow;
 #[cfg(test)]
+mod overflow_policy_tests;
+#[cfg(test)]
 mod overflow_rounding_tests;
 mod report;
 mod spaces;

@@ -96,13 +96,13 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             assert!(definition.get("resolvedStates").is_none());
         }
     }
-    // Instance root states remain unsupported; descendant state paint accepts no shadow.
+    // Font keys stay off instances; a text descendant has no state shadow (no box).
     for (props, field) in [
         // Root `states` (FB-40) and `layout` (FB-30) are instance keys; font keys are not.
         (json!({"fontSize":12}), "props.fontSize"),
         (
-            json!({"overrides":{"box":{"states":{"hover":{"shadow":[]}}}}}),
-            "props.overrides.box.states.hover.shadow",
+            json!({"overrides":{"label":{"states":{"focus":{"shadow":[]}}}}}),
+            "props.overrides.label.states.focus.shadow",
         ),
     ] {
         let rejected = s
@@ -114,11 +114,39 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             )
             .await;
         assert_eq!(rejected["error"]["field"], field, "{rejected}");
-        assert!(rejected["error"]["allowedKeys"].is_array());
+        let allowed = rejected["error"]["allowedKeys"].as_array().unwrap();
+        // Instance keys include the resting shadow; the text state keys do not.
+        let state_keys = field.contains(".states.");
+        assert_eq!(
+            !allowed.contains(&json!("shadow")),
+            state_keys,
+            "{rejected}"
+        );
+        if state_keys {
+            let message = rejected["error"]["message"].as_str().unwrap();
+            assert!(message.contains("wrap text in a frame"), "{rejected}");
+        }
     }
     assert_eq!(
         s.get(&format!("/api/v1/projects/{p}/snapshot")).await["revision"],
         1
+    );
+    // A box descendant takes a state shadow override; resolved states report it.
+    let shadow = json!([{"y":8,"color":{"tokenId":"childHover"}}]);
+    let accepted = s
+        .batch(
+            &p,
+            1,
+            "state-shadow-override",
+            json!([{"op":"update_node","id":"instance","props":{"componentId":"master",
+                "overrides":{"hidden":{"visible":false},"box":{"states":{"focus":{"shadow":shadow}}}}}}]),
+        )
+        .await;
+    assert_eq!(accepted["committedRevision"], 2, "{accepted}");
+    let context = s.call("get_design_context", json!({"projectId":p,"frameId":"frame","theme":"night","instances":"expand","statesMode":"resolved"})).await;
+    assert_eq!(
+        node(&context["nodes"], "instance/box")["resolvedStates"]["focus"]["shadow"],
+        json!([{"y":8,"color":"#fedcba"}])
     );
 }
 
