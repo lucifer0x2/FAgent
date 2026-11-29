@@ -180,6 +180,21 @@ fn strict_contract_codes_readiness_and_diagnostics() {
     let mut color = scene();
     color["nodes"][0]["shadow"][0]["color"] = json!("red");
     cases.push(("SCENE_INVALID", parse(color), Some(FONT), Some(&png), 1.0));
+    // A dash needs two positive lengths and one width and color on every side.
+    for (key, value, dash) in [
+        ("width", json!([2, 2, 4, 2]), json!([4, 2])),
+        (
+            "color",
+            json!(["#223344", "#223344", "#223344", "#ffffff"]),
+            json!([4, 2]),
+        ),
+        ("width", json!([2, 2, 2, 2]), json!([0, 2])),
+    ] {
+        let mut dashed = scene();
+        dashed["nodes"][0]["stroke"][key] = value;
+        dashed["nodes"][0]["stroke"]["dash"] = dash;
+        cases.push(("SCENE_INVALID", parse(dashed), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");
@@ -256,6 +271,43 @@ fn png_bytes_are_deterministic_across_runs() {
     for _ in 0..3 {
         assert_eq!(sha(&render()), sha(&first));
     }
+}
+
+#[test]
+fn dashed_stroke_png_is_deterministic_and_differs_from_the_solid_one() {
+    let png = png_bytes();
+    let (font_hash, image_hash) = (sha(FONT), sha(&png));
+    let render = |dash: Option<Value>| {
+        let mut r = Resources::default();
+        r.fonts.insert(
+            "noto".into(),
+            ResourceBytes {
+                hash: &font_hash,
+                bytes: FONT,
+            },
+        );
+        r.assets.insert(
+            "img".into(),
+            ResourceBytes {
+                hash: &image_hash,
+                bytes: &png,
+            },
+        );
+        let mut s = scene();
+        if let Some(d) = dash {
+            s["nodes"][0]["stroke"]["dash"] = d;
+        }
+        let o = RenderOptions {
+            scale: 2.0,
+            ..Default::default()
+        };
+        sha(&encode_png(&export::render(&parse(s), &r, &o).unwrap()).unwrap())
+    };
+    let dashed = render(Some(json!([6, 3])));
+    assert_eq!(render(Some(json!([6, 3]))), dashed);
+    assert_ne!(render(None), dashed);
+    // `dash: []` passes scene validation and paints the solid stroke.
+    assert_eq!(render(Some(json!([]))), render(None));
 }
 
 /// FB-18: hidden (`visible:false`) text and images are never painted, so a strict export

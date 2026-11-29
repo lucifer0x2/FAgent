@@ -75,6 +75,7 @@ This address does not grant access to any remote system or filesystem path.
 | `visible:false` | `display:none`: the node and subtree take no space (no size, no gap) and are not drawn; layout reads give `hidden:true` and a zero box at the parent's origin. The rendered frame root keeps its box and is only transparent |
 | `stroke` `align:"inside"` (default) | `border` (`box-sizing:border-box`); width/color arrays are [top, right, bottom, left] |
 | `stroke` `align:"outside"` or `"center"` | Paint only (`outline`/`box-shadow` spread); does not move children |
+| `stroke` `dash:[on, off]` | `border-style: dashed`, or SVG `stroke-dasharray` for exact lengths |
 | `radius` 1–4 values | `border-radius` shorthand [top-left, top-right, bottom-right, bottom-left] |
 | `fill` `{type:"linear"\|"radial"}` | `linear-gradient(<angle>deg, …)` / `radial-gradient(… at x% y%, …)`, stops `[position, color]` → `color position%` |
 | `shadow` layers | `box-shadow`, first layer on top; `inset:true` → `inset` |

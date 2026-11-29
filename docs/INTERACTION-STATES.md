@@ -5,10 +5,10 @@ Every non-page drawing node may author `props.states`, an object keyed by `hover
 Only `fill`, `opacity` and `radius`, plus `stroke` and `shadow` on box kinds
 (frame/group/rectangle/image), are accepted. Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
-`{color,width?,align?}`, including four-side arrays; `strokeColor` and `strokeWidth`
-are aliases rejected by the base catalog. A state `shadow` uses the base shadow
-schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?}`. Font weight
-has no base property and is unsupported in states.
+`{color,width?,align?,dash?}`, including four-side arrays; `strokeColor` and
+`strokeWidth` are aliases rejected by the base catalog. A state `shadow` uses the
+base shadow schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?}`.
+Font weight has no base property and is unsupported in states.
 
 Instances inherit the component master's declarations through expansion; their
 virtual children retain each master child's own states. An instance may author its

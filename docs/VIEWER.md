@@ -335,7 +335,9 @@ See `docs/URL-NAVIGATION.md` for verification and the navigation contract.
 ## Vello engine (`renderer=vello`)
 
 Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-RESEARCH.md](VELLO-GPU-RENDERER-RESEARCH.md)).
-Canvas2D/Konva remains selectable and is the fallback; this path never removes it.
+Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
+(`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
+the HTML preview uses CSS `border-style: dashed`.
 
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
 same). `?renderer=canvas2d` (or `localStorage["fagent.renderer"] = "canvas2d"`) keeps Canvas2D,
