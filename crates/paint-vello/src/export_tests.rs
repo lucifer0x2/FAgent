@@ -306,4 +306,6 @@ fn dashed_stroke_png_is_deterministic_and_differs_from_the_solid_one() {
     let dashed = render(Some(json!([6, 3])));
     assert_eq!(render(Some(json!([6, 3]))), dashed);
     assert_ne!(render(None), dashed);
+    // `dash: []` passes scene validation and paints the solid stroke.
+    assert_eq!(render(Some(json!([]))), render(None));
 }

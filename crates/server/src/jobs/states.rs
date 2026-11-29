@@ -40,7 +40,9 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 } else {
                     node["stroke"] = json!({"color":sides(&value["color"]),"width":width,
                         "align":value["align"].as_str().unwrap_or("inside")});
-                    if let Some(dash) = value.get("dash").filter(|d| d.is_array()) {
+                    // `dash: []` (or `null`) is solid: the scene carries no dash.
+                    let dashed = |d: &&Value| d.as_array().is_some_and(|d| !d.is_empty());
+                    if let Some(dash) = value.get("dash").filter(dashed) {
                         node["stroke"]["dash"] = dash.clone();
                     }
                 }
@@ -93,12 +95,13 @@ mod tests {
     }
 
     #[test]
-    fn a_state_stroke_keeps_its_dash_and_null_means_solid() {
+    fn a_state_stroke_keeps_its_dash_and_null_or_empty_means_solid() {
         let c = "#000";
         let solid = json!({"color":[c,c,c,c],"width":[2,2,2,2],"align":"inside"});
         let mut dashed = solid.clone();
         dashed["dash"] = json!([4, 2]);
         assert_eq!(state_stroke(json!([4, 2])), dashed);
         assert_eq!(state_stroke(Value::Null), solid);
+        assert_eq!(state_stroke(json!([])), solid);
     }
 }

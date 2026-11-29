@@ -198,3 +198,34 @@ fn a_dash_override_merges_into_the_master_stroke_and_needs_one_width() {
     );
     assert_eq!(props(&nodes, "two/box")["stroke"]["dash"], json!([6, 3]));
 }
+
+/// A merge write deletes a `null`, so `dash: []` is how an override clears a master dash.
+#[test]
+fn an_empty_dash_override_clears_a_master_dash_through_a_merge_write() {
+    let (_temp, _store, p) = setup();
+    p.apply_batch(request(&p, 0, "fixture", schemes::fixture()))
+        .unwrap();
+    let ops = vec![
+        update("box", true, json!({"stroke":{"dash":[6,3]}})),
+        update(
+            "one",
+            true,
+            json!({"overrides":{"box":{"stroke":{"dash":[]}}}}),
+        ),
+    ];
+    p.apply_batch(request(&p, 1, "empty", ops)).unwrap();
+    let snapshot = p.snapshot().unwrap();
+    assert_eq!(
+        props(&snapshot.nodes, "one")["overrides"]["box"]["stroke"],
+        json!({"color":"#f00","dash":[]})
+    );
+    let nodes = resolved_expanded_nodes(&snapshot, "default").unwrap();
+    assert_eq!(props(&nodes, "one/box")["stroke"]["dash"], json!([]));
+    assert_eq!(props(&nodes, "two/box")["stroke"]["dash"], json!([6, 3]));
+    // The same write with `dash: null` deletes the key: the instance stays dashed.
+    let null = json!({"overrides":{"box":{"stroke":{"dash":null}}}});
+    p.apply_batch(request(&p, 2, "null", vec![update("two", true, null)]))
+        .unwrap();
+    let nodes = resolved_expanded_nodes(&p.snapshot().unwrap(), "default").unwrap();
+    assert_eq!(props(&nodes, "two/box")["stroke"]["dash"], json!([6, 3]));
+}

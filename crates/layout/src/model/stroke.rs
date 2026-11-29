@@ -1,6 +1,6 @@
 //! Box stroke: authored input (one value or 4 sides) and the normalized scene form.
 use crate::util::{err, finite};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// One value for every side, or exactly 4 in CSS order [top, right, bottom, left].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,8 +42,13 @@ pub struct StrokeInput {
     pub width: Option<Sides<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
-    /// `[on, off]` in px; requires one width and one color on every side.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `[on, off]` in px; requires one width and one color on every side. `null` or `[]`
+    /// is solid.
+    #[serde(
+        default,
+        deserialize_with = "dash_or_solid",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub dash: Option<[f32; 2]>,
 }
 
@@ -55,9 +60,26 @@ pub struct SceneStroke {
     pub width: [f32; 4],
     pub align: String,
     /// `[on, off]` in px, clockwise from the end of the top-left corner. Absent (and not
-    /// serialized) for a solid stroke, so solid scenes keep their bytes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// serialized) for a solid stroke, so solid scenes keep their bytes; `[]` reads as solid.
+    #[serde(
+        default,
+        deserialize_with = "dash_or_solid",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub dash: Option<[f32; 2]>,
+}
+
+/// `[on, off]`, or `null`/`[]` for a solid stroke. `[]` is how an instance override clears
+/// a master's dash: a JSON merge patch deletes a `null` but keeps an array.
+fn dash_or_solid<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f32; 2]>, D::Error> {
+    match Option::<Vec<f32>>::deserialize(d)?.as_deref() {
+        None | Some([]) => Ok(None),
+        Some(&[on, off]) => Ok(Some([on, off])),
+        Some(v) => Err(serde::de::Error::invalid_length(
+            v.len(),
+            &"[on, off] or [] for solid",
+        )),
+    }
 }
 
 /// A dash the renderers accept: two finite lengths in 0 < v <= 10000 px.
