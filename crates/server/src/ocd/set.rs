@@ -81,8 +81,12 @@ fn partial(part: &Part) -> Result<Option<Map<String, Value>>> {
     let single = |target| props::build(std::slice::from_ref(part), target, None).map(Some);
     match part {
         Part::Flag(_) => single(Target::Update),
-        // Per descendant, like `ph={…}`: other descendants' overrides stay, `null` removes.
-        Part::Attr(key, _) if key.text == "overrides" => single(Target::Update),
+        // Per descendant, like `ph={…}`: other descendants' overrides stay. `null` clears
+        // all: a whole write, so this statement's descendant writes replace what is stored.
+        Part::Attr(key, raw) if key.text == "overrides" => match value::is_null(raw) {
+            true => Ok(None),
+            false => single(Target::Update),
+        },
         Part::Attr(key, raw) if key.text == "stroke" => {
             // A JSON object, all three list fields or `null` replace; a color[,width] patches.
             let whole = raw.text.starts_with('{')

@@ -180,7 +180,8 @@ fn node_creation_keeps_the_same_shorthands() {
     );
 }
 
-/// FB-9 (a): `overrides={…}` merges per descendant, like `ph={…}`; `null` removes one.
+/// FB-9 (a): `overrides={…}` merges per descendant, like `ph={…}`; `null` removes one, and
+/// `overrides=null` clears all before the statement's descendant writes.
 #[test]
 fn whole_overrides_merge_per_descendant() {
     assert_eq!(
@@ -202,5 +203,16 @@ fn whole_overrides_merge_per_descendant() {
             json!({"op":"update_node","id":"card","merge":true,
                 "props":{"overrides":{"t2":null,"t1":{"text":"B"}}}}),
         ]
+    );
+    // `null` clears all: descendant writes of the same statement replace, not merge.
+    assert_eq!(
+        ops(r#"@set card overrides=null t1.text="B" t2={"visible":false}"#),
+        vec![replaced(
+            json!({"overrides":{"t1":{"text":"B"},"t2":{"visible":false}}})
+        )]
+    );
+    assert_eq!(
+        ops(r#"@set card t1.text="B" overrides=null"#),
+        ops(r#"@set card overrides=null t1.text="B""#)
     );
 }

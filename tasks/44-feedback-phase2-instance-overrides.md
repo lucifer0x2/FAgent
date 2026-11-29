@@ -1,4 +1,4 @@
-# Task 44 — Agent feedback, phase 2: deeper instance overrides and large context reads
+; `overrides=null` clears all, also when the statement writes descendants (PR #12 review). |# Task 44 — Agent feedback, phase 2: deeper instance overrides and large context reads
 
 **Priority (user, 2026-11-27):** second agent-feedback phase, after [Task 43](43-feedback-phase1-small-fixes.md) slice B.
 **Status:** Done 2026-11-28 on `fix/feedback-overrides` (item 5 built on `fix/feedback-context-size` and merged; not pushed). Decisions and per-item results in "Result" at the end. Packaged 2026-11-27 from a read-only trace against `main` at `7d71753`. Items are named `FB-n` after the maintainer's private feedback log (see Task 43 "Context"); examples are synthetic.
