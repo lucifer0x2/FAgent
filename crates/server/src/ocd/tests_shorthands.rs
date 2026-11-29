@@ -119,6 +119,10 @@ fn stroke() {
         props(r##"rect stroke={"color":["#000","#fff"],"width":[1,2]}"##),
         json!({"stroke":{"color":["#000","#fff"],"width":[1,2]}})
     );
+    assert_eq!(
+        props(r##"rect stroke={"color":"#000","width":2,"dash":[4,2]}"##),
+        json!({"stroke":{"color":"#000","width":2,"dash":[4,2]}})
+    );
 }
 
 #[test]

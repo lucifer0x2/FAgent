@@ -3,6 +3,7 @@
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
 mod color;
 mod cull;
+mod dash;
 mod encode;
 #[cfg(feature = "export")]
 pub mod export;
@@ -27,6 +28,8 @@ pub use resources::pixmap_source;
 pub use resources::{Image, Resources};
 pub use shadow::Shadows;
 pub use vello_common;
+#[cfg(all(test, feature = "cpu"))]
+mod dash_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]

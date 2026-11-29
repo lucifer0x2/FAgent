@@ -7,7 +7,7 @@ mod text;
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
-pub use stroke::{SceneStroke, Sides, StrokeInput};
+pub use stroke::{SceneStroke, Sides, StrokeInput, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

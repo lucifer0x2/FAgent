@@ -82,6 +82,8 @@ export interface SceneStroke {
   color: [string, string, string, string];
   width: [number, number, number, number];
   align: "inside" | "center" | "outside";
+  /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
+  dash?: [number, number];
 }
 export interface Provenance {
   projectId: string;

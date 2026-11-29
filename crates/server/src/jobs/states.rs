@@ -40,6 +40,9 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 } else {
                     node["stroke"] = json!({"color":sides(&value["color"]),"width":width,
                         "align":value["align"].as_str().unwrap_or("inside")});
+                    if let Some(dash) = value.get("dash").filter(|d| d.is_array()) {
+                        node["stroke"]["dash"] = dash.clone();
+                    }
                 }
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
@@ -73,5 +76,29 @@ fn sides(value: &Value) -> Vec<Value> {
         Some([a, b, c]) => vec![a.clone(), b.clone(), c.clone(), b.clone()],
         Some(v) => v.to_vec(),
         None => vec![value.clone(); 4],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    fn state_stroke(dash: Value) -> Value {
+        let mut scene = json!({"nodes":[{"id":"b"}],"diagnostics":[]});
+        let stroke = json!({"color":"#000","width":2,"dash":dash});
+        let input = json!({"state":"hover",
+            "nodes":[{"id":"b","props":{"states":{"hover":{"stroke":stroke}}}}]});
+        super::apply(&mut scene, &input);
+        scene["nodes"][0]["stroke"].take()
+    }
+
+    #[test]
+    fn a_state_stroke_keeps_its_dash_and_null_means_solid() {
+        let c = "#000";
+        let solid = json!({"color":[c,c,c,c],"width":[2,2,2,2],"align":"inside"});
+        let mut dashed = solid.clone();
+        dashed["dash"] = json!([4, 2]);
+        assert_eq!(state_stroke(json!([4, 2])), dashed);
+        assert_eq!(state_stroke(Value::Null), solid);
     }
 }

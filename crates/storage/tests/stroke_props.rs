@@ -147,7 +147,7 @@ fn malformed_values_name_the_stroke_field() {
         (
             json!({"color":"#fff","weight":2}),
             "stroke.weight",
-            "color, width and align",
+            "color, width, align and dash",
         ),
         (json!({"width":1}), "stroke.color", "requires color"),
         (json!({"color":"red"}), "stroke.color", "#RRGGBB"),
@@ -195,4 +195,79 @@ fn catalog_lists_stroke_for_box_kinds_only() {
         let expected = !matches!(kind, NodeKind::Page | NodeKind::Text);
         assert_eq!(listed, expected, "{kind:?}");
     }
+}
+
+#[test]
+fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
+    let (_temp, _store, p) = project();
+    let ops = vec![
+        rect("a", json!({"color":"#000","dash":[4,2]})),
+        rect(
+            "b",
+            json!({"color":["#000","#000"],"width":[2,2,2,2],"dash":[0.5,10000]}),
+        ),
+        rect(
+            "c",
+            json!({"color":{"tokenId":"line"},"width":{"tokenId":"hairline"},"dash":[4,2],
+                "align":"center"}),
+        ),
+        create(
+            "d",
+            NodeKind::Rectangle,
+            Some("frame"),
+            json!({"width":40,"height":20,
+                "states":{"hover":{"stroke":{"color":"#000","width":2,"dash":[3,1]}}}}),
+        ),
+    ];
+    p.apply_batch(request(&p, 1, "dashes", ops)).unwrap();
+    let resolved = resolved_nodes(&p.snapshot().unwrap()).unwrap();
+    let stroke = |id: &str| resolved.iter().find(|n| n.id == id).unwrap().props["stroke"].clone();
+    assert_eq!(
+        stroke("c"),
+        json!({"color":"#D0D5DD","width":2,"dash":[4,2],"align":"center"})
+    );
+    let bad_dash = "two lengths in px";
+    for (stroke, hint) in [
+        (json!({"color":"#000","dash":[4]}), bad_dash),
+        (json!({"color":"#000","dash":[4,2,1]}), bad_dash),
+        (json!({"color":"#000","dash":[0,2]}), bad_dash),
+        (json!({"color":"#000","dash":[-1,2]}), bad_dash),
+        (json!({"color":"#000","dash":["4",2]}), bad_dash),
+        (
+            json!({"color":"#000","dash":[{"tokenId":"hairline"},2]}),
+            bad_dash,
+        ),
+        (json!({"color":"#000","dash":[10001,1]}), bad_dash),
+        (json!({"color":"#000","dash":4}), bad_dash),
+        (
+            json!({"color":"#000","width":[1,2],"dash":[4,2]}),
+            "one width",
+        ),
+        (
+            json!({"color":["#000","#000","#fff","#000"],"dash":[4,2]}),
+            "one color",
+        ),
+    ] {
+        let e = reject(&p, rect("bad", stroke.clone()));
+        assert_eq!(e.field.as_deref(), Some("stroke.dash"), "{stroke}: {e:?}");
+        assert!(e.message.contains(hint), "{stroke}: {}", e.message);
+    }
+    for key in ["style", "dashArray", "dashed"] {
+        let e = reject(&p, rect("bad", json!({"color":"#000", key: "dashed"})));
+        assert_eq!(e.field.as_deref(), Some(format!("stroke.{key}").as_str()));
+        assert!(e.message.contains("use dash:[on, off]"), "{}", e.message);
+    }
+    let state = json!({"hover":{"stroke":{"color":"#000","width":[1,2],"dash":[4,2]}}});
+    let op = create(
+        "bad",
+        NodeKind::Rectangle,
+        Some("frame"),
+        json!({"width":40,"height":20,"states":state}),
+    );
+    let e = reject(&p, op);
+    assert_eq!(
+        e.field.as_deref(),
+        Some("props.states.hover.stroke.dash"),
+        "{e:?}"
+    );
 }

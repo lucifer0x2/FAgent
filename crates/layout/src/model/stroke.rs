@@ -42,6 +42,9 @@ pub struct StrokeInput {
     pub width: Option<Sides<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
+    /// `[on, off]` in px; requires one width and one color on every side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<[f32; 2]>,
 }
 
 /// Scene stroke, normalized to 4 sides [top, right, bottom, left].
@@ -51,6 +54,26 @@ pub struct SceneStroke {
     pub color: [String; 4],
     pub width: [f32; 4],
     pub align: String,
+    /// `[on, off]` in px, clockwise from the end of the top-left corner. Absent (and not
+    /// serialized) for a solid stroke, so solid scenes keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<[f32; 2]>,
+}
+
+/// A dash the renderers accept: two finite lengths in 0 < v <= 10000 px.
+pub fn valid_dash(dash: [f32; 2]) -> bool {
+    dash.iter()
+        .all(|v| v.is_finite() && *v > 0.0 && *v <= 10_000.0)
+}
+
+impl SceneStroke {
+    /// The dash, when every side has the same width and color (the only form drawn dashed).
+    pub fn uniform_dash(&self) -> Option<[f32; 2]> {
+        let d = self.dash?;
+        (self.width.iter().all(|w| *w == self.width[0])
+            && self.color.iter().all(|c| *c == self.color[0]))
+        .then_some(d)
+    }
 }
 
 impl StrokeInput {
@@ -69,6 +92,10 @@ impl StrokeInput {
                 .all(|w| finite(w) && w <= 100_000.0)
             || !self.color.each().iter().all(|c| super::fill::solid(c))
             || !matches!(self.align(), "inside" | "center" | "outside")
+            || self.dash.is_some_and(|d| {
+                let (w, c) = (self.widths(), self.color.each());
+                !valid_dash(d) || w.iter().any(|v| *v != w[0]) || c.iter().any(|v| *v != c[0])
+            })
         {
             return Err(err("Invalid stroke"));
         }
@@ -81,6 +108,7 @@ impl StrokeInput {
             color: self.color.each(),
             width,
             align: self.align().into(),
+            dash: self.dash,
         })
     }
     /// Space an inside stroke takes from the content box, like a CSS border [t, r, b, l].
