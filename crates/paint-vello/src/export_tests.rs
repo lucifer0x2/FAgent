@@ -309,3 +309,42 @@ fn dashed_stroke_png_is_deterministic_and_differs_from_the_solid_one() {
     // `dash: []` passes scene validation and paints the solid stroke.
     assert_eq!(render(Some(json!([]))), render(None));
 }
+
+/// FB-18: hidden (`visible:false`) text and images are never painted, so a strict export
+/// needs neither their font nor their image, even when both are absent from the manifest.
+#[test]
+fn hidden_nodes_need_no_font_or_image() {
+    let png = png_bytes();
+    let mut s = scene();
+    let nodes = s["nodes"].as_array_mut().unwrap();
+    nodes.push(node(
+        "ghost-text",
+        Some("card"),
+        "text",
+        [4.0, 4.0, 0.0, 0.0],
+        json!({"fontId":"gone","hidden":true}),
+    ));
+    nodes.push(node(
+        "ghost-image",
+        Some("card"),
+        "image",
+        [4.0, 4.0, 0.0, 0.0],
+        json!({"assetId":"gone","hidden":true}),
+    ));
+    let hidden = parse(s.clone());
+    let base = export_outcome(&parse(scene()), Some(FONT), Some(&png), 1.0);
+    let with_hidden = export_outcome(&hidden, Some(FONT), Some(&png), 1.0);
+    assert!(with_hidden.get("code").is_none(), "{with_hidden}");
+    assert_eq!(with_hidden["readiness"], base["readiness"]);
+    assert_eq!(with_hidden["lines"], base["lines"]);
+    // Shown, the same nodes fail the strict export.
+    for index in [3, 4] {
+        let mut shown = s.clone();
+        shown["nodes"][index]
+            .as_object_mut()
+            .unwrap()
+            .remove("hidden");
+        let outcome = export_outcome(&parse(shown), Some(FONT), Some(&png), 1.0);
+        assert_eq!(outcome["code"], "RESOURCE_NOT_READY", "{outcome}");
+    }
+}

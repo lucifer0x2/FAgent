@@ -31,6 +31,12 @@ pub fn schema() -> Value {
         &["id", "index"],
     );
     add("delete_subtree", json!({"id":node_id()}), &["id"]);
+    let prefix = json!({"type":"string","maxLength":fagent_storage::validate::MAX_DUPLICATE_PREFIX,"pattern":"^[A-Za-z0-9_-]+$"});
+    add(
+        "duplicate_subtree",
+        json!({"id":node_id(),"prefix":prefix,"parentId":node_id(),"index":index}),
+        &["id", "prefix"],
+    );
     add(
         "upsert_token",
         json!({"token":object(json!({"id":id(),"name":text(256),"type":{"enum":["color","dimension","number"]},"value":token_value()}),&["id","name","type","value"])}),
@@ -60,11 +66,22 @@ pub fn schema() -> Value {
         &["id"],
     );
     add("delete_note", json!({"id":id()}), &["id"]);
-    if let Some(delete) = variants
-        .iter_mut()
-        .find(|v| v["properties"]["op"]["const"] == "delete_subtree")
-    {
-        delete["description"] = json!("Also deletes notes on these nodes (deletedNoteIds).");
+    for (op, text) in [
+        (
+            "delete_subtree",
+            "Also deletes notes on these nodes (deletedNoteIds).",
+        ),
+        (
+            "duplicate_subtree",
+            "Copies id and descendants as prefix+id, after id by default; notes and flowStart are not copied; result idMap.",
+        ),
+    ] {
+        let found = variants
+            .iter_mut()
+            .find(|v| v["properties"]["op"]["const"] == op);
+        if let Some(variant) = found {
+            variant["description"] = json!(text);
+        }
     }
     json!({"oneOf":variants})
 }

@@ -103,3 +103,15 @@ fn a_component_cycle_and_a_deep_path_report_the_full_walk_error() {
     let error = same_rejection(&mut state, &[instance("is", "ms", "mp")], false);
     assert_eq!(error.code, "INSTANCE_CYCLE");
 }
+
+/// Copying the chain `a1`..`a100` under its own end reads the chain before any write,
+/// so the copy is one chain of 100 below depth 102 and fails on the depth at the copy
+/// that crosses 128, with the reference's error and operation index.
+#[test]
+fn a_copy_under_its_own_chain_fails_on_the_depth() {
+    let mut state = two_chains();
+    let ops = [duplicate("a1", "c-", Some("a100"), None)];
+    let error = same_rejection(&mut state, &ops, true);
+    assert_eq!(error.op_index, Some(0));
+    assert_eq!(error.message, "Tree exceeds maximum depth 128");
+}

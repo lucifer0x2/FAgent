@@ -1,5 +1,5 @@
 //! Directive lines: shared resources (`@token`, `@style`), edits of existing nodes (`@set`,
-//! `@del`, `@move`, `@order`) and notes (`notes`). `@in` only changes nesting (see `expand`).
+//! `@del`, `@move`, `@order`, `@dup`) and notes (`notes`). `@in` only changes nesting (see `expand`).
 use super::error::Result;
 use super::keys;
 use super::lexer::Token;
@@ -47,6 +47,18 @@ pub fn operations(d: DirectiveStmt) -> Result<Vec<Value>> {
         "order" => {
             only_positional(&d)?;
             json!({"op":"reorder_node","id":value::id(&p[0])?,"index":value::index(&p[1])?})
+        }
+        "dup" => {
+            only_positional(&d)?;
+            let mut op =
+                json!({"op":"duplicate_subtree","id":value::id(&p[0])?,"prefix":value::id(&p[1])?});
+            if let Some(parent) = p.get(2) {
+                op["parentId"] = json!(value::id(parent)?);
+            }
+            if let Some(index) = p.get(3) {
+                op["index"] = value::index(index)?;
+            }
+            op
         }
         "note" | "reply" | "note-set" | "resolve" | "note-del" => notes::operation(&d)?,
         other => unreachable!("expand handles @{other}"),

@@ -5,6 +5,7 @@ mod animations;
 mod breakpoints;
 mod candidate;
 pub mod delta;
+mod duplicate;
 mod easing;
 mod font_face;
 mod font_references;
@@ -40,6 +41,9 @@ mod tokens;
 mod topology;
 mod values;
 pub use candidate::Candidate;
+pub use duplicate::{
+    plan_duplicate, DuplicateCopy, DuplicatePlan, MAX_DUPLICATE_NODES, MAX_DUPLICATE_PREFIX,
+};
 pub use font_references::{referenced_font_ids, FontReferences};
 pub use index::NodeIndex;
 pub use lookup::{reference_keys, Lookup};

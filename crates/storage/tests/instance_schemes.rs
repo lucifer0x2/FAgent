@@ -90,9 +90,9 @@ fn invalid_themes_and_full_merged_paint_fail_atomically_with_override_paths() {
             "props.overrides.box.stroke.color",
         ),
         (
-            json!({"overrides":{"box":{"states":{"hover":{"shadow":[]}}}}}),
+            json!({"overrides":{"label":{"states":{"hover":{"shadow":[]}}}}}),
             "VALIDATION_FAILED",
-            "props.overrides.box.states.hover.shadow",
+            "props.overrides.label.states.hover.shadow",
         ),
         (
             json!({"overrides":{"label":{"stroke":{"color":"#fff"}}}}),

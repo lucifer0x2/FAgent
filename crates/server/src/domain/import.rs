@@ -120,7 +120,7 @@ pub(super) async fn run(state: &AppState, args: Value) -> Result<Value> {
         })
         .await;
     Ok(with_commit_fields(serde_json::to_value(
-        conflict::checked(state, &id, expected, result).await?,
+        conflict::checked(state, &id, expected, None, result).await?,
     )?))
 }
 

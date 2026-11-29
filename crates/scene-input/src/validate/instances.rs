@@ -43,7 +43,8 @@ impl Candidate {
 
     pub(super) fn instance_write_guard(&self, op: &Operation) -> Result<()> {
         let parent = match op {
-            Operation::CreateNode { parent_id, .. } => parent_id.as_deref(),
+            Operation::CreateNode { parent_id, .. }
+            | Operation::DuplicateSubtree { parent_id, .. } => parent_id.as_deref(),
             Operation::ReparentNode { parent_id, .. } => Some(parent_id.as_str()),
             _ => None,
         };
@@ -52,7 +53,8 @@ impl Candidate {
             | Operation::UpdateNode { id, .. }
             | Operation::ReparentNode { id, .. }
             | Operation::ReorderNode { id, .. }
-            | Operation::DeleteSubtree { id } => id,
+            | Operation::DeleteSubtree { id }
+            | Operation::DuplicateSubtree { id, .. } => id,
             _ => return Ok(()),
         };
         if let Some((instance, _)) = id

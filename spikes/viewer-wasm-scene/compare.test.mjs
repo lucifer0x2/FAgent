@@ -37,3 +37,24 @@ test("server provenance exclusions preserve advisories, baselines, diagnostics a
   wasm.diagnostics.shift();
   assert.ok(compare(native, wasm).mismatches.length > 3);
 });
+
+test("TEXT_CLIPPED_BY_ANCESTOR items drop only their scene key", () => {
+  const item = {
+    code: "TEXT_CLIPPED_BY_ANCESTOR",
+    severity: "info",
+    sourceSceneKey: "pipeline-key",
+    outsideLineCount: 1,
+  };
+  const native = { provenance: {}, nodes: [], diagnostics: [item] };
+  const wasm = structuredClone(native);
+  wasm.diagnostics[0].sourceSceneKey = "core-key";
+  const result = compare(native, wasm);
+  assert.equal(result.mismatches.length, 0);
+  assert.deepEqual(result.excluded.at(-1), {
+    path: "$.diagnostics[0].sourceSceneKey",
+    native: "pipeline-key",
+    wasm: "core-key",
+  });
+  wasm.diagnostics[0].severity = "warning";
+  assert.equal(compare(native, wasm).mismatches.length, 1);
+});

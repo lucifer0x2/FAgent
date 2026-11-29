@@ -207,6 +207,10 @@ Selection, actions, links and inspector stay frame-local; healthy current frames
 inspectable during progressive loading and partial failure. Board revision changes keep
 older scenes on screen until each frame revalidates (unchanged frames immediately); they
 never expose old geometry as current to hit testing or the inspector.
+Hidden nodes (`visible:false`, scene `hidden: true`) take no layout space and are skipped by
+every paint path (Vello, Canvas2D, Chromium export, SVG, the DOM preview with
+`display:none`) and by both hit tests (`web/src/canvasHitTest.ts`, the engine's `hit_test`);
+selecting one in Layers shows a zero-size outline at its parent's origin.
 
 See [ALL-FRAMES-REPORT.md](ALL-FRAMES-REPORT.md) for checks and the macOS Chromium
 launch limitation. Unit regressions run in `npm --prefix web test`; the isolated
@@ -865,14 +869,15 @@ time-sampled render (P07c/P07d stay out of scope), and it sends only GET request
 
 **Data.** The authored snapshot gives animations, links, states, tokens/styles and the root
 frame picker. The default-state scene (`state=default`, default theme) gives bounds, fill,
-opacity, radius, stroke, text lines, fonts and assets. For each state declared in the frame
+opacity, radius, stroke, shadow, text lines, fonts and assets. For each state declared in the frame
 (including masters of its instances) the scene is also fetched with `state=<name>`; per-node
 differences against the default scene become the state visuals, so the server keeps owning
 theme/token resolution. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
 `useScene`. Width/height default to the authored frame size (800×600 fallback).
 
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
-radius, clip and children, then `.oc-stroke`, a border overlay outside the node's own clip,
+radius, outer `box-shadow`, clip and children, with an `.oc-inset` overlay for inset shadow
+layers, then `.oc-stroke`, a border overlay outside the node's own clip,
 sized like `renderer/stroke.ts`). Text is SVG `<text>` at the scene's baseline positions, so the
 browser never re-wraps; images use the shared `placeImage` with crop. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the worker PNG in under 1% of pixels (text
@@ -907,7 +912,9 @@ antialiasing) on the smoke fixture.
 (the **Disabled state** toggle, shown only when declared). They therefore beat the resting
 inline styles. Animations own `translate`/`scale`/`rotate`; for `opacity` and `fill`, an active
 state that declares the property wins over the animated value, and the animation shows again
-when the state ends. A state stroke replaces the whole stroke overlay.
+when the state ends. A state stroke replaces the whole stroke overlay. A state shadow
+replaces the `box-shadow` of `.oc-box` (outer layers) and of `.oc-inset` (inset layers); a
+node gets the inset overlay when its default scene or any state scene has an inset layer.
 
 **Links.** A click link `navigate` pushes `?frame=<to>` and shows that frame; `back` goes back
 through preview history (a toast when there is none). `overlay`/`close` show a "not supported in

@@ -4,9 +4,31 @@ use std::collections::{HashMap, HashSet};
 
 /// Items a job stores; the summary counts the rest as `omittedNodes`. Responses that repeat a
 /// job's diagnostics (render records, context) show the first 12; `inspect_layout` pages all.
+/// Items are stored warnings first, so every cap keeps warnings before info.
 const MAX_NODES: usize = 500;
+/// Advance and clip checks, and the silent ink floor, stay this strict.
 const EDGE_TOLERANCE: f64 = 0.5;
+/// Ink-only overhang of an edge up to max(INK_INFO_MIN px, INK_INFO_EM × fontSize) is `info`.
+const INK_INFO_MIN: f64 = 1.5;
+const INK_INFO_EM: f64 = 0.1;
 const LAYOUT_GRID: f64 = 1. / 64.;
+
+/// Text past its own box, cut by a default clip or the text's own clip, or with small ink
+/// overhang only (`inkOnly`).
+pub const TEXT_CONTENT_OUTSIDE_BOX: &str = "TEXT_CONTENT_OUTSIDE_BOX";
+/// Text that fits its own box, cut only by ancestors with an authored `clip:true` (FB-36).
+pub const TEXT_CLIPPED_BY_ANCESTOR: &str = "TEXT_CLIPPED_BY_ANCESTOR";
+/// One per job: counts and provenance for the items above.
+pub const TEXT_OVERFLOW_SUMMARY: &str = "TEXT_OVERFLOW_SUMMARY";
+
+/// How a line's measured ink relates to its own box.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Ink {
+    Fits,
+    /// Every edge overhangs by at most the ink tolerance.
+    Info,
+    Warn,
+}
 
 pub fn append(scene: &mut Value, intentional: &[String]) {
     let Some(nodes) = scene["nodes"].as_array() else {
@@ -23,6 +45,9 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
         let Some(own) = rect(&node["bounds"]) else {
             continue;
         };
+        let tolerance = ink_tolerance(node);
+        // (id, bounds, authored): only an ancestor's authored `clip:true` is a deliberate cut;
+        // a frame's default clip and the text's own clip stay warnings.
         let mut clips = Vec::new();
         let mut current = Some(node);
         let mut hidden = false;
@@ -30,7 +55,9 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
             hidden |= ancestor["opacity"].as_f64() == Some(0.);
             if ancestor["clip"] == true {
                 if let Some(bounds) = rect(&ancestor["bounds"]) {
-                    clips.push((ancestor["id"].clone(), bounds));
+                    let authored =
+                        ancestor["clipAuthored"] == true && !std::ptr::eq(ancestor, node);
+                    clips.push((ancestor["id"].clone(), bounds, authored));
                 }
             }
             current = ancestor["parentId"]
@@ -43,6 +70,8 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
         let mut examples = Vec::new();
         let mut count = 0;
         let mut has_ink = false;
+        let (mut own_warn, mut ink_info, mut default_cut, mut authored_cut) =
+            (false, false, false, false);
         for (index, line) in node["lines"].as_array().into_iter().flatten().enumerate() {
             let (Some(x), Some(y), Some(width)) = (
                 finite(&line["x"]),
@@ -56,42 +85,72 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
                 .map(|r| [advance[0] + r[0], advance[1] + r[1], r[2], r[3]]);
             has_ink |= ink.is_some();
             let advance_outside = outside_x(advance, own, EDGE_TOLERANCE);
-            let ink_outside = ink.is_some_and(|r| outside(r, own, own_ink_tolerance(advance, own)));
-            let clip_ids: Vec<_> = clips
+            let ink_class = ink.map_or(Ink::Fits, |r| classify(r, advance, own, tolerance));
+            let cuts: Vec<_> = clips
                 .iter()
-                .filter(|(_, b)| {
+                .filter(|(_, b, _)| {
                     outside_x(advance, *b, EDGE_TOLERANCE)
                         || ink.is_some_and(|r| outside(r, *b, EDGE_TOLERANCE))
                 })
-                .map(|(id, _)| id)
                 .collect();
-            if !advance_outside && !ink_outside && clip_ids.is_empty() {
+            if !advance_outside && ink_class == Ink::Fits && cuts.is_empty() {
                 continue;
             }
+            own_warn |= advance_outside || ink_class == Ink::Warn;
+            ink_info |= ink_class == Ink::Info;
+            default_cut |= cuts.iter().any(|(_, _, authored)| !authored);
+            authored_cut |= cuts.iter().any(|(_, _, authored)| *authored);
             count += 1;
             if examples.len() < 2 {
+                let clip_ids: Vec<_> = cuts.iter().map(|(id, _, _)| id).collect();
                 examples.push(json!({"lineIndex":index,"advance":{"x":advance[0],"baselineY":advance[1],"width":width,"outsideOwnBox":advance_outside},
-                    "ink":ink.map(|r| json!({"x":r[0],"y":r[1],"width":r[2],"height":r[3],"outsideOwnBox":ink_outside})),"clipNodeIds":clip_ids}));
+                    "ink":ink.map(|r| json!({"x":r[0],"y":r[1],"width":r[2],"height":r[3],"outsideOwnBox":ink_class != Ink::Fits})),"clipNodeIds":clip_ids}));
             }
         }
         if count == 0 {
             continue;
         }
-        issues.push(json!({"code":"TEXT_CONTENT_OUTSIDE_BOX","severity":if intentional.contains(id) {"info"}else{"warning"},
+        let deliberate = intentional.contains(id);
+        let mut issue = json!({"code":TEXT_CONTENT_OUTSIDE_BOX,"severity":"warning",
             "nodeId":id,"fontId":node["fontId"],"scope":"complete-measured-scene-before-pagination",
-            "intentionalOverflow":intentional.contains(id),"outsideLineCount":count,"examples":examples,"box":node["bounds"],
+            "intentionalOverflow":deliberate,"outsideLineCount":count,"examples":examples,"box":node["bounds"],
             "inkEvidence":if has_ink {"measured"}else{"unavailable"},
             "sourceSceneKey":scene["provenance"]["sourceSceneKey"],
-            "message":"Measured text exceeds its box or a clip. Advance is layout width; ink is measured glyph extent when available. Overflow can be intentional; this advisory never changes authoring."}));
+            "message":"Measured text exceeds its box or a clip. Advance is layout width; ink is measured glyph extent when available. Overflow can be intentional; this advisory never changes authoring."});
+        if own_warn || default_cut {
+            if deliberate {
+                issue["severity"] = json!("info");
+            }
+        } else {
+            issue["severity"] = json!("info");
+            if ink_info {
+                issue["inkOnly"] = json!(true);
+                issue["inkTolerance"] = json!(tolerance);
+            }
+            issue["message"] = json!(match (authored_cut, ink_info) {
+                (true, false) => "Measured text fits its box, but an ancestor with an authored clip:true hides part of it. Set clip:false on that ancestor or move the text if it should show; this advisory never changes authoring.",
+                (true, true) => "Measured text fits its box apart from glyph ink overhanging it by no more than inkTolerance per edge, and an ancestor with an authored clip:true hides part of it. Set clip:false on that ancestor or move the text if it should show; this advisory never changes authoring.",
+                _ => "Measured glyph ink overhangs the text box by no more than inkTolerance per edge; the advance fits. A clip flush with the box would cut it; this advisory never changes authoring.",
+            });
+            if authored_cut {
+                issue["code"] = json!(TEXT_CLIPPED_BY_ANCESTOR);
+            } else {
+                debug_assert!(ink_info);
+            }
+        }
+        issues.push(issue);
     }
     let total = issues.len();
     if total == 0 {
         return;
     }
+    // Warnings first (stable, so node order holds within a severity): every cap or drop
+    // downstream keeps the first items, so info can never push a warning out.
+    issues.sort_by_key(|issue| issue["severity"] != "warning");
     issues.truncate(MAX_NODES);
     // One summary per job carries the full provenance once; items reference it by key.
     issues.push(
-        json!({"code":"TEXT_OVERFLOW_SUMMARY","scope":"complete-measured-scene-before-pagination",
+        json!({"code":TEXT_OVERFLOW_SUMMARY,"scope":"complete-measured-scene-before-pagination",
         "sourceSceneKey":scene["provenance"]["sourceSceneKey"],"reportedNodes":issues.len(),
         "omittedNodes":total-issues.len(),"provenance":scene["provenance"]}),
     );
@@ -110,12 +169,38 @@ fn rect(v: &Value) -> Option<[f64; 4]> {
         finite(&v["height"])?,
     ])
 }
+/// Per-edge ink overhang reported as `info` rather than `warning` (FB-47): glyph bearings
+/// (a leading "J", italics) reach past the advance by a fraction of an em.
+fn ink_tolerance(node: &Value) -> f64 {
+    let size = finite(&node["fontSize"]).unwrap_or(0.);
+    INK_INFO_MIN.max(INK_INFO_EM * size)
+}
+/// Fits when every edge stays within its silent floor; `Warn` when any edge passes
+/// `tolerance`; otherwise `Info`.
+fn classify(ink: [f64; 4], advance: [f64; 4], own: [f64; 4], tolerance: f64) -> Ink {
+    let horizontal = own_ink_tolerance(advance, own);
+    let edges = [
+        (own[0] - ink[0], horizontal),
+        (ink[0] + ink[2] - own[0] - own[2], horizontal),
+        (own[1] - ink[1], EDGE_TOLERANCE),
+        (ink[1] + ink[3] - own[1] - own[3], EDGE_TOLERANCE),
+    ];
+    edges
+        .iter()
+        .map(|&(overhang, floor)| match overhang {
+            o if o <= floor => Ink::Fits,
+            o if o <= tolerance => Ink::Info,
+            _ => Ink::Warn,
+        })
+        .max()
+        .unwrap_or(Ink::Fits)
+}
 fn own_ink_tolerance(advance: [f64; 4], own: [f64; 4]) -> f64 {
-    // Canvas ink is independent of layout advance. A snug measured-advance box
-    // (e.g. hug text) may have a small glyph bearing/raster metric overhang.
-    // Allow one measurement pixel horizontally only in that case; this is a
-    // bounded advisory policy, not a guarantee about Canvas metric precision.
-    // Actual clips, vertical ink and advance overflow keep their stricter check.
+    // Silent floor for ink past the own box. Canvas ink is independent of layout advance:
+    // a snug measured-advance box (e.g. hug text) may have a small glyph bearing/raster
+    // metric overhang, so allow one measurement pixel horizontally in that case only.
+    // Overhang past this floor up to `ink_tolerance` is reported as `info`, beyond it as a
+    // warning. Clips and advance overflow keep the strict EDGE_TOLERANCE.
     let snug = (advance[0] - own[0]).abs() <= LAYOUT_GRID
         && (advance[0] + advance[2] - own[0] - own[2]).abs() <= LAYOUT_GRID;
     if snug {

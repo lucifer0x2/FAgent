@@ -12,8 +12,9 @@ pub async fn embed(source: &AssetSource, scene: &Value) -> Result<(Value, String
     let mut scene = scene.clone();
     let source = source.clone();
     source.clone().blocking(move || {
+        // Hidden text (`visible:false`) writes no element, so its font is not embedded.
         let wanted: Vec<String> = scene["nodes"].as_array().into_iter().flatten()
-            .filter(|n| n["kind"] == "text")
+            .filter(|n| n["kind"] == "text" && n["hidden"] != true)
             .map(|n| n["fontId"].as_str().unwrap_or_default().to_owned()).collect();
         let mut css = String::new();
         let fonts = scene["fonts"].as_array_mut()
