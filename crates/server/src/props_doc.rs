@@ -62,11 +62,11 @@ fn render() -> String {
          - Text widths use ceil 1/64px; line y is the alphabetic baseline with font metrics and half-leading. Source text is preserved; lines contain transformed display text.\n\
          - Map letterSpacing to CSS px, textAlign to text-align, textTransform to text-transform using authored text; decoration is continuous (text-decoration-skip-ink:none). Glyph diagnostics prove cmap mappings only, not complex sequence shaping.\n\
          - Paint maps to CSS: `radius` arrays to `border-radius` (overlapping radii scale together), linear/radial `fill` to `linear-gradient`/`radial-gradient` (premultiplied alpha), `shadow` to `box-shadow`. SVG export keeps radii and gradients; shadow and stroke are omitted with `SVG_SHADOW_NOT_EXPORTED`/`SVG_STROKE_NOT_EXPORTED`.\n\
-         - Not supported: blur, conic gradients, gradient or shadow on text, shadow in states, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
+         - Not supported: blur, conic gradients, gradient or shadow on text, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
     );
     out.push_str(&animations::section());
     out.push_str(&instances::section());
-    out.push_str("\n## Interaction states\n\n`states` declares hover, pressed, focus and disabled as flat objects. Only fill, opacity, radius and stroke (box kinds) are accepted, with the same token/style references as resting props. No state inherits another or changes children. `update_node` replaces the entire states object; {} clears it. State strokes paint after layout, even inside strokes: resting borders reserve space. Font weight and shadow are not supported. Read statesMode:resolved and map declared variants to CSS pseudo-classes. P07a hover animations still require one explicit keyframe; there is no `to` property or implicit states.hover target.\n");
+    out.push_str("\n## Interaction states\n\n`states` declares hover, pressed, focus and disabled as flat objects. Only fill, opacity, radius, stroke and shadow (box kinds) are accepted, with the same token/style references as resting props. No state inherits another or changes children. `update_node` replaces the entire states object; {} clears it. State strokes paint after layout, even inside strokes: resting borders reserve space. A state shadow replaces all resting layers; [] clears them. Font weight is not supported. Read statesMode:resolved and map declared variants to CSS pseudo-classes. P07a hover animations still require one explicit keyframe; there is no `to` property or implicit states.hover target.\n");
     out
 }
 
