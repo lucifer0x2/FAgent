@@ -394,3 +394,39 @@ fn zero_width_border_sides_stay_unpainted_on_fractional_edges() {
     }
     assert!(px(&data, w, 30, 29)[3] > 100, "bottom border is painted");
 }
+
+#[test]
+fn hidden_subtrees_are_never_painted() {
+    let s = scene(
+        vec![
+            node(
+                "h",
+                None,
+                "frame",
+                [0.0, 0.0, 20.0, 10.0],
+                json!({"fill": "#ff0000", "hidden": true,
+                    "shadow": [{"x": 0, "y": 0, "blur": 4, "spread": 2, "color": "#000000"}]}),
+            ),
+            node(
+                "child",
+                Some("h"),
+                "rectangle",
+                [0.0, 0.0, 20.0, 10.0],
+                json!({"fill": "#00ff00"}),
+            ),
+            node(
+                "shown",
+                None,
+                "rectangle",
+                [20.0, 0.0, 10.0, 10.0],
+                json!({"fill": "#0000ff"}),
+            ),
+        ],
+        40.0,
+        10.0,
+    );
+    let (data, w, stats) = render(&s, EncodeOptions::default());
+    assert_eq!(px(&data, w, 5, 5), [0, 0, 0, 0]);
+    assert_eq!(px(&data, w, 25, 5), [0, 0, 255, 255]);
+    assert_eq!(stats.nodes, 1);
+}

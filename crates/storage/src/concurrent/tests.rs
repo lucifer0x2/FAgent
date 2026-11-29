@@ -242,3 +242,77 @@ fn duplicates_list_the_copy_root_and_copies_are_not_deletes() {
     let without = batch_writes(&ops, &changed, &[] as &[String], |_| false);
     assert_eq!(deleted(without), ["v2-card", "v2-label"]);
 }
+
+fn commit(revision: u64, operations: Value) -> crate::Commit {
+    crate::Commit {
+        revision,
+        base_revision: revision - 1,
+        batch_id: format!("b{revision}"),
+        operations,
+        changed_ids: Vec::new(),
+    }
+}
+
+fn keys(operations: Value, commits: &[crate::Commit]) -> Vec<(String, String, u64)> {
+    conflict_keys(&operations, commits)
+        .unwrap()
+        .into_iter()
+        .map(|w| (w.node_id, w.key, w.revision))
+        .collect()
+}
+
+#[test]
+fn conflict_keys_list_only_keys_the_rejected_batch_also_writes() {
+    let commits = [
+        commit(
+            2,
+            json!([{"op":"update_node","id":"a","props":{"text":"x","name":"n"}}]),
+        ),
+        commit(
+            3,
+            json!({"scopeVersion":1,"operations":[{"op":"update_node","id":"a","props":{"text":"y"}}]}),
+        ),
+    ];
+    let ops = json!([{"op":"update_node","id":"a","props":{"text":"mine"}},
+        {"op":"update_node","id":"b","props":{"text":"other"}}]);
+    assert_eq!(keys(ops, &commits), [("a".into(), "text".into(), 3)]);
+    // The same node with a disjoint key is no direct overlap.
+    let disjoint = json!([{"op":"update_node","id":"a","props":{"fill":"#000"}}]);
+    assert!(keys(disjoint, &commits).is_empty());
+}
+
+#[test]
+fn conflict_keys_match_creates_deletes_and_resources() {
+    let commits = [commit(
+        5,
+        json!([{"op":"delete_subtree","id":"gone"},
+            {"op":"update_node","id":"kept","props":{"x":1,"y":2}},
+            {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":"#000"}},
+            {"op":"upsert_style","style":{"id":"card","name":"Card","props":{}}},
+            {"op":"update_note","id":"n1","text":"t"}]),
+    )];
+    let ops = json!([{"op":"update_node","id":"gone","props":{"fill":"#fff"}},
+        {"op":"delete_subtree","id":"kept"},
+        {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":"#fff"}},
+        {"op":"upsert_style","style":{"id":"card","name":"Card","props":{}}},
+        {"op":"reply_note","id":"n1","text":"r"}]);
+    assert_eq!(
+        keys(ops, &commits),
+        [
+            ("card".into(), "style".into(), 5),
+            ("gone".into(), "deleted".into(), 5),
+            ("ink".into(), "token".into(), 5),
+            ("kept".into(), "x".into(), 5),
+            ("kept".into(), "y".into(), 5),
+            ("n1".into(), "note".into(), 5),
+        ]
+    );
+}
+
+#[test]
+fn conflict_keys_are_unknown_for_history_or_requests_they_cannot_read() {
+    let ops = json!([{"op":"update_node","id":"a","props":{"x":1}}]);
+    assert!(conflict_keys(&ops, &[commit(2, json!([{"op":"future_op"}]))]).is_none());
+    assert!(conflict_keys(&json!([{"op":"future_op"}]), &[]).is_none());
+    assert_eq!(conflict_keys(&ops, &[]), Some(Vec::new()));
+}

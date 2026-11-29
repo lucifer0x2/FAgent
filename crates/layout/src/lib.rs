@@ -2,6 +2,8 @@
 mod engine;
 #[cfg(test)]
 mod free_fill_tests;
+#[cfg(test)]
+mod hidden_tests;
 mod measurement;
 mod model;
 #[cfg(test)]

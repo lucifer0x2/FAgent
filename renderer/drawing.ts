@@ -47,14 +47,21 @@ export function drawScene(
       MAX_PIXELS
   )
     throw new PipelineError("PIXEL_BUDGET", "Render pixel budget exceeded");
+  // Hidden nodes (`visible:false`) are never painted, so they need no font or image.
   if (
     options.strict !== false &&
     (resources.diagnostics.length ||
       scene.nodes.some(
-        (n) => n.kind === "text" && !resources.fonts.has(n.fontId ?? ""),
+        (n) =>
+          !n.hidden &&
+          n.kind === "text" &&
+          !resources.fonts.has(n.fontId ?? ""),
       ) ||
       scene.nodes.some(
-        (n) => n.kind === "image" && !resources.images.has(n.assetId ?? ""),
+        (n) =>
+          !n.hidden &&
+          n.kind === "image" &&
+          !resources.images.has(n.assetId ?? ""),
       ))
   )
     throw new PipelineError(

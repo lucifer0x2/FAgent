@@ -2,11 +2,13 @@
 
 Every non-page drawing node may author `props.states`, an object keyed by `hover`,
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
-Only `fill`, `opacity`, `radius` and `stroke` (frame/group/rectangle/image) are
-accepted. Text color uses `fill`. Base property types, ranges and typed references
-apply. The real stroke schema is `{color,width?,align?}`, including four-side
-arrays; `strokeColor` and `strokeWidth` are aliases rejected by the base catalog.
-Font weight and shadow have no base property and are unsupported in states.
+Only `fill`, `opacity` and `radius`, plus `stroke` and `shadow` on box kinds
+(frame/group/rectangle/image), are accepted. Text color uses `fill`. Base property
+types, ranges and typed references apply. The real stroke schema is
+`{color,width?,align?}`, including four-side arrays; `strokeColor` and `strokeWidth`
+are aliases rejected by the base catalog. A state `shadow` uses the base shadow
+schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?}`. Font weight
+has no base property and is unsupported in states.
 
 Instances inherit the component master's declarations through expansion; their
 virtual children retain each master child's own states. An instance may author its
@@ -20,7 +22,8 @@ as scoped nodes. See [Components and instances](COMPONENTS.md).
 {"op":"update_node","id":"button","props":{"states":{
   "hover":{"fill":{"tokenId":"brand"}},
   "pressed":{"opacity":0.8},
-  "focus":{"stroke":{"color":"#93C5FD","width":2}},
+  "focus":{"stroke":{"color":"#93C5FD","width":2},
+           "shadow":[{"spread":3,"color":"#93C5FD66"}]},
   "disabled":{"opacity":0.4}
 }}}
 ```
@@ -29,7 +32,9 @@ as scoped nodes. See [Components and instances](COMPONENTS.md).
 or empty override leaves resting visuals. No nesting, inheritance, selectors or
 state combinations: activating a parent never changes a child's props. A state
 stroke replaces the entire stroke object, using width 1 and align inside when
-omitted. There is no deep merge with the resting stroke.
+omitted. There is no deep merge with the resting stroke. A state shadow likewise
+replaces the whole resting layer list (layers are not appended); `[]` clears the
+resting shadow in that state, and `null` is rejected as on the base prop.
 
 Unknown names/keys fail `VALIDATION_FAILED`, with full paths such as
 `props.states.hover.width` and `props.states.foo`, `allowedKeys`, node identity and
@@ -66,10 +71,14 @@ overlays resolved visual values onto scene nodes before PNG rendering. Bounds,
 child positions and text lines therefore stay identical, including when an
 inside stroke changes width. Only the resting border reserves layout space;
 state borders paint over that geometry. Outside/center strokes may paint outside
-the node bounds according to their normal stroke semantics.
+the node bounds according to their normal stroke semantics. A state shadow also
+paints after layout: it never changes bounds, and outer layers may paint outside
+them like resting shadows.
 
 If no node in the frame declares a requested non-default state, the image equals
 default and scene/job diagnostics contain the string `STATE_NOT_DECLARED`.
+A state shadow that cannot be applied keeps the resting shadow and adds
+`STATE_SHADOW_INVALID`; validation applies the same rules, so this is a safety net.
 The concrete state remains in provenance and cache identity. Viewer rendering
 uses the same computed scene; no viewer state picker or pointer activation is
 added in this slice. No schema/DB migration is needed.

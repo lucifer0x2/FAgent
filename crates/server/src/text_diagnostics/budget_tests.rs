@@ -41,12 +41,10 @@ fn provenance_is_dropped_first_and_items_keep_their_scene_key() {
     let full: Vec<Value> = groups.iter().flatten().cloned().collect();
     let fitted = fit(groups, len(&full) - 1);
     assert!(fitted.iter().all(|i| i.get("provenance").is_none()));
-    let items: Vec<_> = fitted.iter().filter(|i| i["code"] == ITEM).collect();
+    let items: Vec<_> = fitted.iter().filter(|i| is_item(i)).collect();
     assert_eq!(
         items,
-        full.iter()
-            .filter(|i| i["code"] == ITEM)
-            .collect::<Vec<_>>()
+        full.iter().filter(|i| is_item(i)).collect::<Vec<_>>()
     );
     for s in summaries(&fitted) {
         assert_eq!(s["compaction"]["step"], "provenance");
@@ -79,11 +77,11 @@ fn many_jobs_drop_items_round_robin_with_explicit_omissions() {
         );
         let items = fitted
             .iter()
-            .filter(|i| i["code"] == ITEM && i["sourceSceneKey"] == key);
+            .filter(|i| is_item(i) && i["sourceSceneKey"] == key);
         assert_eq!(items.count() as u64, reported);
         assert!(reported >= 1, "every job keeps an example: {fitted:?}");
     }
-    let item = fitted.iter().find(|i| i["code"] == ITEM).unwrap();
+    let item = fitted.iter().find(|i| is_item(i)).unwrap();
     assert!(item.get("examples").is_none() && item.get("message").is_none());
     assert_eq!(item["outsideLineCount"], 2);
 }
@@ -97,6 +95,54 @@ fn tiny_allowance_collapses_to_one_summary() {
     assert_eq!(fitted[0]["reportedNodes"], 0);
     assert_eq!(fitted[0]["compaction"]["droppedNodes"], 15);
     assert!(len(&fitted) <= 256, "{}", len(&fitted));
+}
+
+/// One job's items in the given severities, then its summary.
+fn graded(key: &str, severities: &[&str]) -> Vec<Value> {
+    let mut list: Vec<Value> = severities
+        .iter()
+        .enumerate()
+        .map(|(i, severity)| {
+            json!({"code":ITEMS[0],"severity":severity,"nodeId":format!("{key}-{i}"),
+            "sourceSceneKey":key,"examples":[{"lineIndex":0}],"message":"m".repeat(200)})
+        })
+        .collect();
+    list.push(json!({"code":SUMMARY,"sourceSceneKey":key,"reportedNodes":severities.len(),"omittedNodes":0}));
+    list
+}
+
+#[test]
+fn dropping_items_keeps_warnings_before_info_across_jobs() {
+    let groups = vec![
+        graded("a", &["info"; 12]),
+        graded("b", &["info", "warning", "warning"]),
+    ];
+    let fitted = fit(groups, 600);
+    assert!(len(&fitted) <= 600, "{}", len(&fitted));
+    // Two items fit: both of b's warnings. Plain round-robin would keep a-0 and b-0.
+    let kept: Vec<_> = fitted
+        .iter()
+        .filter(|i| is_item(i))
+        .map(|i| i["nodeId"].as_str().unwrap())
+        .collect();
+    assert_eq!(kept, ["b-1", "b-2"], "{fitted:?}");
+    let s = summaries(&fitted);
+    assert_eq!(s[0]["omittedNodes"], 12);
+    assert_eq!(s[1]["omittedNodes"], 1);
+}
+
+#[test]
+fn compacted_items_keep_ink_only_fields() {
+    let mut group = graded("a", &["info"; 4]);
+    group[0]["inkOnly"] = json!(true);
+    group[0]["inkTolerance"] = json!(1.6);
+    let full = len(&group);
+    let fitted = fit(vec![group], full - 400);
+    assert_eq!(summaries(&fitted)[0]["compaction"]["step"], "evidence");
+    assert!(fitted[0].get("message").is_none());
+    assert_eq!(fitted[0]["inkOnly"], true);
+    assert_eq!(fitted[0]["inkTolerance"], 1.6);
+    assert!(fitted[1].get("inkOnly").is_none());
 }
 
 #[test]

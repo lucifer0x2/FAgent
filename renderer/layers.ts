@@ -79,6 +79,7 @@ export function paintTree(
     clip: LogicalRect,
     transform: DOMMatrix,
   ) => {
+    if (node.hidden) return;
     const a = alpha * node.opacity;
     if (!(a > 0)) return;
     // Extents include overflow, text ink, strokes and shadows. Never reject a subtree

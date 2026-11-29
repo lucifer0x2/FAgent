@@ -7,6 +7,7 @@ mod assets;
 mod backend;
 mod batch;
 mod concurrent;
+pub use concurrent::conflict_keys;
 mod scoped;
 pub use scoped::{edit_context, ScopedBatchRequest};
 mod batch_file;

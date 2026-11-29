@@ -79,7 +79,7 @@ pub(crate) async fn run(state: &AppState, args: Value) -> Result<Value> {
             })
         })
         .await;
-    let imported = conflict::checked(state, &id, expected, result).await?;
+    let imported = conflict::checked(state, &id, expected, None, result).await?;
     let items: Vec<Value> = imported
         .assets
         .iter()

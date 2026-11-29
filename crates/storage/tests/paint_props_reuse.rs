@@ -4,7 +4,7 @@ use common::*;
 use fagent_storage::*;
 use serde_json::json;
 #[test]
-fn state_paint_is_validated_and_state_shadow_says_where_to_put_it() {
+fn state_paint_and_state_shadow_are_validated_with_state_paths() {
     let (_t, _s, p) = setup();
     p.apply_batch(request(&p, 0, "init", initial())).unwrap();
     let bad =
@@ -26,22 +26,60 @@ fn state_paint_is_validated_and_state_shadow_says_where_to_put_it() {
         Some("props.states.hover.fill.stops[1]"),
         "{e:?}"
     );
+    // A state shadow is validated like the base prop, with the state path in front.
+    for (props, field) in [
+        (
+            json!({"states":{"hover":{"shadow":[{"blur":1001,"color":"#000"}]}}}),
+            "props.states.hover.shadow[0].blur",
+        ),
+        (
+            json!({"states":{"hover":{"shadow":{"tokenId":"x"}}}}),
+            "props.states.hover.shadow",
+        ),
+        (
+            json!({"states":{"hover":{"shadow":null}}}),
+            "props.states.hover.shadow",
+        ),
+        (
+            json!({"states":{"focus":{"shadow":[{"color":{"tokenId":"missing"}}]}}}),
+            "props.states.focus.shadow[0].color",
+        ),
+    ] {
+        let e = p
+            .apply_batch(request(
+                &p,
+                1,
+                "state-shadow",
+                vec![Operation::UpdateNode {
+                    merge: false,
+                    id: "rect".into(),
+                    props,
+                }],
+            ))
+            .unwrap_err();
+        assert_eq!(e.field.as_deref(), Some(field), "{e:?}");
+    }
+    // Text has no box, so its states offer no shadow, like its resting props.
     let e = p
         .apply_batch(request(
             &p,
             1,
-            "state-shadow",
+            "text-state-shadow",
             vec![Operation::UpdateNode {
-                merge: false,
-                id: "rect".into(),
-                props: json!({"states":{"hover":{"shadow":[{"color":"#000"}]}}}),
+                merge: true,
+                id: "text".into(),
+                props: json!({"states":{"focus":{"shadow":[{"color":"#000"}]}}}),
             }],
         ))
         .unwrap_err();
-    assert_eq!(e.field.as_deref(), Some("props.states.hover.shadow"));
+    assert_eq!(e.field.as_deref(), Some("props.states.focus.shadow"));
+    let allowed = e.node.as_ref().and_then(|c| c.allowed_keys.clone());
+    assert_eq!(
+        allowed,
+        Some(vec!["fill".into(), "opacity".into(), "radius".into()])
+    );
     assert!(
-        e.message.contains("not supported in interaction states")
-            && e.message.contains("resting node"),
+        e.message.contains("requires a frame") && e.message.contains("wrap text in a frame"),
         "{}",
         e.message
     );
@@ -70,7 +108,7 @@ fn instance_gradient_overrides_resolve_per_theme_and_bundle_roundtrips_paint() {
             value: json!({"default":"#6366f1","themes":{"night":"#eeeeee"}}),
         },
     });
-    ops.push(create("master",NodeKind::Frame,Some("page"),json!({"component":{"name":"Card"},"width":120,"height":60,"radius":[12,4],"shadow":[{"y":4,"blur":12,"color":{"tokenId":"ink"}},{"inset":true,"spread":1,"color":"#fff3"}],"stroke":{"color":["#000","#fff"],"width":[1,2]},"layout":{"mode":"free"}})));
+    ops.push(create("master",NodeKind::Frame,Some("page"),json!({"component":{"name":"Card"},"width":120,"height":60,"radius":[12,4],"shadow":[{"y":4,"blur":12,"color":{"tokenId":"ink"}},{"inset":true,"spread":1,"color":"#fff3"}],"stroke":{"color":["#000","#fff"],"width":[1,2]},"layout":{"mode":"free"},"states":{"focus":{"shadow":[{"y":8,"color":{"tokenId":"ink"}}]}}})));
     ops.push(create(
         "chip",
         NodeKind::Rectangle,
@@ -82,7 +120,7 @@ fn instance_gradient_overrides_resolve_per_theme_and_bundle_roundtrips_paint() {
         "one",
         NodeKind::Instance,
         Some("frame"),
-        json!({"componentId":"master","overrides":{"chip":{"fill":grad}}}),
+        json!({"componentId":"master","overrides":{"chip":{"fill":grad,"states":{"focus":{"shadow":[{"spread":2,"color":{"tokenId":"ink"}}]}}}}}),
     ));
     p.apply_batch(request(&p, 0, "inst", ops)).unwrap();
     let snapshot = p.snapshot().unwrap();
@@ -95,6 +133,13 @@ fn instance_gradient_overrides_resolve_per_theme_and_bundle_roundtrips_paint() {
     );
     assert_eq!(chip.props["radius"], json!([8, 0, 8, 0]));
     assert_eq!(find(&night, "one").props["shadow"][0]["color"], "#eeeeee");
+    // State shadow tokens resolve per theme on the master root and through an override.
+    for (theme, ink) in [("default", "#6366f1"), ("night", "#eeeeee")] {
+        let nodes = resolved_expanded_nodes(&snapshot, theme).unwrap();
+        let focus = |id: &str| find(&nodes, id).props["states"]["focus"]["shadow"].clone();
+        assert_eq!(focus("one"), json!([{"y":8,"color":ink}]));
+        assert_eq!(focus("one/chip"), json!([{"spread":2,"color":ink}]));
+    }
     let bad = json!({"componentId":"master","overrides":{"chip":{"fill":{"type":"conic","stops":[[0,"#fff"],[1,"#000"]]}}}});
     let e = p
         .apply_batch(request(

@@ -58,7 +58,7 @@ export function PreviewStage(props: StageProps) {
   useEffect(() => {
     const target = host.current!;
     const styles = stateStyles(scene, states);
-    const dom = buildSceneDom(scene, resources, styles.strokeIds);
+    const dom = buildSceneDom(scene, resources, styles.strokeIds, styles.insetIds);
     for (const id of styles.changedIds.get("focus") ?? [])
       dom.elements.get(id)?.node.setAttribute("tabindex", "0");
     const sheet = document.createElement("style");

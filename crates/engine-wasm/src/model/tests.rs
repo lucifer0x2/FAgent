@@ -296,3 +296,35 @@ fn each_revision_is_resolved_once_and_never_reused_for_the_next() {
 }
 
 mod records;
+
+#[test]
+fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {
+    let mut value = snapshot(3, "Hello engine");
+    value["nodes"].as_array_mut().unwrap().push(json!(
+        {"id":"ghost","parentId":"card","sortKey":1,"kind":"frame",
+            "props":{"x":0,"y":0,"width":40,"height":40,"fill":"#000000","visible":false}}
+    ));
+    let mut model = Model::new();
+    model.load_snapshot(&value.to_string()).unwrap();
+    model.load_font("font", HASH, FONT).unwrap();
+    model.set_layout(vec![place("frame", 0.0)]);
+    model.compute(3, "frame", 200.0, 100.0, "d").unwrap();
+    model.commit("frame");
+    // `ghost` is a zero box at the card's origin (10, 10); edges are inclusive.
+    let bounds = model.bounds("frame", Some(3), &["ghost".into()]);
+    assert_eq!(
+        (bounds[0].x, bounds[0].y, bounds[0].width),
+        (10.0, 10.0, 0.0)
+    );
+    assert!(bounds[0].hidden, "the Inspector shows the node as hidden");
+    let shown = model.bounds("frame", Some(3), &["card".into()]);
+    assert!(!shown[0].hidden);
+    let wire = serde_json::to_value(&bounds[0]).unwrap();
+    assert_eq!(wire["hidden"], true);
+    assert!(serde_json::to_value(&shown[0])
+        .unwrap()
+        .get("hidden")
+        .is_none());
+    assert_eq!(hit(&model, 10.0, 10.0, 3), pair("frame", "card"));
+    assert_eq!(hit(&model, 30.0, 30.0, 3), pair("frame", "card"));
+}
