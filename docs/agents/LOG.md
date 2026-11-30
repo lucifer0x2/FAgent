@@ -207,3 +207,5 @@ Append-only. Rules for entries:
 
 ### Task 37 items 1, 3, 5 (native bench, prepared paint cache) — 2026-11-30
 - Assigned: native bench (item 1), prebuilt colors/paths in `Prepared` (item 3), `docs/VIEWER.md` before/after (item 5); item 4 only if time allows. Branch `perf/paint-prepared-cache` from `main` ce4dd2e.
+- Result: native paint bench (`crates/engine-wasm/examples/paint_bench`), prepared colors/paths in `crates/paint-vello/src/prepared.rs` (non-allocating `color::parse`), before/after in `docs/VIEWER.md` "Measurements — 2026-11-30"; details in the task's "Result — items 1, 3, 5". Pixel digests identical; native draw at Fit −13%, Chrome pan at Fit −4% (AC −10% not reached, cause recorded); `Prepared` +2.6 MB on 7,250 nodes. Item 4 not started.
+- Verified: paint-vello (also `--features export`), text, scene-wasm, engine-wasm tests (engine-wasm `summary_matches_the_json_scene_the_canvas2d_path_receives` fails on base `ce4dd2e` too), clippy `-D warnings`, fmt, public-content check. Two internal review rounds; a `Prepared` must be drawn with the node list it was built from (decided while the user was away; open to revision).
