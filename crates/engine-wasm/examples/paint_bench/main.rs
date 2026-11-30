@@ -1,7 +1,7 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--lod PX] [--own-fill] [--elide-clips-always]`.
+//! [--split] [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]`.
 //!
 //! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
 //!   strips / layers split (`split.rs`) instead of the load, compute, view and export
@@ -11,12 +11,17 @@
 //! - `--own-fill` draws stand-ins in their own fill only (comparison images).
 //! - `--elide-clips-always` elides clips with LOD off too, on every view, export views
 //!   included (the viewer elides clips at every scale, but only while LOD is on).
+//! - `--compare DIR` (Task 52 phase 2) builds the board and writes LOD comparison images,
+//!   contact sheets and `summary.json`/`summary.md` into DIR (`compare.rs`); keep DIR
+//!   outside the repository.
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
-//! byte-identical output keeps the hash). Writes nothing to disk.
+//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`.
 mod board;
+mod compare;
 mod fixture;
+mod sheet;
 mod split;
 
 use board::{ms, DEVICE, REVISION};
@@ -25,12 +30,13 @@ use std::time::Instant;
 use vello_cpu::RenderContext;
 
 const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX] \
-                     [--own-fill] [--elide-clips-always]";
+                     [--own-fill] [--elide-clips-always] [--compare DIR]";
 
 struct Args {
     runs: usize,
     frames: usize,
     split: bool,
+    compare: Option<std::path::PathBuf>,
     lod: board::Lod,
 }
 
@@ -40,6 +46,7 @@ fn args() -> Args {
         runs: 7,
         frames: 52,
         split: false,
+        compare: None,
         lod: board::Lod::default(),
     };
     let mut it = std::env::args().skip(1);
@@ -49,6 +56,7 @@ fn args() -> Args {
             "--split" => args.split = true,
             "--own-fill" => args.lod.own_fill = true,
             "--elide-clips-always" => args.lod.elide_always = true,
+            "--compare" => args.compare = Some(value().into()),
             "--runs" => args.runs = value().parse().expect(USAGE),
             "--frames" => args.frames = value().parse().expect(USAGE),
             "--lod" => {
@@ -235,7 +243,10 @@ fn main() {
         args.frames,
         fx.json.len()
     );
-    if args.split {
+    if let Some(dir) = &args.compare {
+        let mut model = board::board(&fx);
+        compare::run(&mut model, dir, args.frames, args.runs);
+    } else if args.split {
         let mut model = board::board(&fx);
         split::run(&mut model, args.runs, args.lod);
     } else {

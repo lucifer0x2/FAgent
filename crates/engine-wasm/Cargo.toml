@@ -30,3 +30,4 @@ web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement", "Offscr
 [dev-dependencies]
 vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
 sha2 = "=0.10.9"
+png = "=0.18.1"

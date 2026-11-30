@@ -107,16 +107,37 @@ fn device_view(scale: f64, tx: f64, ty: f64) -> View {
     }
 }
 
+/// The placed board's size in scene px (it starts at the origin).
+fn board_size(model: &Model) -> (f64, f64) {
+    model.placed().fold((0.0f64, 0.0f64), |(w, h), f| {
+        let p = &f.placement;
+        (w.max(p.x + p.width), h.max(p.y + p.height))
+    })
+}
+
+/// The board's center at `scale` in a `width` × `height` device (viewer defaults).
+pub fn centered(model: &Model, scale: f64, width: f64, height: f64) -> View {
+    let (w, h) = board_size(model);
+    View {
+        scale,
+        tx: (width - w * scale) / 2.0,
+        ty: (height - h * scale) / 2.0,
+        width,
+        height,
+        ..View::default()
+    }
+}
+
+/// "Fit all" in a `width` × `height` device: the whole board centered.
+pub fn fit_in(model: &Model, width: f64, height: f64) -> View {
+    let (w, h) = board_size(model);
+    centered(model, (width / w).min(height / h), width, height)
+}
+
 /// "Fit all": the whole board centered in the device (viewer defaults: greeking and
 /// analytic shadows on at this scale; node LOD off).
 pub fn fit_all(model: &Model) -> View {
-    let (w, h) = model.placed().fold((0.0f64, 0.0f64), |(w, h), f| {
-        let p = &f.placement;
-        (w.max(p.x + p.width), h.max(p.y + p.height))
-    });
-    let (dw, dh) = (f64::from(DEVICE.0), f64::from(DEVICE.1));
-    let scale = (dw / w).min(dh / h);
-    device_view(scale, (dw - w * scale) / 2.0, (dh - h * scale) / 2.0)
+    fit_in(model, f64::from(DEVICE.0), f64::from(DEVICE.1))
 }
 
 /// The viewer's node level-of-detail settings for the board views (`--lod`).
