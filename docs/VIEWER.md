@@ -578,9 +578,11 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
   A node with no rect that paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
   the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
-  per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then each child's stand-in
-  composited source-over by the share of the rect it covers, then the stroke ring by its
-  area; node opacity last. Hidden nodes, nodes with opacity ≤ 0 (the encoder returns before
+  per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then the children's
+  stand-ins as one layer source-over (each child taken to overlap the ones before it as
+  little as the areas allow: side by side they add up by area, as child groups do, and a
+  child over a full-size one composites over it), then the stroke ring by its area; node
+  opacity last. Hidden nodes, nodes with opacity ≤ 0 (the encoder returns before
   drawing them) and shadows add nothing, to the rect or to the color.
 - Drawn with one `fill_rect` at the inherited alpha, no path and no layer. `StandIn::OwnFill`
   (the node's own fill only) exists for comparison images in the bench.
@@ -1160,16 +1162,28 @@ FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 children gets groups over runs of consecutive children in paint order (at most 64 per group,
 then groups of groups until a level has at most 64 entries), built once in `Prepared`. Each
 group keeps the bounding box of its painting members' culling extents and the union of
-their stand-in rects, with a coverage color composited from the members' stand-in colors in
-paint order by area share. The walk tests a parent's top-level groups, then opens only those
-it needs:
+their stand-in rects, with a coverage color: Σ (member stand-in area × premultiplied
+stand-in color) over the group rect's area, kept as an unnormalised sum while building so a
+group of groups adds its members' sums. That is exact for members side by side (a run in a
+list or grid) and clamped to alpha 1 (channels scaled with it) where members overlap.
+Compositing each member source-over by its area share instead treats the members as placed
+at random and undercounts side-by-side runs, more at each level: on `flat_list_200k` (40 × 24
+cells, 16 columns) a run covers 67.4% of its rect and a group of 64 runs 63.2%, which that
+model drew at alpha 0.49 and 0.37 and the sum draws at 0.674 and 0.632 (unit test
+`touching_members_keep_their_coverage_at_every_group_level`). Node stand-ins composite their
+children with the same additive rule (above), so a grouped parent collapses to the color its
+groups showed. The walk tests a parent's top-level groups, then opens only those it needs:
 
 - Culling applies with LOD on and off. A group's extent contains every painting member's
   extent (hidden and zero-opacity members are left out, a member with a NaN coordinate makes
   its group always tested), and the culling test is monotone in the extent, so a culled group
   only skips members that would have been culled one by one: the draw calls are unchanged.
-  LOD-off pixels stay byte-identical (`paint_bench --frames 400` hashes equal `main`; unit
-  tests compare recorded draw calls and `vello_cpu` pixels against the ungrouped walk).
+  LOD-off pixels stay byte-identical: `paint_bench --scale` renders each flat fixture with
+  and without groups (`Prepared::from_nodes` vs `from_nodes_without_lod`) in a 480 × 300
+  device at Fit, scale 0.1 and 1 centered and 0.37 at a corner, asserts equal pixels and
+  prints `sha256 scale_<fixture>_groups_lod_off`; unit tests compare recorded draw calls and
+  `vello_cpu` pixels against the ungrouped walk. (The `--frames 400` board has no parent with
+  more than 64 children, so its unchanged hashes do not exercise groups.)
 - Collapse applies with LOD on only (coverage stand-ins; the own-fill comparison variant
   collapses members one by one). A group whose stand-in's longest side × decision scale is
   below N is drawn as one `fill_rect` in its run's place. This is the node rule applied to the
@@ -1189,7 +1203,9 @@ children in 16 columns) and `flat_grid_200k` (the same in 448 columns, a square 
 **Walk and encode.** 2880×1800 device, Fit and device scale 0.1 centered, `set_lod` pinned
 (what `?lodPx=` does); encode = `draw` into `vello_cpu` (strips included, no rasterization),
 21 runs. The load average was 20–30 (other jobs on the machine), so times are noisy; counts are
-exact.
+exact. Rerun on the flat and nested 200k fixtures after the group and child color fix
+(coverage sums): every count is unchanged (colors do not decide what collapses), and the
+flat list at Fit with N = 32 still encodes in 0.03 ms.
 
 | Fixture, view | LOD px | Visited | Stand-ins | Drawn | Layers | Encode p50 (p95) ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1255,7 +1271,8 @@ fields as `main`'s `Prepared`), build p50 over 21 runs:
 | flat 200k (list, grid) | 200,001 | 48.4–49.3 → 71.1–76.8 (+47–56%) | 25.30 → 30.55 (**+20.8%**) | 26.3 |
 
 Stand-in colors are kept as premultiplied RGBA8 (4 bytes per node instead of a 16-byte
-`f32` color; the rounding is at most half a step of the 8-bit output). With `f32` colors the
+`f32` color; each stored channel is within half an 8-bit step, and drawn over a background
+the color and alpha errors add, so the output can be off by about one step). With `f32` colors the
 flat fixture measured +30.3% (38.3 bytes per node), over the 25% limit. The other deferred
 packing, `f32` culling extents, is not needed for the limit and stays deferred: rounding the
 extents outward would keep culling conservative but is not guaranteed to keep LOD-off
