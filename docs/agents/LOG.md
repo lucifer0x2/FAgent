@@ -251,3 +251,9 @@ Append-only. Rules for entries:
 ### Task 52 review fixes (rounds 1–2) — 2026-11-30
 
 - Result: `774c119`, `da24a95` (zero-area strokes, placeholder clips, opacity-0, full op-order test, layer counting), plus this round: the worker asks the draw cap again after its wait (no second draw within one budget; the worker's delay rounds up), a non-clipping opacity-0 parent test, `docs/VIEWER.md` stand-in and layer-count notes, and `web/tests/engine-runtime.test.ts` split into a support module and `engine-runtime-pacing.test.ts`. LOD-off `paint_bench --frames 400` hashes unchanged.
+
+### Task 52 clip elision at every scale (user decision) — 2026-11-30
+
+- Assignment (orchestrator): the user approved installing the pinned Chromium 156 and decided clip elision runs at every scale while LOD is on; collapse keeps its scale < 0.5 gate; export, `vello_cpu` PNG and the parity worker (`set_lod(0)`) stay exact.
+- Result: `View::options()` in `crates/engine-wasm/src/draw.rs` elides clips whenever `set_lod(n)` has n > 0; the bench flag `--elide-clips-always` sets `View::elide_clips_always`. Property tests: LOD off equals the plain encoder at every scale; LOD on at scale ≥ 0.5 collapses nothing and differs only by clip elision. Decision and numbers in the task's A5 and Result.
+- Verified: `parity.mjs --gpu` 308/308 PNG digests equal on `main` (`96367eb`), branch HEAD and after the change; forcing elision on every path changes 0 of 308 (the parity fixtures have no elidable clip). LOD-off `paint_bench --frames 400` hashes equal the baseline; `--lod 32` `dpr2_frame1` now differs from `main` (39 layers instead of 42).

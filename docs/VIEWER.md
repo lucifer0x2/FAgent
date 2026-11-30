@@ -588,25 +588,29 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
 **Bands, ramp and gate** (`View::lod()`). The device scale is quantized down to a power of √2
 (band = floor(2 · log2 scale)) and the decision uses the band's scale, so a subtree changes
 level only at a band edge, never within a gesture. Nothing collapses at device scale ≥ 0.5
-(`LOD_GATE_SCALE`), so images there are byte-identical to LOD off. In the four bands just
-below the gate (`LOD_RAMP_BANDS`) the threshold halves per band towards it: for N = 32,
+(`LOD_GATE_SCALE`), so there the only difference from LOD off is clip elision (below). In
+the four bands just below the gate (`LOD_RAMP_BANDS`) the threshold halves per band towards
+it: for N = 32,
 32 below 0.177, then 16, 8 and 4 px in the band just under 0.5, so nothing pops at the gate.
 `EncodeOptions` carries the result (`collapse_below_px`, 0 = off, and `lod_scale`, the
 band's scale); `vello_cpu` export and parity captures never set it and stay byte-identical
 (the parity worker calls `set_lod(0)`).
 
-**Also gated by LOD** (on and scale < 0.5; neither is guaranteed byte-identical, so both stay
-off at ≥ 0.5):
+**Clip elision: on at every scale while LOD is on** (`View::options()`, user decision
+2026-11-30). A clipping node's layer is skipped when every visible child's culling extent
+(shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box rounded
+by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and text
+descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are not
+known when this is precomputed, and the label runs past a small node). It is not
+guaranteed byte-identical (antialiasing at touching edges, layer compositing rounding), so it
+is tied to LOD being on (`set_lod(n)`, n > 0: every viewer preset except Off) and stays off
+for export, the `vello_cpu` PNG and the parity captures (`set_lod(0)`). Measured with elision
+forced on every path: CPU bench hashes all change (random scenes: max channel diff 2, 0.015%
+of pixels), while `parity.mjs --gpu` keeps all 308 digests: its fixtures have clipping nodes
+in only 2 cases and none of those clips is elidable, so parity does not exercise it.
 
-- Clip elision: a clipping node's layer is skipped when every visible child's culling extent
-  (shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box
-  rounded by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and
-  text descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are
-  not known when this is precomputed, and the label runs past a small node). With the
-  gate removed it changes all three CPU bench hashes (random scenes: max channel diff 2,
-  0.015% of pixels), so enabling it at every scale is left to the user.
-- The frame backdrop shadow is not drawn when its device blur (sigma 10 × scale) is below
-  0.5 px.
+**Also gated by LOD** (on and scale < 0.5): the frame backdrop shadow is not drawn when its
+device blur (sigma 10 × scale) is below 0.5 px.
 
 **Stats.** `DrawStats` and `lastRender` report `visited` (nodes the walk tested: hidden, culled,
 collapsed and drawn) and `collapsed` (stand-ins drawn, counted at their root); `nodes` counts
