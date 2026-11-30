@@ -32,12 +32,15 @@ pub struct VelloTarget {
     pub text: GpuText,
 }
 
-/// Minimum side of `vello_gpu`'s intermediate layer textures (its default; it only grows
-/// them to fit the largest layer drawn so far). `--layer-texture-min` overrides it.
-pub const LAYER_TEXTURE_MIN: u16 = 512;
+/// Minimum side of `vello_gpu`'s intermediate layer textures (its default is 512, which
+/// it only grows to fit the largest layer drawn so far). With hundreds to thousands of
+/// clip layers in view (the fixture between about 5% and 45% zoom), 512 px pages force
+/// many render rounds per frame until a larger zoom happens to grow them; 2048 px pages
+/// batch them from the first frame. See `docs/DESKTOP.md` "Zoom band".
+pub const LAYER_TEXTURE_MIN: u16 = 2048;
 
 impl VelloTarget {
-    /// `layer_texture_min`: see [`LAYER_TEXTURE_MIN`].
+    /// `layer_texture_min`: see [`LAYER_TEXTURE_MIN`] (512 restores the `vello_gpu` default).
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layer_texture_min: u16) -> Self {
         let mut memory = vello_gpu::MemorySettings::default();
         memory.layers_config.min_texture_size = vello_gpu::SizeU16::new(layer_texture_min);
