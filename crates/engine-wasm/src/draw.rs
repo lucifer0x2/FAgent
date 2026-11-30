@@ -30,13 +30,14 @@ pub struct View {
     /// (parity), which compare against a transparent Canvas2D reference.
     pub backdrop: bool,
     /// Node level of detail (`set_lod`): subtrees below this many device px are drawn
-    /// as stand-ins at device scales under [`LOD_GATE_SCALE`]; 0 = off (the default).
+    /// as stand-ins at device scales under [`LOD_GATE_SCALE`], and clips that cannot cut
+    /// are skipped at every scale; 0 = off (the default; export and parity keep it 0).
     pub collapse_below_px: f64,
     /// Stand-in color; the own-fill variant only for comparison images (bench).
     pub stand_in: StandIn,
-    /// Experiment only (bench): skip clips that cannot cut at every scale, LOD on or
-    /// off. The viewer elides them only while collapsing (not byte-identical).
-    pub elide_clips_ungated: bool,
+    /// Experiment only (bench): skip clips that cannot cut with LOD off too, export
+    /// views included. Not byte-identical, so the viewer ties elision to LOD being on.
+    pub elide_clips_always: bool,
 }
 
 impl Default for View {
@@ -52,7 +53,7 @@ impl Default for View {
             backdrop: true,
             collapse_below_px: 0.0,
             stand_in: StandIn::Coverage,
-            elide_clips_ungated: false,
+            elide_clips_always: false,
         }
     }
 }
@@ -66,6 +67,12 @@ impl View {
         Rect::new(0.0, 0.0, self.width, self.height)
     }
 
+    /// Node level of detail is on: `set_lod(n)` with a finite n > 0 (the viewer's
+    /// presets other than "off"). Export and parity call `set_lod(0)`.
+    pub fn lod_on(&self) -> bool {
+        self.collapse_below_px > 0.0 && self.collapse_below_px.is_finite()
+    }
+
     /// The collapse threshold and decision scale for this draw, `(0, 0)` when off.
     ///
     /// Policy (Task 52): the device scale is quantized down to a power of √2 (its
@@ -74,8 +81,7 @@ impl View {
     /// [`LOD_RAMP_BANDS`] bands just below it the threshold halves per band towards the
     /// gate (for 32 px: 32 → 16 → 8 → 4), so nothing pops when the gate is crossed.
     pub fn lod(&self) -> (f64, f64) {
-        let on = self.collapse_below_px > 0.0 && self.collapse_below_px.is_finite();
-        if !on || !(self.scale > 0.0 && self.scale < LOD_GATE_SCALE) {
+        if !self.lod_on() || !(self.scale > 0.0 && self.scale < LOD_GATE_SCALE) {
             return (0.0, 0.0);
         }
         let band = (2.0 * self.scale.log2()).floor();
@@ -94,6 +100,22 @@ impl View {
             Shadows::Analytic
         } else {
             Shadows::Filter
+        }
+    }
+
+    /// The encoder options for this view. Collapse follows [`View::lod`] (gated at
+    /// [`LOD_GATE_SCALE`]); clip elision follows LOD being on, at every scale (user
+    /// decision, 2026-11-30: not byte-identical, so never with LOD off).
+    pub fn options(&self) -> EncodeOptions {
+        let (collapse_below_px, lod_scale) = self.lod();
+        EncodeOptions {
+            shadows: self.shadows(),
+            viewport: Some(self.device()),
+            greek_below_px: self.greek_below_px,
+            collapse_below_px,
+            lod_scale,
+            stand_in: self.stand_in,
+            elide_clips: self.lod_on() || self.elide_clips_always,
         }
     }
 }
@@ -123,18 +145,9 @@ const BACKDROP_OFFSET_Y: f64 = 5.0;
 pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
     let camera = view.camera();
     let device = view.device();
-    let (collapse_below_px, lod_scale) = view.lod();
-    let options = EncodeOptions {
-        shadows: view.shadows(),
-        viewport: Some(device),
-        greek_below_px: view.greek_below_px,
-        collapse_below_px,
-        lod_scale,
-        stand_in: view.stand_in,
-        elide_clips: collapse_below_px > 0.0 || view.elide_clips_ungated,
-    };
+    let options = view.options();
     // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
-    let backdrop_shadow = collapse_below_px <= 0.0 || BACKDROP_BLUR_SIGMA * view.scale >= 0.5;
+    let backdrop_shadow = !view.lod_on() || BACKDROP_BLUR_SIGMA * view.scale >= 0.5;
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
         ..DrawStats::default()
@@ -211,6 +224,36 @@ mod tests {
         assert_eq!(lod(f64::INFINITY, 0.1), (0.0, 0.0));
         assert_eq!(lod(-4.0, 0.1), (0.0, 0.0));
         assert_eq!(lod(32.0, 0.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn clips_are_elided_at_every_scale_with_lod_on_and_never_with_lod_off() {
+        for i in 0..300 {
+            let scale = 0.005 * (4.0f64 / 0.005).powf(f64::from(i) / 299.0);
+            for px in [0.0, -4.0, f64::NAN, f64::INFINITY] {
+                let off = View {
+                    scale,
+                    collapse_below_px: px,
+                    ..View::default()
+                }
+                .options();
+                assert!(!off.elide_clips, "{scale} {px}");
+                assert_eq!(off.collapse_below_px, 0.0, "{scale} {px}");
+            }
+            let on = View {
+                scale,
+                collapse_below_px: 32.0,
+                ..View::default()
+            }
+            .options();
+            assert!(on.elide_clips, "{scale}");
+            // Collapse keeps its gate.
+            assert_eq!(
+                on.collapse_below_px > 0.0,
+                scale < LOD_GATE_SCALE,
+                "{scale}"
+            );
+        }
     }
 
     #[test]

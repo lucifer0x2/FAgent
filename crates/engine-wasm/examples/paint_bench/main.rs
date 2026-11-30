@@ -9,8 +9,8 @@
 //! - `--lod PX` sets the viewer's node level of detail (`set_lod`) on the board views (never
 //!   on the export views); without it LOD is off, as in the viewer default.
 //! - `--own-fill` draws stand-ins in their own fill only (comparison images).
-//! - `--elide-clips-always` runs the clip elision experiment with its gate off on every
-//!   view, export views included (the viewer elides clips only while collapsing).
+//! - `--elide-clips-always` elides clips with LOD off too, on every view, export views
+//!   included (the viewer elides clips at every scale, but only while LOD is on).
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
@@ -48,7 +48,7 @@ fn args() -> Args {
         match flag.as_str() {
             "--split" => args.split = true,
             "--own-fill" => args.lod.own_fill = true,
-            "--elide-clips-always" => args.lod.elide_ungated = true,
+            "--elide-clips-always" => args.lod.elide_always = true,
             "--runs" => args.runs = value().parse().expect(USAGE),
             "--frames" => args.frames = value().parse().expect(USAGE),
             "--lod" => {
@@ -179,14 +179,14 @@ fn prepared_memory(model: &fagent_engine_wasm::Model) {
 
 /// (e) export-like: every frame alone at scale 1, exact options, a new context each.
 fn export(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
-    // Export stays exact: only the ungated clip elision experiment reaches these views.
+    // Export stays exact: only the `--elide-clips-always` experiment reaches these views.
     let views: Vec<_> = board::export_views(model)
         .into_iter()
         .map(|(view, w, h)| {
-            let elide_clips_ungated = lod.elide_ungated;
+            let elide_clips_always = lod.elide_always;
             (
                 fagent_engine_wasm::View {
-                    elide_clips_ungated,
+                    elide_clips_always,
                     ..view
                 },
                 w,

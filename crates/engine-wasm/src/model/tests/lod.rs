@@ -1,8 +1,11 @@
-//! Node level of detail through the engine `draw`: with `collapse_below_px` on, every
-//! device scale at or above the 0.5 gate draws byte-identical pixels to LOD off
-//! (`vello_cpu`), on random boards; below the gate subtrees do collapse.
+//! Node level of detail through the engine `draw` (`vello_cpu`, random boards): with LOD
+//! off every device scale draws byte-identical pixels to the plain encoder; with LOD on
+//! nothing collapses at or above the 0.5 gate, where the only change is clip elision;
+//! below the gate subtrees do collapse.
 use super::*;
+use fagent_paint_vello::vello_common::kurbo::{Affine, Rect};
 use fagent_paint_vello::vello_common::pixmap::Pixmap;
+use fagent_paint_vello::{encode, EncodeOptions};
 
 /// xorshift: deterministic, no dependency.
 struct Rng(u64);
@@ -113,40 +116,97 @@ fn board(seed: u64) -> Model {
     model
 }
 
+fn render(ctx: &mut vello_cpu::RenderContext, w: u16, h: u16) -> Vec<u8> {
+    ctx.flush();
+    let mut pixmap = Pixmap::new(w, h);
+    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    pixmap.data_as_u8_slice().to_vec()
+}
+
 fn pixels(model: &mut Model, view: &View) -> (Vec<u8>, crate::DrawStats) {
     let (w, h) = (view.width as u16, view.height as u16);
     let mut ctx = vello_cpu::RenderContext::new(w, h);
     let stats = draw(&mut ctx, model, view);
-    ctx.flush();
-    let mut pixmap = Pixmap::new(w, h);
-    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
-    (pixmap.data_as_u8_slice().to_vec(), stats)
+    (render(&mut ctx, w, h), stats)
+}
+
+/// Every placed frame through the plain encoder, with no level-of-detail option set
+/// (what export and the parity captures use), for a view without the backdrop.
+fn plain(model: &mut Model, view: &View) -> Vec<u8> {
+    let (w, h) = (view.width as u16, view.height as u16);
+    let mut ctx = vello_cpu::RenderContext::new(w, h);
+    let options = EncodeOptions {
+        shadows: view.shadows(),
+        viewport: Some(Rect::new(0.0, 0.0, view.width, view.height)),
+        greek_below_px: view.greek_below_px,
+        ..EncodeOptions::default()
+    };
+    let (frames, paint) = model.frames_and_paint();
+    for frame in frames {
+        let at = view.camera() * Affine::translate((frame.placement.x, frame.placement.y));
+        encode(&mut ctx, &frame.scene, paint, at, options);
+    }
+    render(&mut ctx, w, h)
+}
+
+fn random_view(rng: &mut Rng, lo: f64, hi: f64) -> View {
+    let scale = rng.range(lo, hi);
+    View {
+        scale,
+        tx: rng.range(-400.0, 20.0) * scale,
+        ty: rng.range(-200.0, 20.0) * scale,
+        width: 240.0,
+        height: 160.0,
+        ..View::default()
+    }
 }
 
 #[test]
-fn lod_on_draws_byte_identical_pixels_at_the_gate_and_above() {
+fn lod_off_draws_byte_identical_pixels_at_every_scale() {
+    for seed in 0..8 {
+        let mut model = board(seed);
+        let mut rng = Rng(seed + 31);
+        for _ in 0..4 {
+            let view = View {
+                backdrop: false,
+                ..random_view(&mut rng, 0.02, 3.0)
+            };
+            let (off, stats) = pixels(&mut model, &view);
+            assert_eq!(stats.collapsed, 0, "seed {seed} scale {}", view.scale);
+            assert!(
+                off == plain(&mut model, &view),
+                "seed {seed} scale {}",
+                view.scale
+            );
+        }
+    }
+}
+
+#[test]
+fn lod_on_collapses_nothing_at_the_gate_and_above_and_only_elides_clips() {
+    let mut elided = 0;
     for seed in 0..8 {
         let mut model = board(seed);
         let mut rng = Rng(seed + 77);
         for _ in 0..3 {
-            let scale = rng.range(0.5, 3.0);
-            let view = View {
-                scale,
-                tx: rng.range(-400.0, 20.0) * scale,
-                ty: rng.range(-200.0, 20.0) * scale,
-                width: 240.0,
-                height: 160.0,
-                ..View::default()
+            let view = random_view(&mut rng, 0.5, 3.0);
+            let (_, off_stats) = pixels(&mut model, &view);
+            // LOD off with clip elision forced: what LOD on must draw at these scales.
+            let elide = View {
+                elide_clips_always: true,
+                ..view
             };
-            let (off, _) = pixels(&mut model, &view);
+            let (expected, _) = pixels(&mut model, &elide);
             for px in [8.0, 64.0, 1e6] {
                 let lod = View {
                     collapse_below_px: px,
                     ..view
                 };
                 let (on, stats) = pixels(&mut model, &lod);
-                assert_eq!(stats.collapsed, 0, "seed {seed} scale {scale}");
-                assert!(on == off, "seed {seed} scale {scale} px {px}");
+                assert_eq!(stats.collapsed, 0, "seed {seed} scale {}", view.scale);
+                assert_eq!(stats.visited, off_stats.visited, "seed {seed}");
+                assert!(on == expected, "seed {seed} scale {} px {px}", view.scale);
+                elided += off_stats.layers - stats.layers;
             }
         }
         // Exactly at the gate, too.
@@ -160,9 +220,16 @@ fn lod_on_draws_byte_identical_pixels_at_the_gate_and_above() {
             collapse_below_px: 64.0,
             ..view
         };
-        assert!(pixels(&mut model, &view).0 == pixels(&mut model, &lod).0);
+        let (on, stats) = pixels(&mut model, &lod);
+        assert_eq!(stats.collapsed, 0, "seed {seed}");
+        let elide = View {
+            elide_clips_always: true,
+            ..view
+        };
+        assert!(on == pixels(&mut model, &elide).0, "seed {seed}");
         // Below the gate the same boards do collapse.
         let small = View { scale: 0.1, ..lod };
         assert!(pixels(&mut model, &small).1.collapsed > 0, "seed {seed}");
     }
+    assert!(elided > 0, "the random boards have clips that cannot cut");
 }
