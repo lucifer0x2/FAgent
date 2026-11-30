@@ -40,7 +40,10 @@ pub struct FagentInfo {
     pub version: Option<String>,
 }
 
-/// Probes `127.0.0.1:<port>`, as the local listener would bind it.
+/// Probes `127.0.0.1:<port>`, as the local listener would bind it. Only IPv4 loopback is
+/// checked: the listener binds `127.0.0.1` and every URL it hands out names it, so a listener
+/// on `[::1]` alone does not conflict. A FAgent public viewer listener on the port reports
+/// `InUse { fagent: None }`: it rejects the loopback `Host` of the identifying request.
 pub async fn port_probe(port: u16) -> PortStatus {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     match TcpListener::bind(address) {
@@ -85,7 +88,9 @@ async fn identify(address: SocketAddr) -> Option<FagentInfo> {
     fagent_info(&serde_json::from_slice(&body).ok()?)
 }
 
-/// The body of a `200` answer to `GET /api/v1/viewer`, over plain HTTP/1.1.
+/// The body of a `200` answer to `GET /api/v1/viewer`, over plain HTTP/1.1. The body is read
+/// by its `Content-Length`, so a server that keeps the connection open still answers; a
+/// chunked or unsized answer is not a FAgent one.
 async fn viewer_response(address: SocketAddr) -> Option<Vec<u8>> {
     let mut stream = TcpStream::connect(address).await.ok()?;
     let request = format!(
@@ -93,19 +98,40 @@ async fn viewer_response(address: SocketAddr) -> Option<Vec<u8>> {
     );
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut response = Vec::new();
-    stream
-        .take(MAX_RESPONSE)
-        .read_to_end(&mut response)
-        .await
-        .ok()?;
-    let split = response.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&response[..split]).ok()?;
-    let status = head.lines().next()?.split_whitespace().nth(1)?;
-    let chunked = head.lines().any(|line| {
-        let line = line.to_ascii_lowercase();
-        line.starts_with("transfer-encoding:") && line.contains("chunked")
-    });
-    (status == "200" && !chunked).then(|| response[split + 4..].to_vec())
+    let mut chunk = [0; 4096];
+    loop {
+        let read = stream.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        response.extend_from_slice(&chunk[..read]);
+        if response.len() as u64 > MAX_RESPONSE {
+            return None;
+        }
+        let Some(split) = response.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = std::str::from_utf8(&response[..split]).ok()?;
+        let status = head.lines().next()?.split_whitespace().nth(1)?;
+        let length: usize = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse().ok())?
+        })?;
+        if status != "200" || length as u64 > MAX_RESPONSE {
+            return None;
+        }
+        let body = split + 4;
+        while response.len() < body + length {
+            let read = stream.read(&mut chunk).await.ok()?;
+            if read == 0 {
+                return None;
+            }
+            response.extend_from_slice(&chunk[..read]);
+        }
+        return Some(response[body..body + length].to_vec());
+    }
 }
 
 /// A current server names itself; an older one is recognized by its `readOnly` flag.
