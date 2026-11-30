@@ -43,7 +43,9 @@ pub(crate) struct StandIns {
     /// Longest side of `rects[i]` in scene px.
     longest: Vec<f32>,
     /// The coverage color, node opacity applied, as premultiplied RGBA8 (4 bytes per
-    /// node instead of 16; the rounding is at most half a step of the 8-bit output).
+    /// node instead of 16). Each stored channel is within half an 8-bit step; drawn over
+    /// a background the color and alpha errors add, so the output can be off by about
+    /// one step.
     colors: Vec<[u8; 4]>,
     /// Clipping nodes whose clip cannot cut anything ([`cull::inside_clip`]).
     clip_free: Vec<bool>,

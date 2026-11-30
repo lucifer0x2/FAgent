@@ -102,8 +102,16 @@ impl Groups {
 
     pub fn heap_bytes(&self) -> usize {
         use std::mem::size_of;
-        // A hashbrown table: one key-value slot and one control byte per bucket.
-        self.tops.capacity() * (size_of::<(u32, Span)>() + 1)
+        // A hashbrown table: one key-value slot and one control byte per bucket, with
+        // buckets a power of two at least 8/7 of `capacity()` (16 control bytes of group
+        // padding left out).
+        let buckets = match self.tops.capacity() {
+            0 => 0,
+            c if c < 4 => 4,
+            c if c < 8 => 8,
+            c => (c * 8 / 7).next_power_of_two(),
+        };
+        buckets * (size_of::<(u32, Span)>() + 1)
             + self.spans.capacity() * size_of::<Span>()
             + self.extents.capacity() * size_of::<Rect>()
             + self.rects.capacity() * size_of::<[f32; 4]>()
