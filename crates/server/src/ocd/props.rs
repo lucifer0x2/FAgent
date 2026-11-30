@@ -176,13 +176,19 @@ fn stroke(raw: &Token) -> Result<Value> {
     })
 }
 
-/// A single `[json]` value that is empty or holds only objects: a stroke list (Task 55), not
-/// the positional `["#000",2,"inside"]` form.
+/// A single `[json]` value that is empty or holds only stroke objects: a stroke list (Task
+/// 55), not the positional `["#000",2,"inside"]` form. A reference object (`{"tokenId":…}`
+/// or `{"styleId":…}` alone) is a color, so `[{"tokenId":"line"}]` stays positional.
 pub(super) fn stroke_list(raw: &Token) -> bool {
+    let stroke = |item: &Value| {
+        item.as_object().is_some_and(|object| {
+            !(object.len() == 1
+                && (object.contains_key("tokenId") || object.contains_key("styleId")))
+        })
+    };
     raw.text.starts_with('[')
         && value::split(raw, ',').len() == 1
-        && serde_json::from_str::<Vec<Value>>(&raw.text)
-            .is_ok_and(|items| items.iter().all(Value::is_object))
+        && serde_json::from_str::<Vec<Value>>(&raw.text).is_ok_and(|items| items.iter().all(stroke))
 }
 
 fn layout<'a>(props: &'a mut Map<String, Value>, at: &Token) -> Result<&'a mut Map<String, Value>> {

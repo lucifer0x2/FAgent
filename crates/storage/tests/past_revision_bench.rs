@@ -18,9 +18,11 @@ use std::time::Instant;
 const RUNS: usize = 10;
 const WARMUP: usize = 2;
 
-fn generate(nodes: usize) -> Snapshot {
+/// Generates the fixture into `dir`, a per-run temporary directory, so parallel runs
+/// with the same node count never share a file and nothing is left behind.
+fn generate(dir: &Path, nodes: usize) -> Snapshot {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("past-{nodes}.json"));
+    let out = dir.join(format!("past-{nodes}.json"));
     let status = Command::new("node")
         .arg(manifest.join("../node-memory/fixtures/generate.mjs"))
         .args(["--nodes", &nodes.to_string(), "--seed", "7", "--out"])
@@ -131,7 +133,9 @@ fn past_revision_costs_on_a_generated_project() {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(200_000);
-    let fixture = generate(nodes);
+    let fixture_dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let fixture = generate(fixture_dir.path(), nodes);
+    drop(fixture_dir);
     let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     drop(
         Store::open(root.path())

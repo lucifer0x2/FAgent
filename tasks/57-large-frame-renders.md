@@ -54,7 +54,7 @@ cargo test --release -p fagent-paint-vello --features export large_export -- --i
 cargo test -p fagent-server --lib jobs::
 cargo test -p fagent-server --test budget_errors --test tools_budget --test discovery_workflow -- --nocapture
 cargo clippy -p fagent-paint-core -p fagent-server --all-targets --no-deps -- -D warnings
-cargo clippy -p fagent-paint-vello --features export --all-targets --no-deps -- -D warnings
+cargo clippy -p fagent-paint-vello --features export --all-targets --no-deps -- -D warnings -A clippy::needless_range_loop  # baseline lint at groups.rs:138, also on main
 cargo fmt --all --check; scripts/check-public-content.sh
 ```
 

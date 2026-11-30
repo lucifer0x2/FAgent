@@ -165,6 +165,33 @@ test("each stroke of a list gets an overlay rule; a state uses fewer and hides t
   assert.ok(rules.some((r) => /:hover>\.oc-stroke-2\{display:block !important/.test(r)));
 });
 
+test("hovered and focused at once, the focus list hides an overlay only hover shows", () => {
+  const ring = (color: string): SceneNode["stroke"] => ({
+    color: [color, color, color, color],
+    width: [1, 1, 1, 1],
+    align: "inside",
+  });
+  const base = scene([sceneNode("a", { stroke: ring("#000"), extraStrokes: [ring("#111")] })]);
+  const hover = scene([
+    sceneNode("a", { stroke: ring("#000"), extraStrokes: [ring("#111"), ring("#0f0")] }),
+  ]);
+  const focus = scene([sceneNode("a", { stroke: ring("#00f") })]);
+  const styles = stateStyles(base, { hover, focus });
+  assert.deepEqual([...styles.strokeCounts], [["a", 3]]);
+  // Both selectors match and weigh the same, so the last matching rule per overlay wins.
+  const display = (k: number) => {
+    const rules = styles.css
+      .split("\n")
+      .filter((r) => r.includes(`>.oc-stroke-${k}{`))
+      .filter((r) => r.includes(":hover") || r.includes(":focus-visible"));
+    return rules.at(-1)?.match(/display:(\w+)/)?.[1];
+  };
+  assert.deepEqual([display(0), display(1), display(2)], ["block", "none", "none"], styles.css);
+  // A state equal to the resting strokes writes no stroke rule.
+  const same = stateStyles(base, { hover, pressed: base });
+  assert.ok(!same.css.includes(":active"), same.css);
+});
+
 test("the inset overlay sits inside the widest inside stroke on each side", () => {
   const s = (width: [number, number, number, number]): NonNullable<SceneNode["stroke"]> => ({
     color: ["#000", "#000", "#000", "#000"],

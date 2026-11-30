@@ -97,11 +97,15 @@ impl Resolver<'_> {
                 .push((node, self.patches(node), OnceCell::new()));
         }
         let own = self.patches(n);
+        // Own layout breakpoints apply on every node (a scene root included): each
+        // alternate rule is checked in its own interval.
+        let rules = p.get("layout").map_or(&Value::Null, |l| &l["breakpoints"]);
         let mut widths: Vec<u32> = list(own, p.get("responsive").unwrap_or(&Value::Null))
             .chain(
                 (chain.nodes.iter())
                     .flat_map(|(node, patches, _)| list(*patches, &node.props["responsive"])),
             )
+            .chain(responsive::thresholds(rules))
             .collect();
         widths.sort_unstable();
         widths.dedup();
@@ -212,7 +216,9 @@ impl Resolver<'_> {
             for (index, rule) in breakpoints::rules(l)?.into_iter().enumerate() {
                 validate_layout_rule(rule, index == 0)?;
             }
-            if breakpoints::wraps(v)
+            // Only the rule active in this interval: each wrapping alternate needs a
+            // definite width where it applies, with that interval's entries applied.
+            if breakpoints::at(v, width)["wrap"] == true
                 && !self.definite_axis(
                     Some(p.get("width").unwrap_or(&Value::Null)),
                     chain,

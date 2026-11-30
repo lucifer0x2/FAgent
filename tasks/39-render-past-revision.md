@@ -20,7 +20,7 @@ Decided by the lead; open to revision.
 
 1. Per-commit before-images: the previous stored row (or null) of every node, note, token, style, asset and font a commit writes. SQLite `commits.before_json TEXT NULL` (database schema 6); PostgreSQL `commits.before_rows TEXT NULL` (`ADD COLUMN IF NOT EXISTS`). Rejected alternative: milestone snapshots + forward replay (replay depends on the validation code version, imported projects have no base, 200k-node snapshots are tens of MB, a new table and bundle validation).
 2. Revision R = the latest snapshot at C rewound with the before-images of commits C..R+1 (newest first; the oldest image of an id wins), sorted like a database read. No past-snapshot cache (see `REJECTED-APPROACHES.md`, snapshot caches); nothing enters node memory.
-3. Window: at most 1,000 commits and 64 MiB of before-image text per rewind; a commit over 16 MiB stores NULL. Pre-migration commits and every commit of a restored bundle have NULL; bundle export clears them in its private copy. Kept for the project lifetime; no pruning.
+3. Window: at most 1,000 commits and 64 MiB of before-image text per rewind; a commit over 16 MiB stores NULL. Pre-migration commits and every commit of a restored bundle have NULL; bundle export clears them in its private copy. Kept for the project lifetime; no pruning. Privacy and retention: before-images are durable copies of overwritten and deleted rows (notes included) in the live database, so the window bounds reconstruction, not retention; deleted content stays in the commit history until a future pruning task, and exported bundles drop it.
 4. Asset rows are never rewound: ids imported after R are dropped; every other asset keeps its current row and readiness; restored font rows take their status from their asset.
 5. Project name, slug and privacy are not revisioned: a past snapshot carries the current values.
 6. Deferred: `export_nodes` and the HTTP `/scene`, `/scenes` routes stay latest-only, with a message saying so.
@@ -42,7 +42,7 @@ Decided by the lead; open to revision.
 cargo test -p fagent-storage --test past_revisions --test migration --test bundle_roundtrip --test bundle_archive --test bundle_database --test backend_contract --test node_memory_writes --test project_privacy --test instances --test instances_legacy -- --test-threads=2
 cargo test -p fagent-storage --features fault-injection --test recovery
 cargo test -p fagent-storage --lib
-scripts/task19-check.sh cargo test -p fagent-storage --test postgres_past_revisions --test postgres_contract -- --ignored
+scripts/task19-check.sh cargo test -p fagent-storage --test postgres_past_revisions --test postgres_contract -- --ignored --test-threads=1
 cargo test -p fagent-server --test render_past_revision --test render --test find_nodes --test scenes --test export_nodes --test tool_schemas --test storage_backend --test tools_budget --test discovery_workflow --test changes --test budget_errors --test project_privacy
 cargo clippy -p fagent-storage -p fagent-server --all-targets -- -D warnings
 cargo fmt --all --check

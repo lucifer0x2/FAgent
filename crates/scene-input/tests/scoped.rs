@@ -299,6 +299,15 @@ fn slot_targets_match_the_full_placed_expansion() {
     assert_eq!(parent("c1"), "d/body");
     assert_eq!(parent("c3"), "d/foot");
     assert_eq!(parent("c3/label"), "c3");
+    // Slot content `c3` names master `master`: with definitions, its definition is read and
+    // it is a dependency, on the snapshot path and on a view.
+    let view = ReadView::new(snapshot.clone());
+    let viewed = view.scoped();
+    for read in [nodes, viewed.expand(ReadScope::Target("c2"), true).unwrap()] {
+        assert!(read.expanded.iter().any(|n| n.id == "master"));
+        assert!(read.authored.iter().any(|n| n.id == "master"));
+        assert!(read.dependencies.iter().any(|n| n.id == "master"));
+    }
 }
 
 /// Outline `childCount` work (Task 59 review): expanding one instance inside slot content

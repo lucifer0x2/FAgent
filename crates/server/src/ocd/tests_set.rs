@@ -95,6 +95,11 @@ fn a_partial_stroke_merges_and_a_full_one_replaces() {
         ops(r##"@set card stroke=["#f00","#0f0"],2"##),
         merged(json!({"stroke":{"color":["#f00","#0f0"],"width":2}}))
     );
+    // A lone reference object is a positional color that patches, not a stroke list.
+    assert_eq!(
+        ops(r#"@set card stroke=[{"tokenId":"line"}]"#),
+        merged(json!({"stroke":{"color":{"tokenId":"line"}}}))
+    );
 }
 
 #[test]

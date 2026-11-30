@@ -74,9 +74,14 @@ container port in `base/app.yaml`, the `access` command and smoke script togethe
 Do not publish a different host port or open these unauthenticated APIs publicly.
 
 `import_asset` with `url` makes the app Pod download from public https hosts (Task 56). Its
-address rules block loopback, private, link-local and CGNAT ranges, which covers Pod, Service
-and node addresses; a cluster that must not reach the internet sets `FAGENT_URL_IMPORT: "off"`
-in `base/config.yaml` (or enforces egress with a NetworkPolicy).
+address check refuses loopback, private (10/8, 172.16/12, 192.168/16), CGNAT (100.64/10),
+link-local, multicast, reserved, documentation and benchmarking IPv4 ranges, and every IPv6
+address outside global unicast (so unique-local fc00::/7 is refused); see "Asset sources, sizes
+and URL import" in `docs/SERVER.md`. Pod, Service and node addresses are refused only when they
+sit in those ranges: a cluster whose networks use public IPv4 space or global IPv6 addresses is
+reachable through URL import. Such clusters, and any cluster that must not reach the internet,
+restrict the app Pod's egress with a NetworkPolicy or set `FAGENT_URL_IMPORT: "off"` in
+`base/config.yaml`.
 
 ## Lifecycle and resource limits
 

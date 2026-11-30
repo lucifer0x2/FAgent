@@ -1,6 +1,7 @@
 //! One expansion boundary shared by compute and reads. Persistence stays authored.
 use crate::{Node, NodeKind, Result, StorageError, MAX_NODES};
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const MAX_TREE_DEPTH: usize = 128;
@@ -189,7 +190,7 @@ fn expand_skipping(
     content: &HashSet<&str>,
 ) -> Result<Vec<Node>> {
     let mut out = Vec::new();
-    let expander = Expander { lookup, limit };
+    let expander = Expander::new(lookup, limit, None);
     for &node in selected {
         if !content.contains(node.id.as_str()) {
             expander.node(node.clone(), 0, &mut out)?;
@@ -198,9 +199,50 @@ fn expand_skipping(
     Ok(out)
 }
 
+/// What a pruned expansion keeps: the authored nodes it walks through (`path`: slot
+/// content and master descendants by their authored ids) and the instances it expands
+/// whole, with their slot content. Every other child is skipped, never expanded.
+pub(crate) struct Prune {
+    pub path: HashSet<String>,
+    pub whole: HashSet<String>,
+}
+
+/// The expansion of one authored `instance` restricted to `prune`: node for node a
+/// subsequence of its full expansion, so a stored defect off the kept nodes cannot fail it.
+pub(crate) fn expand_pruned(
+    lookup: &impl Lookup,
+    instance: &Node,
+    limit: usize,
+    prune: &Prune,
+) -> Result<Vec<Node>> {
+    let mut out = Vec::new();
+    Expander::new(lookup, limit, Some(prune)).node(instance.clone(), 0, &mut out)?;
+    Ok(out)
+}
+
 struct Expander<'l, L> {
     lookup: &'l L,
     limit: usize,
+    prune: Option<&'l Prune>,
+    /// Inside an instance of `Prune::whole`: nothing is skipped.
+    whole: Cell<bool>,
+}
+
+impl<'l, L> Expander<'l, L> {
+    fn new(lookup: &'l L, limit: usize, prune: Option<&'l Prune>) -> Self {
+        Self {
+            lookup,
+            limit,
+            prune,
+            whole: Cell::new(false),
+        }
+    }
+
+    /// Whether a pruned expansion skips the child with authored id `id`.
+    fn skips(&self, id: &str) -> bool {
+        self.prune
+            .is_some_and(|prune| !self.whole.get() && !prune.path.contains(id))
+    }
 }
 
 /// One instance expansion: its master, the virtual id prefix and the overrides.
@@ -245,7 +287,16 @@ impl<L: Lookup> Expander<'_, L> {
             prefix: &node.id,
             overrides: &node.props["overrides"],
         };
-        self.descendants(&master.id, &node.id, &scope, (depth + 1, 1), out)
+        let enter = !self.whole.get()
+            && self
+                .prune
+                .is_some_and(|prune| prune.whole.contains(&node.id));
+        self.whole.set(self.whole.get() || enter);
+        let result = self.descendants(&master.id, &node.id, &scope, (depth + 1, 1), out);
+        if enter {
+            self.whole.set(false);
+        }
+        result
     }
 
     fn descendants(
@@ -263,6 +314,9 @@ impl<L: Lookup> Expander<'_, L> {
         }
         let (prefix, overrides) = (scope.prefix, scope.overrides);
         for child in self.lookup.children(source) {
+            if self.skips(&child.id) {
+                continue;
+            }
             let mut virtual_node = child.clone();
             virtual_node.id = format!("{prefix}/{}", child.id);
             virtual_node.parent_id = Some(parent.into());
@@ -301,7 +355,7 @@ impl<L: Lookup> Expander<'_, L> {
         out: &mut Vec<Node>,
     ) -> Result<()> {
         for child in self.lookup.children(instance) {
-            if crate::slots::slot_id(child) == Some(slot) {
+            if crate::slots::slot_id(child) == Some(slot) && !self.skips(&child.id) {
                 let mut placed = child.clone();
                 placed.parent_id = Some(parent.into());
                 self.authored(placed, (depth, 1), out)?;
@@ -325,7 +379,9 @@ impl<L: Lookup> Expander<'_, L> {
         self.node(node, depth, out)?;
         if !instance {
             for child in self.lookup.children(&id) {
-                self.authored(child.clone(), (depth, level + 1), out)?;
+                if !self.skips(&child.id) {
+                    self.authored(child.clone(), (depth, level + 1), out)?;
+                }
             }
         }
         Ok(())

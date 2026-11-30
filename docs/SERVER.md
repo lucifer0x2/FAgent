@@ -425,7 +425,10 @@ for DNS, connection, TLS, timeout or a non-200 status (which the message names),
 `VALIDATION_FAILED` for a size or signature failure. Replay hashes content, never the source:
 a retry under the same key downloads again and replays when the bytes are unchanged, returns
 `IDEMPOTENCY_KEY_REUSED` when they changed, and fails like the first call when the download
-fails. Operators who must not make outbound requests start the server with
+fails. For the same reason `expectedRevision` is checked only after the download: a stale
+revision is told apart from a retry of a committed import only by the stored request hash,
+which covers the downloaded bytes, so a stale request or a retry fetches the URL again (within
+the limits above) before it returns `REVISION_CONFLICT` or replays. Operators who must not make outbound requests start the server with
 `--url-import off` or `FAGENT_URL_IMPORT=off` (default on), which rejects every `url` with
 `URL_REJECTED`.
 
@@ -917,6 +920,10 @@ truncated, nextCursor, limits {nodes, bytes}
   `field:"revision"` and a message naming the usable range. `export_nodes` and the
   HTTP scene routes still serve the latest revision only: another `revision` returns
   `REVISION_UNAVAILABLE` with `currentRevision` and a message saying so.
+  Before-images are durable copies of overwritten and deleted rows, notes included,
+  kept in the live database for the project's lifetime: the window bounds what a
+  rewind reads, not what is retained, so deleted content stays in the commit history
+  until a future pruning task removes it. Exported bundles drop the before-images.
 - Text that holds private-use, format (Cf) or unassigned characters, such as an
   icon-font glyph U+E40D, is returned as raw UTF-8 like any text (a raw MCP
   `tools/call` over HTTP shows the bytes `EE 90 8D` in both `content` and

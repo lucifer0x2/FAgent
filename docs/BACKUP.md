@@ -111,7 +111,9 @@ holds a `virtualPath` note (notes deny unknown fields); before rolling back, re-
 node rows with `slot`/`slotId` props, with no schema change; a binary from before Task 59
 rejects a project or bundle that holds it (unknown keys, children of an instance), so
 before rolling back move that content out of its instances. The database schema upgrade is one-way:
-an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it. No downgrade or overwrite restore is provided.
+an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it, so rolling back only the
+binary cannot open an upgraded project (for example schema 6 under a schema-5 binary). Take a
+backup or export a bundle before upgrading. No downgrade or overwrite restore is provided.
 
 ## Executed verification
 

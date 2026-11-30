@@ -5,10 +5,20 @@ mod postgres_support;
 use fagent_storage::*;
 use past_support::{check_all, run};
 use postgres_support::*;
+use std::sync::{Mutex, MutexGuard};
+
+/// The migration test drops `commits.before_rows` for the whole shared database, so
+/// the tests in this binary never overlap, even without `--test-threads=1`.
+static SHARED_DATABASE: Mutex<()> = Mutex::new(());
+
+fn exclusive() -> MutexGuard<'static, ()> {
+    SHARED_DATABASE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[test]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 fn postgres_rewinds_every_write_type_to_every_earlier_revision() {
+    let _guard = exclusive();
     let (_backend, storage) = setup();
     let p = project(&storage, "past");
     let saved = run(&p);
@@ -29,6 +39,7 @@ fn postgres_rewinds_every_write_type_to_every_earlier_revision() {
 #[test]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 fn postgres_commits_of_the_previous_binary_have_no_before_images() {
+    let _guard = exclusive();
     let (_backend, storage) = setup();
     let p = project(&storage, "legacy");
     p.apply_batch(request(p.id(), 0, "one", page("One")))
