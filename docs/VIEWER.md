@@ -1138,6 +1138,52 @@ cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 
 FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 ```
 
+### Measurements — 2026-11-30 (browser LOD boards, Task 52 phase 3)
+
+`web/tests/engine-lod.mjs` on a temporary release backend, renderer=vello on WebGPU, 1440×900 at
+DPR 2 (screen 1440×900, so the default N is 32 px, the same as `lodPx=32`), 60/s draw cap (the
+default; measured frame interval 16.6 ms). Boards are seeded from two component masters (Card,
+6 nodes; Section, a heading and 8 Card instances, 50 nodes expanded): 50k = 490 screens of 2
+Sections (49,980 nodes, 1,978 operations in 4 batches, 1–3 s), 200k = 980 screens of 4 Sections
+(197,960 nodes, 5,898 operations in 12 batches, 2–5 s). A 1M board cannot be seeded: the server
+caps a project at 200,000 expanded nodes (`MAX_NODES`), so 1M has native numbers only. Inputs
+are 16.7 ms apart: a 120-move pointer pan at Fit and 300 wheel steps from Fit (zoom 0.0147 and
+0.0069) to 100%. Draw = worker `renders` time per image (encode + submit + transfer, an upper
+bound of encode + submit), ms p50 / p95; images = camera updates shown exactly; latency = input
+event to image arrival on the main thread, p95 ms. Machine load average 11–30 (other builds).
+
+| Board | N | Gesture | Chrome 158: draw · images · latency | Chromium 156: draw · images · latency |
+| --- | --- | --- | --- | --- |
+| 50k | 32 | pan at Fit | 0.7 / 0.8 · 100% · 28 | 1.5 / 2.1 · 100% · 32.5 |
+| 50k | 32 | zoom | 7.1 / 10.4 · 100% · 43.5 | 10.4 / 15.8 · 100% · 47.5 |
+| 50k | default | pan at Fit | 0.7 / 0.9 · 100% · 32.8 | 0.9 / 1.3 · 100% · 31.8 |
+| 50k | default | zoom | 6.7 / 10.1 · 100% · 42.8 | 8.4 / 14.5 · 100% · 45.0 |
+| 50k | 0 (off) | pan at Fit | 59.9 / 62.2 · 30% · 90 | 71.8 / 75.4 · 35% · 118 |
+| 50k | 0 (off) | zoom | 11.9 / 45.3 · 97% · 94 | 13.3 / 57.9 · 97% · 107 |
+| 200k | 32 | pan at Fit | 1.3 / 1.7 · 100% · 37 | 1.0 / 1.2 · 100% · 33.1 |
+| 200k | 32 | zoom | 3.3 / 14.3 · 100% · 46.7 | 2.9 / 10.7 · 100% · 44.2 |
+| 200k | default | pan at Fit | 1.3 / 1.9 · 100% · 33.4 | 1.0 / 1.5 · 100% · 33.4 |
+| 200k | default | zoom | 2.7 / 12.5 · 100% · 45.8 | 2.7 / 14.8 · 100% · 46.5 |
+| 200k | 0 (off) | pan at Fit | 234 / 256 · 8% · 323 | 214 / 241 · 10% · 390 |
+| 200k | 0 (off) | zoom | 2.6 / 63.4 · 87% · 127 | 2.3 / 78.6 · 84% · 127 |
+
+At Fit every screen is one stand-in (visited = collapsed = frames: 490 and 980, no layers) and
+a pan draws in 1–2 ms. AC 6 passes on both runs above. The pan at Fit has wide margins; the
+zoom does not: its p95 draw is 10–16 ms (over the ~12 ms internal target in most rows) and its
+latency p95 43–48 ms. An earlier Chromium run at load average 16–30 missed AC 6 on the 200k zoom
+(`lodPx=32` draw p95 21.8 ms and latency p95 56.5 ms; default latency p95 51.6 ms). The slowest
+zoom draws (17–35 ms) sit just above device scales 0.031 and 0.125 (powers of two, so band
+edges), plus single ones near the 0.5 gate on the 50k board.
+
+The first load of the 200k board in a fresh context (cold scene cache, 11–13 s) fell back to
+WebGL2 in four of five runs (Chrome and Chromium): `WebGPU unavailable: renderer probe timed out` (the 3 s probe in
+`workerRuntime.ts`). The harness reports that load separately and measures warm loads.
+
+```bash
+FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-lod   # --strict fails on AC 6
+npm --prefix web run test:engine-lod -- --boards 50k --lod 32
+```
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
