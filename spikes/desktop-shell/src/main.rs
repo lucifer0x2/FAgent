@@ -20,6 +20,7 @@ mod stats;
 mod tabs;
 mod tray;
 mod ui;
+mod ui_fonts;
 mod vello_target;
 
 // The synthetic fixture and its board helpers are shared with the engine's paint_bench

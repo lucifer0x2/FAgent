@@ -65,7 +65,11 @@ impl App {
             gpu: None,
             win: None,
             painter: None,
-            egui_ctx: egui::Context::default(),
+            egui_ctx: {
+                let ctx = egui::Context::default();
+                ctx.set_fonts(crate::ui_fonts::definitions());
+                ctx
+            },
             tabs: Tabs::default(),
             text: String::new(),
             ime: ImeLog::default(),
