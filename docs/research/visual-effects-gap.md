@@ -591,7 +591,7 @@ rotation and flip (L), multiple strokes (FB-44, L).
 
 ```text
 54 blend ──┬──> 58 gradient masks
-           ├──> 59 noise/grain (also needs 57's generated-texture path)
+           ├──> 59 noise/grain (also needs image-fill plumbing, 5.10; no task file yet)
 55 blur ───┴──> 40 phase 0 ──> 40 phase 1 (backdrop) ──> 40 phases 2–3 (glass)
 56 conic (independent)
 57 text paint (independent; after or alongside 53)
