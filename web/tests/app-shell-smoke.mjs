@@ -212,6 +212,82 @@ try {
   console.log(
     "ok - route chunk has accessible pending/error status and retry recovers",
   );
+
+  for (const fail of [false, true]) {
+    const route = await browser.newPage();
+    route.setDefaultTimeout(5_000);
+    await route.route("**/route-module-test*", (request) =>
+      request.fulfill({
+        contentType: "text/html",
+        body: '<div id="root"></div><script type="module" src="/tests/route-module-fixture.tsx"></script>',
+      }),
+    );
+    await route.goto(`${base}/route-module-test${fail ? "?fail" : ""}`);
+    await route.getByText("Route closed", { exact: true }).waitFor();
+    assert.equal(
+      await route.evaluate(() => window.__routeLoads),
+      0,
+      "route module loads only when the route renders",
+    );
+    // Settle the module 20 ms after "Loading viewer…" commits and time the reveal in-page.
+    const revealMs = await route.evaluate(
+      (fail) =>
+        new Promise((resolve, reject) => {
+          // A route still pending after it was settled fails the test instead of hanging.
+          const timer = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error("route never revealed"));
+          }, 5_000);
+          const revealed = () =>
+            fail
+              ? document.querySelector('[role="alert"]')
+              : [...document.querySelectorAll("p")].some(
+                  (node) => node.textContent === "Route ready",
+                );
+          let released;
+          const check = () => {
+            if (released === undefined) {
+              const status = document.querySelector('[role="status"]');
+              if (status?.textContent !== "Loading viewer…") return;
+              released = null;
+              setTimeout(() => {
+                released = performance.now();
+                window.__settleRoute();
+              }, 20);
+            } else if (released !== null && revealed()) {
+              clearTimeout(timer);
+              observer.disconnect();
+              resolve(performance.now() - released);
+            }
+          };
+          const observer = new MutationObserver(check);
+          observer.observe(document.body, { childList: true, subtree: true });
+          window.__openRoute();
+        }),
+      fail,
+    );
+    if (fail) {
+      await route
+        .getByRole("alert")
+        .filter({ hasText: "Could not load this viewer." })
+        .waitFor();
+      await route
+        .getByRole("button", { name: "Try again", exact: true })
+        .waitFor();
+    } else {
+      await route.getByText("Route ready", { exact: true }).waitFor();
+      assert.equal(
+        await route.getByRole("status").count(),
+        0,
+        "pending status is replaced",
+      );
+    }
+    // The Suspense reveal throttle would add ~280 ms; 200 leaves headroom on a busy machine.
+    assert.ok(revealMs < 200, `route revealed ${revealMs} ms after release`);
+    assert.equal(await route.evaluate(() => window.__routeLoads), 1);
+    await route.close();
+  }
+  console.log("ok - route module reveals without the Suspense throttle");
 } finally {
   await browser?.close();
   const exited = once(vite, "exit");

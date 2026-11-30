@@ -2,9 +2,10 @@
 // native backend (SQLite in a temp dir, loopback port) seeded through MCP with
 // engine-load-fixture.mjs, a production build of this checkout, Chromium with a real GPU,
 // 1440×900 at DPR 2, Layers closed. Each run is a new browser context (cold page, warm HTTP
-// cache off). Marks come from the page clock (navigation = 0): Worker created, `/snapshot`
-// request started, `sync` sent, first frame message, first `drawn` after it, `synced`, the
-// `drawn` showing the last frames (posted right before `synced`, else the first after it).
+// cache off). Marks come from the page clock (navigation = 0): viewer access check returned,
+// Worker created, `/snapshot` request started, `sync` sent, first frame message, first `drawn`
+// after it, `synced`, the `drawn` showing the last frames (posted right before `synced`, else
+// the first after it).
 // Commit → `drawn` pairs each commit with the image of the first render after it (the worker
 // logs each posted image). Worker-side engine method times and the times of `compute`,
 // `commit`, `render` and `set_camera` come from wrapping the wasm-bindgen glue's
@@ -333,6 +334,7 @@ try {
       JSON.stringify({
         scope,
         p50: Object.fromEntries(Object.entries(r.marks).map(([k, v]) => [k, v?.p50 ?? null])),
+        accessToSnapshot: r.accessToSnapshot,
         draws: r.drawsWhileLoading?.p50,
         commitToDrawnP95: r.commitToDrawnP95?.p50,
         commitToDrawnMax: r.commitToDrawnMax?.max,

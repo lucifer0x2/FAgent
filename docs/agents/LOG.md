@@ -205,6 +205,12 @@ Append-only. Rules for entries:
 - Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
 - Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).
 
+### Task 36 rest (Suspense delay, parallel fonts/images, re-measure) — 2026-11-30
+
+- Assignment (orchestrator, user away): finish [Task 36](../../tasks/36-viewer-cold-load-quick-wins.md) items 3, 4 and 6 on `perf/viewer-cold-load-rest` from `main` (`ce4dd2e`). The approved test instance is not available on this machine: measurements use the script's temporary SQLite fixture, before and after on the same machine. Decided while the user was away; open to revision.
+- Result: items 3 (`routeModule`, no Suspense throttle) and 4 (parallel fonts/images, font lookahead, shared request slots) done in PR #22; measurements in `docs/VIEWER.md` "Measurements — 2026-11-30", result and unmet AC (test-instance numbers, `--base-url`, worker `render` ≤ 350 ms) in the task file.
+- Verified: see the task file "Result (2026-11-30)".
+
 ### Task 37 items 1, 3, 5 (native bench, prepared paint cache) — 2026-11-30
 - Assigned: native bench (item 1), prebuilt colors/paths in `Prepared` (item 3), `docs/VIEWER.md` before/after (item 5); item 4 only if time allows. Branch `perf/paint-prepared-cache` from `main` ce4dd2e.
 - Result: native paint bench (`crates/engine-wasm/examples/paint_bench`), prepared colors/paths in `crates/paint-vello/src/prepared.rs` (non-allocating `color::parse`), before/after in `docs/VIEWER.md` "Measurements — 2026-11-30"; details in the task's "Result — items 1, 3, 5". Pixel digests identical; native draw at Fit −13%, Chrome pan at Fit −4% (AC −10% not reached, cause recorded); `Prepared` +2.6 MB on 7,250 nodes. Item 4 not started.
