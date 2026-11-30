@@ -34,7 +34,10 @@ pub use resources::pixmap_source;
 pub use resources::{Image, Resources};
 pub use shadow::Shadows;
 pub use text_cache::{TextCacheStats, TEXT_CACHE_MAX_BYTES, TEXT_CACHE_MAX_ENTRIES};
-pub use text_lod::{band_index, band_scale, Large, Small, TextLod, BAND_FLATTEN_TOLERANCE};
+pub use text_lod::{
+    band_index, band_scale, ppem_snap_factor, snap_ppem, Large, Small, TextLod,
+    BAND_FLATTEN_TOLERANCE,
+};
 pub use vello_common;
 #[cfg(all(test, feature = "cpu"))]
 mod dash_tests;

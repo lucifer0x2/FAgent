@@ -11,7 +11,9 @@
 //!   scales around the 0.35–0.5 zoom band (`band.rs`): full, text as bars and both walks,
 //!   LOD off and, with `--lod PX`, at PX; `--scales a,b,…` replaces the default scales;
 //!   `--text-variants a,b,…` (Task 53 phase 1) adds text level-of-detail prototypes as
-//!   extra columns (bars, c6, c8, c6band, c8band, words, c8words, bandGlyphs, linePaths).
+//!   extra columns (bars, c6, c8, c6band, c8band, words, c8words, bandGlyphs, linePaths,
+//!   snap125, snap25: outlines at the device ppem snapped to 1/8 or 1/4 octave, the
+//!   native proxy of the GPU atlas snap's shape change).
 //!   Not combinable with `--split` or `--scale`.
 //! - `--text-compare DIR` (Task 53 phase 1) builds the board and writes images, contact
 //!   sheets and `summary.md` of the text variants (`--text-variants`, default all) against

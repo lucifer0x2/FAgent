@@ -342,8 +342,10 @@ impl Engine {
 
     /// Debug/measurement only (`?engineDebug=1&textLod=<json>`, Task 53 phase 1): the text
     /// level-of-detail policy (`TextPolicy`: `small`, `large`, `belowPx`, `band`,
-    /// `whileMoving`, `atlasPpemStep`). `""` or `"off"` restores the default, which draws
-    /// exactly as before. It applies only below device scale 0.5 and, with `whileMoving`,
+    /// `whileMoving`, `atlasPpemStep`). The "glyph-run" and "atlas" text modes snap each
+    /// run's ppem by `atlasPpemStep` (B) when `large` is "outlines" or "snappedOutlines";
+    /// "snappedOutlines" also snaps the outline paths (B's shape without the atlas). `""`
+    /// or `"off"` restores the default, which draws exactly as before. It applies only below device scale 0.5 and, with `whileMoving`,
     /// only while `set_camera_moving(true)`. Takes effect on the next `render`.
     pub fn set_text_lod(&mut self, json: &str) -> Result<(), JsValue> {
         self.view.text = TextPolicy::parse(json).map_err(|e| JsValue::from_str(&e))?;
@@ -465,7 +467,8 @@ impl Engine {
 
     /// `{backend, frames: [{id, revision, nodes}], lastRender, textLod, textCache}` for
     /// diagnostics: `textLod` is the text policy (`null` when off), `textCache` the text
-    /// path cache's `{entries, bytes, hits, misses, evictions}`.
+    /// path cache's `{entries, bytes, hits, misses, evictions}`. The GPU glyph atlas's size
+    /// is not reported: `vello_gpu::Resources` 0.4.0 exposes no accessor to its glyph caches.
     pub fn frame_status(&self) -> String {
         let frames: Vec<_> = self
             .model

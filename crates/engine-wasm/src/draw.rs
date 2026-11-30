@@ -139,6 +139,13 @@ impl View {
                 TextLarge::Outlines => Large::Outlines,
                 TextLarge::BandGlyphs => Large::BandGlyphs { band_scale: band },
                 TextLarge::LinePaths => Large::LinePaths,
+                // Without a step it is plain outlines.
+                TextLarge::SnappedOutlines if self.text.atlas_ppem_step > 0.0 => {
+                    Large::SnappedOutlines {
+                        ppem_step: self.text.atlas_ppem_step,
+                    }
+                }
+                TextLarge::SnappedOutlines => Large::Outlines,
             },
             decision_scale: if self.text.band { band } else { 0.0 },
         };
@@ -306,6 +313,45 @@ mod tests {
                 "{scale}"
             );
         }
+    }
+
+    #[test]
+    fn the_atlas_ppem_step_reaches_the_painter_only_while_the_policy_applies() {
+        let policy = |json: &str| TextPolicy::parse(json).unwrap();
+        let step = |text: TextPolicy, scale: f64, moving: bool| {
+            View {
+                scale,
+                text,
+                moving,
+                ..View::default()
+            }
+            .atlas_ppem_step()
+        };
+        let b = policy(r#"{"atlasPpemStep":0.125}"#);
+        let f = policy(r#"{"atlasPpemStep":0.25,"whileMoving":true}"#);
+        assert_eq!(View::default().atlas_ppem_step(), 0.0);
+        assert_eq!(step(TextPolicy::default(), 0.3, true), 0.0);
+        assert_eq!(step(b, 0.3, false), 0.125);
+        assert_eq!(step(b, 0.5, false), 0.0);
+        assert_eq!(step(b, 2.0, true), 0.0);
+        assert_eq!(step(f, 0.3, false), 0.0);
+        assert_eq!(step(f, 0.3, true), 0.25);
+        // The native proxy draws snapped outlines with the same step; none without one.
+        let snap = policy(r#"{"large":"snappedOutlines","atlasPpemStep":0.25}"#);
+        let v = View {
+            scale: 0.3,
+            text: snap,
+            ..View::default()
+        };
+        assert_eq!(
+            v.options().text.large,
+            Large::SnappedOutlines { ppem_step: 0.25 }
+        );
+        let v = View {
+            text: policy(r#"{"large":"snappedOutlines"}"#),
+            ..v
+        };
+        assert_eq!(v.options().text.large, Large::Outlines);
     }
 
     #[test]

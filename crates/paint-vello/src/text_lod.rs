@@ -9,7 +9,10 @@
 //! - [`Large::LinePaths`] (A2): every glyph of a shaped line merged into one cached path,
 //!   exact curves, drawn as one fill;
 //! - `decision_scale` (C): the greeking decision at the zoom band's scale, so it changes
-//!   only at band edges.
+//!   only at band edges;
+//! - [`Large::SnappedOutlines`] (native proxy of B, the GPU atlas with the device ppem
+//!   snapped to a step, [`snap_ppem`]): each outline scaled about its glyph origin so the
+//!   run's device ppem lands on the step; glyph positions stay exact.
 use crate::color;
 use crate::painter::Painter;
 use crate::resources::Font;
@@ -40,6 +43,9 @@ pub enum Large {
     BandGlyphs { band_scale: f64 },
     /// One cached path per shaped line.
     LinePaths,
+    /// Outlines with the device ppem snapped to `ppem_step` octaves ([`snap_ppem`]); the
+    /// backend glyph pipeline, when it has one, snaps by its own setting.
+    SnappedOutlines { ppem_step: f64 },
 }
 
 /// How text is drawn ([`crate::EncodeOptions::text`]).
@@ -77,6 +83,29 @@ pub fn band_scale(scale: f64) -> f64 {
     2f64.powf(f64::from(band_index(scale)) / 2.0)
 }
 
+/// `ppem` snapped to a step of `step` octaves: `2^(round(log2(ppem) / step) · step)`, so
+/// the result is within `step / 2` octave of `ppem` and constant inside a step. `ppem`
+/// itself when `step` is 0 (off) or either input is not a positive finite number.
+pub fn snap_ppem(ppem: f64, step: f64) -> f64 {
+    if !(step > 0.0 && step.is_finite() && ppem > 0.0 && ppem.is_finite()) {
+        return ppem;
+    }
+    ((ppem.log2() / step).round() * step).exp2()
+}
+
+/// The factor `q / ppem` by which glyph shapes scale when the device ppem of a run,
+/// `font_size × sqrt(|det|)` of `transform`'s linear part, snaps to `step` octaves
+/// ([`snap_ppem`]); exactly 1 when off or degenerate.
+pub fn ppem_snap_factor(font_size: f64, transform: Affine, step: f64) -> f64 {
+    let ppem = font_size * transform.determinant().abs().sqrt();
+    let q = snap_ppem(ppem, step);
+    if q == ppem || !(ppem > 0.0 && ppem.is_finite()) {
+        1.0
+    } else {
+        q / ppem
+    }
+}
+
 /// Flattening tolerance of band glyphs, band px (≤ 0.1·√2 device px after scaling up).
 pub const BAND_FLATTEN_TOLERANCE: f64 = 0.1;
 
@@ -110,7 +139,10 @@ pub(crate) fn draw<P: Painter>(
         return (0, lines);
     }
     let glyphs = match lod.large {
-        Large::Outlines => text::paint(p, n, fill, font, alpha, camera),
+        Large::Outlines => text::paint(p, n, fill, font, alpha, camera, 0.0),
+        Large::SnappedOutlines { ppem_step } => {
+            text::paint(p, n, fill, font, alpha, camera, ppem_step)
+        }
         Large::BandGlyphs { band_scale } => {
             band_glyphs(p, n, fill, font, cache, alpha, camera, band_scale)
         }

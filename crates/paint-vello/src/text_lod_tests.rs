@@ -1,5 +1,6 @@
-//! Text level of detail (Task 53 phase 1): word spans, the decision scale, band glyphs and
-//! line paths against outlines, and the text path cache's bounds under stress.
+//! Text level of detail (Task 53 phase 1): word spans, the decision scale, band glyphs,
+//! line paths and ppem-snapped outlines against outlines, the ppem snap, and the text
+//! path cache's bounds under stress.
 use crate::tests::{node, scene};
 use crate::{encode, EncodeOptions, Large, PaintScene, Resources, Small, TextLod};
 use serde_json::json;
@@ -258,4 +259,120 @@ fn bands_are_half_octaves_below_the_scale() {
         assert!(crate::band_scale(scale) <= scale);
         assert!(crate::band_scale(scale) * std::f64::consts::SQRT_2 > scale);
     }
+}
+
+#[test]
+fn the_ppem_snap_stays_within_half_a_step_and_is_constant_inside_one() {
+    use crate::{ppem_snap_factor, snap_ppem};
+    // Off, zero, negative or non-finite: unchanged, and the factor is exactly 1.
+    for step in [0.0, -0.25, f64::NAN, f64::INFINITY] {
+        assert_eq!(snap_ppem(5.3, step), 5.3, "{step}");
+        assert_eq!(
+            ppem_snap_factor(14.0, Affine::scale(0.37), step),
+            1.0,
+            "{step}"
+        );
+    }
+    for ppem in [0.0, -3.0, f64::NAN, f64::INFINITY] {
+        assert!(snap_ppem(ppem, 0.25).to_bits() == ppem.to_bits(), "{ppem}");
+    }
+    assert_eq!(ppem_snap_factor(0.0, Affine::scale(0.4), 0.25), 1.0);
+    assert_eq!(ppem_snap_factor(12.0, Affine::scale(0.0), 0.25), 1.0);
+    for step in [0.125, 0.25, 0.5] {
+        for i in 0..600 {
+            let ppem = 2.0 * (64.0f64 / 2.0).powf(f64::from(i) / 599.0);
+            let q = snap_ppem(ppem, step);
+            // On the grid, within half a step (in octaves) of the exact ppem.
+            let k = q.log2() / step;
+            assert!((k - k.round()).abs() < 1e-9, "{ppem} {step}: {q}");
+            assert!(
+                (q / ppem).log2().abs() <= step / 2.0 + 1e-12,
+                "{ppem} {step}"
+            );
+            // Idempotent, and every ppem of the same step snaps to the same bits.
+            assert_eq!(snap_ppem(q, step).to_bits(), q.to_bits(), "{ppem} {step}");
+            let inside = q * (step * 0.49).exp2();
+            assert_eq!(snap_ppem(inside, step).to_bits(), q.to_bits(), "{ppem}");
+            let inside = q * (-step * 0.49).exp2();
+            assert_eq!(snap_ppem(inside, step).to_bits(), q.to_bits(), "{ppem}");
+        }
+    }
+    // The factor uses the transform's uniform scale (rotation and translation ignored).
+    let t = Affine::translate((40.0, -7.0)) * Affine::rotate(0.6) * Affine::scale(0.37);
+    let f = ppem_snap_factor(14.0, t, 0.25);
+    assert!(
+        (f - snap_ppem(14.0 * 0.37, 0.25) / (14.0 * 0.37)).abs() < 1e-12,
+        "{f}"
+    );
+    let f = ppem_snap_factor(10.0, Affine::scale_non_uniform(0.5, 0.32), 0.25);
+    let ppem = 10.0 * (0.5f64 * 0.32).sqrt();
+    assert!((f - snap_ppem(ppem, 0.25) / ppem).abs() < 1e-12, "{f}");
+}
+
+#[test]
+fn snapped_outlines_are_outlines_when_off_and_scale_glyphs_about_their_origin() {
+    let lines = ["The quick brown fox jumps", "over the lazy dog 0123456789"];
+    let s = text_scene(&lines, 14.0);
+    let mut r = resources();
+    let snapped = |ppem_step: f64| TextLod {
+        large: Large::SnappedOutlines { ppem_step },
+        ..TextLod::OFF
+    };
+    for scale in [0.3, 0.45, 1.0] {
+        let exact = pixels(&s, &mut r, scale, TextLod::OFF);
+        assert_eq!(pixels(&s, &mut r, scale, snapped(0.0)), exact, "{scale}");
+        // 14 px at 0.45 = 6.3 ppem; 1/4 octave snaps it to 2^2.75 = 6.73 (+6.8%).
+        let got = pixels(&s, &mut r, scale, snapped(0.25));
+        let ink = |d: &[u8]| d.chunks(4).filter(|p| p[3] > 64).count();
+        let (a, b) = (ink(&exact), ink(&got));
+        assert!(a > 100 && a.abs_diff(b) * 5 < a, "{scale}: ink {a} vs {b}");
+    }
+    // A ppem already on the grid draws exactly the outlines: 16 px × 0.5 = 8 = 2^3.
+    let s = text_scene(&lines, 16.0);
+    let exact = pixels(&s, &mut r, 0.5, TextLod::OFF);
+    assert_eq!(pixels(&s, &mut r, 0.5, snapped(0.25)), exact);
+    // Positions are exact: each glyph path keeps its origin and only its scale changes.
+    let mut calls = Vec::new();
+    for lod in [TextLod::OFF, snapped(0.25)] {
+        let mut rec = Transforms::default();
+        let options = EncodeOptions {
+            text: lod,
+            ..EncodeOptions::default()
+        };
+        encode(&mut rec, &s, &mut r, Affine::scale(0.45), options);
+        calls.push(rec.0);
+    }
+    assert_eq!(calls[0].len(), calls[1].len());
+    let k = crate::snap_ppem(16.0 * 0.45, 0.25) / (16.0 * 0.45);
+    assert!((k - 1.0).abs() > 0.01, "{k}");
+    for (a, b) in calls[0].iter().zip(&calls[1]) {
+        let (a, b) = (a.as_coeffs(), b.as_coeffs());
+        assert_eq!((a[4], a[5]), (b[4], b[5]));
+        for (x, y) in a[..4].iter().zip(&b[..4]) {
+            assert!((x * k - y).abs() < 1e-12, "{a:?} {b:?}");
+        }
+    }
+}
+
+/// Records the transform of every filled path.
+#[derive(Default)]
+struct Transforms(Vec<Affine>, Affine);
+
+impl crate::Painter for Transforms {
+    fn set_transform(&mut self, t: Affine) {
+        self.1 = t;
+    }
+    fn set_paint(&mut self, _: PaintType) {}
+    fn set_paint_transform(&mut self, _: Affine) {}
+    fn reset_paint_transform(&mut self) {}
+    fn set_fill_rule(&mut self, _: Fill) {}
+    fn fill_path(&mut self, _: &BezPath) {
+        self.0.push(self.1);
+    }
+    fn fill_rect(&mut self, _: &Rect) {}
+    fn fill_blurred_rounded_rect_in(&mut self, _: &BezPath, _: &Rect, _: f32, _: f32, _: bool) {}
+    fn push_clip_layer(&mut self, _: &BezPath) {}
+    fn push_opacity_layer(&mut self, _: f32) {}
+    fn push_filter_layer(&mut self, _: Filter) {}
+    fn pop_layer(&mut self) {}
 }

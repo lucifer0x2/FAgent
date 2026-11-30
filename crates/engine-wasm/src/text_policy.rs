@@ -25,6 +25,9 @@ pub enum TextLarge {
     BandGlyphs,
     /// One cached path per shaped line (A2).
     LinePaths,
+    /// Outlines with the device ppem snapped to `atlasPpemStep` octaves: the native proxy
+    /// of B's shape change (vello_cpu has no glyph atlas).
+    SnappedOutlines,
 }
 
 /// The parsed `set_text_lod` JSON. Every field is optional.
@@ -114,6 +117,8 @@ mod tests {
         );
         let large = TextPolicy::parse(r#"{"large":"linePaths"}"#).unwrap().large;
         assert_eq!(large, TextLarge::LinePaths);
+        let snap = TextPolicy::parse(r#"{"large":"snappedOutlines","atlasPpemStep":0.125}"#);
+        assert_eq!(snap.unwrap().large, TextLarge::SnappedOutlines);
         for bad in [
             "on",
             r#"{"large":"glyphs"}"#,

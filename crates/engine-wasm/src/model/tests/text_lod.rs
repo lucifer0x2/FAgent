@@ -207,6 +207,8 @@ fn off_policies_record_the_default_drawing_at_every_scale() {
         r#"{"small":"bars","large":"outlines","belowPx":4,"band":false,"whileMoving":false}"#,
         // No CPU effect: the GPU unit reads the atlas step.
         r#"{"atlasPpemStep":0.25}"#,
+        // Snapped outlines without a step are outlines.
+        r#"{"large":"snappedOutlines"}"#,
     ];
     let off: Vec<TextPolicy> = off.iter().map(|j| TextPolicy::parse(j).unwrap()).collect();
     // Real policies, which must not apply at rest (whileMoving) or at the gate and above.
@@ -215,6 +217,7 @@ fn off_policies_record_the_default_drawing_at_every_scale() {
         r#"{"whileMoving":true,"small":"words","large":"linePaths","band":true}"#,
         r#"{"large":"bandGlyphs","belowPx":8,"band":true}"#,
         r#"{"small":"words","large":"linePaths","belowPx":6}"#,
+        r#"{"whileMoving":true,"large":"snappedOutlines","atlasPpemStep":0.25}"#,
     ];
     let idle: Vec<TextPolicy> = idle.iter().map(|j| TextPolicy::parse(j).unwrap()).collect();
     let (mut compared, mut drawn) = (0, 0);
@@ -241,7 +244,10 @@ fn off_policies_record_the_default_drawing_at_every_scale() {
             }
         }
         // Recorded calls: the atlas-step policy, and one idle policy per scale in turn.
-        let idle_view = views.iter().filter(|v| idle.contains(&v.text)).nth(k % 4);
+        let idle_view = views
+            .iter()
+            .filter(|v| idle.contains(&v.text))
+            .nth(k % idle.len());
         for v in views.first().into_iter().chain(idle_view) {
             assert_eq!(ops(&mut model, v), want, "{scale} {:?}", v.text);
             drawn += 1;

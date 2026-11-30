@@ -33,7 +33,7 @@ use vello_cpu::RenderContext;
 pub const DEFAULT_SCALES: [f64; 9] = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49, 0.55, 0.70];
 
 /// `--text-variants` names; `bars` is always measured and accepted for convenience.
-pub const TEXT_VARIANTS: [&str; 9] = [
+pub const TEXT_VARIANTS: [&str; 11] = [
     "bars",
     "c6",
     "c8",
@@ -43,11 +43,13 @@ pub const TEXT_VARIANTS: [&str; 9] = [
     "c8words",
     "bandGlyphs",
     "linePaths",
+    "snap125",
+    "snap25",
 ];
 
 /// The text policy of a `--text-variants` name (`bars` has none: it is the bars view).
 pub fn policy(name: &str) -> Option<TextPolicy> {
-    use TextLarge::{BandGlyphs, LinePaths, Outlines};
+    use TextLarge::{BandGlyphs, LinePaths, Outlines, SnappedOutlines};
     use TextSmall::{Bars, Words};
     let p = |below_px: f64, band: bool, small: TextSmall, large: TextLarge| TextPolicy {
         below_px,
@@ -65,6 +67,11 @@ pub fn policy(name: &str) -> Option<TextPolicy> {
         "c8words" => p(8.0, false, Words, Outlines),
         "bandGlyphs" => p(4.0, false, Bars, BandGlyphs),
         "linePaths" => p(4.0, false, Bars, LinePaths),
+        // B's shape change on vello_cpu: outlines at the ppem the atlas would snap to.
+        "snap125" | "snap25" => TextPolicy {
+            atlas_ppem_step: if name == "snap125" { 0.125 } else { 0.25 },
+            ..p(4.0, false, Bars, SnappedOutlines)
+        },
         _ => return None,
     })
 }
