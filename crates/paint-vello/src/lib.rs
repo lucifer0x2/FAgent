@@ -10,6 +10,8 @@ pub mod export;
 mod geometry;
 #[cfg(feature = "gpu")]
 mod gpu;
+mod groups;
+mod lod;
 mod painter;
 mod prepared;
 mod resources;
@@ -23,6 +25,7 @@ pub use encode::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuPainter, GpuText};
+pub use lod::StandIn;
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
 pub use resources::pixmap_source;
@@ -33,6 +36,12 @@ pub use vello_common;
 mod dash_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod groups_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod lod_edge_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
 #[cfg(all(test, feature = "cpu"))]

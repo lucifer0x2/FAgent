@@ -2,8 +2,8 @@
 //! → `set_layout`, then board views and `vello_cpu` rendering of what `draw` records.
 use crate::fixture::{self, Fixture};
 use fagent_engine_wasm::{draw, DrawStats, Model, Placement, View};
-use fagent_paint_vello::pixmap_source;
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
+use fagent_paint_vello::{pixmap_source, StandIn};
 use serde_json::Value;
 use std::time::Instant;
 use vello_cpu::{Pixmap, RenderContext};
@@ -107,16 +107,64 @@ fn device_view(scale: f64, tx: f64, ty: f64) -> View {
     }
 }
 
-/// "Fit all": the whole board centered in the device (viewer defaults: greeking and
-/// analytic shadows on at this scale).
-pub fn fit_all(model: &Model) -> View {
-    let (w, h) = model.placed().fold((0.0f64, 0.0f64), |(w, h), f| {
+/// The placed board's size in scene px (it starts at the origin).
+fn board_size(model: &Model) -> (f64, f64) {
+    model.placed().fold((0.0f64, 0.0f64), |(w, h), f| {
         let p = &f.placement;
         (w.max(p.x + p.width), h.max(p.y + p.height))
-    });
-    let (dw, dh) = (f64::from(DEVICE.0), f64::from(DEVICE.1));
-    let scale = (dw / w).min(dh / h);
-    device_view(scale, (dw - w * scale) / 2.0, (dh - h * scale) / 2.0)
+    })
+}
+
+/// The board's center at `scale` in a `width` × `height` device (viewer defaults).
+pub fn centered(model: &Model, scale: f64, width: f64, height: f64) -> View {
+    let (w, h) = board_size(model);
+    View {
+        scale,
+        tx: (width - w * scale) / 2.0,
+        ty: (height - h * scale) / 2.0,
+        width,
+        height,
+        ..View::default()
+    }
+}
+
+/// "Fit all" in a `width` × `height` device: the whole board centered.
+pub fn fit_in(model: &Model, width: f64, height: f64) -> View {
+    let (w, h) = board_size(model);
+    centered(model, (width / w).min(height / h), width, height)
+}
+
+/// "Fit all": the whole board centered in the device (viewer defaults: greeking and
+/// analytic shadows on at this scale; node LOD off).
+pub fn fit_all(model: &Model) -> View {
+    fit_in(model, f64::from(DEVICE.0), f64::from(DEVICE.1))
+}
+
+/// The viewer's node level-of-detail settings for the board views (`--lod`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lod {
+    /// `set_lod` value; 0 = off.
+    pub px: f64,
+    /// `--own-fill`: stand-ins in their own fill only (comparison images).
+    pub own_fill: bool,
+    /// `--elide-clips-always`: clip elision with LOD off too, on every view including
+    /// the export views (the viewer elides clips only while LOD is on).
+    pub elide_always: bool,
+}
+
+impl Lod {
+    pub fn apply(self, view: View) -> View {
+        View {
+            collapse_below_px: self.px,
+            stand_in: if self.own_fill {
+                StandIn::OwnFill
+            } else {
+                StandIn::Coverage
+            },
+            elide_clips_always: self.elide_always,
+            ..view
+        }
+    }
 }
 
 /// 100% zoom at DPR 2 on the top-left corner of the first placed frame.
@@ -140,6 +188,9 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 greek_below_px: 0.0,
                 analytic_shadows_below: 0.0,
                 backdrop: false,
+                collapse_below_px: 0.0,
+                stand_in: StandIn::Coverage,
+                elide_clips_always: false,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))

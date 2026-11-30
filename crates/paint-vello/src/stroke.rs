@@ -85,16 +85,17 @@ pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, c: Option<Color>, alpha: f3
     p.fill_path(&ring_path(e));
 }
 
-/// Painted after descendants, outside the node's own clip.
+/// Painted after descendants, outside the node's own clip. Returns the number of
+/// layers pushed (dash clips, per-side wedge clips).
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     c: Cached<'_>,
     alpha: f32,
     device_scale: f64,
-) {
+) -> usize {
     let Some(e) = edges(n) else {
-        return;
+        return 0;
     };
     let s = n.stroke.as_ref().expect("edges require a stroke");
     if let Some(dash) = s.uniform_dash() {
@@ -107,8 +108,9 @@ pub(crate) fn paint<P: Painter>(
     // Same strings, not same parsed colors: `#fff` and `#ffffff` still draw per side.
     if painted.all(|i| s.color[i] == s.color[first]) {
         ring(p, &e, c.strokes[first], alpha);
+        0
     } else {
-        sides(p, &e, s, c.strokes, alpha, device_scale);
+        sides(p, &e, s, c.strokes, alpha, device_scale)
     }
 }
 
@@ -144,7 +146,7 @@ fn sides<P: Painter>(
     colors: &[Option<Color>],
     alpha: f32,
     device_scale: f64,
-) {
+) -> usize {
     let a: [f32; 4] = std::array::from_fn(|i| colors[i].map_or(0.0, color::alpha));
     let mut order: Vec<usize> = (0..4).filter(|n| s.width[*n] > 0.0).collect();
     order.sort_by(|x, y| {
@@ -163,6 +165,7 @@ fn sides<P: Painter>(
         0.0
     };
     let parts = wedges(e);
+    let layers = order.len();
     for n in order {
         let shift = |pt: [f64; 2], m: usize, corner: usize, out: f64| {
             let same = s.width[m] == 0.0 || s.color[m] == s.color[n];
@@ -186,4 +189,5 @@ fn sides<P: Painter>(
         ring(p, e, colors[n], alpha);
         p.pop_layer();
     }
+    layers
 }
