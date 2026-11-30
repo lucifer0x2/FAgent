@@ -816,6 +816,25 @@ node web/tests/engine-board.mjs --renderers vello --layers closed
 node web/tests/engine-load.mjs --channel chrome --runs 3 --scopes all --dist <dist> --label t37-<build>-<round>
 ```
 
+Engine wasm build flags (Task 37 item 4): `scripts/build-engine-wasm.sh` now builds with fat LTO and
+one codegen unit instead of thin LTO and 16 units (O3 and `panic=abort` unchanged; `scene-wasm`
+and the root profile unchanged). Same source (`2a3833d`), each variant built from an empty target,
+same machine and harness as above, six interleaved rounds (`engine-load` 18 runs, `engine-board`
+6 runs per variant; a `cargo test` ran throughout, adding noise to both), p50 (min–max):
+
+| | thin LTO, CGU 16 | **fat LTO, CGU 1** |
+| --- | --- | --- |
+| `.wasm` raw / brotli (q11), bytes | 6,409,745 / 1,309,321 | **5,605,541 / 1,272,858** (−12.5% / −2.8%) |
+| Clean engine wasm build / rebuild after an engine-wasm edit | 48.5 s / 3.5 s | 50.5 s / 7.9 s |
+| All pages load: `compute` total | 1,389 (1,345–1,442) | **1,340 (1,315–1,427)** |
+| All pages load: `synced` | 2,949 (2,849–3,050) | **2,875 (2,759–3,012)** |
+| All pages load: ms per `render` call | 11.1 (10.5–11.6) | 10.9 (10.3–11.4) |
+| Pan at Fit, draw p50 / p95 | 14.3 / 15.2 | 14.3 / 15.2 |
+
+The fat build was faster on `compute` and `synced` in all six rounds (about −3.5% and −2.5%);
+draw is unchanged. Not tried: `wasm-opt` (binaryen is not in the toolchain), another allocator,
+`FxHash`.
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
