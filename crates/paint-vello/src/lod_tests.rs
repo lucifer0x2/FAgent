@@ -324,6 +324,8 @@ fn a_subtree_below_the_threshold_is_one_rect_and_its_children_are_not_visited() 
     assert!(matches!(ops[1], Op::Rect([0, 255, 0, 255], _)), "{ops:?}");
     // The decision reads the band scale, not the camera's.
     assert_eq!(record(&s, &p, 0.1, lod(8.0, 1.0)).len(), 3);
+    // Without a band scale the camera's is used.
+    assert_eq!(record(&s, &p, 0.1, lod(12.0, 0.0)).len(), 1);
     // Off: every node drawn.
     assert_eq!(record(&s, &p, 0.1, lod(0.0, 0.1)).len(), 3);
 }

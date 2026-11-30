@@ -62,7 +62,7 @@ pub struct EncodeOptions {
     /// device px at `lod_scale` is drawn as its stand-in ([`crate::lod`]); 0 = off.
     pub collapse_below_px: f64,
     /// Device scale the collapse decision uses (the viewer passes its zoom band's
-    /// scale, so decisions change only at band edges). Read only when collapsing.
+    /// scale, so decisions change only at band edges); 0 or less uses the camera's.
     pub lod_scale: f64,
     /// The stand-in color; [`StandIn::OwnFill`] only for comparison images.
     pub stand_in: StandIn,
@@ -137,13 +137,18 @@ pub fn encode_nodes<P: Painter>(
         "Prepared built from another list"
     );
     let [a, b, c, d, _, _] = camera.as_coeffs();
+    let device_scale = (a * d - b * c).abs().sqrt().max(1e-6);
+    let mut options = options;
+    if options.lod_scale.is_nan() || options.lod_scale <= 0.0 {
+        options.lod_scale = device_scale;
+    }
     let mut e = Encoder {
         nodes,
         prepared,
         resources,
         camera,
         options,
-        device_scale: (a * d - b * c).abs().sqrt().max(1e-6),
+        device_scale,
         stats: EncodeStats::default(),
     };
     p.set_transform(camera);
