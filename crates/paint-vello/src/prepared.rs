@@ -2,6 +2,8 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::groups::{self, Groups};
+use crate::lod::{self, StandIns};
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
@@ -38,6 +40,10 @@ pub struct Prepared {
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
     paths: Vec<OnceLock<BezPath>>,
+    /// Level-of-detail stand-ins ([`crate::lod`]).
+    pub(crate) lod: StandIns,
+    /// Child groups of parents with many children ([`crate::groups`]).
+    pub(crate) groups: Groups,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +175,19 @@ impl Prepared {
 
     /// [`Prepared::new`] for a scene's node list.
     pub fn from_nodes(nodes: &[SceneNode]) -> Self {
+        let mut prepared = Self::from_nodes_without_lod(nodes);
+        prepared.lod = lod::build(nodes, &prepared);
+        let p = &prepared;
+        let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
+        prepared.groups = groups;
+        prepared
+    }
+
+    /// Benchmarks only: [`Prepared::from_nodes`] without the level-of-detail data
+    /// (stand-ins and child groups), to measure what that data costs. Encode it with
+    /// `collapse_below_px` 0 and `elide_clips` off only (both read the missing data).
+    #[doc(hidden)]
+    pub fn from_nodes_without_lod(nodes: &[SceneNode]) -> Self {
         let index: HashMap<&str, usize> = nodes
             .iter()
             .enumerate()
@@ -209,6 +228,8 @@ impl Prepared {
             paths: std::iter::repeat_with(OnceLock::new)
                 .take(nodes.len())
                 .collect(),
+            lod: StandIns::default(),
+            groups: Groups::default(),
         }
     }
 
@@ -287,5 +308,11 @@ impl Prepared {
             + self.colors.capacity() * size_of::<Option<Color>>()
             + self.paths.capacity() * size_of::<OnceLock<BezPath>>()
             + paths
+            + self.lod_heap_bytes()
+    }
+
+    /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.
+    pub fn lod_heap_bytes(&self) -> usize {
+        self.lod.heap_bytes() + self.groups.heap_bytes()
     }
 }

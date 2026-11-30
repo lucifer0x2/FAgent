@@ -2,6 +2,7 @@
 //! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
 use crate::geometry;
+use crate::lod::{self, StandIn};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
@@ -57,20 +58,43 @@ pub struct EncodeOptions {
     /// Level of detail: text whose font size is below this many device px is drawn as
     /// one translucent bar per line ("greeking"); 0 always draws glyphs.
     pub greek_below_px: f64,
+    /// Level of detail: a subtree whose stand-in's longest side is below this many
+    /// device px at `lod_scale` is drawn as its stand-in ([`crate::lod`]); 0 = off.
+    pub collapse_below_px: f64,
+    /// Device scale the collapse decision uses (the viewer passes its zoom band's
+    /// scale, so decisions change only at band edges); 0 or less uses the camera's.
+    pub lod_scale: f64,
+    /// The stand-in color; [`StandIn::OwnFill`] only for comparison images.
+    pub stand_in: StandIn,
+    /// Level of detail: skip the clip layer of a node whose children all paint inside
+    /// its clip shape. Not guaranteed byte-identical (antialiasing at touching edges,
+    /// layer compositing rounding), so the viewer gates it like collapsing.
+    pub elide_clips: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EncodeStats {
+    /// Nodes and child groups the walk tested (hidden, culled, collapsed and drawn
+    /// ones; [`crate::groups`]): the walk's cost.
+    pub visited: usize,
+    /// Of `visited`, the child groups tested.
+    pub groups: usize,
     pub nodes: usize,
     pub glyphs: usize,
+    /// Every layer pushed: node clips, group opacity, image clips, outer shadow cuts
+    /// and blur filters, inset shadow clips and blurs, dash clips and per-side stroke
+    /// wedge clips.
     pub layers: usize,
     /// Of `layers`, the isolated group-opacity layers.
     pub opacity_layers: usize,
     pub placeholders: usize,
-    /// Subtrees skipped by viewport culling (counted at their root).
+    /// Subtrees and child groups skipped by viewport culling (counted at their root).
     pub culled: usize,
     /// Text lines drawn as bars by `greek_below_px`.
     pub greeked: usize,
+    /// Subtrees and child groups drawn as their stand-in by `collapse_below_px` (counted
+    /// at their root).
+    pub collapsed: usize,
 }
 
 const MAX_DEPTH: usize = 128;
@@ -120,13 +144,18 @@ pub fn encode_nodes<P: Painter>(
         "Prepared built from another list"
     );
     let [a, b, c, d, _, _] = camera.as_coeffs();
+    let device_scale = (a * d - b * c).abs().sqrt().max(1e-6);
+    let mut options = options;
+    if options.lod_scale.is_nan() || options.lod_scale <= 0.0 {
+        options.lod_scale = device_scale;
+    }
     let mut e = Encoder {
         nodes,
         prepared,
         resources,
         camera,
         options,
-        device_scale: (a * d - b * c).abs().sqrt().max(1e-6),
+        device_scale,
         stats: EncodeStats::default(),
     };
     p.set_transform(camera);
@@ -148,6 +177,7 @@ struct Encoder<'a> {
 
 impl Encoder<'_> {
     fn draw<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
+        self.stats.visited += 1;
         // A hidden node (`visible:false`) and its subtree are never painted.
         if depth > MAX_DEPTH || self.nodes[i].hidden {
             return;
@@ -164,12 +194,24 @@ impl Encoder<'_> {
         if a <= 0.0 {
             return;
         }
+        // Level of detail: decided before any cache or path lookup for this node.
+        let lod = &self.prepared.lod;
+        let collapse = self.options.collapse_below_px;
+        if collapse > 0.0 && f64::from(lod.longest(i)) * self.options.lod_scale < collapse {
+            self.stats.collapsed += 1;
+            let color = match self.options.stand_in {
+                StandIn::Coverage => lod.color(i),
+                StandIn::OwnFill => lod::own_fill(self.prepared, i, n),
+            };
+            lod.draw(p, i, color, alpha);
+            return;
+        }
         self.stats.nodes += 1;
-        // One cache lookup per drawn node, shared by `units` and `contents`.
+        // One cache lookup per drawn node, shared by `overlaps` and `contents`.
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
         // Group opacity needs an isolated layer only when parts can overlap.
-        if a < 1.0 && self.units(i, c.fill) >= 2 {
+        if a < 1.0 && self.overlaps(i, c.fill) {
             self.stats.layers += 1;
             self.stats.opacity_layers += 1;
             p.push_opacity_layer(a);
@@ -180,19 +222,80 @@ impl Encoder<'_> {
         }
     }
 
-    /// Paint units of node `i` whose cached solid fill is `fill`.
-    fn units(&self, i: usize, fill: Option<Color>) -> usize {
+    /// Node `i`'s children in paint order: through its child groups when it has them.
+    fn children<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
+        let prepared = self.prepared;
+        let kids = &prepared.children[i];
+        match prepared.groups.top(i, kids.len()) {
+            Some(top) => self.groups(p, kids, top, alpha, depth),
+            None => {
+                for &k in kids {
+                    self.draw(p, k, alpha, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// Child groups `range` of a node at `depth` whose children are `kids`: each is
+    /// culled, collapsed or opened in order ([`crate::groups`]).
+    fn groups<P: Painter>(
+        &mut self,
+        p: &mut P,
+        kids: &[usize],
+        range: std::ops::Range<usize>,
+        alpha: f32,
+        depth: usize,
+    ) {
+        let groups = &self.prepared.groups;
+        let collapse = self.options.collapse_below_px;
+        // Own-fill comparison images draw every member's own stand-in instead.
+        let merge = collapse > 0.0 && self.options.stand_in == StandIn::Coverage;
+        for g in range {
+            self.stats.visited += 1;
+            self.stats.groups += 1;
+            if let Some(view) = self.options.viewport {
+                if !groups.visible(g, self.camera, view) {
+                    self.stats.culled += 1;
+                    continue;
+                }
+            }
+            if merge
+                && depth < MAX_DEPTH
+                && f64::from(groups.longest(g)) * self.options.lod_scale < collapse
+            {
+                self.stats.collapsed += 1;
+                groups.draw(p, g, alpha);
+                continue;
+            }
+            let span = groups.span(g);
+            if span.leaf {
+                for &k in &kids[span.range()] {
+                    self.draw(p, k, alpha, depth + 1);
+                }
+            } else {
+                self.groups(p, kids, span.range(), alpha, depth);
+            }
+        }
+    }
+
+    /// Whether node `i` (cached solid fill `fill`) paints two or more units that can
+    /// overlap. Stops at the second visible child, so a wide parent is not scanned whole.
+    fn overlaps(&self, i: usize, fill: Option<Color>) -> bool {
         let n = &self.nodes[i];
         let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
-        usize::from(own)
+        let units = usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
             + usize::from(n.decoration.is_some())
             + usize::from(stroke::edges(n).is_some())
-            + n.shadow.len()
-            + self.prepared.children[i]
-                .iter()
-                .filter(|&&c| !self.nodes[c].hidden)
-                .count()
+            + n.shadow.len();
+        units >= 2
+            || units
+                + self.prepared.children[i]
+                    .iter()
+                    .filter(|&&c| !self.nodes[c].hidden)
+                    .take(2 - units)
+                    .count()
+                >= 2
     }
 
     fn contents<P: Painter>(
@@ -205,7 +308,7 @@ impl Encoder<'_> {
     ) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        shadow::paint(p, n, c, alpha, false, self.options.shadows);
+        self.stats.layers += shadow::paint(p, n, c, alpha, false, self.options.shadows);
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
             if let Some((paint, at)) = color::fill(&n.fill, c.fill, c.stops, b, alpha) {
@@ -236,30 +339,30 @@ impl Encoder<'_> {
                 .as_ref()
                 .and_then(|a| self.resources.images.get(a))
             {
-                Some(image) => draw_image(p, n, c.path(), image, alpha),
+                Some(image) => {
+                    self.stats.layers += usize::from(draw_image(p, n, c.path(), image, alpha));
+                }
                 None => self.placeholder(p, n, alpha),
             },
             _ => {}
         }
-        shadow::paint(p, n, c, alpha, true, self.options.shadows);
+        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.options.shadows);
         let kids = &prepared.children[i];
         if !kids.is_empty() {
             let b = &n.bounds;
-            if !n.clip {
-                for &k in kids {
-                    self.draw(p, k, alpha, depth + 1);
-                }
+            // A clip that cannot cut anything is skipped when the caller allows it.
+            let elided = n.clip && self.options.elide_clips && prepared.lod.clip_free(i);
+            if !n.clip || elided {
+                self.children(p, i, alpha, depth);
             } else if b.width > 0.0 && b.height > 0.0 {
                 self.stats.layers += 1;
                 p.push_clip_layer(c.path());
-                for &k in kids {
-                    self.draw(p, k, alpha, depth + 1);
-                }
+                self.children(p, i, alpha, depth);
                 p.pop_layer();
             }
         }
         // Deliberately after descendants, outside this node's own clip.
-        stroke::paint(p, n, c, alpha, self.device_scale);
+        self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
     }
 
     /// "MISSING FONT/IMAGE" in a 3x5 bitmap alphabet, as the other painters draw it.
@@ -274,9 +377,9 @@ impl Encoder<'_> {
             }
         }
         let (label, ink) = if image {
-            ("MISSING IMAGE", MISSING_IMAGE_INK)
+            (MISSING_IMAGE, MISSING_IMAGE_INK)
         } else {
-            ("MISSING FONT", MISSING_FONT_INK)
+            (MISSING_FONT, MISSING_FONT_INK)
         };
         let Some(c) = color::solid_color(Some(ink), alpha) else {
             return;
@@ -294,6 +397,27 @@ impl Encoder<'_> {
             }
         }
     }
+}
+
+const MISSING_IMAGE: &str = "MISSING IMAGE";
+const MISSING_FONT: &str = "MISSING FONT";
+
+/// Scene-px box of the placeholder label a text or image node draws when its font or
+/// image is missing (2 px cells, 8 px per character, from 4 px inside the top left).
+pub(crate) fn placeholder_box(n: &SceneNode) -> Option<Rect> {
+    let label = match n.kind.as_str() {
+        "image" => MISSING_IMAGE,
+        "text" => MISSING_FONT,
+        _ => return None,
+    };
+    let b = geometry::rect(&n.bounds);
+    let chars = label.chars().count() as f64;
+    Some(Rect::new(
+        b.x0 + 4.0,
+        b.y0 + 4.0,
+        b.x0 + 8.0 * chars + 2.0,
+        b.y0 + 14.0,
+    ))
 }
 
 fn bits(c: char) -> [u8; 5] {
@@ -314,7 +438,14 @@ fn bits(c: char) -> [u8; 5] {
 
 /// `fit`/`fill` stretch, `contain` letterboxes, `cover` crops; always centered and
 /// clipped to the node's rounded box. `crop` selects a normalized source rect first.
-fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Image, alpha: f32) {
+/// Returns whether it drew (and so pushed its clip layer).
+fn draw_image<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    path: &BezPath,
+    image: &Image,
+    alpha: f32,
+) -> bool {
     let b = geometry::rect(&n.bounds);
     let [cx, cy, cw, ch] = n
         .crop
@@ -324,7 +455,7 @@ fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Imag
     let (iw, ih) = (f64::from(image.width), f64::from(image.height));
     let (sw, sh) = (iw * cw, ih * ch);
     if sw <= 0.0 || sh <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
-        return;
+        return false;
     }
     let (w, h) = match n.fit.as_str() {
         "cover" | "contain" => {
@@ -359,4 +490,5 @@ fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Imag
     p.fill_rect(&Rect::new(x, y, x + w, y + h));
     p.reset_paint_transform();
     p.pop_layer();
+    true
 }

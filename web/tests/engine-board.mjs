@@ -3,6 +3,9 @@
 // a production build of this checkout, Chromium full build in new headless mode (real GPU),
 // 1440×900 at DPR 2. Measures cold load, main-thread long tasks while loading, panning and
 // zooming (PerformanceObserver), and the engine's worker-side draw times at Fit and 100%.
+// Level of detail (Task 52): Fit with `?lodPx=` 0, 20 and 32 (the default N at this size), with
+// encode/submit over a short pan; `--strict` also fails unless 32 collapses and 0 does not (at
+// Fit, about 0.19 device px per unit, the ramp halves N: 20 → 10 px collapses nothing here).
 // Usage: node web/tests/engine-board.mjs [--renderers vello,canvas2d] [--layers open,closed] [--strict]
 //   --strict fails when a vello main-thread long task exceeds 50 ms with the Layers panel
 //   closed (the panel renders one row per node on the main thread for either renderer).
@@ -76,6 +79,63 @@ function draws(status, from, to) {
     drawMax: draw.length ? Math.max(...draw) : null,
     intervalP50: pct(gaps, 0.5),
     intervalP95: pct(gaps, 0.95),
+  };
+}
+
+/** Fit with `?lodPx=<lodPx>`: `lastRender` and encode/submit percentiles over a short pan. */
+async function lodAtFit(browser, base, projectId, revision, lodPx) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  await context.addInitScript(() => localStorage.setItem("left-open", "false"));
+  const page = await context.newPage();
+  page.setDefaultTimeout(180_000);
+  const query = new URLSearchParams({
+    project: projectId,
+    page: "page",
+    frame: ":all:",
+    renderer: "vello",
+    engineDebug: "1",
+    lodPx: String(lodPx),
+  });
+  await page.goto(`${base}/?${query}`);
+  await page.getByText(`Scene r${revision}`, { exact: true }).waitFor();
+  await page.waitForTimeout(1500);
+  const status = () => page.evaluate(() => window.fagentEngine.status());
+  const { lastRender: fit, lod } = await status();
+  // The disabled Level of detail select names the pinned value, not the stored preset.
+  const control = await page
+    .getByRole("combobox", { name: /^Level of detail/ })
+    .getAttribute("title");
+  // A pan keeps the scale, so every draw uses the same band and threshold.
+  const box = await page.locator(".canvas-host").boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const samples = new Map();
+  for (let i = 1; i <= 60; i++) {
+    await page.mouse.move(x + (i % 20) * 3, y + (i % 20) * 2);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+    const { lastRender } = await status();
+    samples.set(JSON.stringify(lastRender), lastRender);
+  }
+  await page.mouse.up();
+  await context.close();
+  const renders = [...samples.values()];
+  const encode = renders.map((r) => r.encodeMs);
+  const submit = renders.map((r) => r.submitMs);
+  const { scale, layers, visited, nodes, collapsed, greeked } = fit;
+  return {
+    lodPx: lod.collapseBelowPx,
+    control,
+    fit: { scale, layers, visited, nodes, collapsed, greeked },
+    draws: renders.length,
+    encodeP50: pct(encode, 0.5),
+    encodeP95: pct(encode, 0.95),
+    submitP50: pct(submit, 0.5),
+    submitP95: pct(submit, 0.95),
   };
 }
 
@@ -196,13 +256,31 @@ try {
       results.push(
         await run(browser, viewer.url, project.projectId, project.revision, renderer, layers),
       );
-  const summary = { nodes: project.nodes, frames: 12, dpr: 2, viewport: "1440x900", results };
+  const fitAt = (lodPx) =>
+    lodAtFit(browser, viewer.url, project.projectId, project.revision, lodPx);
+  const lod = args.renderers.split(",").includes("vello")
+    ? { off: await fitAt(0), px20: await fitAt(20), px32: await fitAt(32) }
+    : undefined;
+  const summary = { nodes: project.nodes, frames: 12, dpr: 2, viewport: "1440x900", results, lod };
   await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 1));
   // The canvas path: with the Layers panel closed nothing else renders per node.
   const vello = results.find((r) => r.renderer === "vello" && r.layers === "closed");
   if (args.strict && vello && vello.longTasks.all.maxMs > 50)
     throw new Error(`vello main-thread long task ${vello.longTasks.all.maxMs} ms`);
+  if (args.strict && lod && !(lod.px32.fit.collapsed > 0 && lod.off.fit.collapsed === 0))
+    throw new Error(
+      `Fit collapsed ${lod.px32.fit.collapsed} at lodPx 32, ${lod.off.fit.collapsed} at 0`,
+    );
+  if (
+    args.strict &&
+    lod &&
+    !(
+      lod.px32.control === "Level of detail: Pinned: 32 px" &&
+      lod.off.control === "Level of detail: Pinned: off"
+    )
+  )
+    throw new Error(`Level of detail select shows ${lod.px32.control} / ${lod.off.control}`);
 } finally {
   await browser?.close();
   await viewer?.stop();

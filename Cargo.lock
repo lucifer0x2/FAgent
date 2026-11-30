@@ -705,6 +705,7 @@ dependencies = [
  "fagent-paint-vello",
  "fagent-scene-wasm",
  "js-sys",
+ "png",
  "serde",
  "serde_json",
  "sha2 0.10.9",

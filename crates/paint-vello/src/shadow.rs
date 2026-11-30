@@ -12,6 +12,7 @@ use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{BezPath, Rect, Shape};
 use vello_common::peniko::Fill;
 
+/// Paints `n`'s outer or `inset` shadows; returns the number of layers pushed.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -19,9 +20,9 @@ pub(crate) fn paint<P: Painter>(
     alpha: f32,
     inset: bool,
     how: Shadows,
-) {
+) -> usize {
     if !n.shadow.iter().any(|s| s.inset == inset) {
-        return;
+        return 0;
     }
     let bounds = geometry::rect(&n.bounds);
     let radius = geometry::corners(n);
@@ -32,17 +33,19 @@ pub(crate) fn paint<P: Painter>(
         .and_then(|_| stroke::edges(n));
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
     let shadows = n.shadow.iter().zip(cached.shadows).rev();
+    let mut layers = 0;
     for (s, c) in shadows.filter(|(s, _)| s.inset == inset) {
         let Some(c) = color::solid_color(*c, alpha) else {
             continue;
         };
         p.set_paint(c.into());
-        if inset {
-            inner(p, s, padding, padding_r, how);
+        layers += if inset {
+            inner(p, s, padding, padding_r, how)
         } else {
-            outer(p, n, cached, s, bounds, radius, how);
-        }
+            outer(p, n, cached, s, bounds, radius, how)
+        };
     }
+    layers
 }
 
 /// How blurred shadows are drawn.
@@ -79,7 +82,7 @@ fn outer<P: Painter>(
     bounds: Rect,
     radius: Radii,
     how: Shadows,
-) {
+) -> usize {
     let (dx, dy, spread) = (f64::from(s.x), f64::from(s.y), f64::from(s.spread));
     let source = Rect::new(
         bounds.x0 + dx - spread,
@@ -88,7 +91,7 @@ fn outer<P: Painter>(
         bounds.y1 + dy + spread,
     );
     if source.width() <= 0.0 || source.height() <= 0.0 {
-        return;
+        return 0;
     }
     let r = geometry::reduced(source, color::spread_radii(radius, spread));
     let sigma = std_dev(s);
@@ -103,12 +106,14 @@ fn outer<P: Painter>(
         p.push_clip_layer(&keep);
         p.set_fill_rule(Fill::NonZero);
     }
+    let mut layers = usize::from(cut);
     if sigma <= 0.0 {
         p.fill_path(&geometry::rounded(source, r));
     } else if analytic(how, r) {
         let radius = geometry::single_radius(r);
         p.fill_blurred_rounded_rect_in(&reach.to_path(0.1), &source, radius, sigma as f32, false);
     } else {
+        layers += 1;
         p.push_filter_layer(blur(sigma));
         p.fill_path(&geometry::rounded(source, r));
         p.pop_layer();
@@ -116,11 +121,18 @@ fn outer<P: Painter>(
     if cut {
         p.pop_layer();
     }
+    layers
 }
 
-fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how: Shadows) {
+fn inner<P: Painter>(
+    p: &mut P,
+    s: &Shadow,
+    padding: Rect,
+    padding_r: Radii,
+    how: Shadows,
+) -> usize {
     if padding.width() <= 0.0 || padding.height() <= 0.0 {
-        return;
+        return 0;
     }
     let (dx, dy, spread) = (f64::from(s.x), f64::from(s.y), f64::from(s.spread));
     let box_path = geometry::rounded(padding, geometry::reduced(padding, padding_r));
@@ -133,14 +145,14 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how
     if source.width() <= 0.0 || source.height() <= 0.0 {
         // The hole closed: the whole padding box is in shadow.
         p.fill_path(&box_path);
-        return;
+        return 0;
     }
     let r = geometry::reduced(source, padding_r.map(|c| c.map(|v| (v - spread).max(0.0))));
     let sigma = std_dev(s);
     if sigma > 0.0 && analytic(how, r) {
         let radius = geometry::single_radius(r);
         p.fill_blurred_rounded_rect_in(&box_path, &source, radius, sigma as f32, true);
-        return;
+        return 0;
     }
     // The padding box minus the (offset) hole, blurred when needed.
     let grow = 3.0 * sigma + 1.0;
@@ -157,4 +169,5 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how
         p.pop_layer();
     }
     p.pop_layer();
+    1 + usize::from(sigma > 0.0)
 }

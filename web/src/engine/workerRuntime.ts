@@ -1,4 +1,4 @@
-import { FramePacer } from "./drawPacing.ts";
+import { DEFAULT_MAX_DRAW_HZ, DrawCap, FramePacer } from "./drawPacing.ts";
 import type { EngineApi, EngineModule, SurfaceApi } from "./engineApi.ts";
 import { FrameLoader, type FrameLoaderDeps } from "./frameLoader.ts";
 import {
@@ -18,8 +18,13 @@ export interface RuntimeDeps
   post(message: WorkerMessage, transfer?: Transferable[]): void;
   /** A fresh canvas for a backend to draw into (a canvas keeps its first context). */
   createCanvas(): OffscreenCanvas;
-  /** One callback before the next display frame (worker rAF, or a timer). */
-  nextFrame(callback: () => void): void;
+  /**
+   * One callback before the next display frame (worker rAF with its timestamp, or a timer
+   * without one).
+   */
+  nextFrame(callback: (time?: number) => void): void;
+  /** Resolves after `ms` (a timer). */
+  delay(ms: number): Promise<void>;
   /** Repeats `callback` every `ms` until the returned function is called. */
   every(callback: () => void, ms: number): () => void;
   /** Whether WebGPU exists in this worker (`navigator.gpu`). */
@@ -72,11 +77,17 @@ export function engineRuntime(deps: RuntimeDeps) {
   let rebuilt = false;
   let attaching = false;
   let dirty = false;
-  /** A camera, layout or backend change is pending: drawn at the next opportunity. */
+  /**
+   * A camera, layout or backend change is pending: drawn at the next opportunity the draw cap
+   * allows (layouts, new surfaces and sync completion draw at once).
+   */
   let urgent = false;
   let scheduled = false;
   /** Committed frames' messages, shown progressively (`drawPacing.ts`). */
   const pacer = new FramePacer(deps.now, (message) => deps.post(message));
+  /** Camera redraws per second, from the page's attach (0 = every frame). */
+  let drawHz = DEFAULT_MAX_DRAW_HZ;
+  let cap = new DrawCap(drawHz);
   /** `synced` of a load whose last draw failed: posted after the image that shows its frames. */
   let completion: WorkerMessage | undefined;
   let layoutSeq = 0;
@@ -85,6 +96,8 @@ export function engineRuntime(deps: RuntimeDeps) {
   let margin = NO_MARGIN;
   /** Overscan ratio per side, from the page (`overscan` message); 0 draws the viewport only. */
   let ratio = DEFAULT_OVERSCAN;
+  /** Collapse threshold from the page (`lod` message), device px; unset until it arrives. */
+  let lod: number | undefined;
   let maxTexture = 0;
   const timings: [number, number][] = [];
   let stopWatch = () => {};
@@ -134,22 +147,25 @@ export function engineRuntime(deps: RuntimeDeps) {
   };
 
   /**
-   * One drawing opportunity (between two frame computations, or an animation frame):
-   * committed frames are shown when the pacer says so; any other change is drawn at once.
+   * One drawing opportunity at `time` (between two frame computations, or an animation
+   * frame): committed frames are shown when the pacer says so; a camera change is drawn when
+   * the draw cap allows it (`DrawCap`), otherwise at a later opportunity.
    */
-  const tick = () => {
+  const tick = (time = deps.now()) => {
     if (pacer.due()) {
-      if (dirty) render();
+      if (dirty) render(false, time);
       // Nothing was committed since the last image, which therefore shows these frames.
       else pacer.release();
-    } else if (dirty && (urgent || !pacer.pending())) render();
+    } else if (dirty && (urgent ? cap.allows(time) : !pacer.pending())) render(false, time, urgent);
   };
   const schedule = () => {
     if (scheduled || !backend) return;
     scheduled = true;
-    deps.nextFrame(() => {
+    deps.nextFrame((frameTime) => {
       scheduled = false;
-      tick();
+      const time = frameTime ?? deps.now();
+      cap.frame(time);
+      tick(time);
       if (dirty || pacer.pending()) schedule();
     });
   };
@@ -214,6 +230,27 @@ export function engineRuntime(deps: RuntimeDeps) {
       // shows), and nothing can be drawn until it is done.
       while (attaching) await deps.pollTask();
       tick();
+      // A camera the cap held back: no animation frame runs while frames compute, so the
+      // next opportunity would be the next yield, after the next frame's computation (up to
+      // seconds). Wait out the rest of the cap's budget instead and draw it first. Ask the
+      // cap again after each wait: an animation frame can draw the camera meanwhile (a camera
+      // that arrives after it waits a new budget), and a shorter frame interval measured
+      // meanwhile, or an early timer, leaves part of the budget still due. A failed draw or a
+      // detach (no backend) ends the loop. So does the deadline (`DrawCap.maxWait`): during a
+      // gesture animation frames can keep drawing each camera while the next one arrives, and
+      // without it the loop would wait a new budget each time and the load would stop; a
+      // camera still held then is drawn by the next animation frame or yield.
+      const until = deps.now() + cap.maxWait();
+      while (dirty && urgent && backend) {
+        const time = deps.now();
+        const wait = cap.wait(time);
+        if (!wait) {
+          render(false, time, true);
+          break;
+        }
+        if (time >= until) break;
+        await deps.delay(wait);
+      }
     },
   });
 
@@ -276,6 +313,8 @@ export function engineRuntime(deps: RuntimeDeps) {
     let attached = false;
     try {
       engine.set_text_mode(message.textMode);
+      const hz = message.maxDrawHz ?? DEFAULT_MAX_DRAW_HZ;
+      if (hz !== drawHz) cap = new DrawCap((drawHz = hz));
       const initMs = await bind(message.backend, deps.createCanvas(), message.fault);
       deps.post({ type: "backend", backend: message.backend, initMs });
       if (message.backend === "webgpu") watchLoss();
@@ -324,10 +363,12 @@ export function engineRuntime(deps: RuntimeDeps) {
   }
 
   /**
-   * `releaseAll`: the last image of a sync also shows every held frame. Returns whether an
-   * image was posted.
+   * `releaseAll`: the last image of a sync also shows every held frame. `at`: when this draw
+   * opportunity started (the animation frame's timestamp), for the draw cap. `capped`: the
+   * cap allowed this draw (`DrawCap.started`); any other draw is urgent and restarts its budget
+   * (`DrawCap.restart`). Returns whether an image was posted.
    */
-  function render(releaseAll = false): boolean {
+  function render(releaseAll = false, at = deps.now(), capped = false): boolean {
     if (!engine || !backend || attaching) return false;
     if (backend === "webgpu" && !engine.device_lost() && checkGpuError()) return false;
     const releasing = releaseAll || completion !== undefined || pacer.due();
@@ -335,6 +376,8 @@ export function engineRuntime(deps: RuntimeDeps) {
     urgent = false;
     try {
       const start = deps.now();
+      if (capped) cap.started(at);
+      else cap.restart(at);
       engine.render();
       const image = canvas!.transferToImageBitmap();
       const ms = deps.now() - start;
@@ -405,6 +448,20 @@ export function engineRuntime(deps: RuntimeDeps) {
         applyCamera();
         if (camera) requestRender();
         return;
+      case "lod": {
+        await booted;
+        const px =
+          Number.isFinite(message.collapseBelowPx) && message.collapseBelowPx > 0
+            ? message.collapseBelowPx
+            : 0;
+        if (!engine || px === lod) return;
+        // Record the threshold only once the engine took it: if the call throws, the same
+        // value sent again is applied rather than skipped.
+        engine.set_lod(px);
+        lod = px;
+        if (camera) requestRender();
+        return;
+      }
       case "hit":
         await booted;
         return deps.post({
@@ -440,6 +497,10 @@ export function engineRuntime(deps: RuntimeDeps) {
                 idle: engine.gpu_idle(),
                 /** Device px drawn beyond each viewport side; `maxTexture` 0 = unknown. */
                 overscan: { ratio, ...margin, maxTexture },
+                /** Camera draw cap (0 = none) and the measured frame interval, ms. */
+                pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
+                /** Collapse threshold, device px (0 = off). */
+                lod: { collapseBelowPx: lod ?? 0 },
                 /** `[startMs, drawMs]` of recent renders, worker clock. */
                 renders: timings,
                 now: deps.now(),

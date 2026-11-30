@@ -310,6 +310,19 @@ impl Engine {
         self.view.backdrop = backdrop;
     }
 
+    /// Node level of detail: below device scale 0.5, subtrees whose on-screen size is
+    /// under `collapse_below_px` device px (ramped down near 0.5, decided per √2 zoom
+    /// band) are drawn as one stand-in rect; while it is on, clips that cannot cut push no
+    /// layer at every scale. 0 (the default, and what export and parity use), a negative
+    /// or a non-finite value turns both off. Takes effect on the next `render`.
+    pub fn set_lod(&mut self, collapse_below_px: f32) {
+        self.view.collapse_below_px = if collapse_below_px.is_finite() {
+            f64::from(collapse_below_px.max(0.0))
+        } else {
+            0.0
+        };
+    }
+
     pub fn has_image(&self, id: &str, hash: &str) -> bool {
         self.images.get(id).is_some_and(|i| i.hash == hash)
     }

@@ -1,23 +1,53 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
-//! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]`
+//! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
+//! [--split] [--scale [--fixture NAME]] [--lod PX] [--own-fill] [--elide-clips-always]
+//! [--compare DIR]`.
+//!
+//! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
+//!   strips / layers split (`split.rs`) instead of the load, compute, view and export
+//!   sections.
+//! - `--scale` (Task 52 phase 3) builds the large in-memory boards of `scale_fixture.rs`
+//!   (200k and 1M nested nodes, 200k direct children as a list and as a square grid; one
+//!   with `--fixture NAME`) and reports level-of-detail walk counts, encode times and
+//!   `Prepared` costs (`scale.rs`); `--frames` and `--lod` do not apply.
+//! - `--lod PX` sets the viewer's node level of detail (`set_lod`) on the board views (never
+//!   on the export views); without it LOD is off, as in the viewer default.
+//! - `--own-fill` draws stand-ins in their own fill only (comparison images).
+//! - `--elide-clips-always` elides clips with LOD off too, on every view, export views
+//!   included (the viewer elides clips at every scale, but only while LOD is on).
+//! - `--compare DIR` (Task 52 phase 2) builds the board and writes LOD comparison images,
+//!   contact sheets and `summary.json`/`summary.md` into DIR (`compare.rs`); keep DIR
+//!   outside the repository.
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
-//! byte-identical output keeps the hash). Writes nothing to disk.
+//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`.
 mod board;
+mod compare;
 mod fixture;
+mod scale;
+mod scale_fixture;
+mod sheet;
+mod split;
 
 use board::{ms, DEVICE, REVISION};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N]";
+const USAGE: &str =
+    "usage: paint_bench [--runs R] [--frames N] [--split] [--scale [--fixture NAME]] \
+                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]";
 
 struct Args {
     runs: usize,
     frames: usize,
+    split: bool,
+    scale: bool,
+    only: Option<String>,
+    compare: Option<std::path::PathBuf>,
+    lod: board::Lod,
 }
 
 fn args() -> Args {
@@ -25,13 +55,28 @@ fn args() -> Args {
     let mut args = Args {
         runs: 7,
         frames: 52,
+        split: false,
+        scale: false,
+        only: None,
+        compare: None,
+        lod: board::Lod::default(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
-        let value = it.next().and_then(|v| v.parse().ok()).expect(USAGE);
+        let mut value = || it.next().expect(USAGE);
         match flag.as_str() {
-            "--runs" => args.runs = value,
-            "--frames" => args.frames = value,
+            "--split" => args.split = true,
+            "--scale" => args.scale = true,
+            "--fixture" => args.only = Some(value()),
+            "--own-fill" => args.lod.own_fill = true,
+            "--elide-clips-always" => args.lod.elide_always = true,
+            "--compare" => args.compare = Some(value().into()),
+            "--runs" => args.runs = value().parse().expect(USAGE),
+            "--frames" => args.frames = value().parse().expect(USAGE),
+            "--lod" => {
+                args.lod.px = value().parse().expect(USAGE);
+                assert!(args.lod.px >= 0.0, "{USAGE}");
+            }
             _ => panic!("{USAGE}"),
         }
     }
@@ -102,24 +147,28 @@ fn compute(fx: &fixture::Fixture, runs: usize) {
 }
 
 /// (c) `draw` into one reused context and (d) its flush + render, per board view.
-fn views(model: &mut fagent_engine_wasm::Model, runs: usize) {
+fn views(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
     let mut ctx = RenderContext::new(DEVICE.0, DEVICE.1);
     let mut res = vello_cpu::Resources::new();
     let mut first = true;
     for (name, view) in [
-        ("fit_all", board::fit_all(model)),
-        ("dpr2_frame1", board::dpr2_frame1(model)),
+        ("fit_all", lod.apply(board::fit_all(model))),
+        ("dpr2_frame1", lod.apply(board::dpr2_frame1(model))),
     ] {
         let (mut encode, mut render) = (Vec::new(), Vec::new());
         let (stats, cold) = board::encode(&mut ctx, model, &view);
         let (_, rgba) = board::render(&mut ctx, &mut res);
         println!(
-            "info {name} scale={:.4} frames={} culled_frames={} nodes={} glyphs={} \
-             layers={} greeked={} analytic_shadows={} first_draw_ms={cold:.2}",
+            "info {name} scale={:.4} lod_px={} frames={} culled_frames={} visited={} \
+             nodes={} collapsed={} glyphs={} layers={} greeked={} analytic_shadows={} \
+             first_draw_ms={cold:.2}",
             view.scale,
+            view.collapse_below_px,
             stats.frames,
             stats.culled_frames,
+            stats.visited,
             stats.nodes,
+            stats.collapsed,
             stats.glyphs,
             stats.layers,
             stats.greeked,
@@ -151,8 +200,22 @@ fn prepared_memory(model: &fagent_engine_wasm::Model) {
 }
 
 /// (e) export-like: every frame alone at scale 1, exact options, a new context each.
-fn export(model: &mut fagent_engine_wasm::Model, runs: usize) {
-    let views = board::export_views(model);
+fn export(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
+    // Export stays exact: only the `--elide-clips-always` experiment reaches these views.
+    let views: Vec<_> = board::export_views(model)
+        .into_iter()
+        .map(|(view, w, h)| {
+            let elide_clips_always = lod.elide_always;
+            (
+                fagent_engine_wasm::View {
+                    elide_clips_always,
+                    ..view
+                },
+                w,
+                h,
+            )
+        })
+        .collect();
     let mut res = vello_cpu::Resources::new();
     let (mut encode, mut render, mut total) = (Vec::new(), Vec::new(), Vec::new());
     let mut oracle = Some(Sha256::new());
@@ -187,6 +250,11 @@ fn export(model: &mut fagent_engine_wasm::Model, runs: usize) {
 fn main() {
     let args = args();
     let started = Instant::now();
+    if args.scale {
+        scale::run(args.runs, args.only.as_deref());
+        println!("info wall total_ms={:.0}", ms(started));
+        return;
+    }
     let fx = fixture::build(args.frames);
     println!(
         "info bench runs={} frames_arg={} snapshot_bytes={}",
@@ -194,10 +262,18 @@ fn main() {
         args.frames,
         fx.json.len()
     );
-    load(&fx, args.runs);
-    compute(&fx, args.runs);
-    let mut model = board::board(&fx);
-    views(&mut model, args.runs);
-    export(&mut model, args.runs);
+    if let Some(dir) = &args.compare {
+        let mut model = board::board(&fx);
+        compare::run(&mut model, dir, args.frames, args.runs);
+    } else if args.split {
+        let mut model = board::board(&fx);
+        split::run(&mut model, args.runs, args.lod);
+    } else {
+        load(&fx, args.runs);
+        compute(&fx, args.runs);
+        let mut model = board::board(&fx);
+        views(&mut model, args.runs, args.lod);
+        export(&mut model, args.runs, args.lod);
+    }
     println!("info wall total_ms={:.0}", ms(started));
 }

@@ -356,7 +356,7 @@ bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu
   (fonts fetched and hash-checked in the worker, images decoded with `createImageBitmap`; see
   "Font and image loading" below), keeps
   every scene in Rust and draws on its own `OffscreenCanvas`, at most one draw per worker
-  animation frame. Between two frame computations the worker yields through a `MessageChannel`
+  animation frame and camera redraws capped at about 60/s ([draw cap](#level-of-detail); layout redraws are not capped). Between two frame computations the worker yields through a `MessageChannel`
   (`web/src/engine/yieldTask.ts`; a nested `setTimeout(0)` chain is clamped to 4 ms per frame),
   so camera, layout and sync messages received meanwhile run first, and a camera or layout
   change is drawn before the next frame starts (also after a frame fetched its fonts, since
@@ -556,6 +556,162 @@ The route chunk (`App`/`PreviewApp`) is revealed without a Suspense fallback (Ta
 the chunk loads and shows the module with a plain state update, so React's 300 ms retry throttle
 after a committed fallback no longer delays the app. The import still starts only when the route
 renders behind `ViewerGate`.
+
+### Level of detail
+
+Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). The mechanism
+lives in `crates/paint-vello` (`lod.rs`, `encode.rs`), the zoom policy in the engine
+(`View::lod()` in `crates/engine-wasm/src/draw.rs`), and the threshold N on the page.
+
+**Collapse rule.** While walking a frame, after the hidden, cull and zero-opacity tests and
+before any cache or path lookup for the node, a subtree whose stand-in rect has a longest side
+× decision scale below the threshold is drawn as its stand-in and its children are not
+visited. The stand-in is built once per frame in `Prepared` and does not depend on the camera:
+
+- Rect: the union of the node's own bounds and its visible descendants' rects (no shadow,
+  stroke or text growth), each clipped by its clipping ancestors. A zero-area box (a
+  1000 × 0 divider) with a centre or outside stroke uses the stroke's outer rect instead.
+  Rects and their longest sides are contiguous `f32` arrays, so the test reads one `f32` per
+  visited node.
+- Never collapsed: a node with no rect that can still paint (a 0 × 0 box with a spread
+  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full;
+  so are its ancestors below the nearest clipping one, whose stand-ins could not cover that
+  paint (a clipping ancestor bounds it and may still collapse). A node with no rect that
+  paints nothing has longest side 0 and collapses to nothing.
+- Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
+  the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
+  per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then the children's
+  stand-ins as one layer source-over (each child taken to overlap the ones before it as
+  little as the areas allow: side by side they add up by area, as child groups do, and a
+  child over a full-size one composites over it), then the stroke ring by its area; node
+  opacity last. Hidden nodes, nodes with opacity ≤ 0 (the encoder returns before
+  drawing them) and shadows add nothing, to the rect or to the color.
+- Drawn with one `fill_rect` at the inherited alpha, no path and no layer. `StandIn::OwnFill`
+  (the node's own fill only) exists for comparison images in the bench.
+
+**Bands, ramp and gate** (`View::lod()`). The device scale is quantized down to a power of √2
+(band = floor(2 · log2 scale)) and the decision uses the band's scale, so a subtree changes
+level only at a band edge, never within a gesture. Nothing collapses at device scale ≥ 0.5
+(`LOD_GATE_SCALE`), so there the only difference from LOD off is clip elision (below). In
+the four bands just below the gate (`LOD_RAMP_BANDS`) the threshold halves per band towards
+it: for N = 32,
+32 below 0.177, then 16, 8 and 4 px in the band just under 0.5, so nothing pops at the gate.
+`EncodeOptions` carries the result (`collapse_below_px`, 0 = off, and `lod_scale`, the
+band's scale); `vello_cpu` export and parity captures never set it and stay byte-identical
+(the parity worker calls `set_lod(0)`).
+
+**Clip elision: on at every scale while LOD is on** (`View::options()`, user decision
+2026-11-30). A clipping node's layer is skipped when every visible child's culling extent
+(shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box rounded
+by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and text
+descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are not
+known when this is precomputed, and the label runs past a small node). It is not
+guaranteed byte-identical (antialiasing at touching edges, layer compositing rounding), so it
+is tied to LOD being on (`set_lod(n)`, n > 0: every viewer preset except Off) and stays off
+for export, the `vello_cpu` PNG and the parity captures (`set_lod(0)`). Measured with elision
+forced on every path: CPU bench hashes all change (random scenes: max channel diff 2, 0.015%
+of pixels), while `parity.mjs --gpu` keeps all 308 digests: its fixtures have clipping nodes
+in only 2 cases and none of those clips is elidable, so parity does not exercise it.
+
+**Also gated by LOD** (on and scale < 0.5): the frame backdrop shadow is not drawn when its
+device blur (sigma 10 × scale) is below 0.5 px.
+
+**Stats.** `DrawStats` and `lastRender` report `visited` (nodes the walk tested: hidden, culled,
+collapsed and drawn) and `collapsed` (stand-ins drawn, counted at their root); `nodes` counts
+only fully drawn nodes. `layers` now counts every pushed layer: clip layers of nodes and
+images, shadow cut-outs and blurs, dash clips and stroke-wedge clips, plus opacity layers
+(before Task 52 image clips and the shadow, dash and wedge layers were missing). On the
+400-frame bench board at Fit with LOD off that is 27,633 (27,232 clip + 401 opacity).
+
+**Known limit.** Collapse prunes subtrees, so dense content that is flat (many direct children
+of one node) or drawn at scale ≥ 0.5 still costs O(visible nodes) per draw, by design. Phase 3
+plans grouping runs of consecutive children for flat trees.
+
+**Threshold.** The engine draws a subtree smaller than N device px on screen as one stand-in
+rect; it applies its bands, ramp and 0.5 scale gate to N. The main thread picks N
+(`web/src/engine/lodSetting.ts`; workers have no `screen` or `devicePixelRatio`) and sends it
+to the worker as `{type: "lod", collapseBelowPx: N}` (0 = full detail), before or after the
+worker starts; the worker calls `engine.set_lod(N)` (wasm, `f32` device px) and redraws once.
+
+- Default: D = `screen.width` × `screen.height` × `devicePixelRatio`²; auto N = clamp(round(
+  sqrt(D / C)), 8, 64) with C = 5,000 (to be tuned in phase 2): 20 px at 1920×1080 DPR 1, 32 px
+  at 1440×900 DPR 2, 54 px at 2560×1440 DPR 2, 64 px (the clamp) at 2880×1800 DPR 2 and above.
+- Presets (the "Level of detail" select after Fit in the zoom controls of the Vello view,
+  `web/src/components/LodControl.tsx`): Detail ×0.5, Balanced ×1 (default), Fast ×2, Off (0,
+  always full detail; its note says it may be slow on large boards). N = round(auto N × preset
+  × rate factor); the rate factor is sqrt(maxDrawHz / 60) above 60 draws/s (√2 at
+  `VITE_FAGENT_MAX_DRAW_HZ=120`, since draw cost ∝ 1/N²) and 1 otherwise, `display` included.
+- `localStorage["fagent.viewer.lod"]` keeps the preset *name*, not px, so the default follows
+  the screen when the window moves to another monitor; one setting per browser, not per project.
+  Every access is in try/catch; an unreadable, blocked or unknown value reads as `balanced`.
+- N is recomputed on a preset change, on a `devicePixelRatio` change (`matchMedia`
+  `(resolution: <dpr>dppx)`, re-armed after each change) and on window resize
+  (`web/src/engine/useEngineLod.ts`); an unchanged N is not resent.
+- `?lodPx=<n>` (device px, 0–4096; 0 = off) pins N for tests and benchmarks and beats every other
+  source; the select is disabled while it is set and shows the pinned value ("Pinned: 32 px",
+  "Pinned: off" for 0). The trigger is named and titled "Level of detail: <value>".
+- Diagnostics: `fagentEngine.lodPx()` (last N sent), `fagentEngine.status().lod`
+  (`{collapseBelowPx}`), and `lastRender.visited` / `collapsed` / `layers` (`RenderStats` in
+  `protocol.ts`).
+
+**Draw cap.** Camera redraws are capped so each draw keeps a ~16 ms budget on a high-refresh
+display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in `workerRuntime.ts`);
+layout redraws are an urgent exception (below). The cap is a fixed-timestep accumulator, as in a
+game loop (the user's rule, 2026-11-30): the worker still runs every animation frame and draws
+only inside it, each frame adds its elapsed time (from the frames' timestamps) to the
+accumulator, and a pending camera is drawn when the accumulator reaches the budget
+(1000 / maxDrawHz) less a tolerance of a quarter of the measured frame interval (at most a
+quarter of the budget); the draw then takes one budget out and the remainder carries over. The
+average rate is therefore min(display, maxDrawHz), and the gap alternates between the two
+nearest whole numbers of frames. The tolerance absorbs timestamp jitter (with ±0.5 ms per
+timestamp, two 120 Hz frames can add up to 1 ms less than 1/60 s, which would otherwise skip to
+a third frame); it only shifts which frame draws, never the average, since a draw always takes
+a whole budget out. Simulated rates (3 s of a continuous pan; exact and ±0.5 ms jittered
+timestamps give the same rates and gap ranges):
+
+| Display | Cap 60: draws/s | Frames per draw | Cap 120: draws/s | Frames per draw |
+| --- | --- | --- | --- | --- |
+| 60 Hz | 60 | 1 | 60 | 1 |
+| 90 Hz | 60 | 2, 1, 2, 1 … | 90 | 1 |
+| 100 Hz | 60 | 2, 2, 1 … | 100 | 1 |
+| 120 Hz | 60 | 2 | 120 | 1 |
+| 144 Hz | 60 | 3, 2, 2, 3, 2 … (avg 2.4) | 120 | 2, 1, 1, 1, 1 … (avg 1.2) |
+| 165 Hz | 60 | 3, 3, 3, 2 … (avg 2.75) | 120 | 2, 1, 1, 2, 1, 1, 2, 1 … (avg 1.375) |
+
+So the rate is a flat 60/s on average, but where the display rate is not a multiple of the cap
+the intervals are uneven (at 144 Hz 20.8 and 13.9 ms, at 90 Hz 22.2 and 11.1 ms).
+
+- Credit does not build up into a burst: when a draw was already allowed and not taken (nothing
+  pending), after idle, or after a late frame (longer than 1.5 measured frame intervals: a slow
+  draw, GC), the accumulator is capped at one budget, so the schedule restarts from the next
+  draw instead of catching up. It stays within [−budget, budget].
+- The frame interval is the shortest of the last 16 gaps between consecutive worker animation
+  frames (2–100 ms; 60 Hz until frames were seen); it sets the late-frame limit and is reported
+  in `status().pacing.frameMs`.
+- The first draw after idle is immediate; a held redraw stays pending and is drawn at a later
+  frame, so the last camera of a gesture is always drawn (at most one draw gap later).
+- While a sync computes frames the worker gets no animation frames. A camera the cap holds back
+  at a yield between two frame computations is not left for the next yield (after the next
+  frame's computation, which can take seconds): the yield waits on a timer until the
+  accumulator would reach the threshold (`DrawCap.wait`, at most one budget; same accounting)
+  and draws it before the next frame computes.
+- Urgent draws are not capped: a layout message (drawn at once, so a page switch replaces the
+  old page before a following sync computes), the last draw of a sync (`render(true)` before
+  `synced`), the first draw on a new surface (`drawAttached`) and paced load progress
+  (`FramePacer`). Each counts as a draw by restarting the budget (`DrawCap.restart`: the
+  accumulator goes to 0), so the next camera waits one budget from it and the cap is not
+  exceeded right after. Taking a whole budget out instead would hold a camera up to two budgets
+  after a burst of urgent draws (a layout, then a load's first frame).
+- `VITE_FAGENT_MAX_DRAW_HZ` (build time, `web/src/vite-env.d.ts`): `60` (default), `120`, or
+  `display` (no cap, every animation frame). `?maxDrawHz=<n|display>` overrides it for one page
+  load (any number 1–1000; anything else falls back to the build option, then 60). The page
+  sends the value with each `attach` message (`maxDrawHz`, omitted when 60);
+  `fagentEngine.status().pacing` reports `{maxDrawHz, frameMs}` (0 = no cap).
+- No 120 Hz or 144 Hz display was available: the 120 Hz+ behaviour is covered by unit tests
+  only (`web/tests/draw-cap.test.ts` simulates 60, 90, 100, 120, 144 and 165 Hz frames with and
+  without jitter: average rates within 1%, gaps, late frames, idle, urgent draws; and
+  `engine-runtime-pacing.test.ts` runs the worker at 120 Hz: the cap, urgent draws within 8 ms
+  of a camera draw, and a held camera during a load).
 
 ### Measurements — 2026-11-17
 
@@ -908,6 +1064,294 @@ The fat build was faster on `compute` and `synced` in all six rounds (about −3
 draw is unchanged. Not tried: `wasm-opt` (binaryen is not in the toolchain), another allocator,
 `FxHash`.
 
+### Measurements — 2026-11-30 (Fit draw split, Task 52 phase 0)
+
+Where a Fit draw's encode time goes, before any level-of-detail change (`main` at `96367eb`).
+`paint_bench --split` (`crates/engine-wasm/examples/paint_bench/split.rs`) builds the
+`--frames 400` board (405 frames, 56,069 scene nodes) and runs the engine's `draw` at Fit
+(2880×1800, device scale 0.0131, greeking and analytic shadows on) through four painters,
+interleaved per run, each with its own context: a counting null painter (**walk**: tree walk,
+culling, cache lookups, per-draw geometry; Vello does nothing), `vello_cpu` with every layer
+dropped, `vello_cpu` with only clip layers dropped, and the full `vello_cpu` draw. **Strips** =
+no-clip − walk (flattening, strip generation and coarse binning of every fill), **clip layers**
+= full − no-clip (the clip paths' own strips plus layer bookkeeping). Fine rasterization
+(`flush` + `render`) is not part of encode. The full variant's image has the same SHA-256 as
+the normal bench's `fit_all`. Apple M5, release build, load average 4–7 (other work running),
+four rounds of 41 runs; p50 (p95) of the median round, range of round p50s, ms:
+
+| Part | p50 (p95) | Round p50s | Share |
+| --- | --- | --- | ---: |
+| Walk (null painter) | 4.64 (5.04) | 4.14–5.03 | 25% |
+| Strips (fills) | 8.67 | 7.63–9.46 | 47% |
+| Clip layers | 5.31 | 4.62–5.81 | 26–29% |
+| Opacity layers | ~0 | −0.06–0.06 | 0% |
+| **Full encode** | **18.61 (19.91)** | 16.39–20.30 | 100% |
+
+Per draw the encoder asks for 23,634 paths (600,805 path elements), 43,654 rects (mostly
+greeked bars), 6,012 blurred rects (analytic shadows), 27,232 clip layers and 401 opacity
+layers. `DrawStats.layers` reports 21,224, so 6,409 clip layers (the clip `draw_image` always
+pushes) are not counted today.
+
+In the browser (Google Chrome 158 new headless, WebGPU, 1440×900 at DPR 2, Layers closed; one
+page of 400 screens from the `engine-load` fixture on a temporary backend; a 150-step pan of
+±15 CSS px at the initial view, device scale 0.04, 260 of 400 frames in view: ~32.6k nodes,
+~12.6k layers, ~23.9k greeked bars per draw; render reports from a wrapped `Engine.render`,
+138 draws): encode 24.9 ms p50 / 30.4 p95, submit 9.4 / 11.4, encode + submit 34.4 / 42.0.
+No per-part split was taken in the browser: the release module keeps its `name` section, so a
+CDP worker CPU profile is possible but was not run in phase 0. `vello_gpu` builds strips with
+the same `vello_common` code as `vello_cpu`, so the native shares should carry over to its
+encode; submit adds about a quarter on top.
+
+Conclusion: strip generation is the largest part (~47%); with the clip layers' own strips,
+Vello-side work is ~3/4 of encode and the walk ~1/4. Collapsing subtrees removes all three
+(fewer nodes visited, paths and layers), so phase 1 goes ahead as planned.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41
+```
+
+### Measurements — 2026-11-30 (node LOD, Task 52 phase 1)
+
+Same bench and machine as phase 0 (`--frames 400 --split`, Fit at 2880×1800, device scale
+0.0131, far below the ramp, so N applies in full), one round of 41 runs each with load
+average 6–8, so absolute times are higher than in phase 0; compare within the table. Encode
+only (no fine rasterization), ms:
+
+| Fit, 405 frames | LOD off | N = 20 | N = 32 |
+| --- | ---: | ---: | ---: |
+| Nodes visited | 56,069 | 2,805 | 405 |
+| Drawn in full / stand-ins | 56,069 / 0 | 400 / 2,405 | 0 / 405 |
+| Layers / greeked bars | 27,633 / 38,444 | 0 / 0 | 0 / 0 |
+| Paths asked | 23,634 | 400 | 0 |
+| Walk p50 | 7.51 | 0.07 | 0.02 |
+| **Full encode p50 (p95)** | **30.19 (42.42)** | **0.50 (0.78)** | **0.10 (0.23)** |
+
+LOD off keeps the phase 0 image hashes (`paint_bench --frames 400`), and with LOD on the
+`dpr2_frame1` (scale 2) and export hashes are unchanged. `layers` with LOD off is higher than
+phase 0's 21,224 because image clips and the shadow, dash and stroke-wedge layers are now
+counted (26,029 when these times were measured with image clips only; 27,633 after the review
+fix that counts the other three: only the count changed, not the work). `Prepared` grows by
+8.7% (424 → 461 bytes per node) for the stand-in rects, longest sides, colors and clip flags.
+
+Browser (`npm --prefix web run test:engine-board`, Google Chrome 158 new headless, WebGPU,
+1440×900 at DPR 2, Layers closed; the 12-frame / 4,944-node board at Fit, device scale 0.189,
+so the ramp halves N; `?lodPx=` pinned; encode/submit from `lastRender` over a 60-step pan,
+48–58 distinct draws; load average ~6), ms p50 / p95:
+
+| Fit, 12 frames | `lodPx=0` | `lodPx=20` | `lodPx=32` (default here) |
+| --- | ---: | ---: | ---: |
+| Visited / stand-ins | 4,944 / 0 | 4,944 / 0 | 4,944 / 960 |
+| Layers | 1,572 | 1,560 | 1,560 |
+| Encode | 20.5 / 24.9 | 17.2 / 20.1 | 15.1 / 18.1 |
+| Submit | 4.4 / 7.2 | 3.5 / 4.8 | 4.0 / 6.4 |
+
+An earlier run of the same harness gave encode 11.1 / 17.6, 11.9 / 14.5 and 11.6 / 13.0 ms, so
+on this board the differences are within machine noise. Its subtrees are 10 px or more at Fit
+(N/2 = 10 px at `lodPx=20` collapses nothing; at 32 the 960 stand-ins are leaves, so nothing
+fewer is visited); only clip elision (12 layers) and the backdrop shadow skip apply. The board
+that LOD targets is the 400-frame one above; its browser numbers come with phase 3
+(`web/tests/engine-lod.mjs`). The harness now fails under `--strict` unless `lodPx=32` collapses
+at Fit and `lodPx=0` does not.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41 --lod 20
+FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
+```
+
+`paint_bench` LOD flags (`crates/engine-wasm/examples/paint_bench/main.rs`):
+
+- `--lod PX` sets the viewer's node LOD (`set_lod`) on the board views, never on the export
+  views; without it LOD is off, as in the viewer default.
+- `--own-fill` draws stand-ins in their own fill only, for comparison images.
+- `--elide-clips-always` elides clips with LOD off too, on every view, export views included
+  (an experiment: the viewer elides clips only while LOD is on).
+- `--compare DIR` (phase 2, `compare.rs`) writes LOD comparison images, contact sheets,
+  `summary.json` and `summary.md` into DIR; keep DIR outside the repository. Nothing else is
+  written to disk.
+
+### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
+
+**Child groups (A9, `crates/paint-vello/src/groups.rs`).** A parent with more than 64
+children gets groups over runs of consecutive children in paint order (at most 64 per group,
+then groups of groups until a level has at most 64 entries), built once in `Prepared`. Each
+group keeps the bounding box of its painting members' culling extents and the union of
+their stand-in rects, with a coverage color: Σ (member stand-in area × premultiplied
+stand-in color) over the group rect's area, kept as an unnormalised sum while building so a
+group of groups adds its members' sums. That is exact for members side by side (a run in a
+list or grid) and clamped to alpha 1 (channels scaled with it) where members overlap.
+Compositing each member source-over by its area share instead treats the members as placed
+at random and undercounts side-by-side runs, more at each level: on `flat_list_200k` (40 × 24
+cells, 16 columns) a run covers 67.4% of its rect and a group of 64 runs 63.2%, which that
+model drew at alpha 0.49 and 0.37 and the sum draws at 0.674 and 0.632 (unit test
+`touching_members_keep_their_coverage_at_every_group_level`). Node stand-ins composite their
+children with the same additive rule (above), so a grouped parent collapses to the color its
+groups showed. The walk tests a parent's top-level groups, then opens only those it needs:
+
+- Culling applies with LOD on and off. A group's extent contains every painting member's
+  extent (hidden and zero-opacity members are left out, a member with a NaN coordinate makes
+  its group always tested), and the culling test is monotone in the extent, so a culled group
+  only skips members that would have been culled one by one: the draw calls are unchanged.
+  LOD-off pixels stay byte-identical: `paint_bench --scale` renders each flat fixture with
+  and without groups (`Prepared::from_nodes` vs `from_nodes_without_lod`) in a 480 × 300
+  device at Fit, scale 0.1 and 1 centered and 0.37 at a corner, asserts equal pixels and
+  prints `sha256 scale_<fixture>_groups_lod_off`; unit tests compare recorded draw calls and
+  `vello_cpu` pixels against the ungrouped walk. (The `--frames 400` board has no parent with
+  more than 64 children, so its unchanged hashes do not exercise groups.)
+- Collapse applies with LOD on only (coverage stand-ins; the own-fill comparison variant
+  collapses members one by one). A group whose stand-in's longest side × decision scale is
+  below N is drawn as one `fill_rect` in its run's place. This is the node rule applied to the
+  run as a node without paint of its own: the group's rect contains each member's, so a group
+  collapses only when every member would have collapsed, paint order is kept at run
+  granularity, and the image changes only inside a region already below N (one averaged rect
+  instead of the members' rects).
+- `visited` (and `EncodeStats::groups`) now counts the groups tested as well as nodes;
+  `culled` and `collapsed` count groups at their root like subtrees.
+
+**Fixtures.** `paint_bench --scale` builds four boards in memory, inserted per frame through
+`Model::insert_scene` (no compute): `nested_200k` (453 landing-page frames of 442 nodes: a
+1440 px clipping frame, 9 sections of 8 cards with strokes, shadows, clips, greeked text and
+buttons) and `nested_1m` (2,263 such frames); `flat_list_200k` (one frame, 200k direct 40 × 24
+children in 16 columns) and `flat_grid_200k` (the same in 448 columns, a square grid).
+
+**Walk and encode.** 2880×1800 device, Fit and device scale 0.1 centered, `set_lod` pinned
+(what `?lodPx=` does); encode = `draw` into `vello_cpu` (strips included, no rasterization),
+21 runs. The load average was 20–30 (other jobs on the machine), so times are noisy; counts are
+exact. Rerun on the flat and nested 200k fixtures after the group and child color fix
+(coverage sums): every count is unchanged (colors do not decide what collapses), and the
+flat list at Fit with N = 32 still encodes in 0.03 ms.
+
+| Fixture, view | LOD px | Visited | Stand-ins | Drawn | Layers | Encode p50 (p95) ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nested 200k, Fit 0.044 | off | 200,226 | 0 | 200,226 | 18,120 | 183.1 (288.0) |
+| | 20 | 37,146 | 32,616 | 4,530 | 0 | 21.4 (38.8) |
+| | 32 | 37,146 | 32,616 | 4,530 | 0 | 21.8 (31.0) |
+| nested 200k, 0.1 | off | 44,782 | 0 | 43,942 | 4,026 | 49.5 (81.3) |
+| | 20 | 37,642 | 28,560 | 8,242 | 3,570 | 37.4 (42.5) |
+| | 32 | 9,082 | 7,140 | 1,102 | 0 | 4.5 (5.2) |
+| nested 1M, Fit 0.021 | off | 1,000,246 | 0 | 1,000,246 | 90,520 | 464.9 (685.6) |
+| | 20 | 185,566 | 162,936 | 22,630 | 0 | 50.9 (60.7) |
+| | 32 | 22,630 | 20,367 | 2,263 | 0 | 9.6 (11.6) |
+| nested 1M, 0.1 | off | 44,814 | 0 | 44,496 | 4,053 | 32.4 (34.6) |
+| | 20 | 37,572 | 28,968 | 8,286 | 3,621 | 42.6 (49.9) |
+| | 32 | 8,604 | 7,242 | 1,044 | 0 | 4.8 (5.9) |
+| flat list 200k, Fit 0.0045 | off | 203,175 | 0 | 200,001 | 1 | 62.8 (87.7) |
+| | 20 | 3,175 | 3,125 | 1 | 0 | 0.33 (0.41) |
+| | 32 | 50 | 49 | 1 | 0 | 0.03 (0.03) |
+| flat list 200k, 0.1 | off | 9,266 | 0 | 9,009 | 1 | 2.9 (3.6) |
+| | 20 / 32 | 9,266 | 9,008 | 1 | 0 | 1.1 (1.3–1.5) |
+| flat grid 200k, Fit 0.126 | off | 203,175 | 0 | 200,001 | 1 | 85.0 (89.1) |
+| | 20 / 32 | 203,175 | 200,000 | 1 | 0 | 21.5–31.4 (34.2) |
+| flat grid 200k, 0.1 | off | 203,175 | 0 | 200,001 | 1 | 53.9 (67.0) |
+| | 20 / 32 | 203,175 | 200,000 | 1 | 0 | 23.0–23.8 (24.4–25.9) |
+
+"Visited" with LOD off includes the 3,174 groups of the flat frame (all in view at Fit).
+
+**The bound on `visited` (AC 5).** Below the gate every node drawn in full has a stand-in at
+least N device px long at the band scale, and `visited` is the roots plus, for each node
+drawn in full, the entries its child loop tests: its children, or for a grouped parent the
+groups it opens and the members of the opened runs (at most 64 per open group). So `visited`
+depends on how many nodes at least N px long are in view and on their child counts, not on
+the board's node count:
+
+- At scale 0.1 the viewport bounds it: 37.6k / 9.1k (N = 20 / 32) on the 200k board and
+  37.6k / 8.6k on the 1M board.
+- At Fit it holds where the frames' children collapse: at N = 32 the 1M board visits fewer
+  nodes than the 200k board (22.6k vs 37.1k). At N = 20 it does not on these boards: the 1M
+  board's 2,263 frames × 9 sections stay at least 20 px long (31 × 6.6 device px strips), so
+  each of their cards is tested (185.6k, 5× the 200k board). Thin strips are the weak case of
+  the longest-side rule (A1); an area- or short-side-based rule would collapse them, which is
+  the user's decision.
+- The target of at most 5,000 visited at Fit is met by the list (3,175 at 20, 50 at 32), not
+  by the nested boards (22.6k–185.6k) or the square grid (203k).
+
+**Known limits (A10).** Dense flat content at device scale ≥ 0.5 stays O(visible nodes) by
+design: nothing collapses at or above the gate, and groups only cull. Below the gate, groups
+of consecutive children bound a flat frame only where consecutive children are spatially
+compact (a list, a narrow grid, an imported drawing). In a wide row-major grid a run is a
+one-cell-high strip that is never below N, so the walk stays O(visible children)
+(`flat_grid_200k`: 200k stand-ins at Fit, 21–31 ms). Grouping across paint order would need
+proof that the children do not overlap; it is not done.
+
+**`Prepared` cost (AC 7).** Every frame's `Prepared` built afresh (no node path built yet;
+paths built by draws add the same to both, and fewer with LOD on), with and without the
+level-of-detail data (stand-ins and groups; `Prepared::from_nodes_without_lod` has the same
+fields as `main`'s `Prepared`), build p50 over 21 runs:
+
+| Fixture | Nodes | Build ms without → with LOD | Heap MB without → with LOD | LOD bytes / node |
+| --- | ---: | --- | --- | ---: |
+| nested 200k | 200,226 | 90.9 → 124.4 (+37%) | 26.79 → 31.79 (**+18.7%**) | 25.0 |
+| nested 1M | 1,000,246 | 203.5 → 238.4 (+17%) | 133.82 → 158.83 (**+18.7%**) | 25.0 |
+| flat 200k (list, grid) | 200,001 | 48.4–49.3 → 71.1–76.8 (+47–56%) | 25.30 → 30.55 (**+20.8%**) | 26.3 |
+
+Stand-in colors are kept as premultiplied RGBA8 (4 bytes per node instead of a 16-byte
+`f32` color; each stored channel is within half an 8-bit step, and drawn over a background
+the color and alpha errors add, so the output can be off by about one step). With `f32` colors the
+flat fixture measured +30.3% (38.3 bytes per node), over the 25% limit. The other deferred
+packing, `f32` culling extents, is not needed for the limit and stays deferred: rounding the
+extents outward would keep culling conservative but is not guaranteed to keep LOD-off
+pixels byte-identical.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --scale --runs 21
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --scale --fixture nested_1m
+```
+
+### Measurements — 2026-11-30 (browser LOD boards, Task 52 phase 3)
+
+`web/tests/engine-lod.mjs` on a temporary release backend, renderer=vello on WebGPU, 1440×900 at
+DPR 2 (screen 1440×900, so the default N is 32 px, the same as `lodPx=32`), 60/s draw cap (the
+default; measured frame interval 16.6 ms). Boards are seeded from two component masters (Card,
+6 nodes; Section, a heading and 8 Card instances, 50 nodes expanded): 50k = 490 screens of 2
+Sections (49,980 nodes, 1,978 operations in 4 batches, 1–3 s), 200k = 980 screens of 4 Sections
+(197,960 nodes, 5,898 operations in 12 batches, 2–5 s). A 1M board cannot be seeded: the server
+caps a project at 200,000 expanded nodes (`MAX_NODES`), so 1M has native numbers only. Inputs
+are 16.7 ms apart: a 120-move pointer pan at Fit and 300 wheel steps from Fit (zoom 0.0147 and
+0.0069) to 100%. Draw = worker `renders` time per image (encode + submit + transfer, an upper
+bound of encode + submit), ms p50 / p95; images = camera updates shown exactly; latency = input
+event to image arrival on the main thread, p95 ms. Machine load average 11–30 (other builds).
+
+| Board | N | Gesture | Chrome 158: draw · images · latency | Chromium 156: draw · images · latency |
+| --- | --- | --- | --- | --- |
+| 50k | 32 | pan at Fit | 0.7 / 0.8 · 100% · 28 | 1.5 / 2.1 · 100% · 32.5 |
+| 50k | 32 | zoom | 7.1 / 10.4 · 100% · 43.5 | 10.4 / 15.8 · 100% · 47.5 |
+| 50k | default | pan at Fit | 0.7 / 0.9 · 100% · 32.8 | 0.9 / 1.3 · 100% · 31.8 |
+| 50k | default | zoom | 6.7 / 10.1 · 100% · 42.8 | 8.4 / 14.5 · 100% · 45.0 |
+| 50k | 0 (off) | pan at Fit | 59.9 / 62.2 · 30% · 90 | 71.8 / 75.4 · 35% · 118 |
+| 50k | 0 (off) | zoom | 11.9 / 45.3 · 97% · 94 | 13.3 / 57.9 · 97% · 107 |
+| 200k | 32 | pan at Fit | 1.3 / 1.7 · 100% · 37 | 1.0 / 1.2 · 100% · 33.1 |
+| 200k | 32 | zoom | 3.3 / 14.3 · 100% · 46.7 | 2.9 / 10.7 · 100% · 44.2 |
+| 200k | default | pan at Fit | 1.3 / 1.9 · 100% · 33.4 | 1.0 / 1.5 · 100% · 33.4 |
+| 200k | default | zoom | 2.7 / 12.5 · 100% · 45.8 | 2.7 / 14.8 · 100% · 46.5 |
+| 200k | 0 (off) | pan at Fit | 234 / 256 · 8% · 323 | 214 / 241 · 10% · 390 |
+| 200k | 0 (off) | zoom | 2.6 / 63.4 · 87% · 127 | 2.3 / 78.6 · 84% · 127 |
+
+At Fit every screen is one stand-in (visited = collapsed = frames: 490 and 980, no layers) and
+a pan draws in 1–2 ms. AC 6 passes on both runs above. The pan at Fit has wide margins; the
+zoom does not: its p95 draw is 10–16 ms (over the ~12 ms internal target in most rows) and its
+latency p95 43–48 ms. An earlier Chromium run at load average 16–30 missed AC 6 on the 200k zoom
+(`lodPx=32` draw p95 21.8 ms and latency p95 56.5 ms; default latency p95 51.6 ms). The slowest
+zoom draws (17–35 ms) sit just above device scales 0.031 and 0.125 (powers of two, so band
+edges), plus single ones near the 0.5 gate on the 50k board.
+
+The first load of the 200k board in a fresh context (cold scene cache, 11–13 s) fell back to
+WebGL2 in four of five runs (Chrome and Chromium): `WebGPU unavailable: renderer probe timed out` (the 3 s probe in
+`workerRuntime.ts`). The harness reports that load separately and measures warm loads.
+
+The harness does not rebuild its native inputs: build the release server and the engine wasm
+from the checkout under test first (it falls back to the debug server when there is no release
+one). `summary.json` records the sha256 of the server binary and of the engine wasm it ran. Every
+row but `lodPx=0` is judged; a row also fails when the engine reports a threshold other than the
+requested one, a gesture's last camera is never drawn, or the worker's draw history (only
+its newest draws) no longer reaches back before a gesture, and `--strict` fails a run that
+judged no row.
+
+```bash
+cargo build --release --locked -p fagent-server
+npm run build:engine-wasm
+FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-lod -- --strict   # fails on AC 6
+npm --prefix web run test:engine-lod -- --boards 50k --lod 32
+```
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
@@ -930,7 +1374,11 @@ draw is unchanged. Not tried: `wasm-opt` (binaryen is not in the toolchain), ano
   is a miss, a manifest hit is written again, an oversized record is counted apart, a font
   failure of a superseded sync or of a font only a record lists is not remembered; LRU
   eviction, restored-frame pacing (the first computed frame after restored ones goes at once),
-  the font cache with its byte bound, a retried open and a put over quota).
+  the font cache with its byte bound, a retried open and a put over quota). Task 52 adds
+  `draw-cap.test.ts` (simulated 60/90/100/120/144/165 Hz frames: draw rates, immediate first draw,
+  trailing draw, urgent draws, `maxDrawHz` parsing), `lod-setting.test.ts` (formula, clamp,
+  presets, the 120/s factor, `?lodPx=`, storage with a throwing `localStorage`) and worker and
+  client cases for the cap and the `lod` message.
 - `npm --prefix web run test:engine-cache` (`engine-cache-browser.mjs`, real Chromium IndexedDB;
   `FAGENT_TEST_CHANNEL=chrome` for Chrome): one read transaction, misses and damaged records or
   manifests, LRU with touched records (also touched and added in one batch at capacity, with no
