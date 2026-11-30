@@ -3,12 +3,10 @@
 //! same device and queue). The board target is registered once as an egui native
 //! texture and re-pointed when it is recreated.
 use crate::gpu::Gpu;
-use crate::stats::Samples;
 use crate::tabs::{Camera, Tabs};
 use crate::vello_target::{ms, VelloTarget};
 use egui::TextureId;
 use fagent_engine_wasm::View;
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const CLEAR: wgpu::Color = wgpu::Color {
@@ -39,10 +37,9 @@ pub struct Painter {
     board: TextureId,
     pub shown: Option<Shown>,
     pub draws: usize,
-    /// Encode + submit, CPU side, per board draw.
-    pub draw_ms: Samples,
-    /// Submit → GPU done of the last board draw (`on_submitted_work_done`).
-    pub gpu_done_ms: Arc<Mutex<f64>>,
+    /// CPU time of the last board draw: `draw` encode + `vello_gpu` render + submit
+    /// (GPU completion is not waited for; `--parity` measures that).
+    pub last_draw_ms: f64,
 }
 
 impl Painter {
@@ -61,8 +58,7 @@ impl Painter {
             board,
             shown: None,
             draws: 0,
-            draw_ms: Samples::default(),
-            gpu_done_ms: Arc::new(Mutex::new(0.0)),
+            last_draw_ms: 0.0,
         }
     }
 
@@ -116,20 +112,16 @@ impl Painter {
         {
             Ok(_) => {
                 self.draws += 1;
-                self.draw_ms.push(ms(t.elapsed()));
-                let slot = self.gpu_done_ms.clone();
-                gpu.queue.on_submitted_work_done(move || {
-                    if let Ok(mut v) = slot.lock() {
-                        *v = ms(t.elapsed());
-                    }
-                });
+                self.last_draw_ms = ms(t.elapsed());
                 self.shown = Some(next);
             }
             Err(e) => eprintln!("board draw: {e}"),
         }
     }
 
-    /// Tessellated egui output into the surface texture, then present.
+    /// Tessellated egui output into the surface texture, then present. egui sends each
+    /// texture update and free once, so both are applied whether or not a surface texture
+    /// is available. Returns true when the frame was skipped and should be redrawn.
     pub fn paint(
         &mut self,
         gpu: &Gpu,
@@ -138,17 +130,38 @@ impl Painter {
         jobs: &[egui::ClippedPrimitive],
         textures: &egui::TexturesDelta,
         ppp: f32,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        for (id, deltas) in &textures.set {
+            for delta in deltas {
+                self.egui
+                    .update_texture(&gpu.device, &gpu.queue, *id, delta);
+            }
+        }
+        let result = self.present(gpu, surface, config, jobs, ppp);
+        for id in &textures.free {
+            self.egui.free_texture(id);
+        }
+        result
+    }
+
+    fn present(
+        &mut self,
+        gpu: &Gpu,
+        surface: &wgpu::Surface<'_>,
+        config: &wgpu::SurfaceConfiguration,
+        jobs: &[egui::ClippedPrimitive],
+        ppp: f32,
+    ) -> Result<bool, String> {
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 surface.configure(&gpu.device, config);
-                return Ok(());
+                return Ok(true);
             }
-            // Occluded or timed out: skip this frame; the next redraw tries again.
+            // Occluded or timed out: skip; the window redraws when it is exposed again.
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
-                return Ok(())
+                return Ok(false);
             }
             other => return Err(format!("surface: {other:?}")),
         };
@@ -157,12 +170,6 @@ impl Painter {
             size_in_pixels: [config.width, config.height],
             pixels_per_point: ppp,
         };
-        for (id, deltas) in &textures.set {
-            for delta in deltas {
-                self.egui
-                    .update_texture(&gpu.device, &gpu.queue, *id, delta);
-            }
-        }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let extra = self
             .egui
@@ -190,10 +197,7 @@ impl Painter {
         }
         gpu.queue
             .submit(extra.into_iter().chain([encoder.finish()]));
-        for id in &textures.free {
-            self.egui.free_texture(id);
-        }
         gpu.queue.present(frame);
-        Ok(())
+        Ok(false)
     }
 }

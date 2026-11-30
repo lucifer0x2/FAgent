@@ -41,6 +41,8 @@ impl Diff {
 
 /// Straight RGBA8 comparison; `over_white` first composites both over white.
 pub fn compare(a: &[u8], b: &[u8], over_white: bool) -> Diff {
+    assert_eq!(a.len(), b.len(), "compared images differ in size");
+    assert_eq!(a.len() % 4, 0, "RGBA8 expected");
     let flat = |p: &[u8; 4]| -> [u8; 4] {
         if !over_white {
             return *p;

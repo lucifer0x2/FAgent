@@ -76,6 +76,11 @@ fn args() -> Args {
 
 fn main() {
     let args = args();
+    // The self-test saves a session file: never into the real OS config dir.
+    if args.self_test && std::env::var_os("FAGENT_DESKTOP_CONFIG_DIR").is_none() {
+        eprintln!("--self-test needs FAGENT_DESKTOP_CONFIG_DIR (a temporary directory)");
+        std::process::exit(2);
+    }
     if args.parity {
         match parity::run(args.screens, args.runs, args.out.as_deref()) {
             Ok(true) => {}

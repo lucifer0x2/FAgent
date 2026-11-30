@@ -52,6 +52,8 @@ pub struct App {
     pub computes: usize,
     pub self_test: Option<SelfTest>,
     pub started: Instant,
+    /// When egui asked for a delayed repaint.
+    repaint_at: Option<Instant>,
 }
 
 impl App {
@@ -72,6 +74,7 @@ impl App {
             computes: 0,
             self_test,
             started: Instant::now(),
+            repaint_at: None,
         }
     }
 
@@ -105,7 +108,7 @@ impl App {
         if let Some(session) = Session::load() {
             session.apply(&mut self.tabs);
             if let Some(test) = &mut self.self_test {
-                test.restored = Some(session == Session::of(&self.tabs));
+                test.saved = Some(session);
             }
         }
         let max_side = gpu.device.limits().max_texture_dimension_2d as usize;
@@ -195,9 +198,9 @@ impl App {
         println!("event shown");
     }
 
-    /// Tray "Quit" and self-test: save the session, drop the tray, leave the loop.
+    /// Tray "Quit" and self-test: drop the tray and leave the loop; `exiting` saves the
+    /// session (also reached by Cmd+Q and logout through the app menu).
     pub fn quit(&mut self, event_loop: &ActiveEventLoop) {
-        self.save_session();
         self.tray = None;
         event_loop.exit();
     }
@@ -230,7 +233,7 @@ impl App {
         let status = ui::Status {
             backend: gpu.describe(),
             draws: painter.draws,
-            last_draw_ms: painter.gpu_done_ms.lock().map_or(0.0, |v| *v),
+            last_draw_ms: painter.last_draw_ms,
             computes: self.computes,
         };
         let board_tex = painter.board_texture();
@@ -254,22 +257,29 @@ impl App {
             painter.update_board(gpu, &mut self.tabs, rect, f64::from(ppp));
         }
         let jobs = self.egui_ctx.tessellate(output.shapes, ppp);
-        if let Err(e) = painter.paint(
-            gpu,
-            surface,
-            &win.config,
-            &jobs,
-            &output.textures_delta,
-            ppp,
-        ) {
-            eprintln!("paint: {e}");
-        }
-        let repaint = output
+        let skipped = painter
+            .paint(
+                gpu,
+                surface,
+                &win.config,
+                &jobs,
+                &output.textures_delta,
+                ppp,
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("paint: {e}");
+                false
+            });
+        let delay = output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
-            .is_some_and(|v| v.repaint_delay.is_zero());
-        if repaint {
+            .map(|v| v.repaint_delay);
+        self.repaint_at = None;
+        if skipped || delay.is_some_and(|d| d.is_zero()) {
             win.window.request_redraw();
+        } else if let Some(d) = delay {
+            // egui asks for a later repaint (cursor blink, tooltips); `Duration::MAX` = never.
+            self.repaint_at = Instant::now().checked_add(d);
         }
     }
 }
@@ -343,14 +353,21 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.repaint_at.is_some_and(|at| at <= Instant::now()) {
+            self.repaint_at = None;
+            self.request_redraw();
+        }
         if self.self_test.is_some() {
             self.tick_self_test(event_loop);
+        } else if let Some(at) = self.repaint_at {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(at));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.save_session();
         println!(
             "event exiting uptime_ms={}",
             self.started.elapsed().as_millis()

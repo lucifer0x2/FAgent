@@ -10,6 +10,7 @@ const BOARD_BG: Color32 = Color32::from_rgb(0xe9, 0xed, 0xf2);
 pub struct Status {
     pub backend: String,
     pub draws: usize,
+    /// Encode + render + submit of the last board draw (CPU; GPU completion not waited for).
     pub last_draw_ms: f64,
     pub computes: usize,
 }
@@ -78,7 +79,7 @@ pub fn build(ui: &mut egui::Ui, shell: Shell<'_>) -> Option<Rect> {
     });
     egui::Panel::bottom("status").show(ui, |ui| {
         ui.label(format!(
-            "Local · Spike · MCP Off · wgpu {} · draws {} · last draw {:.1} ms · computes {}",
+            "Local · Spike · MCP Off · wgpu {} · draws {} · last board draw {:.1} ms CPU · computes {}",
             status.backend, status.draws, status.last_draw_ms, status.computes
         ));
     });

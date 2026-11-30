@@ -20,8 +20,8 @@ pub struct SelfTest {
     step: usize,
     at: Option<Instant>,
     before: Option<(Session, usize, usize)>,
-    /// Some(equal) when a saved session existed at launch and was applied.
-    pub restored: Option<bool>,
+    /// The session file found at launch (applied before the first draw).
+    pub saved: Option<Session>,
     pub failures: usize,
 }
 
@@ -64,9 +64,12 @@ impl App {
                 test.at = Some(now + Duration::from_millis(50))
             }
             0 => {
-                match test.restored {
-                    Some(ok) => {
-                        test.check("session_restore", ok, "saved session applied at launch")
+                // After the first draw, so a Fit applied by the UI shows up as a mismatch.
+                match test.saved.take() {
+                    Some(saved) => {
+                        let now = Session::of(&self.tabs);
+                        let detail = format!("after first draw: {now:?}");
+                        test.check("session_restore", now == saved, &detail);
                     }
                     None => println!("selftest session_restore skip no saved session"),
                 }
