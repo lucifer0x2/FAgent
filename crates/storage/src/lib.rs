@@ -30,6 +30,8 @@ mod revision_indexes;
 pub use memory::{NodeMemoryStats, ScopedRead};
 pub use revision_indexes::{RevisionIndexes, SharedSnapshot};
 mod migration;
+mod past;
+pub use past::{RevisionSnapshot, MAX_COMMIT_IMAGE_BYTES, MAX_REWIND_BYTES, MAX_REWIND_COMMITS};
 mod persistence;
 mod postgres;
 mod project;

@@ -109,6 +109,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         _ => Err(ApiError::new("UNKNOWN_TOOL", "Tool is not available")),
     }
 }
+/// A render of the latest revision (the HTTP scene route serves only that one).
 pub(crate) async fn scene(
     state: &AppState,
     project: String,
@@ -118,6 +119,19 @@ pub(crate) async fn scene(
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await?;
     state.jobs.enqueue_shared(&snapshot, request).await
+}
+/// A `render_frame` of `request.revision`: the latest through the reader capability, an
+/// earlier one on the full snapshot storage rebuilds within its window (Task 39). Both
+/// give the same job identity, so a past render reuses the job made when it was current.
+async fn render_at(state: &AppState, project: String, request: SceneRequest) -> Result<Value> {
+    let id = project.clone();
+    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
+    let revision = request.revision;
+    let at = reads::snapshot_at(state, &project, revision, latest, |s| s.snapshot.revision);
+    match at.await? {
+        reads::At::Latest(shared) => state.jobs.enqueue_shared(&shared, request).await,
+        reads::At::Past(snapshot) => state.jobs.enqueue(snapshot, request).await,
+    }
 }
 pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     let project = args["projectId"]
@@ -146,5 +160,5 @@ pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     object.insert("width".into(), viewport["width"].clone());
     object.insert("height".into(), viewport["height"].clone());
     let request = serde_json::from_value(args)?;
-    scene(state, project, request).await
+    render_at(state, project, request).await
 }

@@ -73,7 +73,7 @@ values are rejected. Unknown or malformed query fields return `INVALID_REQUEST`.
 Omit both `width` and `height` to use each frame's authored positive numeric size
 (fallback 800×600 per missing/non-numeric dimension; a root `height:"hug"` always
 follows its content), or supply both for a shared viewport. Existing render viewport/pixel budgets apply; theme/state are default,
-scale is one. An unavailable revision returns `REVISION_UNAVAILABLE` with `currentRevision`, the only revision that can be rendered.
+scale is one. The scene routes serve the latest revision only; another revision returns `REVISION_UNAVAILABLE` with `currentRevision` (`render_frame` renders past revisions; see "Past revisions" below).
 
 All selected frame inputs validate before queue admission. If the requested queue
 or retained job capacity cannot fit the batch, admission returns retryable
@@ -334,7 +334,7 @@ data that fails validation is still served, and a defect in it rejects a batch o
 batch changes it or a node that depends on it. Latest-revision full snapshots (`/snapshot`,
 export, `get_edit_context`) are copies of the resident project when its revision matches the
 database identity; a cold project is loaded on that read (load and admission, about 1 s at 200k
-nodes). Past revisions and `get_changes` read the database. A PostgreSQL identity carries no
+nodes). `get_changes` reads the database; a past revision (Task 39) rewinds the latest full snapshot with before-images read from the database. A PostgreSQL identity carries no
 asset readiness, so a binary deleted directly in the database stays "ready" for a resident
 project until it is reloaded (TTL, import, restart).
 
@@ -449,7 +449,7 @@ order, never sources or paths. A one-item call is the same canonical request as
 `import_asset`. History stores one internal `import_asset` entry per item, which bundle
 validation and `concurrent` accept.
 
-`render_frame` accepts either `{projectId,revision,frameId,viewport,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, `waitMs` without `jobId`, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status.
+`render_frame` accepts either `{projectId,revision,frameId,viewport,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, `waitMs` without `jobId`, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status. `revision` may be an earlier revision within the rewind window (see "Past revisions" below).
 
 Reusable masters, instance expansion, reference contexts and virtual read/write
 boundaries are specified in [Components and instances](COMPONENTS.md).
@@ -502,7 +502,7 @@ fails with `EMPTY_BOUNDS`.
 - `exportSettings` is a node prop (every kind except page): an array of 0–8 settings. `[]` clears it (or `update_node` `merge:true` with `null` removes the key). Two settings yielding the same file name, unknown keys (`constraint` → use scale/width/height, `type` → `format`) and formats other than `png` and `svg` are rejected with `field` `exportSettings[i]…`.
 - SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
 - The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
-- Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head), `PROJECT_NOT_FOUND`.
+- Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head; exports serve the latest revision only), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a `render_frame` PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up); so does an `export_nodes` PNG on `chromium`, while one on `vello` holds up to 64,000,000 (below). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - Exports above 16 Mpx ([Task 57](../tasks/57-large-frame-renders.md)): on `vello`, an `export_nodes` PNG may hold 64,000,000 device pixels (any frame that lays out exports at 2x), width at most 65,535. Up to 16,000,000 pixels it is one pass with unchanged bytes; above, it is drawn in full-width row bands of about 4 Mpx (a band grows, up to 16 Mpx, to hold every blurred shadow reaching its rows whole) and streamed into one PNG, so memory stays near one band instead of the whole image. The encoder stops at the bytes left in the job's 48 MiB and fails with the same `PIXEL_BUDGET` message; a band, overlaps included, never passes 16,000,000 px and all bands together draw at most 4× the image, so a very wide target with a very large shadow blur fails `PIXEL_BUDGET` ("A shadow blur this wide…") instead. `render_frame`, `get_design_context` viewports, the layout's CSS-pixel budget and `chromium` keep 16,000,000 in one pass with both sides at most 65,535 device px. A side over its limit (65,535; for a `vello` export only the width) fails at paint with `PIXEL_BUDGET`, `maxSide` and a `maxScale` within it. Render a larger frame with `export_nodes` on its root frame.
 - `GET /api/v1/jobs/{job}/files/{index}` serves a file with its MIME type and `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`; `FILE_NOT_FOUND` (404) for a wrong index or a render job, `IMAGE_NOT_READY` (409) while pending or failed, `EXPORT_EXPIRED` (410) once the files expired, `JOB_NOT_FOUND` (404) for an unknown job (including any job from before a server restart); both messages say to re-run `export_nodes`. `GET /api/v1/jobs/{job}` returns the export record (`kind:"export"`, `nodeId`, `files`, `expiresAt`, `provenance`, `readiness`; no `scene`, no `imageUrl`).
@@ -897,10 +897,24 @@ truncated, nextCursor, limits {nodes, bytes}
   and `field:"cursor"`: restart without cursor. The cursor carries a one-letter
   code and a six-hex-digit digest per bound field for this, and is shorter than the
   single hash it carried before, so page boundaries under a byte budget do not move.
-- Only the latest revision can be read, rendered or exported (older revisions are not
-  kept readable; Task 39). An explicit other `revision` on any read, `render_frame`,
-  `export_nodes` or the scene routes returns `REVISION_UNAVAILABLE` with
-  `currentRevision`, `field:"revision"` and a message naming the revision to use.
+- Past revisions (Task 39): `render_frame {revision}` and explicit-revision reads
+  (`find_nodes`, `get_outline`, `get_subtree`, `get_design_context`, the `list_*`
+  tools) work for any revision within a window below the current one. Storage keeps,
+  per commit, the previous stored row of every entity it wrote and rewinds the latest
+  snapshot with them (`StorageBackend::revision_snapshot`). A rewind applies at most
+  1,000 commits and 64 MiB of before-image text; a commit whose before-images exceed
+  16 MiB stores none, and commits written before database schema 6 or restored from a
+  bundle have none, so the window stops there. A past render gets the same job
+  identity (`sceneKey`) as a render made while that revision was current, so a cached
+  job is reused; a past read returns what the same read returned then, cursors
+  included. Asset rows are never rewound (an asset imported later is dropped, every
+  other one keeps its current row and readiness), and the project name, slug and
+  privacy are not revisioned. Each past read or render rebuilds and validates the
+  snapshot (no cache; see `TASK39-REPORT.md` for costs). A revision outside the
+  window returns `REVISION_UNAVAILABLE` with `currentRevision`, `oldestRevision`,
+  `field:"revision"` and a message naming the usable range. `export_nodes` and the
+  HTTP scene routes still serve the latest revision only: another `revision` returns
+  `REVISION_UNAVAILABLE` with `currentRevision` and a message saying so.
 - Text that holds private-use, format (Cf) or unassigned characters, such as an
   icon-font glyph U+E40D, is returned as raw UTF-8 like any text (a raw MCP
   `tools/call` over HTTP shows the bytes `EE 90 8D` in both `content` and

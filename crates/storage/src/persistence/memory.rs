@@ -1,25 +1,21 @@
 //! Persists the rows of a batch staged in memory. `Rows` lists only rows that
 //! differ from the base revision, so the stored text of every other row is
 //! untouched, as on the candidate path.
-use super::{begin, finish};
+use super::{begin, finish, CommitRow};
 use crate::*;
 use fagent_node_memory::Rows;
 
 impl Project {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn persist_memory(
         &self,
         conn: &mut Connection,
-        base: u64,
         rows: &Rows,
-        key: &str,
-        request_hash: &str,
-        ops: &Value,
+        commit: CommitRow<'_>,
         result: &BatchResult,
         metrics: &mut BatchMetrics,
     ) -> Result<()> {
         let time = Instant::now();
-        let tx = begin(conn, base)?;
+        let tx = begin(conn, commit.base)?;
         for id in &rows.deleted_nodes {
             tx.execute("DELETE FROM nodes WHERE id=?1", [id])?;
         }
@@ -47,6 +43,6 @@ impl Project {
         for n in &rows.notes {
             tx.execute("INSERT INTO notes(id,data_json) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json",params![n.id,serde_json::to_string(n)?])?;
         }
-        finish(tx, base, key, request_hash, ops, result, metrics, time)
+        finish(tx, commit, result, metrics, time)
     }
 }

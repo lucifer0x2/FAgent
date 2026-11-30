@@ -45,6 +45,12 @@ fn abrupt_exit_before_and_after_commit_and_retry_lost_response() {
         let s = p.snapshot().unwrap();
         assert_eq!(s.revision, u64::from(committed));
         assert_eq!(s.nodes.len(), if committed { 4 } else { 0 });
+        // Task 39: before-images commit with their history row or not at all.
+        let db = rusqlite::Connection::open(temp.path().join("fixture/db.sql")).unwrap();
+        let images: i64 = db
+            .query_row("SELECT count(before_json) FROM commits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(images, i64::from(committed));
         let retry = p
             .apply_batch(request(&p, 0, "lost-response", initial()))
             .unwrap();

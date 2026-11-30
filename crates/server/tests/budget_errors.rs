@@ -135,29 +135,41 @@ async fn revision_errors_name_the_latest_revision() {
     let s = Server::start().await;
     let p = s.project().await;
     assert_eq!(s.batch(&p, 0, design()).await["committedRevision"], 1);
-    let check = |value: &Value| {
+    let error_of = |value: &Value, text: &str| {
         let error = &value["error"];
         assert_eq!(error["code"], "REVISION_UNAVAILABLE", "{value}");
         assert_eq!(error["currentRevision"], 1, "{value}");
-        assert!(error["message"]
-            .as_str()
-            .unwrap()
-            .contains("only the latest revision (1)"));
+        assert_eq!(error["field"], "revision", "{value}");
+        assert!(error["message"].as_str().unwrap().contains(text), "{value}");
+        error.clone()
+    };
+    // Task 39: render_frame and reads rebuild past revisions; a revision outside the
+    // window names the usable range.
+    let window = |value: &Value| {
+        let error = error_of(value, "revisions 0–1 can be read or rendered");
+        assert_eq!(error["oldestRevision"], 0, "{value}");
     };
     let mut args = render("long", 320, 200, 1.0);
-    args["revision"] = json!(0);
-    check(&enqueue(&s, &p, args).await);
+    args["revision"] = json!(2);
+    window(&enqueue(&s, &p, args).await);
+    window(
+        &s.call(
+            "get_subtree",
+            json!({"projectId":p,"nodeId":"long","revision":2}),
+        )
+        .await,
+    );
+    // export_nodes and the HTTP scene routes serve the latest revision only.
+    let check = |value: &Value| {
+        error_of(
+            value,
+            "only the latest revision (1) can be read or rendered by this tool",
+        );
+    };
     check(
         &s.call(
             "export_nodes",
             json!({"projectId":p,"nodeIds":["huge"],"revision":0}),
-        )
-        .await,
-    );
-    check(
-        &s.call(
-            "get_subtree",
-            json!({"projectId":p,"nodeId":"long","revision":0}),
         )
         .await,
     );

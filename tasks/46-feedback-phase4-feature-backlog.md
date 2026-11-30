@@ -14,7 +14,7 @@
 | FB-24 | Slots: an instance holds authored children | L | See 4 |
 | FB-25 | Breakpoints that change child props | M–L | See 5 → [Task 58](58-breakpoint-child-props.md) |
 | FB-29 | Notes on virtual nodes inside instances | L (S variant) | See 6 → [Task 54](54-virtual-node-notes.md) |
-| FB-16, FB-48 | Read and render past revisions | — | Already [Task 39](39-render-past-revision.md); Task 43 slice C only names the current revision |
+| FB-16, FB-48 | Read and render past revisions | — | → [Task 39](39-render-past-revision.md) (implemented): per-commit before-images, window of 1,000 commits / 64 MiB |
 | FB-49 | Render frames above 16 Mpx | L | See 7 → [Task 57](57-large-frame-renders.md) |
 | FB-8 | Import assets by URL; larger assets | L | See 8 → [Task 56](56-asset-url-import.md) |
 | FB-44 (rest) | Several strokes on one node (border + focus ring) | L | Model-wide; the state shadow is Task 45 item 3 → [Task 55](55-multiple-strokes.md) |

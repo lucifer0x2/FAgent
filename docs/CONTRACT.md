@@ -58,7 +58,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - Project and workspace SSE send `project_visibility_changed` with `{}` and
   no cursor ID when the visible list may change. The public listener suppresses
   private project hints and ends streams whose project becomes private.
-- `GET /projects/:projectId/scene?frameId=...&revision=...&width=...&height=...&theme=default&state=default` → RenderJob below. This is a read request for a computed representation and may enqueue bounded work. Scene revision must exactly match requested revision. Old unavailable snapshot returns `REVISION_UNAVAILABLE` with `currentRevision` (only the latest revision can be read or rendered).
+- `GET /projects/:projectId/scene?frameId=...&revision=...&width=...&height=...&theme=default&state=default` → RenderJob below. This is a read request for a computed representation and may enqueue bounded work. Scene revision must exactly match requested revision. Another revision returns `REVISION_UNAVAILABLE` with `currentRevision`: this route and `POST /projects/:projectId/exports` serve the latest revision only. MCP `render_frame` and explicit-revision reads rebuild an earlier revision within a bounded window (Task 39; `SERVER.md`); outside it the error also carries `oldestRevision`.
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
@@ -306,7 +306,9 @@ context. Queue rejection can be retried directly. Existing scene cache,
 render pixel/node limits, queue and active-job/worker deadlines apply. Cold
 requests currently pay for PNG generation as well as layout/measurement.
 
-Commit/idempotency retention is currently lifetime, with no pruning or GC.
+Commit/idempotency retention is currently lifetime, with no pruning or GC. Commits also keep
+per-commit before-images (database schema 6, Task 39) for the project lifetime; past
+revisions are readable only within the rewind window (1,000 commits, 64 MiB).
 SSE detects malformed/foreign/ahead cursors, replay gaps and broadcast overflow
 and requests an authoritative snapshot reset. Backup/import/restore are Rust
 storage APIs documented in `BACKUP.md`; no corresponding MCP tool is advertised.

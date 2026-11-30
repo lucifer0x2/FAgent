@@ -29,6 +29,7 @@ async fn an_existing_database_without_privacy_is_private_on_both_listeners() {
     let db = rusqlite::Connection::open(local.root.path().join("legacy/db.sql")).unwrap();
     db.execute_batch(
         "ALTER TABLE project_meta DROP COLUMN privacy_status;
+         ALTER TABLE commits DROP COLUMN before_json;
          UPDATE project_meta SET schema_version=4 WHERE singleton=1;
          PRAGMA user_version=4;",
     )

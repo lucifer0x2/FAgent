@@ -79,7 +79,7 @@ fn sqlite_privacy_survives_reopen_and_bundle_activation_starts_private() {
     drop(project);
     let public = publish(&storage, batch);
     let bundle = store.open_project(&id).unwrap().export_bundle().unwrap();
-    assert_eq!(bundle.manifest.database_schema_version, 5);
+    assert_eq!(bundle.manifest.database_schema_version, 6);
 
     let imported = store.import_bundle("copy", &bundle.bytes).unwrap();
     let copy = storage.project_meta(imported.id()).unwrap();
