@@ -22,6 +22,7 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     greek_below_px: 0.0,
     collapse_below_px: 0.0,
     lod_scale: 0.0,
+    stand_in: crate::StandIn::Coverage,
 };
 
 /// Renders an already-computed scene with `vello_cpu`: the `fagent-paint-core` validation,

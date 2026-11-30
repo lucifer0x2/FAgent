@@ -1,10 +1,11 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--lod PX]`. `--split` (Task 52 phase 0) builds the board and measures only the
-//! Fit draw's walk / strips / layers split (`split.rs`) instead of the load, compute, view
-//! and export sections. `--lod PX` sets the viewer's node level of detail (`set_lod`) on the
-//! board views (never on the export views); without it LOD is off, as in the viewer default.
+//! [--split] [--lod PX] [--own-fill]`. `--split` (Task 52 phase 0) builds the board and
+//! measures only the Fit draw's walk / strips / layers split (`split.rs`) instead of the load,
+//! compute, view and export sections. `--lod PX` sets the viewer's node level of detail
+//! (`set_lod`) on the board views (never on the export views); without it LOD is off, as in
+//! the viewer default. `--own-fill` draws stand-ins in their own fill only (comparisons).
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
@@ -18,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX]";
+const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX] [--own-fill]";
 
 struct Args {
     runs: usize,
@@ -37,16 +38,16 @@ fn args() -> Args {
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
-        if flag == "--split" {
-            args.split = true;
-            continue;
-        }
-        let value = it.next().expect(USAGE);
-        let number = || value.parse::<usize>().expect(USAGE);
+        let mut value = || it.next().expect(USAGE);
         match flag.as_str() {
-            "--runs" => args.runs = number(),
-            "--frames" => args.frames = number(),
-            "--lod" => args.lod.px = value.parse().ok().filter(|v: &f64| *v >= 0.0).expect(USAGE),
+            "--split" => args.split = true,
+            "--own-fill" => args.lod.own_fill = true,
+            "--runs" => args.runs = value().parse().expect(USAGE),
+            "--frames" => args.frames = value().parse().expect(USAGE),
+            "--lod" => {
+                args.lod.px = value().parse().expect(USAGE);
+                assert!(args.lod.px >= 0.0, "{USAGE}");
+            }
             _ => panic!("{USAGE}"),
         }
     }

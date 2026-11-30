@@ -24,6 +24,7 @@ pub use encode::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuPainter, GpuText};
+pub use lod::StandIn;
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
 pub use resources::pixmap_source;

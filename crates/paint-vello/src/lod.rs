@@ -7,13 +7,31 @@
 //! (no shadow, stroke or text growth), each clipped by clipping ancestors. Rects and
 //! their longest sides are kept as contiguous `f32` arrays: the collapse test reads one
 //! `f32` per visited node before any other cache.
+//!
+//! The color is a coverage-weighted (area, premultiplied) average over that rect, built
+//! in paint order like the encoder draws: the own fill (a gradient as the mean of its
+//! stops), text as its greek bars (0.55 × font size per line at 40% alpha), an image as
+//! a neutral gray, then each child's stand-in composited source-over by the share of the
+//! rect it covers, then the stroke ring by its area; the node opacity is applied last.
+//! Hidden nodes add nothing. Shadows are left out.
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
-use crate::prepared::Prepared;
+use crate::prepared::{Cached, Prepared};
+use crate::stroke;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
 use vello_common::peniko::Color;
+
+/// Which color a stand-in is drawn with (the own-fill variant is for comparisons).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StandIn {
+    /// Coverage-weighted average of the whole subtree (the viewer's choice).
+    #[default]
+    Coverage,
+    /// The node's own fill only (nothing for a group without one).
+    OwnFill,
+}
 
 /// Stand-ins of every node of one [`Prepared`], indexed like its node list.
 #[derive(Clone, Debug, Default)]
@@ -22,7 +40,7 @@ pub(crate) struct StandIns {
     rects: Vec<[f32; 4]>,
     /// Longest side of `rects[i]` in scene px.
     longest: Vec<f32>,
-    /// The stand-in color (straight alpha, node opacity applied).
+    /// The coverage color (straight alpha, node opacity applied).
     colors: Vec<Color>,
 }
 
@@ -38,14 +56,19 @@ impl StandIns {
         self.rects[i]
     }
 
-    /// Draws node `i`'s stand-in at the inherited `alpha`: one `fill_rect`, no layer.
-    /// The current transform must be the camera.
-    pub fn draw<P: Painter>(&self, p: &mut P, i: usize, alpha: f32) {
+    /// Node `i`'s coverage color (straight alpha).
+    pub fn color(&self, i: usize) -> Color {
+        self.colors[i]
+    }
+
+    /// Draws node `i`'s stand-in with `color` at the inherited `alpha`: one
+    /// `fill_rect`, no layer. The current transform must be the camera.
+    pub fn draw<P: Painter>(&self, p: &mut P, i: usize, color: Color, alpha: f32) {
         let [x0, y0, x1, y1] = self.rects[i].map(f64::from);
         if x1 <= x0 || y1 <= y0 {
             return;
         }
-        if let Some(c) = color::solid_color(Some(self.colors[i]), alpha) {
+        if let Some(c) = color::solid_color(Some(color), alpha) {
             p.set_paint(c.into());
             p.fill_rect(&Rect::new(x0, y0, x1, y1));
         }
@@ -59,11 +82,29 @@ impl StandIns {
     }
 }
 
+/// Premultiplied RGBA.
+type Premul = [f32; 4];
+
+/// Source-over of `src`, spread over `share` of the rect, onto `dst`.
+fn over(dst: Premul, src: Premul, share: f64) -> Premul {
+    let f = share.clamp(0.0, 1.0) as f32;
+    let a = src[3] * f;
+    std::array::from_fn(|k| src[k] * f + dst[k] * (1.0 - a))
+}
+
+fn premul(c: Color) -> Premul {
+    c.premultiply().components
+}
+
+fn area(r: Rect) -> f64 {
+    r.width().max(0.0) * r.height().max(0.0)
+}
+
 /// Stand-ins for `nodes`, the list `prepared` (whose tree and colors are complete) was
 /// built from.
 pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     let mut rects: Vec<Option<Rect>> = vec![None; nodes.len()];
-    let mut colors = vec![Color::TRANSPARENT; nodes.len()];
+    let mut colors: Vec<Premul> = vec![[0.0; 4]; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = prepared.roots.iter().map(|&i| (i, false)).collect();
     let mut seen = vec![false; nodes.len()];
@@ -73,17 +114,36 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             if n.hidden {
                 continue;
             }
+            let kids = &prepared.children[i];
             let b = geometry::rect(&n.bounds);
+            let clipped = |c: usize| {
+                let r = rects[c]?;
+                let r = if n.clip { r.intersect(b) } else { r };
+                (r.width() > 0.0 && r.height() > 0.0).then_some(r)
+            };
             let mut r = (b.width() > 0.0 && b.height() > 0.0).then_some(b);
-            for &c in &prepared.children[i] {
-                let Some(child) = rects[c] else { continue };
-                let child = if n.clip { child.intersect(b) } else { child };
-                if child.width() > 0.0 && child.height() > 0.0 {
+            for &c in kids {
+                if let Some(child) = clipped(c) {
                     r = Some(r.map_or(child, |r| r.union(child)));
                 }
             }
-            rects[i] = r;
-            colors[i] = own_fill(prepared, i, n);
+            let Some(r) = r else { continue };
+            let total = area(r);
+            let lookup = prepared.cached(i, n);
+            let c = lookup.get();
+            let mut p = own(n, c, b, r, total);
+            for &k in kids {
+                if let Some(child) = clipped(k) {
+                    p = over(p, colors[k], area(child) / total);
+                }
+            }
+            if let (Some(e), Some(s)) = (stroke::edges(n), &n.stroke) {
+                let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
+                p = over(p, sides(&s.width, c.strokes), ring / total);
+            }
+            let opacity = n.opacity.clamp(0.0, 1.0);
+            colors[i] = p.map(|v| v * opacity);
+            rects[i] = Some(r);
         } else if !seen[i] {
             seen[i] = true;
             stack.push((i, true));
@@ -101,23 +161,83 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     StandIns {
         rects,
         longest,
-        colors,
+        colors: colors.into_iter().map(unpremultiply).collect(),
+    }
+}
+
+/// The node's own paint before its children: box fill, then greek bars or the image
+/// gray, over the stand-in rect `r` of area `total`.
+fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
+    let share = area(b) / total;
+    let mut p = [0.0; 4];
+    match n.kind.as_str() {
+        "text" => {
+            let size = f64::from(n.font_size);
+            let bars: f64 = n
+                .lines
+                .iter()
+                .map(|l| {
+                    let (x, baseline) = (b.x0 + f64::from(l.x), b.y0 + f64::from(l.y));
+                    let bar =
+                        Rect::new(x, baseline - 0.55 * size, x + f64::from(l.width), baseline);
+                    area(bar.intersect(r))
+                })
+                .sum();
+            if let Some(ink) = c.fill {
+                p = over(p, premul(ink.multiply_alpha(0.4)), bars / total);
+            }
+        }
+        "image" => p = over(p, premul(IMAGE_STAND_IN), share),
+        _ => {
+            if let Some(fill) = box_fill(c) {
+                p = over(p, premul(fill), share);
+            }
+        }
+    }
+    p
+}
+
+/// Width-weighted mean of the side colors.
+fn sides(width: &[f32; 4], colors: &[Option<Color>]) -> Premul {
+    let mut sum = [0.0f32; 4];
+    let mut weight = 0.0f32;
+    for (w, c) in width.iter().zip(colors) {
+        let (Some(c), true) = (c, *w > 0.0) else {
+            continue;
+        };
+        let p = premul(*c);
+        for k in 0..4 {
+            sum[k] += p[k] * w;
+        }
+        weight += w;
+    }
+    if weight > 0.0 {
+        sum.map(|v| v / weight)
+    } else {
+        sum
     }
 }
 
 /// A gray for images until a per-asset average exists.
 pub(crate) const IMAGE_STAND_IN: Color = Color::from_rgba8(0xc8, 0xcc, 0xd2, 0xff);
 
-/// The node's own box paint as one color with its opacity applied: the solid fill, the
-/// premultiplied mean of a gradient's stops, the image gray; transparent otherwise.
+/// The solid fill, or the premultiplied mean of a gradient's stops.
+fn box_fill(c: Cached<'_>) -> Option<Color> {
+    if c.stops.is_empty() {
+        c.fill
+    } else {
+        mean(c.stops)
+    }
+}
+
+/// The [`StandIn::OwnFill`] color: the node's own box paint (the image gray for an
+/// image, nothing for text) with its opacity applied.
 pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
     let lookup = prepared.cached(i, n);
-    let c = lookup.get();
     let fill = match n.kind.as_str() {
         "text" => None,
         "image" => Some(IMAGE_STAND_IN),
-        _ if c.stops.is_empty() => c.fill,
-        _ => mean(c.stops),
+        _ => box_fill(lookup.get()),
     };
     fill.unwrap_or(Color::TRANSPARENT)
         .multiply_alpha(n.opacity.clamp(0.0, 1.0))
@@ -128,7 +248,7 @@ pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
 fn mean(colors: &[Option<Color>]) -> Option<Color> {
     let mut sum = [0.0f32; 4];
     for c in colors {
-        let p = (*c)?.premultiply().components;
+        let p = premul((*c)?);
         for k in 0..4 {
             sum[k] += p[k];
         }
@@ -138,7 +258,7 @@ fn mean(colors: &[Option<Color>]) -> Option<Color> {
 }
 
 /// Straight-alpha color from premultiplied components.
-pub(crate) fn unpremultiply([r, g, b, a]: [f32; 4]) -> Color {
+fn unpremultiply([r, g, b, a]: Premul) -> Color {
     if a <= 0.0 {
         return Color::TRANSPARENT;
     }

@@ -2,8 +2,8 @@
 //! → `set_layout`, then board views and `vello_cpu` rendering of what `draw` records.
 use crate::fixture::{self, Fixture};
 use fagent_engine_wasm::{draw, DrawStats, Model, Placement, View};
-use fagent_paint_vello::pixmap_source;
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
+use fagent_paint_vello::{pixmap_source, StandIn};
 use serde_json::Value;
 use std::time::Instant;
 use vello_cpu::{Pixmap, RenderContext};
@@ -124,12 +124,19 @@ pub fn fit_all(model: &Model) -> View {
 pub struct Lod {
     /// `set_lod` value; 0 = off.
     pub px: f64,
+    /// `--own-fill`: stand-ins in their own fill only (comparison images).
+    pub own_fill: bool,
 }
 
 impl Lod {
     pub fn apply(self, view: View) -> View {
         View {
             collapse_below_px: self.px,
+            stand_in: if self.own_fill {
+                StandIn::OwnFill
+            } else {
+                StandIn::Coverage
+            },
             ..view
         }
     }
@@ -157,6 +164,7 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 analytic_shadows_below: 0.0,
                 backdrop: false,
                 collapse_below_px: 0.0,
+                stand_in: StandIn::Coverage,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))

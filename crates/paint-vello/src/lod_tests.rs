@@ -1,7 +1,9 @@
-//! Node level of detail: stand-in rects, the collapse decision, paint order with
-//! collapsed subtrees, and byte-identical pixels whenever nothing collapses.
+//! Node level of detail: stand-in rects and colors, the collapse decision, paint order
+//! with collapsed subtrees, and byte-identical pixels whenever nothing collapses.
 use crate::tests::{node, scene};
-use crate::{encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources};
+use crate::{
+    encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, StandIn,
+};
 use serde_json::{json, Value};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
@@ -70,6 +72,153 @@ pub(crate) fn lod(px: f64, scale: f64) -> EncodeOptions {
         lod_scale: scale,
         ..EncodeOptions::default()
     }
+}
+
+/// [`lod`] with own-fill stand-ins, so each recorded color names its node.
+fn own(px: f64, scale: f64) -> EncodeOptions {
+    EncodeOptions {
+        stand_in: StandIn::OwnFill,
+        ..lod(px, scale)
+    }
+}
+
+/// Node `i`'s coverage color as RGBA8.
+fn coverage(s: &PaintScene, i: usize) -> [u8; 4] {
+    Prepared::new(s).lod.color(i).to_rgba8().to_u8_array()
+}
+
+fn near(a: [u8; 4], b: [u8; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1)
+}
+
+#[test]
+fn coverage_colors_average_paint_by_area_in_paint_order() {
+    let half = [0.0, 0.0, 50.0, 100.0];
+    let box_ = [0.0, 0.0, 100.0, 100.0];
+    let red = json!({"fill": "#ff0000"});
+    // A blue child over the left half of a red box.
+    let s = scene(
+        vec![
+            node("a", None, "frame", box_, red.clone()),
+            node("b", Some("a"), "frame", half, json!({"fill": "#0000ff"})),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [128, 0, 128, 255]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // A transparent group: the child covers half the rect, so alpha is one half.
+    let s = scene(
+        vec![
+            node("a", None, "frame", box_, json!({})),
+            node("b", Some("a"), "frame", half, json!({"fill": "#0000ff"})),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [0, 0, 255, 128]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // Node opacity, a gradient as the mean of its stops, an image as the gray.
+    let gradient = json!({"type": "linear", "angle": 90, "stops": [[0, "#000"], [1, "#fff"]]});
+    let s = scene(
+        vec![
+            node(
+                "a",
+                None,
+                "frame",
+                box_,
+                json!({"fill": "#00ff00", "opacity": 0.5}),
+            ),
+            node("b", None, "frame", box_, json!({"fill": gradient})),
+            node("c", None, "image", box_, json!({"assetId": "x"})),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [0, 255, 0, 128]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    assert!(
+        near(coverage(&s, 1), [128, 128, 128, 255]),
+        "{:?}",
+        coverage(&s, 1)
+    );
+    let gray = crate::lod::IMAGE_STAND_IN.to_rgba8().to_u8_array();
+    assert_eq!(coverage(&s, 2), gray);
+    // Text: one bar of 100 × 0.55 · 16 px at 40% over a 100 × 20 box.
+    let lines = json!([{"text": "Hi", "x": 0, "y": 16, "width": 100}]);
+    let s = scene(
+        vec![node(
+            "t",
+            None,
+            "text",
+            [0.0, 0.0, 100.0, 20.0],
+            json!({"fill": "#000000", "lines": lines, "fontId": "f"}),
+        )],
+        100.0,
+        20.0,
+    );
+    let alpha = (0.4 * 100.0 * 8.8 / 2000.0 * 255.0_f64).round() as u8;
+    assert!(
+        near(coverage(&s, 0), [0, 0, 0, alpha]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // A clipped child counts only inside the clip; a hidden one not at all.
+    let s = scene(
+        vec![
+            node("a", None, "frame", box_, json!({"clip": true})),
+            node(
+                "b",
+                Some("a"),
+                "frame",
+                [50.0, 0.0, 100.0, 100.0],
+                json!({"fill": "#f00"}),
+            ),
+            node(
+                "c",
+                Some("a"),
+                "frame",
+                box_,
+                json!({"fill": "#0f0", "hidden": true}),
+            ),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [255, 0, 0, 128]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // A stroke ring: 100² − 80² of 100² is 36% black over the white box.
+    let stroke = json!({"color": ["#000", "#000", "#000", "#000"],
+        "width": [10, 10, 10, 10], "align": "inside"});
+    let s = scene(
+        vec![node(
+            "a",
+            None,
+            "frame",
+            box_,
+            json!({"fill": "#fff", "stroke": stroke}),
+        )],
+        100.0,
+        100.0,
+    );
+    let gray = (0.64f64 * 255.0).round() as u8;
+    assert!(
+        near(coverage(&s, 0), [gray, gray, gray, 255]),
+        "{:?}",
+        coverage(&s, 0)
+    );
 }
 
 fn record(s: &PaintScene, prepared: &Prepared, scale: f64, o: EncodeOptions) -> Vec<Op> {
@@ -161,7 +310,7 @@ fn a_subtree_below_the_threshold_is_one_rect_and_its_children_are_not_visited() 
         &p,
         &mut Resources::new(),
         Affine::scale(0.1),
-        lod(12.0, 0.1),
+        own(12.0, 0.1),
     );
     assert_eq!(
         r.ops,
@@ -169,7 +318,7 @@ fn a_subtree_below_the_threshold_is_one_rect_and_its_children_are_not_visited() 
     );
     assert_eq!((stats.visited, stats.nodes, stats.collapsed), (1, 0, 1));
     // At 8 px the root is drawn and its 2-device-px child collapses.
-    let ops = record(&s, &p, 0.1, lod(8.0, 0.1));
+    let ops = record(&s, &p, 0.1, own(8.0, 0.1));
     assert_eq!(ops.len(), 2, "{ops:?}");
     assert_eq!(ops[0], Op::Path([255, 0, 0, 255]));
     assert!(matches!(ops[1], Op::Rect([0, 255, 0, 255], _)), "{ops:?}");
@@ -268,7 +417,7 @@ fn paint_order_is_kept_when_subtrees_collapse() {
         let scale = rng.range(0.02, 0.4);
         let px = rng.range(2.0, 40.0);
         let full = record(&s, &p, scale, EncodeOptions::default());
-        let collapsed = record(&s, &p, scale, lod(px, scale));
+        let collapsed = record(&s, &p, scale, own(px, scale));
         // Expected: the full order without the descendants of collapsed roots (each
         // node's color is unique, and a collapsed root keeps its own fill's color).
         let mut skip = vec![false; s.nodes.len()];

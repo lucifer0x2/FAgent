@@ -2,6 +2,7 @@
 //! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
 use crate::geometry;
+use crate::lod::{self, StandIn};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
@@ -63,6 +64,8 @@ pub struct EncodeOptions {
     /// Device scale the collapse decision uses (the viewer passes its zoom band's
     /// scale, so decisions change only at band edges). Read only when collapsing.
     pub lod_scale: f64,
+    /// The stand-in color; [`StandIn::OwnFill`] only for comparison images.
+    pub stand_in: StandIn,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -180,7 +183,11 @@ impl Encoder<'_> {
         let collapse = self.options.collapse_below_px;
         if collapse > 0.0 && f64::from(lod.longest(i)) * self.options.lod_scale < collapse {
             self.stats.collapsed += 1;
-            lod.draw(p, i, alpha);
+            let color = match self.options.stand_in {
+                StandIn::Coverage => lod.color(i),
+                StandIn::OwnFill => lod::own_fill(self.prepared, i, n),
+            };
+            lod.draw(p, i, color, alpha);
             return;
         }
         self.stats.nodes += 1;

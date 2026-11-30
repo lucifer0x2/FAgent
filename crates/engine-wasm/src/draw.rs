@@ -4,7 +4,7 @@
 use crate::model::Model;
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect, Shape, Vec2};
 use fagent_paint_vello::vello_common::peniko::Color;
-use fagent_paint_vello::{encode_prepared, EncodeOptions, Painter, Shadows};
+use fagent_paint_vello::{encode_prepared, EncodeOptions, Painter, Shadows, StandIn};
 use serde::Serialize;
 
 /// Node collapse is off at and above this device scale, so 100%-ish zooms stay exact.
@@ -32,6 +32,8 @@ pub struct View {
     /// Node level of detail (`set_lod`): subtrees below this many device px are drawn
     /// as stand-ins at device scales under [`LOD_GATE_SCALE`]; 0 = off (the default).
     pub collapse_below_px: f64,
+    /// Stand-in color; the own-fill variant only for comparison images (bench).
+    pub stand_in: StandIn,
 }
 
 impl Default for View {
@@ -46,6 +48,7 @@ impl Default for View {
             analytic_shadows_below: 0.5,
             backdrop: true,
             collapse_below_px: 0.0,
+            stand_in: StandIn::Coverage,
         }
     }
 }
@@ -123,6 +126,7 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         greek_below_px: view.greek_below_px,
         collapse_below_px,
         lod_scale,
+        stand_in: view.stand_in,
     };
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
