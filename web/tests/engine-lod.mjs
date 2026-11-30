@@ -205,6 +205,47 @@ async function coldLoad(context, base, board) {
   return { loadMs, backend, notes };
 }
 
+const DRAWN_TIMEOUT_MS = 30_000;
+const QUIET_MS = 250;
+
+/**
+ * Engine status once it reports a backend and a draw (`lastRender`) and no draw has ended in
+ * the last QUIET_MS (worker clock), so `lastRender` is the settled camera; a clear error if
+ * that does not happen within DRAWN_TIMEOUT_MS. `status()` is async and waitForFunction takes
+ * a returned Promise as truthy, so the predicate requests a status and checks the latest reply.
+ */
+async function drawnStatus(page, label) {
+  await page.evaluate(() => (window.__lodStatusPoll = { pending: false, status: null }));
+  try {
+    const handle = await page.waitForFunction(
+      (quietMs) => {
+        const poll = window.__lodStatusPoll;
+        if (window.fagentEngine && !poll.pending) {
+          poll.pending = true;
+          window.fagentEngine
+            .status()
+            .then((status) => (poll.status = status))
+            .catch(() => {})
+            .finally(() => (poll.pending = false));
+        }
+        const status = poll.status;
+        if (!status?.backend || !status.lastRender) return null;
+        const last = status.renders?.at(-1);
+        return !last || status.now - last[0] - last[1] >= quietMs ? status : null;
+      },
+      QUIET_MS,
+      { polling: 100, timeout: DRAWN_TIMEOUT_MS },
+    );
+    return await handle.jsonValue();
+  } catch (error) {
+    const last = await page.evaluate(() => window.__lodStatusPoll?.status).catch(() => null);
+    throw new Error(
+      `${label}: no settled engine draw within ${DRAWN_TIMEOUT_MS} ms ` +
+        `(backend ${last?.backend ?? "none"}, lastRender ${last?.lastRender ? "set" : "none"}): ${error.message}`,
+    );
+  }
+}
+
 async function measure(context, base, board, lod) {
   const page = await context.newPage();
   page.setDefaultTimeout(900_000);
@@ -226,10 +267,9 @@ async function measure(context, base, board, lod) {
   await page.goto(`${base}/?${query}`);
   await page.getByText(`Scene r${board.revision}`, { exact: true }).waitFor();
   const loadMs = Date.now() - started;
-  await page.waitForTimeout(1500);
   const status = () => page.evaluate(() => window.fagentEngine.status());
   const now = () => page.evaluate(() => performance.now());
-  const fitStatus = await status();
+  const fitStatus = await drawnStatus(page, `${board.name} lod=${lod} at Fit`);
   const box = await page.locator(".canvas-host").boundingBox();
   const cx = box.x + box.width / 2,
     cy = box.y + box.height / 2;
@@ -259,8 +299,8 @@ async function measure(context, base, board, lod) {
 
   // Zoom from Fit to 100%: equal wheel steps whose product is 1 / (Fit zoom).
   await page.mouse.move(cx, cy);
-  await page.waitForTimeout(300);
-  const fitZoom = (await status()).lastRender.scale / 2;
+  const fitZoom =
+    (await drawnStatus(page, `${board.name} lod=${lod} after the pan`)).lastRender.scale / 2;
   const steps = Number(args["zoom-events"]);
   // The page sees a CDP wheel delta divided by the device scale factor (2).
   const deltaY = (2 * Math.log(fitZoom)) / (steps * WHEEL_SPEED);
