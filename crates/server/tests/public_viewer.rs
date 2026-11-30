@@ -101,11 +101,11 @@ async fn origin_host_and_capability_are_listener_specific_and_local_writes_survi
     let public = PublicServer::start(local.state.clone()).await;
     assert_eq!(
         local.get("/api/v1/viewer").await,
-        json!({"readOnly":false,"liveUpdates":true,"overscan":0.0})
+        json!({"readOnly":false,"liveUpdates":true,"overscan":0.0,"server":public_support::server_identity()})
     );
     assert_eq!(
         public.get("/api/v1/viewer").await,
-        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0})
+        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0,"server":public_support::server_identity()})
     );
     let created = local
         .client

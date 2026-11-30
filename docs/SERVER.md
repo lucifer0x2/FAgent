@@ -38,7 +38,7 @@ The local port defaults to 3847. Set `PORT` or pass `--port`, which takes preced
 
 SQLite is the default storage provider. Use `DATABASE_PROVIDER=postgresql` and supply `DATABASE_URL` in the environment to use [PostgreSQL](POSTGRES-BACKEND.md). `FAGENT_DATABASE_SCHEMA` selects the PostgreSQL schema for the runtime tables (default `fagent_runtime_v1`; for example `public` for a database of its own); an invalid name (anything but 1–63 lowercase letters, digits or `_` starting with a letter or `_`, or a `pg_*`/`information_schema` name) stops startup and names the variable. In SQLite mode, `--data-root` takes precedence over `FAGENT_DATA_ROOT`, and the default is `~/.fagent`. A second SQLite process using the same data root receives a lock error. Keep the selected root when restarting to retain project IDs, revisions, nodes and resources. Tests use isolated storage and available ports.
 
-`FAGENT_VIEWER_OVERSCAN` sets the Vello viewer's overscan: how far it draws beyond each viewport edge, as a percent per side from 0 to 50 (integer or decimal, for example `10` or `12.5`). It defaults to 0 (off); an empty variable is unset and any other value (sign, exponent, `%`, spaces, over 50) stops startup and names the variable. Both listeners report it as a ratio in `GET /api/v1/viewer` (`overscan: 0.1` for `10`); see "Overscan" in [`VIEWER.md`](VIEWER.md).
+`FAGENT_VIEWER_OVERSCAN` sets the Vello viewer's overscan: how far it draws beyond each viewport edge, as a percent per side from 0 to 50 (integer or decimal, for example `10` or `12.5`). It defaults to 0 (off); an empty variable is unset and any other value (sign, exponent, `%`, spaces, over 50) stops startup and names the variable. Both listeners report it as a ratio in `GET /api/v1/viewer` (`overscan: 0.1` for `10`); see "Overscan" in [`VIEWER.md`](VIEWER.md). The same response names the server, `server: {name: "FAgent", version}`; see [`CONTRACT.md`](CONTRACT.md).
 
 Note limits can be raised, never lowered, through the environment; an empty variable is unset and any other value (sign, spaces, below the default, over the ceiling) stops startup and names the variable. A server started with raised limits prints them once.
 
@@ -56,6 +56,17 @@ The `apply_batch` schema publishes the text and author limits in use, `get_edit_
 `--host` takes `127.0.0.1` (default) or `0.0.0.0`, which listens on every interface for a container whose port is published on host loopback only; Host/Origin checks are unchanged, and worker callbacks and `imageUrl` still use `http://127.0.0.1:<port>`, so no other address is accepted. See "Docker" in `README.md`.
 
 The backend serves the built viewer. For frontend development, `npm --prefix web run dev` proxies `/api` to port 3847. No frontend call mutates design data.
+
+## Embedding the server: `fagent_server::embed`
+
+The `fagent-server` binary and other in-process hosts (the planned desktop app, Task 47) use the same library API; the binary only adds flag and environment parsing, startup messages and Ctrl-C handling.
+
+- `StorageOptions::Sqlite { data_root }` or `StorageOptions::Postgres { config, data_root }`, with `open()` returning the `Storage` exactly as `fagent-server` opens it (SQLite creates and locks the root; PostgreSQL initializes the runtime schema when it is missing).
+- `probe_sqlite(data_root, open)` reports `Missing`, `Available { projects }`, `Locked` or `InUseByThisApp { projects }` (the root the host has open, answered from its live `Storage`). It creates no root, lock file or project and opens no SQLite connection; it only takes and releases a shared lock on an existing `.instance.lock`.
+- `probe_postgres(config)` connects once with the configured limits and runs catalog and count queries in a read-only transaction: `Ready { server_version, projects }` or `Uninitialized { server_version, schema_exists }`, or a client-safe error that never echoes the URL. It never creates a schema, table or project.
+- `ServerHandle::start(state, bind)` (or `serve` on an already bound listener, `serve_public` for the public viewer router) serves on the caller's tokio runtime; `local_addr()` reports the bound port; `stop()` begins shutdown of the `AppState` and waits up to `SHUTDOWN_GRACE` (3 s) for open requests and event streams, then reports `Drained` or `Aborted`. The port is closed when it returns.
+- `AppState::stop_jobs(grace)` stops the render-job runner before a host replaces its `AppState` over the same `Storage`: new and queued renders fail with `RENDER_STOPPED` (503, retryable) and the running job finishes or fails at its own deadline. `fagent-server` never calls it.
+- `port_probe(port)` reports `Free` (a bind on `127.0.0.1:<port>` succeeded and was released, and nothing accepts there), `InUse { fagent }` or `Denied`. `fagent` is set when the listener answers `GET /api/v1/viewer` with `server: {name: "FAgent", version}`, or with the older shape (a boolean `readOnly`, `version` unknown). It never signals or stops the owning process.
 
 ## Page scene batches
 

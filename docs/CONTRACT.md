@@ -10,8 +10,11 @@ excluding MCP, POST project creation and POST font import for every Host. Its
 SSE (live updates) is off unless the server enables it.
 It accepts only GET/HEAD and POST to the exact login and exports paths. Encoded/ambiguous paths
 and other mutation methods are denied. `GET /api/v1/viewer` returns
-`{readOnly:false,liveUpdates:true,overscan:<ratio>}` locally and
-`{readOnly:true,liveUpdates:<bool>,overscan:<ratio>}` publicly, before sign-in. `overscan` is
+`{readOnly:false,liveUpdates:true,overscan:<ratio>,server:{name:"FAgent",version}}` locally and
+`{readOnly:true,liveUpdates:<bool>,overscan:<ratio>,server:{name:"FAgent",version}}` publicly,
+before sign-in. `server` names the server and its `fagent-server` crate version, so a client
+(for example the desktop app's port test) can tell a FAgent listener from another process; an
+older server omits it and is recognized by the boolean `readOnly`. `overscan` is
 the Vello engine's overscan ratio per side (`FAGENT_VIEWER_OVERSCAN` / 100, 0 to 0.5, default
 0); a missing or out-of-range value (older server) means 0. `readOnly` lets the font UI hide imports while retaining
 downloads. `liveUpdates:false` tells the viewer not to open an `EventSource`: it

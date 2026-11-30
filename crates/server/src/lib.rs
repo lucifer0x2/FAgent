@@ -1,6 +1,7 @@
 mod backend;
 mod cache_hints;
 mod domain;
+pub mod embed;
 mod error;
 mod event_visibility;
 mod events;

@@ -5,13 +5,12 @@ mod options;
 mod postgres_env;
 mod storage;
 
-use fagent_server::{ExportRetention, PublicViewer, RenderBackend};
+use fagent_server::{embed::StorageOptions, ExportRetention, PublicViewer, RenderBackend};
 use fagent_storage::NoteLimits;
 use options::{
     bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, viewer_overscan,
 };
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
-pub use storage::StorageOptions;
 
 pub const HELP: &str =
     "fagent-server [--data-root DIR] [--port NUMBER] [--workspace DIR] [--host 127.0.0.1|0.0.0.0]
@@ -188,7 +187,7 @@ impl Startup {
             }
         };
 
-        let storage = StorageOptions::from_env(data_root)?;
+        let storage = storage::from_env(data_root)?;
         artifacts::check(render_backend, &workspace)?;
         Ok(Some(Self {
             storage,
