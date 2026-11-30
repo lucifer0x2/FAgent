@@ -217,3 +217,9 @@ Append-only. Rules for entries:
 - Verified: paint-vello (also `--features export`), text, scene-wasm, engine-wasm tests (engine-wasm `summary_matches_the_json_scene_the_canvas2d_path_receives` fails on base `ce4dd2e` too), clippy `-D warnings`, fmt, public-content check. Two internal review rounds; a `Prepared` must be drawn with the node list it was built from (decided while the user was away; open to revision).
 - Item 4 (partial): engine wasm built with fat LTO + one codegen unit (`compute` −3.5%, `.wasm` −12.5% raw, draw unchanged); `wasm-opt`, allocator and `FxHash` not tried. `test:engine` stops at the Canvas2D smoke step with both builds.
 - Verified: `parity.mjs --gpu` report and all 308 PNG digests identical to `ce4dd2e`; `fagent-server` tests fail the same 42 tests as on `ce4dd2e`. PR #21; CodeRabbit round 1 addressed.
+
+### Task 52 packaged (zoom-dependent node LOD) — 2026-11-30
+
+- User request: package the large-board lag fix as a task and push it. Packaged [Task 52](../../tasks/52-zoom-band-node-lod.md) from the 2026-11-28 measurements and traversal simulation: collapse subtrees below a zoom-band threshold into stand-ins, group flat children in paint order, skip clips that cannot cut, off outside the viewer.
+- Decisions: the user chose node LOD before the Task 31 tile cache; event coalescing and camera-independent path caches already exist, so the task targets fewer paths and layers, not cached command lists; no collapse at device scale ≥ 0.5; the threshold is the user's call from side-by-side images (phase 2).
+- Open: not assigned.
