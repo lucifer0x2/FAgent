@@ -782,7 +782,7 @@ interleaved rounds of 7 runs per build, median of the round p50s, ms:
 | `Prepared` heap after the first draw | 502,288 B (69 B/node) | 3,073,448 B (424 B/node) | +2.6 MB |
 
 The SHA-256 of every rendered image (Fit all, 100% DPR 2, all 57 export frames) is identical
-between base and new. Memory grows mostly through the cached paths (a rounded rect is ten
+between base and new, and `node spikes/vello-gpu/parity.mjs --gpu` (77 cases; its cpu column is the server's `vello` export, plus WebGPU and WebGL2) gives the same report and the same SHA-256 for all 308 captured PNGs on `ce4dd2e` and this branch. Memory grows mostly through the cached paths (a rounded rect is ten
 `PathEl`s, ~560 B); about 0.4 MB of the growth is fixed per-node data. Compute is unchanged
 because this item only touches paint; the plan cache (item 2) is measured in
 "Measurements — 2026-11-27 (review follow-up, plan cache isolated)".
