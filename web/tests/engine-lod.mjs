@@ -108,11 +108,17 @@ async function paced(page, count, send) {
 /** Camera updates and images since page time `from`, and worker draws between two marks. */
 function gesture(probe, status, from, workerFrom, workerTo) {
   const cameras = probe.cameras.filter((c) => c.at >= from);
-  const byKey = new Map(cameras.map((camera) => [camera.key, camera]));
+  // Cameras can repeat a key (a pan back over the same spot): each image belongs to the latest
+  // same-key camera posted before it, never to a later one (no negative latency).
+  const byKey = new Map();
+  for (const camera of cameras) {
+    if (!byKey.has(camera.key)) byKey.set(camera.key, []);
+    byKey.get(camera.key).push(camera);
+  }
   const shown = new Set();
   const latency = [];
   for (const image of probe.drawn.filter((d) => d.at >= from)) {
-    const camera = byKey.get(image.key);
+    const camera = byKey.get(image.key)?.findLast((c) => c.at <= image.at);
     if (!camera || shown.has(camera)) continue;
     shown.add(camera);
     latency.push(image.at - (camera.input || camera.at));
