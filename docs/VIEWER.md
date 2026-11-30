@@ -1138,6 +1138,118 @@ cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 
 FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 ```
 
+### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
+
+**Child groups (A9, `crates/paint-vello/src/groups.rs`).** A parent with more than 64
+children gets groups over runs of consecutive children in paint order (at most 64 per group,
+then groups of groups until a level has at most 64 entries), built once in `Prepared`. Each
+group keeps the bounding box of its painting members' culling extents and the union of
+their stand-in rects, with a coverage color composited from the members' stand-in colors in
+paint order by area share. The walk tests a parent's top-level groups, then opens only those
+it needs:
+
+- Culling applies with LOD on and off. A group's extent contains every painting member's
+  extent (hidden and zero-opacity members are left out, a member with a NaN coordinate makes
+  its group always tested), and the culling test is monotone in the extent, so a culled group
+  only skips members that would have been culled one by one: the draw calls are unchanged.
+  LOD-off pixels stay byte-identical (`paint_bench --frames 400` hashes equal `main`; unit
+  tests compare recorded draw calls and `vello_cpu` pixels against the ungrouped walk).
+- Collapse applies with LOD on only (coverage stand-ins; the own-fill comparison variant
+  collapses members one by one). A group whose stand-in's longest side × decision scale is
+  below N is drawn as one `fill_rect` in its run's place. This is the node rule applied to the
+  run as a node without paint of its own: the group's rect contains each member's, so a group
+  collapses only when every member would have collapsed, paint order is kept at run
+  granularity, and the image changes only inside a region already below N (one averaged rect
+  instead of the members' rects).
+- `visited` (and `EncodeStats::groups`) now counts the groups tested as well as nodes;
+  `culled` and `collapsed` count groups at their root like subtrees.
+
+**Fixtures.** `paint_bench --scale` builds four boards in memory, inserted per frame through
+`Model::insert_scene` (no compute): `nested_200k` (453 landing-page frames of 442 nodes: a
+1440 px clipping frame, 9 sections of 8 cards with strokes, shadows, clips, greeked text and
+buttons) and `nested_1m` (2,263 such frames); `flat_list_200k` (one frame, 200k direct 40 × 24
+children in 16 columns) and `flat_grid_200k` (the same in 448 columns, a square grid).
+
+**Walk and encode.** 2880×1800 device, Fit and device scale 0.1 centered, `set_lod` pinned
+(what `?lodPx=` does); encode = `draw` into `vello_cpu` (strips included, no rasterization),
+21 runs. The load average was 20–30 (other jobs on the machine), so times are noisy; counts are
+exact.
+
+| Fixture, view | LOD px | Visited | Stand-ins | Drawn | Layers | Encode p50 (p95) ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nested 200k, Fit 0.044 | off | 200,226 | 0 | 200,226 | 18,120 | 183.1 (288.0) |
+| | 20 | 37,146 | 32,616 | 4,530 | 0 | 21.4 (38.8) |
+| | 32 | 37,146 | 32,616 | 4,530 | 0 | 21.8 (31.0) |
+| nested 200k, 0.1 | off | 44,782 | 0 | 43,942 | 4,026 | 49.5 (81.3) |
+| | 20 | 37,642 | 28,560 | 8,242 | 3,570 | 37.4 (42.5) |
+| | 32 | 9,082 | 7,140 | 1,102 | 0 | 4.5 (5.2) |
+| nested 1M, Fit 0.021 | off | 1,000,246 | 0 | 1,000,246 | 90,520 | 464.9 (685.6) |
+| | 20 | 185,566 | 162,936 | 22,630 | 0 | 50.9 (60.7) |
+| | 32 | 22,630 | 20,367 | 2,263 | 0 | 9.6 (11.6) |
+| nested 1M, 0.1 | off | 44,814 | 0 | 44,496 | 4,053 | 32.4 (34.6) |
+| | 20 | 37,572 | 28,968 | 8,286 | 3,621 | 42.6 (49.9) |
+| | 32 | 8,604 | 7,242 | 1,044 | 0 | 4.8 (5.9) |
+| flat list 200k, Fit 0.0045 | off | 203,175 | 0 | 200,001 | 1 | 62.8 (87.7) |
+| | 20 | 3,175 | 3,125 | 1 | 0 | 0.33 (0.41) |
+| | 32 | 50 | 49 | 1 | 0 | 0.03 (0.03) |
+| flat list 200k, 0.1 | off | 9,266 | 0 | 9,009 | 1 | 2.9 (3.6) |
+| | 20 / 32 | 9,266 | 9,008 | 1 | 0 | 1.1 (1.3–1.5) |
+| flat grid 200k, Fit 0.126 | off | 203,175 | 0 | 200,001 | 1 | 85.0 (89.1) |
+| | 20 / 32 | 203,175 | 200,000 | 1 | 0 | 21.5–31.4 (34.2) |
+| flat grid 200k, 0.1 | off | 203,175 | 0 | 200,001 | 1 | 53.9 (67.0) |
+| | 20 / 32 | 203,175 | 200,000 | 1 | 0 | 23.0–23.8 (24.4–25.9) |
+
+"Visited" with LOD off includes the 3,174 groups of the flat frame (all in view at Fit).
+
+**The bound on `visited` (AC 5).** Below the gate every node drawn in full has a stand-in at
+least N device px long at the band scale, and `visited` is the roots plus, for each node
+drawn in full, the entries its child loop tests: its children, or for a grouped parent the
+groups it opens and the members of the opened runs (at most 64 per open group). So `visited`
+depends on how many nodes at least N px long are in view and on their child counts, not on
+the board's node count:
+
+- At scale 0.1 the viewport bounds it: 37.6k / 9.1k (N = 20 / 32) on the 200k board and
+  37.6k / 8.6k on the 1M board.
+- At Fit it holds where the frames' children collapse: at N = 32 the 1M board visits fewer
+  nodes than the 200k board (22.6k vs 37.1k). At N = 20 it does not on these boards: the 1M
+  board's 2,263 frames × 9 sections stay at least 20 px long (31 × 6.6 device px strips), so
+  each of their cards is tested (185.6k, 5× the 200k board). Thin strips are the weak case of
+  the longest-side rule (A1); an area- or short-side-based rule would collapse them, which is
+  the user's decision.
+- The target of at most 5,000 visited at Fit is met by the list (3,175 at 20, 50 at 32), not
+  by the nested boards (22.6k–185.6k) or the square grid (203k).
+
+**Known limits (A10).** Dense flat content at device scale ≥ 0.5 stays O(visible nodes) by
+design: nothing collapses at or above the gate, and groups only cull. Below the gate, groups
+of consecutive children bound a flat frame only where consecutive children are spatially
+compact (a list, a narrow grid, an imported drawing). In a wide row-major grid a run is a
+one-cell-high strip that is never below N, so the walk stays O(visible children)
+(`flat_grid_200k`: 200k stand-ins at Fit, 21–31 ms). Grouping across paint order would need
+proof that the children do not overlap; it is not done.
+
+**`Prepared` cost (AC 7).** Every frame's `Prepared` built afresh (no node path built yet;
+paths built by draws add the same to both, and fewer with LOD on), with and without the
+level-of-detail data (stand-ins and groups; `Prepared::from_nodes_without_lod` has the same
+fields as `main`'s `Prepared`), build p50 over 21 runs:
+
+| Fixture | Nodes | Build ms without → with LOD | Heap MB without → with LOD | LOD bytes / node |
+| --- | ---: | --- | --- | ---: |
+| nested 200k | 200,226 | 90.9 → 124.4 (+37%) | 26.79 → 31.79 (**+18.7%**) | 25.0 |
+| nested 1M | 1,000,246 | 203.5 → 238.4 (+17%) | 133.82 → 158.83 (**+18.7%**) | 25.0 |
+| flat 200k (list, grid) | 200,001 | 48.4–49.3 → 71.1–76.8 (+47–56%) | 25.30 → 30.55 (**+20.8%**) | 26.3 |
+
+Stand-in colors are kept as premultiplied RGBA8 (4 bytes per node instead of a 16-byte
+`f32` color; the rounding is at most half a step of the 8-bit output). With `f32` colors the
+flat fixture measured +30.3% (38.3 bytes per node), over the 25% limit. The other deferred
+packing, `f32` culling extents, is not needed for the limit and stays deferred: rounding the
+extents outward would keep culling conservative but is not guaranteed to keep LOD-off
+pixels byte-identical.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --scale --runs 21
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --scale --fixture nested_1m
+```
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
