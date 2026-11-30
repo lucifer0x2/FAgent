@@ -286,3 +286,8 @@ Append-only. Rules for entries:
 
 - User request: "the zoom band 0.35–0.5 is still slow". Packaged [Task 53](../../tasks/53-zoom-band-glyph-cost.md): phase 0 gate on glyph share of encode in that band, then candidate directions for the user to choose; depends on Task 52 merging. A scratch native band split (not committed) measured glyphs at ~80–85% of encode from device scale 0.25 to 0.7.
 - PR review (CodeRabbit, 2 findings on AC 3): fixed. AC 3 allows candidate F's switch at rest, requires band-scale decisions (greeking today uses the exact scale, so it switches mid-band) and changes only towards more detail, and sends band-edge images to the user.
+
+### Visual effects gap research — 2026-11-30
+
+- Assigned: research only (no product code) on which visual effects FAgent lacks and which advanced effects are worth adding. Output: `docs/research/visual-effects-gap.md` on `docs/visual-effects-research`, one PR. Task files are proposed in the report, not created.
+- Result: [visual effects gap report](../research/visual-effects-gap.md). Top basics: layer blend modes (S–M), layer blur (M), backdrop blur as Task 40 phase 1 (M–L), conic gradient via the `gradient_sweep` feature (S), text paint — gradient fill, shadow, stroke (M). Advanced: liquid glass (Task 40 phases 2–3, L), gradient alpha masks via a `DestIn` layer (M), noise/grain (M). Task files 54–59 proposed in the report, not created. Every code and crate reference was checked by a separate pass; no experiment was run (untested workarounds are marked as such).
