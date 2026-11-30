@@ -4,7 +4,9 @@
 //! [`crate::Prepared`]; the policy (zoom bands, ramp, gate) lives in the engine.
 //!
 //! The rect is the union of the node's own bounds and its visible descendants' rects
-//! (no shadow, stroke or text growth), each clipped by clipping ancestors. Rects and
+//! (no shadow, stroke or text growth), each clipped by clipping ancestors; a zero-area
+//! box uses its stroke's outer rect, and one that may still paint without any rect is
+//! never collapsed. Rects and
 //! their longest sides are kept as contiguous `f32` arrays: the collapse test reads one
 //! `f32` per visited node before any other cache.
 //!
@@ -13,7 +15,7 @@
 //! stops), text as its greek bars (0.55 × font size per line at 40% alpha), an image as
 //! a neutral gray, then each child's stand-in composited source-over by the share of the
 //! rect it covers, then the stroke ring by its area; the node opacity is applied last.
-//! Hidden nodes add nothing. Shadows are left out.
+//! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
@@ -110,36 +112,59 @@ fn area(r: Rect) -> f64 {
     r.width().max(0.0) * r.height().max(0.0)
 }
 
+fn non_empty(r: Rect) -> Option<Rect> {
+    (r.width() > 0.0 && r.height() > 0.0).then_some(r)
+}
+
+/// Whether the encoder can paint `n` at all: hidden nodes and nodes with opacity ≤ 0
+/// return before anything is drawn, so they add nothing to a stand-in.
+pub(crate) fn paints(n: &SceneNode) -> bool {
+    !n.hidden && (n.opacity > 0.0 || n.opacity.is_nan())
+}
+
 /// Stand-ins for `nodes`, the list `prepared` (whose tree and colors are complete) was
 /// built from.
 pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     let mut rects: Vec<Option<Rect>> = vec![None; nodes.len()];
     let mut colors: Vec<Premul> = vec![[0.0; 4]; nodes.len()];
     let mut clip_free = vec![false; nodes.len()];
+    let mut never = vec![false; nodes.len()];
+    let paint_extents = cull::clip_extents(nodes, &prepared.children, &prepared.roots);
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = prepared.roots.iter().map(|&i| (i, false)).collect();
     let mut seen = vec![false; nodes.len()];
     while let Some((i, done)) = stack.pop() {
         if done {
             let n = &nodes[i];
-            if n.hidden {
+            if !paints(n) {
                 continue;
             }
             let kids = &prepared.children[i];
             let b = geometry::rect(&n.bounds);
-            clip_free[i] = n.clip && cull::inside_clip(nodes, prepared, i);
+            clip_free[i] = n.clip && cull::inside_clip(nodes, prepared, &paint_extents, i);
             let clipped = |c: usize| {
                 let r = rects[c]?;
                 let r = if n.clip { r.intersect(b) } else { r };
-                (r.width() > 0.0 && r.height() > 0.0).then_some(r)
+                non_empty(r)
             };
-            let mut r = (b.width() > 0.0 && b.height() > 0.0).then_some(b);
+            // A zero-area box (a 1000 × 0 divider) still paints its centre or outside
+            // stroke: its own rect is then the stroke's outer rect.
+            let edges = stroke::edges(n);
+            let mut r = non_empty(b).or_else(|| edges.as_ref().map(|e| e.outer));
             for &c in kids {
                 if let Some(child) = clipped(c) {
                     r = Some(r.map_or(child, |r| r.union(child)));
                 }
             }
-            let Some(r) = r else { continue };
+            let Some(r) = r else {
+                // No rect, yet it may paint (a shadow with spread, text lines outside a
+                // zero-size box): never collapse it rather than let it vanish.
+                let e = prepared.extents[i];
+                if e.width() > 0.0 && e.height() > 0.0 {
+                    never[i] = true;
+                }
+                continue;
+            };
             let total = area(r);
             let lookup = prepared.cached(i, n);
             let c = lookup.get();
@@ -149,7 +174,7 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                     p = over(p, colors[k], area(child) / total);
                 }
             }
-            if let (Some(e), Some(s)) = (stroke::edges(n), &n.stroke) {
+            if let (Some(e), Some(s)) = (edges, &n.stroke) {
                 let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
                 p = over(p, sides(&s.width, c.strokes), ring / total);
             }
@@ -168,7 +193,14 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
         .collect();
     let longest = rects
         .iter()
-        .map(|[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0))
+        .zip(&never)
+        .map(|([x0, y0, x1, y1], &never)| {
+            if never {
+                f32::INFINITY
+            } else {
+                (x1 - x0).max(y1 - y0)
+            }
+        })
         .collect();
     StandIns {
         rects,

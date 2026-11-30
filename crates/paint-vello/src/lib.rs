@@ -36,6 +36,8 @@ mod dash_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod lod_edge_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;

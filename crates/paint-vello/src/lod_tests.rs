@@ -75,7 +75,7 @@ pub(crate) fn lod(px: f64, scale: f64) -> EncodeOptions {
 }
 
 /// [`lod`] with own-fill stand-ins, so each recorded color names its node.
-fn own(px: f64, scale: f64) -> EncodeOptions {
+pub(crate) fn own(px: f64, scale: f64) -> EncodeOptions {
     EncodeOptions {
         stand_in: StandIn::OwnFill,
         ..lod(px, scale)
@@ -87,7 +87,7 @@ fn coverage(s: &PaintScene, i: usize) -> [u8; 4] {
     Prepared::new(s).lod.color(i).to_rgba8().to_u8_array()
 }
 
-fn near(a: [u8; 4], b: [u8; 4]) -> bool {
+pub(crate) fn near(a: [u8; 4], b: [u8; 4]) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1)
 }
 
@@ -221,7 +221,7 @@ fn coverage_colors_average_paint_by_area_in_paint_order() {
     );
 }
 
-fn record(s: &PaintScene, prepared: &Prepared, scale: f64, o: EncodeOptions) -> Vec<Op> {
+pub(crate) fn record(s: &PaintScene, prepared: &Prepared, scale: f64, o: EncodeOptions) -> Vec<Op> {
     let mut r = Recorder::default();
     let camera = Affine::scale(scale);
     encode_prepared(&mut r, s, prepared, &mut Resources::new(), camera, o);
@@ -354,7 +354,7 @@ impl Rng {
 
 /// Nested boxes with unique opaque fills (the low byte of red/green/blue is the node
 /// index), random clips, radii, strokes, shadows, opacity and hidden nodes.
-fn random_nodes(rng: &mut Rng, count: usize, unique_fills: bool) -> Vec<Value> {
+pub(crate) fn random_nodes(rng: &mut Rng, count: usize, unique_fills: bool) -> Vec<Value> {
     let mut nodes: Vec<Value> = Vec::new();
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     for i in 0..count {

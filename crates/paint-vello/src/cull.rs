@@ -41,6 +41,29 @@ fn own(n: &SceneNode) -> Rect {
 
 /// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents.
 pub(crate) fn extents(nodes: &[SceneNode], children: &[Vec<usize>], roots: &[usize]) -> Vec<Rect> {
+    subtree_extents(nodes, children, roots, own)
+}
+
+/// [`extents`] that also cover the "MISSING FONT/IMAGE" placeholder of every text and
+/// image node (resources are unknown when [`crate::Prepared`] is built), for
+/// [`inside_clip`] only: culling keeps [`extents`], so it is unchanged.
+pub(crate) fn clip_extents(
+    nodes: &[SceneNode],
+    children: &[Vec<usize>],
+    roots: &[usize],
+) -> Vec<Rect> {
+    subtree_extents(nodes, children, roots, |n| {
+        let r = own(n);
+        crate::encode::placeholder_box(n).map_or(r, |p| r.union(p))
+    })
+}
+
+fn subtree_extents(
+    nodes: &[SceneNode],
+    children: &[Vec<usize>],
+    roots: &[usize],
+    own: impl Fn(&SceneNode) -> Rect,
+) -> Vec<Rect> {
     let mut out = vec![Rect::ZERO; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = roots.iter().map(|&i| (i, false)).collect();
@@ -70,12 +93,17 @@ pub(crate) fn extents(nodes: &[SceneNode], children: &[Vec<usize>], roots: &[usi
     out
 }
 
-/// Whether every visible child of node `i` paints inside `i`'s rounded box, so a clip
-/// to that box cannot cut anything. Each child's culling extent (its subtree's paint,
-/// shadows to 3 sigma) must lie in the box, and its 4 corners in the box rounded by the
-/// largest corner radius (a larger radius only shrinks a rounded rect). Conservative
-/// for paint up to the shadow tails past 3 sigma.
-pub(crate) fn inside_clip(nodes: &[SceneNode], prepared: &crate::Prepared, i: usize) -> bool {
+/// Whether every painting child of node `i` paints inside `i`'s rounded box, so a clip
+/// to that box cannot cut anything. Each child's extent from [`clip_extents`] (its
+/// subtree's paint, shadows to 3 sigma, placeholders) must lie in the box, and its 4
+/// corners in the box rounded by the largest corner radius (a larger radius only
+/// shrinks a rounded rect). Conservative for paint up to the shadow tails past 3 sigma.
+pub(crate) fn inside_clip(
+    nodes: &[SceneNode],
+    prepared: &crate::Prepared,
+    extents: &[Rect],
+    i: usize,
+) -> bool {
     let b = geometry::rect(&nodes[i].bounds);
     if b.width() <= 0.0 || b.height() <= 0.0 {
         return false; // an empty clip hides its children
@@ -91,9 +119,9 @@ pub(crate) fn inside_clip(nodes: &[SceneNode], prepared: &crate::Prepared, i: us
     };
     prepared.children[i]
         .iter()
-        .filter(|&&c| !nodes[c].hidden)
+        .filter(|&&c| crate::lod::paints(&nodes[c]))
         .all(|&c| {
-            let e = prepared.extents[c];
+            let e = extents[c];
             e.x0 >= b.x0
                 && e.y0 >= b.y0
                 && e.x1 <= b.x1

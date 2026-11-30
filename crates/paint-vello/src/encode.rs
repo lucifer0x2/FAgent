@@ -313,9 +313,9 @@ impl Encoder<'_> {
             }
         }
         let (label, ink) = if image {
-            ("MISSING IMAGE", MISSING_IMAGE_INK)
+            (MISSING_IMAGE, MISSING_IMAGE_INK)
         } else {
-            ("MISSING FONT", MISSING_FONT_INK)
+            (MISSING_FONT, MISSING_FONT_INK)
         };
         let Some(c) = color::solid_color(Some(ink), alpha) else {
             return;
@@ -333,6 +333,27 @@ impl Encoder<'_> {
             }
         }
     }
+}
+
+const MISSING_IMAGE: &str = "MISSING IMAGE";
+const MISSING_FONT: &str = "MISSING FONT";
+
+/// Scene-px box of the placeholder label a text or image node draws when its font or
+/// image is missing (2 px cells, 8 px per character, from 4 px inside the top left).
+pub(crate) fn placeholder_box(n: &SceneNode) -> Option<Rect> {
+    let label = match n.kind.as_str() {
+        "image" => MISSING_IMAGE,
+        "text" => MISSING_FONT,
+        _ => return None,
+    };
+    let b = geometry::rect(&n.bounds);
+    let chars = label.chars().count() as f64;
+    Some(Rect::new(
+        b.x0 + 4.0,
+        b.y0 + 4.0,
+        b.x0 + 8.0 * chars + 2.0,
+        b.y0 + 14.0,
+    ))
 }
 
 fn bits(c: char) -> [u8; 5] {
