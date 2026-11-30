@@ -11,10 +11,11 @@ target_dir=${2:-"$root/target/engine-wasm"}
 bindgen=${WASM_BINDGEN:-wasm-bindgen}
 
 cd "$root"
-# Speed profile from the Task 29 measurements (O3, thin LTO); panic=abort like scene-wasm.
+# Speed profile from the Task 29 measurements (O3); fat LTO + one codegen unit (Task 37
+# item 4: compute -3.5%, wasm -12.5% raw); panic=abort like scene-wasm.
 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 \
-CARGO_PROFILE_RELEASE_LTO=thin \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+CARGO_PROFILE_RELEASE_LTO=fat \
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 CARGO_PROFILE_RELEASE_PANIC=abort \
 CARGO_PROFILE_RELEASE_DEBUG=false \
 RUSTFLAGS="-C target-feature=+simd128" \

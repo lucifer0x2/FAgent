@@ -5,13 +5,21 @@
 use crate::color;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
+use crate::prepared::Cached;
 use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{BezPath, Rect, Shape};
 use vello_common::peniko::Fill;
 
-pub(crate) fn paint<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32, inset: bool, how: Shadows) {
+pub(crate) fn paint<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    cached: Cached<'_>,
+    alpha: f32,
+    inset: bool,
+    how: Shadows,
+) {
     if !n.shadow.iter().any(|s| s.inset == inset) {
         return;
     }
@@ -23,15 +31,16 @@ pub(crate) fn paint<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32, inset: boo
         .filter(|s| s.align == "inside")
         .and_then(|_| stroke::edges(n));
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
-    for s in n.shadow.iter().rev().filter(|s| s.inset == inset) {
-        let Some(c) = color::solid(&s.color, alpha) else {
+    let shadows = n.shadow.iter().zip(cached.shadows).rev();
+    for (s, c) in shadows.filter(|(s, _)| s.inset == inset) {
+        let Some(c) = color::solid_color(*c, alpha) else {
             continue;
         };
         p.set_paint(c.into());
         if inset {
             inner(p, s, padding, padding_r, how);
         } else {
-            outer(p, n, s, bounds, radius, how);
+            outer(p, n, cached, s, bounds, radius, how);
         }
     }
 }
@@ -65,6 +74,7 @@ fn blur(sigma: f64) -> Filter {
 fn outer<P: Painter>(
     p: &mut P,
     n: &SceneNode,
+    cached: Cached<'_>,
     s: &Shadow,
     bounds: Rect,
     radius: Radii,
@@ -85,10 +95,10 @@ fn outer<P: Painter>(
     let reach = source.inflate(3.0 * sigma + 1.0, 3.0 * sigma + 1.0);
     // CSS never paints an outer shadow under its own box. Skipping the cut is
     // invisible when the box fill is opaque, and saves a layer.
-    let cut = !color::opaque(&n.fill);
+    let cut = !color::opaque(&n.fill, cached.fill);
     if cut {
         let mut keep = reach.union(bounds).inflate(1.0, 1.0).to_path(0.1);
-        keep.extend(geometry::node_path(n));
+        keep.extend(cached.path().iter());
         p.set_fill_rule(Fill::EvenOdd);
         p.push_clip_layer(&keep);
         p.set_fill_rule(Fill::NonZero);

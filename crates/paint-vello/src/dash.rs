@@ -8,17 +8,19 @@ use crate::stroke::{self, Edges};
 use vello_common::kurbo::{
     self, BezPath, Cap, Join, PathEl, Point, Rect, Shape, Stroke, StrokeOpts,
 };
+use vello_common::peniko::Color;
 
 /// Patterns finer than this many device px per period, or with more periods than
 /// [`MAX_PERIODS`], draw as a solid ring at the dash's mean coverage.
 const MIN_PERIOD_PX: f64 = 2.0;
 const MAX_PERIODS: f64 = 4096.0;
 
-/// `e` comes from a stroke with one width `w` and one color `c` on every side.
+/// `e` comes from a stroke with one width `w` and one color `c` (parsed, before
+/// `alpha`) on every side.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     e: &Edges,
-    c: &str,
+    c: Option<Color>,
     w: f64,
     dash: [f32; 2],
     alpha: f32,
@@ -61,7 +63,7 @@ pub(crate) fn paint<P: Painter>(
         .with_dashes(0.0, [on, off]);
     let tolerance = (0.1 / device_scale).clamp(1e-3, 0.5);
     let dashes = kurbo::stroke(centreline, &style, &StrokeOpts::default(), tolerance);
-    let Some(color) = crate::color::solid(c, alpha) else {
+    let Some(color) = crate::color::solid_color(c, alpha) else {
         return;
     };
     p.push_clip_layer(&stroke::ring_path(e));

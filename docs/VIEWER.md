@@ -754,6 +754,87 @@ node web/tests/engine-load.mjs --channel chrome --runs 1 --scopes all --frames 9
 Summaries land in `artifacts/engine-load/summary-<label>.json` (ignored); each warm summary keeps
 its fill run (`results.<scope>.fill`) and per-run traces of the load window.
 
+### Measurements — 2026-11-30 (prepared paint cache, Task 37)
+
+`Prepared` (`crates/paint-vello/src/prepared.rs`) now holds, per node, the parsed fill, stroke,
+shadow and gradient stop colors (before alpha) and a scene-space path built on first use
+(`OnceLock`, so `Prepared` stays `Send + Sync`); `color::parse` no longer allocates. Values that
+depend on group alpha, device scale (side seams, dashes), shadow technique, greeking or text runs
+are still computed per draw. The engine builds `Prepared` once per committed scene
+(`crates/engine-wasm/src/frame.rs`), so pans and zooms reuse it; the export lane builds one per
+render and draws it once, so it only gains the non-allocating parse.
+
+Native bench (`crates/engine-wasm/examples/paint_bench`): a synthetic board of 57 frames and
+7,250 scene nodes (masters, instances with overrides, gradients, dashed and per-side strokes,
+drop and inset shadows, group opacity, clips, decorated text, an image; four fonts), driven through
+the worker's own path (`Model::load_snapshot` → `compute` → `commit` → `draw` into `vello_cpu`).
+Apple M3 Pro, release build; **base** `f878cc3` (bench only), **new** `26a5f23`; three
+interleaved rounds of 7 runs per build, median of the round p50s, ms:
+
+| | base | new | change |
+| --- | --- | --- | --- |
+| Resolve snapshot | 79.8 | 79.6 | 0 |
+| `compute`, all 57 frames (cold plan cache) | 260.9 | 259.5 | 0 |
+| **`draw`, Fit all** (2880×1800, greeking and analytic shadows on) | **7.38** | **6.44** | **−13%** |
+| `draw`, 100% at DPR 2 (frame 1, 61 nodes, glyph-bound) | 1.08 | 1.09 | 0 |
+| `vello_cpu` flush + render, Fit all | 28.8 | 28.8 | 0 |
+| Export-like pass, 57 frames: `draw` / total with render | 129.8 / 1,045 | 129.0 / 1,042 | −1% / 0 |
+| `Prepared` heap after the first draw | 502,288 B (69 B/node) | 3,073,448 B (424 B/node) | +2.6 MB |
+
+The SHA-256 of every rendered image (Fit all, 100% DPR 2, all 57 export frames) is identical
+between base and new, and `node spikes/vello-gpu/parity.mjs --gpu` (77 cases; its cpu column is the server's `vello` export, plus WebGPU and WebGL2) gives the same report and the same SHA-256 for all 308 captured PNGs on `ce4dd2e` and this branch. Memory grows mostly through the cached paths (a rounded rect is ten
+`PathEl`s, ~560 B); about 0.4 MB of the growth is fixed per-node data. Compute is unchanged
+because this item only touches paint; the plan cache (item 2) is measured in
+"Measurements — 2026-11-27 (review follow-up, plan cache isolated)".
+
+In the browser (same M3 Pro, load average 2.6–4.1, Google Chrome 158.0.8127.89 new headless,
+WebGPU every run, 1440×900 at DPR 2, Layers closed; the 2026-11-26 synthetic fixture; base
+`f878cc3`, new `93c7504` (the later lookup fixes, `86995ba`, measured the same in three more rounds), each built in its own worktree and `target/`; five interleaved rounds,
+`engine-board` one run per round, `engine-load` three runs per round), p50 (min–max), ms:
+
+| | base | new | change |
+| --- | --- | --- | --- |
+| **Pan at Fit, draw p50** | **14.6 (14.6–15.0)** | **14.0 (13.9–14.1)** | **−4%** |
+| Pan at Fit, draw p95 | 15.2 (15.1–15.6) | 14.6 (14.4–14.8) | −4% |
+| Fit encode (one render) | 16.1 (15.6–16.9) | 15.7 (15.6–15.8) | −2% |
+| Pan at 100%, draw p50 / p95 | 7.2 / 8.8 | 6.9 / 8.2 | −4% / −7% |
+| All pages load: Worker `render` total | 427 (384–436) | 390 (333–397) | −9% |
+| All pages load: ms per `render` call | 11.9 (11.5–12.1) | 10.8 (10.4–11.0) | −9% |
+| All pages load: `compute` total / `synced` | 1,330 / 2,901 | 1,322 / 2,850 | within spread |
+
+Every new pan run at Fit beats every base run. The task's target (pan at Fit p50 −10%) is not
+reached in the browser: color parsing and path building were ~11% of the 2026-11-17 draw profile
+together, so −10% was close to the ceiling for this item, and the rest of the draw is vello
+strip/tile/sort and `vello_gpu` scheduling (~43%), allocation and the layer atlas, which this item
+does not touch. The share of `color::parse` in a new draw profile was not traced. The ~7k-node
+test instance was not measured.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --runs 7
+export REPAINT_SERVER_BIN=target/release/fagent-server FAGENT_TEST_CHANNEL=chrome
+node web/tests/engine-board.mjs --renderers vello --layers closed
+node web/tests/engine-load.mjs --channel chrome --runs 3 --scopes all --dist <dist> --label t37-<build>-<round>
+```
+
+Engine wasm build flags (Task 37 item 4): `scripts/build-engine-wasm.sh` now builds with fat LTO and
+one codegen unit instead of thin LTO and 16 units (O3 and `panic=abort` unchanged; `scene-wasm`
+and the root profile unchanged). Same source (`2a3833d`), each variant built from an empty target,
+same machine and harness as above, six interleaved rounds (`engine-load` 18 runs, `engine-board`
+6 runs per variant; a `cargo test` ran throughout, adding noise to both), p50 (min–max):
+
+| | thin LTO, CGU 16 | **fat LTO, CGU 1** |
+| --- | --- | --- |
+| `.wasm` raw / brotli (q11), bytes | 6,409,745 / 1,309,321 | **5,605,541 / 1,272,858** (−12.5% / −2.8%) |
+| Clean engine wasm build / rebuild after an engine-wasm edit | 48.5 s / 3.5 s | 50.5 s / 7.9 s |
+| All pages load: `compute` total | 1,389 (1,345–1,442) | **1,340 (1,315–1,427)** |
+| All pages load: `synced` | 2,949 (2,849–3,050) | **2,875 (2,759–3,012)** |
+| All pages load: ms per `render` call | 11.1 (10.5–11.6) | 10.9 (10.3–11.4) |
+| Pan at Fit, draw p50 / p95 | 14.3 / 15.2 | 14.3 / 15.2 |
+
+The fat build was faster on `compute` and `synced` in all six rounds (about −3.5% and −2.5%);
+draw is unchanged. Not tried: `wasm-opt` (binaryen is not in the toolchain), another allocator,
+`FxHash`.
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
