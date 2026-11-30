@@ -1328,8 +1328,9 @@ The harness does not rebuild its native inputs: build the release server and the
 from the checkout under test first (it falls back to the debug server when there is no release
 one). `summary.json` records the sha256 of the server binary and of the engine wasm it ran. Every
 row but `lodPx=0` is judged; a row also fails when the engine reports a threshold other than the
-requested one or a gesture's last camera is never drawn, and `--strict` fails a run that judged
-no row.
+requested one, a gesture's last camera is never drawn, or the worker's draw history (only
+its newest draws) no longer reaches back before a gesture, and `--strict` fails a run that
+judged no row.
 
 ```bash
 cargo build --release --locked -p fagent-server

@@ -17,9 +17,10 @@
 // reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
 // Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0] [--strict]
 //   Every row but `--lod 0` is judged; it also fails when the engine reports a threshold other
-//   than the requested one or the last camera of a gesture is never drawn.
-//   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, backend
-//   other than WebGPU) or when no row was judged.
+//   than the requested one, the last camera of a gesture is never drawn, or the worker's draw
+//   history (newest draws only) no longer covers a whole gesture.
+//   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, draw
+//   history, backend other than WebGPU) or when no row was judged.
 // Build first: the harness uses what is on disk and does not rebuild either input.
 //   cargo build --release --locked -p fagent-server   (target/release/fagent-server; without
 //     it the debug server is used, or set REPAINT_SERVER_BIN)
@@ -150,6 +151,10 @@ function gesture(probe, status, from, workerFrom, workerTo) {
   const draw = status.renders
     .filter(([at]) => at >= workerFrom && at < workerTo)
     .map(([, ms]) => ms);
+  // The worker keeps only its newest draws (workerRuntime.ts). A settled draw always precedes
+  // workerFrom (drawnStatus, the warm-up drag), so a history that no longer reaches back before
+  // it may have dropped the gesture's first draws: the percentiles would cover only its end.
+  const drawsComplete = !status.renders.length || status.renders[0][0] < workerFrom;
   // Draws and images arrive in the same order: when the counts match, name the device scale
   // of the slowest draws (a zoom's cost depends on the band it crosses).
   const images = probe.drawn.filter((d) => d.at >= from);
@@ -169,6 +174,7 @@ function gesture(probe, status, from, workerFrom, workerTo) {
     images: shown.size,
     imageShare: cameras.length ? Math.round((shown.size / cameras.length) * 1000) / 1000 : null,
     draws: draw.length,
+    drawsComplete,
     drawP50: pct(draw, 0.5),
     drawP95: pct(draw, 0.95),
     drawMax: draw.length ? Math.max(...draw) : null,
@@ -374,6 +380,9 @@ function judge(row) {
     // The last camera of each gesture must reach the screen.
     panLastEvent: row.pan.lastEventMs !== null,
     zoomLastEvent: row.zoom.lastEventMs !== null,
+    // Draw percentiles over the whole gesture, not a truncated tail of it.
+    panDrawWindow: row.pan.drawsComplete,
+    zoomDrawWindow: row.zoom.drawsComplete,
     panDraw: row.pan.drawP95 !== null && row.pan.drawP95 <= AC.drawP95,
     zoomDraw: row.zoom.drawP95 !== null && row.zoom.drawP95 <= AC.drawP95,
     panImages: row.pan.imageShare !== null && row.pan.imageShare >= AC.images,
@@ -386,7 +395,7 @@ function judge(row) {
 
 function print(board, row, verdict) {
   const cell = (g) =>
-    `draw p50/p95 ${g.drawP50}/${g.drawP95} ms (${g.draws} draws), images ${g.images}/${g.cameras} (${Math.round((g.imageShare ?? 0) * 1000) / 10}%), latency p50/p95 ${g.latencyP50}/${g.latencyP95} ms, last event ${g.lastEventMs} ms`;
+    `draw p50/p95 ${g.drawP50}/${g.drawP95} ms (${g.draws} draws${g.drawsComplete ? "" : ", history truncated"}), images ${g.images}/${g.cameras} (${Math.round((g.imageShare ?? 0) * 1000) / 10}%), latency p50/p95 ${g.latencyP50}/${g.latencyP95} ms, last event ${g.lastEventMs} ms`;
   const status = verdict.judged
     ? verdict.pass
       ? "PASS"
