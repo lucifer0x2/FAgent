@@ -272,6 +272,66 @@ test("worker: a camera still held after the cap wait waits again before the next
   assert.equal(drawn.at(-2)?.camera?.tx, 1);
 });
 
+test("worker: a camera stream that animation frames keep drawing does not stall the load", async () => {
+  // During a pan, each cap wait ends with an animation frame that draws the held camera, the
+  // next camera arriving right after it, and the timer 1 ms late: the camera is held again
+  // each time. The wait must give up after its deadline (one budget and one frame) and let the
+  // next frame compute; the animation frames keep drawing the pan meanwhile.
+  let clock = 0;
+  const waits: number[] = [];
+  let step = async () => {};
+  let computedC: number | undefined;
+  const { module, calls } = fakeModule({
+    onCompute: () => {
+      clock += 5;
+      if (calls.at(-1) === "compute:c") computedC ??= clock - 5;
+    },
+  });
+  const camera = (tx: number) => ({ scale: 1, tx, ty: 0, width: 10, height: 10 });
+  const rt = runtime(
+    module,
+    true,
+    async () => {
+      await Promise.resolve();
+      await step();
+    },
+    () => clock,
+    () => Promise.resolve(),
+    async (ms) => {
+      clock += ms;
+      // A bound on the probe itself: without the deadline the loop would run for the whole
+      // stream (here 200 waits).
+      if (waits.push(ms) > 200) return;
+      rt.flush(clock); // draws the held camera
+      await rt.handle({ type: "camera", camera: camera(waits.length + 1) });
+      clock += 1;
+    },
+  );
+  const { handle, attach, flush } = rt;
+  await attach("webgpu");
+  flush(0);
+  for (const k of [1, 2]) {
+    await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: k, width: 10, height: 10 } });
+    clock = (k * 1000) / 120;
+    flush(clock);
+  }
+  calls.length = 0;
+  clock = 100;
+  let sentAt: number | undefined;
+  step = async () => {
+    if (sentAt !== undefined || !calls.includes("render:webgpu")) return;
+    sentAt = clock;
+    await handle({ type: "camera", camera: camera(1) });
+  };
+  await handle(sync(["a", "b", "c"]));
+  assert.ok(sentAt !== undefined && computedC !== undefined);
+  // The deadline (one budget and one 120 Hz frame) plus the one wait started before it.
+  const bound = 2 * (1000 / 60) + 1000 / 120;
+  assert.ok(computedC - sentAt <= bound, `frame c started ${computedC - sentAt} ms later`);
+  assert.equal(waits.length, 2);
+  assert.ok(calls.filter((call) => call === "render:webgpu").length >= 3, "the pan was drawn");
+});
+
 test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {
   const { module, calls } = fakeModule();
   const { handle, attach, posted, flush } = runtime(module);

@@ -225,6 +225,15 @@ export class DrawCap {
     return Math.max(0, this.last + this.budget - this.tolerance() - this.acc - time);
   }
 
+  /**
+   * How long frame computation may wait for one held redraw, ms: one budget and one frame
+   * interval. A `wait` starts only before this deadline, so the whole hold stays within about
+   * two budgets and one frame however often animation frames draw meanwhile.
+   */
+  maxWait() {
+    return this.budget + this.interval();
+  }
+
   /** A capped draw started at `time` (`allows` said yes): takes one budget out. */
   started(time: number) {
     if (!this.budget) return;

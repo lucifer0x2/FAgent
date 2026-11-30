@@ -236,13 +236,19 @@ export function engineRuntime(deps: RuntimeDeps) {
       // cap again after each wait: an animation frame can draw the camera meanwhile (a camera
       // that arrives after it waits a new budget), and a shorter frame interval measured
       // meanwhile, or an early timer, leaves part of the budget still due. A failed draw or a
-      // detach (no backend) ends the loop.
+      // detach (no backend) ends the loop. So does the deadline (`DrawCap.maxWait`): during a
+      // gesture animation frames can keep drawing each camera while the next one arrives, and
+      // without it the loop would wait a new budget each time and the load would stop; a
+      // camera still held then is drawn by the next animation frame or yield.
+      const until = deps.now() + cap.maxWait();
       while (dirty && urgent && backend) {
-        const wait = cap.wait(deps.now());
+        const time = deps.now();
+        const wait = cap.wait(time);
         if (!wait) {
-          render(false, deps.now(), true);
+          render(false, time, true);
           break;
         }
+        if (time >= until) break;
         await deps.delay(wait);
       }
     },
