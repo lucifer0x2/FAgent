@@ -78,6 +78,9 @@ pub struct EncodeStats {
     pub visited: usize,
     pub nodes: usize,
     pub glyphs: usize,
+    /// Every layer pushed: node clips, group opacity, image clips, outer shadow cuts
+    /// and blur filters, inset shadow clips and blurs, dash clips and per-side stroke
+    /// wedge clips.
     pub layers: usize,
     /// Of `layers`, the isolated group-opacity layers.
     pub opacity_layers: usize,
@@ -240,7 +243,7 @@ impl Encoder<'_> {
     ) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        shadow::paint(p, n, c, alpha, false, self.options.shadows);
+        self.stats.layers += shadow::paint(p, n, c, alpha, false, self.options.shadows);
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
             if let Some((paint, at)) = color::fill(&n.fill, c.fill, c.stops, b, alpha) {
@@ -278,7 +281,7 @@ impl Encoder<'_> {
             },
             _ => {}
         }
-        shadow::paint(p, n, c, alpha, true, self.options.shadows);
+        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.options.shadows);
         let kids = &prepared.children[i];
         if !kids.is_empty() {
             let b = &n.bounds;
@@ -298,7 +301,7 @@ impl Encoder<'_> {
             }
         }
         // Deliberately after descendants, outside this node's own clip.
-        stroke::paint(p, n, c, alpha, self.device_scale);
+        self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
     }
 
     /// "MISSING FONT/IMAGE" in a 3x5 bitmap alphabet, as the other painters draw it.

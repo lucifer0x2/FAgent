@@ -1,10 +1,10 @@
 //! Node level of detail, edge cases: zero-area boxes, opacity ≤ 0 children, missing-
 //! resource placeholders under clip elision, the full op sequence (layers included)
-//! with collapsed subtrees.
+//! with collapsed subtrees, and the layer count in [`EncodeStats`].
 use crate::lod_tests::{lod, near, own, pixels, random_nodes, record, Op, Recorder, Rng};
 use crate::tests::{node, scene};
 use crate::{
-    encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, StandIn,
+    encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, Shadows, StandIn,
 };
 use serde_json::{json, Value};
 use vello_common::kurbo::{Affine, Rect};
@@ -334,4 +334,74 @@ fn the_full_op_sequence_with_clips_and_opacity_is_kept_when_subtrees_collapse() 
         collapsed_total > 40 && kept_layers > 20 && dropped_layers > 20,
         "{collapsed_total} {kept_layers} {dropped_layers}"
     );
+}
+
+#[test]
+fn every_pushed_layer_is_counted() {
+    let pushes = |ops: &[Op]| ops.iter().filter(|op| **op == Op::Push).count();
+    let blur = |inset: bool| json!([{"x": 2, "y": 2, "blur": 6, "spread": 0, "color": "#0008", "inset": inset}]);
+    let mut dashed = solid_stroke("#000", 3.0, "inside");
+    dashed["dash"] = json!([4, 2]);
+    let sides = json!({"color": ["#f00", "#0f0", "#00f", "#000"], "width": [2, 2, 2, 2], "align": "inside"});
+    let crafted = scene(
+        vec![
+            node(
+                "outer",
+                None,
+                "frame",
+                [10.0, 10.0, 40.0, 40.0],
+                json!({"fill": "#fff8", "shadow": blur(false)}),
+            ),
+            node(
+                "inset",
+                None,
+                "frame",
+                [60.0, 10.0, 40.0, 40.0],
+                json!({"fill": "#fff", "shadow": blur(true)}),
+            ),
+            node(
+                "sharp",
+                None,
+                "frame",
+                [110.0, 10.0, 40.0, 40.0],
+                json!({"shadow": [{"x": 4, "y": 4, "blur": 0, "spread": 0, "color": "#000", "inset": true}]}),
+            ),
+            node(
+                "dash",
+                None,
+                "frame",
+                [10.0, 60.0, 40.0, 40.0],
+                json!({"stroke": dashed}),
+            ),
+            node(
+                "sides",
+                None,
+                "frame",
+                [60.0, 60.0, 40.0, 40.0],
+                json!({"stroke": sides}),
+            ),
+        ],
+        200.0,
+        150.0,
+    );
+    let mut scenes = vec![crafted];
+    for seed in 0..12 {
+        let mut rng = Rng::new(900 + seed);
+        scenes.push(scene(random_nodes(&mut rng, 80, false), 400.0, 300.0));
+    }
+    for (k, s) in scenes.iter().enumerate() {
+        let p = Prepared::new(s);
+        for shadows in [Shadows::Filter, Shadows::Analytic] {
+            let o = EncodeOptions {
+                shadows,
+                ..EncodeOptions::default()
+            };
+            let (ops, stats) = encode(s, &p, 1.0, o);
+            assert_eq!(stats.layers, pushes(&ops), "scene {k} {shadows:?}");
+            if k == 0 && shadows == Shadows::Filter {
+                // cut + blur, clip + blur, clip, dash clip, 4 wedges.
+                assert_eq!(stats.layers, 2 + 2 + 1 + 1 + 4);
+            }
+        }
+    }
 }
