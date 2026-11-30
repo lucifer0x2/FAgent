@@ -66,8 +66,12 @@ fn axis_step(size: &Value, positive: bool) -> Option<bool> {
 
 /// A node's ancestors, nearest first, each resolved at most once per node check, and
 /// whether its entries apply (never on a page child: a scene root ignores its own list).
+/// The walk stops at an authored instance: slot content (Task 59) takes its size context
+/// from the slot it is placed in, so the checks that need an ancestor beyond it are
+/// `deferred` to the placed pass over the expansion, where the parent is `<inst>/<slot>`.
 struct Chain<'a> {
     nodes: Vec<(&'a Node, bool, OnceCell<Value>)>,
+    deferred: bool,
 }
 
 impl Resolver<'_> {
@@ -79,12 +83,19 @@ impl Resolver<'_> {
     }
 
     pub(super) fn layout_properties(&self, n: &Node, p: &Map<String, Value>) -> Result<()> {
-        let chain = Chain {
-            nodes: self
-                .ancestors(&n.id)
-                .map(|node| (node, self.patches(node), OnceCell::new()))
-                .collect(),
+        let mut chain = Chain {
+            nodes: Vec::new(),
+            deferred: false,
         };
+        for node in self.ancestors(&n.id) {
+            if node.kind == NodeKind::Instance {
+                chain.deferred = true;
+                break;
+            }
+            chain
+                .nodes
+                .push((node, self.patches(node), OnceCell::new()));
+        }
         let own = self.patches(n);
         let mut widths: Vec<u32> = list(own, p.get("responsive").unwrap_or(&Value::Null))
             .chain(
@@ -233,7 +244,8 @@ impl Resolver<'_> {
     }
 
     /// Whether `key` is definite: the node's own size (`own`, when the walk starts at the
-    /// node; `Null` when unset) or else the ancestors' at `width`, until one decides.
+    /// node; `Null` when unset) or else the ancestors' at `width`, until one decides. A
+    /// walk reaching a deferred instance passes; the placed pass decides.
     fn definite_axis(
         &self,
         own: Option<&Value>,
@@ -251,6 +263,6 @@ impl Resolver<'_> {
                 return Ok(answer);
             }
         }
-        Ok(false)
+        Ok(chain.deferred)
     }
 }

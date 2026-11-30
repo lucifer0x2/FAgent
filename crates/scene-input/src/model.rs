@@ -46,6 +46,11 @@ impl NodeKind {
     pub fn container(&self) -> bool {
         matches!(self, Self::Page | Self::Frame | Self::Group)
     }
+    /// Whether nodes of this kind may be a parent: containers, and instances, whose
+    /// authored children fill the slots of their master (`props.slotId`).
+    pub fn accepts_children(&self) -> bool {
+        self.container() || *self == Self::Instance
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

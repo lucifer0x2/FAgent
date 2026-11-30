@@ -107,7 +107,10 @@ anchor to an existing node. An optional `virtualPath` (Task 54) must be 1–8 ID
 an instance anchor; it is checked for shape only, so a path a master edit left dangling
 still imports. No schema change: a binary from before Task 54 rejects a project or bundle that
 holds a `virtualPath` note (notes deny unknown fields); before rolling back, re-anchor
-(`update_note nodeId`) or delete those notes. The database schema upgrade is one-way:
+(`update_note nodeId`) or delete those notes. Slot content (Task 59) is stored as ordinary
+node rows with `slot`/`slotId` props, with no schema change; a binary from before Task 59
+rejects a project or bundle that holds it (unknown keys, children of an instance), so
+before rolling back move that content out of its instances. The database schema upgrade is one-way:
 an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it. No downgrade or overwrite restore is provided.
 
 ## Executed verification

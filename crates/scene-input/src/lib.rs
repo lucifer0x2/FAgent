@@ -13,6 +13,7 @@ mod links;
 mod merge_patch;
 mod model;
 mod props;
+pub mod slots;
 pub use props::NodeProps;
 mod props_catalog;
 mod props_suggest;

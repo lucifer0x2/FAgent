@@ -27,7 +27,7 @@ pub fn missing_parent(id: &str, parent: &str) -> StorageError {
 
 pub fn not_container(id: &str, parent: &str, parent_kind: &str) -> StorageError {
     let message = format!(
-        "Parent `{parent}` of `{id}` is a {parent_kind}; parent must be a page, frame or group"
+        "Parent `{parent}` of `{id}` is a {parent_kind}; parent must be a page, frame, group or instance"
     );
     on(StorageError::validation("parentId", &message), id)
 }

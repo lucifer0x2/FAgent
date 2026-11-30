@@ -220,3 +220,130 @@ fn indexed_notes_keep_source_order_and_virtual_source_master_intent_dependencies
     assert_eq!(scoped.notes_for_nodes(["label", "label"]).len(), 1);
     assert!(scoped.notes_for_nodes(["missing"]).is_empty());
 }
+
+/// Slot content (Task 59): placed under `<inst>/<slotId>` with authored ids, emitted once
+/// for page, instance, virtual slot and slot-child targets, with or without definitions.
+#[test]
+fn slot_targets_match_the_full_placed_expansion() {
+    let mut snapshot = fixture(1, 0);
+    snapshot.nodes.extend([
+        node(
+            "dlg",
+            NodeKind::Frame,
+            Some("page0"),
+            json!({"component":{"name":"Dialog"},
+            "width":200,"layout":{"mode":"column"}}),
+        ),
+        node(
+            "body",
+            NodeKind::Frame,
+            Some("dlg"),
+            json!({"slot":true,"width":"fill",
+            "layout":{"mode":"column"}}),
+        ),
+        node(
+            "foot",
+            NodeKind::Frame,
+            Some("dlg"),
+            json!({"slot":true,"width":40,"height":8}),
+        ),
+        node(
+            "d",
+            NodeKind::Instance,
+            Some("frame0"),
+            json!({"componentId":"dlg"}),
+        ),
+        node(
+            "c1",
+            NodeKind::Frame,
+            Some("d"),
+            json!({"slotId":"body","width":"fill",
+            "height":10,"theme":"night"}),
+        ),
+        node(
+            "c2",
+            NodeKind::Rectangle,
+            Some("c1"),
+            json!({"width":"50%","height":4}),
+        ),
+        node(
+            "c3",
+            NodeKind::Instance,
+            Some("d"),
+            json!({"componentId":"master","slotId":"foot"}),
+        ),
+    ]);
+    fagent_scene_input::validate::Candidate::from_snapshot(&snapshot)
+        .validate()
+        .unwrap();
+    for request in [
+        ReadScope::Page("page0"),
+        ReadScope::Target("d"),
+        ReadScope::Target("d/body"),
+        ReadScope::Target("c1"),
+        ReadScope::Target("c2"),
+        ReadScope::Target("c3/label"),
+    ] {
+        parity(&snapshot, request, false);
+        parity(&snapshot, request, true);
+    }
+    let scoped = ScopedSnapshot::validate(&snapshot).unwrap();
+    let nodes = scoped.expand(ReadScope::Target("c2"), true).unwrap();
+    let ids: Vec<&str> = nodes.expanded.iter().map(|n| n.id.as_str()).collect();
+    let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(unique.len(), ids.len(), "{ids:?}");
+    let parent = |id: &str| {
+        let node = nodes.expanded.iter().find(|n| n.id == id).unwrap();
+        node.parent_id.as_deref().unwrap().to_owned()
+    };
+    assert_eq!(parent("c1"), "d/body");
+    assert_eq!(parent("c3"), "d/foot");
+    assert_eq!(parent("c3/label"), "c3");
+}
+
+/// Outline `childCount` work (Task 59 review): expanding one instance inside slot content
+/// costs its own expansion, independent of the slot content around it, while its read
+/// scope also expands the enclosing instance with all of that content.
+#[test]
+fn one_instance_expands_alone_inside_large_slot_content() {
+    let sizes = |rows: usize| {
+        let mut snapshot = fixture(1, 0);
+        snapshot.nodes.extend([
+            node(
+                "table",
+                NodeKind::Frame,
+                Some("page0"),
+                json!({"component":{"name":"Table"},
+                "width":200,"layout":{"mode":"column"}}),
+            ),
+            node(
+                "rows",
+                NodeKind::Frame,
+                Some("table"),
+                json!({"slot":true,"width":"fill",
+                "layout":{"mode":"column"}}),
+            ),
+            node(
+                "t",
+                NodeKind::Instance,
+                Some("frame0"),
+                json!({"componentId":"table"}),
+            ),
+        ]);
+        for k in 0..rows {
+            let props = json!({"componentId":"master","slotId":"rows"});
+            snapshot
+                .nodes
+                .push(node(&format!("r{k}"), NodeKind::Instance, Some("t"), props));
+        }
+        let scoped = ScopedSnapshot::validate(&snapshot).unwrap();
+        let alone = scoped.expand_instance("r0").unwrap();
+        let ids: Vec<&str> = alone.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["r0", "r0/label"]);
+        let (scope, _) = scoped.expand_nodes(ReadScope::Target("r0")).unwrap();
+        (alone.len(), scope.len())
+    };
+    let (small, large) = (sizes(10), sizes(100));
+    assert_eq!(small.0, large.0);
+    assert!(large.1 > small.1 + 100, "{small:?} {large:?}");
+}

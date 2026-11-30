@@ -106,10 +106,11 @@ fn instances_override_readonly_inuse_and_atomic_errors() {
             "VALIDATION_FAILED",
             Some("props.overrides.missing"),
         ),
+        // An instance's children must fill a slot of its master (Task 59).
         (
             create("child", NodeKind::Rectangle, Some("one"), json!({})),
             "VALIDATION_FAILED",
-            Some("parentId"),
+            Some("props.slotId"),
         ),
         (
             Operation::UpdateNode {

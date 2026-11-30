@@ -44,7 +44,7 @@ fn document() -> Value {
     value["restrictions"]["layout"] = json!("Row/column/free, decimal 0%–100% child dimensions on definite parent axes, up to 8 full, non-nested breakpoints per container, 8 responsive patches per node; the first inclusive maxWidth match uses the requested frame viewport. Row wrap needs definite positive width and positive minWidth on fill children.");
     value["restrictions"]["theme"] = json!("Frame/instance scope; nearest scoped ancestor wins over render/export fallback. Scoped names must exist in tokens (UNKNOWN_THEME); default always exists. Instance placement scopes apply; an explicit instance theme replaces the master root's. Scene/context/inspect report effectiveTheme.");
     value["restrictions"]["animations"] = json!("Canvas/PNG/SVG show resting animation props; HTML preview plays declared animations, including ancestor hover via triggerNodeId (a literal authored group/frame ancestor ID in the same root frame, hover tracks only). get_design_context.animated lists explicit triggerNodeId as discovery metadata.");
-    value["restrictions"]["overrides"] = json!("Patches keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances (keys in overrideKeys): stroke and layout merge per key (breakpoints replace), shadow arrays and stroke lists replace, states merge per state. The master root is no target: its props (paint, size, layout) go on the instance itself (keysByKind.instance). Font keys, x/y and structure are not overridable.");
+    value["restrictions"]["overrides"] = json!("Patches keyed by master descendant ID or <nestedInstanceId>/<descendantId> (keys in overrideKeys; merge rules in props.md). The master root is no target: its props go on the instance itself (keysByKind.instance).");
     value["catalogFingerprint"] = json!(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&value).unwrap())
@@ -63,7 +63,7 @@ fn pipeline_version(name: &str) -> &'static str {
 
 fn facts(key: &str) -> Value {
     let (canvas, preview, svg) = match key {
-        "name" | "component" | "exportSettings" | "flowStart" => {
+        "name" | "component" | "slot" | "exportSettings" | "flowStart" => {
             ("metadata", "metadata", "metadata")
         }
         "links" => ("metadata", "supported", "metadata"),
@@ -76,9 +76,9 @@ fn facts(key: &str) -> Value {
         "visible" | "styleId" | "x" | "y" | "width" | "height" | "minWidth" | "maxWidth"
         | "minHeight" | "maxHeight" | "layout" | "fontId" | "fontSize" | "lineHeight" | "fill"
         | "opacity" | "clip" | "radius" | "assetId" | "fit" | "crop" | "componentId"
-        | "overrides" | "responsive" | "letterSpacing" | "textAlign" | "textDecoration"
-        | "textTransform" | "fontFamily" | "textWrap" | "fontWeight" | "fontStyle" | "theme"
-        | "maxLines" => ("supported", "supported", "supported"),
+        | "overrides" | "slotId" | "responsive" | "letterSpacing" | "textAlign"
+        | "textDecoration" | "textTransform" | "fontFamily" | "textWrap" | "fontWeight"
+        | "fontStyle" | "theme" | "maxLines" => ("supported", "supported", "supported"),
         _ => ("unclassified", "unclassified", "unclassified"),
     };
     json!({"canvasPng":canvas,"preview":preview,"svg":svg})

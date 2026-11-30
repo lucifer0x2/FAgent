@@ -99,7 +99,9 @@ pub(super) fn read(s: &Snapshot, req: ReadRequest) -> Result<Value> {
         .collect();
     for root in &mut nodes {
         if let Some(node) = instances.get(root.id.as_str()) {
+            let parent = root.parent_id.take();
             *root = (*node).clone();
+            root.parent_id = parent;
         }
     }
     let index = TreeIndex::new(&nodes);

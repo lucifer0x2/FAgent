@@ -9,23 +9,30 @@
 //! From each member the closure adds the instances of every component master that
 //! contains it (in either revision), and, when the member *descends*, its children.
 //! A node's checks read its ancestors' resolved `width`, `height`, `layout` and
-//! `responsive` entries, their `theme` scope and whether one is a `component` master; nothing reads children. So a
+//! `responsive` entries, their `theme` scope and whether one is a `component` master,
+//! and a slot child's `slotId` decides which slot its subtree is placed in (Task 59);
+//! nothing reads children. So a
 //! member descends when it is new, moved, changed one of those props, uses a changed
 //! token inside one of the size props, or names a theme that disappeared. Style values
 //! hold only fill or text properties, so style users do not descend.
+//!
+//! Slot content (Task 59) is also checked where it is placed: each member inside the
+//! slot content of an outermost instance that is no member is recorded under that
+//! instance in `enclosed`, and only those placed nodes are checked over its expansion.
 use super::Batch;
 use crate::read_scope::references_of;
 use crate::validate::Lookup;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Authored props that descendants consult.
-const INHERITED: [&str; 6] = [
+const INHERITED: [&str; 7] = [
     "width",
     "height",
     "layout",
     "responsive",
     "theme",
     "component",
+    "slotId",
 ];
 /// Props whose resolved values descendants consult.
 const SIZES: [&str; 4] = ["width", "height", "layout", "responsive"];
@@ -35,6 +42,9 @@ pub(super) struct Affected {
     pub nodes: BTreeSet<String>,
     /// Styles to recheck under every theme, in id order.
     pub styles: BTreeSet<String>,
+    /// Outermost authored instances that are no member, with the members inside their
+    /// slot content (after the batch).
+    pub enclosed: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(super) fn collect(before: &dyn Lookup, after: &dyn Lookup, batch: &Batch<'_>) -> Affected {
@@ -83,10 +93,39 @@ pub(super) fn collect(before: &dyn Lookup, after: &dyn Lookup, batch: &Batch<'_>
             seeds.extend(scoped.into_iter().map(|id| (id.to_owned(), true)));
         }
     }
-    Affected {
-        nodes: closure(before, after, seeds),
-        styles,
+    let nodes = closure(before, after, seeds);
+    let mut enclosed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for id in &nodes {
+        if let Some(outer) = outermost_instance(after, id).filter(|o| !nodes.contains(*o)) {
+            enclosed
+                .entry(outer.to_owned())
+                .or_default()
+                .insert(id.clone());
+        }
     }
+    Affected {
+        nodes,
+        styles,
+        enclosed,
+    }
+}
+
+/// The outermost authored instance among the ancestors of `id` (bounded walk).
+fn outermost_instance<'a>(view: &'a dyn Lookup, id: &str) -> Option<&'a str> {
+    let mut current = view
+        .node(id)?
+        .parent_id
+        .as_deref()
+        .and_then(|p| view.node(p));
+    let mut outer = None;
+    for _ in 0..128 {
+        let Some(node) = current else { break };
+        if node.kind == crate::NodeKind::Instance {
+            outer = Some(node.id.as_str());
+        }
+        current = node.parent_id.as_deref().and_then(|id| view.node(id));
+    }
+    outer
 }
 
 /// The changed tokens and every token aliasing one of them, transitively.

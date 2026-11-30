@@ -195,7 +195,7 @@ independent. Snapshot database `schemaVersion:4` is separate from scene/API
 representation schema 1.
 
 Components are authored `frame` nodes with `props.component:{name}`. An authored
-`instance` is a leaf with `componentId`, optional sizing/position/name/visibility,
+`instance` has `componentId`, optional sizing/position/name/visibility,
 root paint and `layout` keys (`INSTANCE_KEYS`, including `states` and `clip`) and
 `overrides` keyed by master descendant ID or `<nestedInstanceId>/<descendantId>`,
 limited to `OVERRIDE_KEYS` (paint, text, visibility, `states`, `clip`, text paint,
@@ -203,6 +203,17 @@ sizing and `layout` keys; no font keys or position). The lists are in [Component
 and renderer receive ordinary frames and stable virtual children
 `<instanceId>/<masterChildId>`. Virtual children are read-only. Snapshot and bundle
 data always retain authored references, never the expanded tree.
+
+Slots (Task 59): a master descendant frame with `slot:true` (empty in the master) is a
+slot. The authored children of an instance are its slot content: each carries
+`slotId` naming a slot of that instance's master and keeps its authored ID. Two parents
+apply. Authored reads (snapshot, outline, subtree, reference context) report the
+authored `parentId`, the instance. The expansion (scenes, the engine input,
+`instances:"expand"` context, `inspect_layout`, `find_nodes`) reports the placed parent
+`<instanceId>/<slotId>`, which is read-only like every virtual node; create slot
+content with `parentId` set to the instance. Instance `childCount` and
+`computed.children` count virtual nodes only. An instance inside a master cannot have
+children yet (`VALIDATION_FAILED`, `parentId`).
 
 `get_design_context` defaults to `instances:"reference"`: scoped instances remain
 leaves, `components` lists each needed master definition once as a cursor entry
@@ -212,8 +223,9 @@ page; a page without definitions has no `components` key), and optional instance
 of instances listed within `depth` (all instances without `depth`) plus every
 master nested inside them; so `depth:0` lists none. `instances:"expand"` returns the virtual tree and its computed bounds.
 The mode is part of cursor identity. Compact resources include dependencies of both
-master definitions and placed overrides. Outline/subtree expose reference leaves
-with `componentId` and expanded `childCount`; virtual IDs can be read directly.
+master definitions and placed overrides. Outline/subtree expose instances with
+`componentId`, the virtual `childCount` and their slot content as authored children;
+virtual IDs can be read directly.
 `find_nodes` retains authored instance kinds. It also takes `instances` (default
 `"reference"`): reference searches authored nodes and reports matches it skipped inside
 instances as `skippedInstanceMatches`; virtual nodes still match when a `nodeId` scope

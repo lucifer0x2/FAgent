@@ -92,6 +92,18 @@ impl<'a> ScopedSnapshot<'a> {
         Ok(expanded)
     }
 
+    /// The expansion of one authored instance alone: its root, virtual nodes and slot
+    /// content, without its ancestors (whose expansion would include it again), so a
+    /// caller visiting many instances does work linear in their expansions.
+    pub fn expand_instance(&self, id: &str) -> Result<Vec<Node>> {
+        let node = ScopedSnapshot::node(self, id)
+            .ok_or_else(|| StorageError::new("INVALID_REQUEST", "Scope node does not exist"))?;
+        let limit = self
+            .view
+            .map_or(crate::MAX_NODES, |v| v.source.max_expanded());
+        crate::instances::expand_with(self, &[node], limit)
+    }
+
     /// Include transitive masters as lookup dependencies. `definitions` additionally
     /// expands/resolves their authored trees for MCP reference-mode component metadata.
     /// Target IDs may be virtual; only their outer authored instance is expanded,

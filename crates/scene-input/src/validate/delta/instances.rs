@@ -14,7 +14,7 @@ use crate::bench_phase::{count, time};
 use crate::validate::instance_checks::{check_expanded, check_instance_node};
 use crate::validate::Lookup;
 use crate::{Node, NodeKind, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) fn check(
     before: &dyn Lookup,
@@ -47,6 +47,17 @@ pub(super) fn check(
         }
         Ok(())
     })?;
+    time("delta.slots", || -> Result<()> {
+        for (id, members) in &affected.enclosed {
+            let Some(node) = after.node(id) else { continue };
+            let expanded = expand(after, &[node], room).map_err(|e| match e.code.as_str() {
+                "INSTANCE_LIMIT" => facts::over_limit(max_nodes),
+                _ => e,
+            })?;
+            check_enclosed(after, expanded, members, themes)?;
+        }
+        Ok(())
+    })?;
     Ok(next)
 }
 
@@ -60,5 +71,41 @@ fn check_one(
     let order: Vec<String> = expanded.iter().map(|n| n.id.clone()).collect();
     let placed: BTreeMap<String, Node> = expanded.into_iter().map(|n| (n.id.clone(), n)).collect();
     check_instance_node(after, node, &placed, themes)?;
+    check_expanded(after, &placed, order.iter().map(|id| &placed[id]), themes)
+}
+
+/// The placed checks of `members` inside an unchanged instance's slot content: each
+/// member, and every placed descendant of a member instance (its virtual nodes and slot
+/// content move with it). Counted as `delta.slots.checked`.
+fn check_enclosed(
+    after: &dyn Lookup,
+    expanded: Vec<Node>,
+    members: &BTreeSet<String>,
+    themes: &BTreeSet<String>,
+) -> Result<()> {
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for node in &expanded {
+        if let Some(parent) = node.parent_id.as_deref() {
+            children.entry(parent).or_default().push(&node.id);
+        }
+    }
+    let instances = members
+        .iter()
+        .filter(|id| after.node(id).is_some_and(|n| n.kind == NodeKind::Instance));
+    let mut checked: BTreeSet<&str> = BTreeSet::new();
+    let mut pending: Vec<&str> = instances.map(String::as_str).collect();
+    while let Some(id) = pending.pop() {
+        if checked.insert(id) {
+            pending.extend(children.get(id).into_iter().flatten());
+        }
+    }
+    checked.extend(members.iter().map(String::as_str));
+    let order: Vec<String> = expanded
+        .iter()
+        .filter(|n| checked.contains(n.id.as_str()))
+        .map(|n| n.id.clone())
+        .collect();
+    count("delta.slots.checked", order.len());
+    let placed: BTreeMap<String, Node> = expanded.into_iter().map(|n| (n.id.clone(), n)).collect();
     check_expanded(after, &placed, order.iter().map(|id| &placed[id]), themes)
 }

@@ -98,7 +98,7 @@ impl Resolver<'_> {
                 let parent = self
                     .find(p)
                     .ok_or_else(|| super::structural::missing_parent(&n.id, p))?;
-                if !parent.kind.container() {
+                if !parent.kind.accepts_children() {
                     let kind = parent.kind.as_str();
                     return Err(super::structural::not_container(&n.id, p, kind));
                 }

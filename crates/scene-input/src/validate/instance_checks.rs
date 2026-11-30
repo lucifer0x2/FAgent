@@ -1,6 +1,6 @@
 //! Per-node instance checks over any [`Lookup`], shared by full validation and the delta
-//! rules: the `component` shape, instance keys, the master, override targets, keys and
-//! properties, the component-subtree restrictions, and the properties of expanded nodes.
+//! rules: the `component` shape, slots, instance keys, the master, override targets, keys
+//! and properties, the component-subtree restrictions, and the properties of expanded nodes.
 use super::{scope::Resolver, Lookup};
 use crate::{
     instances::{INSTANCE_KEYS, OVERRIDE_KEYS},
@@ -29,6 +29,7 @@ pub(super) fn check_instance_node(
             ));
         }
     }
+    super::slots::check_slots(lookup, node)?;
     if node.kind == NodeKind::Instance {
         check_instance(lookup, node, placed, themes)?;
     }
@@ -160,7 +161,7 @@ fn check_override_entries(target: &str, patch: &serde_json::Map<String, Value>) 
 }
 
 /// Whether `id` or one of its ancestors is a component master.
-fn in_component(lookup: &dyn Lookup, id: &str) -> bool {
+pub(super) fn in_component(lookup: &dyn Lookup, id: &str) -> bool {
     let mut current = lookup.node(id);
     for _ in 0..128 {
         let Some(node) = current else {

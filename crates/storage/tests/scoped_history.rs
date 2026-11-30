@@ -153,3 +153,34 @@ fn deletion_with_incoming_cross_page_links_requires_both_page_guards() {
     );
     assert_eq!(p.snapshot().unwrap().revision, 2);
 }
+
+/// Slot content (Task 59) lies on its instance's page: a scoped batch guarding that page
+/// creates it; one guarding another page fails as any write outside its pages does.
+#[test]
+fn slot_children_follow_the_page_guard() {
+    let (_temp, _storage, p) = sqlite("slots");
+    seed(&p);
+    strict(&p, "slot", serde_json::from_value(json!([
+        {"op":"create_node","id":"slot","kind":"frame","parentId":"master","props":{"slot":true,"width":50,"height":50}},
+        {"op":"create_node","id":"other","kind":"instance","parentId":"f2","props":{"componentId":"master"}}
+    ])).unwrap());
+    let child = |id: &str, parent: &str| -> Vec<Operation> {
+        serde_json::from_value(json!([{"op":"create_node","id":id,"kind":"rectangle",
+            "parentId":parent,"props":{"slotId":"slot","width":"fill","height":10}}]))
+        .unwrap()
+    };
+    let guarded = scoped(&p, 2, "guarded", &["p1"], child("inside", "instance"));
+    assert_eq!(p.apply_scoped_batch(guarded).unwrap().committed_revision, 3);
+    let outside = scoped(&p, 3, "outside", &["p1"], child("far", "other"));
+    assert_eq!(
+        p.apply_scoped_batch(outside).unwrap_err().code,
+        "SCOPED_OPERATION_UNSUPPORTED"
+    );
+    let parent = p
+        .snapshot()
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|n| n.id == "inside");
+    assert_eq!(parent.unwrap().parent_id.as_deref(), Some("instance"));
+}

@@ -884,8 +884,10 @@ truncated, nextCursor, limits {nodes, bytes}
   example `kinds:["text"]`) returned and counted every instance's copy of its master
   and could run to many 64 KiB pages. `reference` is now the default, matching
   `get_design_context` and the outline: `get_outline` and `get_subtree` list an instance
-  as one node with `componentId` and expanded `childCount`, and list virtual nodes only
-  for a virtual `nodeId` scope. `totalMatches: 0` with `skippedInstanceMatches` means the
+  as one node with `componentId` and expanded `childCount` (virtual nodes only; slot
+  content follows as its authored children), and list virtual nodes only for a virtual
+  `nodeId` scope. Slot content (Task 59) has authored IDs, so reference mode matches and
+  scans it, reporting its placed `parentId` `<instanceId>/<slotId>`. `totalMatches: 0` with `skippedInstanceMatches` means the
   only matches are inside instances, not that nothing matched.
 - Read cursors (`find_nodes`, `get_outline`, `get_subtree`, `get_design_context` and the
   `list_*` tools): a cursor binds the project, the revision, the tool and every query

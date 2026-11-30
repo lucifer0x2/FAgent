@@ -20,7 +20,7 @@ const LAYOUT: [(&str, &str); 4] = [
     ("justify", "justify"),
 ];
 /// Keys whose bare value stays a string even when it looks like a number.
-const LITERAL: [&str; 9] = [
+const LITERAL: [&str; 10] = [
     "text",
     "name",
     "theme",
@@ -30,6 +30,7 @@ const LITERAL: [&str; 9] = [
     "assetId",
     "componentId",
     "flowStart",
+    "slotId",
 ];
 /// Names authors try for OCD shorthands; catalog aliases are covered by `suggest_prop`.
 const ALIASES: [(&str, &str); 4] = [

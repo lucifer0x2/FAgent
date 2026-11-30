@@ -152,3 +152,40 @@ fn virtual_note_anchor_errors_match_candidate() {
     let error = same_rejection(&mut state, &[delete("m1nt"), note("n2", "i1/m1nt")], true);
     assert_eq!(error.op_index, Some(1));
 }
+
+/// Instances accept children (Task 59): an instance naming itself as parent is a cycle,
+/// a child under a leaf names the new parent kinds, and the virtual slot node is
+/// read-only with the slot route in the message, in both engines.
+#[test]
+fn instance_parents_and_virtual_slot_nodes() {
+    let mut state = base(&[]);
+    let own = [create(
+        "x",
+        NodeKind::Instance,
+        "x",
+        json!({"componentId":"m2"}),
+    )];
+    let error = same_rejection(&mut state, &own, true);
+    assert!(
+        error.message.starts_with("Tree cycle detected"),
+        "{}",
+        error.message
+    );
+    let error = same_rejection(&mut state, &[reparent("i1", "i1")], true);
+    assert!(
+        error.message.starts_with("Tree cycle detected"),
+        "{}",
+        error.message
+    );
+    let leaf = [create("x", NodeKind::Rectangle, "a", json!({}))];
+    let error = same_rejection(&mut state, &leaf, true);
+    assert!(error
+        .message
+        .ends_with("parent must be a page, frame, group or instance"));
+    let under = [create("x", NodeKind::Rectangle, "i2/body", json!({}))];
+    let error = same_rejection(&mut state, &under, true);
+    assert_eq!(error.code, "INSTANCE_CHILD_READONLY");
+    assert!(error
+        .message
+        .contains("create_node parentId i2 with props.slotId"));
+}

@@ -60,7 +60,7 @@ impl PropScope {
                 "Pages cannot be exported or animated; put exportSettings and animations on a node inside a frame"
             }
             Self::Layer => "Pages cannot carry links, states or responsive; put them on a node inside a frame",
-            Self::Frame => "Only frames support flowStart",
+            Self::Frame => "Only frames support flowStart, component and slot",
             Self::Themed => "Only frames and instances support a scoped theme",
             Self::Container => "Only containers support layout",
             Self::Text => "Text properties require a text node",
@@ -101,10 +101,12 @@ const fn prop(
 use PropScope::{Any, Container, Frame, Image, Layer, Rendered, Text};
 
 pub const PROPS: &[PropSpec] = &[
-    prop("component", Frame, false, "object {name: string}; reusable master, no links or animations in its subtree", &[]),
+    prop("component", Frame, false, "object {name: string}; reusable master", &[]),
     prop("componentId", PropScope::Instance, true, "ID of a component frame", &[]),
-    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances; never the master root, whose props go on the instance itself. Keys: see Components and instances", &[]),
-    prop("theme", PropScope::Themed, false, "string: default or a theme declared by at least one token; nearest scoped ancestor wins over render/export fallback", &[]),
+    prop("slot", Frame, false, "true marks an empty master frame as a slot", &[]),
+    prop("slotId", Layer, false, "slot of the parent instance's master; required on its children", &[]),
+    prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID or <nestedInstanceId>/<descendantId>. Keys: see Components and instances", &[]),
+    prop("theme", PropScope::Themed, false, "string: default or a theme declared by at least one token", &[]),
     prop("visible", Any, false, "boolean; false hides the node and descendants and takes them out of layout (CSS display:none); the scene root stays laid out", &[]),
     prop("name", Any, false, "string, at most 256 bytes", &["title"]),
     prop("styleId", Any, false, "ID of a fill style (any kind) or a text style (text nodes only); its values apply under the node's own props", &["style", "textStyle", "fillStyle", "textStyleId", "fillStyleId"]),

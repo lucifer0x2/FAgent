@@ -22,6 +22,9 @@ mod facts;
 mod graph;
 mod instances;
 mod navigation;
+#[cfg(test)]
+#[path = "slots_tests.rs"]
+mod slots_tests;
 mod themes;
 
 use super::{animation_triggers::check_triggers, scope::Resolver, Lookup};

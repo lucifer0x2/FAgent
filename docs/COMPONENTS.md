@@ -1,12 +1,12 @@
 # Components and instances (P24)
 
 Reusable components use a frame with `component:{name}` and ordinary authored
-children. Place an `instance` leaf with `componentId` and optional `overrides`
+children. Place an `instance` with `componentId` and optional `overrides`
 keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
 `OVERRIDE_KEYS` in `crates/scene-input/src/instances.rs`.
 
-- Instance keys (all but `componentId` and `overrides` patch the expanded root):
-  `componentId`, `overrides`, `name`, `x`, `y`, `width`, `height`, `minWidth`,
+- Instance keys (all but `componentId`, `overrides` and `slotId` patch the expanded
+  root): `componentId`, `overrides`, `slotId`, `name`, `x`, `y`, `width`, `height`, `minWidth`,
   `maxWidth`, `minHeight`, `maxHeight`, `visible`, `theme`, `fill`, `stroke`,
   `shadow`, `radius`, `opacity`, `states`, `clip`, `layout`, `responsive`.
 - Override keys (per master descendant): `text`, `fill`, `visible`, `styleId`,
@@ -78,7 +78,8 @@ instance leaves expose `componentId`, `overrides`, `childCount` and, when comput
 `computed:{bounds,children:{"row3/cmpRow-q":{bounds,lines}}}`. Choose
 `instances:"expand"` for all virtual nodes. Compact resources cover definitions and
 overrides, including style/token/font/asset dependencies across themes. Outline and
-subtree keep instances as leaves; a virtual-child scope reads that child directly.
+subtree list an instance with its slot content (below) as authored children; a
+virtual-child scope reads that child directly.
 `find_nodes` supports `kinds:["instance"]`, `properties:["componentId"]` and, with
 `instances:"expand"` (or a scope on the instance), effective overridden child text; its
 default `"reference"` skips virtual children and counts them in `skippedInstanceMatches`.
@@ -86,6 +87,49 @@ Snapshot/bundle storage remains authored. Cycles/depth >8,
 invalid override kinds/refs and an expanded project >200,000 nodes are rejected
 atomically; deleting an in-use master returns `COMPONENT_IN_USE` with `count` and
 up to 20 `instanceIds`. No new MCP tool is added.
+
+## Slots
+
+Task 59 (FB-24), first slice. A master descendant `frame` with `slot:true` is a slot.
+It must be empty in its master and renders as its own box (fill, stroke, min size); it
+is not the master root, and instances override its paint, layout or `visible` like any
+descendant (`overrides.body.layout`). The children of an instance fill its slots: each
+is an ordinary authored node with `parentId` set to the instance and `slotId` naming a
+slot of the instance's master (required; there is no default slot):
+
+```json
+[{"op":"create_node","id":"body","kind":"frame","parentId":"dialog",
+  "props":{"slot":true,"width":"fill","layout":{"mode":"column","gap":8}}},
+ {"op":"create_node","id":"msg","kind":"text","parentId":"d1",
+  "props":{"slotId":"body","text":"Delete this file?","fontFamily":"Inter","fontSize":14,"lineHeight":20}}]
+```
+
+Expansion places slot content under the slot's virtual node `<instanceId>/<slotId>`
+with its authored IDs, so it is laid out by the slot's (possibly overridden) layout and
+its size checks (`fill`, percentages, wrap) use the slot, not the instance. Its theme
+scope is the placement's too: the slot and its master ancestors, then the instance's own
+`theme` or else the master root's, then the instance's ancestors. Two parents
+follow: authored reads (snapshot, outline, subtree, reference context) report the
+instance; scenes, the engine input, `instances:"expand"`, `inspect_layout` and
+`find_nodes` report `<instanceId>/<slotId>`. That virtual node is read-only: creating
+under it fails with `INSTANCE_CHILD_READONLY`, whose message names the `slotId` route.
+Slot content is edited, moved, reordered and noted like any node; deleting the instance
+deletes it (its notes in `deletedNoteIds`), and duplicating the instance copies it
+(`slotId` unchanged). An instance `childCount` counts virtual nodes only. An instance of
+the same master inside slot content is no cycle (Card in a Card body); it counts one
+nesting level toward the limit of 8. OCD lines indented under a `use` line become its
+children (`slotId=body`) without size defaults.
+
+`VALIDATION_FAILED` at the end of the batch, with node context: a child of an instance
+without `slotId`, or naming no slot of its master (`props.slotId`; the message lists the
+master's slots, `suggestion` the closest); `slotId` under a non-instance parent
+(`props.slotId`); `slot` that is not `true`, outside a master, on a master root, on a
+frame with children, or a child added to a slot (`props.slot`); a component master
+anywhere inside slot content (`props.component`). A master edit that
+deletes, moves or unmarks a filled slot fails naming the child. Not supported yet: slot
+content of an instance inside a master (`parentId`, "not supported yet"), so a master
+cannot pass a slot through to its own instances; fallback content; filling a nested
+instance's slot by path.
 
 ## Interaction states
 

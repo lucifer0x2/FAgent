@@ -183,3 +183,22 @@ fn source_cap_counts_utf8_bytes() {
     assert_eq!(line, 2);
     assert!(message.contains("UTF-8 bytes"), "{message}");
 }
+
+/// Slot content (Task 59): lines indented under a `use` are its children, and their size
+/// defaults are not inferred from the instance (its slot's layout is unknown here).
+#[test]
+fn lines_under_a_use_fill_its_slots_without_size_defaults() {
+    let compiled = ops(
+        "page#p\n  comp#dlg 200x100 col\n    frame#body slot=true w=fill\n  frame#root 400x300 col\n    use#d dlg\n      text#t slotId=body \"Hi\"\n      frame#n slotId=7 10x10\n",
+    );
+    assert_eq!(compiled[2]["props"], json!({"slot":true,"width":"fill"}));
+    assert_eq!(
+        compiled[5],
+        json!({"op":"create_node","id":"t","kind":"text","parentId":"d",
+            "props":{"text":"Hi","slotId":"body"}})
+    );
+    assert_eq!(compiled[6]["props"]["slotId"], "7");
+    // Under a column frame the same text gets a fill width.
+    let framed = ops("page#p\n  frame#root 400x300 col\n    text#t \"Hi\"\n");
+    assert_eq!(framed[2]["props"]["width"], "fill");
+}

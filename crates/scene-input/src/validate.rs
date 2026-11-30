@@ -32,6 +32,7 @@ mod root_size;
 mod scope;
 mod scoped;
 mod shadow;
+mod slots;
 mod states;
 mod stroke;
 pub mod structural;

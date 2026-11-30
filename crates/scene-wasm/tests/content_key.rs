@@ -166,3 +166,71 @@ fn viewport_and_frame_errors_stay_per_frame() {
     assert!(out[2]["digest"].is_null());
     assert!(frame_keys_json(&snapshot, &frames.to_string(), "absent").is_err());
 }
+
+/// Slot content (Task 59): the frame key follows the slot content and the master slot,
+/// and the browser engine's scene equals layout of the server's input for the frame.
+#[test]
+fn slot_content_is_part_of_the_frame_key_and_scene() {
+    let mut base = fixture();
+    let nodes = base["nodes"].as_array_mut().unwrap();
+    nodes.extend([
+        json!({"id":"dlg","kind":"frame","parentId":"page","sortKey":2,"props":{
+            "component":{"name":"Dialog"},"width":120,"layout":{"mode":"column","padding":4}}}),
+        json!({"id":"body","kind":"frame","parentId":"dlg","sortKey":0,"props":{
+            "slot":true,"width":"fill","layout":{"mode":"column"}}}),
+        json!({"id":"d","kind":"instance","parentId":"frame","sortKey":4,"props":{
+            "componentId":"dlg","x":100,"y":50}}),
+        json!({"id":"inside","kind":"rectangle","parentId":"d","sortKey":0,"props":{
+            "slotId":"body","width":"fill","height":12}}),
+    ]);
+    let frame = digest(&base, 0);
+    type Edit = fn(&mut Value);
+    let affecting: [(&str, Edit); 2] = [
+        ("slot content", |s| {
+            node(s, "inside")["props"]["height"] = json!(14)
+        }),
+        ("master slot", |s| {
+            node(s, "body")["props"]["layout"]["padding"] = json!(2)
+        }),
+    ];
+    for (name, edit) in affecting {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        assert_ne!(digest(&changed, 0), frame, "{name} changes the frame key");
+    }
+    // No text in the frame scene: drop the text master and its instance.
+    let mut boxes = base.clone();
+    let nodes = boxes["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| !["master", "label", "placed", "image"].contains(&n["id"].as_str().unwrap()));
+    let snapshot: Snapshot = serde_json::from_value(boxes.clone()).unwrap();
+    let options = fagent_scene_wasm::SceneOptions {
+        frame_id: "frame".into(),
+        width: 320.,
+        height: 200.,
+        theme: "default".into(),
+        state: "default".into(),
+    };
+    let input = fagent_scene_input::make_input(&snapshot, &options).unwrap();
+    let input: fagent_layout::LayoutInput = serde_json::from_value(input).unwrap();
+    let fagent_layout::LayoutStep::Ready { scene } =
+        fagent_layout::compute(&input, &fagent_layout::MeasureCache::new()).unwrap()
+    else {
+        panic!("no text to measure")
+    };
+    let engine = fagent_scene_wasm::SceneEngine::new();
+    let browser = engine
+        .compute_json(&boxes.to_string(), "frame", 320., 200., "default")
+        .unwrap();
+    let browser: Value = serde_json::from_str(&browser).unwrap();
+    let placed = |nodes: &[Value]| {
+        let inside = nodes.iter().find(|n| n["id"] == "inside").unwrap();
+        (inside["parentId"].clone(), inside["bounds"].clone())
+    };
+    let server = serde_json::to_value(&scene.nodes).unwrap();
+    assert_eq!(
+        placed(server.as_array().unwrap()),
+        placed(browser["nodes"].as_array().unwrap())
+    );
+    assert_eq!(placed(server.as_array().unwrap()).0, "d/body");
+    assert_eq!(placed(server.as_array().unwrap()).1["x"], 104.);
+}
