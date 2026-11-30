@@ -24,6 +24,8 @@ export interface LookaheadOptions {
   failed: Set<string>;
   fetches: FontFetches;
   fetch(manifest: Manifest): Promise<ArrayBuffer>;
+  /** Whether the sync is still the running one; default: always. */
+  current?: () => boolean;
 }
 
 /**
@@ -31,23 +33,34 @@ export interface LookaheadOptions {
  * backend attaches), so a frame's fonts are often in flight or fetched when it computes.
  * Frames the engine will reuse and frames that may be restored from the scene cache are
  * skipped: `required_fonts` runs only for frames that will compute, once per frame (the
- * frame's load uses the same list).
+ * frame's load uses the same list). A cache read that misses plans its frame at once when
+ * the frame is within the window, so fetches start during the backend wait.
  */
 export class FontLookahead {
   private required = new Map<string, FontRef[]>();
   /** Frames whose cache read is known to have missed. */
   private missed = new Set<string>();
   private options: LookaheadOptions;
+  /** The frame about to load (the last `plan`). */
+  private from = 0;
+  private closed = false;
 
   constructor(options: LookaheadOptions) {
     this.options = options;
     for (const [frameId, record] of options.records ?? [])
       record.then(
         (found) => {
-          if (!found) this.missed.add(frameId);
+          if (found) return;
+          this.missed.add(frameId);
+          this.planMissed(frameId);
         },
         () => undefined,
       );
+  }
+
+  /** The sync ended: a cache read that misses later starts no fetch. */
+  close() {
+    this.closed = true;
   }
 
   /** `required_fonts` of `frame` (computed once; throws as the engine does). */
@@ -62,30 +75,48 @@ export class FontLookahead {
 
   /** Fetches ahead for `frames[from, from + PREFETCH_FRAMES)`; never throws. */
   plan(from: number) {
-    const { engine, frames, manifests, fetches } = this.options;
-    if (!manifests || typeof engine.has_font !== "function") return;
-    for (const [ahead, frame] of frames.slice(from, from + PREFETCH_FRAMES).entries()) {
-      try {
-        if (!this.computes(frame)) continue;
-        let required = this.required.get(frame.frameId);
-        if (!required) {
-          required = this.compute(frame);
-          this.required.set(frame.frameId, required);
-        }
-        for (const font of required) {
-          // The frame about to load fetches these fonts anyway: only later frames are capped.
-          if (ahead > 0 && fetches.inFlight() >= PREFETCH_FETCHES) return;
-          if (this.options.failed.has(fontKey(font)) || engine.has_font(font.id, font.hash))
-            continue;
-          const manifest = manifests.find(
-            (item) => item.id === font.id && item.hash === font.hash,
-          );
-          if (manifest) fetches.get(manifest, this.options.generation, this.options.fetch);
-        }
-      } catch {
-        // Lookahead is an optimization: the frame's own load reports what fails.
+    this.from = from;
+    if (!this.usable()) return;
+    const window = this.options.frames.slice(from, from + PREFETCH_FRAMES);
+    for (const [ahead, frame] of window.entries()) if (!this.planFrame(frame, ahead)) return;
+  }
+
+  private usable() {
+    const { engine, manifests, current } = this.options;
+    if (this.closed || (current && !current())) return false;
+    return Boolean(manifests) && typeof engine.has_font === "function";
+  }
+
+  /** A cache read missed: its frame is planned now if it is within the window. */
+  private planMissed(frameId: string) {
+    const index = this.options.frames.findIndex((frame) => frame.frameId === frameId);
+    const ahead = index - this.from;
+    if (index < 0 || ahead < 0 || ahead >= PREFETCH_FRAMES || !this.usable()) return;
+    this.planFrame(this.options.frames[index], ahead);
+  }
+
+  /** Starts the fetches of `frame`'s fonts; false: the lookahead cap is reached. */
+  private planFrame(frame: FrameRequest, ahead: number) {
+    const { engine, manifests = [], fetches } = this.options;
+    try {
+      if (!this.computes(frame)) return true;
+      let required = this.required.get(frame.frameId);
+      if (!required) {
+        required = this.compute(frame);
+        this.required.set(frame.frameId, required);
       }
+      for (const font of required) {
+        // The frame about to load fetches these fonts anyway: only later frames are capped.
+        if (ahead > 0 && fetches.inFlight() >= PREFETCH_FETCHES) return false;
+        if (this.options.failed.has(fontKey(font)) || engine.has_font(font.id, font.hash))
+          continue;
+        const manifest = manifests.find((item) => item.id === font.id && item.hash === font.hash);
+        if (manifest) fetches.get(manifest, this.options.generation, this.options.fetch);
+      }
+    } catch {
+      // Lookahead is an optimization: the frame's own load reports what fails.
     }
+    return true;
   }
 
   /** Whether `frame` will compute (not reused, not possibly restored from the cache). */

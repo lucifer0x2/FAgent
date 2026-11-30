@@ -276,7 +276,8 @@ try {
         "pending status is replaced",
       );
     }
-    assert.ok(revealMs < 100, `route revealed ${revealMs} ms after release`);
+    // The Suspense reveal throttle would add ~280 ms; 200 leaves headroom on a busy machine.
+    assert.ok(revealMs < 200, `route revealed ${revealMs} ms after release`);
     assert.equal(await route.evaluate(() => window.__routeLoads), 1);
     await route.close();
   }

@@ -1,4 +1,5 @@
 import type { EngineApi } from "./engineApi.ts";
+import { FETCHES_AT_ONCE, FetchSlots } from "./fetchSlots.ts";
 import { fontKey, FontFetches, type FontRef } from "./fontFetches.ts";
 import { FontLookahead } from "./fontLookahead.ts";
 import type {
@@ -55,9 +56,6 @@ const message = (cause: unknown, fallback: string) =>
 /** A newer sync took over while a frame loaded. */
 const SUPERSEDED = Symbol("superseded");
 
-/** Images fetched and decoded at once for a frame (decoded pixels are large). */
-export const IMAGES_AT_ONCE = 4;
-
 /**
  * The snapshot's font and image manifests, which do not depend on the frame: built once per
  * sync. On error, every frame reports it itself (and the lookahead does not plan).
@@ -97,8 +95,10 @@ export class FrameLoader {
   /** The loaded snapshot and the ETag that arrived with it (the only one trusted for it). */
   private accepted?: { projectId: string; revision: number; snapshot: Snapshot; etag?: string };
   private failedFonts = new Set<string>();
+  /** Request slots shared by font and image fetches (`fetchSlots.ts`). */
+  private slots = new FetchSlots();
   /** Font fetches shared by frames, the lookahead and a newer sync (one fetch per font). */
-  private fetches = new FontFetches();
+  private fetches = new FontFetches(this.slots);
   private fetchFont = (manifest: Manifest) =>
     (this.deps.fetchFont ?? this.deps.fetchBytes)(manifest);
   /**
@@ -142,6 +142,7 @@ export class FrameLoader {
     const cache = this.deps.cache;
     const end = this.begin();
     this.fetches.begin(request.generation);
+    let lookahead: FontLookahead | undefined;
     try {
       if (request.snapshot) {
         if (
@@ -179,7 +180,7 @@ export class FrameLoader {
           ? this.lookup(cache, engine, request, digests, reads.signal)
           : undefined;
       const resources = syncResources(accepted.snapshot, request);
-      const lookahead = new FontLookahead({
+      lookahead = new FontLookahead({
         engine,
         revision: request.revision,
         generation: request.generation,
@@ -191,6 +192,7 @@ export class FrameLoader {
         failed: this.failedFonts,
         fetches: this.fetches,
         fetch: this.fetchFont,
+        current,
       });
       // Fetching (not computing) overlaps the wait for the backend in the first yield. Only
       // font requirements are read here (`required_fonts`) and fetches started: no frame is
@@ -269,6 +271,7 @@ export class FrameLoader {
           error: message(cause, "Engine scene computation failed."),
         });
     } finally {
+      lookahead?.close();
       end();
       // The superseding sync keeps the fetches it may still share until it ends itself.
       if (current()) this.fetches.idle();
@@ -373,21 +376,27 @@ export class FrameLoader {
       wanted.set(key, { font, manifest });
     }
     const options = { urgent: true, speculative };
-    const fetches = [...wanted].map(([key, { font, manifest }]) => ({
-      key,
-      font,
-      manifest,
-      fetch: this.fetches.get(manifest, generation, this.fetchFont, options),
-    }));
+    // Set once a font failed: the fonts after it are not retried.
+    let failed = false;
+    const fetches = [...wanted].map(([key, { font, manifest }]) => {
+      const fetch = this.fetches.get(manifest, generation, this.fetchFont, options);
+      // Retries start as soon as their failure is known, all at once; loading stays in order.
+      const bytes = fetch.promise.catch((cause) => {
+        if (failed || !current() || this.fetches.attemptOf(fetch, generation, speculative))
+          throw cause;
+        return this.fetches.get(manifest, generation, this.fetchFont, options).promise;
+      });
+      // The fonts after a failing one are awaited by nobody.
+      bytes.catch(() => undefined);
+      return { key, font, bytes };
+    });
     let fetchedFont = false;
-    for (const { key, font, manifest, fetch } of fetches) {
+    for (const { key, font, bytes: fetched } of fetches) {
       let bytes: ArrayBuffer;
       try {
-        bytes = await fetch.promise.catch((cause) => {
-          if (!current() || this.fetches.attemptOf(fetch, generation, speculative)) throw cause;
-          return this.fetches.get(manifest, generation, this.fetchFont, options).promise;
-        });
+        bytes = await fetched;
       } catch (cause) {
+        failed = true;
         if (!current()) return SUPERSEDED;
         if (!speculative) this.failedFonts.add(key);
         throw new Error(`Missing font: ${font.id} (${message(cause, "unavailable")})`);
@@ -480,8 +489,11 @@ export class FrameLoader {
   }
 
   /**
-   * Images of a staged frame, fetched and decoded `IMAGES_AT_ONCE` at a time and added in
-   * `summary.assets` order (missing ones reported in that order), then the commit that shows it.
+   * Images of a staged frame, then the commit that shows it. Each image is added as soon as it
+   * and every earlier one (in `summary.assets` order, the order missing ones are reported in)
+   * have settled; at most `FETCHES_AT_ONCE` images are started and not yet added, so decoded
+   * pixels waiting for an earlier image stay bounded. Fetches take the shared request slots
+   * as urgent work; decoding runs after the fetch, outside the slot.
    */
   private async show(
     engine: EngineApi,
@@ -497,37 +509,55 @@ export class FrameLoader {
       if (wanted.has(key) || engine.has_image(asset.id, asset.hash)) continue;
       wanted.set(key, asset);
     }
-    const results = new Map<string, PromiseSettledResult<Decoded>>();
-    const queue = [...wanted];
-    const worker = async () => {
+    const queue = [...wanted.values()];
+    // Loads started and not yet awaited, by queue index; an awaited one is dropped so its
+    // pixels are not kept once the engine holds them.
+    const loads = new Map<number, Promise<Decoded>>();
+    let started = 0;
+    let settled = 0;
+    const start = () => {
       // A newer sync took over: the images not started yet are not fetched.
-      for (let next = queue.shift(); next && current(); next = queue.shift()) {
-        const [key, asset] = next;
-        try {
-          results.set(key, { status: "fulfilled", value: await this.image(manifests, asset) });
-        } catch (reason) {
-          results.set(key, { status: "rejected", reason });
-        }
+      while (started < queue.length && started < settled + FETCHES_AT_ONCE && current()) {
+        const load = this.image(manifests, queue[started], current);
+        load.catch(() => undefined); // awaited in order; not at all after a supersede
+        loads.set(started++, load);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(IMAGES_AT_ONCE, queue.length) }, worker));
-    if (!current()) {
-      engine.discard(frame.frameId);
-      return;
-    }
+    start();
+    const added = new Map<string, boolean>();
     const missing: string[] = [];
     for (const asset of summary.assets) {
       const key = `${asset.id}:${asset.hash}`;
-      const result = results.get(key);
-      if (!result) continue; // shown already, or added for an earlier entry
-      try {
-        if (result.status === "rejected") throw result.reason;
-        const image = result.value;
-        engine.add_image(asset.id, asset.hash, image.data, image.width, image.height);
-        results.delete(key);
-      } catch {
-        missing.push(`Missing asset: ${asset.id}`);
+      if (!wanted.has(key)) continue; // shown already
+      let ok = added.get(key);
+      if (ok === undefined) {
+        // The first entry of each wanted image comes in `queue` order.
+        let image: Decoded | undefined;
+        try {
+          image = await loads.get(settled);
+        } catch {
+          image = undefined;
+        }
+        loads.delete(settled++);
+        if (!current()) {
+          engine.discard(frame.frameId);
+          return;
+        }
+        start();
+        try {
+          if (!image) throw new Error("unavailable");
+          engine.add_image(asset.id, asset.hash, image.data, image.width, image.height);
+          ok = true;
+        } catch {
+          ok = false;
+        }
+        added.set(key, ok);
       }
+      if (!ok) missing.push(`Missing asset: ${asset.id}`);
+    }
+    if (!current()) {
+      engine.discard(frame.frameId);
+      return;
     }
     // The staged scene is gone only if a layout released the frame meanwhile; never report
     // a frame as shown that the engine does not draw.
@@ -543,13 +573,22 @@ export class FrameLoader {
     };
   }
 
-  /** Fetched and decoded pixels of one image of the snapshot. */
-  private async image(manifests: Manifests, asset: { id: string; hash: string }) {
+  /**
+   * Fetched and decoded pixels of one image of the snapshot. The fetch waits for a request
+   * slot and is not made if a newer sync took over meanwhile.
+   */
+  private async image(
+    manifests: Manifests,
+    asset: { id: string; hash: string },
+    current: () => boolean,
+  ) {
     const manifest = manifests.assets.find(
       (item) => item.id === asset.id && item.hash === asset.hash,
     );
     if (!manifest) throw new Error("not in snapshot");
-    const bytes = await this.deps.fetchBytes(manifest);
+    const fetch = () =>
+      current() ? this.deps.fetchBytes(manifest) : Promise.reject(new Error("superseded"));
+    const bytes = await this.slots.run(fetch, { urgent: true }).promise;
     return this.deps.decodeImage(bytes, manifest.mediaType);
   }
 
