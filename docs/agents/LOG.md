@@ -223,3 +223,10 @@ Append-only. Rules for entries:
 - User request: package the large-board lag fix as a task and push it. Packaged [Task 52](../../tasks/52-zoom-band-node-lod.md) from the 2026-11-28 measurements and traversal simulation: collapse subtrees below a zoom-band threshold into stand-ins, group flat children in paint order, skip clips that cannot cut, off outside the viewer.
 - Decisions: the user chose node LOD before the Task 31 tile cache; event coalescing and camera-independent path caches already exist, so the task targets fewer paths and layers, not cached command lists; no collapse at device scale ≥ 0.5; the threshold is the user's call from side-by-side images (phase 2).
 - Open: not assigned.
+
+### Task 47 phases 0–1 — 2026-11-30
+
+- Assignment: phase 0a (record the toolkit decision), 0b (`spikes/desktop-shell` gates 1–5) and 1 (server embedding API) of [Task 47](../../tasks/47-native-desktop-app.md), on `feat/native-desktop` (phase 1 on a side branch merged in). Proposed toolkit egui 0.37 + egui-wgpu on wgpu 30, Slint 1.19 fallback. Task 52 paths are off limits; LOD wiring waits for phase 4.
+- Spike result ([`docs/DESKTOP.md`](../DESKTOP.md)): `vello_gpu` works natively on Metal with egui on one wgpu 30 device. Gate 1 passes on the headless views (one window view at 0.74 device scale failed marginally on translucent shadow pixels); tabs/cameras and tray code paths pass the self-test; IME (Telex) and tray clicks need a manual check; Linux/Windows `cargo check` not verified (targets not installed). Recommendation: egui 0.37; the final toolkit choice is the user's.
+- Phase 1 result: `fagent_server::embed` (`StorageOptions`, read-only SQLite/PostgreSQL probes, `ServerHandle`, `port_probe`), `Jobs` stop, `server` field on `GET /api/v1/viewer`; binary `--help`, errors and Ctrl-C unchanged. Each part had two review rounds; findings fixed.
+- Open: phase 4 (LOD in `View`, native LOD threshold, own fixture instead of `#[path]` reuse of `paint_bench`) waits for Task 52 PR 1; rewording the `vello_gpu` line in `docs/REJECTED-APPROACHES.md` needs the user's approval. Stop point: branch pushed, no PR.
