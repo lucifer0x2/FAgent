@@ -114,12 +114,15 @@ fn children_with_opacity_zero_add_nothing_like_hidden_ones() {
         }
         v
     };
-    for (label, extra) in [
-        ("opacity 0", json!({"opacity": 0})),
-        ("hidden", json!({"hidden": true})),
+    // A clipping parent cuts the child anyway; a non-clipping one would grow to cover it.
+    for (label, extra, clip) in [
+        ("opacity 0, clipped", json!({"opacity": 0}), true),
+        ("hidden, clipped", json!({"hidden": true}), true),
+        ("opacity 0", json!({"opacity": 0}), false),
+        ("hidden", json!({"hidden": true}), false),
     ] {
         let mut parent = red.clone();
-        parent["clip"] = json!(true);
+        parent["clip"] = json!(clip);
         let s = scene(
             vec![
                 node("a", None, "frame", [0.0, 0.0, 100.0, 100.0], parent),
@@ -137,7 +140,9 @@ fn children_with_opacity_zero_add_nothing_like_hidden_ones() {
         let p = Prepared::new(&s);
         assert_eq!(p.lod.rect(0), [0.0, 0.0, 100.0, 100.0], "{label}");
         assert_eq!(rgba(p.lod.color(0)), [255, 0, 0, 255], "{label}");
-        assert!(p.lod.clip_free(0), "{label}: it cannot be cut");
+        if clip {
+            assert!(p.lod.clip_free(0), "{label}: it cannot be cut");
+        }
     }
 }
 
