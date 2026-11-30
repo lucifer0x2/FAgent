@@ -630,7 +630,8 @@ worker starts; the worker calls `engine.set_lod(N)` (wasm, `f32` device px) and 
   `(resolution: <dpr>dppx)`, re-armed after each change) and on window resize
   (`web/src/engine/useEngineLod.ts`); an unchanged N is not resent.
 - `?lodPx=<n>` (device px, 0–4096; 0 = off) pins N for tests and benchmarks and beats every other
-  source; the select is disabled while it is set.
+  source; the select is disabled while it is set and shows the pinned value ("Pinned: 32 px",
+  "Pinned: off" for 0). The trigger is named and titled "Level of detail: <value>".
 - Diagnostics: `fagentEngine.lodPx()` (last N sent), `fagentEngine.status().lod`
   (`{collapseBelowPx}`), and `lastRender.visited` / `collapsed` / `layers` (`RenderStats` in
   `protocol.ts`).
