@@ -328,11 +328,13 @@ fn cached_paths_equal_node_paths() {
     }
 }
 
-/// A `Prepared` used with an edited node list: a node that gained a stroke and a shadow
-/// (and changed fill) and one that lost its shadows are parsed afresh, so the draw
-/// neither panics nor reads a neighbour's colors, and equals a fresh encode.
+/// The count safety net on an unsupported edited node list: a node that gained a stroke
+/// and a shadow (and changed fill) and one that lost its shadows have run counts that
+/// disagree with the cache, so they are parsed afresh instead of slicing it; the draw
+/// does not panic and, as no other node changed, equals a fresh encode. Same-count
+/// edits are not detected (see `Prepared`), so they are not tested here.
 #[test]
-fn mismatched_nodes_are_parsed_afresh() {
+fn count_mismatches_are_parsed_afresh() {
     let a = mixed();
     let prepared = Prepared::new(&a);
     let mut b = a.clone();

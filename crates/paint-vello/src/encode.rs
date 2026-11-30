@@ -3,6 +3,7 @@
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
+use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
 use crate::resources::{Image, Resources};
 use crate::shadow::{self, Shadows};
@@ -90,7 +91,8 @@ pub fn encode<P: Painter>(
     encode_prepared(p, scene, &Prepared::new(scene), resources, camera, options)
 }
 
-/// [`encode`] with a [`Prepared`] built from this same `scene`.
+/// [`encode`] with a [`Prepared`] built from this same, unchanged `scene` (see the
+/// contract on [`Prepared`]: a different or edited node list is unsupported).
 pub fn encode_prepared<P: Painter>(
     p: &mut P,
     scene: &PaintScene,
@@ -102,7 +104,8 @@ pub fn encode_prepared<P: Painter>(
     encode_nodes(p, &scene.nodes, prepared, resources, camera, options)
 }
 
-/// [`encode_prepared`] for a node list and a [`Prepared::from_nodes`] of that same list.
+/// [`encode_prepared`] for a node list and a [`Prepared::from_nodes`] of that exact,
+/// unchanged list. Only a length mismatch is asserted, and only in debug builds.
 pub fn encode_nodes<P: Painter>(
     p: &mut P,
     nodes: &[SceneNode],
@@ -162,21 +165,24 @@ impl Encoder<'_> {
             return;
         }
         self.stats.nodes += 1;
+        // One cache lookup per drawn node, shared by `units` and `contents`.
+        let lookup = self.prepared.cached(i, n);
+        let c = lookup.get();
         // Group opacity needs an isolated layer only when parts can overlap.
-        if a < 1.0 && self.units(i) >= 2 {
+        if a < 1.0 && self.units(i, c.fill) >= 2 {
             self.stats.layers += 1;
             self.stats.opacity_layers += 1;
             p.push_opacity_layer(a);
-            self.contents(p, i, 1.0, depth);
+            self.contents(p, i, c, 1.0, depth);
             p.pop_layer();
         } else {
-            self.contents(p, i, a, depth);
+            self.contents(p, i, c, a, depth);
         }
     }
 
-    fn units(&self, i: usize) -> usize {
+    /// Paint units of node `i` whose cached solid fill is `fill`.
+    fn units(&self, i: usize, fill: Option<Color>) -> usize {
         let n = &self.nodes[i];
-        let fill = self.prepared.fill(i, n);
         let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
         usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
@@ -189,11 +195,16 @@ impl Encoder<'_> {
                 .count()
     }
 
-    fn contents<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
+    fn contents<P: Painter>(
+        &mut self,
+        p: &mut P,
+        i: usize,
+        c: Cached<'_>,
+        alpha: f32,
+        depth: usize,
+    ) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        let lookup = prepared.cached(i, n);
-        let c = lookup.get();
         shadow::paint(p, n, c, alpha, false, self.options.shadows);
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
@@ -235,14 +246,14 @@ impl Encoder<'_> {
         if !kids.is_empty() {
             let b = &n.bounds;
             if !n.clip {
-                for &c in kids {
-                    self.draw(p, c, alpha, depth + 1);
+                for &k in kids {
+                    self.draw(p, k, alpha, depth + 1);
                 }
             } else if b.width > 0.0 && b.height > 0.0 {
                 self.stats.layers += 1;
                 p.push_clip_layer(c.path());
-                for &c in kids {
-                    self.draw(p, c, alpha, depth + 1);
+                for &k in kids {
+                    self.draw(p, k, alpha, depth + 1);
                 }
                 p.pop_layer();
             }

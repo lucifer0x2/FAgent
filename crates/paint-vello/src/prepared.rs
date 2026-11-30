@@ -10,10 +10,22 @@ use vello_common::kurbo::{BezPath, Rect};
 use vello_common::peniko::Color;
 
 /// Scene structure and paint caches the encoder walks. Build it once per scene and
-/// reuse it across frames ([`crate::encode_prepared`]). It belongs to the node list it
-/// was built from. A node whose stroke, shadow or gradient-stop counts no longer match
-/// is parsed afresh (correct, slower); other edits (a new solid fill color, new bounds)
-/// are not detected and paint the cached colors and path.
+/// reuse it across frames ([`crate::encode_prepared`]).
+///
+/// Contract: a `Prepared` must be used with the exact node list it was built from,
+/// unchanged. The encoder walks its `roots`/`children` indices and reads its extents,
+/// colors and paths by index; reusing it with a different, reordered or edited list is
+/// unsupported. Rebuild it whenever the list changes.
+///
+/// The only check is a cheap safety net, not change detection: before slicing a node's
+/// cached colors, the stored stroke/shadow/gradient-stop counts are compared with the
+/// node being drawn, and a node that disagrees is parsed afresh, so a count change can
+/// never slice out of bounds or misalign the stroke/shadow/stop runs. Everything else
+/// goes unnoticed and paints stale data: another node with the same counts at that
+/// index, a changed color with unchanged counts (solid fill included), new bounds or
+/// radii (the cached path), and a changed tree (`children`/`roots`, culling extents).
+/// A node list shorter than the build list panics on indexing; extra nodes past its
+/// end are never drawn.
 #[derive(Clone, Debug, Default)]
 pub struct Prepared {
     pub(crate) children: Vec<Vec<usize>>,
@@ -34,8 +46,8 @@ struct NodePaint {
     pub fill: Option<Color>,
     /// Start of this node's run in `Prepared::colors`; the next node's `at` ends it.
     at: u32,
-    /// Run counts (saturating: a count that does not fit never matches its run, so
-    /// the node is parsed afresh on every draw).
+    /// Run counts (saturating: a count that does not fit never matches its run
+    /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
     stops: u16,
     stroke: bool,
@@ -83,14 +95,14 @@ pub(crate) struct Cached<'a> {
 }
 
 impl<'a> Cached<'a> {
-    /// `run` is exactly `n`'s run (see [`parse_run`]).
+    /// `run` is exactly `n`'s run (see [`parse_run`]) and `stroke`/`shadows` its counts.
     fn split(
         n: &'a SceneNode,
         fill: Option<Color>,
         run: &'a [Option<Color>],
+        (stroke, shadows): (bool, usize),
         path: &'a OnceLock<BezPath>,
     ) -> Self {
-        let (stroke, shadows, _) = counts(n);
         let (strokes, rest) = run.split_at(if stroke { 4 } else { 0 });
         let (shadows, stops) = rest.split_at(shadows);
         Cached {
@@ -110,7 +122,9 @@ impl<'a> Cached<'a> {
 }
 
 /// A [`Prepared::cached`] lookup: borrowed from the cache, or parsed afresh for a node
-/// that no longer matches it. [`Lookup::get`] gives the paint data either way.
+/// whose run counts disagree with it (the safety net described on [`Prepared`]).
+/// [`Lookup::get`] gives the paint data either way; the encoder makes one lookup per
+/// drawn node per frame and shares it across that node's draw.
 pub(crate) enum Lookup<'a> {
     Hit(Cached<'a>),
     Miss {
@@ -130,7 +144,10 @@ impl Lookup<'_> {
                 fill,
                 colors,
                 path,
-            } => Cached::split(node, *fill, colors, path),
+            } => {
+                let (stroke, shadows, _) = counts(node);
+                Cached::split(node, *fill, colors, (stroke, shadows), path)
+            }
         }
     }
 }
@@ -208,8 +225,10 @@ impl Prepared {
         self.paints.len()
     }
 
-    /// Node `i`'s cached run, when its stored counts match `n` and cover the whole run.
-    fn run(&self, i: usize, n: &SceneNode) -> Option<&[Option<Color>]> {
+    /// Node `i`'s cached paint data, when its stored counts equal `n`'s and its run
+    /// has exactly that length. This bounds the slicing only; it does not tell whether
+    /// `n` is the node the run was parsed from (see [`Prepared`]).
+    fn hit<'a>(&'a self, i: usize, n: &'a SceneNode) -> Option<Cached<'a>> {
         let p = &self.paints[i];
         let (stroke, shadows, stops) = counts(n);
         if p.counts() != (stroke, shadows, stops) {
@@ -221,22 +240,17 @@ impl Prepared {
             .get(i + 1)
             .map_or(self.colors.len(), |q| q.at as usize);
         let run = &self.colors[at..end];
-        (run.len() == 4 * usize::from(stroke) + shadows + stops).then_some(run)
+        (run.len() == 4 * usize::from(stroke) + shadows + stops)
+            .then(|| Cached::split(n, p.fill, run, (stroke, shadows), &self.paths[i]))
     }
 
-    /// Parsed solid fill of node `n` (index `i`); see [`Prepared::cached`].
-    pub(crate) fn fill(&self, i: usize, n: &SceneNode) -> Option<Color> {
-        match self.run(i, n) {
-            Some(_) => self.paints[i].fill,
-            None => color::parse(n.fill.as_solid()),
-        }
-    }
-
-    /// `n` should be node `i` of the list this was built from. A node whose run counts
-    /// differ is parsed afresh, so a mismatched node never reads a neighbour's colors.
+    /// Paint data for `n`, which must be node `i` of the list this was built from
+    /// (the contract on [`Prepared`]). On that list every lookup is a hit. A node whose
+    /// run counts disagree is parsed afresh instead of slicing the cache; any other
+    /// mismatch is not detected and returns node `i`'s cached colors and path.
     pub(crate) fn cached<'a>(&'a self, i: usize, n: &'a SceneNode) -> Lookup<'a> {
-        match self.run(i, n) {
-            Some(run) => Lookup::Hit(Cached::split(n, self.paints[i].fill, run, &self.paths[i])),
+        match self.hit(i, n) {
+            Some(c) => Lookup::Hit(c),
             None => {
                 let mut colors = Vec::new();
                 parse_run(n, &mut colors);
