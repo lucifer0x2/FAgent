@@ -5,7 +5,7 @@
 
 #[derive(Clone, Copy, Default)]
 pub struct FrameTimes {
-    /// egui `run_ui` (layout of the panels and the canvas).
+    /// `take_egui_input` plus egui `run_ui` (layout of the panels and the canvas).
     pub ui_ms: f64,
     /// Board drawn this frame: `draw` encode and `vello_gpu` render + submit.
     pub board: Option<(f64, f64)>,

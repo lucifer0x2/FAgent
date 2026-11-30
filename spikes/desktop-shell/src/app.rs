@@ -120,7 +120,13 @@ impl App {
         if !self.args.empty {
             self.load_tabs(&gpu, &mut painter)?;
         }
-        if let Some(session) = Session::load() {
+        // `--auto-zoom` measures from Fit on the first tab: no session is read or saved.
+        let session = if self.args.auto_zoom {
+            None
+        } else {
+            Session::load()
+        };
+        if let Some(session) = session {
             session.apply(&mut self.tabs);
             if let Some(test) = &mut self.self_test {
                 test.saved = Some(session);
@@ -221,7 +227,7 @@ impl App {
     }
 
     fn save_session(&self) {
-        if self.tabs.list.is_empty() {
+        if self.tabs.list.is_empty() || self.args.auto_zoom {
             return;
         }
         match Session::of(&self.tabs).save() {
