@@ -284,6 +284,15 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
 /// areas allow, and to cover their mean color where it does: children side by side add
 /// up (Σ area × color, as child groups do, [`crate::groups`]), a child over a
 /// full-size one composites source-over, and the alpha never exceeds 1.
+///
+/// Known limit: overlap is estimated only as the excess of the summed areas over the
+/// parent rect, so children stacked inside a smaller area are treated as side by side.
+/// A 100×100 parent with two opaque 50×100 children at the same spot gets alpha 1.0 with
+/// the two colors mixed instead of alpha 0.5 in the top child's color. The estimate is
+/// exact for side-by-side (auto-layout) children. Child groups ([`crate::groups`]) add
+/// every member and clamp once at the end, so when a full-size first child exists they
+/// differ slightly from this sequential rule; both apply only below the collapse
+/// threshold.
 fn children(parts: impl Iterator<Item = (f64, Premul)>, total: f64) -> Premul {
     let mut p: Coverage = [0.0; 4];
     let mut covered = 0.0;

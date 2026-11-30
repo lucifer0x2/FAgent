@@ -1,7 +1,7 @@
 # Task 52 — Zoom-dependent node LOD: draw cost bounded by what is visible, not by project size
 
 **Priority (user, 2026-11-30):** packaged at the user's request after the large-board lag investigation (log "Viewer lag on large boards", 2026-11-28). The user chose this over the [Task 31](31-vello-world-canvas-tiles.md) tile cache as the first fix; Task 31 stays in the backlog as a later, complementary step.
-**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 and phase 1 done on the branch (including the web draw cap and dynamic threshold, decisions B and C); phase 2 (threshold defaults from side-by-side images) pending the user's approval; phase 3 not started. Draft result below.
+**Status:** IN REVIEW 2026-11-30. Phases 0–2 code (A1–A8, B, C) on `perf/zoom-node-lod` (PR 1) and phase 3 (A9) on `perf/zoom-node-lod-scale` (PR 2), both pushed, not merged. Waiting on the user: phase 2 defaults (C, clamp, presets, ramp) from the side-by-side images, and the AC 5 rule change for thin and wide content. Result below.
 **Depends on:** `main` at `d916ced` (Task 37 prepared paint cache, PR #21). Independent of Tasks 31, 33 and 35.
 **Owned scope:** `crates/paint-vello/src/` (`encode.rs`, `cull.rs`, `prepared.rs`, new `lod.rs` + tests), `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/mod.rs` (stats and LOD options only), `crates/engine-wasm/examples/paint_bench/`, `web/src/engine/` (status fields only), new browser benchmark in `web/tests/`, `docs/VIEWER.md`.
 **Workspace:** new branch `perf/zoom-node-lod` from `main`; PR base `main`.
@@ -115,15 +115,53 @@ scripts/check-public-content.sh
 
 Code and tests on the branch; `docs/VIEWER.md` "Level of detail" section (rule, bands, threshold, stats) and a measurements entry with before/after tables; the phase 2 images for the user (outside the repo or ignored); this file's "Result" with deviations and open items; a log entry.
 
-## Result (draft, to be finished after phase 2)
+## Result
 
-Phases 0 and 1 are on `perf/zoom-node-lod`; measurements in `docs/VIEWER.md` ("Fit draw split, Task 52 phase 0" and "node LOD, Task 52 phase 1"), the behaviour in its "Level of detail" section. Deviations and open items so far:
+Two PRs against `main`, both pushed, not merged. Measurements are in `docs/VIEWER.md` ("Fit draw split, Task 52 phase 0", "node LOD, Task 52 phase 1", "scale fixtures and child groups, Task 52 phase 3", "browser LOD boards, Task 52 phase 3"); the behaviour is in its "Level of detail" section.
 
-- **Layout redraws are not capped.** Decision C capped camera and layout redraws; a layout message is drawn at once instead, because a page switch must replace the old page before a following sync computes frames. Only camera redraws are capped; sync completion, a new surface and paced load progress stay urgent as decided.
-- **Draw rates follow the rule, not a flat 60/s.** (Time since the last draw start) + half a frame ≥ 1000 / maxDrawHz, with ties against drawing, gives 60/s at 60 and 120 Hz, 72 at 144 Hz, and 45 at 90 Hz, 50 at 100 Hz, 55 at 165 Hz. Covered by unit and worker tests only (no high-refresh display available).
-- **A camera held by the cap during a load** waits out the rest of the budget on a timer and is drawn before the next frame computes (no animation frames run while frames compute).
-- **`test:engine-board --strict` checks LOD with `?lodPx=32`, not 20.** The small board's Fit device scale is 0.189, where the ramp halves N, so 20 collapses nothing there.
-- **GPU parity** (pinned Chromium 156 installed in `.runtime/browsers` with the root `playwright` 1.64.1): `parity.mjs --gpu` gives the same SHA-256 for all 308 captured PNGs on `main` (`96367eb`), on the branch before the elision change and after it.
-- **Clip elision at every scale while LOD is on** (user decision, 2026-11-30; see A5). Forced on every path (export included), it changes all three CPU bench hashes (random scenes: max channel diff 2, 0.015% of pixels) and 0 of the 308 parity digests; the parity fixtures have clipping nodes in only 2 cases (4 captures per backend) and none of those clips is elidable, so parity does not exercise elision. With LOD on, `paint_bench --lod 32` `dpr2_frame1` (scale 2) now differs from `main` (`d7f8b937…` vs `27001fe6…`; 0 collapsed, 39 layers instead of 42); LOD-off hashes are unchanged.
-- **Open, deferred to phase 3:** memory packing of the stand-in data and f64 cull extents; flat-tree grouping (A9); fixtures and `web/tests/engine-lod.mjs` (AC 5–7).
-- **Open, phase 2:** C, the clamp, the preset multipliers and the ramp are the starting values (C = 5,000, clamp 8–64, ×0.5/×1/×2, 4-band ramp) until the user approves defaults from the side-by-side images and a recorded zoom.
+**PR 1 — `perf/zoom-node-lod` (phases 0–2: A1–A8, B, C).**
+
+- Phase 0: `paint_bench --split`; at Fit on the 400-frame board encode is ~25% walk, ~47% strips, ~27% clip layers, so phase 1 went ahead.
+- Phase 1 (A1–A8): `EncodeOptions` `collapse_below_px`/`lod_scale`/`stand_in`/`elide_clips`, stand-ins in `crates/paint-vello/src/lod.rs`, bands/ramp/gate and the backdrop shadow skip in `View::lod()` (`crates/engine-wasm/src/draw.rs`), wasm `set_lod`, stats `visited`/`collapsed`; vello_cpu property tests, a recording-painter paint-order test.
+- B: screen-based threshold (`web/src/engine/lodSetting.ts`, `fagent.viewer.lod`, `?lodPx=`, the Level of detail select).
+- C: 60/s cap on camera redraws as a fixed-timestep accumulator (`DrawCap` in `web/src/engine/drawPacing.ts`, `VITE_FAGENT_MAX_DRAW_HZ`, `?maxDrawHz=`), with a bounded wait for a camera held during a load.
+- Clip elision at every scale while LOD is on (user decision, A5 update); collapse keeps its 0.5 gate.
+- Phase 2 tooling: `paint_bench --compare DIR` (full detail vs detail/balanced/fast/own-fill at Fit, ~0.077 and ~0.146 for the three viewports, pixel differences, encode timings, contact sheets, written outside the repo) and the flicker test over 300 scales (`crates/engine-wasm/src/model/tests/lod_bands.rs`: the collapsed set changes only at band edges and only towards detail).
+
+**PR 2 — `perf/zoom-node-lod-scale` (phase 3: A9).**
+
+- Child groups (`crates/paint-vello/src/groups.rs`): runs of ≤ 64 consecutive children, groups of groups, union extents and coverage-sum colors; culling with LOD on and off (LOD-off pixels byte-identical, asserted by `paint_bench --scale`), collapse with LOD on.
+- Stand-in colors kept as premultiplied RGBA8 (needed for AC 7).
+- Coverage-colour fix for node stand-ins (`192be9d`): side-by-side children add up (Σ area × color) instead of compositing by area share. It changes LOD-on colours, so the phase 2 images made before it must be regenerated (`paint_bench --compare`) before the defaults are approved.
+- Fixtures `nested_200k`, `nested_1m`, `flat_list_200k`, `flat_grid_200k` in `paint_bench --scale`; browser benchmark `web/tests/engine-lod.mjs` (`npm --prefix web run test:engine-lod`, temporary release backend, 50k and 200k boards).
+
+**AC status.**
+
+| AC | Status |
+| --- | --- |
+| Phase 1 AC 1 (option off unchanged) | Met: LOD-off `paint_bench --frames 400` hashes equal `main`; tests pass except the engine-wasm `summary_matches_the_json_scene_the_canvas2d_path_receives` failure that predates the task. |
+| Phase 1 AC 2 (≥ 0.5 byte-identical) | Met as amended by A5: LOD off is byte-identical (`parity.mjs --gpu` 308/308 digests equal `main`); LOD on differs at ≥ 0.5 by clip elision only (`dpr2_frame1`: 39 layers instead of 42), nothing collapses there. |
+| Phase 1 AC 3 (visited ≤ 5% at Fit) | Met at the default N on 1440×900 DPR 2 (32 px): 405 of 56,069 (0.7%); 2,805 (5.0%) at N = 20. |
+| Phase 1 AC 4 (fewer clip layers) | Met: layers at Fit 27,633 → 0 at N = 20 and 32 (native); in the browser on the 12-frame board elision removes 12 layers. |
+| Phase 2 (threshold choice) | Pending the user (below). |
+| AC 5 (bounded `visited`) | Partial. Bounded at scale 0.1 on the nested boards (37.6k / 9.1k at N = 20 / 32 on 200k; 37.6k / 8.6k on 1M) and at Fit on the flat list (3,175 / 50). Not bounded at Fit with N = 20 on nested boards with thin sections (1M: 185.6k, 5× the 200k board) nor on wide row-major grids (`flat_grid_200k`: 203k). The ≤ 5,000 target at Fit is met by the list only. A rule change (area or short side instead of longest side) or spatial grouping is the user's decision. |
+| AC 6 (browser, 50k and 200k) | Met on warm loads in the recorded runs, with wide pan margins and narrow zoom margins: zoom draw p95 10–16 ms, latency p95 43–48 ms. Under load the 200k zoom misses the 50 ms latency limit (an earlier Chromium run: 51.6–56.5 ms at load average 16–30; reruns at ~24: 53–57 ms). The cold 200k load fell back to WebGL2 in 4 of 5 runs (WebGPU renderer probe 3 s timeout); the harness reports it apart and measures warm loads. 1M is native only (server cap 200,000 expanded nodes). |
+| AC 7 (`Prepared` heap ≤ +25%) | Met: +18.7% nested (25.0 bytes/node), +20.8% flat (26.3 bytes/node). |
+
+**Deviations.**
+
+- Only camera redraws are capped; a layout message is urgent (a page switch must replace the old page before a following sync computes), as are sync completion, a new surface and paced load progress.
+- The cap is an accumulator (user rule): the average rate is min(display, maxDrawHz) (a quarter-frame tolerance absorbs timestamp jitter), not the "time since last draw + half a frame" rule of C.
+- `test:engine-board --strict` checks LOD with `?lodPx=32`, not 20: the small board's Fit scale is 0.189, where the ramp halves N, so 20 collapses nothing.
+- Clip elision runs at every scale while LOD is on (A5 update); export, the `vello_cpu` PNG and the parity worker stay exact.
+
+**Open items.**
+
+- Phase 2 defaults: proposal C 5,000 → 20,000 (clamp 8–64, presets ×0.5/×1/×2 and the 4-band ramp kept), pending the user's approval on the real board with regenerated images.
+- Image stand-ins use a neutral colour; use the image's mean colour instead.
+- The 0.35–0.5 band is the slowest zoom range (glyph outlines, outside LOD).
+- An occasional 55 ms main-thread long task in `test:engine` under load; not proven to come from load alone.
+- 120 Hz and faster displays are covered by unit tests only.
+- Stacked children: a node stand-in treats children stacked inside a smaller area as side by side (`children()` in `lod.rs`); exact for auto-layout rows and columns.
+- 1M nodes cannot be seeded in the browser (server cap 200,000), so 1M has native numbers only.
+- AC 5 for thin sections and wide grids (rule or spatial grouping, above).
