@@ -42,8 +42,9 @@ pub(crate) struct StandIns {
     rects: Vec<[f32; 4]>,
     /// Longest side of `rects[i]` in scene px.
     longest: Vec<f32>,
-    /// The coverage color (straight alpha, node opacity applied).
-    colors: Vec<Color>,
+    /// The coverage color, node opacity applied, as premultiplied RGBA8 (4 bytes per
+    /// node instead of 16; the rounding is at most half a step of the 8-bit output).
+    colors: Vec<[u8; 4]>,
     /// Clipping nodes whose clip cannot cut anything ([`cull::inside_clip`]).
     clip_free: Vec<bool>,
 }
@@ -63,7 +64,7 @@ impl StandIns {
 
     /// Node `i`'s coverage color (straight alpha).
     pub fn color(&self, i: usize) -> Color {
-        self.colors[i]
+        unpremultiply(self.colors[i].map(|v| f32::from(v) / 255.0))
     }
 
     /// Whether node `i` clips but every visible child stays inside its clip shape, so
@@ -83,7 +84,7 @@ impl StandIns {
         use std::mem::size_of;
         self.rects.capacity() * size_of::<[f32; 4]>()
             + self.longest.capacity() * size_of::<f32>()
-            + self.colors.capacity() * size_of::<Color>()
+            + self.colors.capacity() * size_of::<[u8; 4]>()
             + self.clip_free.capacity() * size_of::<bool>()
     }
 }
@@ -212,7 +213,7 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     StandIns {
         rects,
         longest,
-        colors: colors.into_iter().map(unpremultiply).collect(),
+        colors: colors.into_iter().map(pack).collect(),
         clip_free,
     }
 }
@@ -307,6 +308,13 @@ fn mean(colors: &[Option<Color>]) -> Option<Color> {
     }
     let n = colors.len().max(1) as f32;
     Some(unpremultiply(sum.map(|v| v / n)))
+}
+
+/// Premultiplied components rounded to RGBA8, each color channel at most its alpha.
+fn pack(p: Premul) -> [u8; 4] {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a = q(p[3]);
+    [q(p[0]).min(a), q(p[1]).min(a), q(p[2]).min(a), a]
 }
 
 /// Straight-alpha color from premultiplied components.
