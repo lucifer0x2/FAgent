@@ -81,6 +81,12 @@ impl AppState {
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
     }
+    /// Stops this state's render runner before a host replaces the `AppState`: new renders fail
+    /// with `RENDER_STOPPED`, queued ones fail with it too, and the running one finishes or
+    /// fails at its own deadline. Returns true when the runner exited within `grace`.
+    pub async fn stop_jobs(&self, grace: std::time::Duration) -> bool {
+        self.jobs.stop(grace).await
+    }
     /// Resolves once `begin_shutdown` has been called, immediately if it already was.
     pub async fn shutting_down(&self) {
         let mut receiver = self.shutdown.subscribe();

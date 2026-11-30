@@ -17,7 +17,11 @@ impl ApiError {
         let mut error = StorageError::new(code, message);
         error.retryable = matches!(
             code,
-            "QUEUE_FULL" | "JOB_TIMEOUT" | "WORKER_UNAVAILABLE" | "WORKER_FAILED"
+            "QUEUE_FULL"
+                | "JOB_TIMEOUT"
+                | "WORKER_UNAVAILABLE"
+                | "WORKER_FAILED"
+                | crate::jobs::STOPPED
         );
         Self(Box::new(error), None)
     }
@@ -57,7 +61,7 @@ impl IntoResponse for ApiError {
             }
             "PROJECT_NOT_FOUND" | "ASSET_NOT_FOUND" | "JOB_NOT_FOUND" | "NODE_NOT_FOUND"
             | "FILE_NOT_FOUND" | "FONT_NOT_FOUND" => StatusCode::NOT_FOUND,
-            "QUEUE_FULL" | "STORAGE_BUSY" | "STORAGE_UNAVAILABLE" => {
+            "QUEUE_FULL" | "STORAGE_BUSY" | "STORAGE_UNAVAILABLE" | crate::jobs::STOPPED => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             "INTERNAL_ERROR" | "STORAGE_FAILED" | "STORAGE_IO" => StatusCode::INTERNAL_SERVER_ERROR,
