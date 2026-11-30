@@ -17,14 +17,20 @@
 // reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
 // Each zoom also reports per-band draw statistics (engine-bands.mjs, Task 53 phase 0).
 // Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0]
-//     [--text outlines,atlas,bars] [--strict]
+//     [--text outlines,atlas,bars] [--order lod|text|reverse] [--strict]
 //   Every outlines row but `--lod 0` is judged; it also fails when the engine reports a
 //   threshold other than the requested one, the last camera of a gesture is never drawn, or
 //   the worker's draw history (newest draws only) no longer covers a whole gesture.
-//   --text (default outlines): `atlas` (?glyphAtlas=1) and `bars` (every text line greeked,
-//   ?engineDebug=1&greekBelowPx=inf) add reference rows per threshold, never judged.
+//   --text (default outlines): any name of TEXT_MODES in engine-bands.mjs, e.g. `atlas`
+//   (?glyphAtlas=1), `bars` (?engineDebug=1&greekBelowPx=inf) or the Task 53 phase 1 policies
+//   (`c8band`, `words`, `fBars`, …); every mode but outlines adds reference rows per
+//   threshold, never judged. A row whose engine does not report the requested text mode fails.
+//   --order: `lod` (default) runs the rows in `--lod` order (values may repeat, e.g.
+//   `--lod 32,default,32`), each with every `--text` mode; `text` runs each text mode across
+//   the `--lod` list; `reverse` runs the `lod` order last to first.
 //   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, draw
-//   history, backend other than WebGPU) or when no row was judged.
+//   history, backend other than WebGPU), when any row reports other text settings than
+//   requested, or when no row was judged.
 // Build first: the harness uses what is on disk and does not rebuild either input.
 //   cargo build --release --locked -p fagent-server   (target/release/fagent-server; without
 //     it the debug server is used, or set REPAINT_SERVER_BIN)
@@ -44,7 +50,17 @@ import { killBackends, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch } from "./engine-support.mjs";
 import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
-import { bandLines, bandStats, EVENT_MS, paced, pacedZoom } from "./engine-bands.mjs";
+import {
+  bandLines,
+  bandStats,
+  EVENT_MS,
+  movingSplit,
+  paced,
+  pacedZoom,
+  textMismatch,
+  textModes,
+  textQuery,
+} from "./engine-bands.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-lod");
@@ -58,20 +74,23 @@ const { values: args } = parseArgs({
     boards: { type: "string", default: "50k,200k" },
     lod: { type: "string", default: "32,default,0" },
     text: { type: "string", default: "outlines" },
+    order: { type: "string", default: "lod" },
     "pan-events": { type: "string", default: "120" },
     "zoom-events": { type: "string", default: "300" },
     strict: { type: "boolean", default: false },
   },
 });
-/** Query parameters per text mode: outlines is the viewer default. */
-const TEXT = {
-  outlines: {},
-  atlas: { glyphAtlas: "1" },
-  bars: { engineDebug: "1", greekBelowPx: "inf" },
-};
-for (const text of args.text.split(","))
-  if (!TEXT[text]) throw new Error(`unknown --text ${text} (${Object.keys(TEXT)})`);
-const AC ={ drawP95: 16.7, target: 12, images: 0.95, latencyP95: 50 };
+const TEXTS = textModes(args.text);
+const LODS = args.lod.split(",").filter(Boolean);
+/** `[lod, text]` per measured row of a board, in `--order`. */
+const ROWS = (() => {
+  if (args.order === "text") return TEXTS.flatMap((text) => LODS.map((lod) => [lod, text]));
+  const rows = LODS.flatMap((lod) => TEXTS.map((text) => [lod, text]));
+  if (args.order === "reverse") return rows.reverse();
+  if (args.order === "lod") return rows;
+  throw new Error(`--order ${args.order}: lod, text or reverse`);
+})();
+const AC = { drawP95: 16.7, target: 12, images: 0.95, latencyP95: 50 };
 
 const pct = (values, p) => {
   if (!values.length) return null;
@@ -290,7 +309,7 @@ async function measure(context, base, board, lod, text) {
     frame: ":all:",
     renderer: "vello",
     ...(lod === "default" ? {} : { lodPx: lod }),
-    ...TEXT[text],
+    ...textQuery(text),
   });
   const label = `${board.name} lod=${lod}${text === "outlines" ? "" : ` text=${text}`}`;
   const started = Date.now();
@@ -343,12 +362,16 @@ async function measure(context, base, board, lod, text) {
   );
   const zoomLabel = (await page.locator(".zoom-controls").innerText()).replace(/\s+/g, " ").trim();
   await page.close();
+  const split = movingSplit(after.renders, workerFrom, after.now);
   return {
     lod,
     text,
     textMode: fitStatus.textMode,
     // JSON has no Infinity: "inf" means every line as bars; null is the engine default.
     greekBelowPx: fitStatus.greekBelowPx === Infinity ? "inf" : fitStatus.greekBelowPx,
+    textLod: after.textLod ?? null,
+    // Null when the engine draws the requested text mode before and after the zoom.
+    textMismatch: textMismatch(text, fitStatus) ?? textMismatch(text, after),
     collapseBelowPx: fitStatus.lod?.collapseBelowPx,
     backend: fitStatus.backend,
     pacing: fitStatus.pacing,
@@ -363,7 +386,10 @@ async function measure(context, base, board, lod, text) {
       endLabel: zoomLabel,
       lastRender: pick(after.lastRender),
       bands: bandStats(after.renders, workerFrom, after.now),
+      ...(split ? { bandsMoving: split.moving, bandsRest: split.rest } : {}),
     },
+    // Engine text cache after the zoom (`{entries, bytes, hits, misses, evictions}`), if any.
+    textCache: after.textCache ?? null,
     notes,
     errors,
   };
@@ -411,7 +437,15 @@ function print(board, row, verdict) {
   const text =
     row.text === "outlines"
       ? ""
-      : ` text=${row.text} (${row.textMode}, greek below ${row.greekBelowPx ?? "default"} px)`;
+      : ` text=${row.text} (${row.textMode}, greek below ${row.greekBelowPx ?? "default"} px` +
+        `${row.textLod ? `, textLod ${JSON.stringify(row.textLod)}` : ""})`;
+  const split = row.zoom.bandsMoving
+    ? `\n    while moving:\n${bandLines(row.zoom.bandsMoving, "      ").join("\n")}` +
+      `\n    at rest:\n${bandLines(row.zoom.bandsRest, "      ").join("\n")}`
+    : "";
+  const extra =
+    (row.textMismatch ? `\n  TEXT MISMATCH: ${row.textMismatch}` : "") +
+    (row.textCache ? `\n  text cache: ${JSON.stringify(row.textCache)}` : "");
   console.log(
     `${board.name} lod=${row.lod}${text} (N ${row.collapseBelowPx} px, ${row.backend}, cap ${row.pacing?.maxDrawHz}/s, frame ${row.pacing?.frameMs} ms, load ${row.loadMs} ms) ${status}${row.notes.length ? `\n  notes: ${row.notes.join(" | ")}` : ""}\n` +
       `  fit: visited ${row.fit?.visited}, collapsed ${row.fit?.collapsed}, layers ${row.fit?.layers}, encode ${row.fit?.encodeMs} + submit ${row.fit?.submitMs} ms\n` +
@@ -419,7 +453,9 @@ function print(board, row, verdict) {
       `  zoom Fit→100% (${row.zoom.fitZoom} → ${row.zoom.endLabel}): ${cell(row.zoom)}\n` +
       `    slowest zoom draws (ms @ device scale): ${row.zoom.slowest?.map((d) => `${d.ms}@${d.scale}`).join(", ") ?? "n/a"}\n` +
       `    zoom by device-scale band (engine encode/submit):\n` +
-      bandLines(row.zoom.bands, "      ").join("\n"),
+      bandLines(row.zoom.bands, "      ").join("\n") +
+      split +
+      extra,
   );
 }
 
@@ -481,17 +517,18 @@ try {
       `${name} cold load: ${cold.loadMs} ms on ${cold.backend}${cold.notes.length ? ` (${cold.notes.join(" | ")})` : ""}`,
     );
     const rows = [];
-    for (const lod of args.lod.split(","))
-      for (const text of args.text.split(",")) {
-        const row = await measure(context, viewer.url, board, lod, text);
-        row.verdict = judge(row);
-        if (row.verdict.judged) judgedRows++;
-        if (row.verdict.judged && !row.verdict.pass) failed = true;
-        print(board, row, row.verdict);
-        rows.push(row);
-      }
+    for (const [lod, text] of ROWS) {
+      const row = await measure(context, viewer.url, board, lod, text);
+      row.verdict = judge(row);
+      if (row.verdict.judged) judgedRows++;
+      if (row.verdict.judged && !row.verdict.pass) failed = true;
+      // A reference row drawn with other text settings than requested measures nothing.
+      if (row.textMismatch) failed = true;
+      print(board, row, row.verdict);
+      rows.push(row);
+    }
     await context.close();
-    summary.boards.push({ ...board, cold, rows });
+    summary.boards.push({ ...board, cold, order: args.order, rows });
   }
   // A run that judged nothing (only `--lod 0`) proves nothing: it is not a pass.
   if (!judgedRows) failed = true;

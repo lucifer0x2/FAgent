@@ -9,12 +9,17 @@
 // Usage: node web/tests/engine-board.mjs [--renderers vello,canvas2d] [--layers open,closed] [--strict]
 //   --strict fails when a vello main-thread long task exceeds 50 ms with the Layers panel
 //   closed (the panel renders one row per node on the main thread for either renderer).
-//   --bands (Task 53 phase 0) runs only the zoom-band rows instead: lodPx 0 and 32 × text
-//   outlines, atlas (?glyphAtlas=1) and bars (?engineDebug=1&greekBelowPx=inf), Layers closed,
-//   Fit → 100% in 600 wheel events 16.7 ms apart; per device-scale band (engine-bands.mjs)
-//   encode/submit p50/p95 and glyph counts, in summary.json under `bands`. Each row fails
-//   unless the engine draws on WebGPU with the requested settings. Prefers the release server
+//   --bands (Task 53) runs only the zoom-band rows instead: `--lod` (default 0,32) × `--text`
+//   (default outlines,atlas,bars; any name of TEXT_MODES in engine-bands.mjs, e.g. glyphrun,
+//   c8band, words, fBars), Layers closed, Fit → 100% in 600 wheel events 16.7 ms apart; per
+//   LOD band (engine-bands.mjs) encode/submit p50/p95 and glyph counts, split into draws while
+//   moving and at rest for `whileMoving` policies, plus the engine's `textCache` after the
+//   zoom, in summary.json under `bands`. `--rows-order reverse` runs the rows last to first.
+//   Each row fails unless the engine draws on WebGPU with the requested settings before and
+//   after the zoom and its draw history covers the whole zoom. Prefers the release server
 //   (target/release/fagent-server) when built.
+// Usage (bands): node web/tests/engine-board.mjs --bands [--lod 0,32] [--text outlines,atlas,bars]
+//     [--rows-order forward|reverse]
 // Writes artifacts/engine-board/summary.json (ignored); everything temporary is removed.
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -25,7 +30,15 @@ import { createRequire } from "node:module";
 import { seedProject, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch, LONG_TASKS } from "./engine-support.mjs";
-import { bandStats, pacedZoom, printBands } from "./engine-bands.mjs";
+import {
+  bandStats,
+  movingSplit,
+  pacedZoom,
+  printBands,
+  textMismatch,
+  textModes,
+  textQuery,
+} from "./engine-bands.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-board");
@@ -36,8 +49,15 @@ const { values: args } = parseArgs({
     layers: { type: "string", default: "open,closed" },
     strict: { type: "boolean", default: false },
     bands: { type: "boolean", default: false },
+    // `--bands` rows only.
+    lod: { type: "string", default: "0,32" },
+    text: { type: "string", default: "outlines,atlas,bars" },
+    "rows-order": { type: "string", default: "forward" },
   },
 });
+if (!["forward", "reverse"].includes(args["rows-order"]))
+  throw new Error(`--rows-order ${args["rows-order"]}: forward or reverse`);
+if (args.bands) textModes(args.text);
 const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
 if (args.bands && !process.env.REPAINT_SERVER_BIN && existsSync(RELEASE_SERVER))
   process.env.REPAINT_SERVER_BIN = RELEASE_SERVER;
@@ -288,21 +308,24 @@ async function defaultRows(browser, base, project) {
     throw new Error(`Level of detail select shows ${lod.px32.control} / ${lod.off.control}`);
 }
 
-/** `--bands` text modes: query parameters and what `status()` must then report. */
-const BAND_TEXT = {
-  outlines: { query: {}, textMode: "outlines", greekBelowPx: null },
-  atlas: { query: { glyphAtlas: "1" }, textMode: "atlas", greekBelowPx: null },
-  bars: { query: { greekBelowPx: "inf" }, textMode: "outlines", greekBelowPx: Infinity },
-};
 const BAND_ZOOM_EVENTS = 600;
+
+/**
+ * Why `status` does not show the requested row (backend, threshold, text mode), or null.
+ */
+function rowMismatch(status, lodPx, text) {
+  if (status.backend !== "webgpu") return `backend ${status.backend}`;
+  if (status.lod?.collapseBelowPx !== lodPx) return `lod ${status.lod?.collapseBelowPx}`;
+  return textMismatch(text, status);
+}
 
 /**
  * One `--bands` row: Layers closed, Fit → 100% in BAND_ZOOM_EVENTS wheel events (one every
  * 16.7 ms) about the canvas centre, per-band encode/submit and glyph counts. Throws unless the
- * engine draws on WebGPU with the requested threshold, text mode and greeking threshold.
+ * engine draws on WebGPU with the requested threshold and text mode at Fit and after the zoom,
+ * and its draw history still covers the whole zoom.
  */
 async function bandRow(browser, base, project, lodPx, text) {
-  const mode = BAND_TEXT[text];
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
@@ -319,7 +342,7 @@ async function bandRow(browser, base, project, lodPx, text) {
     renderer: "vello",
     engineDebug: "1",
     lodPx: String(lodPx),
-    ...mode.query,
+    ...textQuery(text),
   });
   await page.goto(`${base}/?${query}`);
   await page.getByText(`Scene r${project.revision}`, { exact: true }).waitFor();
@@ -327,14 +350,8 @@ async function bandRow(browser, base, project, lodPx, text) {
   const status = () => page.evaluate(() => window.fagentEngine.status());
   const fit = await status();
   const label = `lodPx=${lodPx} text=${text}`;
-  const got = `${fit.backend}, lod ${fit.lod?.collapseBelowPx}, ${fit.textMode}, greek ${fit.greekBelowPx}`;
-  if (
-    fit.backend !== "webgpu" ||
-    fit.lod?.collapseBelowPx !== lodPx ||
-    fit.textMode !== mode.textMode ||
-    fit.greekBelowPx !== mode.greekBelowPx
-  )
-    throw new Error(`${label}: engine reports ${got}`);
+  const atFit = rowMismatch(fit, lodPx, text);
+  if (atFit) throw new Error(`${label}: engine reports ${atFit} at Fit`);
   if (!fit.lastRender) throw new Error(`${label}: no engine draw at Fit`);
   const box = await page.locator(".canvas-host").boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -344,44 +361,65 @@ async function bandRow(browser, base, project, lodPx, text) {
   const after = await status();
   const endLabel = (await page.locator(".zoom-controls").innerText()).replace(/\s+/g, " ").trim();
   await context.close();
+  const afterZoom = rowMismatch(after, lodPx, text);
+  if (afterZoom) throw new Error(`${label}: engine reports ${afterZoom} after the zoom`);
+  // The worker keeps only its newest draws: the zoom's first ones must still be there.
+  if (after.renders.length && after.renders[0][0] >= workerFrom)
+    throw new Error(`${label}: draw history no longer covers the zoom`);
   const { scale, glyphs, greeked, collapsed, encodeMs, submitMs } = fit.lastRender;
+  const split = movingSplit(after.renders, workerFrom, after.now);
   return {
     lodPx,
     text,
+    query: textQuery(text),
     textMode: fit.textMode,
     // JSON has no Infinity: "inf" means every line as bars; null is the engine default.
     greekBelowPx: fit.greekBelowPx === Infinity ? "inf" : fit.greekBelowPx,
+    textLod: after.textLod ?? null,
+    textRest: after.textRest ?? null,
     backend: fit.backend,
     fit: { scale, glyphs, greeked, collapsed, encodeMs, submitMs },
     fitZoom: Math.round(fitZoom * 10000) / 10000,
     deltaY: Math.round(deltaY * 100) / 100,
     endLabel,
-    // The worker keeps only its newest draws: false when the zoom's first ones were dropped.
-    drawsComplete: !after.renders.length || after.renders[0][0] < workerFrom,
+    drawsComplete: true,
     bands: bandStats(after.renders, workerFrom, after.now),
+    ...(split ? { bandsMoving: split.moving, bandsRest: split.rest } : {}),
+    // Engine text cache after the zoom (`{entries, bytes, hits, misses, evictions}`), if any.
+    textCache: after.textCache ?? null,
     errors,
   };
 }
 
-/** `--bands`: only the band rows, lodPx {0, 32} × text {outlines, atlas, bars}. */
+/** `--bands`: only the band rows, `--lod` × `--text`, in `--rows-order`. */
 async function bandRows(browser, base, project) {
+  const lods = args.lod.split(",").map(Number);
+  if (lods.some((px) => !Number.isFinite(px) || px < 0)) throw new Error(`--lod ${args.lod}`);
+  const rows = lods.flatMap((lodPx) => textModes(args.text).map((text) => ({ lodPx, text })));
+  if (args["rows-order"] === "reverse") rows.reverse();
   const bands = [];
-  for (const lodPx of [0, 32])
-    for (const text of Object.keys(BAND_TEXT)) {
-      const row = await bandRow(browser, base, project, lodPx, text);
-      console.log(
-        `lodPx=${lodPx} text=${text}: Fit ${row.fitZoom} → ${row.endLabel}, ` +
-          `${row.fit.glyphs} glyphs at Fit${row.drawsComplete ? "" : ", history truncated"}`,
-      );
-      printBands(row.bands);
-      bands.push(row);
+  for (const { lodPx, text } of rows) {
+    const row = await bandRow(browser, base, project, lodPx, text);
+    console.log(
+      `lodPx=${lodPx} text=${text}: Fit ${row.fitZoom} → ${row.endLabel}, ` +
+        `${row.fit.glyphs} glyphs at Fit, text cache ${JSON.stringify(row.textCache)}`,
+    );
+    printBands(row.bands);
+    if (row.bandsMoving) {
+      console.log("  while moving:");
+      printBands(row.bandsMoving, "    ");
+      console.log("  at rest:");
+      printBands(row.bandsRest, "    ");
     }
+    bands.push(row);
+  }
   const summary = {
     nodes: project.nodes,
     frames: 12,
     dpr: 2,
     viewport: "1440x900",
     zoomEvents: BAND_ZOOM_EVENTS,
+    rowsOrder: args["rows-order"],
     bands,
   };
   await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");

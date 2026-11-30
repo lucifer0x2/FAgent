@@ -20,6 +20,7 @@ export interface EngineApi {
   present_probe(size: number, rgb: number): void;
   end_present_probe(): void;
   simulate_gpu_fault(fault: string): void;
+  /** "outlines", "atlas" or "glyph-run" (`TextMode`). */
   set_text_mode(mode: string): void;
   load_snapshot(json: string): void;
   frame_keys(revision: number, frames: string): string;
@@ -85,6 +86,13 @@ export interface EngineApi {
    * as bars (f32; Infinity = every line, 0 = never, NaN = engine default).
    */
   set_greek_below_px(px: number): void;
+  /**
+   * Debug/measurement only (`?engineDebug=1&textLod=`, Task 53 phase 1): text LOD policy JSON
+   * (`small`, `large`, `belowPx`, `band`, `whileMoving`, `atlasPpemStep`); "" or "off" = default.
+   */
+  set_text_lod(json: string): void;
+  /** Whether a camera gesture is in progress (a `whileMoving` text LOD policy applies only then). */
+  set_camera_moving(moving: boolean): void;
   /** Draws the board; returns the render report JSON (`DrawStats`, encodeMs, submitMs, scale). */
   render(): string;
   gpu_idle(): boolean;

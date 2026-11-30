@@ -23,6 +23,8 @@ export function fakeModule(
     onCompute?: () => void;
     /** Whether `reuse` keeps the shown frame (default: nothing is reused). */
     reuse?: (frameId: string) => boolean;
+    /** `frame_status` JSON (default `{}`). */
+    frameStatus?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -68,6 +70,9 @@ export function fakeModule(
     set_camera: (...args: number[]) => cameras.push(args),
     set_lod: (px: number) => calls.push(`lod:${px}`),
     set_greek_below_px: () => undefined,
+    // Text LOD (Task 53 phase 1): recorded only, so tests can follow the debug policy calls.
+    set_text_lod: (json: string) => calls.push(`text-lod:${json}`),
+    set_camera_moving: (moving: boolean) => calls.push(`moving:${moving}`),
     max_texture_size: () => (attached ? (options.maxTexture ?? 8192) : 0),
     render: () => {
       if (lost) throw new Error("WebGPU device lost");
@@ -88,7 +93,7 @@ export function fakeModule(
       });
     },
     gpu_idle: () => true,
-    frame_status: () => "{}",
+    frame_status: () => options.frameStatus ?? "{}",
     // Frame loading (sync): every frame computes and commits; nothing is reused.
     load_snapshot: () => calls.push("snapshot"),
     frame_keys: () => "[]",

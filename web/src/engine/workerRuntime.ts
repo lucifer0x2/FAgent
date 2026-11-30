@@ -9,7 +9,14 @@ import {
   overscanRatio,
 } from "./overscan.ts";
 import { presentProbe, type PresentProbeDeps } from "./presentProbe.ts";
-import type { Backend, Camera, GpuFault, PageMessage, WorkerMessage } from "./protocol.ts";
+import type {
+  Backend,
+  Camera,
+  GpuFault,
+  PageMessage,
+  TextMode,
+  WorkerMessage,
+} from "./protocol.ts";
 
 export interface RuntimeDeps
   extends Omit<FrameLoaderDeps, "engine" | "requestRender" | "post">,
@@ -36,18 +43,33 @@ const PROBE_TIMEOUT_MS = 3_000;
 const LOSS_CHECK_MS = 1_000;
 /** Recent renders kept for `status().renders`: covers a 10 s gesture at 60 draws/s and more. */
 const RENDER_HISTORY = 1_500;
+/** Rest delay of a `whileMoving` text LOD policy after the last camera (`?textRestMs=`). */
+export const TEXT_REST_MS = 100;
 
 /**
  * One recent render, worker clock: `[startMs, drawMs, scale, encodeMs, submitMs, glyphs,
- * greeked, collapsed]`. `drawMs` is encode + submit + transferToImageBitmap; the rest comes
- * from the engine's render report (`scale` in device px per scene px; 0 when missing). The
- * first two fields keep their place, so `[at, ms]` destructuring still works.
+ * greeked, collapsed, moving]`. `drawMs` is encode + submit + transferToImageBitmap; `scale`
+ * to `collapsed` come from the engine's render report (`scale` in device px per scene px, at
+ * full precision so it stays in its zoom band; 0 when missing); `moving` is 1 when the draw
+ * happened while a `whileMoving` text LOD policy was active (worker state), else 0. The first
+ * two fields keep their place, so `[at, ms]` destructuring still works.
  */
-export type RenderTiming = [number, number, number, number, number, number, number, number];
+export type RenderTiming = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
 
+const finite = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
 /** `value` rounded to 1 / `per` (a missing or non-finite value gives 0). */
-const round = (value: unknown, per: number) =>
-  typeof value === "number" && Number.isFinite(value) ? Math.round(value * per) / per : 0;
+const round = (value: unknown, per: number) => Math.round(finite(value) * per) / per;
 
 /** The render report fields the history keeps (a report that does not parse gives zeros). */
 function reportFields(report: string): number[] {
@@ -58,13 +80,23 @@ function reportFields(report: string): number[] {
     // Diagnostics only: keep the draw time.
   }
   return [
-    round(r.scale, 1e6),
+    // Unrounded: rounding could move a scale across a band edge (`View::lod`).
+    finite(r.scale),
     round(r.encodeMs, 100),
     round(r.submitMs, 100),
     round(r.glyphs, 1),
     round(r.greeked, 1),
     round(r.collapsed, 1),
   ];
+}
+
+/** Whether a text LOD policy JSON asks for `whileMoving` (candidate F). */
+function whileMoving(policy: string): boolean {
+  try {
+    return (JSON.parse(policy) as { whileMoving?: unknown } | null)?.whileMoving === true;
+  } catch {
+    return false;
+  }
 }
 
 const reason = (cause: unknown) =>
@@ -131,8 +163,14 @@ export function engineRuntime(deps: RuntimeDeps) {
   /** Collapse threshold from the page (`lod` message), device px; unset until it arrives. */
   let lod: number | undefined;
   /** Text mode and debug greeking threshold of the last attach (status only). */
-  let textMode: "outlines" | "atlas" = "outlines";
+  let textMode: TextMode = "outlines";
   let greekBelowPx: number | undefined;
+  /**
+   * Debug text LOD policy with `whileMoving` (`?engineDebug=1&textLod=`, Task 53 candidate F):
+   * the engine is told a gesture is in progress from each camera until `ms` pass without one.
+   * `timer` counts arms, so only the latest one ends the gesture. Unset without the policy.
+   */
+  let textRest: { ms: number; moving: boolean; timer: number } | undefined;
   let maxTexture = 0;
   const timings: RenderTiming[] = [];
   let stopWatch = () => {};
@@ -208,6 +246,23 @@ export function engineRuntime(deps: RuntimeDeps) {
     dirty = true;
     urgent = true;
     schedule();
+  };
+  /** A camera under a `whileMoving` text policy: moving now, at rest `ms` after the last one. */
+  const cameraMoved = () => {
+    const rest = textRest;
+    if (!rest || !engine) return;
+    if (!rest.moving) {
+      engine.set_camera_moving(true);
+      rest.moving = true;
+    }
+    const timer = ++rest.timer;
+    void deps.delay(rest.ms).then(() => {
+      if (rest !== textRest || timer !== rest.timer || !rest.moving || !engine) return;
+      engine.set_camera_moving(false);
+      rest.moving = false;
+      // The resting camera with the default text path.
+      requestRender();
+    });
   };
   /** A committed frame: drawn when the pacer releases it. */
   const progress = () => {
@@ -354,6 +409,13 @@ export function engineRuntime(deps: RuntimeDeps) {
         engine.set_greek_below_px(message.greekBelowPx);
         greekBelowPx = message.greekBelowPx;
       }
+      // Debug only (`?engineDebug=1&textLod=`): never sent otherwise.
+      if (message.textLod !== undefined) {
+        engine.set_text_lod(message.textLod);
+        textRest ??= whileMoving(message.textLod)
+          ? { ms: message.textRestMs ?? TEXT_REST_MS, moving: false, timer: 0 }
+          : undefined;
+      }
       const hz = message.maxDrawHz ?? DEFAULT_MAX_DRAW_HZ;
       if (hz !== drawHz) cap = new DrawCap((drawHz = hz));
       const initMs = await bind(message.backend, deps.createCanvas(), message.fault);
@@ -439,6 +501,7 @@ export function engineRuntime(deps: RuntimeDeps) {
         Math.round(start * 10) / 10,
         Math.round(ms * 10) / 10,
         ...reportFields(report),
+        textRest?.moving ? 1 : 0,
       ] as RenderTiming);
       if (timings.length > RENDER_HISTORY) timings.splice(0, timings.length - RENDER_HISTORY);
       return true;
@@ -485,6 +548,7 @@ export function engineRuntime(deps: RuntimeDeps) {
         await booted;
         camera = message.camera;
         applyCamera();
+        cameraMoved();
         requestRender();
         return;
       case "overscan":
@@ -532,14 +596,15 @@ export function engineRuntime(deps: RuntimeDeps) {
               )
             : [],
         });
-      case "status":
+      case "status": {
         await booted;
+        const engineStatus = engine ? JSON.parse(engine.frame_status()) : null;
         return deps.post({
           type: "reply",
           id: message.id,
           value: engine
             ? {
-                ...JSON.parse(engine.frame_status()),
+                ...engineStatus,
                 idle: engine.gpu_idle(),
                 /** Device px drawn beyond each viewport side; `maxTexture` 0 = unknown. */
                 overscan: { ratio, ...margin, maxTexture },
@@ -547,10 +612,16 @@ export function engineRuntime(deps: RuntimeDeps) {
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
                 /** Collapse threshold, device px (0 = off). */
                 lod: { collapseBelowPx: lod ?? 0 },
-                /** Text mode of the attached backend ("outlines" or "atlas"). */
+                /** Text mode of the attached backend (`TextMode`). */
                 textMode,
                 /** Debug greeking threshold, device px (Infinity: all bars); null = default. */
                 greekBelowPx: greekBelowPx ?? null,
+                /** Effective text LOD policy (engine); null = default (no debug policy). */
+                textLod: engineStatus.textLod ?? null,
+                /** Text cache `{entries, bytes, hits, misses, evictions}` (engine), if any. */
+                textCache: engineStatus.textCache ?? null,
+                /** `whileMoving` policy: rest delay and gesture state; null without one. */
+                textRest: textRest ? { restMs: textRest.ms, moving: textRest.moving } : null,
                 /** Recent renders (`RenderTiming`: `[startMs, drawMs, scale, …]`), worker clock. */
                 renders: timings,
                 now: deps.now(),
@@ -559,6 +630,7 @@ export function engineRuntime(deps: RuntimeDeps) {
               }
             : null,
         });
+      }
       case "lose-device":
         engine?.lose_device();
         return;
