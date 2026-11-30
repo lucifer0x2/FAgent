@@ -227,3 +227,5 @@ Append-only. Rules for entries:
 ### Task 52 (zoom-dependent node LOD) — 2026-11-30
 
 - Assignment: implement [Task 52](../../tasks/52-zoom-band-node-lod.md) on `perf/zoom-node-lod` from `main` (`96367eb`); user decisions A–C (collapse rule and stand-ins, dynamic threshold with presets, 60 Hz draw cap) are in the task's "Decisions (user, 2026-11-30)". This run: baseline and phase 0 (measurement gate) only.
+- Baseline on `a8fb805` (docs only over `96367eb`): paint-vello tests, clippy, fmt, `build:engine-wasm`, web `npm test`/typecheck, `test:engine` and `test:engine-board` (installed Chrome, `FAGENT_TEST_CHANNEL=chrome`) and the public-content check pass; engine-wasm `summary_matches_the_json_scene_the_canvas2d_path_receives` fails as on earlier bases; `web/tests/engine-lod.mjs` does not exist yet; `parity.mjs --gpu` cannot run here (pinned Chromium missing from `.runtime/browsers`).
+- Phase 0 result: `paint_bench --split`; at Fit on the 400-frame board encode is ~25% walk, ~47% strips, ~27% clip layers (`docs/VIEWER.md` "Measurements — 2026-11-30 (Fit draw split, Task 52 phase 0)"). Strips are the largest part, so phase 1 proceeds; not started in this run.

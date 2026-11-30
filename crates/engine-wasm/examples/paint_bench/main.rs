@@ -1,23 +1,28 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
-//! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]`
+//! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
+//! [--split]`. `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's
+//! walk / strips / layers split (`split.rs`) instead of the load, compute, view and export
+//! sections.
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
 //! byte-identical output keeps the hash). Writes nothing to disk.
 mod board;
 mod fixture;
+mod split;
 
 use board::{ms, DEVICE, REVISION};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N]";
+const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split]";
 
 struct Args {
     runs: usize,
     frames: usize,
+    split: bool,
 }
 
 fn args() -> Args {
@@ -25,9 +30,14 @@ fn args() -> Args {
     let mut args = Args {
         runs: 7,
         frames: 52,
+        split: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--split" {
+            args.split = true;
+            continue;
+        }
         let value = it.next().and_then(|v| v.parse().ok()).expect(USAGE);
         match flag.as_str() {
             "--runs" => args.runs = value,
@@ -194,10 +204,15 @@ fn main() {
         args.frames,
         fx.json.len()
     );
-    load(&fx, args.runs);
-    compute(&fx, args.runs);
-    let mut model = board::board(&fx);
-    views(&mut model, args.runs);
-    export(&mut model, args.runs);
+    if args.split {
+        let mut model = board::board(&fx);
+        split::run(&mut model, args.runs);
+    } else {
+        load(&fx, args.runs);
+        compute(&fx, args.runs);
+        let mut model = board::board(&fx);
+        views(&mut model, args.runs);
+        export(&mut model, args.runs);
+    }
     println!("info wall total_ms={:.0}", ms(started));
 }

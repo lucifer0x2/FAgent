@@ -1,7 +1,7 @@
 # Task 52 — Zoom-dependent node LOD: draw cost bounded by what is visible, not by project size
 
 **Priority (user, 2026-11-30):** packaged at the user's request after the large-board lag investigation (log "Viewer lag on large boards", 2026-11-28). The user chose this over the [Task 31](31-vello-world-canvas-tiles.md) tile cache as the first fix; Task 31 stays in the backlog as a later, complementary step.
-**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 in progress. Phase 0 is a measurement gate; the threshold choice in phase 2 needs the user's approval of side-by-side images.
+**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 done (split in `docs/VIEWER.md`), phase 1 not started. Phase 0 is a measurement gate; the threshold choice in phase 2 needs the user's approval of side-by-side images.
 **Depends on:** `main` at `d916ced` (Task 37 prepared paint cache, PR #21). Independent of Tasks 31, 33 and 35.
 **Owned scope:** `crates/paint-vello/src/` (`encode.rs`, `cull.rs`, `prepared.rs`, new `lod.rs` + tests), `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/mod.rs` (stats and LOD options only), `crates/engine-wasm/examples/paint_bench/`, `web/src/engine/` (status fields only), new browser benchmark in `web/tests/`, `docs/VIEWER.md`.
 **Workspace:** new branch `perf/zoom-node-lod` from `main`; PR base `main`.

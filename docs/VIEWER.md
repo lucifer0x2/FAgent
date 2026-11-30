@@ -908,6 +908,52 @@ The fat build was faster on `compute` and `synced` in all six rounds (about −3
 draw is unchanged. Not tried: `wasm-opt` (binaryen is not in the toolchain), another allocator,
 `FxHash`.
 
+### Measurements — 2026-11-30 (Fit draw split, Task 52 phase 0)
+
+Where a Fit draw's encode time goes, before any level-of-detail change (`main` at `96367eb`).
+`paint_bench --split` (`crates/engine-wasm/examples/paint_bench/split.rs`) builds the
+`--frames 400` board (405 frames, 56,069 scene nodes) and runs the engine's `draw` at Fit
+(2880×1800, device scale 0.0131, greeking and analytic shadows on) through four painters,
+interleaved per run, each with its own context: a counting null painter (**walk**: tree walk,
+culling, cache lookups, per-draw geometry; Vello does nothing), `vello_cpu` with every layer
+dropped, `vello_cpu` with only clip layers dropped, and the full `vello_cpu` draw. **Strips** =
+no-clip − walk (flattening, strip generation and coarse binning of every fill), **clip layers**
+= full − no-clip (the clip paths' own strips plus layer bookkeeping). Fine rasterization
+(`flush` + `render`) is not part of encode. The full variant's image has the same SHA-256 as
+the normal bench's `fit_all`. Apple M5, release build, load average 4–7 (other work running),
+four rounds of 41 runs; p50 (p95) of the median round, range of round p50s, ms:
+
+| Part | p50 (p95) | Round p50s | Share |
+| --- | --- | --- | ---: |
+| Walk (null painter) | 4.64 (5.04) | 4.14–5.03 | 25% |
+| Strips (fills) | 8.67 | 7.63–9.46 | 47% |
+| Clip layers | 5.31 | 4.62–5.81 | 26–29% |
+| Opacity layers | ~0 | −0.06–0.06 | 0% |
+| **Full encode** | **18.61 (19.91)** | 16.39–20.30 | 100% |
+
+Per draw the encoder asks for 23,634 paths (600,805 path elements), 43,654 rects (mostly
+greeked bars), 6,012 blurred rects (analytic shadows), 27,232 clip layers and 401 opacity
+layers. `DrawStats.layers` reports 21,224, so 6,409 clip layers (the clip `draw_image` always
+pushes) are not counted today.
+
+In the browser (Google Chrome 158 new headless, WebGPU, 1440×900 at DPR 2, Layers closed; one
+page of 400 screens from the `engine-load` fixture on a temporary backend; a 150-step pan of
+±15 CSS px at the initial view, device scale 0.04, 260 of 400 frames in view: ~32.6k nodes,
+~12.6k layers, ~23.9k greeked bars per draw; render reports from a wrapped `Engine.render`,
+138 draws): encode 24.9 ms p50 / 30.4 p95, submit 9.4 / 11.4, encode + submit 34.4 / 42.0.
+No per-part split was taken in the browser: the release module keeps its `name` section, so a
+CDP worker CPU profile is possible but was not run in phase 0. `vello_gpu` builds strips with
+the same `vello_common` code as `vello_cpu`, so the native shares should carry over to its
+encode; submit adds about a quarter on top.
+
+Conclusion: strip generation is the largest part (~47%); with the clip layers' own strips,
+Vello-side work is ~3/4 of encode and the walk ~1/4. Collapsing subtrees removes all three
+(fewer nodes visited, paths and layers), so phase 1 goes ahead as planned.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41
+```
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
