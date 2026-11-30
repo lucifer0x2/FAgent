@@ -39,3 +39,22 @@ fn a_server_that_accepts_but_never_answers_is_dropped_at_the_deadline() {
     );
     assert!(server.join().unwrap(), "the probe kept its connection open");
 }
+
+#[test]
+fn a_stalled_blocking_task_does_not_hold_the_probe_past_its_bound() {
+    // The shape of a stalled DNS lookup: `lookup_host` runs `getaddrinfo` on a blocking thread.
+    let started = Instant::now();
+    let error = bounded(Duration::from_millis(200), async {
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(5)))
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error.code, "STORAGE_UNAVAILABLE");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}

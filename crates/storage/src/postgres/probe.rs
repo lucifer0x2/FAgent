@@ -46,25 +46,34 @@ pub fn probe_postgres(config: &PostgresConfig) -> Result<PostgresProbe> {
     receiver.recv().map_err(|_| unavailable())?
 }
 
-/// Dropping the runtime at the end drops the connection task and closes its socket.
 fn run(
     driver: &tokio_postgres::Config,
     schema: &DatabaseSchema,
     bound: Duration,
 ) -> Result<PostgresProbe> {
+    bounded(bound, async {
+        let (mut client, connection) = driver.connect(NoTls).await.map_err(sql)?;
+        tokio::spawn(connection);
+        inspect(&mut client, schema).await
+    })
+}
+
+/// Runs `work` on a private current-thread runtime and gives up at `bound`. The runtime is shut
+/// down in the background: its tasks (the connection) are dropped, closing their sockets, and a
+/// blocking task still running (a stalled DNS lookup) is left to finish on its own instead of
+/// being waited for, as dropping the runtime would.
+fn bounded<T>(bound: Duration, work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| unavailable())?;
-    runtime.block_on(async {
-        tokio::time::timeout(bound, async {
-            let (mut client, connection) = driver.connect(NoTls).await.map_err(sql)?;
-            tokio::spawn(connection);
-            inspect(&mut client, schema).await
-        })
-        .await
-        .map_err(|_| unavailable())?
-    })
+    let result = runtime.block_on(async {
+        tokio::time::timeout(bound, work)
+            .await
+            .map_err(|_| unavailable())?
+    });
+    runtime.shutdown_background();
+    result
 }
 
 async fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe> {
