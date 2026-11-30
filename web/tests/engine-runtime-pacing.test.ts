@@ -151,9 +151,10 @@ test("worker: a camera the cap holds back during a load is drawn before the next
     "compute:c",
     "render:webgpu", // completion
   ]);
-  // Held at t=110: 1/60 s + the tie margin − half a 120 Hz frame − 5 ms since the last draw.
+  // Held at t=110: 1/60 s less the tolerance (a quarter of a 120 Hz frame), less 5 ms since the
+  // progress draw (an urgent draw: the budget restarts from it).
   assert.equal(waits.length, 1);
-  assert.ok(Math.abs(waits[0] - (1000 / 60 + 0.25 - 1000 / 240 - 5)) < 1e-9, `waited ${waits[0]}`);
+  assert.ok(Math.abs(waits[0] - (1000 / 60 - 1000 / 480 - 5)) < 1e-9, `waited ${waits[0]}`);
   const drawn = posted.filter((m) => m.type === "drawn");
   assert.equal(drawn.at(-2)?.camera?.tx, 1);
 });
@@ -205,14 +206,130 @@ test("worker: a camera an animation frame drew during the cap wait is not drawn 
     "render:webgpu", // the first frame, at t=105
     "compute:b",
     "render:webgpu", // the pan, by the animation frame at the end of the wait
+    "render:webgpu", // the next camera, after a second wait, before frame c computes
     "compute:c",
-    "render:webgpu", // the next camera, after a second wait
     "compute:d",
     "render:webgpu", // completion
   ]);
   assert.equal(waits.length, 2);
+  // The second wait is one budget: that draw passed a tolerance early and took a budget out.
+  assert.ok(Math.abs(waits[1] - 1000 / 60) < 1e-6, `waited ${waits[1]}`);
   const drawn = posted.filter((m) => m.type === "drawn").map((m) => m.camera?.tx);
   assert.deepEqual(drawn.slice(-3), [1, 2, 2]);
+});
+
+test("worker: a camera still held after the cap wait waits again before the next frame computes", async () => {
+  // While the worker waits, animation frames measure a shorter interval (6 ms), which shrinks
+  // the cap's tolerance: at the end of the wait part of the budget is still due. The camera
+  // must wait out that rest, not the whole next frame computation.
+  let clock = 0;
+  const waits: number[] = [];
+  let step = async () => {};
+  const { module, calls } = fakeModule({ onCompute: () => (clock += 5) });
+  const rt = runtime(
+    module,
+    true,
+    async () => {
+      await Promise.resolve();
+      await step();
+    },
+    () => clock,
+    () => Promise.resolve(),
+    async (ms) => {
+      if (waits.push(ms) === 1) {
+        rt.flush(clock + 0.5); // not measured: the last frame was long ago
+        rt.flush(clock + 6.5); // measures 6 ms; the cap still holds the camera
+      }
+      clock += ms;
+    },
+  );
+  const { handle, attach, flush, posted } = rt;
+  await attach("webgpu");
+  flush(0);
+  calls.length = 0;
+  clock = 100;
+  let sent = false;
+  step = async () => {
+    if (sent || !calls.includes("render:webgpu")) return;
+    sent = true;
+    await handle({ type: "camera", camera: { scale: 1, tx: 1, ty: 0, width: 10, height: 10 } });
+  };
+  await handle(sync(["a", "b", "c"]));
+  assert.deepEqual(calls.filter((call) => /^(compute|render)/.test(call)), [
+    "compute:a",
+    "render:webgpu", // the first frame, at t=105
+    "compute:b",
+    "render:webgpu", // the pan, after two waits, before frame c computes
+    "compute:c",
+    "render:webgpu", // completion
+  ]);
+  // Held at t=110: 1/60 s less a quarter of the default 60 Hz frame, less 5 ms since the
+  // progress draw; then the rest the 6 ms interval's smaller tolerance leaves due.
+  assert.equal(waits.length, 2);
+  assert.ok(Math.abs(waits[0] - (1000 / 60 - 1000 / 240 - 5)) < 1e-9, `waited ${waits[0]}`);
+  assert.ok(Math.abs(waits[1] - (1000 / 240 - 1.5)) < 1e-6, `waited ${waits[1]}`);
+  const drawn = posted.filter((m) => m.type === "drawn");
+  assert.equal(drawn.at(-2)?.camera?.tx, 1);
+});
+
+test("worker: a camera stream that animation frames keep drawing does not stall the load", async () => {
+  // During a pan, each cap wait ends with an animation frame that draws the held camera, the
+  // next camera arriving right after it, and the timer 1 ms late: the camera is held again
+  // each time. The wait must give up after its deadline (one budget and one frame) and let the
+  // next frame compute; the animation frames keep drawing the pan meanwhile.
+  let clock = 0;
+  const waits: number[] = [];
+  let step = async () => {};
+  let computedC: number | undefined;
+  const { module, calls } = fakeModule({
+    onCompute: () => {
+      clock += 5;
+      if (calls.at(-1) === "compute:c") computedC ??= clock - 5;
+    },
+  });
+  const camera = (tx: number) => ({ scale: 1, tx, ty: 0, width: 10, height: 10 });
+  const rt = runtime(
+    module,
+    true,
+    async () => {
+      await Promise.resolve();
+      await step();
+    },
+    () => clock,
+    () => Promise.resolve(),
+    async (ms) => {
+      clock += ms;
+      // A bound on the probe itself: without the deadline the loop would run for the whole
+      // stream (here 200 waits).
+      if (waits.push(ms) > 200) return;
+      rt.flush(clock); // draws the held camera
+      await rt.handle({ type: "camera", camera: camera(waits.length + 1) });
+      clock += 1;
+    },
+  );
+  const { handle, attach, flush } = rt;
+  await attach("webgpu");
+  flush(0);
+  for (const k of [1, 2]) {
+    await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: k, width: 10, height: 10 } });
+    clock = (k * 1000) / 120;
+    flush(clock);
+  }
+  calls.length = 0;
+  clock = 100;
+  let sentAt: number | undefined;
+  step = async () => {
+    if (sentAt !== undefined || !calls.includes("render:webgpu")) return;
+    sentAt = clock;
+    await handle({ type: "camera", camera: camera(1) });
+  };
+  await handle(sync(["a", "b", "c"]));
+  assert.ok(sentAt !== undefined && computedC !== undefined);
+  // The deadline (one budget and one 120 Hz frame) plus the one wait started before it.
+  const bound = 2 * (1000 / 60) + 1000 / 120;
+  assert.ok(computedC - sentAt <= bound, `frame c started ${computedC - sentAt} ms later`);
+  assert.equal(waits.length, 2);
+  assert.ok(calls.filter((call) => call === "render:webgpu").length >= 3, "the pan was drawn");
 });
 
 test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {

@@ -1,6 +1,7 @@
 // Collapse threshold picked on the main thread (web/src/engine/lodSetting.ts, Task 52): the
 // screen formula, its clamp, the presets, the draw-rate factor, `?lodPx=` and storage.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   autoLodPx,
@@ -8,6 +9,7 @@ import {
   LOD_MAX_PX,
   LOD_MIN_PX,
   LOD_PRESETS,
+  LOD_SCREEN_PIXELS,
   LOD_STORAGE_KEY,
   lodPx,
   pinnedLodPx,
@@ -104,4 +106,20 @@ test("storage keeps the preset name under fagent.viewer.lod; anything else reads
 test("storage that throws falls back to balanced and never throws itself", () => {
   assert.equal(readLodPreset(throwing), "balanced");
   assert.doesNotThrow(() => saveLodPreset("detail", throwing));
+});
+
+test("the paint bench's copies of the auto-N constants match", () => {
+  const source = readFileSync(
+    new URL("../../crates/engine-wasm/examples/paint_bench/compare.rs", import.meta.url),
+    "utf8",
+  );
+  const constant = (name: string) => {
+    const match = source.match(new RegExp(`^const ${name}: f64 = ([\\d_.]+);`, "m"));
+    assert.ok(match, `${name} not found in compare.rs`);
+    return Number(match[1].replaceAll("_", ""));
+  };
+  assert.deepEqual(
+    [constant("SCREEN_PIXELS"), constant("MIN_PX"), constant("MAX_PX")],
+    [LOD_SCREEN_PIXELS, LOD_MIN_PX, LOD_MAX_PX],
+  );
 });
