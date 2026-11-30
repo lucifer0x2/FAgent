@@ -6,15 +6,8 @@
 // The server caps a project at 200,000 expanded nodes (`MAX_NODES` in scene-input), so a
 // 1M board cannot be seeded without a bench-only build of the server and the engine.
 import { connectMcp } from "../../spikes/e2e/protocol.mjs";
+import { COPY, node, text } from "./repaint-fixture.mjs";
 
-const node = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
-const text = (id, parentId, x, y, width, size, value, fill = "#1d2433") =>
-  node(id, "text", parentId, {
-    name: id, text: value, x, y, width, height: "hug",
-    fontId: "font_bundled", fontSize: size, lineHeight: Math.round(size * 1.4), fill,
-  });
-const COPY =
-  "Plan, review and ship design changes with live previews, shared tokens and precise layout.";
 const SECTION = { width: 1344, height: 600, pitch: 640 };
 /** Expanded nodes: Card master, Section master, one screen frame. */
 export const CARD_NODES = 6;

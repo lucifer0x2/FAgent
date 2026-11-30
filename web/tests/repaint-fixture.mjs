@@ -50,13 +50,14 @@ export async function startBackend() {
   };
 }
 
-const node = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
-const text = (id, parentId, x, y, width, size, value, fill = "#1d2433") =>
+/** MCP create_node operation builders and sample copy, shared with engine-lod-fixture.mjs. */
+export const node = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
+export const text = (id, parentId, x, y, width, size, value, fill = "#1d2433") =>
   node(id, "text", parentId, {
     name: id, text: value, x, y, width, height: "hug",
     fontId: "font_bundled", fontSize: size, lineHeight: Math.round(size * 1.4), fill,
   });
-const COPY =
+export const COPY =
   "Plan, review and ship design changes with live previews, shared tokens and precise layout.";
 
 /** One landing-page-like frame: ten sections of eight cards, about 500 nodes. */
