@@ -5,7 +5,7 @@
 **Depends on:** `main` at `d916ced` (Task 37 prepared paint cache, PR #21). Independent of Tasks 31, 33 and 35.
 **Owned scope:** `crates/paint-vello/src/` (`encode.rs`, `cull.rs`, `prepared.rs`, new `lod.rs` + tests), `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/mod.rs` (stats and LOD options only), `crates/engine-wasm/examples/paint_bench/`, `web/src/engine/` (status fields only), new browser benchmark in `web/tests/`, `docs/VIEWER.md`.
 **Workspace:** new branch `perf/zoom-node-lod` from `main`; PR base `main`.
-**Authority:** code, tests, docs on the branch; no new dependency; no change to the `vello_cpu` export or parity output; no Canvas2D/Konva work (`docs/REJECTED-APPROACHES.md`); temporary data roots only.
+**Authority:** code, tests, docs on the branch; no new dependency (exception approved by the user, 2026-11-30: `png = "=0.18.1"` as a dev-dependency of `fagent-engine-wasm`, see the Result); no change to the `vello_cpu` export or parity output; no Canvas2D/Konva work (`docs/REJECTED-APPROACHES.md`); temporary data roots only.
 
 ## Context
 
@@ -154,6 +154,7 @@ Two PRs against `main`, both pushed, not merged. Measurements are in `docs/VIEWE
 - The cap is an accumulator (user rule): the average rate is min(display, maxDrawHz) (a quarter-frame tolerance absorbs timestamp jitter), not the "time since last draw + half a frame" rule of C.
 - `test:engine-board --strict` checks LOD with `?lodPx=32`, not 20: the small board's Fit scale is 0.189, where the ramp halves N, so 20 collapses nothing.
 - Clip elision runs at every scale while LOD is on (A5 update); export, the `vello_cpu` PNG and the parity worker stay exact.
+- `png` as a dev-dependency of `fagent-engine-wasm` (`=0.18.1`) for the `paint_bench --compare` contact sheets: the workspace already pins the same version (`fagent-paint-vello`, `fagent-paint-core`, `fagent-server`), so `Cargo.lock` gains only an edge, no new crate, and it is not linked into the wasm engine. Approved by the user as an exception to "no new dependency" (2026-11-30).
 
 **Open items.**
 
@@ -165,4 +166,3 @@ Two PRs against `main`, both pushed, not merged. Measurements are in `docs/VIEWE
 - Stacked children: a node stand-in treats children stacked inside a smaller area as side by side (`children()` in `lod.rs`); exact for auto-layout rows and columns.
 - 1M nodes cannot be seeded in the browser (server cap 200,000), so 1M has native numbers only.
 - AC 5 for thin sections and wide grids (rule or spatial grouping, above).
-- `png` as a dev-dependency of `fagent-engine-wasm` (`=0.18.1`) for the `paint_bench --compare` contact sheets: the workspace already pins the same version (`fagent-paint-vello`, `fagent-paint-core`, `fagent-server`), so `Cargo.lock` gains only an edge, no new crate, and it is not linked into the wasm engine. Needs the user's confirmation against the "no new dependency" rule; the alternative is to drop the PNG sheets from `--compare`.
