@@ -199,6 +199,7 @@ fn indexed_notes_keep_source_order_and_virtual_source_master_intent_dependencies
     .map(|(id, anchor)| Note {
         id: id.into(),
         node_id: anchor.into(),
+        virtual_path: None,
         text: "intentional overflow: fixture".into(),
         author: None,
         resolved: false,

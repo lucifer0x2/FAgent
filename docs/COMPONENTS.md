@@ -48,7 +48,8 @@ a frame and clips its children like any frame; set `clip:false` on the instance 
 an override `clip:false` on a descendant frame) to paint a child, stroke or shadow
 past its edge. Full authoring rules are in `skill://fagent/props.md`. Render, inspect and image export use expanded nodes
 with stable virtual IDs such as `row3/cmpRow-q`; writes to those IDs fail with
-`INSTANCE_CHILD_READONLY`. Change the instance's `props.overrides`: `update_node`
+`INSTANCE_CHILD_READONLY` (notes are the exception: `create_note`/`update_note` accept a
+virtual `nodeId`; see `docs/SERVER-OPERATIONS.md` Notes). Change the instance's `props.overrides`: `update_node`
 replaces the whole object unless `merge:true`; OCD `@set x overrides={…}` merges per
 descendant (`"<id>":null` removes one, `overrides=null` clears all before the statement's
 descendant writes such as `t.text=`, `{}` changes nothing).

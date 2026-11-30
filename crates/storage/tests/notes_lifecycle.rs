@@ -75,3 +75,64 @@ fn notes_survive_reopen_and_bundle_round_trips() {
         reject(&store, temp.path(), &pack(files));
     }
 }
+
+/// A note on a virtual node (`card/title`) is stored on the instance with its
+/// `virtualPath`, which reopen, bundle import and restore keep; a bundle with a
+/// malformed path, or a path on a non-instance anchor, is rejected.
+#[test]
+fn virtual_notes_survive_reopen_and_bundle_round_trips() {
+    let (temp, store, p) = setup();
+    let mut ops = initial();
+    ops.extend([
+        create(
+            "card-master",
+            NodeKind::Frame,
+            Some("page"),
+            json!({"component":{"name":"Card"},"width":200,"height":100}),
+        ),
+        create(
+            "title",
+            NodeKind::Rectangle,
+            Some("card-master"),
+            json!({"width":100,"height":20}),
+        ),
+        create(
+            "card",
+            NodeKind::Instance,
+            Some("frame"),
+            json!({"componentId":"card-master"}),
+        ),
+        note("v", "card/title", "Intent on the instance's title"),
+    ]);
+    p.apply_batch(request(&p, 0, "initial", ops)).unwrap();
+    let before = notes_json(&p);
+    assert_eq!(
+        before,
+        json!([{"id":"v","nodeId":"card","virtualPath":"title",
+            "text":"Intent on the instance's title","author":"designer"}])
+    );
+    let bundle = p.export_bundle().unwrap();
+    drop(p);
+    drop(store);
+    let store = Store::open(temp.path()).unwrap();
+    assert_eq!(notes_json(&store.open_project("fixture").unwrap()), before);
+    let imported = store.import_bundle("copy", &bundle.bytes).unwrap();
+    assert_eq!(notes_json(&imported), before);
+    let destination = tempfile::tempdir().unwrap();
+    let restored = Store::open(destination.path())
+        .unwrap()
+        .restore_bundle("restored", &bundle.bytes)
+        .unwrap();
+    assert_eq!(notes_json(&restored), before);
+    let original = unpack(&bundle.bytes);
+    for sql in [
+        "UPDATE notes SET data_json=json_set(data_json,'$.virtualPath','title//x')",
+        "UPDATE notes SET data_json=json_set(data_json,'$.virtualPath','')",
+        "UPDATE notes SET data_json=json_set(data_json,'$.virtualPath','a/b/c/d/e/f/g/h/i')",
+        "UPDATE notes SET data_json=json_set(data_json,'$.nodeId','frame')",
+    ] {
+        let mut files = original.clone();
+        edit_database(&mut files, sql);
+        reject(&store, temp.path(), &pack(files));
+    }
+}

@@ -128,9 +128,9 @@ JSON read back; defaults are omitted:
 
 | Operation | Rule (failures are `VALIDATION_FAILED` with `field` and `opIndex`) |
 | --- | --- |
-| `create_note {id,nodeId,text,author?}` | `id` new and not a node ID (`id`); `nodeId` an existing page, frame or descendant (`nodeId`). |
+| `create_note {id,nodeId,text,author?}` | `id` new and not a node ID (`id`); `nodeId` an existing page, frame or descendant, or a virtual node inside an instance (`card/title`, `nodeId`). |
 | `reply_note {id,text,author?}` | Appends to `replies`; the note must exist (`id`); at most 100 replies by default (`replies`: create a new note). |
-| `update_note {id,text?,resolved?,nodeId?}` | At least one field (`update_note`); `resolved:false` reopens; `nodeId` re-anchors. |
+| `update_note {id,text?,resolved?,nodeId?}` | At least one field (`update_note`); `resolved:false` reopens; `nodeId` re-anchors (a virtual ID sets `virtualPath`, an authored ID clears it). |
 | `delete_note {id}` | The note must exist (`id`). |
 
 - `text` is 1–2000 characters, `author` (self-declared, unauthenticated) 1–64; at most 20000
@@ -149,6 +149,17 @@ JSON read back; defaults are omitted:
   frame's ancestors (outermost first), then to the frame and its descendants in preorder,
   each node's notes by ID. They share the 100-items-per-field page cap and the byte budget.
   With no note in scope the `notes` key is absent and the response is byte-identical to before.
+- A note on a virtual node (`card/title`: instance `card`, master descendant `title`, or a
+  path through nested instances such as `card/btn/label`) is stored on the authored instance
+  with the rest of the ID in `virtualPath`: `{"id":"n1","nodeId":"card","virtualPath":"title",…}`.
+  The path must resolve in the instance's master when written (`nodeId`, "Virtual node does not
+  exist in its instance"); in one batch, create the instance and master child first. The note
+  follows its instance: reads list it in the instance's slot, scoped writes guard the instance's
+  page, and `delete_subtree` of the instance or an ancestor deletes it
+  (`deletedNoteIds`). A later master edit or `componentId` change that removes the path keeps
+  the note; `get_design_context` then adds `virtualPathMissing:true` (computed only there), and
+  restoring the child clears it. An `Intentional lettering:` or `Intentional overflow:` note
+  with `virtualPath` applies to that virtual node only. Task 54.
 - `GET /snapshot` carries every note in `notes`. Viewer display (P02b) and a project-wide
   `list_notes` (P02c) are later phases.
 

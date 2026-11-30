@@ -115,3 +115,40 @@ fn a_copy_under_its_own_chain_fails_on_the_depth() {
     assert_eq!(error.op_index, Some(0));
     assert_eq!(error.message, "Tree exceeds maximum depth 128");
 }
+
+/// A virtual note anchor (`i1/m1t`: instance `i1` of `m1`) is stored on its instance;
+/// an anchor that does not resolve fails with the reference's error and index.
+#[test]
+fn virtual_note_anchor_errors_match_candidate() {
+    let note = |id: &str, node: &str| Operation::CreateNote {
+        id: id.into(),
+        node_id: node.into(),
+        text: "Keep".into(),
+        author: None,
+    };
+    for anchor in [
+        "missing/m1t",
+        "f1/a",
+        "i1/m1",
+        "i1/zz",
+        "i1/m1t/x",
+        "i2/m1t",
+    ] {
+        let mut state = base(&[]);
+        let error = same_rejection(&mut state, &[note("n1", anchor)], true);
+        assert_eq!(error.op_index, Some(0), "{anchor}");
+        assert_eq!(error.field.as_deref(), Some("nodeId"), "{anchor}");
+        assert_eq!(error.message, "Virtual node does not exist in its instance");
+    }
+    let mut state = base(&[note("n1", "i1/m1nt")]);
+    let stored = state.to_snapshot().notes;
+    assert_eq!(
+        (
+            stored[0].node_id.as_str(),
+            stored[0].virtual_path.as_deref()
+        ),
+        ("i1", Some("m1nt"))
+    );
+    let error = same_rejection(&mut state, &[delete("m1nt"), note("n2", "i1/m1nt")], true);
+    assert_eq!(error.op_index, Some(1));
+}

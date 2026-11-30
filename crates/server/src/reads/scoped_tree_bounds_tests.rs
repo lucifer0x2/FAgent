@@ -57,6 +57,7 @@ fn grow(s: &mut Snapshot) {
             s.notes.push(Note {
                 id: format!("note-{id}"),
                 node_id: id,
+                virtual_path: None,
                 text: "Unrelated intent".into(),
                 author: None,
                 resolved: false,

@@ -131,4 +131,18 @@ pub fn notes(p: Arc<ProjectHandle>) {
     p.apply_scoped_batch(scoped(&p, revision(&p), "cascade", &["p1"], delete))
         .unwrap();
     assert!(p.snapshot().unwrap().notes.iter().all(|n| n.id != "late"));
+
+    // A note on a virtual node lies on its instance's page (`instance` is on p1).
+    let now = revision(&p);
+    let virtual_note = ops(json!([note("v", "instance/nested/leaf_box")]));
+    let elsewhere = scoped(&p, now, "v-p2", &["p2"], virtual_note.clone());
+    assert_eq!(code(&p, elsewhere), "SCOPED_OPERATION_UNSUPPORTED");
+    p.apply_scoped_batch(scoped(&p, now, "v", &["p1"], virtual_note))
+        .unwrap();
+    let notes = p.snapshot().unwrap().notes;
+    let stored = notes.iter().find(|n| n.id == "v").unwrap();
+    assert_eq!(
+        (stored.node_id.as_str(), stored.virtual_path.as_deref()),
+        ("instance", Some("nested/leaf_box"))
+    );
 }

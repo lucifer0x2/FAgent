@@ -286,3 +286,9 @@ Append-only. Rules for entries:
 
 - User request: "the zoom band 0.35–0.5 is still slow". Packaged [Task 53](../../tasks/53-zoom-band-glyph-cost.md): phase 0 gate on glyph share of encode in that band, then candidate directions for the user to choose; depends on Task 52 merging. A scratch native band split (not committed) measured glyphs at ~80–85% of encode from device scale 0.25 to 0.7.
 - PR review (CodeRabbit, 2 findings on AC 3): fixed. AC 3 allows candidate F's switch at rest, requires band-scale decisions (greeking today uses the exact scale, so it switches mid-band) and changes only towards more detail, and sends band-edge images to the user.
+
+### Task 46 remaining items (agent-feedback backlog) — 2026-11-30
+
+- Assignment (orchestrator, on the user's behalf): implement or defer every remaining Task 46 item on one branch `feat/agent-feedback-backlog` with one PR, in this order: FB-29 virtual-node notes, FB-44 multiple strokes, FB-8 URL import and larger assets, FB-49 frames above 16 Mpx, FB-25 breakpoint child props, FB-24 slots, FB-16/FB-48 past revisions (Task 39). Each item gets its own task file (54 onwards; Task 39 is reused). Design questions were delegated to the lead: each choice is recorded in its task file ("decided by the lead; open to revision").
+- FB-29 → Task 54: a virtual `nodeId` (`card/title`) is stored on the authored instance with `virtualPath`; a dangling path is kept and flagged `virtualPathMissing` by reads (decided by the lead; open to revision).
+- FB-29 result: implemented, lead review pending; plan verify passes; `tools/list` 32,413 → 32,407 B, discovery 104,998 → 104,992 B ([Task 54](../../tasks/54-virtual-node-notes.md)).

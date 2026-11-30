@@ -72,6 +72,38 @@ fn default_note_ids_depend_on_node_and_text_and_stay_valid() {
 }
 
 #[test]
+fn note_on_virtual_id() {
+    assert_eq!(
+        ops("@note card/title id=n1 \"why\"\n@note-set n1 node=card/btn/label"),
+        vec![
+            json!({"op":"create_note","id":"n1","nodeId":"card/title","text":"why"}),
+            json!({"op":"update_note","id":"n1","nodeId":"card/btn/label"}),
+        ]
+    );
+    for bad in [
+        "@note card//title \"why\"",
+        "@note-set n1 node=card/ \"why\"",
+    ] {
+        let message = compile(bad).unwrap_err().message;
+        assert!(message.starts_with("Invalid node ID"), "{message}");
+    }
+    // Note IDs themselves stay plain IDs.
+    assert!(compile("@reply n/1 \"ok\"").is_err());
+}
+
+#[test]
+fn note_auto_id_has_no_slash() {
+    let id = ops("@note card/title \"why\"")[0]["id"].clone();
+    let id = id.as_str().unwrap();
+    assert!(
+        id.starts_with("note-card-title-") && !id.contains('/'),
+        "{id}"
+    );
+    // The hash keeps the raw ID: `card/title` and `card-title` get different notes.
+    assert_ne!(note_id("card/title", "why"), note_id("card-title", "why"));
+}
+
+#[test]
 fn dotted_descendant_keys_use_node_shorthands() {
     let source = "page#p\n  use#a input ph.r=8 ph.stroke=#fff,2 ph.fill=$pri ph.text=42 ph.p=4\n";
     assert_eq!(
