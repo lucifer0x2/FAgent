@@ -151,8 +151,8 @@ fn build() -> Vec<Tool> {
     for (name, purpose) in [
         ("list_tokens", "Named design tokens and their per-theme values: the system behind the token references in authored props."),
         ("list_styles", "Named styles and the properties each one sets, as referenced by authored props."),
-        ("list_assets", "Image and binary asset metadata. Bytes are fetched over the HTTP resource URL; local paths are never returned."),
-        ("list_fonts", "Font metadata that text nodes reference by ID, including the bundled font_bundled."),
+        ("list_assets", "Image and binary asset metadata; bytes are at the HTTP resource URL, never a local path."),
+        ("list_fonts", "Font metadata text nodes reference by ID, incl. the bundled font_bundled."),
     ] {
         add(
             name,

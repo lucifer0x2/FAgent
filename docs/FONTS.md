@@ -50,7 +50,8 @@ pagination and the same additional metadata when a smaller page is needed.
 ```
 
 Supported original formats are TTF (`font/ttf`), OTF (`font/otf`) and WOFF2
-(`font/woff2`), bounded to 10 MiB decoded. The server checks the matching binary
+(`font/woff2`), bounded to 10 MiB decoded through this route (base64); MCP
+`import_asset` takes fonts up to 24 MiB from `path` or `url`. The server checks the matching binary
 signature; actual font decoding/readiness occurs during rendering. A signed but
 malformed font cannot produce a successful strict render. The HTTP route uses
 the existing MCP `import_asset` transaction, revision conflict handling,

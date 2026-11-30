@@ -73,6 +73,11 @@ configured port. If changing it, update `PORT` in `base/config.yaml`, the Servic
 container port in `base/app.yaml`, the `access` command and smoke script together.
 Do not publish a different host port or open these unauthenticated APIs publicly.
 
+`import_asset` with `url` makes the app Pod download from public https hosts (Task 56). Its
+address rules block loopback, private, link-local and CGNAT ranges, which covers Pod, Service
+and node addresses; a cluster that must not reach the internet sets `FAGENT_URL_IMPORT: "off"`
+in `base/config.yaml` (or enforces egress with a NetworkPolicy).
+
 ## Lifecycle and resource limits
 
 The PostgreSQL startup gate allows about three minutes for first initialization.

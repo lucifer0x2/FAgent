@@ -15,6 +15,7 @@ fn config() -> Config {
         pipeline_identity: "scoped-test-pipeline".into(),
         export_files: Default::default(),
         viewer_overscan: 0.0,
+        url_import: Default::default(),
     }
 }
 

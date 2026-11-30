@@ -22,6 +22,8 @@ pub struct Config {
     /// Fraction of the viewport the Vello viewer draws beyond each edge (0 to 0.5; 0 is off),
     /// reported by `/api/v1/viewer` on both listeners.
     pub viewer_overscan: f64,
+    /// `import_asset` `url` policy (Task 56): on by default, https and public addresses only.
+    pub url_import: crate::url_fetch::UrlImport,
 }
 impl Config {
     pub fn new(workspace: PathBuf, port: u16) -> Self {
@@ -46,6 +48,7 @@ impl Config {
             pipeline_identity,
             export_files: Default::default(),
             viewer_overscan: 0.0,
+            url_import: Default::default(),
         }
     }
 }
@@ -57,6 +60,7 @@ pub struct AppState {
     pub jobs: Arc<Jobs>,
     pub(crate) snapshot_representations: SnapshotRepresentations,
     pub(crate) viewer_auth_limits: Arc<crate::viewer_auth::limits::Limits>,
+    pub(crate) url_fetcher: Arc<crate::url_fetch::Fetcher>,
     shutdown: Arc<watch::Sender<bool>>,
 }
 impl AppState {
@@ -65,6 +69,7 @@ impl AppState {
         let (events, _) = broadcast::channel(128);
         let config = Arc::new(config);
         let jobs = Jobs::start(config.clone(), events.clone(), store.clone());
+        let url_fetcher = Arc::new(crate::url_fetch::Fetcher::new(config.url_import.clone()));
         Self {
             store,
             config,
@@ -72,6 +77,7 @@ impl AppState {
             jobs,
             snapshot_representations: SnapshotRepresentations::new(),
             viewer_auth_limits: Arc::new(crate::viewer_auth::limits::Limits::new()),
+            url_fetcher,
             shutdown: Arc::new(watch::channel(false).0),
         }
     }

@@ -295,6 +295,10 @@ installed launcher already exports private configuration assignments, so this
 setting does not require a launcher change. Keep `server.env` mode600 and never
 print it: the same file contains the database credential.
 
+`import_asset` can download an asset from a public https `url` (Task 56; SSRF rules in
+[`SERVER.md`](SERVER.md)). On a machine that must not make outbound requests, add
+`FAGENT_URL_IMPORT=off` to the same file; the startup log prints `URL import: on|off`.
+
 The note limits (`FAGENT_MAX_NOTES`, `FAGENT_MAX_NOTE_TEXT`, `FAGENT_MAX_NOTE_REPLIES`,
 `FAGENT_MAX_NOTE_AUTHOR`; ranges in [`SERVER.md`](SERVER.md)) go in the same file, for example
 `FAGENT_MAX_NOTE_TEXT=8000`. They take effect when the server restarts, and the server log

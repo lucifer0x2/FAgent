@@ -4,6 +4,7 @@ pub use fagent_scene_input::*;
 
 mod asset_import;
 mod assets;
+pub use assets::signature_matches as media_signature_matches;
 mod backend;
 mod batch;
 mod concurrent;

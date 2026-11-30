@@ -377,12 +377,61 @@ imported before JPEG and WebP sizes were recorded keep `null` in storage and rea
 from their binary in `list_assets`, snapshots and asset reads (no migration); old bundles with
 those `null` sizes still import.
 
+### Asset sources, sizes and URL import
+
+`import_asset` takes exactly one source: an inbox `path` (preferred), inline `base64`, a
+public https `url`, or `sourceProjectId` with `assetId` or `fontId`. An asset or font may be
+up to 24 MiB (`MAX_ASSET_BYTES`, fixed: it also bounds reads of stored assets and bundle
+validation). `base64` stays at 10 MiB decoded (13,981,016 characters) because the request
+body is capped at 15 MiB; larger files come from `path`, `url` or a copy. Servers before
+Task 56 reject bundles that hold an asset over 10 MiB (`BUNDLE_INVALID`).
+
+With `url` the server downloads the file itself (`crates/server/src/url_fetch.rs`), still with
+the declared `mediaType` (and optional `font`). Only `import_asset` takes `url`;
+`import_assets` items reject it at `items[<i>].url`. The rules, checked before any byte is
+sent and again on every redirect:
+
+- https only; `http`, `file`, `ftp`, `data` and other schemes, URLs with credentials and URLs
+  over 2,048 characters are rejected.
+- Every address the host resolves to must be public: no loopback, private (10/8, 172.16/12,
+  192.168/16), CGNAT (100.64/10), link-local (169.254/16, fe80::/10), unique-local
+  (fc00::/7), multicast, reserved, documentation, benchmarking, unspecified, IPv4-mapped or
+  NAT64 address. IPv6 must be global unicast (2000::/3, minus 2001::/23, 2001:db8::/32,
+  2002::/16 and 3fff::/20). One blocked answer rejects the host. IP literals in any form
+  (`2130706433`, `0x7f.1`) are normalised and checked the same way. The name is resolved once
+  per request and the connection uses only the vetted addresses, so a DNS answer cannot change
+  between the check and the connection.
+- At most 3 redirects (301, 302, 303, 307, 308); each target is checked again and https never
+  redirects to http. The final answer must be `200`.
+- No proxy (proxy environment variables are ignored), no cookies, no `Authorization`,
+  `Cookie` or `Referer` header; `User-Agent: fagent-asset-import`, `Accept` limited to the six
+  asset types, `Accept-Encoding: identity`. A compressed response (`Content-Encoding`) is
+  rejected; nothing is decompressed.
+- `Content-Type` must be absent, `application/octet-stream`, the declared `mediaType` or a
+  common alias of it (`image/jpg`, `font/sfnt`, `application/font-woff2`, …); `text/html`,
+  `image/svg+xml` and the rest are rejected. The first 64 bytes must carry the `mediaType`
+  signature; storage checks the whole file again.
+- A `Content-Length` over 24 MiB is rejected before the body is read, and a body without one
+  stops at the first chunk that crosses 24 MiB.
+- 10 s to connect and 30 s for the whole download, redirects and body included; at most four
+  downloads run at once per server and waiting counts against the 30 s.
+
+Errors name `field: "url"` (or `mediaType` for a signature mismatch) and never repeat the URL's
+path or query: `URL_REJECTED` for a policy refusal (nothing is downloaded), `URL_FETCH_FAILED`
+for DNS, connection, TLS, timeout or a non-200 status (which the message names), and
+`VALIDATION_FAILED` for a size or signature failure. Replay hashes content, never the source:
+a retry under the same key downloads again and replays when the bytes are unchanged, returns
+`IDEMPOTENCY_KEY_REUSED` when they changed, and fails like the first call when the download
+fails. Operators who must not make outbound requests start the server with
+`--url-import off` or `FAGENT_URL_IMPORT=off` (default on), which rejects every `url` with
+`URL_REJECTED`.
+
 `import_assets {projectId, expectedRevision, idempotencyKey, items:[…]}` imports 1–50 assets
-(10 MiB each, 64 MiB in total) in one call and commits them atomically as **one** revision.
+(24 MiB each, 64 MiB in total) in one call and commits them atomically as **one** revision.
 The 64 MiB total is reachable only with `path` and copy items: the MCP request body is
 capped at 15 MiB, so `base64` items together stay below about 11 MiB of bytes.
-Each item takes exactly one source with the same rules as `import_asset` (`path` in the inbox,
-preferred; `base64`; or `sourceProjectId` with `assetId` or `fontId`), plus `mediaType` and an
+Each item takes exactly one source with the same rules as `import_asset` except `url` (`path`
+in the inbox, preferred; `base64`; or `sourceProjectId` with `assetId` or `fontId`), plus `mediaType` and an
 optional `font` registration for path and base64 items. It is a separate tool rather than an
 `items` array on `import_asset` so neither tool's published shape or result is conditional;
 items are published as a flat object and validated strictly per item. Any invalid item fails
