@@ -255,3 +255,23 @@ node spikes/vello-gpu/export-bench.mjs --backends chromium,vello --starts 3 --wa
 ```
 
 Measurement output goes to `spikes/*/out/` (ignored).
+
+## Task 57 — exports above 16 Mpx
+
+Date **2026-11-30**, branch `feat/agent-feedback-backlog` ([Task 57](../tasks/57-large-frame-renders.md)). A `vello`
+export PNG above 16 Mpx (up to 64 Mpx) is drawn in row bands and streamed into the PNG; up to 16 Mpx nothing changed.
+Same Apple M-series machine, under background load (other test runs in parallel).
+
+| Case | Size | Time | PNG | Peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| `large_export` test: 2,003 nodes (cards with drop/inner shadows, text, image, gradients, clips, opacity) | 4000 × 16000 (64 Mpx) | 2.33–2.46 s | 9,527,159 B | 131 MiB |
+
+The whole run (prepare, 17 bands of ~4 Mpx grown to hold their blurred shadows, `png` `Balanced` compression on one
+thread) stays far inside the 45 s job timeout; one RGBA buffer of the whole image alone would be 256 MiB. Banded pixels
+against one pass on the seam test scene: at most 2/255 on 9 antialiased edge pixels of 144,000 (float rounding of
+translated outlines); with only a 3-sigma overlap (the fallback past 16 Mpx per band) 5/255 on 3,558 pixels.
+
+```sh
+cargo test --release -p fagent-paint-vello --features export large_export -- --ignored --nocapture
+/usr/bin/time -l target/release/deps/fagent_paint_vello-<hash> large_export --ignored --nocapture   # peak RSS (macOS)
+```

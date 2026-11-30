@@ -67,6 +67,7 @@ pub fn validate(
     let v = &s.provenance.viewport;
     let w = (v.width * o.scale).ceil();
     let h = (v.height * o.scale).ceil();
+    let max = o.max_pixels as f64;
     if !o.scale.is_finite()
         || o.scale <= 0.0
         || o.scale > 4.0
@@ -74,9 +75,9 @@ pub fn validate(
         || !h.is_finite()
         || w < 1.0
         || h < 1.0
-        || w > 16_000_000.0
-        || h > 16_000_000.0
-        || w * h > 16_000_000.0
+        || w > max
+        || h > max
+        || w * h > max
     {
         return Err(RenderError::budget());
     }

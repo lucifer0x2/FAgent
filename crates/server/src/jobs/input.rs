@@ -56,7 +56,12 @@ pub fn check_request(snapshot: &Snapshot, request: &SceneRequest) -> Result<()> 
         && scale > 0.0
         && scale <= 4.0;
     if sane && super::png::pixels(width, height, scale) > super::png::MAX_PIXELS {
-        return Err(super::png::pixel_budget(width, height, scale));
+        return Err(super::png::pixel_budget(
+            width,
+            height,
+            scale,
+            super::png::MAX_PIXELS,
+        ));
     }
     check_viewport(width, height, scale)?;
     if !matches!(

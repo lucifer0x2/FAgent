@@ -2,15 +2,24 @@
 //! fonts, shared image decode with EXIF + ICC→sRGB, readiness, `MISSING_GLYPH`) comes from
 //! `fagent-paint-core` (the contract the removed tiny-skia painter also used); drawing is the viewer's encoder
 //! with export options fixed: glyph outlines, Gaussian filter shadows, no greeking, no culling.
+//!
+//! [`render_png`] (Task 57) paints a target above 16 Mpx in full-width row bands, each
+//! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
+//! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
 use crate::{pixmap_source, Resources, Shadows};
 use fagent_paint_core::{
-    validate, DrawStats, PaintScene, Raster, RenderError, RenderOptions, Resources as Bytes,
-    SceneIndex,
+    encode_png, encode_png_bands, validate, DrawStats, PaintScene, Raster, RenderError,
+    RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex, PNG_BYTES_EXCEEDED,
 };
-use vello_common::kurbo::Affine;
+use serde_json::Value;
+use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext, RenderSettings};
+
+#[path = "export_bands.rs"]
+mod bands;
+use bands::{Bands, Plan, BANDS};
 
 /// Provenance `engineVersion` of PNGs from [`render`].
 pub const ENGINE_VERSION: &str = "fagent-paint-vello-0.1.0/vello_cpu-0.4.0";
@@ -26,6 +35,18 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     elide_clips: false,
 };
 
+/// A strict export already encoded as PNG: [`Raster`] without the pixels.
+#[derive(Clone, Debug)]
+pub struct EncodedPng {
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+    /// For a banded target `opacity_layers` is the most any one band pushed.
+    pub draw: DrawStats,
+    pub diagnostics: Vec<Value>,
+    pub readiness: Vec<ResourceReadiness>,
+}
+
 /// Renders an already-computed scene with `vello_cpu`: the `fagent-paint-core` validation,
 /// error codes, readiness and diagnostics, then the viewer's encoder.
 /// Cancellation is checked between preparation, each text line, encoding and rasterization;
@@ -35,57 +56,183 @@ pub fn render(
     resources: &Bytes<'_>,
     options: &RenderOptions<'_>,
 ) -> Result<Raster, RenderError> {
-    let (width, height) = validate(scene, resources, options)?;
-    // vello_cpu targets are u16-sized; the shared budget allows a 16M-pixel strip.
-    let (w, h) = match (u16::try_from(width), u16::try_from(height)) {
-        (Ok(w), Ok(h)) => (w, h),
-        _ => return Err(RenderError::budget()),
-    };
-    options.check()?;
-    let prepared = resources.prepare(scene, options)?;
-    SceneIndex::new(&scene.nodes)?;
-    let mut paint = Resources::new();
-    for (id, image) in prepared.images {
-        options.check()?;
-        let image = pixmap_source(image.rgba, image.width, image.height).map_err(|_| {
-            RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
-        })?;
-        paint.add_image(id, image);
-    }
-    for font in &scene.fonts {
-        if let Some(face) = prepared.fonts.get(&font.id) {
-            paint.insert_font(font.id.clone(), face.clone());
-        }
-    }
-    check_text(scene, &mut paint, options)?;
+    let size = validate(scene, resources, options)?;
+    render_validated(scene, resources, options, size)
+}
 
-    let mut ctx = RenderContext::new_with(w, h, RenderSettings::default());
-    let stats = encode_nodes(
-        &mut ctx,
-        &scene.nodes,
-        &Prepared::from_nodes(&scene.nodes),
-        &mut paint,
-        Affine::scale(options.scale),
-        OPTIONS,
-    );
+/// [`render`] then the PNG, at most `max_bytes` long. A target of at most 16 Mpx with both
+/// sides ≤ 65,535 is one pass and exactly `encode_png(render())`; a larger one (up to
+/// `options.max_pixels`, width ≤ 65,535) is drawn in bands and streamed ([`encode_png_bands`]).
+/// Cancellation is also checked before every band.
+pub fn render_png(
+    scene: &PaintScene,
+    resources: &Bytes<'_>,
+    options: &RenderOptions<'_>,
+    max_bytes: usize,
+) -> Result<EncodedPng, RenderError> {
+    render_png_with(scene, resources, options, max_bytes, BANDS)
+}
+
+fn render_png_with(
+    scene: &PaintScene,
+    resources: &Bytes<'_>,
+    options: &RenderOptions<'_>,
+    max_bytes: usize,
+    bands: Bands,
+) -> Result<EncodedPng, RenderError> {
+    let (width, height) = validate(scene, resources, options)?;
+    if u64::from(width) * u64::from(height) <= bands.single_pass && target(width, height).is_ok() {
+        let raster = render_validated(scene, resources, options, (width, height))?;
+        let png = encode_png(&raster)?;
+        if png.len() > max_bytes {
+            return Err(RenderError::new("PIXEL_BUDGET", PNG_BYTES_EXCEEDED));
+        }
+        return Ok(EncodedPng {
+            width,
+            height,
+            png,
+            draw: raster.draw,
+            diagnostics: raster.diagnostics,
+            readiness: raster.readiness,
+        });
+    }
+    let w = u16::try_from(width).map_err(|_| RenderError::budget())?;
     options.check()?;
-    ctx.flush();
-    let mut pixmap = Pixmap::new(w, h);
-    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    let mut setup = Setup::new(scene, resources, options)?;
+    let plan = Plan::new(scene, options.scale, (width, height), bands);
+    let stride = width as usize * 4;
+    let mut layers = 0;
+    let png = encode_png_bands(width, height, max_bytes, |y| {
+        options.check()?;
+        // Rows drawn around the kept ones (for blurred shadows) are dropped after drawing.
+        let (top, bottom, keep) = plan.band(y);
+        let rows = bottom - top;
+        let camera = Affine::translate((0.0, -f64::from(top))) * Affine::scale(options.scale);
+        let view = Rect::new(0.0, 0.0, f64::from(width), f64::from(rows));
+        let (mut rgba, pushed) = setup.draw((w, rows as u16), camera, Some(view), options)?;
+        layers = layers.max(pushed);
+        let keep = keep as usize;
+        rgba.drain(..(y - top) as usize * stride);
+        rgba.truncate(keep * stride);
+        Ok(rgba)
+    })?;
+    Ok(EncodedPng {
+        width,
+        height,
+        png,
+        draw: setup.stats(layers),
+        diagnostics: setup.diagnostics,
+        readiness: setup.readiness,
+    })
+}
+
+fn render_validated(
+    scene: &PaintScene,
+    resources: &Bytes<'_>,
+    options: &RenderOptions<'_>,
+    (width, height): (u32, u32),
+) -> Result<Raster, RenderError> {
+    let size = target(width, height)?;
     options.check()?;
+    let mut setup = Setup::new(scene, resources, options)?;
+    let (rgba, layers) = setup.draw(size, Affine::scale(options.scale), None, options)?;
     Ok(Raster {
         width,
         height,
-        rgba: pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied),
-        draw: DrawStats {
-            drawn_lines: scene.nodes.iter().map(|n| n.lines.len()).sum(),
-            opacity_layers: stats.opacity_layers,
-            opacity_layer_fallbacks: 0,
-        },
+        rgba,
+        draw: setup.stats(layers),
         source_scene_key: scene.provenance.source_scene_key.clone(),
-        diagnostics: prepared.diagnostics,
-        readiness: prepared.readiness,
+        diagnostics: setup.diagnostics,
+        readiness: setup.readiness,
     })
+}
+
+/// vello_cpu targets are u16-sized; the shared budget allows a 16M-pixel strip.
+fn target(width: u32, height: u32) -> Result<(u16, u16), RenderError> {
+    match (u16::try_from(width), u16::try_from(height)) {
+        (Ok(w), Ok(h)) => Ok((w, h)),
+        _ => Err(RenderError::budget()),
+    }
+}
+
+/// Everything one export draws from: validated resources and the encoder's caches.
+struct Setup<'s> {
+    nodes: &'s [fagent_layout::SceneNode],
+    prepared: Prepared,
+    paint: Resources,
+    diagnostics: Vec<Value>,
+    readiness: Vec<ResourceReadiness>,
+}
+
+impl<'s> Setup<'s> {
+    fn new(
+        scene: &'s PaintScene,
+        resources: &Bytes<'_>,
+        options: &RenderOptions<'_>,
+    ) -> Result<Self, RenderError> {
+        let prepared = resources.prepare(scene, options)?;
+        SceneIndex::new(&scene.nodes)?;
+        let mut paint = Resources::new();
+        for (id, image) in prepared.images {
+            options.check()?;
+            let image = pixmap_source(image.rgba, image.width, image.height).map_err(|_| {
+                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
+            })?;
+            paint.add_image(id, image);
+        }
+        for font in &scene.fonts {
+            if let Some(face) = prepared.fonts.get(&font.id) {
+                paint.insert_font(font.id.clone(), face.clone());
+            }
+        }
+        check_text(scene, &mut paint, options)?;
+        Ok(Self {
+            nodes: &scene.nodes,
+            prepared: Prepared::from_nodes(&scene.nodes),
+            paint,
+            diagnostics: prepared.diagnostics,
+            readiness: prepared.readiness,
+        })
+    }
+
+    /// Premultiplied RGBA8 of a `size` target seen through `camera`, and the opacity layers
+    /// pushed. `viewport` (target px) culls subtrees that cannot touch it.
+    fn draw(
+        &mut self,
+        (w, h): (u16, u16),
+        camera: Affine,
+        viewport: Option<Rect>,
+        options: &RenderOptions<'_>,
+    ) -> Result<(Vec<u8>, usize), RenderError> {
+        let mut ctx = RenderContext::new_with(w, h, RenderSettings::default());
+        let encode = EncodeOptions {
+            viewport,
+            ..OPTIONS
+        };
+        let stats = encode_nodes(
+            &mut ctx,
+            self.nodes,
+            &self.prepared,
+            &mut self.paint,
+            camera,
+            encode,
+        );
+        options.check()?;
+        ctx.flush();
+        let mut pixmap = Pixmap::new(w, h);
+        ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+        options.check()?;
+        let rgba = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+        Ok((rgba, stats.opacity_layers))
+    }
+
+    fn stats(&self, opacity_layers: usize) -> DrawStats {
+        DrawStats {
+            drawn_lines: self.nodes.iter().map(|n| n.lines.len()).sum(),
+            opacity_layers,
+            opacity_layer_fallbacks: 0,
+        }
+    }
 }
 
 /// Every drawable text line shapes and outlines, or the export fails (`TEXT_SHAPING_FAILED` / `UNSUPPORTED_FEATURE`).
@@ -106,3 +253,7 @@ fn check_text(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "export_band_tests.rs"]
+mod band_tests;

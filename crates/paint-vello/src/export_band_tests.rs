@@ -1,0 +1,454 @@
+//! Task 57: exports above 16 Mpx are drawn in row bands and streamed into one PNG. Banded
+//! pixels match the single pass across seams; targets up to 16 Mpx keep today's bytes.
+use super::bands::{band_rows, shadow_pad, Bands, Plan, BANDS};
+use super::{render, render_png, render_png_with};
+use fagent_paint_core::{
+    encode_png, PaintScene, RenderOptions, ResourceBytes, Resources, PNG_BYTES_EXCEEDED,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
+use std::io::Cursor;
+
+const FONT: &[u8] = include_bytes!("../../../renderer/fonts/NotoSans.ttf");
+
+fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// A 4×3 image with opaque, translucent and colored pixels.
+fn image() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, 4, 3);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let data = [
+        255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 250, 200, 0, 255,
+    ]
+    .repeat(3);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&data).unwrap();
+    drop(writer);
+    out
+}
+
+fn node(id: &str, parent: Option<&str>, kind: &str, b: [f32; 4], extra: Value) -> Value {
+    let mut n = json!({"id":id,"parentId":parent,"kind":kind,
+        "bounds":{"x":b[0],"y":b[1],"width":b[2],"height":b[3]},"lines":[],"fontId":null,
+        "fontSize":16,"lineHeight":24,"fill":"#4682b4","assetId":null,"fit":"cover","opacity":1,
+        "clip":false,"radius":6,"crop":null});
+    for (k, v) in extra.as_object().unwrap() {
+        n[k] = v.clone();
+    }
+    n
+}
+
+fn text(id: &str, parent: &str, y: f32, line: &str) -> Value {
+    node(
+        id,
+        Some(parent),
+        "text",
+        [8.0, y, 100.0, 44.0],
+        json!({"fontId":"noto","fill":"#183860","fontSize":15,"lineHeight":20,
+            "lines":[{"text":line,"x":0,"y":16,"width":90},{"text":"fj Ag","x":0,"y":36,"width":40}]}),
+    )
+}
+
+fn stroke() -> Value {
+    json!({"align":"center","width":[2,3,2,3],"color":["#223344","#aa3344","#223344","#aa3344"]})
+}
+
+/// A `width`×`height` scene whose nodes, blurred drop and inner shadows straddle band seams:
+/// fills, radii, strokes, text, an image, gradients, group opacity and clips.
+fn scene(width: f32, height: f32) -> Value {
+    let gradient = json!({"type":"linear","angle":80,"stops":[[0,"#ffeeddff"],[1,"#2255dd88"]]});
+    let nodes = json!([
+        node(
+            "bg",
+            None,
+            "frame",
+            [0.0, 0.0, width, height],
+            json!({"clip":true,"radius":0,"fill":gradient})
+        ),
+        node(
+            "card",
+            Some("bg"),
+            "frame",
+            [6.0, 18.0, 108.0, 86.0],
+            json!({"clip":true,"opacity":0.8,"radius":12,
+            "fill":"#fafafa","stroke":stroke(),
+            "shadow":[{"x":2,"y":5,"blur":12,"spread":1,"color":"#15273899","inset":false}]})
+        ),
+        text("label", "card", 30.0, "Café seam"),
+        node(
+            "photo",
+            Some("card"),
+            "image",
+            [50.0, 44.0, 60.0, 50.0],
+            json!({"assetId":"img","fill":"transparent"})
+        ),
+        node(
+            "well",
+            Some("bg"),
+            "rectangle",
+            [10.0, 112.0, 100.0, 80.0],
+            json!({"radius":[4,16,4,16],
+            "fill":"#e0f0ff","stroke":stroke(),
+            "shadow":[{"x":0,"y":4,"blur":10,"spread":2,"color":"#00336680","inset":true},
+                      {"x":-3,"y":6,"blur":8,"spread":0,"color":"#33000066","inset":false}]})
+        ),
+        node(
+            "strip",
+            Some("bg"),
+            "frame",
+            [0.0, 196.0, width, 64.0],
+            json!({"clip":true,"radius":0,
+            "fill":{"type":"linear","angle":0,"stops":[[0,"#ff000080"],[1,"#00ff0080"]]}})
+        ),
+        node(
+            "over",
+            Some("strip"),
+            "rectangle",
+            [-10.0, 216.0, 80.0, 70.0],
+            json!({"opacity":0.5,"fill":"#202080",
+            "shadow":[{"x":0,"y":0,"blur":6,"spread":0,"color":"#000000aa","inset":false}]})
+        ),
+        text("tail", "bg", 250.0, "Band tail"),
+    ]);
+    json!({"schemaVersion":1,"coordinateSpace":"frame-local",
+        "provenance":{"projectId":"p","revision":1,"frameId":"f","viewport":{"width":width,"height":height},
+            "theme":"default","state":"default","sceneVersion":"scene-3","rendererVersion":"web-4",
+            "sourceSceneKey":"key","fontManifestHash":"fonts","assetManifestHash":"assets"},
+        "nodes":nodes,
+        "fonts":[{"id":"noto","family":"Noto","weight":400,"style":"normal","hash":sha(FONT),"url":"unused"}],
+        "assets":[{"id":"img","mediaType":"image/png","hash":sha(&image()),"url":"unused"}],
+        "diagnostics":[]})
+}
+
+fn parse(v: Value) -> PaintScene {
+    serde_json::from_value(v).unwrap()
+}
+
+/// Runs `f` with the font and image of [`scene`] as strict resources.
+fn with_resources<T>(f: impl FnOnce(&Resources<'_>) -> T) -> T {
+    let (font_hash, png) = (sha(FONT), image());
+    let image_hash = sha(&png);
+    let mut r = Resources::default();
+    r.fonts.insert(
+        "noto".into(),
+        ResourceBytes {
+            hash: &font_hash,
+            bytes: FONT,
+        },
+    );
+    r.assets.insert(
+        "img".into(),
+        ResourceBytes {
+            hash: &image_hash,
+            bytes: &png,
+        },
+    );
+    f(&r)
+}
+
+fn scaled(scale: f64) -> RenderOptions<'static> {
+    RenderOptions {
+        scale,
+        ..Default::default()
+    }
+}
+
+/// Straight-alpha RGBA8 and size of a PNG.
+fn decode(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, buf)
+}
+
+/// Largest channel difference and the number of pixels that differ at all.
+fn diff(a: &[u8], b: &[u8]) -> (u8, usize) {
+    assert_eq!(a.len(), b.len());
+    let mut worst = (0, 0);
+    for (x, y) in a.chunks(4).zip(b.chunks(4)) {
+        let d = x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| p.abs_diff(*q))
+            .max()
+            .unwrap_or(0);
+        worst = (worst.0.max(d), worst.1 + usize::from(d > 0));
+    }
+    worst
+}
+
+/// Banded pixels against one pass for several band heights: with blurred shadows drawn whole
+/// (the default) and, for the record, with only the fallback overlap (`span` 0). Drawn whole,
+/// only a few antialiased edge pixels differ (float rounding of translated outlines).
+#[test]
+fn banded_pixels_match_the_single_pass_across_seams() {
+    let s = parse(scene(120.0, 300.0));
+    let o = scaled(2.0);
+    let pad = shadow_pad(&s, 2.0);
+    assert_eq!(pad, 40, "blur 12 at 2x reaches 36 rows");
+    with_resources(|r| {
+        let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+        assert_eq!((single.0, single.1), (240, 600));
+        let mut worst = [(0, 0); 2];
+        for (mode, span) in [u64::MAX, 0].into_iter().enumerate() {
+            for rows in [80, 120, 200, 520] {
+                let bands = Bands {
+                    single_pass: 0,
+                    pixels: 240 * (rows + 2 * u64::from(pad)),
+                    span,
+                };
+                let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+                assert_eq!((banded.width, banded.height), (240, 600));
+                let decoded = decode(&banded.png);
+                assert_eq!((decoded.0, decoded.1), (240, 600));
+                let (max, count) = diff(&decoded.2, &single.2);
+                worst[mode] = (worst[mode].0.max(max), worst[mode].1.max(count));
+            }
+        }
+        println!(
+            "seam max channel diff (differing px of 144,000): whole shadows {:?}, overlap only {:?}",
+            worst[0], worst[1]
+        );
+        assert!(worst[0].0 <= 2 && worst[0].1 <= 16, "{:?}", worst[0]);
+        assert!(worst[1].0 <= 8, "fallback {:?}", worst[1]);
+    });
+}
+
+/// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
+/// overlap past its span.
+#[test]
+fn a_band_holds_its_blurred_shadows_whole_within_its_span() {
+    let s = parse(scene(120.0, 300.0));
+    let whole = Plan::new(
+        &s,
+        2.0,
+        (240, 600),
+        Bands {
+            single_pass: 0,
+            pixels: 240 * 200,
+            span: u64::MAX,
+        },
+    );
+    // Kept rows 0..120 meet the card (y 18..104 css) whose shadow reaches 18 - 39 css.
+    let (top, bottom, keep) = whole.band(0);
+    assert_eq!((top, keep), (0, 120));
+    assert!(
+        bottom >= ((104.0 + 5.0 + 1.0 + 36.0 + 1.0) * 2.0) as u32,
+        "{bottom}"
+    );
+    let (top, _, _) = whole.band(240);
+    assert!(top % 4 == 0 && top <= 2 * (112 - 6 - 30 - 1), "{top}");
+    let fallback = Plan::new(
+        &s,
+        2.0,
+        (240, 600),
+        Bands {
+            single_pass: 0,
+            pixels: 240 * 200,
+            span: 0,
+        },
+    );
+    assert_eq!(fallback.band(240), (200, 400, 120));
+    assert_eq!(fallback.band(480), (440, 600, 120));
+}
+
+/// Up to 16 Mpx nothing changes: one pass, `encode_png(render())` byte for byte.
+#[test]
+fn targets_up_to_16_mpx_keep_the_single_pass_bytes() {
+    with_resources(|r| {
+        for (scale, size) in [
+            (1.0, (120.0, 300.0)),
+            (2.4, (120.0, 300.0)),
+            (1.0, (40.0, 30.0)),
+        ] {
+            let s = parse(scene(size.0, size.1));
+            let o = scaled(scale);
+            let expected = encode_png(&render(&s, r, &o).unwrap()).unwrap();
+            let png = render_png(&s, r, &o, usize::MAX).unwrap();
+            assert_eq!(png.png, expected, "scale {scale}");
+            assert_eq!(png.draw.drawn_lines, 4);
+            assert_eq!(png.readiness.len(), 2);
+        }
+    });
+}
+
+#[test]
+fn a_target_taller_than_u16_renders_and_one_wider_fails_the_budget() {
+    let mut tall = json!({"schemaVersion":1,"coordinateSpace":"frame-local",
+        "provenance":{"projectId":"p","revision":1,"frameId":"f","viewport":{"width":50,"height":35000},
+            "theme":"default","state":"default","sceneVersion":"scene-3","rendererVersion":"web-4",
+            "sourceSceneKey":"key","fontManifestHash":"fonts","assetManifestHash":"assets"},
+        "nodes":[node("top", None, "rectangle", [0.0, 0.0, 50.0, 10.0], json!({"radius":0,"fill":"#ff0000"})),
+                 node("end", None, "rectangle", [0.0, 34990.0, 50.0, 10.0], json!({"radius":0,"fill":"#0000ff"}))],
+        "fonts":[],"assets":[],"diagnostics":[]});
+    let r = Resources::default();
+    let png = render_png(&parse(tall.clone()), &r, &scaled(2.0), usize::MAX).unwrap();
+    let (width, height, rgba) = decode(&png.png);
+    assert_eq!((width, height), (100, 70_000));
+    let px = |y: usize| &rgba[y * 400..y * 400 + 4];
+    assert_eq!(px(0), [255, 0, 0, 255]);
+    assert_eq!(px(35_000), [0, 0, 0, 0]);
+    assert_eq!(px(69_999), [0, 0, 255, 255]);
+    tall["provenance"]["viewport"] = json!({"width":65_536,"height":1});
+    tall["nodes"] = json!([]);
+    let error = render_png(&parse(tall), &r, &scaled(1.0), usize::MAX).unwrap_err();
+    assert_eq!(error.code, "PIXEL_BUDGET");
+}
+
+#[test]
+fn bands_fit_their_budget_and_overlaps_cover_the_blur() {
+    for (width, pad) in [(2880, 40), (4000, 24), (100, 4), (65_535, 8)] {
+        let rows = band_rows(width, BANDS.pixels, pad);
+        assert_eq!(rows % 4, 0);
+        assert!(rows >= 2 * pad);
+        let budget_rows = BANDS.pixels / u64::from(width);
+        if budget_rows >= u64::from(4 * pad) {
+            assert!(u64::from(rows + 2 * pad) * u64::from(width) <= BANDS.pixels);
+        }
+    }
+    // The widest blur at the largest scale still leaves a band within vello_cpu's u16 target.
+    let pad = (1.5_f64 * 1000.0 * 4.0) as u32 + 4;
+    for width in [1, 100, 65_535] {
+        let rows = band_rows(width, BANDS.pixels, pad);
+        assert!(
+            rows >= 2 * pad && rows + 2 * pad <= u32::from(u16::MAX),
+            "{width}"
+        );
+    }
+    let mut s = scene(120.0, 300.0);
+    assert_eq!(
+        shadow_pad(&parse(s.clone()), 1.0),
+        24,
+        "ceil(18) + 4, in strips"
+    );
+    for n in s["nodes"].as_array_mut().unwrap() {
+        n["shadow"] = json!([]);
+    }
+    assert_eq!(shadow_pad(&parse(s), 4.0), 4);
+}
+
+/// Cancelling at any check, including the one before each band, ends with CANCELLED.
+#[test]
+fn a_banded_export_cancels_between_bands() {
+    let s = parse(scene(120.0, 300.0));
+    let bands = Bands {
+        single_pass: 0,
+        pixels: 240 * 160,
+        span: u64::MAX,
+    };
+    with_resources(|r| {
+        let calls = Cell::new(0);
+        let count = || {
+            calls.set(calls.get() + 1);
+            false
+        };
+        let o = RenderOptions {
+            scale: 2.0,
+            cancelled: Some(&count),
+            ..Default::default()
+        };
+        render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+        let total = calls.get();
+        assert!(total > 20, "{total} checks");
+        for after in (0..total).rev().step_by(3) {
+            let seen = Cell::new(0);
+            let cancel = || {
+                seen.set(seen.get() + 1);
+                seen.get() > after
+            };
+            let o = RenderOptions {
+                scale: 2.0,
+                cancelled: Some(&cancel),
+                ..Default::default()
+            };
+            let error = render_png_with(&s, r, &o, usize::MAX, bands).unwrap_err();
+            assert_eq!(error.code, "CANCELLED", "after {after} of {total}");
+        }
+    });
+}
+
+#[test]
+fn the_byte_cap_fails_both_paths_with_the_budget_message() {
+    let s = parse(scene(120.0, 300.0));
+    with_resources(|r| {
+        let o = scaled(2.0);
+        let forced = Bands {
+            single_pass: 0,
+            pixels: 240 * 200,
+            span: u64::MAX,
+        };
+        for bands in [BANDS, forced] {
+            let size = render_png_with(&s, r, &o, usize::MAX, bands)
+                .unwrap()
+                .png
+                .len();
+            assert!(render_png_with(&s, r, &o, size, bands).is_ok());
+            let error = render_png_with(&s, r, &o, size / 2, bands).unwrap_err();
+            assert_eq!(
+                (error.code.as_str(), error.message.as_str()),
+                ("PIXEL_BUDGET", PNG_BYTES_EXCEEDED)
+            );
+        }
+    });
+}
+
+/// A 64 Mpx export (4000×16000) of repeated cards, timed in release:
+/// `cargo test --release -p fagent-paint-vello --features export large_export -- --ignored --nocapture`.
+#[test]
+#[ignore = "release-mode timing of a 64 Mpx export"]
+fn large_export_of_64_mpx_finishes_inside_the_job_timeout() {
+    let mut v = scene(2000.0, 8000.0);
+    let template: Vec<Value> = v["nodes"].as_array().unwrap()[1..].to_vec();
+    let nodes = v["nodes"].as_array_mut().unwrap();
+    for row in 0..26 {
+        for col in 0..11 {
+            if (row, col) == (0, 0) {
+                continue;
+            }
+            let (dx, dy) = (col as f64 * 180.0, row as f64 * 300.0);
+            for n in &template {
+                let mut n = n.clone();
+                n["id"] = json!(format!("{}-{row}-{col}", n["id"].as_str().unwrap()));
+                if n["parentId"] != "bg" {
+                    n["parentId"] =
+                        json!(format!("{}-{row}-{col}", n["parentId"].as_str().unwrap()));
+                }
+                // Scene bounds are frame-local, so every copied node moves.
+                let b = &mut n["bounds"];
+                b["x"] = json!(b["x"].as_f64().unwrap() + dx);
+                b["y"] = json!(b["y"].as_f64().unwrap() + dy);
+                if n["id"].as_str().unwrap().starts_with("strip-") {
+                    n["bounds"]["width"] = json!(170);
+                }
+                nodes.push(n);
+            }
+        }
+    }
+    let s = parse(v);
+    with_resources(|r| {
+        let o = RenderOptions {
+            scale: 2.0,
+            max_pixels: 64_000_000,
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let png = render_png(&s, r, &o, 48 * 1024 * 1024).unwrap();
+        let elapsed = started.elapsed();
+        println!(
+            "large_export: {}x{} ({} nodes) in {:.2} s, {} PNG bytes",
+            png.width,
+            png.height,
+            s.nodes.len(),
+            elapsed.as_secs_f64(),
+            png.png.len()
+        );
+        assert_eq!((png.width, png.height), (4000, 16000));
+        assert!(elapsed.as_secs() < 45, "{elapsed:?}");
+    });
+}

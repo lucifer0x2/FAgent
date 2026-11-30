@@ -4,7 +4,7 @@ use crate::{
     error::{ApiError, Result},
     worker::Worker,
 };
-use fagent_paint_core::{encode_png, PaintScene, RenderOptions};
+use fagent_paint_core::{PaintScene, RenderOptions};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Instant};
 
@@ -22,21 +22,50 @@ pub(super) enum Painter<'a> {
     },
 }
 
+/// What one PNG may hold: device pixels and encoded bytes.
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    pub pixels: f64,
+    pub bytes: usize,
+}
+impl Limits {
+    /// A frame render (`render_frame`): the shared 16,000,000 px budget, no byte cap.
+    pub const FRAME: Self = Self {
+        pixels: super::png::MAX_PIXELS,
+        bytes: usize::MAX,
+    };
+}
+
 impl Painter<'_> {
-    /// Paints `scene` at `scale`. A surface over the pixel budget (including a hug root that
-    /// grew past the requested viewport) fails before dispatch with the limit, the requested
-    /// pixels and the largest scale that fits, the same on every backend.
-    pub async fn paint(&mut self, scene: &Value, scale: f64) -> Result<Painted> {
-        let surface = super::png::surface(scene);
-        if let Some((width, height)) = surface {
-            super::png::check_pixels(width, height, scale)?;
-        }
-        self.paint_backend(scene, scale)
-            .await
-            .map_err(|error| super::png::explain(error, surface, scale))
+    /// Limits of one exported PNG with `bytes` left in its job: 64,000,000 px on the native
+    /// backend (banded above 16,000,000), 16,000,000 on Chromium.
+    pub fn export_limits(&self, bytes: usize) -> Limits {
+        let pixels = match self {
+            Self::Chromium(_) => super::png::MAX_PIXELS,
+            Self::Native { .. } => super::png::EXPORT_MAX_PIXELS,
+        };
+        Limits { pixels, bytes }
     }
 
-    async fn paint_backend(&mut self, scene: &Value, scale: f64) -> Result<Painted> {
+    /// Paints `scene` at `scale`. A surface over `limits.pixels` (including a hug root that
+    /// grew past the requested viewport) fails before dispatch with the limit, the requested
+    /// pixels and the largest scale that fits, the same on every backend.
+    pub async fn paint(&mut self, scene: &Value, scale: f64, limits: Limits) -> Result<Painted> {
+        let surface = super::png::surface(scene);
+        if let Some((width, height)) = surface {
+            super::png::check_pixels(width, height, scale, limits.pixels)?;
+        }
+        self.paint_backend(scene, scale, limits)
+            .await
+            .map_err(|error| super::png::explain(error, surface, scale, limits.pixels))
+    }
+
+    async fn paint_backend(
+        &mut self,
+        scene: &Value,
+        scale: f64,
+        limits: Limits,
+    ) -> Result<Painted> {
         match self {
             Self::Chromium(worker) => {
                 let value = worker
@@ -56,10 +85,11 @@ impl Painter<'_> {
                     let cancelled = || control.check().is_err();
                     let options = RenderOptions {
                         scale,
+                        max_pixels: limits.pixels as u64,
                         cancelled: Some(&cancelled),
                         ..Default::default()
                     };
-                    let painted = match fagent_paint_vello::export::render(&scene, &bytes.paint(), &options) {
+                    let painted = match fagent_paint_vello::export::render_png(&scene, &bytes.paint(), &options, limits.bytes) {
                         Ok(painted) => painted,
                         Err(error) => {
                             control.check()?; // CANCELLED distinguishes timeout from caller cancellation.
@@ -70,16 +100,13 @@ impl Painter<'_> {
                         }
                     };
                     control.check()?;
-                    let png =
-                        encode_png(&painted).map_err(|e| ApiError::new(&e.code, &e.message))?;
-                    control.check()?;
                     let mut provenance = serde_json::to_value(&scene)?["provenance"].clone();
                     provenance["scale"] = json!(scale);
                     let value = json!({"status":"ready","width":painted.width,"height":painted.height,
                         "draw":painted.draw,"provenance":provenance,
                         "readiness":painted.readiness,"diagnostics":painted.diagnostics});
                     control.check()?;
-                    Ok((Ok(Painted { value, bytes: png }), painted.readiness))
+                    Ok((Ok(Painted { value, bytes: painted.png }), painted.readiness))
                 })
                 .await?;
                 // Missing upstream resources carry a more specific storage observation.
