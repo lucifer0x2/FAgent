@@ -43,7 +43,7 @@ Nothing collapsed in any row (`collapsed` = 0). Reading: the cost peaks where bo
 
 ## Goal
 
-Zooming through device scales 0.25–0.5 on a text-heavy board stays within the draw budget: encode + submit p95 ≤ 16.7 ms (internal target ≤ ~12 ms) on `engine-board`, without changing export or parity output and without visible popping inside a gesture.
+Zooming through device scales 0.25–0.5 on a text-heavy board stays within the draw budget: encode + submit p95 ≤ 16.7 ms (internal target ≤ ~12 ms) on `engine-board`, without changing export or parity output and without visible popping inside a gesture (text changes only at zoom-band edges, AC 3).
 
 ## Candidate directions (to evaluate in phase 1; the user decides)
 
@@ -70,7 +70,7 @@ Smaller items found while reading the code (not directions on their own): `Font:
 
 1. Export, the `vello_cpu` PNG and parity stay byte-identical: `paint_bench` export hashes unchanged, `node spikes/vello-gpu/parity.mjs --gpu` 308/308 digests equal `main`.
 2. Viewer-only and switchable: the new behaviour sits behind an engine option set by `View`/the worker (like `set_lod`), with an off value that reproduces today's images exactly.
-3. No popping inside a gesture: the text representation changes only at band edges (a test over 300 scales, as `lod_bands.rs` does for collapse).
+3. No popping inside a gesture: while the camera moves, a text node's representation (glyphs, stand-in, bars, cached raster or its ppem step) changes only at band edges and, zooming in, only towards more detail, so the decision uses the band's scale (`lod_scale`, as collapse does), not the exact device scale that greeking uses today. A test over 300 scales from Fit to 100% checks both, as `lod_bands.rs` does for collapse. Band-edge changes are visible by design: mid-gesture images just below and above each edge where text changes go to the user with the phase 1 table. A switch when the camera rests or a gesture starts (candidate F) is allowed; any image change at rest is the user's call (AC 6).
 4. Any cache is bounded in entries and bytes, evicts, and reports its size in `status()`; a stress test fills it.
 
 **Phase 3 — verify in the browser.**
