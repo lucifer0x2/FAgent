@@ -33,7 +33,7 @@ export const engineView: {
 
 let drawHz: number | undefined;
 /**
- * This session's camera/layout draw cap: `?maxDrawHz=` beats the build option
+ * This session's camera draw cap: `?maxDrawHz=` beats the build option
  * `VITE_FAGENT_MAX_DRAW_HZ` (60 by default; 0 = `display`, every animation frame).
  */
 export function sessionMaxDrawHz(): number {

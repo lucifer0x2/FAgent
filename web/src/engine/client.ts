@@ -74,7 +74,7 @@ export class EngineClient {
   private overscan = DEFAULT_OVERSCAN;
   /** Debug fault for the first WebGPU attach only (`?engineDebug=1&gpuFault=`). */
   private fault?: GpuFault;
-  /** Camera/layout redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
+  /** Camera redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
   private maxDrawHz = DEFAULT_MAX_DRAW_HZ;
   /** Collapse threshold, device px (`lodSetting.ts`); unset until the page computes it. */
   private lod?: number;

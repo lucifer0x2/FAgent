@@ -85,7 +85,7 @@ export function engineRuntime(deps: RuntimeDeps) {
   let scheduled = false;
   /** Committed frames' messages, shown progressively (`drawPacing.ts`). */
   const pacer = new FramePacer(deps.now, (message) => deps.post(message));
-  /** Camera and layout redraws per second, from the page's attach (0 = every frame). */
+  /** Camera redraws per second, from the page's attach (0 = every frame). */
   let drawHz = DEFAULT_MAX_DRAW_HZ;
   let cap = new DrawCap(drawHz);
   /** `synced` of a load whose last draw failed: posted after the image that shows its frames. */
@@ -479,7 +479,7 @@ export function engineRuntime(deps: RuntimeDeps) {
                 idle: engine.gpu_idle(),
                 /** Device px drawn beyond each viewport side; `maxTexture` 0 = unknown. */
                 overscan: { ratio, ...margin, maxTexture },
-                /** Camera/layout draw cap (0 = none) and the measured frame interval, ms. */
+                /** Camera draw cap (0 = none) and the measured frame interval, ms. */
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
                 /** Collapse threshold, device px (0 = off). */
                 lod: { collapseBelowPx: lod ?? 0 },
