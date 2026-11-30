@@ -290,3 +290,7 @@ Append-only. Rules for entries:
 ### Task 53 phases 0–1 — 2026-11-30
 
 - Assigned (orchestrator): phase 0 gate and phase 1 candidate evaluation (A–D, F measured; E written), no phase 2. Branch `perf/zoom-band-glyphs` from `main`; one draft PR.
+- Result: phase 0 gate passed; phase 1 done (all prototypes behind debug flags, off by default). Comparison table, E assessment, recommendation (F with word bars while a gesture is in progress) and open items in the task's "Phase 1 results"; measurements in `docs/VIEWER.md` (Task 53 phases 0–1 subsection).
+- PR #30 (draft). CodeRabbit round 1 fixed in `4fad285`; atlas, snap and F rows re-measured after it.
+- Verified: `paint_bench --frames 400` export hashes and `--band` full-image hashes equal `main`; `parity.mjs --gpu` 308/308 digests equal `main`; `cargo test` for paint-vello and engine-wasm (only the known `summary_matches_…` failure); web `npm test`.
+- Stop point: decision pending with the user (direction, rest delay, glifo atlas, motion images; list in the task file). Phase 2 not started.
