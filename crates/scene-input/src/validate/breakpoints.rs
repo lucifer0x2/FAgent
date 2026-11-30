@@ -56,11 +56,3 @@ pub(super) fn at(layout: &Value, width: Option<u32>) -> &Value {
         })
         .map_or(layout, |entry| &entry["layout"])
 }
-
-pub(super) fn wraps(layout: &Value) -> bool {
-    let wrap = |rule: &Value| rule["wrap"] == true;
-    wrap(layout)
-        || layout["breakpoints"]
-            .as_array()
-            .is_some_and(|entries| entries.iter().any(|entry| wrap(&entry["layout"])))
-}

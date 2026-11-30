@@ -97,15 +97,19 @@ impl Resolver<'_> {
                 .push((node, self.patches(node), OnceCell::new()));
         }
         let own = self.patches(n);
-        // Own layout breakpoints apply on every node (a scene root included): each
-        // alternate rule is checked in its own interval.
+        // Layout breakpoints apply on every node (a scene root included): each alternate
+        // rule of the node and of its parent is checked in its own interval.
         let rules = p.get("layout").map_or(&Value::Null, |l| &l["breakpoints"]);
+        let parent_rules = chain.nodes.first().map_or(&Value::Null, |(node, ..)| {
+            &node.props["layout"]["breakpoints"]
+        });
         let mut widths: Vec<u32> = list(own, p.get("responsive").unwrap_or(&Value::Null))
             .chain(
                 (chain.nodes.iter())
                     .flat_map(|(node, patches, _)| list(*patches, &node.props["responsive"])),
             )
             .chain(responsive::thresholds(rules))
+            .chain(responsive::thresholds(parent_rules))
             .collect();
         widths.sort_unstable();
         widths.dedup();
@@ -234,7 +238,8 @@ impl Resolver<'_> {
             }
         }
         if let Some(parent) = self.ancestor(chain, 0, width)? {
-            if breakpoints::wraps(&parent["layout"])
+            // The parent's rule active in this interval, as for the node's own wrap.
+            if breakpoints::at(&parent["layout"], width)["wrap"] == true
                 && p.get("width").is_some_and(|v| v == "fill")
                 && p.get("minWidth")
                     .and_then(Value::as_f64)
