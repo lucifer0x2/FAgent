@@ -66,12 +66,14 @@ export async function startBackend() {
     binary,
     dataRoot,
     async stop() {
-      live.delete(kill);
+      // `kill` stays registered until the data root is gone, so a signal during the waits
+      // below still makes killBackends() finish the job.
       if (child.exitCode === null) {
         process.kill(-child.pid, "SIGTERM");
         await new Promise((resolve) => child.once("exit", resolve));
       }
       await rm(dataRoot, { recursive: true, force: true });
+      live.delete(kill);
     },
   };
 }
