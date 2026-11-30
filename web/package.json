@@ -23,7 +23,8 @@
     "test:engine": "node tests/engine-smoke.mjs",
     "test:engine-board": "node tests/engine-board.mjs --strict",
     "test:engine-load": "node tests/engine-load.mjs",
-    "test:engine-cache": "node tests/engine-cache-browser.mjs"
+    "test:engine-cache": "node tests/engine-cache-browser.mjs",
+    "test:engine-lod": "node tests/engine-lod.mjs"
   },
   "dependencies": {
     "konva": "^10.0.0",

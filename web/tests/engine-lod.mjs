@@ -1,0 +1,374 @@
+// Level-of-detail browser benchmark (Task 52 phase 3, AC 6): renderer=vello on WebGPU,
+// 1440×900 at DPR 2 (screen 1440×900, so the default N is the 2880×1800-device-px one), a
+// temporary native backend (SQLite in a temp dir, loopback port) seeded by
+// engine-lod-fixture.mjs with ~50k- and ~200k-node boards, and a production build of this
+// checkout. Per board and threshold (`?lodPx=32`, the default N, `?lodPx=0` = full detail):
+//   - a pan at Fit: pointer moves every 16.7 ms (the wheel/trackpad cadence measured on a
+//     real machine), after a short warm-up drag;
+//   - a zoom from Fit to 100%: 300 wheel events, 16.7 ms apart, about the canvas centre.
+// Measured: worker draw time per image (`renders` in `fagentEngine.status()`: encode +
+// submit + transferToImageBitmap on the worker clock, an upper bound of encode + submit);
+// the share of camera updates (page → worker `camera` messages) that get an image of
+// exactly that camera; and the latency from the input event behind each shown camera to
+// the image's arrival on the main thread (`drawn`). The draw cap is the session default
+// (`maxDrawHz`, reported). AC 6 limits: draw p95 ≤ 16.7 ms (internal target 12 ms), ≥ 95%
+// of camera updates at Fit get an image, latency p95 ≤ 50 ms; `?lodPx=0` is reported as the
+// full-detail reference and not judged. A first, unmeasured load per board (cold scene cache)
+// reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
+// Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0] [--strict]
+//   --strict exits non-zero when a judged row misses AC 6 or the backend is not WebGPU.
+// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed.
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { startBackend } from "./repaint-fixture.mjs";
+import { serveViewer } from "./repaint-viewer.mjs";
+import { launch } from "./engine-support.mjs";
+import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
+
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const OUT = join(REPO, "artifacts/engine-lod");
+const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
+// Seeding and validating ~200k nodes on a debug server takes minutes; prefer a release one.
+if (!process.env.REPAINT_SERVER_BIN && existsSync(RELEASE_SERVER))
+  process.env.REPAINT_SERVER_BIN = RELEASE_SERVER;
+const { values: args } = parseArgs({
+  options: {
+    boards: { type: "string", default: "50k,200k" },
+    lod: { type: "string", default: "32,default,0" },
+    "pan-events": { type: "string", default: "120" },
+    "zoom-events": { type: "string", default: "300" },
+    strict: { type: "boolean", default: false },
+  },
+});
+const EVENT_MS = 1000 / 60;
+const WHEEL_SPEED = 0.0012; // useCanvasTransform.ts: zoom factor exp(-deltaY × speed)
+const AC = { drawP95: 16.7, target: 12, images: 0.95, latencyP95: 50 };
+
+const pct = (values, p) => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] * 10) / 10;
+};
+
+async function buildDist() {
+  const require = createRequire(join(REPO, "web/package.json"));
+  const { build } = await import(require.resolve("vite"));
+  const outDir = join(OUT, "dist");
+  await build({
+    root: join(REPO, "web"),
+    configFile: join(REPO, "web/vite.config.ts"),
+    logLevel: "warn",
+    build: { outDir, emptyOutDir: true },
+  });
+  return outDir;
+}
+
+/** Page init script: input timestamps and the engine worker's camera/drawn messages. */
+const PROBE = () => {
+  const probe = (window.__lodProbe = { input: 0, cameras: [], drawn: [] });
+  const key = (c) => `${c.scale}|${c.tx}|${c.ty}|${c.width}|${c.height}`;
+  const stamp = (event) => (probe.input = event.timeStamp);
+  addEventListener("wheel", stamp, { capture: true, passive: true });
+  addEventListener("pointermove", stamp, { capture: true, passive: true });
+  const Native = window.Worker;
+  window.Worker = class extends Native {
+    constructor(...rest) {
+      super(...rest);
+      this.addEventListener("message", ({ data }) => {
+        if (data?.type === "drawn" && data.camera)
+          probe.drawn.push({ at: performance.now(), key: key(data.camera) });
+      });
+    }
+    postMessage(message, ...rest) {
+      if (message?.type === "camera")
+        probe.cameras.push({ at: performance.now(), input: probe.input, key: key(message.camera) });
+      return super.postMessage(message, ...rest);
+    }
+  };
+};
+
+/** `count` sends, one every EVENT_MS from now (node clock); then the trailing draw settles. */
+async function paced(page, count, send) {
+  const start = performance.now();
+  for (let i = 0; i < count; i++) {
+    const wait = start + i * EVENT_MS - performance.now();
+    if (wait > 1) await new Promise((resolve) => setTimeout(resolve, wait));
+    await send(i);
+  }
+  await page.waitForTimeout(500);
+}
+
+/** Camera updates and images since page time `from`, and worker draws between two marks. */
+function gesture(probe, status, from, workerFrom, workerTo) {
+  const cameras = probe.cameras.filter((c) => c.at >= from);
+  const byKey = new Map(cameras.map((camera) => [camera.key, camera]));
+  const shown = new Set();
+  const latency = [];
+  for (const image of probe.drawn.filter((d) => d.at >= from)) {
+    const camera = byKey.get(image.key);
+    if (!camera || shown.has(camera)) continue;
+    shown.add(camera);
+    latency.push(image.at - (camera.input || camera.at));
+  }
+  const last = cameras.at(-1);
+  const lastImage = last && probe.drawn.find((d) => d.key === last.key && d.at >= last.at);
+  const draw = status.renders
+    .filter(([at]) => at >= workerFrom && at < workerTo)
+    .map(([, ms]) => ms);
+  // Draws and images arrive in the same order: when the counts match, name the device scale
+  // of the slowest draws (a zoom's cost depends on the band it crosses).
+  const images = probe.drawn.filter((d) => d.at >= from);
+  const slowest =
+    images.length === draw.length
+      ? draw
+          .map((ms, i) => ({
+            ms,
+            scale: Math.round(Number(images[i].key.split("|")[0]) * 1000) / 1000,
+          }))
+          .sort((a, b) => b.ms - a.ms)
+          .slice(0, 5)
+      : undefined;
+  return {
+    slowest,
+    cameras: cameras.length,
+    images: shown.size,
+    imageShare: cameras.length ? Math.round((shown.size / cameras.length) * 1000) / 1000 : null,
+    draws: draw.length,
+    drawP50: pct(draw, 0.5),
+    drawP95: pct(draw, 0.95),
+    drawMax: draw.length ? Math.max(...draw) : null,
+    latencyP50: pct(latency, 0.5),
+    latencyP95: pct(latency, 0.95),
+    lastEventMs: lastImage ? Math.round(lastImage.at - (last.input || last.at)) : null,
+  };
+}
+
+const RENDER_KEYS = [
+  "scale",
+  "encodeMs",
+  "submitMs",
+  "visited",
+  "nodes",
+  "collapsed",
+  "layers",
+  "greeked",
+  "culled",
+];
+const pick = (render) =>
+  render
+    ? Object.fromEntries(
+        RENDER_KEYS.map((key) => [
+          key,
+          typeof render[key] === "number" ? Math.round(render[key] * 1000) / 1000 : render[key],
+        ]),
+      )
+    : null;
+
+/**
+ * First load of a board in a fresh context (cold scene cache): load time, the backend it
+ * ended on and any fallback note. Not measured further: on the ~200k board the WebGPU
+ * renderer probe (3 s) times out during this load and the page falls back to WebGL2, which
+ * would mix backends in the measured rows; the warm loads that follow attach WebGPU.
+ */
+async function coldLoad(context, base, board) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(900_000);
+  const notes = [];
+  page.on("console", (message) => {
+    if (message.text().startsWith("[fagent engine]")) notes.push(message.text());
+  });
+  const query = new URLSearchParams({
+    project: board.projectId,
+    page: "page",
+    frame: ":all:",
+    renderer: "vello",
+  });
+  const started = Date.now();
+  await page.goto(`${base}/?${query}`);
+  await page.getByText(`Scene r${board.revision}`, { exact: true }).waitFor();
+  const loadMs = Date.now() - started;
+  const { backend } = await page.evaluate(() => window.fagentEngine.status());
+  await page.close();
+  return { loadMs, backend, notes };
+}
+
+async function measure(context, base, board, lod) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(900_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // Backend fallbacks (for example a WebGPU probe that timed out) are logged by the client.
+  const notes = [];
+  page.on("console", (message) => {
+    if (message.text().startsWith("[fagent engine]")) notes.push(message.text());
+  });
+  const query = new URLSearchParams({
+    project: board.projectId,
+    page: "page",
+    frame: ":all:",
+    renderer: "vello",
+    ...(lod === "default" ? {} : { lodPx: lod }),
+  });
+  const started = Date.now();
+  await page.goto(`${base}/?${query}`);
+  await page.getByText(`Scene r${board.revision}`, { exact: true }).waitFor();
+  const loadMs = Date.now() - started;
+  await page.waitForTimeout(1500);
+  const status = () => page.evaluate(() => window.fagentEngine.status());
+  const now = () => page.evaluate(() => performance.now());
+  const fitStatus = await status();
+  const box = await page.locator(".canvas-host").boundingBox();
+  const cx = box.x + box.width / 2,
+    cy = box.y + box.height / 2;
+
+  // Pan at Fit: a warm-up drag, then the measured one (a pan keeps the band and threshold).
+  const drag = async (count) => {
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await paced(page, count, (i) =>
+      page.mouse.move(cx + 60 * Math.sin(i / 9), cy + 30 * Math.sin(i / 13)),
+    );
+    await page.mouse.up();
+  };
+  await drag(20);
+  let from = await now();
+  let workerFrom = (await status()).now;
+  await drag(Number(args["pan-events"]));
+  let after = await status();
+  const pan = gesture(
+    await page.evaluate(() => window.__lodProbe),
+    after,
+    from,
+    workerFrom,
+    after.now,
+  );
+  const panRender = pick(after.lastRender);
+
+  // Zoom from Fit to 100%: equal wheel steps whose product is 1 / (Fit zoom).
+  await page.mouse.move(cx, cy);
+  await page.waitForTimeout(300);
+  const fitZoom = (await status()).lastRender.scale / 2;
+  const steps = Number(args["zoom-events"]);
+  // The page sees a CDP wheel delta divided by the device scale factor (2).
+  const deltaY = (2 * Math.log(fitZoom)) / (steps * WHEEL_SPEED);
+  from = await now();
+  workerFrom = (await status()).now;
+  await paced(page, steps, () => page.mouse.wheel(0, deltaY));
+  after = await status();
+  const zoom = gesture(
+    await page.evaluate(() => window.__lodProbe),
+    after,
+    from,
+    workerFrom,
+    after.now,
+  );
+  const zoomLabel = (await page.locator(".zoom-controls").innerText()).replace(/\s+/g, " ").trim();
+  await page.close();
+  return {
+    lod,
+    collapseBelowPx: fitStatus.lod?.collapseBelowPx,
+    backend: fitStatus.backend,
+    pacing: fitStatus.pacing,
+    loadMs,
+    engineFrames: fitStatus.frames?.length,
+    fit: pick(fitStatus.lastRender),
+    pan: { ...pan, lastRender: panRender },
+    zoom: {
+      ...zoom,
+      fitZoom: Math.round(fitZoom * 10000) / 10000,
+      deltaY: Math.round(deltaY * 100) / 100,
+      endLabel: zoomLabel,
+      lastRender: pick(after.lastRender),
+    },
+    notes,
+    errors,
+  };
+}
+
+/** AC 6 for one row; `?lodPx=0` (full detail) is the reference and not judged. */
+function judge(row) {
+  if (row.collapseBelowPx === 0) return { judged: false };
+  const checks = {
+    panDraw: row.pan.drawP95 !== null && row.pan.drawP95 <= AC.drawP95,
+    zoomDraw: row.zoom.drawP95 !== null && row.zoom.drawP95 <= AC.drawP95,
+    panImages: row.pan.imageShare !== null && row.pan.imageShare >= AC.images,
+    panLatency: row.pan.latencyP95 !== null && row.pan.latencyP95 <= AC.latencyP95,
+    zoomLatency: row.zoom.latencyP95 !== null && row.zoom.latencyP95 <= AC.latencyP95,
+    webgpu: row.backend === "webgpu",
+  };
+  return { judged: true, pass: Object.values(checks).every(Boolean), checks };
+}
+
+function print(board, row, verdict) {
+  const cell = (g) =>
+    `draw p50/p95 ${g.drawP50}/${g.drawP95} ms (${g.draws} draws), images ${g.images}/${g.cameras} (${Math.round((g.imageShare ?? 0) * 1000) / 10}%), latency p50/p95 ${g.latencyP50}/${g.latencyP95} ms, last event ${g.lastEventMs} ms`;
+  const status = verdict.judged
+    ? verdict.pass
+      ? "PASS"
+      : `FAIL ${Object.entries(verdict.checks)
+          .filter(([, ok]) => !ok)
+          .map(([name]) => name)
+          .join(",")}`
+    : "reference";
+  console.log(
+    `${board.name} lod=${row.lod} (N ${row.collapseBelowPx} px, ${row.backend}, cap ${row.pacing?.maxDrawHz}/s, frame ${row.pacing?.frameMs} ms, load ${row.loadMs} ms) ${status}${row.notes.length ? `\n  notes: ${row.notes.join(" | ")}` : ""}\n` +
+      `  fit: visited ${row.fit?.visited}, collapsed ${row.fit?.collapsed}, layers ${row.fit?.layers}, encode ${row.fit?.encodeMs} + submit ${row.fit?.submitMs} ms\n` +
+      `  pan at Fit: ${cell(row.pan)}\n` +
+      `  zoom Fit→100% (${row.zoom.fitZoom} → ${row.zoom.endLabel}): ${cell(row.zoom)}\n` +
+      `    slowest zoom draws (ms @ device scale): ${row.zoom.slowest?.map((d) => `${d.ms}@${d.scale}`).join(", ") ?? "n/a"}`,
+  );
+}
+
+await mkdir(OUT, { recursive: true });
+const backend = await startBackend();
+let viewer, browser;
+const summary = { viewport: "1440x900", dpr: 2, ac: AC, eventMs: EVENT_MS, boards: [] };
+let failed = false;
+try {
+  const dist = await buildDist();
+  viewer = await serveViewer(REPO, dist, backend.base);
+  browser = await launch({ gpu: true });
+  summary.browser = `${process.env.FAGENT_TEST_CHANNEL ?? "chromium"} ${browser.version()}`;
+  for (const name of args.boards.split(",")) {
+    const shape = BOARDS[name];
+    if (!shape) throw new Error(`unknown board ${name} (${Object.keys(BOARDS)})`);
+    const board = { name, ...(await seedBoard(backend.base, name, shape)) };
+    console.log(
+      `${name}: ${board.nodes} nodes in ${board.frames} frames, ${board.operations} operations in ${board.batches} batches, seeded in ${board.seedMs} ms`,
+    );
+    // One context per board: later loads reuse the worker's persistent scene cache.
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      screen: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+    });
+    await context.addInitScript(() => localStorage.setItem("left-open", "false"));
+    await context.addInitScript(PROBE);
+    const cold = await coldLoad(context, viewer.url, board);
+    console.log(
+      `${name} cold load: ${cold.loadMs} ms on ${cold.backend}${cold.notes.length ? ` (${cold.notes.join(" | ")})` : ""}`,
+    );
+    const rows = [];
+    for (const lod of args.lod.split(",")) {
+      const row = await measure(context, viewer.url, board, lod);
+      row.verdict = judge(row);
+      if (row.verdict.judged && !row.verdict.pass) failed = true;
+      print(board, row, row.verdict);
+      rows.push(row);
+    }
+    await context.close();
+    summary.boards.push({ ...board, cold, rows });
+  }
+  await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  console.log(`AC 6: ${failed ? "FAIL" : "PASS"} (summary: artifacts/engine-lod/summary.json)`);
+  if (args.strict && failed) process.exitCode = 1;
+} finally {
+  await browser?.close();
+  await viewer?.stop();
+  await backend.stop();
+  await rm(join(OUT, "dist"), { recursive: true, force: true });
+}
