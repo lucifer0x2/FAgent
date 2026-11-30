@@ -3,18 +3,23 @@ use crate::{http::router, AppState, PublicViewer};
 use std::{io, net::SocketAddr, time::Duration};
 use tokio::{net::TcpListener, task::JoinHandle};
 
-/// How long a stop waits for open requests and streams to finish.
+/// How long a stop waits for open requests (MCP tool calls included) to finish.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+/// After the grace period, how long a stop waits for connections to close once their MCP
+/// streams were ended.
+const MCP_CLOSE: Duration = Duration::from_millis(500);
 
 /// How a listener ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
-    /// Every connection finished within the grace period.
+    /// Every connection closed before the accept loop had to be aborted: on its own within
+    /// [`SHUTDOWN_GRACE`], or right after its MCP streams were ended (an idle MCP session
+    /// stream only ends that way).
     Drained,
-    /// Connections were still open after the grace period. The accept loop was aborted and the
-    /// port is closed, but those connections are not dropped: each runs as its own task and
-    /// keeps its clone of the `AppState` until its request ends. Event and MCP streams end at
-    /// shutdown, so this means a slow ordinary request.
+    /// Connections were still open after the MCP streams were ended. The accept loop was
+    /// aborted and the port is closed, but those connections are not dropped: each runs as its
+    /// own task and keeps its clone of the `AppState` until its request ends (a slow ordinary
+    /// request).
     Aborted,
 }
 
@@ -90,20 +95,35 @@ impl ServerHandle {
             .unwrap_or_else(|error| Err(io::Error::other(error)))
     }
 
-    /// Begins shutdown of the whole `AppState` (every listener, event stream and MCP stream on
-    /// it stops), then waits up to [`SHUTDOWN_GRACE`] for this listener's connections to drain.
+    /// Stops the listener in three steps:
+    /// 1. begins shutdown of the whole `AppState` (every listener on it stops accepting and its
+    ///    event streams end) and waits up to [`SHUTDOWN_GRACE`] for open requests, so an MCP
+    ///    tool call in flight still gets its answer;
+    /// 2. ends every MCP stream of the state (an idle session stream would otherwise stay
+    ///    open) and waits briefly for the connections to close;
+    /// 3. aborts the accept loop if connections are still open.
+    ///
     /// The port is closed when this returns. An error is the listener's own (an accept error or
-    /// a panic). Render jobs are stopped separately (`AppState::stop_jobs`).
+    /// a panic). Render jobs are stopped separately (`AppState::stop_jobs`). `fagent-server`
+    /// does not use this: on Ctrl-C it begins shutdown and exits after the grace period.
     pub async fn stop(mut self) -> io::Result<Stopped> {
         self.state.begin_shutdown();
-        match tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
-            Ok(Ok(served)) => served.map(|()| Stopped::Drained),
-            Ok(Err(error)) => Err(io::Error::other(error)),
-            Err(_) => {
-                self.task.abort();
-                let _ = (&mut self.task).await;
-                Ok(Stopped::Aborted)
-            }
+        if let Ok(served) = tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
+            return drained(served);
         }
+        self.state.cancel_mcp();
+        if let Ok(served) = tokio::time::timeout(MCP_CLOSE, &mut self.task).await {
+            return drained(served);
+        }
+        self.task.abort();
+        let _ = (&mut self.task).await;
+        Ok(Stopped::Aborted)
+    }
+}
+
+fn drained(served: Result<io::Result<()>, tokio::task::JoinError>) -> io::Result<Stopped> {
+    match served {
+        Ok(served) => served.map(|()| Stopped::Drained),
+        Err(error) => Err(io::Error::other(error)),
     }
 }

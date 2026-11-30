@@ -59,9 +59,10 @@ pub struct AppState {
     pub(crate) snapshot_representations: SnapshotRepresentations,
     pub(crate) viewer_auth_limits: Arc<crate::viewer_auth::limits::Limits>,
     shutdown: Arc<watch::Sender<bool>>,
-    /// Cancelled with `begin_shutdown`; ends MCP Streamable HTTP streams, which do not watch
-    /// `shutdown`.
-    pub(crate) mcp_cancel: CancellationToken,
+    /// Ends every MCP Streamable HTTP stream, which do not watch `shutdown`: idle session GET
+    /// streams and also tool-call responses still being written. Only `ServerHandle::stop`
+    /// cancels it, after open requests had their grace period (`cancel_mcp`).
+    mcp_cancel: CancellationToken,
 }
 impl AppState {
     pub fn new(store: impl Into<Storage>, config: Config) -> Self {
@@ -82,10 +83,17 @@ impl AppState {
     }
     /// Tells long-lived streams to finish. Without it an open event stream holds a graceful
     /// shutdown open for as long as its client stays connected. `send_replace` sets the flag even
-    /// while no stream is subscribed, so a stream opened later still sees it. It also cancels the
-    /// MCP streams (session GET streams and request responses).
+    /// while no stream is subscribed, so a stream opened later still sees it. MCP streams are
+    /// not affected, so an MCP tool call in flight still gets its answer.
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
+    }
+    /// The token the MCP service of `http::router` ends its streams on.
+    pub(crate) fn mcp_token(&self) -> CancellationToken {
+        self.mcp_cancel.child_token()
+    }
+    /// Ends every MCP stream now, cutting a tool-call answer still in flight.
+    pub(crate) fn cancel_mcp(&self) {
         self.mcp_cancel.cancel();
     }
     /// Stops this state's render runner before a host replaces the `AppState`: new renders fail

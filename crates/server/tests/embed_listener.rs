@@ -1,13 +1,13 @@
-//! The embedding API's listener and port probe: `ServerHandle` drains open event and MCP
-//! streams within the grace period and closes the port; `port_probe` tells a free port from one
-//! held by FAgent, by an older FAgent or by another process.
+//! The embedding API's listener and port probe: `ServerHandle` drains open event streams within
+//! the grace period and closes the port; `port_probe` tells a free port from one held by FAgent,
+//! by an older FAgent or by another process. MCP streams at stop: `embed_stop_mcp.rs`.
 use fagent_server::{
     embed::{port_probe, FagentInfo, PortStatus, ServerHandle, Stopped, SHUTDOWN_GRACE},
     AppState, Config, RenderBackend,
 };
 use fagent_storage::{Storage, Store};
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener},
@@ -74,64 +74,6 @@ async fn stop_drains_open_event_streams_within_the_grace_period_and_closes_the_p
     .await;
     assert!(ended.is_ok(), "the event stream must end with the listener");
     assert!(tokio::net::TcpStream::connect(address).await.is_err());
-}
-
-/// Opens an MCP session and its standalone GET event stream, which stays open between
-/// server messages (keep-alive every 15 s).
-async fn mcp_stream(address: SocketAddr) -> reqwest::Response {
-    let client = reqwest::Client::new();
-    let url = format!("http://{address}/mcp");
-    let initialized = client
-        .post(&url)
-        .header("accept", "application/json, text/event-stream")
-        .json(
-            &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-            "protocolVersion":"2025-11-25","capabilities":{},
-            "clientInfo":{"name":"embed-stop","version":"1"}}}),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert!(initialized.status().is_success());
-    let session = initialized.headers()["mcp-session-id"].clone();
-    let _ = initialized.bytes().await.unwrap();
-    let notified = client
-        .post(&url)
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-session-id", session.clone())
-        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-        .send()
-        .await
-        .unwrap();
-    assert!(notified.status().is_success());
-    let stream = client
-        .get(&url)
-        .header("accept", "text/event-stream")
-        .header("mcp-session-id", session)
-        .send()
-        .await
-        .unwrap();
-    assert!(stream.status().is_success(), "{}", stream.status());
-    stream
-}
-
-#[tokio::test]
-async fn stop_ends_an_open_mcp_stream_and_drains() {
-    let root = tempfile::tempdir().unwrap();
-    let (handle, _) = serve(storage(&root)).await;
-    let mut stream = mcp_stream(handle.local_addr()).await.bytes_stream();
-    let started = Instant::now();
-    assert_eq!(handle.stop().await.unwrap(), Stopped::Drained);
-    assert!(
-        started.elapsed() < SHUTDOWN_GRACE,
-        "{:?}",
-        started.elapsed()
-    );
-    let ended = tokio::time::timeout(Duration::from_secs(1), async {
-        while let Some(Ok(_)) = stream.next().await {}
-    })
-    .await;
-    assert!(ended.is_ok(), "the MCP stream must end with the listener");
 }
 
 #[tokio::test]

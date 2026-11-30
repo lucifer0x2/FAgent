@@ -29,7 +29,7 @@ pub fn router(state: AppState) -> Router {
         .with_max_request_body_bytes(15 * 1024 * 1024)
         .with_allowed_hosts(["127.0.0.1", "localhost"])
         .with_allowed_origins([state.config.base_url.clone()])
-        .with_cancellation_token(state.mcp_cancel.child_token());
+        .with_cancellation_token(state.mcp_token());
     let service = StreamableHttpService::new(
         move || Ok(Mcp(mcp_state.clone())),
         Arc::new(LocalSessionManager::default()),
