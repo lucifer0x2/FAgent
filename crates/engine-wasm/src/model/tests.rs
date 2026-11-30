@@ -296,6 +296,7 @@ fn each_revision_is_resolved_once_and_never_reused_for_the_next() {
 }
 
 mod lod;
+mod lod_bands;
 mod records;
 
 #[test]
