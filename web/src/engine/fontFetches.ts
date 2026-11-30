@@ -89,9 +89,15 @@ export class FontFetches {
     this.entries.delete(key);
   }
 
-  /** A sync starts: until it ends, settled fetches stay for it (also older syncs' bytes). */
+  /**
+   * A sync starts: until it ends, settled fetches stay for it (also older syncs' bytes).
+   * Older syncs' queued fetches no longer go before this sync's urgent ones; one this sync
+   * asks for again is shared and promoted (`get`), and the rest never start if it ends first.
+   */
   begin(generation: number) {
     this.active = generation;
+    for (const entry of this.entries.values())
+      if (entry.generation !== generation && !entry.done) entry.task.demote();
   }
 
   /**

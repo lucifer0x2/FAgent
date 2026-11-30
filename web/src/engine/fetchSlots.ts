@@ -10,6 +10,8 @@ export interface SlotTask<T> {
   promise: Promise<T>;
   /** A frame waits for it now: it takes the next free slot, before the lookahead's. */
   promote(): void;
+  /** Nobody waits for it now (a superseded sync): queued, it waits behind urgent requests. */
+  demote(): void;
   /** Rejects it with `cause` if it has not started; a running request is left to settle. */
   cancel(cause: Error): void;
 }
@@ -62,6 +64,10 @@ export class FetchSlots {
         urgent = waiter.urgent = true;
         if (state === "running") this.lookahead--;
         this.next();
+      },
+      demote: () => {
+        // Running, it keeps its slot; promoted again if a newer load needs it.
+        if (state === "queued") urgent = waiter.urgent = false;
       },
       cancel: (cause) => {
         if (state !== "queued") return;

@@ -392,7 +392,7 @@ test("the lookahead fetches later frames' fonts once, before the first frame com
   assert.ok(frameMessages(posted).every((m) => m.summary && !m.error));
 });
 
-test("a font that fails to fetch breaks exactly the frames that need it, fetched once", async () => {
+test("a font that fails to fetch breaks exactly the frames that need it; the lookahead's try does not count", async () => {
   const { engine } = fakeEngine(
     {},
     { required: { a: ["fa"], b: ["bad"], c: ["bad", "fa"], d: ["fd"] }, assets: [] },
@@ -415,7 +415,30 @@ test("a font that fails to fetch breaks exactly the frames that need it, fetched
       ["d", "shown"],
     ],
   );
-  assert.equal(fetched.filter((id) => id === "bad").length, 1);
+  // Once ahead (speculative), once by b's own load; c reuses b's recorded failure.
+  assert.equal(fetched.filter((id) => id === "bad").length, 2);
+});
+
+test("a lookahead font fetch that fails once is fetched again by the frame's own load", async () => {
+  const { engine, calls } = fakeEngine({}, { required: { a: ["fa"], b: ["fb"] }, assets: [] });
+  let attempts = 0;
+  const { frames, posted } = loader(engine, {
+    fetch: async (id) => {
+      if (id === "fb" && ++attempts === 1) throw new Error("timeout");
+      return new ArrayBuffer(1);
+    },
+  });
+  await frames.sync(syncFrames(1, 3, ["a", "b"], withResources(3, ["fa", "fb"], [])));
+  assert.equal(attempts, 2);
+  assert.ok(calls.includes("font:fb"));
+  assert.deepEqual(
+    frameMessages(posted).map((m) => [m.frameId, m.error ?? "shown"]),
+    [
+      ["a", "shown"],
+      ["b", "shown"],
+    ],
+  );
+  assert.deepEqual([...(frames as unknown as { failedFonts: Set<string> }).failedFonts], []);
 });
 
 test("a failed fetch an older sync started is retried by the newer sync, with no unhandled rejection", async () => {
@@ -798,7 +821,10 @@ test("each image is added once it and the earlier ones settled; at most FETCHES_
   assert.deepEqual(images(), ["image:i0", "image:i1"], "added before the other images settle");
   assert.deepEqual([...pending.keys()], assets.slice(0, FETCHES_AT_ONCE + 2));
   for (const id of assets) {
-    while (!pending.has(id)) await settle();
+    for (let tries = 0; !pending.has(id); tries++) {
+      assert.ok(tries < 50, `image ${id} never started`);
+      await settle();
+    }
     pending.get(id)!.resolve(new ArrayBuffer(1));
   }
   await done;
@@ -825,8 +851,46 @@ test("a superseded frame adds no image and fetches none of the images not starte
   await older;
   await settle();
   assert.deepEqual(calls.filter((call) => call.startsWith("image:")), []);
-  assert.ok(calls.includes("discard:a"));
+  assert.ok(!calls.includes("discard:a"), "a newer sync may own the staged frame");
   assert.deepEqual([...pending.keys()], assets.slice(0, FETCHES_AT_ONCE));
+});
+
+test("an older sync resuming from an image wait keeps the newer sync's stage of the same frame", async () => {
+  const { engine, calls } = fakeEngine({ a: "da" }, { required: { a: [] }, assets: ["i0"] });
+  const discarded = new Set<string>();
+  const api = engine as unknown as Record<string, (...args: never[]) => unknown>;
+  const compute = api.compute;
+  api.compute = (...args: never[]) => {
+    discarded.delete(args[1] as unknown as string);
+    return compute(...args);
+  };
+  api.discard = ((id: string) => discarded.add(id)) as never;
+  api.commit = ((id: string) => {
+    calls.push(`commit:${id}`);
+    return !discarded.has(id);
+  }) as never;
+  const fetches: Deferred<ArrayBuffer>[] = [];
+  const { frames, posted } = loader(engine, {
+    fetch: () => {
+      const fetch = deferred<ArrayBuffer>();
+      fetches.push(fetch);
+      return fetch.promise;
+    },
+  });
+  const older = frames.sync(syncFrames(1, 3, ["a"], withResources(3, [], ["i0"])));
+  await settle();
+  const newer = frames.sync(syncFrames(2, 3, ["a"], withResources(3, [], ["i0"])));
+  for (let tries = 0; fetches.length < 2; tries++) {
+    assert.ok(tries < 50, "the newer sync never fetched its image");
+    await settle();
+  }
+  fetches[0].resolve(new ArrayBuffer(1));
+  await older;
+  fetches[1].resolve(new ArrayBuffer(1));
+  await newer;
+  assert.ok(!discarded.has("a"));
+  assert.ok(calls.includes("commit:a"));
+  assert.deepEqual(frameMessages(posted).at(-1)?.missing, []);
 });
 
 test("a cache read that misses later fetches its frame's fonts during the backend wait", async () => {
@@ -923,4 +987,35 @@ test("retries of an older sync's failed font fetches start at once and still loa
     ["font:f1", "font:f2", "compute:a@3"],
   );
   assert.deepEqual(frameMessages(posted).map((m) => m.error ?? "shown"), ["shown"]);
+});
+
+test("a superseded sync's queued font fetches start after the newer sync's urgent ones", async () => {
+  const fetches = new FontFetches();
+  const started: string[] = [];
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  const fetch = (manifest: { id: string }) => {
+    started.push(manifest.id);
+    const bytes = deferred<ArrayBuffer>();
+    pending.set(manifest.id, bytes);
+    return bytes.promise;
+  };
+  const font = (id: string) => ({ id, hash: HASH, url: `/fonts/${id}` });
+  fetches.begin(1);
+  const older = Array.from({ length: FETCHES_AT_ONCE + 2 }, (_, i) => `old${i}`);
+  for (const id of older) fetches.get(font(id), 1, fetch, { urgent: true }).promise.catch(() => undefined);
+  assert.deepEqual(started, older.slice(0, FETCHES_AT_ONCE));
+  fetches.begin(2);
+  // The newer sync shares one queued fetch of the older sync and needs one font of its own.
+  const shared = fetches.get(font(older[FETCHES_AT_ONCE + 1]), 2, fetch, { urgent: true });
+  fetches.get(font("new"), 2, fetch, { urgent: true });
+  pending.get("old0")!.resolve(new ArrayBuffer(1));
+  pending.get("old1")!.resolve(new ArrayBuffer(1));
+  await settle();
+  assert.deepEqual(started.slice(FETCHES_AT_ONCE), [older[FETCHES_AT_ONCE + 1], "new"]);
+  assert.equal(shared.generation, 1, "the queued fetch is shared, not started again");
+  // The older sync's unneeded fetch never starts once the newer sync ends.
+  fetches.idle();
+  for (const id of started) pending.get(id)!.resolve(new ArrayBuffer(1));
+  await settle();
+  assert.ok(!started.includes(older[FETCHES_AT_ONCE]));
 });

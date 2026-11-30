@@ -539,10 +539,9 @@ export class FrameLoader {
           image = undefined;
         }
         loads.delete(settled++);
-        if (!current()) {
-          engine.discard(frame.frameId);
-          return;
-        }
+        // A newer sync took over. Its stage may hold the same frame id, so this one does not
+        // discard it: the engine keys staged scenes by frame id alone.
+        if (!current()) return;
         start();
         try {
           if (!image) throw new Error("unavailable");
@@ -555,10 +554,7 @@ export class FrameLoader {
       }
       if (!ok) missing.push(`Missing asset: ${asset.id}`);
     }
-    if (!current()) {
-      engine.discard(frame.frameId);
-      return;
-    }
+    if (!current()) return; // as above: a newer sync may own the staged frame
     // The staged scene is gone only if a layout released the frame meanwhile; never report
     // a frame as shown that the engine does not draw.
     if (!engine.commit(frame.frameId))
@@ -589,6 +585,8 @@ export class FrameLoader {
     const fetch = () =>
       current() ? this.deps.fetchBytes(manifest) : Promise.reject(new Error("superseded"));
     const bytes = await this.slots.run(fetch, { urgent: true }).promise;
+    // Superseded while fetching: its pixels would be dropped, so they are not decoded.
+    if (!current()) throw new Error("superseded");
     return this.deps.decodeImage(bytes, manifest.mediaType);
   }
 

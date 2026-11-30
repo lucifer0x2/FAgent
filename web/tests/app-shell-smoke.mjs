@@ -232,7 +232,12 @@ try {
     // Settle the module 20 ms after "Loading viewer…" commits and time the reveal in-page.
     const revealMs = await route.evaluate(
       (fail) =>
-        new Promise((resolve) => {
+        new Promise((resolve, reject) => {
+          // A route still pending after it was settled fails the test instead of hanging.
+          const timer = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error("route never revealed"));
+          }, 5_000);
           const revealed = () =>
             fail
               ? document.querySelector('[role="alert"]')
@@ -250,6 +255,7 @@ try {
                 window.__settleRoute();
               }, 20);
             } else if (released !== null && revealed()) {
+              clearTimeout(timer);
               observer.disconnect();
               resolve(performance.now() - released);
             }

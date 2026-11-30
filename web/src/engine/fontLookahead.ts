@@ -111,7 +111,9 @@ export class FontLookahead {
         if (this.options.failed.has(fontKey(font)) || engine.has_font(font.id, font.hash))
           continue;
         const manifest = manifests.find((item) => item.id === font.id && item.hash === font.hash);
-        if (manifest) fetches.get(manifest, this.options.generation, this.options.fetch);
+        // Speculative: a transient failure here leaves the frame's own load one fresh attempt.
+        if (manifest)
+          fetches.get(manifest, this.options.generation, this.options.fetch, { speculative: true });
       }
     } catch {
       // Lookahead is an optimization: the frame's own load reports what fails.
