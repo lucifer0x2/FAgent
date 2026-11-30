@@ -18,6 +18,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use vello_cpu::RenderContext;
 
+// Copies of `LOD_SCREEN_PIXELS`, `LOD_MIN_PX` and `LOD_MAX_PX` in
+// `web/src/engine/lodSetting.ts`; `web/tests/lod-setting.test.ts` checks that they match.
 /// C: device px per threshold px² (`LOD_SCREEN_PIXELS`).
 const SCREEN_PIXELS: f64 = 5_000.0;
 const MIN_PX: f64 = 8.0;

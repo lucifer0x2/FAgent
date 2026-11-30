@@ -31,6 +31,8 @@ export const LOD_PRESETS: readonly LodPresetInfo[] = [
 
 export const DEFAULT_LOD_PRESET: LodPreset = "balanced";
 
+// Copied into the paint bench (`crates/engine-wasm/examples/paint_bench/compare.rs`);
+// `tests/lod-setting.test.ts` checks that the copies match.
 /** Device pixels per threshold px² (C); tuned in Task 52 phase 2. */
 export const LOD_SCREEN_PIXELS = 5_000;
 export const LOD_MIN_PX = 8;
