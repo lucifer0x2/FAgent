@@ -353,7 +353,8 @@ bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu
 
 - The page sends the accepted snapshot once per revision (`sync`), the frame targets, the board
   layout and the camera. The worker parses the snapshot once, computes frames one at a time
-  (fonts fetched and hash-checked in the worker, images decoded with `createImageBitmap`), keeps
+  (fonts fetched and hash-checked in the worker, images decoded with `createImageBitmap`; see
+  "Font and image loading" below), keeps
   every scene in Rust and draws on its own `OffscreenCanvas`, at most one draw per worker
   animation frame. Between two frame computations the worker yields through a `MessageChannel`
   (`web/src/engine/yieldTask.ts`; a nested `setTimeout(0)` chain is clamped to 4 ms per frame),
@@ -523,6 +524,38 @@ for scene-wasm) builds the speed profile (O3, thin LTO, `+simd128`, `panic=abort
 server marks the hashed `.js`/`.wasm` (and their `.br`/`.gz`) `immutable` for a year while the
 manifest stays `no-store` ([cache policy](VIEWER-CACHE-POLICY.md)). Docker
 builds it in the `engine-wasm` stage. Without the module, `renderer=vello` falls back to Canvas2D.
+
+### Font and image loading
+
+Task 36 item 4 (`web/src/engine/frameLoader.ts`, `fontFetches.ts`, `fontLookahead.ts`,
+`fetchSlots.ts`):
+
+- A frame's missing fonts are fetched at once and loaded into the engine in `required_fonts`
+  order; a font without a manifest or already in `failedFonts` fails the frame with
+  `Missing font: <id>` before anything is fetched. After each awaited fetch the loader checks that
+  its sync is still current and loads nothing otherwise.
+- Fetches go through one in-flight map keyed by `id:hash`, so a font is never fetched twice while
+  a fetch is running; a failure counts against a font (`failedFonts`) only when it was the frame's
+  own attempt in the current sync, otherwise the frame fetches once more. Settled and queued
+  fetches are released when the loader goes idle.
+- A lookahead (`PREFETCH_FRAMES = 4`) plans the next frames' fonts with `required_fonts` (memoized,
+  so it still runs once per frame) and starts their fetches. It skips frames the engine reuses and
+  plans a frame with a scene cache read only once that read misses, so a warm reload never asks
+  for fonts early. The first plan runs before the backend-attach wait: it reads font requirements
+  and fetches, it never computes.
+- Fonts and images share `FETCHES_AT_ONCE = 5` request slots (one HTTP/1.1 connection per origin is
+  left for the page's event stream; the 10 s fetch timeout starts only when a slot is taken).
+  A frame's own fonts and images take the next free slot before lookahead fetches, and the
+  lookahead holds at most four running slots.
+- A frame's images are fetched and decoded concurrently; each is added once it and every earlier
+  one have settled, so `missing` keeps the order of `summary.assets` and only a few decoded images
+  wait at a time.
+
+The route chunk (`App`/`PreviewApp`) is revealed without a Suspense fallback (Task 36 item 3,
+`web/src/app/RouteBoundary.tsx` `routeModule`): it renders the same "Loading viewer…" status while
+the chunk loads and shows the module with a plain state update, so React's 300 ms retry throttle
+after a committed fallback no longer delays the app. The import still starts only when the route
+renders behind `ViewerGate`.
 
 ### Measurements — 2026-11-17
 
@@ -753,6 +786,46 @@ node web/tests/engine-load.mjs --channel chrome --runs 1 --scopes all --frames 9
 
 Summaries land in `artifacts/engine-load/summary-<label>.json` (ignored); each warm summary keeps
 its fill run (`results.<scope>.fill`) and per-run traces of the load window.
+
+### Measurements — 2026-11-30 (Task 36 items 3 and 4)
+
+Apple M3 Pro, Chromium 156.0.8078.4 (Playwright, full Chromium with GPU), debug `fagent-server`,
+the synthetic fixture of `engine-load-fixture.mjs` (6,782 nodes, 3,602 instances, 229 root frames,
+11 pages, 5 fonts). The approved test instance was not available on this machine, so the AC
+numbers for it were not re-measured. Base is `main` before the change; each dist was built once
+and the builds ran one after the other on a quiet machine. p50 of 5 cold runs [min–max], ms from
+navigation; `accessOpen` is the `responseEnd` of `/api/v1/viewer/auth`.
+
+| Mark | All, base | All, after | pg-0, base | pg-0, after | All +50 ms, base | All +50 ms, after |
+| --- | --- | --- | --- | --- | --- | --- |
+| `accessOpen` → `/snapshot` request | 315 | 45 | 315 | 48 | 314 | 46 |
+| `/snapshot` request | 355 | 87 | 353 | 88 | 356 | 88 |
+| `sync` sent | 382 | 115 | 372 | 109 | 383 | 116 |
+| `backend` | 937 | 693 | 821 | 568 | 959 | 691 |
+| First frame committed | 1,042 | 811 | 1,316 | 817 | 1,121 | 854 |
+| First frame drawn | 1,043 | 812 | 1,324 | 826 | 1,123 | 856 |
+| `synced` | 3,273 [3,260–3,428] | 2,824 [2,721–2,873] | 1,402 | 903 | 3,606 | 2,888 |
+| Font window | 490 | 240 | 455 | 219 | 755 | 341 |
+| Worker `render` total / count | 413 / 37 | 424 / 36 | 47 / 5 | 48 / 5 | 401 / 35 | 426 / 36 |
+| Commit → `drawn` p95 / max | 122 / 141 | 124 / 157 | 54 / 54 | 54 / 54 | 124 / 150 | 123 / 143 |
+| Long tasks | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Item 3 moves the `/snapshot` request ~270 ms earlier on every page; the gain reaches the first
+  frame. Item 4 halves the font window (−55% with `--latency 50`, a 50 ms delay on fonts and
+  assets) because a frame's fonts and the next frames' fonts are fetched together and the first
+  fetches overlap the backend attach.
+- Draw count, draw time and commit → `drawn` latency are unchanged. All pages `synced` (2.8 s) is
+  bounded by frame computation (`compute` ~1.35 s, `frame_keys` ~0.5 s for 229 frames), which this
+  task does not touch (Tasks 35 and 37).
+- `test:engine-board --strict`: pan Fit/100% p95 within +2% of base in every case (measured one
+  commit before the shared request slots, which change no draw code).
+
+Rerun (from the repository root; `<dist>` is a `vite build` of `web/` at the measured commit):
+
+```bash
+node web/tests/engine-load.mjs --scopes all,pg-0 --runs 5 --dist <dist> --label <build>
+node web/tests/engine-load.mjs --scopes all --runs 5 --latency 50 --dist <dist> --label <build>-lat50
+```
 
 ### Tests
 

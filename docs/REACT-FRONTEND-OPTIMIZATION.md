@@ -27,7 +27,8 @@ with no browser errors. Generated JSON/RGBA remain ignored under `artifacts/`.
 
 ## Changes and state ownership
 
-- `main.tsx` loads only the selected route after ViewerGate grants access.
+- `main.tsx` loads only the selected route after ViewerGate grants access,
+  through `routeModule` (no Suspense fallback, so no 300 ms reveal throttle; Task 36).
   RouteBoundary provides accessible loading, failure and reload retry states.
   Preview implementation is unchanged.
 - App is 95 lines rather than 236. It owns shared navigation, viewport preset

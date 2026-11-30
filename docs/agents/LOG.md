@@ -208,3 +208,5 @@ Append-only. Rules for entries:
 ### Task 36 rest (Suspense delay, parallel fonts/images, re-measure) — 2026-11-30
 
 - Assignment (orchestrator, user away): finish [Task 36](../../tasks/36-viewer-cold-load-quick-wins.md) items 3, 4 and 6 on `perf/viewer-cold-load-rest` from `main` (`ce4dd2e`). The approved test instance is not available on this machine: measurements use the script's temporary SQLite fixture, before and after on the same machine. Decided while the user was away; open to revision.
+- Result: items 3 (`routeModule`, no Suspense throttle) and 4 (parallel fonts/images, font lookahead, shared request slots) done in PR #22; measurements in `docs/VIEWER.md` "Measurements — 2026-11-30", result and unmet AC (test-instance numbers, `--base-url`, worker `render` ≤ 350 ms) in the task file.
+- Verified: web `npm test`, typecheck, `test:react`, `test:engine-cache`, `test:engine-board --strict`; `test:engine` fails at the Canvas2D reference step identically on `main`.
