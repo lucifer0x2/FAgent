@@ -105,6 +105,8 @@ test("text modes: every name shared with the native bench has the same policy", 
     "c6band",
     "c8band",
     "c8words",
+    "fBars",
+    "fWords",
     "linePaths",
     "words",
   ]);

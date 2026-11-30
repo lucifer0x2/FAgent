@@ -6,7 +6,7 @@ import test from "node:test";
 import { EngineClient } from "../src/engine/client.ts";
 import { rendererChoice } from "../src/engine/flag.ts";
 import type { WorkerMessage } from "../src/engine/protocol.ts";
-import { MIN_TEXT_REST_MS } from "../src/engine/workerRuntime.ts";
+import { MAX_TEXT_REST_MS, MIN_TEXT_REST_MS } from "../src/engine/workerRuntime.ts";
 import { fakeModule, kinds, runtime } from "./engine-runtime-support.ts";
 
 const storage = { getItem: () => null };
@@ -82,14 +82,22 @@ test("client: the debug text settings that are set go with each attach", () => {
   });
 });
 
-/** A test clock whose `delay` timers fire only when `advance` passes them. */
+/**
+ * A test clock whose `delay` timers fire only when `advance` passes them; an aborted one is
+ * dropped (cleared). `pending(ms)` counts the pending timers of that duration.
+ */
 function testClock() {
   let now = 0;
-  let timers: { at: number; resolve: () => void }[] = [];
+  let timers: { at: number; ms: number; resolve: () => void }[] = [];
   return {
     now: () => now,
-    delay: (ms: number) => new Promise<void>((resolve) => timers.push({ at: now + ms, resolve })),
-    pending: () => timers.length,
+    delay: (ms: number, signal?: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        const timer = { at: now + ms, ms, resolve };
+        timers.push(timer);
+        signal?.addEventListener("abort", () => (timers = timers.filter((t) => t !== timer)));
+      }),
+    pending: (ms?: number) => timers.filter((t) => ms === undefined || t.ms === ms).length,
     async advance(ms: number) {
       now += ms;
       const due = timers.filter((t) => t.at <= now);
@@ -347,6 +355,86 @@ test("worker: under a low draw cap the gesture's held draw is drawn moving befor
   const renders = (await status(run)).renders;
   assert.equal(renders.length, drawn + 1);
   assert.equal(renders.at(-1)?.[8], 0, "the rest redraw is at rest");
+});
+
+test("worker: each camera cancels the pending rest timer; the delay is at most MAX_TEXT_REST_MS", async () => {
+  const { module, calls } = fakeModule();
+  const clock = testClock();
+  const run = runtime(module, true, undefined, clock.now, undefined, clock.delay);
+  await run.handle({
+    type: "attach",
+    backend: "webgpu",
+    textMode: "outlines",
+    textLod: '{"whileMoving":true}',
+    textRestMs: 1e9,
+  });
+  run.flush();
+  for (let i = 1; i <= 5; i++) {
+    if (i > 1) await clock.advance(10);
+    await run.handle(camera(i));
+    run.flush();
+  }
+  assert.equal((await status(run)).textRest?.restMs, MAX_TEXT_REST_MS, "clamped");
+  assert.equal(clock.pending(MAX_TEXT_REST_MS), 1, "one rest timer, the latest");
+  await clock.advance(MAX_TEXT_REST_MS - 1);
+  assert.equal(calls.includes("moving:false"), false);
+  await clock.advance(1);
+  assert.deepEqual(calls.filter((c) => c.startsWith("moving:")), ["moving:true", "moving:false"]);
+  assert.equal(clock.pending(MAX_TEXT_REST_MS), 0);
+});
+
+/** An attach of a policy (and rest delay) on `run`. */
+const attachPolicy = (run: ReturnType<typeof runtime>, textLod: string, textRestMs = 100) =>
+  run.handle({ type: "attach", backend: "webgpu", textMode: "outlines", textLod, textRestMs });
+
+test("worker: a replacement attach with another policy ends the gesture at rest", async () => {
+  for (const next of ['{"belowPx":8,"band":true}', '{"whileMoving":true,"small":"words"}']) {
+    const { module, calls } = fakeModule();
+    const clock = testClock();
+    const run = runtime(module, true, undefined, clock.now, undefined, clock.delay);
+    const moving = () => calls.filter((c) => c.startsWith("moving:"));
+    await attachPolicy(run, '{"whileMoving":true}');
+    run.flush();
+    await run.handle(camera(1));
+    assert.deepEqual(moving(), ["moving:true"]);
+    assert.equal(clock.pending(100), 1);
+    // The same policy and delay (a fallback re-attach) keep the gesture.
+    await attachPolicy(run, '{"whileMoving":true}');
+    assert.deepEqual(moving(), ["moving:true"], "kept");
+    assert.equal(clock.pending(100), 1);
+    // Another policy: the engine is set at rest and the timer cancelled.
+    await attachPolicy(run, next);
+    assert.deepEqual(moving(), ["moving:true", "moving:false"], next);
+    assert.equal(clock.pending(100), 0, next);
+    const value = await status(run);
+    if (next.includes("whileMoving")) {
+      // A new gesture state at rest: the next camera starts moving again.
+      assert.deepEqual(value.textRest, { restMs: 100, moving: false });
+      await run.handle(camera(2));
+      assert.deepEqual(moving(), ["moving:true", "moving:false", "moving:true"]);
+    } else {
+      assert.equal(value.textRest, null);
+      await run.handle(camera(2));
+      run.flush();
+      await clock.advance(200);
+      assert.deepEqual(moving(), ["moving:true", "moving:false"], "cameras leave it alone");
+    }
+  }
+});
+
+test("worker: a refused policy mid-gesture ends the gesture at rest", async () => {
+  const options: { textLodError?: string } = {};
+  const { module, calls } = fakeModule(options);
+  const clock = testClock();
+  const run = runtime(module, true, undefined, clock.now, undefined, clock.delay);
+  await attachPolicy(run, '{"whileMoving":true}');
+  run.flush();
+  await run.handle(camera(1));
+  options.textLodError = "textLod: unknown field `restMs`";
+  await warningsAsync(() => attachPolicy(run, '{"whileMoving":true,"restMs":5}'));
+  assert.deepEqual(calls.filter((c) => c.startsWith("moving:")), ["moving:true", "moving:false"]);
+  assert.equal(clock.pending(100), 0);
+  assert.equal((await status(run)).textRest, null);
 });
 
 /** `warnings` for an async body. */

@@ -361,7 +361,7 @@ policy (`set_text_lod`; fields `small` `bars|words`, `large`
 today's images; a policy the engine refuses is reported as `status().textLodError` (and on the
 console) and the engine draws with no policy. With `whileMoving` the worker calls
 `set_camera_moving(true)` on each camera and `false` `?textRestMs=` after the last one (default
-100, at least 34), then redraws the resting camera. `?engineDebug=1&glyphRun=1` selects
+100, clamped to 34–2000), then redraws the resting camera. `?engineDebug=1&glyphRun=1` selects
 `set_text_mode("glyph-run")` (glifo runs without the atlas; `glyphAtlas=1` wins). `status()`
 adds `textLod` (the engine's policy, null when off), `textLodError`, `textCache`
 (`{entries, bytes, hits, misses, evictions}` of the bounded A1/A2 path cache, LRU, 65,536
@@ -1199,15 +1199,15 @@ FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
   and glyphs from `status().renders`); `engine-lod.mjs` zooms report the same bands
   (`--text outlines,atlas,bars` adds unjudged reference rows).
 - `--text-variants a,b,…` (Task 53 phase 1, with `--band`) adds text policy columns: `c6`,
-  `c8`, `c6band`, `c8band`, `words`, `c8words`, `bandGlyphs`, `linePaths`, `snap125`, `snap25`
-  (`TEXT_VARIANTS` in `band.rs`: each name's `textLod` JSON, the same JSON as the browser mode
-  of that name in `web/tests/engine-bands.mjs`), printing saved ms/% vs full and the text
-  cache's working set. `--text-compare DIR` (`text_compare.rs`) writes images, contact sheets
-  and `summary.md` of the variants vs full at rest and mid-gesture scales around the band
-  edges; keep DIR outside the repository. Browser: `engine-board.mjs --bands --text <modes>`
-  takes any `TEXT_MODES` name (also `glyphrun`, `atlasSnap`, `atlasSnap25`, `fBars`, `fWords`,
-  `fAtlasSnap`) and `--rows-order forward|reverse`; `engine-lod.mjs --text <modes>
-  --order lod|text|reverse`.
+  `c8`, `c6band`, `c8band`, `words`, `c8words`, `bandGlyphs`, `linePaths`, `snap125`, `snap25`,
+  `fBars`, `fWords` (`TEXT_VARIANTS` in `band.rs`: each name's `textLod` JSON, the same JSON as
+  the browser mode of that name in `web/tests/engine-bands.mjs`; `whileMoving` ones are timed
+  drawn moving), printing saved ms/% vs full and the text cache's working set.
+  `--text-compare DIR` (`text_compare.rs`) writes images, contact sheets and `summary.md` of
+  the variants vs full at rest and mid-gesture scales around the band edges; keep DIR outside
+  the repository. Browser: `engine-board.mjs --bands --text <modes>` takes any `TEXT_MODES`
+  name (also `glyphrun`, `atlasSnap`, `atlasSnap25`, `fAtlasSnap`) and
+  `--rows-order forward|reverse`; `engine-lod.mjs --text <modes> --order lod|text|reverse`.
 
 ### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
 
@@ -1504,11 +1504,14 @@ Today's outlines already jump inside a band: 9,003 → 25,427 glyphs between 0.2
 | linePaths | ≤ 0.42 / ≤ 0.01 / 23 | ≤ 0.37 / ≤ 0.02 / 20 |
 | snap125 | 3.2–4.9 / 0.7–1.2 / 159 | 1.5–4.3 / 0.5–1.3 / 136 |
 | snap25 | 3.3–4.9 / 1.1–1.5 / 164 | 1.6–4.2 / 0.8–1.5 / 202 |
+| fWords | 0 / 0 / 0 (= full) | 2.6–5.6 / 2.0–4.3 / 240 |
 
 ```bash
 cargo run --release -p fagent-engine-wasm --example paint_bench -- --band --runs 41 --lod 32 \
   --text-variants c6band,c8band,words,c8words,bandGlyphs,linePaths,snap125,snap25
 cargo run --release -p fagent-engine-wasm --example paint_bench -- --text-compare "$TMPDIR/fagent-t53/p1"
+cargo run --release -p fagent-engine-wasm --example paint_bench -- \
+  --text-compare "$TMPDIR/fagent-t53/p1-fwords" --text-variants c8band,words,snap125,fWords
 FAGENT_TEST_CHANNEL=chrome node web/tests/engine-board.mjs --bands --lod 32 \
   --text outlines,atlas,bars,glyphrun,atlasSnap,c8band,c8words,fBars,fWords,fAtlasSnap
 ```

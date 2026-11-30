@@ -11,7 +11,8 @@
 //!   and outline cache lookups, glyph transforms; Vello does nothing);
 //! - `walk_bars`: the null painter on the bars view;
 //! - with `--text-variants a,b,…`, each text level-of-detail prototype ([`policy`]) as
-//!   the viewer would draw it while the policy applies.
+//!   the viewer would draw it while the policy applies: a `whileMoving` one (`fBars`,
+//!   `fWords`) with `moving` set (a gesture frame; at rest it draws as full).
 //!
 //! Derived: glyph ms = full − bars is the whole cost of drawing glyphs instead of bars
 //! (`text::paint`: the encoder's per-glyph work plus Vello's flattening, strips and
@@ -54,9 +55,10 @@ pub const DEFAULT_SCALES: [f64; 9] = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49, 
 /// | c8words | word bars below 8 px at the band scale (C + D) | same name |
 /// | bandGlyphs, linePaths | A1, A2 | same name |
 /// | snap125, snap25 | B's shape: outlines, ppem snapped to 1/8, 1/4 octave | atlasSnap(25) |
+/// | fBars, fWords | F: every line as bars / word bars, only while moving | same name |
 ///
 /// The browser's `atlasSnap`/`atlasSnap25` set the same `atlasPpemStep` on the GPU atlas.
-pub const TEXT_VARIANTS: [(&str, &str); 11] = [
+pub const TEXT_VARIANTS: [(&str, &str); 13] = [
     ("bars", ""),
     ("c6", r#"{"belowPx":6}"#),
     ("c8", r#"{"belowPx":8}"#),
@@ -73,6 +75,11 @@ pub const TEXT_VARIANTS: [(&str, &str); 11] = [
     (
         "snap25",
         r#"{"large":"snappedOutlines","atlasPpemStep":0.25}"#,
+    ),
+    ("fBars", r#"{"whileMoving":true,"belowPx":1e9}"#),
+    (
+        "fWords",
+        r#"{"whileMoving":true,"small":"words","belowPx":1e9}"#,
     ),
 ];
 
@@ -168,8 +175,10 @@ fn measure(model: &mut Model, view: &View, runs: usize, text: &[(String, TextPol
         ("walk_bars".to_owned(), Variant::Walk, bars),
     ];
     for (n, policy) in text {
+        // A `whileMoving` policy applies only in a gesture: time a gesture frame.
         let v = View {
             text: *policy,
+            moving: policy.while_moving,
             ..*view
         };
         variants.push((n.clone(), Variant::Full, v));

@@ -18,7 +18,8 @@ export interface RendererChoice extends TextDebug {
   // `greekBelowPx=<n|inf>` draws text below n device px as bars (`inf`: every line);
   // `textLod=<url-encoded JSON object>` sets the text LOD policy (`engine.set_text_lod`);
   // `textRestMs=<n>` is the rest delay of a `whileMoving` policy (default 100 ms; the worker
-  // raises it to at least 34 ms, `MIN_TEXT_REST_MS`, so the gesture's draw comes first).
+  // clamps it to 34 ms, `MIN_TEXT_REST_MS`, so the gesture's draw comes first, up to 2000 ms,
+  // `MAX_TEXT_REST_MS`).
 }
 
 const FAULTS: GpuFault[] = ["blank", "throw", "error"];

@@ -30,8 +30,8 @@ export interface RuntimeDeps
    * without one).
    */
   nextFrame(callback: (time?: number) => void): void;
-  /** Resolves after `ms` (a timer). */
-  delay(ms: number): Promise<void>;
+  /** Resolves after `ms` (a timer); never once `signal` aborts (the timer is cleared). */
+  delay(ms: number, signal?: AbortSignal): Promise<void>;
   /** Repeats `callback` every `ms` until the returned function is called. */
   every(callback: () => void, ms: number): () => void;
   /** Whether WebGPU exists in this worker (`navigator.gpu`). */
@@ -52,14 +52,18 @@ export const TEXT_REST_MS = 100;
  * longer than the delay) waits another delay instead.
  */
 export const MIN_TEXT_REST_MS = 34;
+/** Longest rest delay (a larger `?textRestMs=` is lowered to this). */
+export const MAX_TEXT_REST_MS = 2_000;
 
 /** Gesture state of a `whileMoving` text LOD policy (`engineRuntime`'s `textRest`). */
 type TextRest = {
+  /** The policy JSON of the attach that set it. */
+  policy: string;
   /** Rest delay after the last camera, ms. */
   ms: number;
   moving: boolean;
-  /** Counts arms, so only the latest one ends the gesture. */
-  timer: number;
+  /** The pending rest timer: aborted when a newer one is armed or the gesture state ends. */
+  timer?: AbortController;
   /** An image was drawn since the last camera. */
   drawn: boolean;
   /** The rest delay ran out before that draw: it restarts when the draw happens. */
@@ -279,15 +283,17 @@ export function engineRuntime(deps: RuntimeDeps) {
     }
     rest.drawn = false;
     rest.held = false;
-    restAfter(rest, ++rest.timer);
+    restAfter(rest);
   };
   /**
-   * Ends the gesture of `rest` `ms` from now unless a newer camera re-arms it. When the last
-   * camera still waits for its draw (the draw cap holds it), that draw happens moving first:
-   * the delay then restarts from it (`render`).
+   * Ends the gesture of `rest` `ms` from now unless a newer camera re-arms it (the pending
+   * timer is cancelled). When the last camera still waits for its draw (the draw cap holds
+   * it), that draw happens moving first: the delay then restarts from it (`render`).
    */
-  const restAfter = (rest: TextRest, timer: number) =>
-    void deps.delay(rest.ms).then(() => {
+  const restAfter = (rest: TextRest) => {
+    rest.timer?.abort();
+    const timer = (rest.timer = new AbortController());
+    void deps.delay(rest.ms, timer.signal).then(() => {
       if (rest !== textRest || timer !== rest.timer || !rest.moving || !engine) return;
       if (!rest.drawn && dirty && backend) {
         rest.held = true;
@@ -298,11 +304,22 @@ export function engineRuntime(deps: RuntimeDeps) {
       // The resting camera with the default text path.
       requestRender();
     });
+  };
+  /** Drops the gesture state: its timer is cancelled and a moving engine set at rest. */
+  const endGesture = () => {
+    const rest = textRest;
+    textRest = undefined;
+    if (!rest) return;
+    rest.timer?.abort();
+    if (rest.moving) engine?.set_camera_moving(false);
+  };
   /**
    * The debug text LOD policy of an attach. One the engine refuses (a bad field or value) is
    * reported (`console.warn`, `status().textLodError`) and the engine draws without a policy:
    * a measurement typo must not fail the backend and cascade down the fallback chain. The rest
-   * delay of a `whileMoving` policy is at least MIN_TEXT_REST_MS.
+   * delay of a `whileMoving` policy is clamped to MIN_TEXT_REST_MS–MAX_TEXT_REST_MS. A re-attach
+   * with the same policy and delay (the fallback chain) keeps the gesture state; any other
+   * policy, or a refused one, ends it first.
    */
   const applyTextLod = (policy: string, restMs: number | undefined) => {
     if (!engine) return;
@@ -314,18 +331,13 @@ export function engineRuntime(deps: RuntimeDeps) {
       textLodError = reason(cause);
       console.warn(`[fagent engine] ignoring textLod=${policy}: ${textLodError}`);
       engine.set_text_lod("off");
-      textRest = undefined;
+      endGesture();
       return;
     }
-    textRest ??= whileMoving(policy)
-      ? {
-          ms: Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS),
-          moving: false,
-          timer: 0,
-          drawn: true,
-          held: false,
-        }
-      : undefined;
+    const ms = Math.min(MAX_TEXT_REST_MS, Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS));
+    if (textRest?.policy === policy && textRest.ms === ms) return;
+    endGesture();
+    if (whileMoving(policy)) textRest = { policy, ms, moving: false, drawn: true, held: false };
   };
   /** A committed frame: drawn when the pacer releases it. */
   const progress = () => {
@@ -566,7 +578,7 @@ export function engineRuntime(deps: RuntimeDeps) {
         // The gesture's held draw: at rest a full delay after it.
         if (textRest.held) {
           textRest.held = false;
-          restAfter(textRest, textRest.timer);
+          restAfter(textRest);
         }
       }
       if (timings.length > RENDER_HISTORY) timings.splice(0, timings.length - RENDER_HISTORY);

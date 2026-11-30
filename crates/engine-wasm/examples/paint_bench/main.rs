@@ -13,7 +13,8 @@
 //!   `--text-variants a,b,…` (Task 53 phase 1) adds text level-of-detail prototypes as
 //!   extra columns (bars, c6, c8, c6band, c8band, words, c8words, bandGlyphs, linePaths,
 //!   snap125, snap25: outlines at the device ppem snapped to 1/8 or 1/4 octave, the
-//!   native proxy of the GPU atlas snap's shape change).
+//!   native proxy of the GPU atlas snap's shape change; fBars, fWords: `whileMoving`,
+//!   timed as a gesture frame).
 //!   Not combinable with `--split` or `--scale`.
 //! - `--text-compare DIR` (Task 53 phase 1) builds the board and writes images, contact
 //!   sheets and `summary.md` of the text variants (`--text-variants`, default all) against

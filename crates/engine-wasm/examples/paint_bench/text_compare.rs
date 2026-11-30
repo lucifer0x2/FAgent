@@ -16,7 +16,7 @@
 use crate::band;
 use crate::board::{self, DEVICE};
 use crate::sheet::{self, Column, Image};
-use fagent_engine_wasm::{DrawStats, Model, View};
+use fagent_engine_wasm::{DrawStats, Model, TextPolicy, View};
 use std::fmt::Write as _;
 use std::path::Path;
 use vello_cpu::RenderContext;
@@ -42,12 +42,18 @@ fn render(ctx: &mut RenderContext, model: &mut Model, name: &str, view: &View) -
     }
 }
 
+/// What a `--text-variants` list draws besides full: whether the `bars` column is drawn,
+/// and the policy variants in order. None (omitted) is every variant.
+fn select(names: Option<&str>) -> (bool, Vec<(String, TextPolicy)>) {
+    let names = names.map_or_else(band::variant_names, str::to_owned);
+    let bars = names.split(',').any(|n| n.trim() == "bars");
+    (bars, band::parse_variants(&names))
+}
+
 /// `names`: the `--text-variants` list, None (omitted) for every variant.
 pub fn run(model: &mut Model, dir: &Path, names: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let names = names.map_or_else(band::variant_names, str::to_owned);
-    let bars = names.split(',').any(|n| n.trim() == "bars");
-    let variants = band::parse_variants(&names);
+    let (bars, variants) = select(names);
     let (w, h) = (f64::from(DEVICE.0), f64::from(DEVICE.1));
     let mut ctx = RenderContext::new(DEVICE.0, DEVICE.1);
     let mut md = String::new();
@@ -147,4 +153,66 @@ pub fn run(model: &mut Model, dir: &Path, names: Option<&str>) {
         cache.entries, cache.bytes, cache.hits, cache.misses, cache.evictions
     );
     std::fs::write(dir.join("summary.md"), md).expect("summary.md");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select;
+    use crate::band;
+
+    fn names(list: Option<&str>) -> (bool, Vec<String>) {
+        let (bars, variants) = select(list);
+        (bars, variants.into_iter().map(|(n, _)| n).collect())
+    }
+
+    #[test]
+    fn omitted_list_draws_bars_and_every_policy_variant() {
+        let (bars, got) = names(None);
+        assert!(bars);
+        let want: Vec<String> = band::TEXT_VARIANTS
+            .iter()
+            .filter(|(_, json)| !json.is_empty())
+            .map(|(n, _)| (*n).to_owned())
+            .collect();
+        assert_eq!(got, want);
+        assert!(got.iter().any(|n| n == "fWords"));
+    }
+
+    #[test]
+    fn bars_alone_draws_only_the_bars_column() {
+        assert_eq!(names(Some("bars")), (true, vec![]));
+    }
+
+    #[test]
+    fn bars_with_a_policy_draws_both() {
+        assert_eq!(names(Some("bars,c6")), (true, vec!["c6".to_owned()]));
+        assert_eq!(names(Some(" c6 , bars ")), (true, vec!["c6".to_owned()]));
+    }
+
+    #[test]
+    fn a_policy_alone_draws_no_bars_column() {
+        let (bars, variants) = select(Some("c6"));
+        assert!(!bars);
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0].0, "c6");
+        assert_eq!(variants[0].1, band::policy("c6").unwrap());
+        assert_eq!(variants[0].1.below_px, 6.0);
+    }
+
+    #[test]
+    fn while_moving_variants_parse_as_the_browser_sends_them() {
+        let (bars, variants) = select(Some("fWords,fBars,fWords"));
+        assert!(!bars);
+        let got: Vec<&str> = variants.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(got, ["fWords", "fBars"], "duplicates are drawn once");
+        assert!(variants
+            .iter()
+            .all(|(_, p)| p.while_moving && p.below_px == 1e9));
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown text variant")]
+    fn an_unknown_name_panics() {
+        select(Some("c6,nope"));
+    }
 }

@@ -100,7 +100,7 @@ Prototypes are debug flags only (`?engineDebug=1&textLod=…`, `glyphRun=1`, `te
 | D + C (`c8words`) | 12.7/15.0 | 8.6/9.8 | 80% | 4.0–5.6/3.3–3.9/240 \| 2.2–5.0/1.6–3.8/240 | none | low | as C | yes, rest images change |
 | E retained fragments | — | — | — | — | — | Task 31 | see below | not assessed |
 | F gesture bars (`fBars`) | 12.0/14.1 | 8.3/9.3 | 85% (= bars) | 0 (unchanged) \| every line a bar (≈ `c8band` in the band; not imaged separately) | none | low–medium | bars in motion; one full-cost draw at rest | yes |
-| F gesture word bars (`fWords`) | 12.8/14.7 | 8.5/9.7 | not measured (`c8words` 80%) | 0 (unchanged) \| every line as word bars (≈ `c8words` in the band) | none | low–medium | as `fBars` | yes |
+| F gesture word bars (`fWords`) | 12.8/14.7 | 8.5/9.7 | not measured (`c8words` 80%) | 0/0/0 (= full) \| 2.6–5.6/2.0–4.3/240 (every line as word bars) | none | low–medium | as `fBars` | yes |
 | F gesture atlas snap (`fAtlasSnap`) | 13.4/14.8 | 13.3/17.4 | −1% (shape only) | 0 vs `glyphAtlas=1` (the atlas itself differs from outlines) \| ≈ `snap125` | as B | low | as B | no |
 
 The 0.354–0.5 cells of the atlas and F rows are the re-measure after the review fixes (reverse run within 0.3 ms). Effort is an estimate for productizing the prototype (switch, AC 3 band test, AC 4 cache bounds).
@@ -122,9 +122,9 @@ The 0.354–0.5 cells of the atlas and F rows are the re-measure after the revie
 **Decision needed from the user.**
 
 1. Direction: F-words (recommended) / F-bars / B atlas snap (relax AC 5 to ~p95 18 ms) / F with atlas snap / C.
-2. The rest delay (default 100 ms, minimum 34) and whether F also covers [0.5, 0.707) (outlines 16/19 ms there, outside AC 5).
+2. The rest delay (default 100 ms, clamped to 34–2000) and whether F also covers [0.5, 0.707) (outlines 16/19 ms there, outside AC 5).
 3. Whether to promote the experimental glifo atlas in any form.
-4. Whether the image changes in motion are acceptable. Images to review (on the maintainer's machine, outside the repo): `$TMPDIR/fagent-t53/p1/sheets/` `sheet_0.249.png`, `sheet_0.353.png`, `sheet_0.355.png`, `sheet_0.400.png` (columns full | c8band | words | snap125) and `zoom3x_<scale>_<variant>.png`. Regenerate with `paint_bench --text-compare <dir> --text-variants c8band,words,snap125`.
+4. Whether the image changes in motion are acceptable. Images to review (on the maintainer's machine, outside the repo): `$TMPDIR/fagent-t53/p1/sheets/` `sheet_0.249.png`, `sheet_0.353.png`, `sheet_0.355.png`, `sheet_0.400.png` (columns full | c8band | words | snap125) and `zoom3x_<scale>_<variant>.png`; with the recommended `fWords` as a fifth column, `$TMPDIR/fagent-t53/p1-fwords/` `sheet_<scale>.png` and its mid-gesture images `fWords_<scale>.png` (at rest and at 0.501 it equals full, so none is written there). Regenerate with `paint_bench --text-compare <dir> --text-variants c8band,words,snap125,fWords`.
 
 **Open items.** The atlas glyph counter reads ~13% higher than outlines (it counts glyphs without an outline, such as spaces); the 50k board's +1 ms at lodPx 32 with nothing collapsed (Task 52 area); `atlasSnap` faster than `atlas` above 0.5, where the policy is off (probably carried atlas state); no Safari measurement.
 
