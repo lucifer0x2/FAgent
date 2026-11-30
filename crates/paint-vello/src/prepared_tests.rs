@@ -268,7 +268,8 @@ fn cached_colors_equal_parsing_each_string() {
     let parsed = |v: &[Option<Color>]| v.iter().map(|c| bits(*c)).collect::<Vec<_>>();
     let mut gradients = 0;
     for (i, n) in s.nodes.iter().enumerate() {
-        let c = prepared.cached(i, n);
+        let lookup = prepared.cached(i, n);
+        let c = lookup.get();
         assert_eq!(bits(c.fill), bits(old_parse(n.fill.as_solid())), "{}", n.id);
         let strokes: Vec<_> = n.stroke.iter().flat_map(|s| s.color.iter()).collect();
         let want: Vec<_> = strokes.iter().map(|c| bits(old_parse(c))).collect();
@@ -314,7 +315,7 @@ fn cached_paths_equal_node_paths() {
     let s = mixed();
     let prepared = Prepared::new(&s);
     for (i, n) in s.nodes.iter().enumerate() {
-        let path = prepared.cached(i, n).path().clone();
+        let path = prepared.cached(i, n).get().path().clone();
         assert_eq!(
             path.elements(),
             geometry::node_path(n).elements(),
@@ -322,9 +323,49 @@ fn cached_paths_equal_node_paths() {
             n.id
         );
         // Built once: a second lookup returns the same buffer.
-        let again = prepared.cached(i, n).path() as *const _;
-        assert!(std::ptr::eq(prepared.cached(i, n).path(), again));
+        let again = prepared.cached(i, n).get().path() as *const _;
+        assert!(std::ptr::eq(prepared.cached(i, n).get().path(), again));
     }
+}
+
+/// A `Prepared` used with an edited node list: a node that gained a stroke and a shadow
+/// (and changed fill) and one that lost its shadows are parsed afresh, so the draw
+/// neither panics nor reads a neighbour's colors, and equals a fresh encode.
+#[test]
+fn mismatched_nodes_are_parsed_afresh() {
+    let a = mixed();
+    let prepared = Prepared::new(&a);
+    let mut b = a.clone();
+    let edited = json!({"fill": "#0af", "stroke": {"color": ["#f0f", "#0f0", "#00f", "#ff0"],
+        "width": [2, 1, 2, 1], "align": "center"},
+        "shadow": [{"x": 3, "y": 3, "blur": 2, "spread": 0, "color": "#00000080"}]});
+    let g2c = b.nodes.iter().position(|n| n.id == "g2c").unwrap();
+    let edited = node(
+        "g2c",
+        Some("g2"),
+        "rectangle",
+        [70.0, 10.0, 20.0, 20.0],
+        edited,
+    );
+    b.nodes[g2c] = serde_json::from_value(edited).unwrap();
+    let g1 = b.nodes.iter().position(|n| n.id == "g1").unwrap();
+    b.nodes[g1].shadow.clear();
+    assert!(b.nodes[g2c].stroke.is_some() && a.nodes[g2c].stroke.is_none());
+    let mut r = resources();
+    for options in options() {
+        for scale in [1.0, 2.0] {
+            let want = fresh(&b, scale, options);
+            let got = raster(&b, scale, |ctx, camera| {
+                encode_prepared(ctx, &b, &prepared, &mut r, camera, options);
+            });
+            assert!(got == want, "{options:?} scale {scale}");
+        }
+    }
+    let lookup = prepared.cached(g2c, &b.nodes[g2c]);
+    assert!(matches!(lookup, crate::prepared::Lookup::Miss { .. }));
+    let c = lookup.get();
+    assert_eq!((c.strokes.len(), c.shadows.len()), (4, 1));
+    assert_eq!(bits(c.fill), bits(old_parse("#0af")));
 }
 
 const _: () = {

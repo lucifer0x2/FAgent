@@ -99,7 +99,6 @@ fn outer<P: Painter>(
     if cut {
         let mut keep = reach.union(bounds).inflate(1.0, 1.0).to_path(0.1);
         keep.extend(cached.path().iter());
-
         p.set_fill_rule(Fill::EvenOdd);
         p.push_clip_layer(&keep);
         p.set_fill_rule(Fill::NonZero);

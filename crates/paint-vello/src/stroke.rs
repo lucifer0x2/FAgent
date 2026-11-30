@@ -102,10 +102,10 @@ pub(crate) fn paint<P: Painter>(
         return crate::dash::paint(p, &e, c.strokes[0], w, dash, alpha, device_scale);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
-    let painted: Vec<_> = (0..4).filter(|i| s.width[*i] > 0.0).collect();
-    let first = painted[0];
+    let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
+    let first = painted.next().expect("edges require a painted side");
     // Same strings, not same parsed colors: `#fff` and `#ffffff` still draw per side.
-    if painted.iter().all(|i| s.color[*i] == s.color[first]) {
+    if painted.all(|i| s.color[i] == s.color[first]) {
         ring(p, &e, c.strokes[first], alpha);
     } else {
         sides(p, &e, s, c.strokes, alpha, device_scale);
@@ -184,7 +184,6 @@ fn sides<P: Painter>(
         ]);
         p.push_clip_layer(&wedge);
         ring(p, e, colors[n], alpha);
-
         p.pop_layer();
     }
 }

@@ -111,6 +111,11 @@ pub fn encode_nodes<P: Painter>(
     camera: Affine,
     options: EncodeOptions,
 ) -> EncodeStats {
+    debug_assert_eq!(
+        nodes.len(),
+        prepared.len(),
+        "Prepared built from another list"
+    );
     let [a, b, c, d, _, _] = camera.as_coeffs();
     let mut e = Encoder {
         nodes,
@@ -171,7 +176,7 @@ impl Encoder<'_> {
 
     fn units(&self, i: usize) -> usize {
         let n = &self.nodes[i];
-        let fill = self.prepared.paints[i].fill;
+        let fill = self.prepared.fill(i, n);
         let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
         usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
@@ -187,7 +192,8 @@ impl Encoder<'_> {
     fn contents<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        let c = prepared.cached(i, n);
+        let lookup = prepared.cached(i, n);
+        let c = lookup.get();
         shadow::paint(p, n, c, alpha, false, self.options.shadows);
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);

@@ -141,7 +141,8 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 analytic_shadows_below: 0.0,
                 backdrop: false,
             };
-            (view, w as u16, h as u16)
+            let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
+            (view, px(w), px(h))
         })
         .collect()
 }
