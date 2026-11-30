@@ -648,46 +648,62 @@ worker starts; the worker calls `engine.set_lod(N)` (wasm, `f32` device px) and 
 
 **Draw cap.** Camera redraws are capped so each draw keeps a ~16 ms budget on a high-refresh
 display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in `workerRuntime.ts`);
-layout redraws are an urgent exception (below). A capped redraw starts only when the time since
-the last draw *start* plus half the measured animation-frame interval reaches 1000 / maxDrawHz
-(the user's rule), i.e. the gap is 1000 / maxDrawHz rounded to the nearest whole number of
-frames. Ties go against drawing (`TIE_MS` = 0.25 ms of margin), so a display where 1.5 frames
-are exactly 1/60 s draws every other frame rather than every frame. The rates that follow from
-the rule at the default cap of 60:
+layout redraws are an urgent exception (below). The cap is a fixed-timestep accumulator, as in a
+game loop (the user's rule, 2026-11-30): the worker still runs every animation frame and draws
+only inside it, each frame adds its elapsed time (from the frames' timestamps) to the
+accumulator, and a pending camera is drawn when the accumulator reaches the budget
+(1000 / maxDrawHz) less a tolerance of a quarter of the measured frame interval (at most a
+quarter of the budget); the draw then takes one budget out and the remainder carries over. The
+average rate is therefore min(display, maxDrawHz), and the gap alternates between the two
+nearest whole numbers of frames. The tolerance absorbs timestamp jitter (with ±0.5 ms per
+timestamp, two 120 Hz frames can add up to 1 ms less than 1/60 s, which would otherwise skip to
+a third frame); it only shifts which frame draws, never the average, since a draw always takes
+a whole budget out. Simulated rates (3 s of a continuous pan; exact and ±0.5 ms jittered
+timestamps give the same rates and gap ranges):
 
-| Display | Frames per draw | Draws/s |
-| --- | --- | --- |
-| 60 Hz | 1 | 60 (no change) |
-| 90 Hz | 2 (the tie: 1.5 frames = 1/60 s) | 45 |
-| 100 Hz | 2 | 50 |
-| 120 Hz | 2 | 60 |
-| 144 Hz | 2 (2.4 frames rounds down) | 72 |
-| 165 Hz | 3 (2.75 frames rounds up) | 55 |
+| Display | Cap 60: draws/s | Frames per draw | Cap 120: draws/s | Frames per draw |
+| --- | --- | --- | --- | --- |
+| 60 Hz | 60 | 1 | 60 | 1 |
+| 90 Hz | 60 | 2, 1, 2, 1 … | 90 | 1 |
+| 100 Hz | 60 | 2, 2, 1 … | 100 | 1 |
+| 120 Hz | 60 | 2 | 120 | 1 |
+| 144 Hz | 60 | 3, 2, 2, 3, 2 … (avg 2.4) | 120 | 2, 1, 1, 1, 1 … (avg 1.2) |
+| 165 Hz | 60 | 3, 3, 3, 2 … (avg 2.75) | 120 | 2, 1, 1, 2, 1, 1, 2, 1 … (avg 1.375) |
 
-So the rate is not a flat 60/s: on 90, 100 and 165 Hz displays it is below 60, and on 144 Hz
-it is above (72); this is the rule's consequence, kept as decided.
+So the rate is a flat 60/s on average, but where the display rate is not a multiple of the cap
+the intervals are uneven (at 144 Hz 20.8 and 13.9 ms, at 90 Hz 22.2 and 11.1 ms).
 
+- Credit does not build up into a burst: when a draw was already allowed and not taken (nothing
+  pending), after idle, or after a late frame (longer than 1.5 measured frame intervals: a slow
+  draw, GC), the accumulator is capped at one budget, so the schedule restarts from the next
+  draw instead of catching up. It stays within [−budget, budget].
 - The frame interval is the shortest of the last 16 gaps between consecutive worker animation
-  frames (2–100 ms; 60 Hz until frames were seen), taken from the frames' timestamps.
+  frames (2–100 ms; 60 Hz until frames were seen); it sets the late-frame limit and is reported
+  in `status().pacing.frameMs`.
 - The first draw after idle is immediate; a held redraw stays pending and is drawn at a later
   frame, so the last camera of a gesture is always drawn (at most one draw gap later).
 - While a sync computes frames the worker gets no animation frames. A camera the cap holds back
   at a yield between two frame computations is not left for the next yield (after the next
-  frame's computation, which can take seconds): the yield waits out the rest of the budget on a
-  timer (`DrawCap.wait`, at most one draw gap) and draws it before the next frame computes.
+  frame's computation, which can take seconds): the yield waits on a timer until the
+  accumulator would reach the threshold (`DrawCap.wait`, at most one budget; same accounting)
+  and draws it before the next frame computes.
 - Urgent draws are not capped: a layout message (drawn at once, so a page switch replaces the
   old page before a following sync computes), the last draw of a sync (`render(true)` before
   `synced`), the first draw on a new surface (`drawAttached`) and paced load progress
-  (`FramePacer`). They still count as the last draw start, so a camera after one waits a gap.
+  (`FramePacer`). Each counts as a draw by restarting the budget (`DrawCap.restart`: the
+  accumulator goes to 0), so the next camera waits one budget from it and the cap is not
+  exceeded right after. Taking a whole budget out instead would hold a camera up to two budgets
+  after a burst of urgent draws (a layout, then a load's first frame).
 - `VITE_FAGENT_MAX_DRAW_HZ` (build time, `web/src/vite-env.d.ts`): `60` (default), `120`, or
   `display` (no cap, every animation frame). `?maxDrawHz=<n|display>` overrides it for one page
   load (any number 1–1000; anything else falls back to the build option, then 60). The page
   sends the value with each `attach` message (`maxDrawHz`, omitted when 60);
   `fagentEngine.status().pacing` reports `{maxDrawHz, frameMs}` (0 = no cap).
-- No 120 Hz or 144 Hz display was available: the high-refresh behaviour is covered by unit
-  tests only (`web/tests/draw-cap.test.ts` simulates 60, 90, 100, 120, 144 and 165 Hz frames,
-  and `engine-runtime.test.ts` runs the worker at 120 Hz: the cap, urgent draws within 8 ms of
-  a camera draw, and a held camera during a load).
+- No 120 Hz or 144 Hz display was available: the 120 Hz+ behaviour is covered by unit tests
+  only (`web/tests/draw-cap.test.ts` simulates 60, 90, 100, 120, 144 and 165 Hz frames with and
+  without jitter: average rates within 1%, gaps, late frames, idle, urgent draws; and
+  `engine-runtime-pacing.test.ts` runs the worker at 120 Hz: the cap, urgent draws within 8 ms
+  of a camera draw, and a held camera during a load).
 
 ### Measurements — 2026-11-17
 
