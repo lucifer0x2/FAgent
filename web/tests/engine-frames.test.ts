@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EngineApi } from "../src/engine/engineApi.ts";
-import { FrameLoader } from "../src/engine/frameLoader.ts";
+import { FONT_FETCHES_AT_ONCE, FontFetches } from "../src/engine/fontFetches.ts";
+import { FrameLoader, IMAGES_AT_ONCE } from "../src/engine/frameLoader.ts";
 import type { WorkerMessage } from "../src/engine/protocol.ts";
 import type { StoredRecord } from "../src/engine/recordStore.ts";
 import type { SceneCache } from "../src/engine/sceneCache.ts";
@@ -518,4 +519,194 @@ test("frames the scene cache may restore are not asked for their fonts ahead", a
     "import:a",
     "compute:b@3",
   ]);
+});
+
+/**
+ * Settles the latest started fetch (rejected when `fails`) until `done` resolves; `started`
+ * is read live, so fetches that start meanwhile are settled too.
+ */
+async function resolveAll(
+  started: string[] | (() => string[]),
+  pending: Map<string, Deferred<ArrayBuffer>>,
+  done: Promise<unknown>,
+  fails: (id: string) => boolean = () => false,
+) {
+  let finished = false;
+  void done.then(() => (finished = true));
+  const settledIds = new Set<string>();
+  for (let step = 0; !finished && step < 100; step++) {
+    const ids = typeof started === "function" ? started() : started;
+    const id = [...ids].reverse().find((id) => !settledIds.has(id));
+    if (id) {
+      settledIds.add(id);
+      if (fails(id)) pending.get(id)!.reject(new Error("404"));
+      else pending.get(id)!.resolve(new ArrayBuffer(1));
+    }
+    await settle();
+  }
+  assert.ok(finished, "the sync finishes");
+}
+
+const fontFetches = (frames: FrameLoader) =>
+  (frames as unknown as { fetches: FontFetches }).fetches;
+
+test("at most FONT_FETCHES_AT_ONCE font fetches run; the rest start as slots free, loaded in order", async () => {
+  const fonts = Array.from({ length: FONT_FETCHES_AT_ONCE + 4 }, (_, i) => `f${i}`);
+  const { engine, calls } = fakeEngine({}, { required: { a: fonts, b: [] }, assets: [] });
+  const started: string[] = [];
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  let running = 0;
+  let most = 0;
+  const { frames, posted } = loader(engine, {
+    fetch: (id) => {
+      started.push(id);
+      most = Math.max(most, ++running);
+      const fetch = deferred<ArrayBuffer>();
+      pending.set(id, fetch);
+      return fetch.promise.finally(() => running--);
+    },
+  });
+  const done = frames.sync(syncFrames(1, 3, ["a", "b"], withResources(3, fonts, [])));
+  await settle();
+  assert.deepEqual(started, fonts.slice(0, FONT_FETCHES_AT_ONCE), "the others wait for a slot");
+  // The latest started font arrives first: each frees a slot for the next queued font.
+  await resolveAll(started, pending, done);
+  await done;
+  assert.equal(most, FONT_FETCHES_AT_ONCE);
+  assert.deepEqual(started, fonts, "each font is fetched once");
+  assert.deepEqual(
+    calls.filter((call) => /^(font|compute)/.test(call)),
+    [...fonts.map((id) => `font:${id}`), "compute:a@3", "compute:b@3"],
+  );
+  assert.ok(frameMessages(posted).every((m) => !m.error));
+});
+
+test("a frame's font fetch takes the next free slot before queued lookahead fetches", async () => {
+  const fetches = new FontFetches();
+  const started: string[] = [];
+  const pending: Deferred<ArrayBuffer>[] = [];
+  const fetch = (manifest: { id: string }) => {
+    started.push(manifest.id);
+    const next = deferred<ArrayBuffer>();
+    pending.push(next);
+    return next.promise;
+  };
+  const manifest = (id: string) => ({ id, hash: HASH, url: `/${id}` });
+  fetches.begin(1);
+  for (let i = 0; i < FONT_FETCHES_AT_ONCE + 2; i++) fetches.get(manifest(`ahead${i}`), 1, fetch);
+  const own = fetches.get(manifest("own"), 1, fetch, { urgent: true });
+  assert.equal(started.length, FONT_FETCHES_AT_ONCE);
+  assert.equal(fetches.inFlight(), FONT_FETCHES_AT_ONCE + 3);
+  pending[0].resolve(new ArrayBuffer(1));
+  await settle();
+  assert.equal(started.at(-1), "own", "the frame's fetch starts first");
+  pending.at(-1)!.resolve(new ArrayBuffer(1));
+  await own.promise;
+  await settle();
+  assert.deepEqual(started.slice(FONT_FETCHES_AT_ONCE + 1), ["ahead6"]);
+  // Idle: queued fetches never start; settled and running ones are released.
+  fetches.idle();
+  await settle();
+  for (const next of pending) next.resolve(new ArrayBuffer(1));
+  await settle();
+  assert.deepEqual(started.slice(FONT_FETCHES_AT_ONCE + 1), ["ahead6"]);
+  assert.equal(fetches.size(), 0);
+});
+
+test("a stored record's failed font fetch is refetched once by the frame's own load", async () => {
+  const { engine, calls } = fakeEngine({ a: "da" }, { assets: [] });
+  const stored = {
+    frameId: "a",
+    digest: "da",
+    bytes: new ArrayBuffer(1),
+    fonts: [{ id: "font", hash: HASH }],
+  } as unknown as StoredRecord;
+  const cache = {
+    lookup: () => new Map([["a", Promise.resolve(stored)]]),
+    imported: () => undefined,
+    rejected: () => undefined,
+    computed: () => undefined,
+    flush: async () => undefined,
+  } as unknown as SceneCache;
+  let attempts = 0;
+  const { frames, posted } = loader(engine, {
+    cache,
+    fetch: async () => {
+      if (++attempts === 1) throw new Error("timeout");
+      return new ArrayBuffer(1);
+    },
+  });
+  await frames.sync(syncFrames(1, 3, ["a"], withResources(3, ["font"], [])));
+  assert.equal(attempts, 2);
+  assert.deepEqual(calls.filter((call) => /^(font|import|compute)/.test(call)), [
+    "font:font",
+    "compute:a@3",
+  ]);
+  assert.deepEqual(frameMessages(posted).map((m) => m.error ?? "shown"), ["shown"]);
+  assert.deepEqual([...(frames as unknown as { failedFonts: Set<string> }).failedFonts], []);
+});
+
+test("at most IMAGES_AT_ONCE images are fetched and decoded at once; missing ones keep the summary's order", async () => {
+  const assets = Array.from({ length: IMAGES_AT_ONCE + 3 }, (_, i) => `i${i}`);
+  const { engine, calls } = fakeEngine({}, { required: { a: [] }, assets });
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  const { frames, posted } = loader(engine, {
+    fetch: (id) => {
+      const fetch = deferred<ArrayBuffer>();
+      pending.set(id, fetch);
+      return fetch.promise;
+    },
+  });
+  const done = frames.sync(syncFrames(1, 3, ["a"], withResources(3, [], assets)));
+  await settle();
+  assert.deepEqual([...pending.keys()], assets.slice(0, IMAGES_AT_ONCE));
+  // The latest started image settles first; odd ones fail.
+  let most = 0;
+  const settledImages = new Set<string>();
+  await resolveAll(() => [...pending.keys()], pending, done, (id) => {
+    most = Math.max(most, pending.size - settledImages.size);
+    settledImages.add(id);
+    return Number(id.slice(1)) % 2 === 1;
+  });
+  assert.ok(most <= IMAGES_AT_ONCE);
+  await done;
+  const odd = assets.filter((_, i) => i % 2);
+  assert.deepEqual(
+    calls.filter((call) => call.startsWith("image:")),
+    assets.filter((_, i) => !(i % 2)).map((id) => `image:${id}`),
+  );
+  assert.deepEqual(frameMessages(posted)[0].missing, odd.map((id) => `Missing asset: ${id}`));
+});
+
+test("font fetches still in flight when the loader goes idle are released as they settle", async () => {
+  const { engine } = fakeEngine({}, { required: { a: ["fa"], b: ["fb"] }, assets: [] });
+  const pending = new Map<string, Deferred<ArrayBuffer>>();
+  let gate: () => void = () => {};
+  let first = true;
+  const { frames } = loader(engine, {
+    fetch: (id) => {
+      const fetch = deferred<ArrayBuffer>();
+      pending.set(id, fetch);
+      return fetch.promise;
+    },
+    yieldTask: () =>
+      first
+        ? new Promise<void>((resolve) => {
+            first = false;
+            gate = resolve;
+          })
+        : Promise.resolve(),
+  });
+  const older = frames.sync(syncFrames(1, 3, ["a", "b"], withResources(3, ["fa", "fb"], [])));
+  await settle();
+  assert.deepEqual([...pending.keys()], ["fa", "fb"], "the older sync fetches ahead");
+  // A newer sync with no frames ends at once: the older one's fetches are no one's now.
+  await frames.sync(syncFrames(2, 3, [], withResources(3, ["fa", "fb"], [])));
+  gate();
+  await older;
+  assert.equal(fontFetches(frames).size(), 2, "still in flight");
+  pending.get("fa")!.resolve(new ArrayBuffer(1));
+  pending.get("fb")!.reject(new Error("offline"));
+  await settle();
+  assert.equal(fontFetches(frames).size(), 0);
 });
