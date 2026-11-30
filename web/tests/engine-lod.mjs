@@ -16,7 +16,10 @@
 // full-detail reference and not judged. A first, unmeasured load per board (cold scene cache)
 // reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
 // Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0] [--strict]
-//   --strict exits non-zero when a judged row misses AC 6 or the backend is not WebGPU.
+//   Every row but `--lod 0` is judged; it also fails when the engine reports a threshold other
+//   than the requested one or the last camera of a gesture is never drawn.
+//   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, backend
+//   other than WebGPU) or when no row was judged.
 // Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed.
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -289,10 +292,20 @@ async function measure(context, base, board, lod) {
   };
 }
 
-/** AC 6 for one row; `?lodPx=0` (full detail) is the reference and not judged. */
+/**
+ * AC 6 for one row. The requested threshold decides: `?lodPx=0` (full detail) is the
+ * reference and not judged; every other row is, and fails when the engine reports a
+ * threshold other than the one requested (0 for the default N means LOD never applied).
+ */
 function judge(row) {
-  if (row.collapseBelowPx === 0) return { judged: false };
+  if (row.lod === "0") return { judged: false };
+  const n = row.collapseBelowPx;
   const checks = {
+    lodApplied:
+      typeof n === "number" && (row.lod === "default" ? n > 0 : n === Number(row.lod)),
+    // The last camera of each gesture must reach the screen.
+    panLastEvent: row.pan.lastEventMs !== null,
+    zoomLastEvent: row.zoom.lastEventMs !== null,
     panDraw: row.pan.drawP95 !== null && row.pan.drawP95 <= AC.drawP95,
     zoomDraw: row.zoom.drawP95 !== null && row.zoom.drawP95 <= AC.drawP95,
     panImages: row.pan.imageShare !== null && row.pan.imageShare >= AC.images,
@@ -328,6 +341,7 @@ const backend = await startBackend();
 let viewer, browser;
 const summary = { viewport: "1440x900", dpr: 2, ac: AC, eventMs: EVENT_MS, boards: [] };
 let failed = false;
+let judgedRows = 0;
 try {
   const dist = await buildDist();
   viewer = await serveViewer(REPO, dist, backend.base);
@@ -356,6 +370,7 @@ try {
     for (const lod of args.lod.split(",")) {
       const row = await measure(context, viewer.url, board, lod);
       row.verdict = judge(row);
+      if (row.verdict.judged) judgedRows++;
       if (row.verdict.judged && !row.verdict.pass) failed = true;
       print(board, row, row.verdict);
       rows.push(row);
@@ -363,8 +378,13 @@ try {
     await context.close();
     summary.boards.push({ ...board, cold, rows });
   }
+  // A run that judged nothing (only `--lod 0`) proves nothing: it is not a pass.
+  if (!judgedRows) failed = true;
+  summary.judgedRows = judgedRows;
   await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  console.log(`AC 6: ${failed ? "FAIL" : "PASS"} (summary: artifacts/engine-lod/summary.json)`);
+  console.log(
+    `AC 6: ${failed ? "FAIL" : "PASS"} (${judgedRows} rows judged${judgedRows ? "" : ": none"}; summary: artifacts/engine-lod/summary.json)`,
+  );
   if (args.strict && failed) process.exitCode = 1;
 } finally {
   await browser?.close();
