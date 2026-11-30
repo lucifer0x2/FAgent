@@ -1,7 +1,7 @@
 # Task 52 — Zoom-dependent node LOD: draw cost bounded by what is visible, not by project size
 
 **Priority (user, 2026-11-30):** packaged at the user's request after the large-board lag investigation (log "Viewer lag on large boards", 2026-11-28). The user chose this over the [Task 31](31-vello-world-canvas-tiles.md) tile cache as the first fix; Task 31 stays in the backlog as a later, complementary step.
-**Status:** NOT ASSIGNED. Phase 0 is a measurement gate; the threshold choice in phase 2 needs the user's approval of side-by-side images.
+**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 in progress. Phase 0 is a measurement gate; the threshold choice in phase 2 needs the user's approval of side-by-side images.
 **Depends on:** `main` at `d916ced` (Task 37 prepared paint cache, PR #21). Independent of Tasks 31, 33 and 35.
 **Owned scope:** `crates/paint-vello/src/` (`encode.rs`, `cull.rs`, `prepared.rs`, new `lod.rs` + tests), `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/mod.rs` (stats and LOD options only), `crates/engine-wasm/examples/paint_bench/`, `web/src/engine/` (status fields only), new browser benchmark in `web/tests/`, `docs/VIEWER.md`.
 **Workspace:** new branch `perf/zoom-node-lod` from `main`; PR base `main`.
@@ -39,6 +39,39 @@ The per-draw cost depends on how many subtrees are visible at their on-screen si
 4. **Fewer layers.** Precompute per node whether every descendant extent lies inside its clip bounds; such a clip pushes no layer. A collapsed subtree pushes none.
 5. **Off by default outside the viewer.** A new `EncodeOptions` field (for example `collapse_below_px`, 0 = off) is set only by the engine `View`; the export, parity and `vello_cpu` paths stay byte-identical.
 6. **Stats.** `DrawStats` and `fagentEngine.status().lastRender` add `visited` (nodes tested) and `collapsed` (stand-ins drawn) next to `nodes`.
+
+## Decisions (user, 2026-11-30)
+
+These override the design and phases above where they differ.
+
+**A. Collapse (CPU LOD): mechanism in paint-vello, policy in the engine.**
+
+1. During the walk, a subtree whose on-screen size (longest device side of its stand-in rect) is below N device px draws its stand-in and its children are not visited; decided before any cache or path lookup for the node. No collapse at device scale ≥ 0.5 (images there stay byte-identical to `main`).
+2. Stand-in, built once in `Prepared`, camera-independent: the rect is the union of the node's own and its descendants' bounds (no shadow/stroke growth), clipped by clip ancestors; the color is a coverage-weighted (area, premultiplied) average: own fill (gradients: mean of the stops), then children's stand-ins composited in paint order; text as its greek bars (0.55 × font size per line, 40% alpha), strokes by their area, images a neutral color for now, hidden nodes nothing; node opacity applied. Drawn with `fill_rect` (no `BezPath`) at the inherited alpha, no layer. An own-fill-only variant stays available in the bench for comparison images.
+3. Bands: device scale quantized to powers of √2; the decision uses the band's scale, so it changes only at band edges. The threshold ramps down towards the 0.5 gate (for example 32 → 16 → 8 → 4 px; tuned in phase 2), so nothing pops at 0.5.
+4. API: `EncodeOptions` gets `collapse_below_px` (0 = off) plus the decision scale; bands, ramp and gate live in the engine `View` (`draw.rs`) next to `greek_below_px` and `analytic_shadows_below`. A new wasm method `set_lod(...)`; the `set_draw_options` signature does not change; the parity worker calls `set_lod(0)`. Export, parity and `vello_cpu` output stay byte-identical.
+5. Clip elision: skip a clip layer when every descendant extent lies inside the clip shape (rounded corners: 4-corner test with the max radius), gated like collapse (LOD on and scale < 0.5). Experiment only: `parity.mjs --gpu` with the gate off, reporting whether all 308 digests match; enabling it at all scales is the user's decision.
+6. Under LOD, skip the frame backdrop shadow when its device blur is below 0.5 px. Image clip layers are counted in the stats.
+7. Extents and longest sides are contiguous `f32` arrays.
+8. `DrawStats` and `lastRender` add `visited` (nodes tested) and `collapsed` (stand-ins drawn).
+9. Flat trees (phase 3): runs of consecutive children in paint order grouped (≤ 64 per group, groups of groups) with union extents; cull and collapse test groups first.
+10. Known limit, documented: dense flat content at scale ≥ 0.5 stays O(visible nodes) by design.
+
+**B. Dynamic threshold** (replaces the single-value choice of phase 2).
+
+- Default N from the screen: D = screen.width × screen.height × devicePixelRatio²; N = clamp(round(sqrt(D / C)), 8, 64), starting with C ≈ 5,000; C and the clamp are tuned in phase 2.
+- Presets in the viewer: detail (×0.5), balanced (×1, default), fast (×2), off (0, full detail, labelled as possibly slow on large boards).
+- `localStorage` key `fagent.viewer.lod` stores the preset name, not px; every access in try/catch with balanced as the fallback; one setting per browser.
+- The main thread computes N and sends it in a new protocol message; the worker calls `engine.set_lod` and redraws once; recomputed on a preset or DPR change (`matchMedia` resolution). `?lodPx=<n>` pins N and beats every other source.
+- A small control in the viewer's existing display or zoom options; formula, presets and storage in a pure module (for example `web/src/engine/lodSetting.ts`) with unit tests.
+
+**C. 60 Hz draw cap.**
+
+- In the worker `tick`, a camera or layout redraw runs only when (time since the last draw start) + half the measured animation-frame interval ≥ 1000 / maxDrawHz: 60 on 60 Hz and 120 Hz displays, about 72 on 144 Hz. The first draw after idle is immediate, the last camera of a gesture is always drawn, urgent draws (sync completion, `drawAttached`, `FramePacer` progress) are not capped.
+- Build option `VITE_FAGENT_MAX_DRAW_HZ` = 60 (default) | 120 | display (no cap), with a type declaration and docs; `?maxDrawHz=` overrides it through the worker init message. At 120 the auto N is multiplied by √2.
+- A pure function in `web/src/engine/drawPacing.ts` with unit tests at 60, 90, 120 and 144 Hz (rates, trailing draw, immediate leading draw, urgent draws uncapped); no real 120 Hz display is available, so this is covered by unit tests only. A separate commit in PR 1, before phase 2.
+
+**Phases.** Phase 0 adds `paint_bench --split` (walk only through a null painter, a painter that drops clip layers, full encode); if strip generation is not the dominant part, the user is told before phase 1. Phase 1 adds a vello_cpu property test (LOD on equals LOD off at scale ≥ 0.5), a paint-order test with a recording painter and unit tests for B and C, in small commits. Phase 2 side-by-side images (full, detail, balanced, fast, own-fill) at Fit, ~0.077 and ~0.146 for 1920×1080 DPR 1, 2880×1800 DPR 2 and 5120×2880 DPR 2, with pixel differences and encode timings, plus a flicker test over 300 scales. Phase 3 adds native fixtures (200k nested, 1M nested, 200k direct children) in a new `paint_bench` module and `web/tests/engine-lod.mjs`; internal target encode + submit p95 ≤ ~12 ms at Fit. PR 1 = phases 0–2 (A1–A8, B, C); PR 2 = phase 3.
 
 ## Phases and AC
 

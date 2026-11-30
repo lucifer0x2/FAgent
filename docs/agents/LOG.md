@@ -223,3 +223,7 @@ Append-only. Rules for entries:
 - User request: package the large-board lag fix as a task and push it. Packaged [Task 52](../../tasks/52-zoom-band-node-lod.md) from the 2026-11-28 measurements and traversal simulation: collapse subtrees below a zoom-band threshold into stand-ins, group flat children in paint order, skip clips that cannot cut, off outside the viewer.
 - Decisions: the user chose node LOD before the Task 31 tile cache; event coalescing and camera-independent path caches already exist, so the task targets fewer paths and layers, not cached command lists; no collapse at device scale ≥ 0.5; the threshold is the user's call from side-by-side images (phase 2).
 - Open: not assigned.
+
+### Task 52 (zoom-dependent node LOD) — 2026-11-30
+
+- Assignment: implement [Task 52](../../tasks/52-zoom-band-node-lod.md) on `perf/zoom-node-lod` from `main` (`96367eb`); user decisions A–C (collapse rule and stand-ins, dynamic threshold with presets, 60 Hz draw cap) are in the task's "Decisions (user, 2026-11-30)". This run: baseline and phase 0 (measurement gate) only.
