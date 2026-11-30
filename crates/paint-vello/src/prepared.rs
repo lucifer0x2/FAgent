@@ -34,7 +34,8 @@ pub struct Prepared {
     pub(crate) roots: Vec<usize>,
     pub(crate) extents: Vec<Rect>,
     paints: Vec<NodePaint>,
-    /// Per node, from `paints[i].at`: 4 stroke colors (only with a stroke), then one
+    /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
+    /// then one
     /// color per shadow, then one per gradient stop (only with a gradient fill).
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
@@ -56,23 +57,23 @@ struct NodePaint {
     /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
     stops: u16,
-    stroke: bool,
+    strokes: u8,
 }
 
 impl NodePaint {
-    fn counts(&self) -> (bool, usize, usize) {
-        (self.stroke, self.shadows.into(), self.stops.into())
+    fn counts(&self) -> (usize, usize, usize) {
+        (self.strokes.into(), self.shadows.into(), self.stops.into())
     }
 }
 
-fn counts(n: &SceneNode) -> (bool, usize, usize) {
-    (n.stroke.is_some(), n.shadow.len(), stops(&n.fill).len())
+fn counts(n: &SceneNode) -> (usize, usize, usize) {
+    (n.strokes().count(), n.shadow.len(), stops(&n.fill).len())
 }
 
-/// Appends `n`'s run: 4 stroke colors (only with a stroke), the shadow colors, then the
-/// gradient stop colors.
+/// Appends `n`'s run: 4 colors per stroke, the shadow colors, then the gradient stop
+/// colors.
 fn parse_run(n: &SceneNode, colors: &mut Vec<Option<Color>>) {
-    if let Some(s) = &n.stroke {
+    for s in n.strokes() {
         colors.extend(s.color.iter().map(|c| color::parse(c)));
     }
     colors.extend(n.shadow.iter().map(|s| color::parse(&s.color)));
@@ -91,7 +92,7 @@ fn fitted_path(n: &SceneNode) -> BezPath {
 pub(crate) struct Cached<'a> {
     node: &'a SceneNode,
     pub fill: Option<Color>,
-    /// Per side (top, right, bottom, left); empty without a stroke.
+    /// Per stroke, 4 sides (top, right, bottom, left); empty without a stroke.
     pub strokes: &'a [Option<Color>],
     /// Parallel to `node.shadow`.
     pub shadows: &'a [Option<Color>],
@@ -101,15 +102,15 @@ pub(crate) struct Cached<'a> {
 }
 
 impl<'a> Cached<'a> {
-    /// `run` is exactly `n`'s run (see [`parse_run`]) and `stroke`/`shadows` its counts.
+    /// `run` is exactly `n`'s run (see [`parse_run`]) and `strokes`/`shadows` its counts.
     fn split(
         n: &'a SceneNode,
         fill: Option<Color>,
         run: &'a [Option<Color>],
-        (stroke, shadows): (bool, usize),
+        (strokes, shadows): (usize, usize),
         path: &'a OnceLock<BezPath>,
     ) -> Self {
-        let (strokes, rest) = run.split_at(if stroke { 4 } else { 0 });
+        let (strokes, rest) = run.split_at(4 * strokes);
         let (shadows, stops) = rest.split_at(shadows);
         Cached {
             node: n,
@@ -151,8 +152,8 @@ impl Lookup<'_> {
                 colors,
                 path,
             } => {
-                let (stroke, shadows, _) = counts(node);
-                Cached::split(node, *fill, colors, (stroke, shadows), path)
+                let (strokes, shadows, _) = counts(node);
+                Cached::split(node, *fill, colors, (strokes, shadows), path)
             }
         }
     }
@@ -208,13 +209,13 @@ impl Prepared {
             .map(|n| {
                 let at = u32::try_from(colors.len()).expect("under 2^32 cached colors");
                 parse_run(n, &mut colors);
-                let (stroke, shadows, stops) = counts(n);
+                let (strokes, shadows, stops) = counts(n);
                 NodePaint {
                     fill: color::parse(n.fill.as_solid()),
                     at,
                     shadows: u8::try_from(shadows).unwrap_or(u8::MAX),
                     stops: u16::try_from(stops).unwrap_or(u16::MAX),
-                    stroke,
+                    strokes: u8::try_from(strokes).unwrap_or(u8::MAX),
                 }
             })
             .collect();
@@ -251,8 +252,8 @@ impl Prepared {
     /// `n` is the node the run was parsed from (see [`Prepared`]).
     fn hit<'a>(&'a self, i: usize, n: &'a SceneNode) -> Option<Cached<'a>> {
         let p = &self.paints[i];
-        let (stroke, shadows, stops) = counts(n);
-        if p.counts() != (stroke, shadows, stops) {
+        let (strokes, shadows, stops) = counts(n);
+        if p.counts() != (strokes, shadows, stops) {
             return None;
         }
         let at = p.at as usize;
@@ -261,8 +262,8 @@ impl Prepared {
             .get(i + 1)
             .map_or(self.colors.len(), |q| q.at as usize);
         let run = &self.colors[at..end];
-        (run.len() == 4 * usize::from(stroke) + shadows + stops)
-            .then(|| Cached::split(n, p.fill, run, (stroke, shadows), &self.paths[i]))
+        (run.len() == 4 * strokes + shadows + stops)
+            .then(|| Cached::split(n, p.fill, run, (strokes, shadows), &self.paths[i]))
     }
 
     /// Paint data for `n`, which must be node `i` of the list this was built from

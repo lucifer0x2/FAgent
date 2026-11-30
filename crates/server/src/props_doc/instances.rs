@@ -13,14 +13,17 @@ pub(super) fn section() -> String {
          the expanded master root: to change the root's fill, stroke, radius, size or \
          padding, write the key on the instance itself, next to `componentId` \
          (`{{\"componentId\":\"card\",\"fill\":\"#ffffff\",\"layout\":{{\"padding\":8}}}}`); \
-         `stroke`, `layout` and `states` merge.\n\n\
+         {REST}\n\n\
          `overrides` is an object keyed by authored master descendant IDs, never the master \
          root's own ID. A key `<nestedInstanceId>/<descendantId>` (`btn/label`, deeper paths \
          alike) reaches into an instance nested in the master and wins over that instance's \
          own override. Each value is a partial props object accepting {}, validated for the \
          target's kind against the fully merged value; `layout` merges per key and its \
          `breakpoints` replace the master's list; at a width where a master breakpoint applies, \
-         that full rule wins over the patched base layout, so patch `breakpoints` too. {REST}",
+         that full rule wins over the patched base layout, so patch `breakpoints` too. \
+         Shadow arrays (also a state's) and stroke lists replace; states merge per \
+         state and visual property (stroke too), so a hover patch keeps focus/pressed and \
+         other hover keys. {MORE}",
         keys(OVERRIDE_KEYS)
     )
 }
@@ -31,10 +34,9 @@ const INTRO: &str = "\n## Components and instances\n\n\
      still needs a numeric width. Create an `instance` leaf with `componentId` pointing \
      to the master. It inherits the master's layout and paint. ";
 
-const REST: &str = "Stroke objects merge; shadow arrays \
-     (also a state's) replace all layers; states merge per state and visual property \
-     (including stroke). Patching hover preserves focus/pressed and unpatched hover \
-     properties. Image \
+const REST: &str = "`layout`, `states` and `stroke` objects merge.";
+
+const MORE: &str = "Image \
      references use `assetId`; token references use `{tokenId: \"...\"}`. Font keys, \
      `x`/`y`, structure and component references cannot be overridden. \
      Master root/child states are inherited by the corresponding expanded nodes. \

@@ -82,3 +82,37 @@ fn a_state_stroke_keeps_its_dash_and_null_or_empty_means_solid() {
     assert_eq!(state_stroke(Value::Null), solid);
     assert_eq!(state_stroke(json!([])), solid);
 }
+
+fn state_strokes(state: Value, resting: Value) -> Value {
+    let mut scene = json!({"nodes":[{"id":"b","stroke":resting["stroke"],
+        "extraStrokes":resting["extraStrokes"]}],"diagnostics":[]});
+    let input = json!({"state":"hover",
+        "nodes":[{"id":"b","props":{"states":{"hover":{"stroke":state}}}}]});
+    apply(&mut scene, &input);
+    scene["nodes"][0].take()
+}
+
+#[test]
+fn a_state_stroke_list_replaces_every_resting_stroke() {
+    let quad = |v: Value| json!([v, v, v, v]);
+    let resting = json!({"stroke":{"color":quad(json!("#111")),"width":quad(json!(1)),
+        "align":"inside"},"extraStrokes":[{"color":quad(json!("#222")),"width":quad(json!(2)),
+        "align":"outside"}]});
+    let list = json!([{"color":"#000","width":0},{"color":"#00f"},
+        {"color":"#f00","width":2,"align":"outside","dash":[4,2]}]);
+    let node = state_strokes(list, resting.clone());
+    assert_eq!(node["stroke"]["color"], quad(json!("#00f")));
+    assert_eq!(node["extraStrokes"].as_array().unwrap().len(), 1, "{node}");
+    assert_eq!(node["extraStrokes"][0]["dash"], json!([4, 2]));
+    let one = state_strokes(json!({"color":"#0f0"}), resting.clone());
+    assert_eq!(one["stroke"]["color"], quad(json!("#0f0")));
+    assert!(
+        one.get("extraStrokes").is_none(),
+        "an object replaces the list: {one}"
+    );
+    let none = state_strokes(json!([]), resting);
+    assert!(
+        none.get("stroke").is_none() && none.get("extraStrokes").is_none(),
+        "{none}"
+    );
+}

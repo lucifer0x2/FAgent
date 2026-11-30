@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Scene, SceneNode } from "../../renderer/types.ts";
 import { declaredStates, rootFrames } from "../src/preview/model.ts";
+import { insetDeclarations } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
 import type { DesignNode } from "../src/types.ts";
 
@@ -79,7 +80,7 @@ test("state differences become !important rules on the state selector", () => {
   const styles = stateStyles(base, { hover, focus });
   assert.deepEqual(styles.changedIds.get("hover"), ["a", 'q"x']);
   assert.deepEqual(styles.changedIds.get("focus"), ["a"]);
-  assert.deepEqual([...styles.strokeIds], ["a"]);
+  assert.deepEqual([...styles.strokeCounts], [["a", 1]]);
   const rules = styles.css.split("\n");
   assert.ok(
     rules.includes(
@@ -90,7 +91,7 @@ test("state differences become !important rules on the state selector", () => {
     rules.includes('[data-oc-id="q\\"x"]:hover{opacity:0.5 !important}'),
   );
   const stroke = rules.find((rule) =>
-    rule.startsWith('[data-oc-id="a"]:focus-visible>.oc-stroke'),
+    rule.startsWith('[data-oc-id="a"]:focus-visible>.oc-stroke-0'),
   );
   assert.match(stroke!, /display:block !important/);
   assert.match(stroke!, /top:-2px !important/);
@@ -111,7 +112,7 @@ test("a dashed state stroke previews as a CSS dashed border", () => {
   const base = scene([sceneNode("a", { stroke: stroke() })]);
   const hover = scene([sceneNode("a", { stroke: stroke([4, 2]) })]);
   const css = stateStyles(base, { hover }).css;
-  assert.match(css, /:hover>\.oc-stroke\{[^}]*border-style:dashed !important/);
+  assert.match(css, /:hover>\.oc-stroke-0\{[^}]*border-style:dashed !important/);
 });
 
 test("a state shadow becomes a box-shadow rule; an inset-only state adds the inset overlay", () => {
@@ -137,4 +138,45 @@ test("a state shadow becomes a box-shadow rule; an inset-only state adds the ins
     ),
     styles.css,
   );
+});
+
+test("each stroke of a list gets an overlay rule; a state uses fewer and hides the rest", () => {
+  const ring = (color: string, align: "inside" | "outside"): SceneNode["stroke"] => ({
+    color: [color, color, color, color],
+    width: [2, 2, 2, 2],
+    align,
+  });
+  const base = scene([
+    sceneNode("a", { stroke: ring("#000", "inside"), extraStrokes: [ring("#f00", "outside")] }),
+  ]);
+  const focus = scene([sceneNode("a", { stroke: ring("#00f", "inside") })]);
+  const hover = scene([
+    sceneNode("a", {
+      stroke: ring("#000", "inside"),
+      extraStrokes: [ring("#f00", "outside"), ring("#0f0", "outside")],
+    }),
+  ]);
+  const styles = stateStyles(base, { focus, hover });
+  assert.deepEqual([...styles.strokeCounts], [["a", 3]]);
+  const rules = styles.css.split("\n");
+  assert.ok(rules.some((r) => /focus-visible>\.oc-stroke-0\{[^}]*#00f/.test(r)), styles.css);
+  assert.ok(rules.includes('[data-oc-id="a"]:focus-visible>.oc-stroke-1{display:none !important}'));
+  assert.ok(!rules.some((r) => r.includes(":hover>.oc-stroke-1")), "unchanged entry");
+  assert.ok(rules.some((r) => /:hover>\.oc-stroke-2\{display:block !important/.test(r)));
+});
+
+test("the inset overlay sits inside the widest inside stroke on each side", () => {
+  const s = (width: [number, number, number, number]): NonNullable<SceneNode["stroke"]> => ({
+    color: ["#000", "#000", "#000", "#000"],
+    width,
+    align: "inside",
+  });
+  const inner = { x: 0, y: 0, blur: 0, spread: 2, color: "#00f", inset: true };
+  const node = sceneNode("a", {
+    shadow: [inner],
+    stroke: s([1, 4, 1, 1]),
+    extraStrokes: [s([3, 1, 2, 1])],
+  });
+  const d = insetDeclarations(node);
+  assert.deepEqual([d.top, d.right, d.bottom, d.left], ["3px", "4px", "2px", "1px"]);
 });

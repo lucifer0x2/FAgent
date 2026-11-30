@@ -75,6 +75,17 @@ fn a_partial_stroke_merges_and_a_full_one_replaces() {
         ops(r##"@set card stroke={"color":"#000"}"##),
         vec![replaced(json!({"stroke":{"color":"#000"}}))]
     );
+    // A list is one whole value; `[]` clears every stroke.
+    assert_eq!(
+        ops(r##"@set card stroke=[{"color":"#000"},{"color":"#f00","width":2}]"##),
+        vec![replaced(
+            json!({"stroke":[{"color":"#000"},{"color":"#f00","width":2}]})
+        )]
+    );
+    assert_eq!(
+        ops("@set card stroke=[]"),
+        vec![replaced(json!({"stroke":[]}))]
+    );
 }
 
 #[test]

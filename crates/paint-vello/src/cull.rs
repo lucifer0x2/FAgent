@@ -18,8 +18,8 @@ fn own(n: &SceneNode) -> Rect {
         let moved = b + Vec2::new(f64::from(s.x), f64::from(s.y));
         r = r.union(moved.inflate(grow, grow));
     }
-    if let Some(s) = &n.stroke {
-        let w = s.width.iter().copied().fold(0.0_f32, f32::max);
+    if n.stroke.is_some() {
+        let w = n.strokes().flat_map(|s| s.width).fold(0.0_f32, f32::max);
         let w = f64::from(w) + 1.0;
         r = r.union(b.inflate(w, w));
     }

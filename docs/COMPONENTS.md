@@ -24,6 +24,10 @@ A stroke patch `{"dash":[4,2]}` dashes the master stroke (it needs one width and
 every side, also after later master edits); `{"dash":[]}` draws a dashed master stroke solid.
 Use `[]`, not `null`: a merging write (`update_node` `merge:true`, OCD `@set`) deletes a
 `null`, so the instance would stay dashed; `null` stored by a replacing write also means solid.
+A stroke list (Task 55) is one value: a list patch replaces the master stroke (object or list)
+whole, an object patch over a master list replaces the list (so it needs its own `color`), and
+`stroke:[]` clears every stroke on that instance. `update_node` `merge:true` behaves the same
+(RFC 7386: a list is not a record).
 Font keys (`fontSize`, `lineHeight`, `fontId`, `fontWeight`, `fontStyle`), `x`/`y` of
 descendants and structure stay inherited from the master. A merged size is validated
 where the node is placed, so a `fill` inside a hug axis still fails under

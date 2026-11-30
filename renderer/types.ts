@@ -78,6 +78,9 @@ export interface SceneNode {
   shadow?: SceneShadow[];
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
+  /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
+   * the HTML preview; Canvas2D, Chromium export and `?scene=server` draw `stroke` alone. */
+  extraStrokes?: SceneStroke[];
   /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
   hidden?: boolean;
 }

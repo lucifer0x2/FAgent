@@ -17,7 +17,7 @@
 | FB-16, FB-48 | Read and render past revisions | — | Already [Task 39](39-render-past-revision.md); Task 43 slice C only names the current revision |
 | FB-49 | Render frames above 16 Mpx | L | See 7 |
 | FB-8 | Import assets by URL; larger assets | L | See 8 |
-| FB-44 (rest) | Several strokes on one node (border + focus ring) | L | Model-wide; the state shadow is Task 45 item 3 |
+| FB-44 (rest) | Several strokes on one node (border + focus ring) | L | Model-wide; the state shadow is Task 45 item 3 → [Task 55](55-multiple-strokes.md) |
 | — | Small optional improvements | S | See 9 → [Task 48](48-feedback-conflict-keys-export-config.md) |
 
 1. **Text truncation (FB-15).** Today `capabilities.rs` ~42 says "no … ellipsis or maxLines". Validation in `validate/text_props.rs` and `props_catalog.rs` (`maxLines` ≥ 1, `textOverflow` `clip|ellipsis`); layout in `crates/layout/src/text_lines.rs` and `model/text.rs` (truncate to `maxLines`, hug height = lines × lineHeight, re-measure the last line with "…" using the fit loop of `crates/text/src/wrap.rs`; a new measure request and a scene/renderer version bump); diagnostics must not flag truncated lines. Questions: the ellipsis glyph when the font lacks U+2026; per grapheme or per word. `docs/REJECTED-APPROACHES.md` forbids new features in the Chromium worker and the Canvas2D fallback: decide whether those paths get it or the feature is Vello/native only.

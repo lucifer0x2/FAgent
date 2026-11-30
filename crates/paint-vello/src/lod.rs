@@ -186,9 +186,9 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                 non_empty(r)
             };
             // A zero-area box (a 1000 × 0 divider) still paints its centre or outside
-            // stroke: its own rect is then the stroke's outer rect.
-            let edges = stroke::edges(n);
-            let mut r = non_empty(b).or_else(|| edges.as_ref().map(|e| e.outer));
+            // strokes: its own rect is then the union of the strokes' outer rects.
+            let outer = n.strokes().filter_map(|s| stroke::edges(n, s));
+            let mut r = non_empty(b).or_else(|| outer.map(|e| e.outer).reduce(|a, b| a.union(b)));
             for &c in kids {
                 if let Some(child) = clipped(c) {
                     r = Some(r.map_or(child, |r| r.union(child)));
@@ -216,9 +216,11 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                 .iter()
                 .filter_map(|&k| clipped(k).map(|child| (area(child), colors[k])));
             p = over(p, children(parts, total), 1.0);
-            if let (Some(e), Some(s)) = (edges, &n.stroke) {
-                let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
-                p = over(p, sides(&s.width, c.strokes), ring / total);
+            for (s, colors) in n.strokes().zip(c.strokes.as_chunks::<4>().0) {
+                if let Some(e) = stroke::edges(n, s) {
+                    let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
+                    p = over(p, sides(&s.width, colors), ring / total);
+                }
             }
             let opacity = n.opacity.clamp(0.0, 1.0);
             colors[i] = p.map(|v| v * opacity);

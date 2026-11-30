@@ -156,9 +156,9 @@ fn descendant_value(props: &mut Map<String, Value>, key: &Token, raw: &Token) ->
     Ok(())
 }
 
-/// `stroke=color[,width[,align]]`, or a raw `{json}` object.
+/// `stroke=color[,width[,align]]`, a raw `{json}` object or a `[json]` list of them.
 fn stroke(raw: &Token) -> Result<Value> {
-    if raw.text.starts_with('{') {
+    if raw.text.starts_with(['{', '[']) {
         return value::scalar(raw);
     }
     Ok(match value::parse(raw)? {
