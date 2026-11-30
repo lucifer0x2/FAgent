@@ -9,7 +9,7 @@ import { messageYield } from "./yieldTask";
 const scope = globalThis as unknown as {
   onmessage: (event: MessageEvent<PageMessage>) => void;
   postMessage: (message: WorkerMessage, transfer?: Transferable[]) => void;
-  requestAnimationFrame?: (callback: () => void) => number;
+  requestAnimationFrame?: (callback: (time: number) => void) => number;
   navigator: { gpu?: unknown; storage?: { persist?: () => Promise<boolean> } };
 };
 
@@ -85,7 +85,7 @@ const handle = engineRuntime({
   nextFrame: (callback) =>
     scope.requestAnimationFrame
       ? scope.requestAnimationFrame(callback)
-      : setTimeout(callback, 16),
+      : setTimeout(() => callback(), 16),
   yieldTask: messageYield(),
   // GPU waits (attach, probes) poll on a timer: a MessageChannel loop would spin the worker.
   pollTask: () => new Promise((resolve) => setTimeout(resolve, 0)),

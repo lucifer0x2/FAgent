@@ -356,7 +356,7 @@ bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu
   (fonts fetched and hash-checked in the worker, images decoded with `createImageBitmap`; see
   "Font and image loading" below), keeps
   every scene in Rust and draws on its own `OffscreenCanvas`, at most one draw per worker
-  animation frame. Between two frame computations the worker yields through a `MessageChannel`
+  animation frame and camera/layout redraws capped at about 60/s ([draw cap](#level-of-detail)). Between two frame computations the worker yields through a `MessageChannel`
   (`web/src/engine/yieldTask.ts`; a nested `setTimeout(0)` chain is clamped to 4 ms per frame),
   so camera, layout and sync messages received meanwhile run first, and a camera or layout
   change is drawn before the next frame starts (also after a frame fetched its fonts, since
@@ -556,6 +556,67 @@ The route chunk (`App`/`PreviewApp`) is revealed without a Suspense fallback (Ta
 the chunk loads and shows the module with a plain state update, so React's 300 ms retry throttle
 after a committed fallback no longer delays the app. The import still starts only when the route
 renders behind `ViewerGate`.
+
+### Level of detail
+
+Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). This section
+covers the web side; the collapse rule itself lives in `crates/paint-vello` and the engine.
+
+**Threshold.** The engine draws a subtree smaller than N device px on screen as one stand-in
+rect; it applies its bands, ramp and 0.5 scale gate to N. The main thread picks N
+(`web/src/engine/lodSetting.ts`; workers have no `screen` or `devicePixelRatio`) and sends it
+to the worker as `{type: "lod", collapseBelowPx: N}` (0 = full detail), before or after the
+worker starts; the worker calls `engine.set_lod(N)` and redraws once. A module without
+`set_lod` (built before Task 52) ignores it.
+
+- Default: D = `screen.width` × `screen.height` × `devicePixelRatio`²; auto N = clamp(round(
+  sqrt(D / C)), 8, 64) with C = 5,000 (to be tuned in phase 2): 20 px at 1920×1080 DPR 1, 32 px
+  at 1440×900 DPR 2, 54 px at 2560×1440 DPR 2, 64 px (the clamp) at 2880×1800 DPR 2 and above.
+- Presets (the "Level of detail" select after Fit in the zoom controls of the Vello view,
+  `web/src/components/LodControl.tsx`): Detail ×0.5, Balanced ×1 (default), Fast ×2, Off (0,
+  always full detail; its note says it may be slow on large boards). N = round(auto N × preset
+  × rate factor); the rate factor is sqrt(maxDrawHz / 60) above 60 draws/s (√2 at
+  `VITE_FAGENT_MAX_DRAW_HZ=120`, since draw cost ∝ 1/N²) and 1 otherwise, `display` included.
+- `localStorage["fagent.viewer.lod"]` keeps the preset *name*, not px, so the default follows
+  the screen when the window moves to another monitor; one setting per browser, not per project.
+  Every access is in try/catch; an unreadable, blocked or unknown value reads as `balanced`.
+- N is recomputed on a preset change, on a `devicePixelRatio` change (`matchMedia`
+  `(resolution: <dpr>dppx)`, re-armed after each change) and on window resize
+  (`web/src/engine/useEngineLod.ts`); an unchanged N is not resent.
+- `?lodPx=<n>` (device px, 0–4096; 0 = off) pins N for tests and benchmarks and beats every other
+  source; the select is disabled while it is set.
+- Diagnostics: `fagentEngine.lodPx()` (last N sent), `fagentEngine.status().lod`
+  (`{collapseBelowPx, supported}`), and `lastRender.visited` / `lastRender.collapsed` (nodes
+  tested, stand-ins drawn) once the engine reports them (`RenderStats` in `protocol.ts`).
+
+**Draw cap.** Camera and layout redraws are capped so each draw keeps a ~16 ms budget on a
+high-refresh display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in
+`workerRuntime.ts`). A capped redraw starts only when the time since the last draw *start* plus
+half the measured animation-frame interval reaches 1000 / maxDrawHz, i.e. the gap is 1000 /
+maxDrawHz rounded to the nearest whole number of frames:
+
+| Display | Draws/s at the default cap (60) |
+| --- | --- |
+| 60 Hz | 60 (every frame, no change) |
+| 90 Hz | 45 (every other frame; the tie goes against drawing) |
+| 120 Hz | 60 (every other frame) |
+| 144 Hz | 72 (every other frame) |
+
+- The frame interval is the shortest of the last 16 gaps between consecutive worker animation
+  frames (2–100 ms; 60 Hz until frames were seen), taken from the frames' timestamps.
+- The first draw after idle is immediate; a held redraw stays pending and is drawn at a later
+  frame, so the last camera of a gesture is always drawn (at most one draw gap later).
+- Urgent draws are not capped: the last draw of a sync (`render(true)`), the first draw on a new
+  surface (`drawAttached`), a layout message (drawn at once so a page switch replaces the old
+  page) and paced load progress (`FramePacer`). They still count as the last draw start.
+- `VITE_FAGENT_MAX_DRAW_HZ` (build time, `web/src/vite-env.d.ts`): `60` (default), `120`, or
+  `display` (no cap, every animation frame). `?maxDrawHz=<n|display>` overrides it for one page
+  load (any number 1–1000; anything else falls back to the build option, then 60). The page
+  sends the value with each `attach` message (`maxDrawHz`, omitted when 60);
+  `fagentEngine.status().pacing` reports `{maxDrawHz, frameMs}` (0 = no cap).
+- No 120 Hz or 144 Hz display was available: the high-refresh behaviour is covered by unit
+  tests only (`web/tests/draw-cap.test.ts` simulates 60, 90, 120 and 144 Hz frames, and
+  `engine-runtime.test.ts` runs the worker at 120 Hz).
 
 ### Measurements — 2026-11-17
 
@@ -976,7 +1037,11 @@ cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 
   is a miss, a manifest hit is written again, an oversized record is counted apart, a font
   failure of a superseded sync or of a font only a record lists is not remembered; LRU
   eviction, restored-frame pacing (the first computed frame after restored ones goes at once),
-  the font cache with its byte bound, a retried open and a put over quota).
+  the font cache with its byte bound, a retried open and a put over quota). Task 52 adds
+  `draw-cap.test.ts` (simulated 60/90/120/144 Hz frames: draw rates, immediate first draw,
+  trailing draw, urgent draws, `maxDrawHz` parsing), `lod-setting.test.ts` (formula, clamp,
+  presets, the 120/s factor, `?lodPx=`, storage with a throwing `localStorage`) and worker and
+  client cases for the cap and the `lod` message.
 - `npm --prefix web run test:engine-cache` (`engine-cache-browser.mjs`, real Chromium IndexedDB;
   `FAGENT_TEST_CHANNEL=chrome` for Chrome): one read transaction, misses and damaged records or
   manifests, LRU with touched records (also touched and added in one batch at capacity, with no
