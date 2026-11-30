@@ -3,8 +3,11 @@
 //! rolls it back: it never creates the runtime schema, its tables or a project, so it never goes
 //! through `PostgresBackend::with_config` (which initializes the schema).
 use super::*;
-use ::postgres::{Client, NoTls};
 use std::sync::mpsc;
+use tokio_postgres::{Client, NoTls};
+
+/// Upper bound on one probe, whatever `operation_timeout` says: its queries are trivial.
+const PROBE_BOUND: Duration = Duration::from_secs(10);
 
 /// What `PostgresBackend::with_config` would find in the configured database and schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,37 +25,58 @@ pub enum PostgresProbe {
     },
 }
 
-/// Connects with `config` and reports the database state. The wait is bounded by the
-/// connect, statement and operation timeouts; errors carry fixed, client-safe messages
-/// (`STORAGE_UNAVAILABLE`, `STORAGE_FAILED`, `VALIDATION_FAILED`, `SCHEMA_UNSUPPORTED`) and never
-/// echo the connection string.
+/// Connects with `config` and reports the database state. Connect, handshake and queries run
+/// under one deadline (`operation_timeout`, at most 10 s) on a private current-thread runtime,
+/// so a server that accepts but never answers is dropped at the deadline. Errors carry fixed,
+/// client-safe messages (`STORAGE_UNAVAILABLE`, `STORAGE_FAILED`, `VALIDATION_FAILED`,
+/// `SCHEMA_UNSUPPORTED`) and never echo the connection string. Blocking; safe to call from any
+/// thread.
 pub fn probe_postgres(config: &PostgresConfig) -> Result<PostgresProbe> {
-    let driver = config.driver()?;
+    let driver = config.async_driver()?;
     let schema = config.schema.clone();
+    let bound = config.operation_timeout.min(PROBE_BOUND);
+    // A thread of its own: a runtime cannot block inside a caller's tokio runtime.
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("fagent-pg-probe".into())
         .spawn(move || {
-            let result = driver
-                .connect(NoTls)
-                .map_err(sql)
-                .and_then(|mut client| inspect(&mut client, &schema));
-            let _ = sender.send(result);
+            let _ = sender.send(run(&driver, &schema, bound));
         })
         .map_err(|_| unavailable())?;
-    receiver
-        .recv_timeout(config.operation_timeout)
-        .map_err(|_| unavailable())?
+    receiver.recv().map_err(|_| unavailable())?
 }
 
-fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe> {
-    let mut tx = client
+/// Dropping the runtime at the end drops the connection task and closes its socket.
+fn run(
+    driver: &tokio_postgres::Config,
+    schema: &DatabaseSchema,
+    bound: Duration,
+) -> Result<PostgresProbe> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| unavailable())?;
+    runtime.block_on(async {
+        tokio::time::timeout(bound, async {
+            let (mut client, connection) = driver.connect(NoTls).await.map_err(sql)?;
+            tokio::spawn(connection);
+            inspect(&mut client, schema).await
+        })
+        .await
+        .map_err(|_| unavailable())?
+    })
+}
+
+async fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe> {
+    let tx = client
         .build_transaction()
         .read_only(true)
         .start()
+        .await
         .map_err(sql)?;
     let server_version: String = tx
         .query_one("SELECT current_setting('server_version')", &[])
+        .await
         .map_err(sql)?
         .get(0);
     let schema_exists = tx
@@ -60,6 +84,7 @@ fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe
             "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=$1",
             &[&schema.as_str()],
         )
+        .await
         .map_err(sql)?
         .is_some();
     let tables: Vec<String> = tx
@@ -70,6 +95,7 @@ fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe
                AND c.relname IN ('schema_registry','projects')",
             &[&schema.as_str()],
         )
+        .await
         .map_err(sql)?
         .iter()
         .map(|row| row.get(0))
@@ -83,6 +109,7 @@ fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe
             ),
             &[],
         )
+        .await
         .map_err(sql)?
         .map(|row| row.get(0))
     } else {
@@ -95,6 +122,7 @@ fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe
                     &format!("SELECT count(*) FROM {}.projects", schema.quoted()),
                     &[],
                 )
+                .await
                 .map_err(sql)?
                 .get(0);
             PostgresProbe::Ready {
@@ -113,6 +141,10 @@ fn inspect(client: &mut Client, schema: &DatabaseSchema) -> Result<PostgresProbe
             ))
         }
     };
-    tx.rollback().map_err(sql)?;
+    tx.rollback().await.map_err(sql)?;
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "probe_tests.rs"]
+mod tests;
