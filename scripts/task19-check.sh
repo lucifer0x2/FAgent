@@ -62,5 +62,5 @@ else
     --test postgres_unavailable --test postgres_full_read_writes --test postgres_namespace --test postgres_fidelity \
     --test postgres_schema_setting --test full_snapshots --test postgres_memory_freshness \
     -- --ignored --test-threads=1
-  cargo test --offline -p fagent-server --test postgres_backend -- --ignored --test-threads=1
+  cargo test --offline -p fagent-server --test postgres_backend --test embed_probes -- --ignored --test-threads=1
 fi
