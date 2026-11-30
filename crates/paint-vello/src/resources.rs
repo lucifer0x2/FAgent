@@ -37,7 +37,9 @@ struct Shaped {
     /// Unique per font; never reused while the font is bound.
     id: u32,
     glyphs: Arc<[Glyph]>,
-    words: Arc<[[f32; 2]]>,
+    /// Word extents, computed on the first [`Font::words`] call for this line (viewer
+    /// word bars only) and kept; the default path never computes them.
+    words: Option<Arc<[[f32; 2]]>>,
 }
 
 #[derive(Default)]
@@ -89,6 +91,13 @@ impl Resources {
         self.text_cache.set_limits(max_entries, max_bytes);
     }
 
+    /// Exchanges the text path cache with `cache` (measurement: each variant keeps its own
+    /// cache state and counters across interleaved draws). Keys hold font serials of this
+    /// `Resources`, so a cache only makes sense with the `Resources` it was filled by.
+    pub fn swap_text_cache(&mut self, cache: &mut TextCache) {
+        std::mem::swap(&mut self.text_cache, cache);
+    }
+
     pub fn add_image(&mut self, id: impl Into<String>, image: Image) {
         self.images.insert(id.into(), image);
     }
@@ -119,8 +128,20 @@ impl Font {
 
     /// The x extent `[x0, x1]` of each word of the line (CSS px from the line origin):
     /// runs of glyphs whose source character is not whitespace, from the shaping clusters.
+    /// Computed once per shaped line on first use (the line is positioned again for its
+    /// clusters), so drawing without word bars does no word work.
     pub(crate) fn words(&mut self, text: &str, size: f32, spacing: f32) -> Option<Arc<[[f32; 2]]>> {
-        self.shaped(text, size, spacing, |s| s.words.clone())
+        if let Some(words) = self.shaped(text, size, spacing, |s| s.words.clone())? {
+            return Some(words);
+        }
+        let run = self.font.positioned_run(text, size, spacing).ok()?;
+        let words: Arc<[[f32; 2]]> = word_spans(text, &run.glyphs).into();
+        let shaped = self
+            .runs
+            .get_mut(&(size.to_bits(), spacing.to_bits()))?
+            .get_mut(text)?;
+        shaped.words = Some(words.clone());
+        Some(words)
     }
 
     fn shaped<R>(
@@ -150,12 +171,22 @@ impl Font {
         let shaped = Shaped {
             id: self.next_run,
             glyphs,
-            words: word_spans(text, &run.glyphs).into(),
+            words: None,
         };
         self.next_run = self.next_run.wrapping_add(1);
         let out = read(&shaped);
         lines.insert(text.into(), shaped);
         Some(out)
+    }
+
+    /// Shaped lines whose word extents were computed (tests: word work stays lazy).
+    #[cfg(test)]
+    pub(crate) fn word_spans_computed(&self) -> usize {
+        self.runs
+            .values()
+            .flat_map(HashMap::values)
+            .filter(|s| s.words.is_some())
+            .count()
     }
 
     /// Normalized variation coordinates of the instance used at `size` (optical size).

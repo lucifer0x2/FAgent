@@ -1,5 +1,6 @@
 // Band buckets and text modes of the engine browser benchmarks (engine-bands.mjs, Task 53).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   BANDS,
@@ -69,4 +70,48 @@ test("text modes: URL flags and the status each one must report", () => {
   assert.match(textMismatch("c6band", { ...plain, textLod: echoed }), /want/);
   assert.match(textMismatch("outlines", { ...plain, textLod: echoed }), /want null/);
   for (const name of Object.keys(TEXT_MODES)) assert.ok(textQuery(name));
+});
+
+test("text modes: a refused policy fails the row", () => {
+  const status = {
+    textMode: "outlines",
+    greekBelowPx: null,
+    textLod: null,
+    textLodError: "textLod: unknown field `restMs`",
+  };
+  assert.match(textMismatch("c8band", status), /refused: textLod: unknown field/);
+  assert.match(textMismatch("outlines", status), /refused/);
+});
+
+test("text modes: every name shared with the native bench has the same policy", () => {
+  const source = readFileSync(
+    new URL("../../crates/engine-wasm/examples/paint_bench/band.rs", import.meta.url),
+    "utf8",
+  );
+  const table = source.slice(source.indexOf("pub const TEXT_VARIANTS"));
+  // Entries `("name", r#"json"#)` or `("name", "")`, however rustfmt wraps them.
+  const entry = /\(\s*"(\w+)",\s*(?:r#"(.*?)"#|"")\s*,?\s*\)/gs;
+  const native = new Map(
+    [...table.slice(0, table.indexOf("];")).matchAll(entry)].map((m) => [
+      m[1],
+      m[2] === undefined ? null : JSON.parse(m[2]),
+    ]),
+  );
+  assert.equal(native.size, Number(/TEXT_VARIANTS: \[\(&str, &str\); (\d+)\]/.exec(table)?.[1]));
+  const shared = [...native.keys()].filter((name) => TEXT_MODES[name]);
+  assert.deepEqual(shared.sort(), [
+    "bandGlyphs",
+    "bars",
+    "c6band",
+    "c8band",
+    "c8words",
+    "linePaths",
+    "words",
+  ]);
+  for (const name of shared) {
+    const want = TEXT_MODES[name].textLod ?? null;
+    assert.deepEqual(native.get(name), want, name);
+  }
+  // `bars` is the bars view natively and greekBelowPx=inf here.
+  assert.equal(TEXT_MODES.bars.greekBelowPx, "inf");
 });

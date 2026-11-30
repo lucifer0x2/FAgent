@@ -44,14 +44,24 @@ fn text_scene(lines: &[&str], size: f32) -> PaintScene {
     scene(nodes, 620.0, 8.0 + lines.len() as f64 * f64::from(lh))
 }
 
-/// Counts what the encoder asks for.
+/// Counts what the encoder asks for; with `pipeline` it has a glyph pipeline that takes
+/// every run (like the GPU "glyph-run"/"atlas" text modes).
 #[derive(Default)]
 struct Count {
     paths: usize,
     rects: usize,
+    pipeline: bool,
+    runs: usize,
 }
 
 impl crate::Painter for Count {
+    fn has_glyph_pipeline(&self) -> bool {
+        self.pipeline
+    }
+    fn fill_glyphs(&mut self, _: &crate::GlyphRun<'_>) -> bool {
+        self.runs += usize::from(self.pipeline);
+        self.pipeline
+    }
     fn set_transform(&mut self, _: Affine) {}
     fn set_paint(&mut self, _: PaintType) {}
     fn set_paint_transform(&mut self, _: Affine) {}
@@ -375,4 +385,132 @@ impl crate::Painter for Transforms {
     fn push_opacity_layer(&mut self, _: f32) {}
     fn push_filter_layer(&mut self, _: Filter) {}
     fn pop_layer(&mut self) {}
+}
+
+#[test]
+fn band_glyphs_and_line_paths_stand_aside_for_a_glyph_pipeline() {
+    let s = text_scene(&["Glyph pipeline line", "and another one"], 14.0);
+    let mut r = resources();
+    let large = [
+        Large::Outlines,
+        Large::BandGlyphs {
+            band_scale: crate::band_scale(0.45),
+        },
+        Large::LinePaths,
+    ];
+    let mut glyphs = Vec::new();
+    for large in large {
+        let mut c = Count {
+            pipeline: true,
+            ..Count::default()
+        };
+        let options = EncodeOptions {
+            text: TextLod {
+                large,
+                ..TextLod::OFF
+            },
+            ..EncodeOptions::default()
+        };
+        let stats = encode(&mut c, &s, &mut r, Affine::scale(0.45), options);
+        // Every line through the pipeline, no outline path, the text cache untouched.
+        assert_eq!((c.runs, c.paths), (2, 0), "{large:?}");
+        glyphs.push(stats.glyphs);
+    }
+    assert_eq!(r.text_cache_stats(), crate::TextCacheStats::default());
+    assert!(
+        glyphs[0] > 0 && glyphs.iter().all(|&g| g == glyphs[0]),
+        "{glyphs:?}"
+    );
+}
+
+#[test]
+fn every_large_variant_counts_only_the_glyphs_with_an_outline() {
+    // Spaces shape to glyphs without an outline.
+    let s = text_scene(&["a b  c   d", "  spaced  out  "], 14.0);
+    let mut r = resources();
+    let counts: Vec<usize> = [
+        Large::Outlines,
+        Large::BandGlyphs {
+            band_scale: crate::band_scale(0.45),
+        },
+        Large::LinePaths,
+        Large::SnappedOutlines { ppem_step: 0.25 },
+    ]
+    .into_iter()
+    .map(|large| {
+        let options = EncodeOptions {
+            text: TextLod {
+                large,
+                ..TextLod::OFF
+            },
+            ..EncodeOptions::default()
+        };
+        // Twice: a cache hit counts like a miss.
+        let first = encode(
+            &mut Count::default(),
+            &s,
+            &mut r,
+            Affine::scale(0.45),
+            options,
+        );
+        let again = encode(
+            &mut Count::default(),
+            &s,
+            &mut r,
+            Affine::scale(0.45),
+            options,
+        );
+        assert_eq!(first.glyphs, again.glyphs, "{large:?}");
+        first.glyphs
+    })
+    .collect();
+    assert_eq!(counts, vec![4 + 9; 4]);
+}
+
+#[test]
+fn band_glyphs_key_the_cache_by_the_scale_they_are_flattened_at() {
+    let s = text_scene(&["Same band"], 14.0);
+    let mut r = resources();
+    let draw = |r: &mut Resources, band_scale: f64| {
+        let options = EncodeOptions {
+            text: TextLod {
+                large: Large::BandGlyphs { band_scale },
+                ..TextLod::OFF
+            },
+            ..EncodeOptions::default()
+        };
+        encode(&mut Count::default(), &s, r, Affine::scale(0.45), options);
+        r.text_cache_stats()
+    };
+    let first = draw(&mut r, crate::band_scale(0.45));
+    assert_eq!(draw(&mut r, crate::band_scale(0.40)).misses, first.misses);
+    // A scale that rounds to the same half-octave but flattens differently is its own entry.
+    let other = draw(&mut r, crate::band_scale(0.45) * 1.01);
+    assert!(other.misses > first.misses, "{first:?} {other:?}");
+}
+
+#[test]
+fn word_spans_are_computed_only_for_word_bars() {
+    let s = text_scene(&["one two three", "four five"], 6.0);
+    let mut r = resources();
+    for greek_below_px in [0.0, 100.0] {
+        let options = EncodeOptions {
+            greek_below_px,
+            ..EncodeOptions::default()
+        };
+        encode(&mut Count::default(), &s, &mut r, Affine::IDENTITY, options);
+    }
+    let font = r.fonts.get_mut("noto").unwrap();
+    assert_eq!(font.word_spans_computed(), 0, "outlines and line bars");
+    let words = TextLod {
+        small: Small::WordBars,
+        ..TextLod::OFF
+    };
+    let options = EncodeOptions {
+        greek_below_px: 100.0,
+        text: words,
+        ..EncodeOptions::default()
+    };
+    encode(&mut Count::default(), &s, &mut r, Affine::IDENTITY, options);
+    assert_eq!(r.fonts["noto"].word_spans_computed(), 2);
 }

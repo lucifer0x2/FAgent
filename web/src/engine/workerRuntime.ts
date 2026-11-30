@@ -45,6 +45,11 @@ const LOSS_CHECK_MS = 1_000;
 const RENDER_HISTORY = 1_500;
 /** Rest delay of a `whileMoving` text LOD policy after the last camera (`?textRestMs=`). */
 export const TEXT_REST_MS = 100;
+/**
+ * Shortest rest delay: two 60 Hz frames, so the gesture's own draw happens before the rest
+ * timer can clear `moving` (a smaller `?textRestMs=`, 0 included, is raised to this).
+ */
+export const MIN_TEXT_REST_MS = 34;
 
 /**
  * One recent render, worker clock: `[startMs, drawMs, scale, encodeMs, submitMs, glyphs,
@@ -171,6 +176,8 @@ export function engineRuntime(deps: RuntimeDeps) {
    * `timer` counts arms, so only the latest one ends the gesture. Unset without the policy.
    */
   let textRest: { ms: number; moving: boolean; timer: number } | undefined;
+  /** Why the engine refused the debug text LOD policy (it then draws without one). */
+  let textLodError: string | undefined;
   let maxTexture = 0;
   const timings: RenderTiming[] = [];
   let stopWatch = () => {};
@@ -263,6 +270,29 @@ export function engineRuntime(deps: RuntimeDeps) {
       // The resting camera with the default text path.
       requestRender();
     });
+  };
+  /**
+   * The debug text LOD policy of an attach. One the engine refuses (a bad field or value) is
+   * reported (`console.warn`, `status().textLodError`) and the engine draws without a policy:
+   * a measurement typo must not fail the backend and cascade down the fallback chain. The rest
+   * delay of a `whileMoving` policy is at least MIN_TEXT_REST_MS.
+   */
+  const applyTextLod = (policy: string, restMs: number | undefined) => {
+    if (!engine) return;
+    try {
+      engine.set_text_lod(policy);
+      textLodError = undefined;
+    } catch (cause) {
+      if (aborted(cause)) throw cause;
+      textLodError = reason(cause);
+      console.warn(`[fagent engine] ignoring textLod=${policy}: ${textLodError}`);
+      engine.set_text_lod("off");
+      textRest = undefined;
+      return;
+    }
+    textRest ??= whileMoving(policy)
+      ? { ms: Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS), moving: false, timer: 0 }
+      : undefined;
   };
   /** A committed frame: drawn when the pacer releases it. */
   const progress = () => {
@@ -410,12 +440,7 @@ export function engineRuntime(deps: RuntimeDeps) {
         greekBelowPx = message.greekBelowPx;
       }
       // Debug only (`?engineDebug=1&textLod=`): never sent otherwise.
-      if (message.textLod !== undefined) {
-        engine.set_text_lod(message.textLod);
-        textRest ??= whileMoving(message.textLod)
-          ? { ms: message.textRestMs ?? TEXT_REST_MS, moving: false, timer: 0 }
-          : undefined;
-      }
+      if (message.textLod !== undefined) applyTextLod(message.textLod, message.textRestMs);
       const hz = message.maxDrawHz ?? DEFAULT_MAX_DRAW_HZ;
       if (hz !== drawHz) cap = new DrawCap((drawHz = hz));
       const initMs = await bind(message.backend, deps.createCanvas(), message.fault);
@@ -618,6 +643,8 @@ export function engineRuntime(deps: RuntimeDeps) {
                 greekBelowPx: greekBelowPx ?? null,
                 /** Effective text LOD policy (engine); null = default (no debug policy). */
                 textLod: engineStatus.textLod ?? null,
+                /** Why the engine refused the requested policy (then `textLod` is null), or null. */
+                textLodError: textLodError ?? null,
                 /** Text cache `{entries, bytes, hits, misses, evictions}` (engine), if any. */
                 textCache: engineStatus.textCache ?? null,
                 /** `whileMoving` policy: rest delay and gesture state; null without one. */

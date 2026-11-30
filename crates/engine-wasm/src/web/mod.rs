@@ -344,9 +344,13 @@ impl Engine {
     /// level-of-detail policy (`TextPolicy`: `small`, `large`, `belowPx`, `band`,
     /// `whileMoving`, `atlasPpemStep`). The "glyph-run" and "atlas" text modes snap each
     /// run's ppem by `atlasPpemStep` (B) when `large` is "outlines" or "snappedOutlines";
-    /// "snappedOutlines" also snaps the outline paths (B's shape without the atlas). `""`
-    /// or `"off"` restores the default, which draws exactly as before. It applies only below device scale 0.5 and, with `whileMoving`,
-    /// only while `set_camera_moving(true)`. Takes effect on the next `render`.
+    /// "snappedOutlines" also snaps the outline paths (B's shape without the atlas). In
+    /// those two modes "bandGlyphs" and "linePaths" (outline-path prototypes) draw through
+    /// the glyph pipeline like "outlines" (A1/A2 measure on the "outlines" text mode). The
+    /// draw greeks below `max(belowPx, greekBelowPx)`. `""` or `"off"` restores the
+    /// default, which draws exactly as before. It applies only below device scale 0.5 and,
+    /// with `whileMoving`, only while `set_camera_moving(true)`. Takes effect on the next
+    /// `render`. An invalid policy is an error and leaves the current one in place.
     pub fn set_text_lod(&mut self, json: &str) -> Result<(), JsValue> {
         self.view.text = TextPolicy::parse(json).map_err(|e| JsValue::from_str(&e))?;
         Ok(())

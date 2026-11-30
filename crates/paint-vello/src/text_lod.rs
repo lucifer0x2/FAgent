@@ -40,8 +40,10 @@ pub enum Large {
     #[default]
     Outlines,
     /// Cached outlines flattened at `band_scale` (≤ the device scale), drawn scaled up.
+    /// Painters with a glyph pipeline ([`Painter::has_glyph_pipeline`]) draw
+    /// [`Large::Outlines`] instead.
     BandGlyphs { band_scale: f64 },
-    /// One cached path per shaped line.
+    /// One cached path per shaped line; [`Large::Outlines`] with a glyph pipeline.
     LinePaths,
     /// Outlines with the device ppem snapped to `ppem_step` octaves ([`snap_ppem`]); the
     /// backend glyph pipeline, when it has one, snaps by its own setting.
@@ -139,6 +141,12 @@ pub(crate) fn draw<P: Painter>(
         return (0, lines);
     }
     let glyphs = match lod.large {
+        // A1/A2 replace per-glyph outline paths; a backend glyph pipeline (the GPU
+        // "glyph-run"/"atlas" text modes) draws no outline paths, so with one they fall
+        // back to the normal path (`fill_glyphs` first) instead of switching it off.
+        Large::BandGlyphs { .. } | Large::LinePaths if p.has_glyph_pipeline() => {
+            text::paint(p, n, fill, font, alpha, camera, 0.0)
+        }
         Large::Outlines => text::paint(p, n, fill, font, alpha, camera, 0.0),
         Large::SnappedOutlines { ppem_step } => {
             text::paint(p, n, fill, font, alpha, camera, ppem_step)
@@ -208,7 +216,8 @@ pub(crate) fn band_glyphs<P: Painter>(
         return 0;
     }
     p.set_paint(c.into());
-    let band = (2.0 * band_scale.log2()).round() as i32;
+    // Keyed by the exact scale the outline is flattened at.
+    let band = band_scale.to_bits();
     let to_band = Affine::scale_non_uniform(units * band_scale, -units * band_scale);
     let from_band = Affine::scale(1.0 / band_scale);
     let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
@@ -222,16 +231,16 @@ pub(crate) fn band_glyphs<P: Painter>(
                     font: serial,
                     glyph: g.id,
                     size,
-                    band,
+                    band_scale: band,
                 };
                 let path = cache.get_or_insert_with(key, || {
                     let outline = font.outline(g.id, n.font_size)?;
                     let mut out = Vec::new();
                     let scaled = outline.iter().map(|el| to_band * el);
                     kurbo::flatten(scaled, BAND_FLATTEN_TOLERANCE, |el| out.push(el));
-                    Some(out)
+                    Some((out, 1))
                 });
-                let Some(path) = path else {
+                let Some((path, _)) = path else {
                     continue;
                 };
                 p.set_transform(
@@ -277,7 +286,7 @@ pub(crate) fn line_paths<P: Painter>(
                 run: id,
             };
             let path = cache.get_or_insert_with(key, || {
-                let mut out: Vec<PathEl> = Vec::new();
+                let (mut out, mut glyphs): (Vec<PathEl>, u32) = (Vec::new(), 0);
                 for g in run.iter() {
                     let Some(outline) = font.outline(g.id, n.font_size) else {
                         continue;
@@ -285,13 +294,15 @@ pub(crate) fn line_paths<P: Painter>(
                     let at = Affine::translate((f64::from(g.x), f64::from(g.y)))
                         * Affine::scale_non_uniform(units, -units);
                     out.extend(outline.iter().map(|el| at * el));
+                    glyphs += 1;
                 }
-                (!out.is_empty()).then_some(out)
+                (!out.is_empty()).then_some((out, glyphs))
             });
-            if let Some(path) = path {
+            if let Some((path, glyphs)) = path {
                 p.set_transform(camera * Affine::translate((lx, ly)));
                 p.fill_path(&path);
-                drawn += run.len();
+                // Glyphs with an outline, as the other paths count them.
+                drawn += glyphs as usize;
             }
         }
         decoration(p, n, lx, ly, f64::from(l.width), camera);

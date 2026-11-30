@@ -25,6 +25,8 @@ export function fakeModule(
     reuse?: (frameId: string) => boolean;
     /** `frame_status` JSON (default `{}`). */
     frameStatus?: string;
+    /** `set_text_lod` throws this message for every policy but "off" (an invalid policy). */
+    textLodError?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -70,8 +72,13 @@ export function fakeModule(
     set_camera: (...args: number[]) => cameras.push(args),
     set_lod: (px: number) => calls.push(`lod:${px}`),
     set_greek_below_px: () => undefined,
-    // Text LOD (Task 53 phase 1): recorded only, so tests can follow the debug policy calls.
-    set_text_lod: (json: string) => calls.push(`text-lod:${json}`),
+    // Text LOD (Task 53 phase 1): recorded, so tests can follow the debug policy calls; with
+    // `textLodError` every policy but "off" is refused, as the engine refuses an invalid one.
+    set_text_lod: (json: string) => {
+      if (options.textLodError !== undefined && json !== "off")
+        throw new Error(options.textLodError);
+      calls.push(`text-lod:${json}`);
+    },
     set_camera_moving: (moving: boolean) => calls.push(`moving:${moving}`),
     max_texture_size: () => (attached ? (options.maxTexture ?? 8192) : 0),
     render: () => {

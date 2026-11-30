@@ -383,3 +383,38 @@ fn band_decisions_change_text_only_at_band_edges_and_towards_detail() {
     assert!(walk(&mut model, count, exact, f64::INFINITY, false) > 0);
     assert!(walk(&mut model, count, TextPolicy::default(), 0.5, false) > 0);
 }
+
+#[test]
+fn a_policy_threshold_below_the_view_s_never_shows_less_detail_at_the_gate() {
+    let (mut model, count) = board();
+    // belowPx 2 alone would draw glyphs just below the gate (6 px × 0.49 ≥ 2) that the
+    // default path greeks at 0.5 (3 px < 4); the view's threshold is the floor.
+    for below in [0, 2] {
+        let json = format!(r#"{{"belowPx":{below},"band":true}}"#);
+        let text = TextPolicy::parse(&json).unwrap();
+        walk(&mut model, count, text, f64::INFINITY, true);
+        let words = TextPolicy::parse(&format!(
+            r#"{{"small":"words","belowPx":{below},"band":true}}"#
+        ));
+        walk(&mut model, count, words.unwrap(), LOD_GATE_SCALE, true);
+    }
+    // The effective threshold is the larger one; the policy keeps the requested value.
+    let at = |greek_below_px: f64, below_px: f64| {
+        let v = View {
+            greek_below_px,
+            text: TextPolicy {
+                below_px,
+                band: true,
+                ..TextPolicy::default()
+            },
+            ..view(0.3)
+        };
+        assert!(v.text_applies());
+        assert_eq!(v.text.below_px, below_px);
+        v.options().greek_below_px
+    };
+    assert_eq!(at(4.0, 2.0), 4.0);
+    assert_eq!(at(4.0, 8.0), 8.0);
+    assert_eq!(at(6.0, 2.0), 6.0);
+    assert_eq!(at(f64::INFINITY, 8.0), f64::INFINITY);
+}

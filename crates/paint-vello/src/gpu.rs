@@ -74,8 +74,11 @@ impl Painter for GpuPainter<'_> {
     fn pop_layer(&mut self) {
         self.scene.pop_layer();
     }
+    fn has_glyph_pipeline(&self) -> bool {
+        self.text != GpuText::Outlines
+    }
     fn fill_glyphs(&mut self, run: &GlyphRun<'_>) -> bool {
-        if self.text == GpuText::Outlines {
+        if !self.has_glyph_pipeline() {
             return false;
         }
         self.scene.set_transform(run.transform);

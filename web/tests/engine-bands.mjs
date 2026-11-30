@@ -47,6 +47,23 @@ export function bucketOf(scale) {
  * `glyphRun` (`?engineDebug=1&glyphRun=1`, glifo glyph runs without the atlas), `greekBelowPx`
  * (`?engineDebug=1&greekBelowPx=`) and `textLod` (`?engineDebug=1&textLod=<JSON>`, the Task 53
  * phase 1 policy: `small`, `large`, `belowPx`, `band`, `whileMoving`, `atlasPpemStep`).
+ *
+ * A name means one policy here and in the native bench (`paint_bench --band --text-variants`,
+ * `TEXT_VARIANTS` in crates/engine-wasm/examples/paint_bench/band.rs): every name in both
+ * carries the same `textLod` JSON (engine-bands.test.mjs reads band.rs and checks it).
+ *
+ * | name | policy | native |
+ * | --- | --- | --- |
+ * | outlines, atlas, glyphrun | no policy; text mode outlines / atlas / glyph-run | full |
+ * | bars | `greekBelowPx=inf` | bars |
+ * | c6band, c8band | greek below 6 / 8 px at the band scale (C) | same name |
+ * | words | word bars below 4 px (D) | same name |
+ * | c8words | word bars below 8 px at the band scale (C + D) | same name |
+ * | bandGlyphs, linePaths | A1, A2 (outlines text mode only: with a glyph pipeline they draw as outlines) | same name |
+ * | atlasSnap, atlasSnap25 | atlas, ppem snapped to 1/8, 1/4 octave (B) | snap125, snap25 (shape only) |
+ * | fBars, fWords, fAtlasSnap | gesture-only (F) | none |
+ *
+ * Native only: c6, c8 (exact-scale decision).
  */
 export const TEXT_MODES = {
   outlines: {},
@@ -91,20 +108,24 @@ export function textQuery(name) {
 /**
  * Why `status` (fagentEngine.status()) does not draw text mode `name`, or null when it does:
  * text mode, greeking threshold, and every requested policy field echoed by the engine's
- * effective `textLod` (null when the mode sets no policy).
+ * effective `textLod` (null when the mode sets no policy), and no `textLodError` (a policy the
+ * engine refused: the worker then draws without one).
  */
 export function textMismatch(name, status) {
   const mode = TEXT_MODES[name];
   const textMode = mode.glyphAtlas ? "atlas" : mode.glyphRun ? "glyph-run" : "outlines";
   const greek = mode.greekBelowPx === "inf" ? Infinity : (mode.greekBelowPx ?? null);
   const lod = status.textLod ?? null;
+  const error = status.textLodError ?? null;
   const policy = mode.textLod
     ? lod !== null && Object.entries(mode.textLod).every(([key, value]) => lod[key] === value)
     : lod === null;
-  if (status.textMode === textMode && status.greekBelowPx === greek && policy) return null;
+  if (status.textMode === textMode && status.greekBelowPx === greek && policy && error === null)
+    return null;
   return (
     `text mode ${status.textMode} (want ${textMode}), greek ${status.greekBelowPx} (want ${greek}), ` +
-    `textLod ${JSON.stringify(lod)} (want ${JSON.stringify(mode.textLod ?? null)})`
+    `textLod ${JSON.stringify(lod)} (want ${JSON.stringify(mode.textLod ?? null)})` +
+    (error === null ? "" : `, refused: ${error}`)
   );
 }
 

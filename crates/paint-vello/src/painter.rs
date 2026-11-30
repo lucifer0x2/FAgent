@@ -53,6 +53,11 @@ pub trait Painter {
     fn fill_glyphs(&mut self, _run: &GlyphRun<'_>) -> bool {
         false
     }
+    /// Whether [`Painter::fill_glyphs`] draws runs (it returns `true`); text level-of-
+    /// detail prototypes that replace outline paths stand aside then.
+    fn has_glyph_pipeline(&self) -> bool {
+        false
+    }
 }
 
 macro_rules! vello_painter {

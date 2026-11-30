@@ -1,11 +1,13 @@
 // Debug text LOD policy (Task 53 phase 1): the `?engineDebug=1&textLod=` flags, their way to
-// the worker's attach, the `whileMoving` rest timer and the `moving` field of each render.
+// the worker's attach, the `whileMoving` rest timer and the `moving` field of each render, and
+// a refused policy (reported, drawn without, no backend fallback).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EngineClient } from "../src/engine/client.ts";
 import { rendererChoice } from "../src/engine/flag.ts";
 import type { WorkerMessage } from "../src/engine/protocol.ts";
-import { fakeModule, runtime } from "./engine-runtime-support.ts";
+import { MIN_TEXT_REST_MS } from "../src/engine/workerRuntime.ts";
+import { fakeModule, kinds, runtime } from "./engine-runtime-support.ts";
 
 const storage = { getItem: () => null };
 const choice = (search: string) => rendererChoice(search, storage);
@@ -234,3 +236,84 @@ test("worker: a render keeps its scale at full precision (no band edge crossed b
   const value = await status(run);
   assert.equal(value.renders.at(-1)?.[2], scale);
 });
+
+test("worker: a policy the engine refuses is reported and drawn without, on the same backend", async () => {
+  const error = "textLod: unknown field `restMs`";
+  const { module, calls } = fakeModule({ textLodError: error });
+  const run = runtime(module);
+  let value: Status & { textLodError: string | null; backend?: string } = {} as never;
+  const seen = await warningsAsync(async () => {
+    await run.handle({
+      type: "attach",
+      backend: "webgpu",
+      textMode: "outlines",
+      textLod: '{"whileMoving":true,"restMs":5}',
+    });
+    run.flush();
+    await run.handle(camera(1));
+    value = (await status(run)) as typeof value;
+  });
+  const backends = kinds(run.posted).filter((k) => k.startsWith("backend"));
+  assert.deepEqual(backends, ["backend:webgpu"], "no backend-failed cascade");
+  assert.ok(calls.includes("text-lod:off"), "the engine draws without a policy");
+  assert.deepEqual(calls.filter((c) => c.startsWith("moving:")), [], "no gesture state");
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /restMs/);
+  assert.equal(value.textLodError, error);
+  assert.equal(value.textRest, null);
+  // A valid policy reports no error.
+  const ok = runtime(fakeModule().module);
+  await ok.handle({ type: "attach", backend: "webgpu", textMode: "outlines", textLod: "{}" });
+  const fine = (await status(ok)) as typeof value;
+  assert.equal(fine.textLodError, null);
+});
+
+test("worker: a rest delay under two frames (0 included) is raised to MIN_TEXT_REST_MS", async () => {
+  for (const textRestMs of [0, 5, MIN_TEXT_REST_MS - 1]) {
+    const { module, calls } = fakeModule();
+    const clock = testClock();
+    const run = runtime(module, true, undefined, clock.now, undefined, clock.delay);
+    await run.handle({
+      type: "attach",
+      backend: "webgpu",
+      textMode: "outlines",
+      textLod: '{"whileMoving":true}',
+      textRestMs,
+    });
+    run.flush();
+    await run.handle(camera(1));
+    assert.equal((await status(run)).textRest?.restMs, MIN_TEXT_REST_MS);
+    // The gesture's draw happens while moving.
+    run.flush();
+    await clock.advance(MIN_TEXT_REST_MS - 1);
+    assert.equal(calls.includes("moving:false"), false, String(textRestMs));
+    const moving = (await status(run)).renders.filter((r) => r[8] === 1);
+    assert.equal(moving.length, 1, String(textRestMs));
+    await clock.advance(1);
+    assert.equal(calls.includes("moving:false"), true, String(textRestMs));
+  }
+  // Larger delays are kept.
+  const run = runtime(fakeModule().module);
+  await run.handle({
+    type: "attach",
+    backend: "webgpu",
+    textMode: "outlines",
+    textLod: '{"whileMoving":true}',
+    textRestMs: 250,
+  });
+  await run.handle(camera(1));
+  assert.equal((await status(run)).textRest?.restMs, 250);
+});
+
+/** `warnings` for an async body. */
+async function warningsAsync(body: () => Promise<void>) {
+  const seen: string[] = [];
+  const warn = console.warn;
+  console.warn = (message: string) => seen.push(message);
+  try {
+    await body();
+  } finally {
+    console.warn = warn;
+  }
+  return seen;
+}

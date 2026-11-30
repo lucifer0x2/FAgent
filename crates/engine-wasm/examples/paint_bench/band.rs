@@ -20,60 +20,73 @@
 //! per row: `info band_s<scale>_lod<px> …` (what is drawn), `metric band_…_<variant>
 //! p50_ms=… p95_ms=… runs=…`, `info band_… glyph_ms=… text_cpu_ms=… vello_glyph_ms=…
 //! glyph_share_pct=… us_per_glyph=…`, per text variant `info band_…_<variant> saved_ms=…
-//! saved_pct=… glyphs=… greeked=… paths=…`, and `sha256 band_… <hex>` (the full variant's
-//! pixels); then one markdown table per LOD (and one for the text variants).
+//! saved_pct=… glyphs=… greeked=… paths=… ws_entries=… ws_bytes=… ws_fits=… cache_…`,
+//! and `sha256 band_… <hex>` (the full variant's pixels); then one markdown table per LOD
+//! (and one for the text variants).
+//!
+//! Each variant draws with its own text path cache (default caps), fresh per row, so the
+//! `cache_*` counters cover that variant's warm-up and timed draws of that row only;
+//! `ws_*` is one draw's working set (an unbounded cache) and `ws_fits` whether it fits the
+//! default caps (if not, the timed draws thrash: see `cache_evictions`).
 use crate::board::{self, DEVICE};
 use crate::hex;
 use crate::split::{once, quantiles, Null, Variant};
-use fagent_engine_wasm::{draw, Model, TextLarge, TextPolicy, TextSmall, View};
+use fagent_engine_wasm::{draw, Model, TextPolicy, View};
+use fagent_paint_vello::{TextCache, TEXT_CACHE_MAX_BYTES, TEXT_CACHE_MAX_ENTRIES};
 use sha2::{Digest, Sha256};
 use vello_cpu::RenderContext;
 
 /// Device scales from below the 0.25 band edge to above the 0.5 gate.
 pub const DEFAULT_SCALES: [f64; 9] = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49, 0.55, 0.70];
 
-/// `--text-variants` names; `bars` is always measured and accepted for convenience.
-pub const TEXT_VARIANTS: [&str; 11] = [
-    "bars",
-    "c6",
-    "c8",
-    "c6band",
-    "c8band",
-    "words",
-    "c8words",
-    "bandGlyphs",
-    "linePaths",
-    "snap125",
-    "snap25",
+/// `--text-variants`: each name with its `set_text_lod` JSON (the browser's `textLod=`),
+/// parsed by [`TextPolicy::parse`]; `bars` (the bars view, greeking at ∞, the browser's
+/// `greekBelowPx=inf`) has none and is always measured. A name means one policy natively
+/// and in the browser: every name also in `TEXT_MODES` of `web/tests/engine-bands.mjs`
+/// carries the same `textLod` JSON there (`web/tests/engine-bands.test.mjs` reads this
+/// table and checks it, so keep entries as `("name", r#"json"#)` or `("name", "")`).
+///
+/// | name | policy | browser |
+/// | --- | --- | --- |
+/// | c6, c8 | greek below 6 / 8 px at the exact scale | native only |
+/// | c6band, c8band | greek below 6 / 8 px at the band scale (C) | same name |
+/// | words | word bars below 4 px (D) | same name |
+/// | c8words | word bars below 8 px at the band scale (C + D) | same name |
+/// | bandGlyphs, linePaths | A1, A2 | same name |
+/// | snap125, snap25 | B's shape: outlines, ppem snapped to 1/8, 1/4 octave | atlasSnap(25) |
+///
+/// The browser's `atlasSnap`/`atlasSnap25` set the same `atlasPpemStep` on the GPU atlas.
+pub const TEXT_VARIANTS: [(&str, &str); 11] = [
+    ("bars", ""),
+    ("c6", r#"{"belowPx":6}"#),
+    ("c8", r#"{"belowPx":8}"#),
+    ("c6band", r#"{"belowPx":6,"band":true}"#),
+    ("c8band", r#"{"belowPx":8,"band":true}"#),
+    ("words", r#"{"small":"words"}"#),
+    ("c8words", r#"{"small":"words","belowPx":8,"band":true}"#),
+    ("bandGlyphs", r#"{"large":"bandGlyphs"}"#),
+    ("linePaths", r#"{"large":"linePaths"}"#),
+    (
+        "snap125",
+        r#"{"large":"snappedOutlines","atlasPpemStep":0.125}"#,
+    ),
+    (
+        "snap25",
+        r#"{"large":"snappedOutlines","atlasPpemStep":0.25}"#,
+    ),
 ];
+
+/// Every `--text-variants` name, comma-separated.
+pub fn variant_names() -> String {
+    let names: Vec<&str> = TEXT_VARIANTS.iter().map(|(n, _)| *n).collect();
+    names.join(",")
+}
 
 /// The text policy of a `--text-variants` name (`bars` has none: it is the bars view).
 pub fn policy(name: &str) -> Option<TextPolicy> {
-    use TextLarge::{BandGlyphs, LinePaths, Outlines, SnappedOutlines};
-    use TextSmall::{Bars, Words};
-    let p = |below_px: f64, band: bool, small: TextSmall, large: TextLarge| TextPolicy {
-        below_px,
-        band,
-        small,
-        large,
-        ..TextPolicy::default()
-    };
-    Some(match name {
-        "c6" => p(6.0, false, Bars, Outlines),
-        "c8" => p(8.0, false, Bars, Outlines),
-        "c6band" => p(6.0, true, Bars, Outlines),
-        "c8band" => p(8.0, true, Bars, Outlines),
-        "words" => p(4.0, false, Words, Outlines),
-        "c8words" => p(8.0, false, Words, Outlines),
-        "bandGlyphs" => p(4.0, false, Bars, BandGlyphs),
-        "linePaths" => p(4.0, false, Bars, LinePaths),
-        // B's shape change on vello_cpu: outlines at the ppem the atlas would snap to.
-        "snap125" | "snap25" => TextPolicy {
-            atlas_ppem_step: if name == "snap125" { 0.125 } else { 0.25 },
-            ..p(4.0, false, Bars, SnappedOutlines)
-        },
-        _ => return None,
-    })
+    let (_, json) = TEXT_VARIANTS.iter().find(|(n, _)| *n == name)?;
+    (!json.is_empty())
+        .then(|| TextPolicy::parse(json).unwrap_or_else(|e| panic!("variant {name}: {e}")))
 }
 
 /// Parses `--text-variants` (unknown names panic with the list); `bars` is dropped.
@@ -81,9 +94,9 @@ pub fn parse_variants(list: &str) -> Vec<(String, TextPolicy)> {
     let mut out: Vec<(String, TextPolicy)> = Vec::new();
     for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         assert!(
-            TEXT_VARIANTS.contains(&name),
+            TEXT_VARIANTS.iter().any(|(n, _)| *n == name),
             "unknown text variant {name}; one of {}",
-            TEXT_VARIANTS.join(",")
+            variant_names()
         );
         if let Some(p) = policy(name) {
             if !out.iter().any(|(n, _)| n == name) {
@@ -185,15 +198,18 @@ fn measure(model: &mut Model, view: &View, runs: usize, text: &[(String, TextPol
         .iter()
         .map(|_| RenderContext::new(DEVICE.0, DEVICE.1))
         .collect();
-    for (ctx, (_, variant, v)) in ctxs.iter_mut().zip(&variants) {
-        once(ctx, model, v, *variant);
+    // And one text path cache per variant (default caps), swapped in for its draws only:
+    // a variant never evicts another one's paths, and its counters are its own, per row.
+    let mut caches: Vec<TextCache> = variants.iter().map(|_| TextCache::default()).collect();
+    for (k, (_, variant, v)) in variants.iter().enumerate() {
+        once_with(&mut caches[k], &mut ctxs[k], model, v, *variant);
     }
     // The warm-up left the full variant's draw recorded in its context.
     let (_, rgba) = board::render(&mut ctxs[0], &mut vello_cpu::Resources::new());
     let mut samples = vec![Vec::with_capacity(runs); variants.len()];
     for _ in 0..runs {
         for (k, (_, variant, v)) in variants.iter().enumerate() {
-            samples[k].push(once(&mut ctxs[k], model, v, *variant));
+            samples[k].push(once_with(&mut caches[k], &mut ctxs[k], model, v, *variant));
         }
     }
     let mut p = vec![(0.0, 0.0); variants.len()];
@@ -226,20 +242,30 @@ fn measure(model: &mut Model, view: &View, runs: usize, text: &[(String, TextPol
         pct(glyph_ms)
     );
     for (k, (variant, _, v)) in variants.iter().enumerate().skip(4) {
+        // One draw into an unbounded cache: the paths one frame of this view needs.
+        let mut ws = TextCache::with_limits(usize::MAX, usize::MAX);
         let mut null = Null::default();
+        model.paint.swap_text_cache(&mut ws);
         let s = draw(&mut null, model, v);
+        model.paint.swap_text_cache(&mut ws);
+        let (ws, cache) = (ws.stats(), caches[k].stats());
+        let fits = ws.bytes <= TEXT_CACHE_MAX_BYTES && ws.entries <= TEXT_CACHE_MAX_ENTRIES;
         let saved = full.0 - p[k].0;
-        let cache = model.paint.text_cache_stats();
         println!(
             "info {name}_{variant} saved_ms={saved:.2} saved_pct={:.0} glyphs={} greeked={} \
-             paths={} rects={} cache_entries={} cache_bytes={} cache_evictions={}",
+             paths={} rects={} ws_entries={} ws_bytes={} ws_fits={fits} cache_entries={} \
+             cache_bytes={} cache_hits={} cache_misses={} cache_evictions={}",
             pct(saved),
             s.glyphs,
             s.greeked,
             null.0.paths,
             null.0.rects,
+            ws.entries,
+            ws.bytes,
             cache.entries,
             cache.bytes,
+            cache.hits,
+            cache.misses,
             cache.evictions
         );
     }
@@ -257,6 +283,20 @@ fn measure(model: &mut Model, view: &View, runs: usize, text: &[(String, TextPol
         share: pct(glyph_ms),
         text: p[4..].to_vec(),
     }
+}
+
+/// [`once`] with `cache` as the model's text path cache for that draw.
+fn once_with(
+    cache: &mut TextCache,
+    ctx: &mut RenderContext,
+    model: &mut Model,
+    view: &View,
+    variant: Variant,
+) -> f64 {
+    model.paint.swap_text_cache(cache);
+    let ms = once(ctx, model, view, variant);
+    model.paint.swap_text_cache(cache);
+    ms
 }
 
 fn table<'a>(lod_px: f64, rows: impl Iterator<Item = &'a Row>) {

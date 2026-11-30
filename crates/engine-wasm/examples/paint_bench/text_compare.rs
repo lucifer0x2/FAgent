@@ -13,7 +13,7 @@
 //! Band variants (`c6band`, `c8band`) decide at the band's scale, so a node's
 //! representation changes only across an edge (the `text_lod` engine test checks that per
 //! node); the counts here also change with what culling leaves in view at each scale.
-use crate::band::{self, TEXT_VARIANTS};
+use crate::band;
 use crate::board::{self, DEVICE};
 use crate::sheet::{self, Column, Image};
 use fagent_engine_wasm::{DrawStats, Model, TextPolicy, View};
@@ -46,7 +46,7 @@ pub fn run(model: &mut Model, dir: &Path, variants: &[(String, TextPolicy)]) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let all;
     let variants = if variants.is_empty() {
-        all = band::parse_variants(&TEXT_VARIANTS.join(","));
+        all = band::parse_variants(&band::variant_names());
         &all
     } else {
         variants

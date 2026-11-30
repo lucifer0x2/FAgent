@@ -125,6 +125,13 @@ impl View {
 
     /// The greeking threshold and encoder text options for this draw: the view's own
     /// threshold and [`TextLod::OFF`] unless [`View::text_applies`].
+    ///
+    /// While the policy applies the threshold is `max(belowPx, greek_below_px)`: a policy
+    /// only greeks more than the view does (a `?greekBelowPx=` row keeps its own threshold
+    /// as the floor), so below the gate text never shows more detail than the default path
+    /// shows at the gate, and a band decision with any `belowPx` changes only towards
+    /// detail across it. Status echoes the requested `belowPx`. Known prototype limit:
+    /// word bars still turn into line bars at the gate (the default path draws line bars).
     pub fn text_lod(&self) -> (f64, TextLod) {
         if !self.text_applies() {
             return (self.greek_below_px, TextLod::OFF);
@@ -149,7 +156,7 @@ impl View {
             },
             decision_scale: if self.text.band { band } else { 0.0 },
         };
-        (self.text.below_px, lod)
+        (self.text.below_px.max(self.greek_below_px), lod)
     }
 
     pub fn shadows(&self) -> Shadows {

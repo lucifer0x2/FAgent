@@ -36,7 +36,8 @@ pub enum TextLarge {
 pub struct TextPolicy {
     pub small: TextSmall,
     pub large: TextLarge,
-    /// Greeking threshold in device px while the policy applies.
+    /// Greeking threshold in device px while the policy applies; the draw uses at least
+    /// the view's own threshold ([`crate::View::text_lod`]). Echoed as requested.
     pub below_px: f64,
     /// Decide greeking at the zoom band's scale instead of the exact device scale (C).
     pub band: bool,
