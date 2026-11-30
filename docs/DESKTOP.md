@@ -41,10 +41,16 @@ built with `..Default::default()` so engine fields added later keep their defaul
 - `gpu.rs`: one instance/adapter/device/queue, native backends only (Metal, Vulkan, DX12).
 - `vello_target.rs`: the renderer bridge; `draw` into a `vello_gpu::Scene`, rendered into
   an `Rgba8Unorm` texture that egui samples as a native texture; readback for parity.
+  `vello_gpu` layer textures start at 2048 px (see "Zoom band").
 - `render.rs`: per frame, the board (only when tab, camera or canvas size changed), then
   egui into the surface. `tabs.rs`: tabs with their own `Model` and camera.
 - `app.rs`: the winit handler; `hide` / `show` / `quit` are the only paths for the close
-  button, the tray menu and the self-test. `tray.rs`, `session.rs`, `ime_log.rs`, `ui.rs`.
+  button, the tray menu and the self-test. `tray.rs`, `session.rs`, `ime_log.rs`, `ui.rs`;
+  `ui_fonts.rs`: egui's fonts (the repository's bundled Noto Sans, see "UI text").
+- Measurement modes: `sweep.rs` (`--zoom-sweep`, headless), `frame_log.rs` (`--frame-log`,
+  one timing line per window redraw), `auto_zoom.rs` (`--auto-zoom`, the window zooms
+  itself from Fit to 400%); `--text outlines|glyph-run|atlas` and
+  `--layer-texture-min PX` change the GPU text mode and the layer texture minimum.
 - `platform/`: `cfg(target_os)` code only (macOS `Accessory` activation policy while hidden).
 - Fixture: the engine's `paint_bench` port of `web/tests/engine-load-fixture.mjs`, read
   through `#[path]` (224 screens + 5 masters = 229 root frames, 31,330 scene nodes, four
@@ -60,6 +66,8 @@ target/release/desktop-shell --parity --runs 60 --out "$TMPDIR/desktop-spike"   
 export FAGENT_DESKTOP_CONFIG_DIR="$TMPDIR/desktop-spike/config"   # never the real config dir
 target/release/desktop-shell --self-test --pause-ms 4000   # gates 2–4 (scripted; refuses without the variable)
 target/release/desktop-shell                               # by hand, same variable
+target/release/desktop-shell --zoom-sweep                  # per-scale draw cost, headless
+target/release/desktop-shell --auto-zoom --frame-log       # per-frame cost in the window
 ```
 
 ### Gate results (Apple M5, Metal, macOS, 2026-11-30)
@@ -86,7 +94,7 @@ few wrong frames would hide among 229.
 
 | Measure | Value |
 | --- | --- |
-| Release binary (`target/release/desktop-shell`) | 26.6 MB; 22.6 MB stripped. Includes 4.1 MB of fixture fonts that the app will not embed. |
+| Release binary (`target/release/desktop-shell`) | 28.7 MB; 24.7 MB stripped (26.6 / 22.6 MB before the UI font). Includes 4.1 MB of fixture fonts that the app will not embed, and the 2.0 MB UI font, a second copy of the fixture's Noto Sans in the spike. |
 | RSS, window open, no board (`--empty`) | 85–86 MB |
 | RSS, both tabs loaded and drawn (229 + 12 frames) | 395–431 MB (peak while loading 400–424 MB) |
 | RSS, window hidden (surface and board target released) | 298–511 MB; unstable on macOS, re-measure in phase 5 |
@@ -104,6 +112,73 @@ browser table: pan at Fit draw p50 14.0 ms, at 100% 6.9 ms, on the 2026-11-26 sy
 fixture (225 screens + 4 masters). Machine (M3 Pro),
 metric (worker encode + submit during a pan, no GPU wait) and fixture differ from this
 spike, so the numbers are not directly comparable.
+
+### Findings from the first manual run (2026-11-30)
+
+#### UI text
+
+Every egui string (tabs, buttons, IME field and panel, bottom bar) drew as tofu boxes;
+the board text drawn by Vello was correct (headless `--parity` images at 100% read
+normally and match `vello_cpu`). Cause: egui 0.37 has no default features, so without
+`default_fonts` `FontDefinitions::default()` is `FontDefinitions::empty()` and no family
+has a font. Fix: `ui_fonts.rs` installs `renderer/fonts/NotoSans.ttf` (OFL, already the
+bundled fallback face) for the proportional and monospace families; a unit test checks
+glyph coverage for the UI strings and Vietnamese (`tiếng Việt`, `Đường`, `ỹ ậ ữ`). Not a
+system font, as the portability rule requires.
+
+#### Zoom band
+
+Reported: zooming is smooth at small zoom, stutters past some zoom, and is smooth again
+further in. `--zoom-sweep` (2880 × 1800, DPR 2, zoom steps of 10% around the canvas
+center, Fit 1.17% to 400%) locates it between about 5% and 45% zoom (device scale
+0.1–0.9), where the board first fills the canvas: 3–56 frames, 80–2,600 clip layers and,
+from about 9.5% (text above the 4 device px greeking threshold), 2,600–28,000 glyphs in
+view.
+
+Two causes, measured separately:
+
+1. **`vello_gpu` layer textures that only grow (spike-side, fixed).** `vello_gpu`
+   starts its intermediate layer textures at 512 px and grows them to the largest layer
+   drawn so far (`LayersConfig::min_texture_size`). Zooming in from Fit, the band's
+   many layers do not fit 512 px pages, so `Renderer::render` schedules many rounds per
+   frame until a later, larger zoom has grown the pages. The proof is that the same view
+   costs about 3× more before than after: in one process, a second sweep over the same
+   scales is cheap (512 px, band mean of repeats 67–72 ms in pass 1, 40 ms in pass 2, same
+   draw stats), and at 8.6% zoom eight repeats cost render submit 11–13 + GPU 25–31 ms in
+   pass 1 against 2.5–3.5 + 3.4–5.7 ms in pass 2. The first draw at a newly reached size
+   also reallocates the pages: 137–410 ms spikes at 5.9% and 9.5%. Fix: the renderer
+   bridge builds the renderer with `Renderer::new_with` and a 2048 px minimum (in a
+   probe, 1024 px halved the effect and 4096 px was slower again).
+2. **Encode cost of what is in view (engine-side, not fixed here).** What remains in the
+   band is `draw` encode (CPU): glyph outlines for 10,000–28,000 glyphs and the nodes of
+   the frames in view, 20–52 ms at 12–30% zoom on a loaded machine. The glyph atlas
+   (`--text atlas`) roughly halved encode there in an earlier sweep; node LOD is Task 52's
+   subject.
+
+Pass 1 of `--zoom-sweep`, median of three repeats (total = encode + render submit + GPU
+wait, ms), two runs each on the same machine with load average 17–20 (other agents
+building), so absolute values are high and noisy; compare columns, not with gate 4:
+
+| Zoom | Frames / layers / glyphs | 512 px (before): first, repeat | 2048 px (after): first, repeat |
+| --- | --- | --- | --- |
+| 1.17% (Fit) | 229 / 11,857 / 0 | 56–92, 45–73 | 100–109, 66–77 |
+| 5.9% | 48 / 2,377 / 1,263 | 137–178, 53–61 | 29–35, 28–33 |
+| 9.5% | 32 / 1,541 / 3,335 | 393–410, 89–96 | 29–36, 26–46 |
+| 12.7% | 30 / 955 / 21,915 | 87–98, 85–103 | 60–63, 53–65 |
+| 22.4% | 8 / 372 / 17,306 | 69–86, 61–71 | 45–59, 51–64 |
+| 43.7% | 3 / 80 / 2,635 | 33–41, 35–36 | 18–20, 19 |
+| 103% | 2 / 19 / 354 | 19–21, 12–21 | 10, 10 |
+
+Band 5–45% (23 steps): mean repeat 67–72 → 37–44 ms, worst first draw 393–410 → 76–84
+ms, steps over 33 ms 23 → 11–16. At Fit the 2048 px pages cost the same to about 10 ms
+more render submit in these noisy runs (a 512 px renderer that has once zoomed in has
+grown its pages and pays the same there). In the window (`--auto-zoom --frame-log`, 3%
+steps, 203 frames; the window was on another Space, so the surface was occluded and these
+are CPU times only): 5–45% mean frame interval 19.2 → 11.5 ms (render submit 9.5 → 2.1
+ms), frames over 33 ms 1 → 0; board texture reallocations stayed at 3 (the initial 1 × 1
+target and the first layout), so the board texture is not a cause. Peak RSS of those runs
+568 MB (512 px) and 458 MB (2048 px): no measurable growth. Parity is unchanged (same
+diff numbers as gate 1). Evidence logs stay outside the repository.
 
 ### Dependencies added by the spike
 
@@ -130,7 +205,8 @@ MIT OR Apache-2.0) or a platform crate.
 Cost of egui in the tree: `epaint` brings its own text stack (`harfrust` 0.12,
 `skrifa` 0.44, `vello_cpu` 0.2 for glyph rasterizing) beside ours (`harfrust` 0.15,
 `vello_cpu` 0.4), plus two `objc2` majors through `winit` 0.30 and `accesskit_macos`.
-egui uses its own bundled fonts, not system fonts.
+egui 0.37 bundles no font by default; the spike gives it the repository's Noto Sans
+(see "UI text"), never a system font.
 
 ### Open items for phases 2–4
 
@@ -138,13 +214,22 @@ egui uses its own bundled fonts, not system fonts.
   viewer"; rewording it for the native window needs the user's approval (not changed).
 - Phase 3: tray menu actions (status line, Copy MCP URL, MCP toggle, Settings), check that Cmd+Q
   and logout save the session (the spike saves it in `exiting`; not exercised), single instance, keychain, launch at login, the locked-root
-  flow; feed our bundled fonts to egui so UI text uses the same faces; hit test and
+  flow; one embedded copy of the UI font (the spike holds two, see Numbers); hit test and
   inspector on the existing `Model` API; `vello_cpu` fallback when no adapter is found.
 - Phase 3: decide the hidden-window memory policy from phase 5 numbers (the spike only
   releases the surface and the board target).
 - Phase 4 (after Task 52 PR 1 is on `main`): rebase; LOD fields in `View`; port the
   screen-based LOD threshold from `web/src/engine/lodSetting.ts`; any `engine-wasm`
   change for a native host boundary; re-run the parity gate with LOD on.
+- Phase 4: the zoom band's remaining cost is engine encode (glyph outlines and nodes in
+  view, "Zoom band" cause 2): re-run `--zoom-sweep` with Task 52 LOD and decide on the
+  glyph atlas (`GpuText::Atlas`) for the window, with its parity cost.
+- Phase 4 / browser viewer: `crates/engine-wasm/src/web/webgpu.rs` builds its
+  `vello_gpu::Renderer` with `Renderer::new` (512 px layer textures), so the browser's
+  WebGPU path likely has the same warm-up band; not measured in the browser. A larger
+  `LayersConfig::min_texture_size` there belongs to the engine owner (outside this
+  spike's scope), measured on the browser board first.
+- Phase 5: memory of 2048 px layer pages while hidden (the spike keeps the renderer).
 - Later port: tray on Linux needs `libappindicator` (GTK) or the `ksni` feature; check
   the spike for Linux and Windows once those targets are available.
 - Manual checks still owed on macOS (see the next section).
@@ -162,3 +247,8 @@ egui uses its own bundled fonts, not system fonts.
    keeps running (`event hidden` in the output). Pick "Open window" from the menu-bar ring
    icon: the same tab and camera come back. Pick "Quit FAgent spike": the process exits
    and `spike-session.json` appears in the config directory.
+4. UI text and zoom: every label, the IME field (with Vietnamese text) and the bottom bar
+   read as text, not boxes. Pinch-zoom from Fit to about 50% on the large board with the
+   window in front: the 5–45% band should no longer hitch on first reach; start with
+   `--frame-log` to see per-frame times, and with `--layer-texture-min 512` to compare
+   with the `vello_gpu` default.
