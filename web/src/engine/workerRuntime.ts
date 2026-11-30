@@ -232,12 +232,18 @@ export function engineRuntime(deps: RuntimeDeps) {
       tick();
       // A camera the cap held back: no animation frame runs while frames compute, so the
       // next opportunity would be the next yield, after the next frame's computation (up to
-      // seconds). Wait out the rest of the cap's budget instead and draw it first. An
-      // animation frame can draw it during the wait: ask the cap again, so a camera that
-      // arrived after that draw is not drawn twice within one budget.
-      if (dirty && urgent && backend) {
-        await deps.delay(cap.wait(deps.now()));
-        if (dirty && urgent && cap.allows(deps.now())) render(false, deps.now(), true);
+      // seconds). Wait out the rest of the cap's budget instead and draw it first. Ask the
+      // cap again after each wait: an animation frame can draw the camera meanwhile (a camera
+      // that arrives after it waits a new budget), and a shorter frame interval measured
+      // meanwhile, or an early timer, leaves part of the budget still due. A failed draw or a
+      // detach (no backend) ends the loop.
+      while (dirty && urgent && backend) {
+        const wait = cap.wait(deps.now());
+        if (!wait) {
+          render(false, deps.now(), true);
+          break;
+        }
+        await deps.delay(wait);
       }
     },
   });
