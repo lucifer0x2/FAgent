@@ -15,12 +15,22 @@
 // of camera updates at Fit get an image, latency p95 ≤ 50 ms; `?lodPx=0` is reported as the
 // full-detail reference and not judged. A first, unmeasured load per board (cold scene cache)
 // reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
-// Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0] [--strict]
-//   Every row but `--lod 0` is judged; it also fails when the engine reports a threshold other
-//   than the requested one, the last camera of a gesture is never drawn, or the worker's draw
-//   history (newest draws only) no longer covers a whole gesture.
+// Each zoom also reports per-band draw statistics (engine-bands.mjs, Task 53 phase 0).
+// Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0]
+//     [--text outlines,atlas,bars] [--order lod|text|reverse] [--strict]
+//   Every outlines row but `--lod 0` is judged; it also fails when the engine reports a
+//   threshold other than the requested one, the last camera of a gesture is never drawn, or
+//   the worker's draw history (newest draws only) no longer covers a whole gesture.
+//   --text (default outlines): any name of TEXT_MODES in engine-bands.mjs, e.g. `atlas`
+//   (?glyphAtlas=1), `bars` (?engineDebug=1&greekBelowPx=inf) or the Task 53 phase 1 policies
+//   (`c8band`, `words`, `fBars`, …); every mode but outlines adds reference rows per
+//   threshold, never judged. A row whose engine does not report the requested text mode fails.
+//   --order: `lod` (default) runs the rows in `--lod` order (values may repeat, e.g.
+//   `--lod 32,default,32`), each with every `--text` mode; `text` runs each text mode across
+//   the `--lod` list; `reverse` runs the `lod` order last to first.
 //   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, draw
-//   history, backend other than WebGPU) or when no row was judged.
+//   history, backend other than WebGPU), when any row reports other text settings than
+//   requested, or when no row was judged.
 // Build first: the harness uses what is on disk and does not rebuild either input.
 //   cargo build --release --locked -p fagent-server   (target/release/fagent-server; without
 //     it the debug server is used, or set REPAINT_SERVER_BIN)
@@ -40,6 +50,17 @@ import { killBackends, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch } from "./engine-support.mjs";
 import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
+import {
+  bandLines,
+  bandStats,
+  EVENT_MS,
+  movingSplit,
+  paced,
+  pacedZoom,
+  textMismatch,
+  textModes,
+  textQuery,
+} from "./engine-bands.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-lod");
@@ -52,13 +73,23 @@ const { values: args } = parseArgs({
   options: {
     boards: { type: "string", default: "50k,200k" },
     lod: { type: "string", default: "32,default,0" },
+    text: { type: "string", default: "outlines" },
+    order: { type: "string", default: "lod" },
     "pan-events": { type: "string", default: "120" },
     "zoom-events": { type: "string", default: "300" },
     strict: { type: "boolean", default: false },
   },
 });
-const EVENT_MS = 1000 / 60;
-const WHEEL_SPEED = 0.0012; // useCanvasTransform.ts: zoom factor exp(-deltaY × speed)
+const TEXTS = textModes(args.text);
+const LODS = args.lod.split(",").filter(Boolean);
+/** `[lod, text]` per measured row of a board, in `--order`. */
+const ROWS = (() => {
+  if (args.order === "text") return TEXTS.flatMap((text) => LODS.map((lod) => [lod, text]));
+  const rows = LODS.flatMap((lod) => TEXTS.map((text) => [lod, text]));
+  if (args.order === "reverse") return rows.reverse();
+  if (args.order === "lod") return rows;
+  throw new Error(`--order ${args.order}: lod, text or reverse`);
+})();
 const AC = { drawP95: 16.7, target: 12, images: 0.95, latencyP95: 50 };
 
 const pct = (values, p) => {
@@ -115,17 +146,6 @@ const PROBE = () => {
     }
   };
 };
-
-/** `count` sends, one every EVENT_MS from now (node clock); then the trailing draw settles. */
-async function paced(page, count, send) {
-  const start = performance.now();
-  for (let i = 0; i < count; i++) {
-    const wait = start + i * EVENT_MS - performance.now();
-    if (wait > 1) await new Promise((resolve) => setTimeout(resolve, wait));
-    await send(i);
-  }
-  await page.waitForTimeout(500);
-}
 
 /** Camera updates and images since page time `from`, and worker draws between two marks. */
 function gesture(probe, status, from, workerFrom, workerTo) {
@@ -273,7 +293,7 @@ async function drawnStatus(page, label) {
   }
 }
 
-async function measure(context, base, board, lod) {
+async function measure(context, base, board, lod, text) {
   const page = await context.newPage();
   page.setDefaultTimeout(900_000);
   const errors = [];
@@ -289,14 +309,16 @@ async function measure(context, base, board, lod) {
     frame: ":all:",
     renderer: "vello",
     ...(lod === "default" ? {} : { lodPx: lod }),
+    ...textQuery(text),
   });
+  const label = `${board.name} lod=${lod}${text === "outlines" ? "" : ` text=${text}`}`;
   const started = Date.now();
   await page.goto(`${base}/?${query}`);
   await page.getByText(`Scene r${board.revision}`, { exact: true }).waitFor();
   const loadMs = Date.now() - started;
   const status = () => page.evaluate(() => window.fagentEngine.status());
   const now = () => page.evaluate(() => performance.now());
-  const fitStatus = await drawnStatus(page, `${board.name} lod=${lod} at Fit`);
+  const fitStatus = await drawnStatus(page, `${label} at Fit`);
   const box = await page.locator(".canvas-host").boundingBox();
   const cx = box.x + box.width / 2,
     cy = box.y + box.height / 2;
@@ -326,14 +348,10 @@ async function measure(context, base, board, lod) {
 
   // Zoom from Fit to 100%: equal wheel steps whose product is 1 / (Fit zoom).
   await page.mouse.move(cx, cy);
-  const fitZoom =
-    (await drawnStatus(page, `${board.name} lod=${lod} after the pan`)).lastRender.scale / 2;
-  const steps = Number(args["zoom-events"]);
-  // The page sees a CDP wheel delta divided by the device scale factor (2).
-  const deltaY = (2 * Math.log(fitZoom)) / (steps * WHEEL_SPEED);
+  const fitZoom = (await drawnStatus(page, `${label} after the pan`)).lastRender.scale / 2;
   from = await now();
   workerFrom = (await status()).now;
-  await paced(page, steps, () => page.mouse.wheel(0, deltaY));
+  const deltaY = await pacedZoom(page, fitZoom, Number(args["zoom-events"]));
   after = await status();
   const zoom = gesture(
     await page.evaluate(() => window.__lodProbe),
@@ -344,8 +362,16 @@ async function measure(context, base, board, lod) {
   );
   const zoomLabel = (await page.locator(".zoom-controls").innerText()).replace(/\s+/g, " ").trim();
   await page.close();
+  const split = movingSplit(after.renders, workerFrom, after.now);
   return {
     lod,
+    text,
+    textMode: fitStatus.textMode,
+    // JSON has no Infinity: "inf" means every line as bars; null is the engine default.
+    greekBelowPx: fitStatus.greekBelowPx === Infinity ? "inf" : fitStatus.greekBelowPx,
+    textLod: after.textLod ?? null,
+    // Null when the engine draws the requested text mode before and after the zoom.
+    textMismatch: textMismatch(text, fitStatus) ?? textMismatch(text, after),
     collapseBelowPx: fitStatus.lod?.collapseBelowPx,
     backend: fitStatus.backend,
     pacing: fitStatus.pacing,
@@ -359,7 +385,11 @@ async function measure(context, base, board, lod) {
       deltaY: Math.round(deltaY * 100) / 100,
       endLabel: zoomLabel,
       lastRender: pick(after.lastRender),
+      bands: bandStats(after.renders, workerFrom, after.now),
+      ...(split ? { bandsMoving: split.moving, bandsRest: split.rest } : {}),
     },
+    // Engine text cache after the zoom (`{entries, bytes, hits, misses, evictions}`), if any.
+    textCache: after.textCache ?? null,
     notes,
     errors,
   };
@@ -369,9 +399,10 @@ async function measure(context, base, board, lod) {
  * AC 6 for one row. The requested threshold decides: `?lodPx=0` (full detail) is the
  * reference and not judged; every other row is, and fails when the engine reports a
  * threshold other than the one requested (0 for the default N means LOD never applied).
+ * Rows with another text mode than outlines (atlas, bars) are references too.
  */
 function judge(row) {
-  if (row.lod === "0") return { judged: false };
+  if (row.lod === "0" || row.text !== "outlines") return { judged: false };
   const n = row.collapseBelowPx;
   const checks = {
     lodApplied:
@@ -403,12 +434,28 @@ function print(board, row, verdict) {
           .map(([name]) => name)
           .join(",")}`
     : "reference";
+  const text =
+    row.text === "outlines"
+      ? ""
+      : ` text=${row.text} (${row.textMode}, greek below ${row.greekBelowPx ?? "default"} px` +
+        `${row.textLod ? `, textLod ${JSON.stringify(row.textLod)}` : ""})`;
+  const split = row.zoom.bandsMoving
+    ? `\n    while moving:\n${bandLines(row.zoom.bandsMoving, "      ").join("\n")}` +
+      `\n    at rest:\n${bandLines(row.zoom.bandsRest, "      ").join("\n")}`
+    : "";
+  const extra =
+    (row.textMismatch ? `\n  TEXT MISMATCH: ${row.textMismatch}` : "") +
+    (row.textCache ? `\n  text cache: ${JSON.stringify(row.textCache)}` : "");
   console.log(
-    `${board.name} lod=${row.lod} (N ${row.collapseBelowPx} px, ${row.backend}, cap ${row.pacing?.maxDrawHz}/s, frame ${row.pacing?.frameMs} ms, load ${row.loadMs} ms) ${status}${row.notes.length ? `\n  notes: ${row.notes.join(" | ")}` : ""}\n` +
+    `${board.name} lod=${row.lod}${text} (N ${row.collapseBelowPx} px, ${row.backend}, cap ${row.pacing?.maxDrawHz}/s, frame ${row.pacing?.frameMs} ms, load ${row.loadMs} ms) ${status}${row.notes.length ? `\n  notes: ${row.notes.join(" | ")}` : ""}\n` +
       `  fit: visited ${row.fit?.visited}, collapsed ${row.fit?.collapsed}, layers ${row.fit?.layers}, encode ${row.fit?.encodeMs} + submit ${row.fit?.submitMs} ms\n` +
       `  pan at Fit: ${cell(row.pan)}\n` +
       `  zoom Fit→100% (${row.zoom.fitZoom} → ${row.zoom.endLabel}): ${cell(row.zoom)}\n` +
-      `    slowest zoom draws (ms @ device scale): ${row.zoom.slowest?.map((d) => `${d.ms}@${d.scale}`).join(", ") ?? "n/a"}`,
+      `    slowest zoom draws (ms @ device scale): ${row.zoom.slowest?.map((d) => `${d.ms}@${d.scale}`).join(", ") ?? "n/a"}\n` +
+      `    zoom by device-scale band (engine encode/submit):\n` +
+      bandLines(row.zoom.bands, "      ").join("\n") +
+      split +
+      extra,
   );
 }
 
@@ -470,16 +517,18 @@ try {
       `${name} cold load: ${cold.loadMs} ms on ${cold.backend}${cold.notes.length ? ` (${cold.notes.join(" | ")})` : ""}`,
     );
     const rows = [];
-    for (const lod of args.lod.split(",")) {
-      const row = await measure(context, viewer.url, board, lod);
+    for (const [lod, text] of ROWS) {
+      const row = await measure(context, viewer.url, board, lod, text);
       row.verdict = judge(row);
       if (row.verdict.judged) judgedRows++;
       if (row.verdict.judged && !row.verdict.pass) failed = true;
+      // A reference row drawn with other text settings than requested measures nothing.
+      if (row.textMismatch) failed = true;
       print(board, row, row.verdict);
       rows.push(row);
     }
     await context.close();
-    summary.boards.push({ ...board, cold, rows });
+    summary.boards.push({ ...board, cold, order: args.order, rows });
   }
   // A run that judged nothing (only `--lod 0`) proves nothing: it is not a pass.
   if (!judgedRows) failed = true;

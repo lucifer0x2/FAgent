@@ -10,6 +10,23 @@ export type Backend = "webgpu" | "webgl2" | "cpu";
  */
 export type GpuFault = "blank" | "throw" | "error";
 
+/**
+ * How the engine draws glyphs: outlines (default, same glyphs as vello_cpu), the experimental
+ * vello_gpu glyph atlas (`?glyphAtlas=1`) or glifo glyph runs without the atlas (debug:
+ * `?engineDebug=1&glyphRun=1`, Task 53).
+ */
+export type TextMode = "outlines" | "atlas" | "glyph-run";
+
+/** Debug text settings (`?engineDebug=1`, measurement only), sent with each attach when set. */
+export interface TextDebug {
+  /** `greekBelowPx=`: text below this many device px as bars. */
+  greekBelowPx?: number;
+  /** `textLod=`: text LOD policy JSON for `engine.set_text_lod` (Task 53 phase 1). */
+  textLod?: string;
+  /** `textRestMs=`: rest delay after the last camera for a `whileMoving` policy, ms. */
+  textRestMs?: number;
+}
+
 /** The frame summary the engine returns instead of its scene (`crates/engine-wasm`). */
 export interface EngineSummary {
   projectId: string;
@@ -68,15 +85,15 @@ export interface NodeBounds {
 
 export type PageMessage =
   /** Draw with `backend` on a fresh worker canvas; images come back as `drawn`. */
-  | {
+  | ({
       type: "attach";
       backend: Backend;
-      textMode: "outlines" | "atlas";
+      textMode: TextMode;
       /** Debug: applied to a WebGPU surface before its present probe. */
       fault?: GpuFault;
       /** Camera redraws per second (`drawPacing.ts`); 0 = every frame; default 60. */
       maxDrawHz?: number;
-    }
+    } & TextDebug)
   | {
       type: "sync";
       generation: number;

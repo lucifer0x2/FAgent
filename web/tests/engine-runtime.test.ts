@@ -46,6 +46,16 @@ test("Vello (WebGPU) is the default; canvas2d, server scenes, webgl2 and cpu ove
   assert.equal(rendererChoice("?engineDebug=1&gpuFault=blank", storage(null)).gpuFault, "blank");
   assert.equal(rendererChoice("?gpuFault=blank", storage(null)).gpuFault, undefined);
   assert.equal(rendererChoice("?engineDebug=1&gpuFault=bogus", storage(null)).gpuFault, undefined);
+  // Debug greeking threshold: only with engineDebug=1; `inf` or a finite number ≥ 0.
+  const greek = (search: string) => rendererChoice(search, storage(null)).greekBelowPx;
+  assert.equal(greek("?engineDebug=1&greekBelowPx=inf"), Infinity);
+  assert.equal(greek("?engineDebug=1&greekBelowPx=Infinity"), Infinity);
+  assert.equal(greek("?engineDebug=1&greekBelowPx=12.5"), 12.5);
+  assert.equal(greek("?engineDebug=1&greekBelowPx=0"), 0);
+  assert.equal(greek("?greekBelowPx=inf"), undefined);
+  for (const bad of ["-1", "abc", "", "NaN"])
+    assert.equal(greek(`?engineDebug=1&greekBelowPx=${bad}`), undefined, bad);
+  assert.equal("greekBelowPx" in rendererChoice("?engineDebug=1", storage(null)), false);
   assert.equal(
     rendererChoice("", { getItem: () => { throw new Error("blocked"); } }).renderer,
     "vello",
@@ -543,6 +553,36 @@ test("worker: by default the canvas is exactly the viewport; it applies the rati
   await handle({ type: "overscan", ratio: 0.1 });
   await handle({ type: "overscan", ratio: 0 });
   assert.deepEqual(cameras.at(-1), [2, 10, -20, 1000, 800]);
+});
+
+test("worker: each render in the history carries its report; status names the text settings", async () => {
+  type Status = { renders: number[][]; textMode: string; greekBelowPx: number | null };
+  const status = async (handle: ReturnType<typeof runtime>["handle"], posted: unknown[]) => {
+    await handle({ type: "status", id: 1 });
+    return (posted.at(-1) as { value: Status }).value;
+  };
+  const camera = { scale: 0.4, tx: 0, ty: 0, width: 100, height: 80 };
+  const debug = runtime(fakeModule().module);
+  await debug.handle({ type: "camera", camera });
+  await debug.handle({
+    type: "attach",
+    backend: "webgpu",
+    textMode: "atlas",
+    greekBelowPx: Infinity,
+  });
+  debug.flush();
+  const value = await status(debug.handle, debug.posted);
+  const [at, ms, scale, encode, submit, glyphs, greeked, collapsed] = value.renders.at(-1)!;
+  assert.ok(Number.isFinite(at) && Number.isFinite(ms), "[at, ms] keep their place");
+  assert.deepEqual([scale, encode, submit, glyphs, greeked, collapsed], [0.4, 3.14, 0.5, 1200, 7, 3]);
+  assert.equal(value.textMode, "atlas");
+  assert.equal(value.greekBelowPx, Infinity);
+  // Without the debug flag nothing is sent: the engine default applies.
+  const plain = runtime(fakeModule().module);
+  await plain.attach("webgpu");
+  const defaults = await status(plain.handle, plain.posted);
+  assert.equal(defaults.textMode, "outlines");
+  assert.equal(defaults.greekBelowPx, null);
 });
 
 test("worker: the canvas is the viewport plus the overscan margin, clamped to the backend", async () => {

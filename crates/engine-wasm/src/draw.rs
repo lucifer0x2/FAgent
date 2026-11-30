@@ -2,9 +2,12 @@
 //! box with the same soft drop shadow the Canvas2D board draws), then the scene through
 //! the shared encoder with culling and zoom-dependent level of detail (Task 29 P0).
 use crate::model::Model;
+use crate::text_policy::{TextLarge, TextPolicy, TextSmall};
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect, Shape, Vec2};
 use fagent_paint_vello::vello_common::peniko::Color;
-use fagent_paint_vello::{encode_prepared, EncodeOptions, Painter, Shadows, StandIn};
+use fagent_paint_vello::{
+    band_scale, encode_prepared, EncodeOptions, Large, Painter, Shadows, Small, StandIn, TextLod,
+};
 use serde::Serialize;
 
 /// Node collapse is off at and above this device scale, so 100%-ish zooms stay exact.
@@ -38,6 +41,11 @@ pub struct View {
     /// Experiment only (bench): skip clips that cannot cut with LOD off too, export
     /// views included. Not byte-identical, so the viewer ties elision to LOD being on.
     pub elide_clips_always: bool,
+    /// Text level of detail (`set_text_lod`, debug flag only): applies below
+    /// [`LOD_GATE_SCALE`] and, with `while_moving`, only while `moving`; default = off.
+    pub text: TextPolicy,
+    /// The camera is in a gesture (`set_camera_moving`).
+    pub moving: bool,
 }
 
 impl Default for View {
@@ -54,6 +62,8 @@ impl Default for View {
             collapse_below_px: 0.0,
             stand_in: StandIn::Coverage,
             elide_clips_always: false,
+            text: TextPolicy::default(),
+            moving: false,
         }
     }
 }
@@ -95,6 +105,60 @@ impl View {
         )
     }
 
+    /// The text policy applies to this draw: it is not the default, the device scale is
+    /// under [`LOD_GATE_SCALE`], and the camera moves if the policy asks for that.
+    pub fn text_applies(&self) -> bool {
+        !self.text.is_off()
+            && self.scale > 0.0
+            && self.scale < LOD_GATE_SCALE
+            && (!self.text.while_moving || self.moving)
+    }
+
+    /// GPU glyph atlas ppem snap step in octaves for this draw (0 = exact ppem).
+    pub fn atlas_ppem_step(&self) -> f64 {
+        if self.text_applies() {
+            self.text.atlas_ppem_step
+        } else {
+            0.0
+        }
+    }
+
+    /// The greeking threshold and encoder text options for this draw: the view's own
+    /// threshold and [`TextLod::OFF`] unless [`View::text_applies`].
+    ///
+    /// While the policy applies the threshold is `max(belowPx, greek_below_px)`: a policy
+    /// only greeks more than the view does (a `?greekBelowPx=` row keeps its own threshold
+    /// as the floor), so below the gate text never shows more detail than the default path
+    /// shows at the gate, and a band decision with any `belowPx` changes only towards
+    /// detail across it. Status echoes the requested `belowPx`. Known prototype limit:
+    /// word bars still turn into line bars at the gate (the default path draws line bars).
+    pub fn text_lod(&self) -> (f64, TextLod) {
+        if !self.text_applies() {
+            return (self.greek_below_px, TextLod::OFF);
+        }
+        let band = band_scale(self.scale);
+        let lod = TextLod {
+            small: match self.text.small {
+                TextSmall::Bars => Small::Bars,
+                TextSmall::Words => Small::WordBars,
+            },
+            large: match self.text.large {
+                TextLarge::Outlines => Large::Outlines,
+                TextLarge::BandGlyphs => Large::BandGlyphs { band_scale: band },
+                TextLarge::LinePaths => Large::LinePaths,
+                // Without a step it is plain outlines.
+                TextLarge::SnappedOutlines if self.text.atlas_ppem_step > 0.0 => {
+                    Large::SnappedOutlines {
+                        ppem_step: self.text.atlas_ppem_step,
+                    }
+                }
+                TextLarge::SnappedOutlines => Large::Outlines,
+            },
+            decision_scale: if self.text.band { band } else { 0.0 },
+        };
+        (self.text.below_px.max(self.greek_below_px), lod)
+    }
+
     pub fn shadows(&self) -> Shadows {
         if self.scale < self.analytic_shadows_below {
             Shadows::Analytic
@@ -108,14 +172,16 @@ impl View {
     /// decision, 2026-11-30: not byte-identical, so never with LOD off).
     pub fn options(&self) -> EncodeOptions {
         let (collapse_below_px, lod_scale) = self.lod();
+        let (greek_below_px, text) = self.text_lod();
         EncodeOptions {
             shadows: self.shadows(),
             viewport: Some(self.device()),
-            greek_below_px: self.greek_below_px,
+            greek_below_px,
             collapse_below_px,
             lod_scale,
             stand_in: self.stand_in,
             elide_clips: self.lod_on() || self.elide_clips_always,
+            text,
         }
     }
 }
@@ -254,6 +320,45 @@ mod tests {
                 "{scale}"
             );
         }
+    }
+
+    #[test]
+    fn the_atlas_ppem_step_reaches_the_painter_only_while_the_policy_applies() {
+        let policy = |json: &str| TextPolicy::parse(json).unwrap();
+        let step = |text: TextPolicy, scale: f64, moving: bool| {
+            View {
+                scale,
+                text,
+                moving,
+                ..View::default()
+            }
+            .atlas_ppem_step()
+        };
+        let b = policy(r#"{"atlasPpemStep":0.125}"#);
+        let f = policy(r#"{"atlasPpemStep":0.25,"whileMoving":true}"#);
+        assert_eq!(View::default().atlas_ppem_step(), 0.0);
+        assert_eq!(step(TextPolicy::default(), 0.3, true), 0.0);
+        assert_eq!(step(b, 0.3, false), 0.125);
+        assert_eq!(step(b, 0.5, false), 0.0);
+        assert_eq!(step(b, 2.0, true), 0.0);
+        assert_eq!(step(f, 0.3, false), 0.0);
+        assert_eq!(step(f, 0.3, true), 0.25);
+        // The native proxy draws snapped outlines with the same step; none without one.
+        let snap = policy(r#"{"large":"snappedOutlines","atlasPpemStep":0.25}"#);
+        let v = View {
+            scale: 0.3,
+            text: snap,
+            ..View::default()
+        };
+        assert_eq!(
+            v.options().text.large,
+            Large::SnappedOutlines { ppem_step: 0.25 }
+        );
+        let v = View {
+            text: policy(r#"{"large":"snappedOutlines"}"#),
+            ..v
+        };
+        assert_eq!(v.options().text.large, Large::Outlines);
     }
 
     #[test]

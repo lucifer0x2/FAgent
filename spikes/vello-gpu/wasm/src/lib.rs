@@ -347,6 +347,7 @@ impl Demo {
             scene: &mut self.gpu,
             resources,
             text: self.text,
+            ppem_step: 0.0,
         };
         let stats = encode(&mut painter, scene, &mut self.paint, camera, options);
         let t1 = now();

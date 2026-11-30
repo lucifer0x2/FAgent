@@ -8,7 +8,8 @@ use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
 use crate::resources::{Image, Resources};
 use crate::shadow::{self, Shadows};
-use crate::{cull, stroke, text};
+use crate::text_lod::{self, TextLod};
+use crate::{cull, stroke};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
 use vello_common::kurbo::{Affine, BezPath, Rect};
@@ -49,7 +50,7 @@ impl PaintScene {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EncodeOptions {
     pub shadows: Shadows,
     /// Device-px rect being drawn; subtrees whose extent misses it are skipped.
@@ -70,6 +71,9 @@ pub struct EncodeOptions {
     /// its clip shape. Not guaranteed byte-identical (antialiasing at touching edges,
     /// layer compositing rounding), so the viewer gates it like collapsing.
     pub elide_clips: bool,
+    /// Viewer-only text level of detail (Task 53 prototypes); [`TextLod::OFF`] draws
+    /// today's bars and outlines, and export always uses it.
+    pub text: TextLod,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -319,21 +323,27 @@ impl Encoder<'_> {
             }
         }
         match n.kind.as_str() {
-            "text" => match n
-                .font_id
-                .as_ref()
-                .and_then(|f| self.resources.fonts.get_mut(f))
-            {
-                Some(_)
-                    if f64::from(n.font_size) * self.device_scale < self.options.greek_below_px =>
-                {
-                    self.stats.greeked += text::greek(p, n, c.fill, alpha);
+            "text" => {
+                let res = &mut *self.resources;
+                match n.font_id.as_ref().and_then(|f| res.fonts.get_mut(f)) {
+                    Some(font) => {
+                        let (glyphs, greeked) = text_lod::draw(
+                            p,
+                            n,
+                            c.fill,
+                            font,
+                            &mut res.text_cache,
+                            alpha,
+                            self.camera,
+                            self.device_scale,
+                            &self.options,
+                        );
+                        self.stats.glyphs += glyphs;
+                        self.stats.greeked += greeked;
+                    }
+                    None => self.placeholder(p, n, alpha),
                 }
-                Some(font) => {
-                    self.stats.glyphs += text::paint(p, n, c.fill, font, alpha, self.camera);
-                }
-                None => self.placeholder(p, n, alpha),
-            },
+            }
             "image" => match n
                 .asset_id
                 .as_ref()

@@ -1,5 +1,7 @@
 //! Fonts and images the encoder can draw, plus caches that persist across
-//! encodes: shaped lines and glyph outlines (shaping is the costly part of text).
+//! encodes: shaped lines and glyph outlines (shaping is the costly part of text), and
+//! the bounded text path cache of the viewer-only text level of detail.
+use crate::text_cache::{TextCache, TextCacheStats};
 use fagent_text::{DrawMemory, PathSink, ScalerFont};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -17,18 +19,35 @@ pub(crate) use crate::painter::Glyph;
 
 pub(crate) struct Font {
     font: fagent_text::Font,
+    /// Unique per bound face within its [`Resources`] (text cache keys).
+    pub(crate) serial: u32,
     /// Font-unit outlines (y up) by (glyph, size bits): optical size varies outlines.
     outlines: HashMap<(u32, u32), Option<Arc<BezPath>>>,
-    runs: HashMap<(String, u32, u32), Arc<[Glyph]>>,
+    /// Shaped lines by (size bits, letter-spacing bits), then line text: looked up with
+    /// the borrowed `&str`, so a hit allocates nothing.
+    runs: HashMap<(u32, u32), HashMap<Box<str>, Shaped>>,
+    next_run: u32,
     /// Decoded SFNT for backend glyph pipelines, and instance coordinates by size bits.
     pub(crate) data: FontData,
     coords: HashMap<u32, Arc<[i16]>>,
+}
+
+/// One shaped line: its glyphs and, for word bars, the x extent of each word.
+struct Shaped {
+    /// Unique per font; never reused while the font is bound.
+    id: u32,
+    glyphs: Arc<[Glyph]>,
+    /// Word extents, computed on the first [`Font::words`] call for this line (viewer
+    /// word bars only) and kept; the default path never computes them.
+    words: Option<Arc<[[f32; 2]]>>,
 }
 
 #[derive(Default)]
 pub struct Resources {
     pub(crate) fonts: BTreeMap<String, Font>,
     pub(crate) images: BTreeMap<String, Image>,
+    pub(crate) text_cache: TextCache,
+    next_font: u32,
 }
 
 impl Resources {
@@ -47,16 +66,36 @@ impl Resources {
 
     /// Binds an already verified face (e.g. from `fagent-paint-core` preparation).
     pub fn insert_font(&mut self, id: impl Into<String>, font: fagent_text::Font) {
+        self.next_font = self.next_font.wrapping_add(1);
         self.fonts.insert(
             id.into(),
             Font {
                 data: FontData::new(Blob::from(font.sfnt_bytes().to_vec()), 0),
                 font,
+                serial: self.next_font,
                 outlines: HashMap::new(),
                 runs: HashMap::new(),
+                next_run: 0,
                 coords: HashMap::new(),
             },
         );
+    }
+
+    /// Size and traffic of the viewer-only text path cache ([`crate::TextLod`]).
+    pub fn text_cache_stats(&self) -> TextCacheStats {
+        self.text_cache.stats()
+    }
+
+    /// Empties the text path cache and sets its caps (entries, estimated bytes).
+    pub fn set_text_cache_limits(&mut self, max_entries: usize, max_bytes: usize) {
+        self.text_cache.set_limits(max_entries, max_bytes);
+    }
+
+    /// Exchanges the text path cache with `cache` (measurement: each variant keeps its own
+    /// cache state and counters across interleaved draws). Keys hold font serials of this
+    /// `Resources`, so a cache only makes sense with the `Resources` it was filled by.
+    pub fn swap_text_cache(&mut self, cache: &mut TextCache) {
+        std::mem::swap(&mut self.text_cache, cache);
     }
 
     pub fn add_image(&mut self, id: impl Into<String>, image: Image) {
@@ -74,9 +113,50 @@ impl Resources {
 
 impl Font {
     pub(crate) fn run(&mut self, text: &str, size: f32, spacing: f32) -> Option<Arc<[Glyph]>> {
-        let key = (text.to_owned(), size.to_bits(), spacing.to_bits());
-        if let Some(run) = self.runs.get(&key) {
-            return Some(run.clone());
+        self.shaped(text, size, spacing, |s| s.glyphs.clone())
+    }
+
+    /// [`Font::run`] with the run's id (a text cache key).
+    pub(crate) fn run_with_id(
+        &mut self,
+        text: &str,
+        size: f32,
+        spacing: f32,
+    ) -> Option<(u32, Arc<[Glyph]>)> {
+        self.shaped(text, size, spacing, |s| (s.id, s.glyphs.clone()))
+    }
+
+    /// The x extent `[x0, x1]` of each word of the line (CSS px from the line origin):
+    /// runs of glyphs whose source character is not whitespace, from the shaping clusters.
+    /// Computed once per shaped line on first use (the line is positioned again for its
+    /// clusters), so drawing without word bars does no word work.
+    pub(crate) fn words(&mut self, text: &str, size: f32, spacing: f32) -> Option<Arc<[[f32; 2]]>> {
+        if let Some(words) = self.shaped(text, size, spacing, |s| s.words.clone())? {
+            return Some(words);
+        }
+        let run = self.font.positioned_run(text, size, spacing).ok()?;
+        let words: Arc<[[f32; 2]]> = word_spans(text, &run.glyphs).into();
+        let shaped = self
+            .runs
+            .get_mut(&(size.to_bits(), spacing.to_bits()))?
+            .get_mut(text)?;
+        shaped.words = Some(words.clone());
+        Some(words)
+    }
+
+    fn shaped<R>(
+        &mut self,
+        text: &str,
+        size: f32,
+        spacing: f32,
+        read: impl FnOnce(&Shaped) -> R,
+    ) -> Option<R> {
+        let lines = self
+            .runs
+            .entry((size.to_bits(), spacing.to_bits()))
+            .or_default();
+        if let Some(shaped) = lines.get(text) {
+            return Some(read(shaped));
         }
         let run = self.font.positioned_run(text, size, spacing).ok()?;
         let glyphs: Arc<[Glyph]> = run
@@ -88,8 +168,25 @@ impl Font {
                 y: g.y as f32,
             })
             .collect();
-        self.runs.insert(key, glyphs.clone());
-        Some(glyphs)
+        let shaped = Shaped {
+            id: self.next_run,
+            glyphs,
+            words: None,
+        };
+        self.next_run = self.next_run.wrapping_add(1);
+        let out = read(&shaped);
+        lines.insert(text.into(), shaped);
+        Some(out)
+    }
+
+    /// Shaped lines whose word extents were computed (tests: word work stays lazy).
+    #[cfg(test)]
+    pub(crate) fn word_spans_computed(&self) -> usize {
+        self.runs
+            .values()
+            .flat_map(HashMap::values)
+            .filter(|s| s.words.is_some())
+            .count()
     }
 
     /// Normalized variation coordinates of the instance used at `size` (optical size).
@@ -161,6 +258,34 @@ impl Font {
         self.outlines.insert(key, path.clone());
         path
     }
+}
+
+/// Word extents from a positioned run: consecutive glyphs whose cluster starts at a
+/// non-whitespace character, from the first glyph's x to the last one's x + advance.
+fn word_spans(text: &str, glyphs: &[fagent_text::PositionedGlyph]) -> Vec<[f32; 2]> {
+    let mut words = Vec::new();
+    let mut open: Option<[f64; 2]> = None;
+    for g in glyphs {
+        let space = text
+            .get(g.cluster as usize..)
+            .and_then(|s| s.chars().next())
+            .is_none_or(char::is_whitespace);
+        if space {
+            words.extend(open.take());
+            continue;
+        }
+        let (a, b) = (g.x, g.x + g.x_advance);
+        let (lo, hi) = (a.min(b), a.max(b));
+        open = Some(match open {
+            Some([x0, x1]) => [x0.min(lo), x1.max(hi)],
+            None => [lo, hi],
+        });
+    }
+    words.extend(open);
+    words
+        .into_iter()
+        .map(|[x0, x1]| [x0 as f32, x1 as f32])
+        .collect()
 }
 
 struct Sink(BezPath);

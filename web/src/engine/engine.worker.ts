@@ -90,7 +90,11 @@ const handle = engineRuntime({
   // GPU waits (attach, probes) poll on a timer: a MessageChannel loop would spin the worker.
   pollTask: () => new Promise((resolve) => setTimeout(resolve, 0)),
   // Rounded up: setTimeout truncates a fractional delay, which then ends before the cap allows.
-  delay: (ms) => new Promise((resolve) => setTimeout(resolve, Math.ceil(ms))),
+  delay: (ms, signal) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, Math.ceil(ms));
+      signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    }),
   every: (callback, ms) => {
     const timer = setInterval(callback, ms);
     return () => clearInterval(timer);

@@ -4,11 +4,15 @@
 use crate::color;
 use crate::painter::{GlyphRun, Painter};
 use crate::resources::Font;
+use crate::text_lod::ppem_snap_factor;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Color;
 
 /// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed.
+/// `ppem_step` > 0 (viewer prototype B's CPU proxy, never export) scales each outline
+/// about its glyph origin so the device ppem snaps to that step in octaves
+/// ([`crate::text_lod::ppem_snap_factor`]); 0 draws exactly as before.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -16,12 +20,19 @@ pub(crate) fn paint<P: Painter>(
     font: &mut Font,
     alpha: f32,
     camera: Affine,
+    ppem_step: f64,
 ) -> usize {
     let Some(c) = color::solid_color(fill, alpha) else {
         return 0;
     };
     let Some(scale) = font.scale(n.font_size) else {
         return 0;
+    };
+    // Off (0): `scale` is used untouched, so today's paths keep their bits.
+    let scale = if ppem_step > 0.0 {
+        scale * ppem_snap_factor(f64::from(n.font_size), camera, ppem_step)
+    } else {
+        scale
     };
     p.set_paint(c.into());
     let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
@@ -55,20 +66,27 @@ pub(crate) fn paint<P: Painter>(
                 }
             }
         }
-        if let Some(d) = &n.decoration {
-            p.set_transform(camera);
-            // JS Math.round ties toward +infinity, as in the Canvas2D painter.
-            let y = (ly + f64::from(d.offset) + 0.5).floor();
-            p.fill_rect(&Rect::new(
-                lx,
-                y,
-                lx + f64::from(l.width),
-                y + f64::from(d.thickness),
-            ));
-        }
+        decoration(p, n, lx, ly, f64::from(l.width), camera);
     }
     p.set_transform(camera);
     drawn
+}
+
+/// The line's underline or strike-through, if any, under `camera`.
+pub(crate) fn decoration<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    lx: f64,
+    ly: f64,
+    width: f64,
+    camera: Affine,
+) {
+    if let Some(d) = &n.decoration {
+        p.set_transform(camera);
+        // JS Math.round ties toward +infinity, as in the Canvas2D painter.
+        let y = (ly + f64::from(d.offset) + 0.5).floor();
+        p.fill_rect(&Rect::new(lx, y, lx + width, y + f64::from(d.thickness)));
+    }
 }
 
 /// Level-of-detail stand-in for text too small to read: one bar per line over the

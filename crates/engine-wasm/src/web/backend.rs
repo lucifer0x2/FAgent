@@ -349,6 +349,8 @@ impl Surface {
         scene: &mut vello_gpu::Scene,
     ) -> Result<(DrawStats, f64, f64), String> {
         let (w, h) = (self.canvas.width().max(1), self.canvas.height().max(1));
+        // Prototype B: 0 (exact ppem, today) unless the text policy applies to this draw.
+        let ppem_step = view.atlas_ppem_step() as f32;
         let t0 = now();
         match &mut self.backend {
             Backend::Cpu(c) => {
@@ -384,6 +386,7 @@ impl Surface {
                     scene,
                     resources: &mut g.resources,
                     text,
+                    ppem_step,
                 };
                 let stats = draw(&mut painter, model, view);
                 let t1 = now();
@@ -396,6 +399,7 @@ impl Surface {
                     scene,
                     resources: &mut g.resources,
                     text,
+                    ppem_step,
                 };
                 let stats = draw(&mut painter, model, view);
                 let t1 = now();

@@ -345,7 +345,27 @@ and so do server scenes (`?scene=server` or `fagent.scene`), which only Canvas2D
 explicit renderer wins over the scene choice and the query wins over storage. `?renderer=webgl2`
 and `?renderer=cpu` start further down the chain (testing). Browser tests of the Canvas2D painter
 pin it with `web/tests/canvas2d.mjs`. `?glyphAtlas=1` switches GPU text from outlines
-to the experimental `vello_gpu` glyph atlas (outlines stay the default and the fallback). The status
+to the experimental `vello_gpu` glyph atlas (outlines stay the default and the fallback).
+`?engineDebug=1&greekBelowPx=<n|inf>` (measurement only, Task 53) sets the engine's greeking
+threshold (`set_greek_below_px`): text below n device px is drawn as bars, `inf` greeks every
+line; without the flag the engine keeps its default (4 px) and the call is never made.
+`fagentEngine.status()` reports `textMode` and `greekBelowPx` (null = default), and `renders`
+holds the newest 1,500 draws as `[startMs, drawMs, scale, encodeMs, submitMs, glyphs, greeked,
+collapsed, moving]` (worker clock; `drawMs` = encode + submit + `transferToImageBitmap`, the rest from the
+engine's render report, `scale` in device px per scene px; `moving` is 1 while a `whileMoving`
+text policy was active). Task 53 phase 1 prototypes (debug flags only, off by default, not a
+shipped feature): `?engineDebug=1&textLod=<url-encoded JSON>` sets the text level-of-detail
+policy (`set_text_lod`; fields `small` `bars|words`, `large`
+`outlines|bandGlyphs|linePaths|snappedOutlines`, `belowPx`, `band`, `whileMoving`,
+`atlasPpemStep` 0 or 1/64–1 octave). It applies only below device scale 0.5; `off`/`{}` draws
+today's images; a policy the engine refuses is reported as `status().textLodError` (and on the
+console) and the engine draws with no policy. With `whileMoving` the worker calls
+`set_camera_moving(true)` on each camera and `false` `?textRestMs=` after the last one (default
+100, clamped to 34–2000), then redraws the resting camera. `?engineDebug=1&glyphRun=1` selects
+`set_text_mode("glyph-run")` (glifo runs without the atlas; `glyphAtlas=1` wins). `status()`
+adds `textLod` (the engine's policy, null when off), `textLodError`, `textCache`
+(`{entries, bytes, hits, misses, evictions}` of the bounded A1/A2 path cache, LRU, 65,536
+entries / 32 MiB) and `textRest` (`{restMs, moving}`, null without `whileMoving`). The status
 bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu`).
 
 **Architecture.** One dedicated Worker (`web/src/engine/engine.worker.ts`) owns one module,
@@ -1168,6 +1188,26 @@ FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 - `--compare DIR` (phase 2, `compare.rs`) writes LOD comparison images, contact sheets,
   `summary.json` and `summary.md` into DIR; keep DIR outside the repository. Nothing else is
   written to disk.
+- `--band [--scales a,b,…]` (Task 53 phase 0, `band.rs`) measures only encode with the board
+  centered at fixed device scales in 2880×1800 (default 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49,
+  0.55, 0.70), LOD off and, with `--lod PX`, at PX: `full` (as the viewer draws), `bars` (the
+  same view with every text line greeked) and `walk` (null painter), interleaved per run. Per
+  row it prints draw counts (glyphs, bar lines, paths, path elements), p50/p95 per variant, the
+  glyph share ((full − bars) / full) and µs per glyph, the full image's sha256, then one
+  markdown table per LOD. The browser counterpart is `node web/tests/engine-board.mjs --bands`
+  (Fit → 100% in 600 wheel events, lodPx 0/32 × outlines/atlas/bars, per-band encode/submit
+  and glyphs from `status().renders`); `engine-lod.mjs` zooms report the same bands
+  (`--text outlines,atlas,bars` adds unjudged reference rows).
+- `--text-variants a,b,…` (Task 53 phase 1, with `--band`) adds text policy columns: `c6`,
+  `c8`, `c6band`, `c8band`, `words`, `c8words`, `bandGlyphs`, `linePaths`, `snap125`, `snap25`,
+  `fBars`, `fWords` (`TEXT_VARIANTS` in `band.rs`: each name's `textLod` JSON, the same JSON as
+  the browser mode of that name in `web/tests/engine-bands.mjs`; `whileMoving` ones are timed
+  drawn moving), printing saved ms/% vs full and the text cache's working set.
+  `--text-compare DIR` (`text_compare.rs`) writes images, contact sheets and `summary.md` of
+  the variants vs full at rest and mid-gesture scales around the band edges; keep DIR outside
+  the repository. Browser: `engine-board.mjs --bands --text <modes>` takes any `TEXT_MODES`
+  name (also `glyphrun`, `atlasSnap`, `atlasSnap25`, `fAtlasSnap`) and
+  `--rows-order forward|reverse`; `engine-lod.mjs --text <modes> --order lod|text|reverse`.
 
 ### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
 
@@ -1350,6 +1390,130 @@ cargo build --release --locked -p fagent-server
 npm run build:engine-wasm
 FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-lod -- --strict   # fails on AC 6
 npm --prefix web run test:engine-lod -- --boards 50k --lod 32
+```
+
+### Measurements — 2026-11-30 (zoom-band glyph cost, Task 53 phases 0–1)
+
+Comparison, recommendation and the user's open decision: [Task 53](../tasks/53-zoom-band-glyph-cost.md).
+Machine class Apple M5 (11 CPUs), release builds. Native: `paint_bench --band` on the default
+`--frames 52` board (~7k nodes) centered in 2880×1800, `vello_cpu` encode only, 41 runs. Browser:
+`engine-board.mjs --bands`, Chrome WebGPU 1440×900 DPR 2, `engine-board` fixture (12 frames,
+~4.9k nodes), Fit (0.094) → 100% in 600 wheel events 16.7 ms apart, 88 draws per band and row;
+`engine-lod.mjs` 50k board. Sum = encode + submit, ms p50/p95. Load average: phase 0 native
+3.7–4.5, browser 5–6 (50k run 4.7 rising to 13.7); phase 1 1.3–2.9; re-measure after review 1.6–1.8.
+
+**Phase 0, native, LOD 32** (full = as the viewer draws, bars = every line greeked, walk = null
+painter; share = (full − bars) / full; nothing collapsed; 0.51–0.66 µs per glyph). LOD off is
+within ~0.5 ms of every row (share 49–84%).
+
+| Device scale | Glyphs | Full p50 (p95) | Bars p50 | Walk p50 | Glyph share |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 0.20 | 5,948 | 7.7 (8.0) | 3.8 | 0.5 | 50% |
+| 0.25 | 25,427 | 16.9 (17.0) | 4.0 | 1.4 | 76% |
+| 0.30 | 30,538 | 19.4 (19.5) | 2.9 | 1.3 | 85% |
+| 0.35 | 23,674 | 15.2 (15.6) | 2.3 | 1.0 | 85% |
+| 0.40 | 17,211 | 10.7 (11.0) | 1.7 | 0.7 | 85% |
+| 0.45 | 12,250 | 9.0 (9.1) | 1.4 | 0.5 | 84% |
+| 0.49 | 10,232 | 8.1 (9.4) | 1.4 | 0.5 | 82% |
+| 0.55 | 9,488 | 7.1 (7.2) | 1.3 | 0.4 | 82% |
+| 0.70 | 7,735 | 5.7 (5.8) | 1.1 | 0.3 | 81% |
+
+**Phase 0, browser `engine-board`**, sum p50/p95 per band (outlines · atlas · bars; glyphs =
+outlines p50). In [0.354, 0.5) outlines encode is 24.6/32.1 (lodPx 0) and 23.9/31.3 (lodPx 32),
+submit 2.0–2.3 p50.
+
+| Band | Glyphs | lodPx 0 | lodPx 32 |
+| --- | ---: | --- | --- |
+| < 0.25 | 279 | 15.6/16.3 · 16.0/17.1 · 14.6/15.4 | 12.8/13.2 · 13.2/15.0 · 12.4/13.1 |
+| 0.25–0.354 | 5,831 | 14.4/17.7 · 13.8/16.0 · 11.9/14.5 | 14.3/17.3 · 14.4/17.5 · 11.7/14.1 |
+| 0.354–0.5 | 25,294 | 26.5/34.4 · 16.3/21.1 · 8.9/10.3 | 26.1/34.0 · 18.1/22.8 · 8.0/10.0 |
+| 0.5–0.707 | 13,664 | 16.5/20.0 · 13.0/15.4 · 6.6/7.4 | 17.9/21.1 · 14.7/17.3 · 6.5/7.7 |
+| 0.707–1.0 | 6,859 | 10.3/11.9 · 10.6/11.6 · 5.1/5.8 | 10.9/13.4 · 12.0/13.0 · 4.8/5.6 |
+| 1.0–1.414 | 2,879 | 6.2/7.8 · 7.0/8.8 · 4.1/4.7 | 7.0/8.3 · 7.8/8.8 · 3.8/4.4 |
+| 1.414–2.0 | 2,136 | 4.5/5.1 · 6.3/8.4 · 3.1/3.6 | 5.3/6.4 · 5.9/6.9 · 2.4/3.3 |
+
+**Gate** (glyph share of encode p50 in [0.354, 0.5), limit ≥ 60%): passed. Native 81–85%;
+`engine-board` 73% (lodPx 0) / 74% (lodPx 32); 50k board ~55–75%. In 0.25–0.354 most body text is
+still greeked (2,456 greeked lines p50), so bars save little there.
+
+**50k board** (`engine-lod.mjs`, band [0.354, 0.5), lodPx 0, 32, 0, 32 in turn in phase 1): encode
+p50 outlines 7.0–7.1 / bars 2.4–2.5 at lodPx 0, 7.9–8.1 / 3.6–3.7 at lodPx 32. The phase 0 gap
+(bars 3.7 vs 1.6 ms; lodPx 32 ran first after a cold load while load rose) was mostly noise; a
+residual +1.0–1.2 ms at lodPx 32 with nothing collapsed is open (Task 52 area). Outlines sum p95
+≤ 10.5 ms in every band ≥ 0.25; `--strict` passes (zoom draw p95 ~10, latency p95 ~43–44).
+
+**Phase 1, browser `engine-board`, lodPx 32**, sum p50/p95 per text mode (modes: `TEXT_MODES` in
+`web/tests/engine-bands.mjs`). Forward run; the reverse run is within 5%. Rows marked * were
+re-measured after the review fixes ([0.354, 0.5) and the two marked [0.5, 0.707) cells; forward ·
+reverse). Submit is 1.7–2.2 ms p50 in [0.354, 0.5) (atlas modes 2.7–2.9), so the differences are
+encode. Every in-band draw of the `f*` modes was moving (the resting redraw happened at 100%).
+
+| Mode | 0.25–0.354 | 0.354–0.5 | 0.5–0.707 |
+| --- | --- | --- | --- |
+| outlines (today) | 14.2/16.4 | 24.5/32.3 | 15.9/19.3 |
+| atlas (`glyphAtlas=1`) * | 13.7/15.1 | 15.6/20.0 · 15.9/20.0 | 12.8/15.1 |
+| bars (`greekBelowPx=inf`) | 12.1/14.1 | 8.3/9.2 | 6.1/7.1 |
+| glyphrun | 14.6/18.5 | 28.1/38.3 | 18.1/21.7 |
+| bandGlyphs (A1) | 13.9/16.1 | 23.1/31.6 | 15.8/19.2 |
+| linePaths (A2) | 14.0/16.5 | 24.9/33.3 | 16.1/20.1 |
+| atlasSnap (B, 1/8 octave) * | 13.6/15.0 | 13.3/17.2 · 13.5/17.4 | 10.8/12.3 * |
+| atlasSnap25 (B, 1/4) * | 13.1/14.5 | 13.4/17.9 · 13.2/18.0 | 11.3/12.5 |
+| c6band (C) | 12.3/14.0 | 8.4/9.3 | 16.1/19.7 |
+| c8band (C) | 12.5/14.2 | 8.4/9.4 | 16.0/19.5 |
+| words (D) | 14.6/17.2 | 24.0/32.2 | 15.8/19.4 |
+| c8words (C + D) | 12.7/15.0 | 8.6/9.8 | 16.1/19.8 |
+| fBars (F) * | 12.0/14.1 | 8.3/9.3 · 8.1/9.4 | 16.0/20.1 * |
+| fWords (F) * | 12.8/14.7 | 8.5/9.7 · 8.6/9.7 | 16.2/19.5 |
+| fAtlasSnap (F + B) * | 13.4/14.8 | 13.3/17.4 · 13.4/17.4 | 11.7/12.6 |
+
+Policies are off at ≥ 0.5, so the [0.5, 0.707) column measures nothing of their own (atlasSnap
+below atlas there is unexplained, probably atlas state carried over). Text cache after the zoom:
+bandGlyphs 131 entries / 198 KB, linePaths 96 entries / 1.7 MB, no evictions; the glifo atlas's
+size is not observable (`vello_gpu` 0.4 exposes no accessors).
+
+**Phase 1, native encode p50 saved vs full** (`--band --lod 32 --text-variants …`, %; all 0 at
+0.55 and 0.70). Text CPU in the encoder is ≤ 0.9 ms per draw; the rest of the glyph cost is Vello.
+`snap125` measures only the shape change of B (`vello_cpu` has no atlas).
+
+| Variant | 0.25 | 0.30 | 0.35 | 0.40 | 0.45 | 0.49 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| c6band | 74 | 83 | 83 | 65 | 63 | 62 |
+| c8band | 74 | 83 | 83 | 82 | 81 | 79 |
+| words | −2 | 0 | 0 | 1 | 1 | 1 |
+| c8words | 71 | 81 | 81 | 80 | 79 | 77 |
+| bandGlyphs | 3 | 3 | 3 | 2 | 2 | 1 |
+| linePaths | −8 | −10 | −7 | −5 | −8 | −7 |
+| snap125 | −1 | −1 | −1 | −1 | 0 | −2 |
+
+Working sets (no evictions): bandGlyphs 104–276 entries / 184–453 KB; linePaths 16–145 entries /
+1.3–6.0 MB (16× fewer paths than glyphs, yet slower).
+
+**Phase 1, pixels vs today's outlines** (`paint_bench --text-compare`, `vello_cpu` 2880×1800;
+rest = 0.30, 0.40, 0.49; mid-gesture = 0.249, 0.251, 0.353, 0.355, 0.499 drawn moving; changed %
+of pixels / % off by > 8 / largest channel difference). At 0.501 every variant equals full.
+Today's outlines already jump inside a band: 9,003 → 25,427 glyphs between 0.249 and 0.251
+(greeking decides on the exact scale).
+
+| Variant | Rest | Mid-gesture |
+| --- | --- | --- |
+| c6band | 3.0–5.6 / 2.5–4.1 / 224 | 1.5–5.1 / 1.2–3.9 / 236 |
+| c8band | 4.1–5.6 / 3.5–4.1 / 240 | 1.5–5.2 / 1.2–4.1 / 240 |
+| words | ≤ 0.03 / ≤ 0.01 / 51 | ≤ 0.73 / ≤ 0.54 / 93 |
+| c8words | 4.0–5.6 / 3.3–3.9 / 240 | 2.2–5.0 / 1.6–3.8 / 240 |
+| bandGlyphs | ≤ 0.12 / ≤ 0.06 / 48 | ≤ 0.16 / ≤ 0.06 / 44 |
+| linePaths | ≤ 0.42 / ≤ 0.01 / 23 | ≤ 0.37 / ≤ 0.02 / 20 |
+| snap125 | 3.2–4.9 / 0.7–1.2 / 159 | 1.5–4.3 / 0.5–1.3 / 136 |
+| snap25 | 3.3–4.9 / 1.1–1.5 / 164 | 1.6–4.2 / 0.8–1.5 / 202 |
+| fWords | 0 / 0 / 0 (= full) | 2.6–5.6 / 2.0–4.3 / 240 |
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --band --runs 41 --lod 32 \
+  --text-variants c6band,c8band,words,c8words,bandGlyphs,linePaths,snap125,snap25
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --text-compare "$TMPDIR/fagent-t53/p1"
+cargo run --release -p fagent-engine-wasm --example paint_bench -- \
+  --text-compare "$TMPDIR/fagent-t53/p1-fwords" --text-variants c8band,words,snap125,fWords
+FAGENT_TEST_CHANNEL=chrome node web/tests/engine-board.mjs --bands --lod 32 \
+  --text outlines,atlas,bars,glyphrun,atlasSnap,c8band,c8words,fBars,fWords,fAtlasSnap
 ```
 
 ### Tests

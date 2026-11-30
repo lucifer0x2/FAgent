@@ -9,6 +9,8 @@ import type {
   NodeBounds,
   PageMessage,
   Placement,
+  TextDebug,
+  TextMode,
   WorkerMessage,
 } from "./protocol.ts";
 import type { Snapshot } from "../types.ts";
@@ -69,11 +71,13 @@ export class EngineClient {
   private lastLayout = "";
   private layoutSeq = 0;
   private placed = new Set<string>();
-  private textMode: "outlines" | "atlas" = "outlines";
+  private textMode: TextMode = "outlines";
   /** Overscan ratio from the listener (`/api/v1/viewer`); sent to each worker it starts. */
   private overscan = DEFAULT_OVERSCAN;
   /** Debug fault for the first WebGPU attach only (`?engineDebug=1&gpuFault=`). */
   private fault?: GpuFault;
+  /** Debug text settings for every attach (`?engineDebug=1&greekBelowPx=`, `textLod=`, …). */
+  private textDebug: TextDebug = {};
   /** Camera redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
   private maxDrawHz = DEFAULT_MAX_DRAW_HZ;
   /** Collapse threshold, device px (`lodSetting.ts`); unset until the page computes it. */
@@ -139,17 +143,23 @@ export class EngineClient {
   /**
    * Starts the worker once; `backend` is the first backend of this session's chain.
    * `maxDrawHz`: the draw cap (`maxDrawHz()` in `drawPacing.ts`), sent with each attach.
+   * `textDebug`: debug text settings, each sent with every attach when set.
    */
   start(
     backend: Backend,
-    textMode: "outlines" | "atlas",
+    textMode: TextMode,
     fault?: GpuFault,
     maxDrawHz = DEFAULT_MAX_DRAW_HZ,
+    textDebug: TextDebug = {},
   ) {
     if (this.state.phase !== "idle") return;
     this.textMode = textMode;
     this.fault = fault;
     this.maxDrawHz = maxDrawHz;
+    // Only the keys that are set: an attach without the flags carries none of them.
+    this.textDebug = Object.fromEntries(
+      Object.entries(textDebug).filter(([, value]) => value !== undefined),
+    );
     this.update({ phase: "booting", next: backend });
     try {
       const worker = (this.worker = this.createWorker());
@@ -192,6 +202,7 @@ export class EngineClient {
       textMode: this.textMode,
       ...(fault ? { fault } : {}),
       ...(this.maxDrawHz !== DEFAULT_MAX_DRAW_HZ ? { maxDrawHz: this.maxDrawHz } : {}),
+      ...this.textDebug,
     });
   }
 

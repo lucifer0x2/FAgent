@@ -9,7 +9,14 @@ import {
   overscanRatio,
 } from "./overscan.ts";
 import { presentProbe, type PresentProbeDeps } from "./presentProbe.ts";
-import type { Backend, Camera, GpuFault, PageMessage, WorkerMessage } from "./protocol.ts";
+import type {
+  Backend,
+  Camera,
+  GpuFault,
+  PageMessage,
+  TextMode,
+  WorkerMessage,
+} from "./protocol.ts";
 
 export interface RuntimeDeps
   extends Omit<FrameLoaderDeps, "engine" | "requestRender" | "post">,
@@ -23,8 +30,8 @@ export interface RuntimeDeps
    * without one).
    */
   nextFrame(callback: (time?: number) => void): void;
-  /** Resolves after `ms` (a timer). */
-  delay(ms: number): Promise<void>;
+  /** Resolves after `ms` (a timer); never once `signal` aborts (the timer is cleared). */
+  delay(ms: number, signal?: AbortSignal): Promise<void>;
   /** Repeats `callback` every `ms` until the returned function is called. */
   every(callback: () => void, ms: number): () => void;
   /** Whether WebGPU exists in this worker (`navigator.gpu`). */
@@ -34,6 +41,87 @@ export interface RuntimeDeps
 
 const PROBE_TIMEOUT_MS = 3_000;
 const LOSS_CHECK_MS = 1_000;
+/** Recent renders kept for `status().renders`: covers a 10 s gesture at 60 draws/s and more. */
+const RENDER_HISTORY = 1_500;
+/** Rest delay of a `whileMoving` text LOD policy after the last camera (`?textRestMs=`). */
+export const TEXT_REST_MS = 100;
+/**
+ * Shortest rest delay: two 60 Hz frames (a smaller `?textRestMs=`, 0 included, is raised to
+ * this). The gesture's own draw happens before `moving` clears at any draw cap: a rest timer
+ * that fires while the last camera still waits for its draw (a low `?maxDrawHz=` can hold it
+ * longer than the delay) waits another delay instead.
+ */
+export const MIN_TEXT_REST_MS = 34;
+/** Longest rest delay (a larger `?textRestMs=` is lowered to this). */
+export const MAX_TEXT_REST_MS = 2_000;
+
+/** Gesture state of a `whileMoving` text LOD policy (`engineRuntime`'s `textRest`). */
+type TextRest = {
+  /** The policy JSON of the attach that set it. */
+  policy: string;
+  /** Rest delay after the last camera, ms. */
+  ms: number;
+  moving: boolean;
+  /** The pending rest timer: aborted when a newer one is armed or the gesture state ends. */
+  timer?: AbortController;
+  /** An image was drawn since the last camera. */
+  drawn: boolean;
+  /** The rest delay ran out before that draw: it restarts when the draw happens. */
+  held: boolean;
+};
+
+/**
+ * One recent render, worker clock: `[startMs, drawMs, scale, encodeMs, submitMs, glyphs,
+ * greeked, collapsed, moving]`. `drawMs` is encode + submit + transferToImageBitmap; `scale`
+ * to `collapsed` come from the engine's render report (`scale` in device px per scene px, at
+ * full precision so it stays in its zoom band; 0 when missing); `moving` is 1 when the draw
+ * happened while a `whileMoving` text LOD policy was active (worker state), else 0. The first
+ * two fields keep their place, so `[at, ms]` destructuring still works.
+ */
+export type RenderTiming = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+const finite = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+/** `value` rounded to 1 / `per` (a missing or non-finite value gives 0). */
+const round = (value: unknown, per: number) => Math.round(finite(value) * per) / per;
+
+/** The render report fields the history keeps (a report that does not parse gives zeros). */
+function reportFields(report: string): number[] {
+  let r: Record<string, unknown> = {};
+  try {
+    r = JSON.parse(report) ?? {};
+  } catch {
+    // Diagnostics only: keep the draw time.
+  }
+  return [
+    // Unrounded: rounding could move a scale across a band edge (`View::lod`).
+    finite(r.scale),
+    round(r.encodeMs, 100),
+    round(r.submitMs, 100),
+    round(r.glyphs, 1),
+    round(r.greeked, 1),
+    round(r.collapsed, 1),
+  ];
+}
+
+/** Whether a text LOD policy JSON asks for `whileMoving` (candidate F). */
+function whileMoving(policy: string): boolean {
+  try {
+    return (JSON.parse(policy) as { whileMoving?: unknown } | null)?.whileMoving === true;
+  } catch {
+    return false;
+  }
+}
 
 const reason = (cause: unknown) =>
   typeof (cause as { message?: unknown })?.message === "string"
@@ -98,8 +186,19 @@ export function engineRuntime(deps: RuntimeDeps) {
   let ratio = DEFAULT_OVERSCAN;
   /** Collapse threshold from the page (`lod` message), device px; unset until it arrives. */
   let lod: number | undefined;
+  /** Text mode and debug greeking threshold of the last attach (status only). */
+  let textMode: TextMode = "outlines";
+  let greekBelowPx: number | undefined;
+  /**
+   * Debug text LOD policy with `whileMoving` (`?engineDebug=1&textLod=`, Task 53 candidate F):
+   * the engine is told a gesture is in progress from each camera until `ms` pass without one.
+   * Unset without the policy.
+   */
+  let textRest: TextRest | undefined;
+  /** Why the engine refused the debug text LOD policy (it then draws without one). */
+  let textLodError: string | undefined;
   let maxTexture = 0;
-  const timings: [number, number][] = [];
+  const timings: RenderTiming[] = [];
   let stopWatch = () => {};
   // A loss or GPU error can arrive while nothing renders; poll so the canvas does not
   // stay blank.
@@ -173,6 +272,72 @@ export function engineRuntime(deps: RuntimeDeps) {
     dirty = true;
     urgent = true;
     schedule();
+  };
+  /** A camera under a `whileMoving` text policy: moving now, at rest `ms` after the last one. */
+  const cameraMoved = () => {
+    const rest = textRest;
+    if (!rest || !engine) return;
+    if (!rest.moving) {
+      engine.set_camera_moving(true);
+      rest.moving = true;
+    }
+    rest.drawn = false;
+    rest.held = false;
+    restAfter(rest);
+  };
+  /**
+   * Ends the gesture of `rest` `ms` from now unless a newer camera re-arms it (the pending
+   * timer is cancelled). When the last camera still waits for its draw (the draw cap holds
+   * it), that draw happens moving first: the delay then restarts from it (`render`).
+   */
+  const restAfter = (rest: TextRest) => {
+    rest.timer?.abort();
+    const timer = (rest.timer = new AbortController());
+    void deps.delay(rest.ms, timer.signal).then(() => {
+      if (rest !== textRest || timer !== rest.timer || !rest.moving || !engine) return;
+      if (!rest.drawn && dirty && backend) {
+        rest.held = true;
+        return;
+      }
+      engine.set_camera_moving(false);
+      rest.moving = false;
+      // The resting camera with the default text path.
+      requestRender();
+    });
+  };
+  /** Drops the gesture state: its timer is cancelled and a moving engine set at rest. */
+  const endGesture = () => {
+    const rest = textRest;
+    textRest = undefined;
+    if (!rest) return;
+    rest.timer?.abort();
+    if (rest.moving) engine?.set_camera_moving(false);
+  };
+  /**
+   * The debug text LOD policy of an attach. One the engine refuses (a bad field or value) is
+   * reported (`console.warn`, `status().textLodError`) and the engine draws without a policy:
+   * a measurement typo must not fail the backend and cascade down the fallback chain. The rest
+   * delay of a `whileMoving` policy is clamped to MIN_TEXT_REST_MS–MAX_TEXT_REST_MS. A re-attach
+   * with the same policy and delay (the fallback chain) keeps the gesture state; any other
+   * policy, or a refused one, ends it first.
+   */
+  const applyTextLod = (policy: string, restMs: number | undefined) => {
+    if (!engine) return;
+    try {
+      engine.set_text_lod(policy);
+      textLodError = undefined;
+    } catch (cause) {
+      if (aborted(cause)) throw cause;
+      textLodError = reason(cause);
+      console.warn(`[fagent engine] ignoring textLod=${policy}: ${textLodError}`);
+      engine.set_text_lod("off");
+      endGesture();
+      return;
+    }
+    const ms = Math.min(MAX_TEXT_REST_MS, Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS));
+    if (textRest?.policy === policy && textRest.ms === ms) return;
+    endGesture();
+    if (whileMoving(policy)) textRest = { policy, ms, moving: false, drawn: true, held: false };
   };
   /** A committed frame: drawn when the pacer releases it. */
   const progress = () => {
@@ -313,6 +478,14 @@ export function engineRuntime(deps: RuntimeDeps) {
     let attached = false;
     try {
       engine.set_text_mode(message.textMode);
+      textMode = message.textMode;
+      // Debug only (`?engineDebug=1&greekBelowPx=`): never sent otherwise.
+      if (message.greekBelowPx !== undefined) {
+        engine.set_greek_below_px(message.greekBelowPx);
+        greekBelowPx = message.greekBelowPx;
+      }
+      // Debug only (`?engineDebug=1&textLod=`): never sent otherwise.
+      if (message.textLod !== undefined) applyTextLod(message.textLod, message.textRestMs);
       const hz = message.maxDrawHz ?? DEFAULT_MAX_DRAW_HZ;
       if (hz !== drawHz) cap = new DrawCap((drawHz = hz));
       const initMs = await bind(message.backend, deps.createCanvas(), message.fault);
@@ -378,7 +551,7 @@ export function engineRuntime(deps: RuntimeDeps) {
       const start = deps.now();
       if (capped) cap.started(at);
       else cap.restart(at);
-      engine.render();
+      const report = engine.render();
       const image = canvas!.transferToImageBitmap();
       const ms = deps.now() - start;
       pacer.drew(ms);
@@ -392,9 +565,23 @@ export function engineRuntime(deps: RuntimeDeps) {
       // A load whose own last draw failed completes after the image showing its frames.
       if (completion) deps.post(completion);
       completion = undefined;
-      // Recent draw times (encode + submit, worker thread) for diagnostics and benchmarks.
-      timings.push([Math.round(start * 10) / 10, Math.round(ms * 10) / 10]);
-      if (timings.length > 600) timings.splice(0, timings.length - 600);
+      // Recent draws (`RenderTiming`, worker thread) for diagnostics and benchmarks; the
+      // report is parsed after the image is posted, outside the measured draw time.
+      timings.push([
+        Math.round(start * 10) / 10,
+        Math.round(ms * 10) / 10,
+        ...reportFields(report),
+        textRest?.moving ? 1 : 0,
+      ] as RenderTiming);
+      if (textRest) {
+        textRest.drawn = true;
+        // The gesture's held draw: at rest a full delay after it.
+        if (textRest.held) {
+          textRest.held = false;
+          restAfter(textRest);
+        }
+      }
+      if (timings.length > RENDER_HISTORY) timings.splice(0, timings.length - RENDER_HISTORY);
       return true;
     } catch (cause) {
       // Not drawn: the rebuilt device or the next backend draws it.
@@ -439,6 +626,7 @@ export function engineRuntime(deps: RuntimeDeps) {
         await booted;
         camera = message.camera;
         applyCamera();
+        cameraMoved();
         requestRender();
         return;
       case "overscan":
@@ -486,14 +674,15 @@ export function engineRuntime(deps: RuntimeDeps) {
               )
             : [],
         });
-      case "status":
+      case "status": {
         await booted;
+        const engineStatus = engine ? JSON.parse(engine.frame_status()) : null;
         return deps.post({
           type: "reply",
           id: message.id,
           value: engine
             ? {
-                ...JSON.parse(engine.frame_status()),
+                ...engineStatus,
                 idle: engine.gpu_idle(),
                 /** Device px drawn beyond each viewport side; `maxTexture` 0 = unknown. */
                 overscan: { ratio, ...margin, maxTexture },
@@ -501,7 +690,19 @@ export function engineRuntime(deps: RuntimeDeps) {
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
                 /** Collapse threshold, device px (0 = off). */
                 lod: { collapseBelowPx: lod ?? 0 },
-                /** `[startMs, drawMs]` of recent renders, worker clock. */
+                /** Text mode of the attached backend (`TextMode`). */
+                textMode,
+                /** Debug greeking threshold, device px (Infinity: all bars); null = default. */
+                greekBelowPx: greekBelowPx ?? null,
+                /** Effective text LOD policy (engine); null = default (no debug policy). */
+                textLod: engineStatus.textLod ?? null,
+                /** Why the engine refused the requested policy (then `textLod` is null), or null. */
+                textLodError: textLodError ?? null,
+                /** Text cache `{entries, bytes, hits, misses, evictions}` (engine), if any. */
+                textCache: engineStatus.textCache ?? null,
+                /** `whileMoving` policy: rest delay and gesture state; null without one. */
+                textRest: textRest ? { restMs: textRest.ms, moving: textRest.moving } : null,
+                /** Recent renders (`RenderTiming`: `[startMs, drawMs, scale, …]`), worker clock. */
                 renders: timings,
                 now: deps.now(),
                 /** Persistent scene cache counters (Task 42), when the worker has one. */
@@ -509,6 +710,7 @@ export function engineRuntime(deps: RuntimeDeps) {
               }
             : null,
         });
+      }
       case "lose-device":
         engine?.lose_device();
         return;

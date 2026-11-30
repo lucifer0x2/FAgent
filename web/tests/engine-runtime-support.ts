@@ -23,6 +23,10 @@ export function fakeModule(
     onCompute?: () => void;
     /** Whether `reuse` keeps the shown frame (default: nothing is reused). */
     reuse?: (frameId: string) => boolean;
+    /** `frame_status` JSON (default `{}`). */
+    frameStatus?: string;
+    /** `set_text_lod` throws this message for every policy but "off" (an invalid policy). */
+    textLodError?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -67,6 +71,15 @@ export function fakeModule(
     set_text_mode: () => undefined,
     set_camera: (...args: number[]) => cameras.push(args),
     set_lod: (px: number) => calls.push(`lod:${px}`),
+    set_greek_below_px: () => undefined,
+    // Text LOD (Task 53 phase 1): recorded, so tests can follow the debug policy calls; with
+    // `textLodError` every policy but "off" is refused, as the engine refuses an invalid one.
+    set_text_lod: (json: string) => {
+      if (options.textLodError !== undefined && json !== "off")
+        throw new Error(options.textLodError);
+      calls.push(`text-lod:${json}`);
+    },
+    set_camera_moving: (moving: boolean) => calls.push(`moving:${moving}`),
     max_texture_size: () => (attached ? (options.maxTexture ?? 8192) : 0),
     render: () => {
       if (lost) throw new Error("WebGPU device lost");
@@ -75,10 +88,19 @@ export function fakeModule(
         throw new Error("render: simulated WebGPU render failure");
       }
       calls.push(`render:${attached}`);
-      return "{}";
+      // A render report as the engine returns it (fixed stats, the camera's scale).
+      return JSON.stringify({
+        scale: cameras.at(-1)?.[0] ?? 1,
+        encodeMs: 3.14159,
+        submitMs: 0.5,
+        glyphs: 1200,
+        greeked: 7,
+        collapsed: 3,
+        frames: 1,
+      });
     },
     gpu_idle: () => true,
-    frame_status: () => "{}",
+    frame_status: () => options.frameStatus ?? "{}",
     // Frame loading (sync): every frame computes and commits; nothing is reused.
     load_snapshot: () => calls.push("snapshot"),
     frame_keys: () => "[]",

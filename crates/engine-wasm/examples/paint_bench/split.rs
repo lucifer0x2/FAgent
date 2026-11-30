@@ -25,10 +25,10 @@ use vello_cpu::RenderContext;
 
 /// What the encoder asked for in one draw (the null painter's counters).
 #[derive(Default)]
-struct Counts {
-    paths: usize,
-    path_elements: usize,
-    rects: usize,
+pub(crate) struct Counts {
+    pub(crate) paths: usize,
+    pub(crate) path_elements: usize,
+    pub(crate) rects: usize,
     blurred: usize,
     clip_layers: usize,
     opacity_layers: usize,
@@ -37,7 +37,7 @@ struct Counts {
 
 /// Records nothing; counts calls and path elements (so path building is not optimized out).
 #[derive(Default)]
-struct Null(Counts);
+pub(crate) struct Null(pub(crate) Counts);
 
 impl Painter for Null {
     fn set_transform(&mut self, _: Affine) {}
@@ -125,7 +125,7 @@ impl Painter for Dropping<'_> {
 }
 
 #[derive(Clone, Copy)]
-enum Variant {
+pub(crate) enum Variant {
     Walk,
     NoLayers,
     NoClip,
@@ -140,7 +140,12 @@ const VARIANTS: [(Variant, &str); 4] = [
 ];
 
 /// One draw through `variant`; returns the encode ms.
-fn once(ctx: &mut RenderContext, model: &mut Model, view: &View, variant: Variant) -> f64 {
+pub(crate) fn once(
+    ctx: &mut RenderContext,
+    model: &mut Model,
+    view: &View,
+    variant: Variant,
+) -> f64 {
     ctx.reset();
     let t = Instant::now();
     match variant {
