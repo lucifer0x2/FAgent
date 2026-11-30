@@ -286,6 +286,9 @@ fn the_ppem_snap_stays_within_half_a_step_and_is_constant_inside_one() {
     for ppem in [0.0, -3.0, f64::NAN, f64::INFINITY] {
         assert!(snap_ppem(ppem, 0.25).to_bits() == ppem.to_bits(), "{ppem}");
     }
+    // A subnormal step overflows the grid index: unchanged, never non-finite.
+    assert_eq!(snap_ppem(5.3, 5e-324), 5.3);
+    assert_eq!(ppem_snap_factor(14.0, Affine::scale(0.37), 5e-324), 1.0);
     assert_eq!(ppem_snap_factor(0.0, Affine::scale(0.4), 0.25), 1.0);
     assert_eq!(ppem_snap_factor(12.0, Affine::scale(0.0), 0.25), 1.0);
     for step in [0.125, 0.25, 0.5] {

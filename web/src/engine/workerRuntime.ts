@@ -46,10 +46,25 @@ const RENDER_HISTORY = 1_500;
 /** Rest delay of a `whileMoving` text LOD policy after the last camera (`?textRestMs=`). */
 export const TEXT_REST_MS = 100;
 /**
- * Shortest rest delay: two 60 Hz frames, so the gesture's own draw happens before the rest
- * timer can clear `moving` (a smaller `?textRestMs=`, 0 included, is raised to this).
+ * Shortest rest delay: two 60 Hz frames (a smaller `?textRestMs=`, 0 included, is raised to
+ * this). The gesture's own draw happens before `moving` clears at any draw cap: a rest timer
+ * that fires while the last camera still waits for its draw (a low `?maxDrawHz=` can hold it
+ * longer than the delay) waits another delay instead.
  */
 export const MIN_TEXT_REST_MS = 34;
+
+/** Gesture state of a `whileMoving` text LOD policy (`engineRuntime`'s `textRest`). */
+type TextRest = {
+  /** Rest delay after the last camera, ms. */
+  ms: number;
+  moving: boolean;
+  /** Counts arms, so only the latest one ends the gesture. */
+  timer: number;
+  /** An image was drawn since the last camera. */
+  drawn: boolean;
+  /** The rest delay ran out before that draw: it restarts when the draw happens. */
+  held: boolean;
+};
 
 /**
  * One recent render, worker clock: `[startMs, drawMs, scale, encodeMs, submitMs, glyphs,
@@ -173,9 +188,9 @@ export function engineRuntime(deps: RuntimeDeps) {
   /**
    * Debug text LOD policy with `whileMoving` (`?engineDebug=1&textLod=`, Task 53 candidate F):
    * the engine is told a gesture is in progress from each camera until `ms` pass without one.
-   * `timer` counts arms, so only the latest one ends the gesture. Unset without the policy.
+   * Unset without the policy.
    */
-  let textRest: { ms: number; moving: boolean; timer: number } | undefined;
+  let textRest: TextRest | undefined;
   /** Why the engine refused the debug text LOD policy (it then draws without one). */
   let textLodError: string | undefined;
   let maxTexture = 0;
@@ -262,15 +277,27 @@ export function engineRuntime(deps: RuntimeDeps) {
       engine.set_camera_moving(true);
       rest.moving = true;
     }
-    const timer = ++rest.timer;
+    rest.drawn = false;
+    rest.held = false;
+    restAfter(rest, ++rest.timer);
+  };
+  /**
+   * Ends the gesture of `rest` `ms` from now unless a newer camera re-arms it. When the last
+   * camera still waits for its draw (the draw cap holds it), that draw happens moving first:
+   * the delay then restarts from it (`render`).
+   */
+  const restAfter = (rest: TextRest, timer: number) =>
     void deps.delay(rest.ms).then(() => {
       if (rest !== textRest || timer !== rest.timer || !rest.moving || !engine) return;
+      if (!rest.drawn && dirty && backend) {
+        rest.held = true;
+        return;
+      }
       engine.set_camera_moving(false);
       rest.moving = false;
       // The resting camera with the default text path.
       requestRender();
     });
-  };
   /**
    * The debug text LOD policy of an attach. One the engine refuses (a bad field or value) is
    * reported (`console.warn`, `status().textLodError`) and the engine draws without a policy:
@@ -291,7 +318,13 @@ export function engineRuntime(deps: RuntimeDeps) {
       return;
     }
     textRest ??= whileMoving(policy)
-      ? { ms: Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS), moving: false, timer: 0 }
+      ? {
+          ms: Math.max(MIN_TEXT_REST_MS, restMs ?? TEXT_REST_MS),
+          moving: false,
+          timer: 0,
+          drawn: true,
+          held: false,
+        }
       : undefined;
   };
   /** A committed frame: drawn when the pacer releases it. */
@@ -528,6 +561,14 @@ export function engineRuntime(deps: RuntimeDeps) {
         ...reportFields(report),
         textRest?.moving ? 1 : 0,
       ] as RenderTiming);
+      if (textRest) {
+        textRest.drawn = true;
+        // The gesture's held draw: at rest a full delay after it.
+        if (textRest.held) {
+          textRest.held = false;
+          restAfter(textRest, textRest.timer);
+        }
+      }
       if (timings.length > RENDER_HISTORY) timings.splice(0, timings.length - RENDER_HISTORY);
       return true;
     } catch (cause) {

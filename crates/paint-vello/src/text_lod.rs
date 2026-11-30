@@ -87,12 +87,18 @@ pub fn band_scale(scale: f64) -> f64 {
 
 /// `ppem` snapped to a step of `step` octaves: `2^(round(log2(ppem) / step) · step)`, so
 /// the result is within `step / 2` octave of `ppem` and constant inside a step. `ppem`
-/// itself when `step` is 0 (off) or either input is not a positive finite number.
+/// itself when `step` is 0 (off), either input is not a positive finite number or the
+/// snapped value would not be one (a subnormal step).
 pub fn snap_ppem(ppem: f64, step: f64) -> f64 {
     if !(step > 0.0 && step.is_finite() && ppem > 0.0 && ppem.is_finite()) {
         return ppem;
     }
-    ((ppem.log2() / step).round() * step).exp2()
+    let q = ((ppem.log2() / step).round() * step).exp2();
+    if q > 0.0 && q.is_finite() {
+        q
+    } else {
+        ppem
+    }
 }
 
 /// The factor `q / ppem` by which glyph shapes scale when the device ppem of a run,

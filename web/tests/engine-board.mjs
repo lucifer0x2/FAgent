@@ -366,6 +366,8 @@ async function bandRow(browser, base, project, lodPx, text) {
   // The worker keeps only its newest draws: the zoom's first ones must still be there.
   if (after.renders.length && after.renders[0][0] >= workerFrom)
     throw new Error(`${label}: draw history no longer covers the zoom`);
+  if (!after.renders.some(([start]) => start >= workerFrom))
+    throw new Error(`${label}: no draw completed during the zoom`);
   const { scale, glyphs, greeked, collapsed, encodeMs, submitMs } = fit.lastRender;
   const split = movingSplit(after.renders, workerFrom, after.now);
   return {

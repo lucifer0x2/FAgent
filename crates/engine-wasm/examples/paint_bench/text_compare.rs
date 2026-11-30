@@ -3,7 +3,7 @@
 //! at rest scales ([`REST`]) and at mid-gesture scales just below and above the band edges
 //! 0.25, 0.354 and 0.5 ([`GESTURE`], drawn with `moving` set); per scale it draws full (no
 //! policy) and each variant of `--text-variants` (all of them by default; see
-//! `band::policy`).
+//! `band::policy`; `bars` is the view with every line greeked, `greek_below_px` = ∞).
 //!
 //! Writes into DIR: `full_<scale>.png`, `<variant>_<scale>.png` when it differs from full,
 //! per scale a contact sheet `sheet_<scale>.png` (columns: full, then each variant; rows:
@@ -16,7 +16,7 @@
 use crate::band;
 use crate::board::{self, DEVICE};
 use crate::sheet::{self, Column, Image};
-use fagent_engine_wasm::{DrawStats, Model, TextPolicy, View};
+use fagent_engine_wasm::{DrawStats, Model, View};
 use std::fmt::Write as _;
 use std::path::Path;
 use vello_cpu::RenderContext;
@@ -42,15 +42,12 @@ fn render(ctx: &mut RenderContext, model: &mut Model, name: &str, view: &View) -
     }
 }
 
-pub fn run(model: &mut Model, dir: &Path, variants: &[(String, TextPolicy)]) {
+/// `names`: the `--text-variants` list, None (omitted) for every variant.
+pub fn run(model: &mut Model, dir: &Path, names: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let all;
-    let variants = if variants.is_empty() {
-        all = band::parse_variants(&band::variant_names());
-        &all
-    } else {
-        variants
-    };
+    let names = names.map_or_else(band::variant_names, str::to_owned);
+    let bars = names.split(',').any(|n| n.trim() == "bars");
+    let variants = band::parse_variants(&names);
     let (w, h) = (f64::from(DEVICE.0), f64::from(DEVICE.1));
     let mut ctx = RenderContext::new(DEVICE.0, DEVICE.1);
     let mut md = String::new();
@@ -59,7 +56,8 @@ pub fn run(model: &mut Model, dir: &Path, variants: &[(String, TextPolicy)]) {
         "# Task 53 phase 1: text level of detail vs today's outlines\n\n\
          paint_bench --text-compare, vello_cpu, {}×{} device, board centered. Rest scales \
          are drawn at rest, gesture scales with `moving` set (only `whileMoving` policies \
-         care). Variants apply below device scale 0.5 only. Changed = pixels with any \
+         care). Policy variants apply below device scale 0.5 only; `bars` greeks every \
+         line at every scale. Changed = pixels with any \
          channel different; >8 = off by more than 8; max = largest channel |Δ| (0–255). \
          Band variants decide at the band's scale (edges 0.25, 0.354, 0.5), so a node's \
          representation changes only across an edge; glyph/greeked counts also change \
@@ -79,7 +77,14 @@ pub fn run(model: &mut Model, dir: &Path, variants: &[(String, TextPolicy)]) {
         };
         let label = format!("{scale:.3}");
         let mut drawn = vec![render(&mut ctx, model, "full", &base)];
-        for (name, policy) in variants {
+        if bars {
+            let v = View {
+                greek_below_px: f64::INFINITY,
+                ..base
+            };
+            drawn.push(render(&mut ctx, model, "bars", &v));
+        }
+        for (name, policy) in &variants {
             let v = View {
                 text: *policy,
                 ..base

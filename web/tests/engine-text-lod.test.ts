@@ -176,7 +176,9 @@ test("worker: the rest delay defaults to 100 ms", async () => {
     textMode: "outlines",
     textLod: '{"whileMoving":true}',
   });
+  run.flush();
   await run.handle(camera(1));
+  run.flush();
   await clock.advance(99);
   assert.equal(calls.includes("moving:false"), false);
   await clock.advance(1);
@@ -303,6 +305,48 @@ test("worker: a rest delay under two frames (0 included) is raised to MIN_TEXT_R
   });
   await run.handle(camera(1));
   assert.equal((await status(run)).textRest?.restMs, 250);
+});
+
+test("worker: under a low draw cap the gesture's held draw is drawn moving before the rest", async () => {
+  // 5 draws/s: the last camera can wait ~200 ms for its draw, longer than MIN_TEXT_REST_MS.
+  const { module, calls } = fakeModule();
+  const clock = testClock();
+  const run = runtime(module, true, undefined, clock.now, undefined, clock.delay);
+  await run.handle({
+    type: "attach",
+    backend: "webgpu",
+    textMode: "outlines",
+    maxDrawHz: 5,
+    textLod: '{"whileMoving":true}',
+    textRestMs: 0,
+  });
+  run.flush(clock.now());
+  const frame = async (ms: number) => {
+    await clock.advance(ms);
+    run.flush(clock.now());
+  };
+  await frame(300);
+  await run.handle(camera(1));
+  run.flush(clock.now());
+  const moving = async () => (await status(run)).renders.filter((r) => r[8] === 1).length;
+  assert.equal(await moving(), 1, "the first camera is drawn at once, moving");
+  // The next camera waits for the cap's budget; the rest timer fires meanwhile.
+  await run.handle(camera(2));
+  await frame(17);
+  assert.equal(await moving(), 1, "held by the cap");
+  await frame(MIN_TEXT_REST_MS);
+  assert.equal(calls.includes("moving:false"), false, "still moving: its draw is pending");
+  for (let i = 0; i < 20 && (await moving()) < 2; i++) await frame(17);
+  assert.equal(await moving(), 2, "the held camera is drawn moving");
+  assert.equal(calls.includes("moving:false"), false);
+  // Then the rest delay after that draw ends the gesture, and the rest redraw follows.
+  await clock.advance(MIN_TEXT_REST_MS);
+  assert.deepEqual(calls.filter((c) => c.startsWith("moving:")), ["moving:true", "moving:false"]);
+  const drawn = (await status(run)).renders.length;
+  for (let i = 0; i < 20 && (await status(run)).renders.length === drawn; i++) await frame(17);
+  const renders = (await status(run)).renders;
+  assert.equal(renders.length, drawn + 1);
+  assert.equal(renders.at(-1)?.[8], 0, "the rest redraw is at rest");
 });
 
 /** `warnings` for an async body. */

@@ -69,6 +69,8 @@ struct Args {
     lod: board::Lod,
     /// `--text-variants`: text policies measured as extra `--band` columns.
     text: Vec<(String, fagent_engine_wasm::TextPolicy)>,
+    /// `--text-variants` as given (`--text-compare` also draws `bars`); None when omitted.
+    text_names: Option<String>,
     text_compare: Option<std::path::PathBuf>,
 }
 
@@ -85,6 +87,7 @@ fn args() -> Args {
         compare: None,
         lod: board::Lod::default(),
         text: Vec::new(),
+        text_names: None,
         text_compare: None,
     };
     let mut it = std::env::args().skip(1);
@@ -108,7 +111,11 @@ fn args() -> Args {
             "--own-fill" => args.lod.own_fill = true,
             "--elide-clips-always" => args.lod.elide_always = true,
             "--compare" => args.compare = Some(value().into()),
-            "--text-variants" => args.text = band::parse_variants(&value()),
+            "--text-variants" => {
+                let names = value();
+                args.text = band::parse_variants(&names);
+                args.text_names = Some(names);
+            }
             "--text-compare" => args.text_compare = Some(value().into()),
             "--runs" => args.runs = value().parse().expect(USAGE),
             "--frames" => args.frames = value().parse().expect(USAGE),
@@ -307,7 +314,7 @@ fn main() {
     );
     if let Some(dir) = &args.text_compare {
         let mut model = board::board(&fx);
-        text_compare::run(&mut model, dir, &args.text);
+        text_compare::run(&mut model, dir, args.text_names.as_deref());
     } else if let Some(dir) = &args.compare {
         let mut model = board::board(&fx);
         compare::run(&mut model, dir, args.frames, args.runs);

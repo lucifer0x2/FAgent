@@ -43,7 +43,8 @@ pub struct TextPolicy {
     pub band: bool,
     /// Apply only while the camera moves (`set_camera_moving(true)`) (F).
     pub while_moving: bool,
-    /// GPU glyph atlas ppem snap step in octaves, 0 = off (B; read by the GPU painter).
+    /// GPU glyph atlas ppem snap step in octaves, 0 = off, else within
+    /// [`Self::PPEM_STEP_RANGE`] (B; read by the GPU painter).
     pub atlas_ppem_step: f64,
 }
 
@@ -61,8 +62,13 @@ impl Default for TextPolicy {
 }
 
 impl TextPolicy {
+    /// Accepted non-zero `atlasPpemStep`, octaves: 1/64 (finer snaps barely share atlas
+    /// entries) to 1 (shapes off by up to half an octave).
+    pub const PPEM_STEP_RANGE: std::ops::RangeInclusive<f64> = (1.0 / 64.0)..=1.0;
+
     /// `""` or `"off"` (trimmed) is the default; otherwise a JSON object with the fields
-    /// above. Unknown fields, wrong types and negative or non-finite numbers are errors.
+    /// above. Unknown fields, wrong types, negative or non-finite numbers and an
+    /// `atlasPpemStep` outside 0 or [`Self::PPEM_STEP_RANGE`] are errors.
     pub fn parse(json: &str) -> Result<Self, String> {
         let json = json.trim();
         if json.is_empty() || json == "off" {
@@ -76,6 +82,10 @@ impl TextPolicy {
             if !(v.is_finite() && v >= 0.0) {
                 return Err(format!("textLod: {name} must be a finite number >= 0"));
             }
+        }
+        let step = policy.atlas_ppem_step;
+        if step != 0.0 && !Self::PPEM_STEP_RANGE.contains(&step) {
+            return Err("textLod: atlasPpemStep must be 0 (off) or within [1/64, 1]".into());
         }
         Ok(policy)
     }
@@ -120,11 +130,20 @@ mod tests {
         assert_eq!(large, TextLarge::LinePaths);
         let snap = TextPolicy::parse(r#"{"large":"snappedOutlines","atlasPpemStep":0.125}"#);
         assert_eq!(snap.unwrap().large, TextLarge::SnappedOutlines);
+        // The step range ends are accepted.
+        for step in ["0", "0.015625", "1"] {
+            let json = format!(r#"{{"atlasPpemStep":{step}}}"#);
+            assert!(TextPolicy::parse(&json).is_ok(), "{step}");
+        }
         for bad in [
             "on",
             r#"{"large":"glyphs"}"#,
             r#"{"belowPx":-1}"#,
             r#"{"atlasPpemStep":-0.5}"#,
+            r#"{"atlasPpemStep":1e-300}"#,
+            r#"{"atlasPpemStep":0.01}"#,
+            r#"{"atlasPpemStep":1.5}"#,
+            r#"{"atlasPpemStep":1e300}"#,
             r#"{"restMs":100}"#,
             r#"{"band":1}"#,
         ] {
