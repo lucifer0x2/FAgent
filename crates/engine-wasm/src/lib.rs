@@ -7,6 +7,7 @@ mod draw;
 mod frame;
 mod model;
 mod record;
+mod text_policy;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -14,3 +15,4 @@ pub use draw::{draw, DrawStats, View};
 pub use frame::{AssetRef, NodeBounds, Placement, Summary};
 pub use model::{Model, Result};
 pub use record::RECORD_FORMAT;
+pub use text_policy::{TextLarge, TextPolicy, TextSmall};

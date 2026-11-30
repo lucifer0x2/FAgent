@@ -7,6 +7,7 @@ mod webgpu;
 use crate::draw::View;
 use crate::frame::Placement;
 use crate::model::Model;
+use crate::text_policy::TextPolicy;
 use backend::{premultiply, Surface};
 use fagent_paint_vello::GpuText;
 use fagent_scene_wasm::StorageError;
@@ -193,10 +194,12 @@ impl Engine {
         surface.simulate_fault(fault).map_err(|e| JsError::new(&e))
     }
 
-    /// "outlines" (default, same glyphs as vello_cpu) or "atlas" (experimental glyph atlas).
+    /// "outlines" (default, same glyphs as vello_cpu), "glyph-run" (Vello's glyph pipeline
+    /// without the atlas) or "atlas" (experimental glyph atlas).
     pub fn set_text_mode(&mut self, mode: &str) -> Result<(), JsError> {
         self.text = match mode {
             "outlines" => GpuText::Outlines,
+            "glyph-run" => GpuText::GlyphRun,
             "atlas" => GpuText::Atlas,
             other => return Err(JsError::new(&format!("unknown text mode {other}"))),
         };
@@ -337,6 +340,21 @@ impl Engine {
         };
     }
 
+    /// Debug/measurement only (`?engineDebug=1&textLod=<json>`, Task 53 phase 1): the text
+    /// level-of-detail policy (`TextPolicy`: `small`, `large`, `belowPx`, `band`,
+    /// `whileMoving`, `atlasPpemStep`). `""` or `"off"` restores the default, which draws
+    /// exactly as before. It applies only below device scale 0.5 and, with `whileMoving`,
+    /// only while `set_camera_moving(true)`. Takes effect on the next `render`.
+    pub fn set_text_lod(&mut self, json: &str) -> Result<(), JsValue> {
+        self.view.text = TextPolicy::parse(json).map_err(|e| JsValue::from_str(&e))?;
+        Ok(())
+    }
+
+    /// Whether the camera is in a gesture (text policies with `whileMoving`).
+    pub fn set_camera_moving(&mut self, moving: bool) {
+        self.view.moving = moving;
+    }
+
     pub fn has_image(&self, id: &str, hash: &str) -> bool {
         self.images.get(id).is_some_and(|i| i.hash == hash)
     }
@@ -445,7 +463,9 @@ impl Engine {
         json(&self.model.bounds(frame_id, revision, &ids))
     }
 
-    /// `{backend, frames: [{id, revision, nodes}], lastRender}` for diagnostics.
+    /// `{backend, frames: [{id, revision, nodes}], lastRender, textLod, textCache}` for
+    /// diagnostics: `textLod` is the text policy (`null` when off), `textCache` the text
+    /// path cache's `{entries, bytes, hits, misses, evictions}`.
     pub fn frame_status(&self) -> String {
         let frames: Vec<_> = self
             .model
@@ -461,10 +481,17 @@ impl Engine {
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or(serde_json::Value::Null);
+        let text_lod = if self.view.text.is_off() {
+            serde_json::Value::Null
+        } else {
+            serde_json::to_value(self.view.text).unwrap_or(serde_json::Value::Null)
+        };
         json(&serde_json::json!({
             "backend": self.backend(),
             "frames": frames,
             "lastRender": last,
+            "textLod": text_lod,
+            "textCache": self.model.paint.text_cache_stats(),
         }))
     }
 }

@@ -298,6 +298,7 @@ fn each_revision_is_resolved_once_and_never_reused_for_the_next() {
 mod lod;
 mod lod_bands;
 mod records;
+mod text_lod;
 
 #[test]
 fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {

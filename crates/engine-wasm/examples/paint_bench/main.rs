@@ -1,15 +1,22 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--band [--scales S,…]] [--scale [--fixture NAME]] [--lod PX] [--own-fill]
-//! [--elide-clips-always] [--compare DIR]`.
+//! [--split] [--band [--scales S,…] [--text-variants V,…]] [--text-compare DIR]
+//! [--scale [--fixture NAME]] [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]`.
 //!
 //! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
 //!   strips / layers split (`split.rs`) instead of the load, compute, view and export
 //!   sections.
 //! - `--band` (Task 53 phase 0) builds the board and measures only encode at fixed device
-//!   scales around the 0.35–0.5 zoom band (`band.rs`): full, text as bars and the walk,
-//!   LOD off and, with `--lod PX`, at PX; `--scales a,b,…` replaces the default scales.
+//!   scales around the 0.35–0.5 zoom band (`band.rs`): full, text as bars and both walks,
+//!   LOD off and, with `--lod PX`, at PX; `--scales a,b,…` replaces the default scales;
+//!   `--text-variants a,b,…` (Task 53 phase 1) adds text level-of-detail prototypes as
+//!   extra columns (bars, c6, c8, c6band, c8band, words, c8words, bandGlyphs, linePaths).
+//!   Not combinable with `--split` or `--scale`.
+//! - `--text-compare DIR` (Task 53 phase 1) builds the board and writes images, contact
+//!   sheets and `summary.md` of the text variants (`--text-variants`, default all) against
+//!   full detail at rest and mid-gesture scales into DIR (`text_compare.rs`); keep DIR
+//!   outside the repository.
 //! - `--scale` (Task 52 phase 3) builds the large in-memory boards of `scale_fixture.rs`
 //!   (200k and 1M nested nodes, 200k direct children as a list and as a square grid; one
 //!   with `--fixture NAME`) and reports level-of-detail walk counts, encode times and
@@ -25,7 +32,8 @@
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
-//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`.
+//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`
+//! and `--text-compare`.
 mod band;
 mod board;
 mod compare;
@@ -34,6 +42,7 @@ mod scale;
 mod scale_fixture;
 mod sheet;
 mod split;
+mod text_compare;
 
 use board::{ms, DEVICE, REVISION};
 use sha2::{Digest, Sha256};
@@ -41,9 +50,9 @@ use std::time::Instant;
 use vello_cpu::RenderContext;
 
 const USAGE: &str =
-    "usage: paint_bench [--runs R] [--frames N] [--split] [--band [--scales S,...]] \
-                     [--scale [--fixture NAME]] [--lod PX] [--own-fill] \
-                     [--elide-clips-always] [--compare DIR]";
+    "usage: paint_bench [--runs R] [--frames N] [--split] [--band [--scales S,...] \
+                     [--text-variants V,...]] [--text-compare DIR] [--scale [--fixture NAME]] \
+                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]";
 
 struct Args {
     runs: usize,
@@ -56,6 +65,9 @@ struct Args {
     only: Option<String>,
     compare: Option<std::path::PathBuf>,
     lod: board::Lod,
+    /// `--text-variants`: text policies measured as extra `--band` columns.
+    text: Vec<(String, fagent_engine_wasm::TextPolicy)>,
+    text_compare: Option<std::path::PathBuf>,
 }
 
 fn args() -> Args {
@@ -70,6 +82,8 @@ fn args() -> Args {
         only: None,
         compare: None,
         lod: board::Lod::default(),
+        text: Vec::new(),
+        text_compare: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -92,6 +106,8 @@ fn args() -> Args {
             "--own-fill" => args.lod.own_fill = true,
             "--elide-clips-always" => args.lod.elide_always = true,
             "--compare" => args.compare = Some(value().into()),
+            "--text-variants" => args.text = band::parse_variants(&value()),
+            "--text-compare" => args.text_compare = Some(value().into()),
             "--runs" => args.runs = value().parse().expect(USAGE),
             "--frames" => args.frames = value().parse().expect(USAGE),
             "--lod" => {
@@ -102,6 +118,10 @@ fn args() -> Args {
         }
     }
     assert!(args.runs > 0 && args.frames > 0, "{USAGE}");
+    assert!(
+        !(args.band && (args.split || args.scale)),
+        "--band cannot be combined with --split or --scale\n{USAGE}"
+    );
     args
 }
 
@@ -283,7 +303,10 @@ fn main() {
         args.frames,
         fx.json.len()
     );
-    if let Some(dir) = &args.compare {
+    if let Some(dir) = &args.text_compare {
+        let mut model = board::board(&fx);
+        text_compare::run(&mut model, dir, &args.text);
+    } else if let Some(dir) = &args.compare {
         let mut model = board::board(&fx);
         compare::run(&mut model, dir, args.frames, args.runs);
     } else if args.split {
@@ -291,7 +314,7 @@ fn main() {
         split::run(&mut model, args.runs, args.lod);
     } else if args.band {
         let mut model = board::board(&fx);
-        band::run(&mut model, args.runs, args.lod, &args.scales);
+        band::run(&mut model, args.runs, args.lod, &args.scales, &args.text);
     } else {
         load(&fx, args.runs);
         compute(&fx, args.runs);

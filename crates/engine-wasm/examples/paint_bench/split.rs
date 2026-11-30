@@ -28,7 +28,7 @@ use vello_cpu::RenderContext;
 pub(crate) struct Counts {
     pub(crate) paths: usize,
     pub(crate) path_elements: usize,
-    rects: usize,
+    pub(crate) rects: usize,
     blurred: usize,
     clip_layers: usize,
     opacity_layers: usize,

@@ -1,7 +1,7 @@
 //! The worker's native path on the fixture: snapshot → fonts/image → `compute` → `commit`
 //! → `set_layout`, then board views and `vello_cpu` rendering of what `draw` records.
 use crate::fixture::{self, Fixture};
-use fagent_engine_wasm::{draw, DrawStats, Model, Placement, View};
+use fagent_engine_wasm::{draw, DrawStats, Model, Placement, TextPolicy, View};
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
 use fagent_paint_vello::{pixmap_source, StandIn};
 use serde_json::Value;
@@ -191,6 +191,8 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 collapse_below_px: 0.0,
                 stand_in: StandIn::Coverage,
                 elide_clips_always: false,
+                text: TextPolicy::default(),
+                moving: false,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))

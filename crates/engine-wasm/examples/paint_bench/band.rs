@@ -1,29 +1,96 @@
-//! `--band` (Task 53 phase 0): where encode time goes across the zoom bands around the
+//! `--band` (Task 53 phases 0–1): where encode time goes across the zoom bands around the
 //! 0.35–0.5 device-scale band. The board is centered at fixed device scales in the
 //! 2880 × 1800 device (`--scales a,b,…` overrides [`DEFAULT_SCALES`]), with LOD off and,
-//! with `--lod N`, also at N. Per scale and LOD three variants run interleaved per round
+//! with `--lod N`, also at N. Per scale and LOD these variants run interleaved per round
 //! after one warm-up, as in `split.rs`:
 //!
 //! - `full`: `vello_cpu` as the viewer draws (glyph outlines included);
 //! - `bars`: the same view with every text line greeked (`greek_below_px` = ∞), so text
 //!   costs one bar per line;
-//! - `walk`: the counting null painter (tree walk, culling, shaping-run and outline cache
-//!   lookups; Vello does nothing).
+//! - `walk`: the counting null painter on the full view (tree walk, culling, shaping-run
+//!   and outline cache lookups, glyph transforms; Vello does nothing);
+//! - `walk_bars`: the null painter on the bars view;
+//! - with `--text-variants a,b,…`, each text level-of-detail prototype ([`policy`]) as
+//!   the viewer would draw it while the policy applies.
 //!
-//! Derived: glyph ms = full − bars (glyph outlines' flattening and strips beyond what the
-//! bars cost), its share of full, and µs per glyph. Lines per row:
-//! `info band_s<scale>_lod<px> …` (what is drawn), `metric band_…_{full,bars,walk} p50_ms=…
-//! p95_ms=… runs=…`, `info band_… glyph_ms=… glyph_share_pct=… us_per_glyph=…` and
-//! `sha256 band_… <hex>` (the full variant's pixels); then one markdown table per LOD.
+//! Derived: glyph ms = full − bars is the whole cost of drawing glyphs instead of bars
+//! (`text::paint`: the encoder's per-glyph work plus Vello's flattening, strips and
+//! binning); text CPU ms = walk − walk_bars is the encoder's share of it, and Vello glyph
+//! ms = glyph ms − text CPU ms the rest. Also its share of full and µs per glyph. Lines
+//! per row: `info band_s<scale>_lod<px> …` (what is drawn), `metric band_…_<variant>
+//! p50_ms=… p95_ms=… runs=…`, `info band_… glyph_ms=… text_cpu_ms=… vello_glyph_ms=…
+//! glyph_share_pct=… us_per_glyph=…`, per text variant `info band_…_<variant> saved_ms=…
+//! saved_pct=… glyphs=… greeked=… paths=…`, and `sha256 band_… <hex>` (the full variant's
+//! pixels); then one markdown table per LOD (and one for the text variants).
 use crate::board::{self, DEVICE};
 use crate::hex;
 use crate::split::{once, quantiles, Null, Variant};
-use fagent_engine_wasm::{draw, Model, View};
+use fagent_engine_wasm::{draw, Model, TextLarge, TextPolicy, TextSmall, View};
 use sha2::{Digest, Sha256};
 use vello_cpu::RenderContext;
 
 /// Device scales from below the 0.25 band edge to above the 0.5 gate.
 pub const DEFAULT_SCALES: [f64; 9] = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49, 0.55, 0.70];
+
+/// `--text-variants` names; `bars` is always measured and accepted for convenience.
+pub const TEXT_VARIANTS: [&str; 9] = [
+    "bars",
+    "c6",
+    "c8",
+    "c6band",
+    "c8band",
+    "words",
+    "c8words",
+    "bandGlyphs",
+    "linePaths",
+];
+
+/// The text policy of a `--text-variants` name (`bars` has none: it is the bars view).
+pub fn policy(name: &str) -> Option<TextPolicy> {
+    use TextLarge::{BandGlyphs, LinePaths, Outlines};
+    use TextSmall::{Bars, Words};
+    let p = |below_px: f64, band: bool, small: TextSmall, large: TextLarge| TextPolicy {
+        below_px,
+        band,
+        small,
+        large,
+        ..TextPolicy::default()
+    };
+    Some(match name {
+        "c6" => p(6.0, false, Bars, Outlines),
+        "c8" => p(8.0, false, Bars, Outlines),
+        "c6band" => p(6.0, true, Bars, Outlines),
+        "c8band" => p(8.0, true, Bars, Outlines),
+        "words" => p(4.0, false, Words, Outlines),
+        "c8words" => p(8.0, false, Words, Outlines),
+        "bandGlyphs" => p(4.0, false, Bars, BandGlyphs),
+        "linePaths" => p(4.0, false, Bars, LinePaths),
+        _ => return None,
+    })
+}
+
+/// Parses `--text-variants` (unknown names panic with the list); `bars` is dropped.
+pub fn parse_variants(list: &str) -> Vec<(String, TextPolicy)> {
+    let mut out: Vec<(String, TextPolicy)> = Vec::new();
+    for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        assert!(
+            TEXT_VARIANTS.contains(&name),
+            "unknown text variant {name}; one of {}",
+            TEXT_VARIANTS.join(",")
+        );
+        if let Some(p) = policy(name) {
+            if !out.iter().any(|(n, _)| n == name) {
+                out.push((name.to_owned(), p));
+            }
+        }
+    }
+    out
+}
+
+/// A row name: `band_s<scale, 3 decimals>_lod<px>`.
+pub fn row_name(view: &View) -> String {
+    format!("band_s{:.3}_lod{}", view.scale, view.collapse_below_px)
+}
 
 /// One scale at one LOD threshold, for the tables.
 struct Row {
@@ -35,10 +102,19 @@ struct Row {
     full: (f64, f64),
     bars: f64,
     walk: f64,
+    walk_bars: f64,
     share: f64,
+    /// Per text variant: p50 and p95.
+    text: Vec<(f64, f64)>,
 }
 
-pub fn run(model: &mut Model, runs: usize, lod: board::Lod, scales: &[f64]) {
+pub fn run(
+    model: &mut Model,
+    runs: usize,
+    lod: board::Lod,
+    scales: &[f64],
+    text: &[(String, TextPolicy)],
+) {
     let mut lods = vec![0.0];
     if lod.px > 0.0 {
         lods.push(lod.px);
@@ -48,25 +124,36 @@ pub fn run(model: &mut Model, runs: usize, lod: board::Lod, scales: &[f64]) {
     for &scale in scales {
         for &px in &lods {
             let view = board::Lod { px, ..lod }.apply(board::centered(model, scale, w, h));
-            rows.push(measure(model, &view, runs));
+            rows.push(measure(model, &view, runs, text));
         }
     }
     for &px in &lods {
         table(px, rows.iter().filter(|r| r.lod_px == px));
+        if !text.is_empty() {
+            text_table(px, text, rows.iter().filter(|r| r.lod_px == px));
+        }
     }
 }
 
-fn measure(model: &mut Model, view: &View, runs: usize) -> Row {
-    let name = format!("band_s{:.2}_lod{}", view.scale, view.collapse_below_px);
+fn measure(model: &mut Model, view: &View, runs: usize, text: &[(String, TextPolicy)]) -> Row {
+    let name = row_name(view);
     let bars = View {
         greek_below_px: f64::INFINITY,
         ..*view
     };
-    let variants = [
-        ("full", Variant::Full, *view),
-        ("bars", Variant::Full, bars),
-        ("walk", Variant::Walk, *view),
+    let mut variants = vec![
+        ("full".to_owned(), Variant::Full, *view),
+        ("bars".to_owned(), Variant::Full, bars),
+        ("walk".to_owned(), Variant::Walk, *view),
+        ("walk_bars".to_owned(), Variant::Walk, bars),
     ];
+    for (n, policy) in text {
+        let v = View {
+            text: *policy,
+            ..*view
+        };
+        variants.push((n.clone(), Variant::Full, v));
+    }
     // What each view draws (the null painter also warms `Prepared` and the glyph caches).
     let mut null = Null::default();
     let stats = draw(&mut null, model, view);
@@ -102,7 +189,7 @@ fn measure(model: &mut Model, view: &View, runs: usize) -> Row {
             samples[k].push(once(&mut ctxs[k], model, v, *variant));
         }
     }
-    let mut p = [(0.0, 0.0); 3];
+    let mut p = vec![(0.0, 0.0); variants.len()];
     for (k, (variant, _, _)) in variants.iter().enumerate() {
         p[k] = quantiles(&samples[k]);
         println!(
@@ -110,12 +197,15 @@ fn measure(model: &mut Model, view: &View, runs: usize) -> Row {
             p[k].0, p[k].1
         );
     }
-    let [full, bars, walk] = p;
-    let glyph_ms = full.0 - bars.0;
-    let share = if full.0 > 0.0 {
-        100.0 * glyph_ms / full.0
-    } else {
-        0.0
+    let (full, bars_ms, walk, walk_bars) = (p[0], p[1].0, p[2].0, p[3].0);
+    let glyph_ms = full.0 - bars_ms;
+    let text_cpu_ms = walk - walk_bars;
+    let pct = |v: f64| {
+        if full.0 > 0.0 {
+            100.0 * v / full.0
+        } else {
+            0.0
+        }
     };
     let per_glyph = if stats.glyphs > 0 {
         1e3 * glyph_ms / stats.glyphs as f64
@@ -123,9 +213,29 @@ fn measure(model: &mut Model, view: &View, runs: usize) -> Row {
         0.0
     };
     println!(
-        "info {name} glyph_ms={glyph_ms:.2} glyph_share_pct={share:.0} \
-         us_per_glyph={per_glyph:.2}"
+        "info {name} glyph_ms={glyph_ms:.2} text_cpu_ms={text_cpu_ms:.2} \
+         vello_glyph_ms={:.2} glyph_share_pct={:.0} us_per_glyph={per_glyph:.2}",
+        glyph_ms - text_cpu_ms,
+        pct(glyph_ms)
     );
+    for (k, (variant, _, v)) in variants.iter().enumerate().skip(4) {
+        let mut null = Null::default();
+        let s = draw(&mut null, model, v);
+        let saved = full.0 - p[k].0;
+        let cache = model.paint.text_cache_stats();
+        println!(
+            "info {name}_{variant} saved_ms={saved:.2} saved_pct={:.0} glyphs={} greeked={} \
+             paths={} rects={} cache_entries={} cache_bytes={} cache_evictions={}",
+            pct(saved),
+            s.glyphs,
+            s.greeked,
+            null.0.paths,
+            null.0.rects,
+            cache.entries,
+            cache.bytes,
+            cache.evictions
+        );
+    }
     println!("sha256 {name} {}", hex(Sha256::new_with_prefix(&rgba)));
     Row {
         scale: view.scale,
@@ -134,20 +244,71 @@ fn measure(model: &mut Model, view: &View, runs: usize) -> Row {
         glyphs: stats.glyphs,
         paths: null.0.paths,
         full,
-        bars: bars.0,
-        walk: walk.0,
-        share,
+        bars: bars_ms,
+        walk,
+        walk_bars,
+        share: pct(glyph_ms),
+        text: p[4..].to_vec(),
     }
 }
 
 fn table<'a>(lod_px: f64, rows: impl Iterator<Item = &'a Row>) {
     println!("\nLOD {}: encode only, ms\n", lod_label(lod_px));
-    println!("| scale | frames | glyphs | paths | full p50 (p95) | bars p50 | walk p50 | share |");
-    println!("| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |");
+    println!(
+        "| scale | frames | glyphs | paths | full p50 (p95) | bars p50 | walk p50 | \
+         walk bars p50 | text cpu | vello glyph | share |"
+    );
+    println!("| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     for r in rows {
+        let (glyph, cpu) = (r.full.0 - r.bars, r.walk - r.walk_bars);
         println!(
-            "| {:.2} | {} | {} | {} | {:.1} ({:.1}) | {:.1} | {:.1} | {:.0}% |",
-            r.scale, r.frames, r.glyphs, r.paths, r.full.0, r.full.1, r.bars, r.walk, r.share
+            "| {:.3} | {} | {} | {} | {:.1} ({:.1}) | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | \
+             {:.0}% |",
+            r.scale,
+            r.frames,
+            r.glyphs,
+            r.paths,
+            r.full.0,
+            r.full.1,
+            r.bars,
+            r.walk,
+            r.walk_bars,
+            cpu,
+            glyph - cpu,
+            r.share
+        );
+    }
+}
+
+/// Text variants: p50 (p95) and the p50 saved against full.
+fn text_table<'a>(lod_px: f64, text: &[(String, TextPolicy)], rows: impl Iterator<Item = &'a Row>) {
+    println!(
+        "\nLOD {}: text variants, encode p50 (p95) ms, saved vs full\n",
+        lod_label(lod_px)
+    );
+    let names: Vec<&str> = text.iter().map(|(n, _)| n.as_str()).collect();
+    println!("| scale | full | bars | {} |", names.join(" | "));
+    println!("| --- | ---: | ---: |{}", " ---: |".repeat(names.len()));
+    for r in rows {
+        let cells: Vec<String> = r
+            .text
+            .iter()
+            .map(|(p50, p95)| {
+                let saved = if r.full.0 > 0.0 {
+                    100.0 * (r.full.0 - p50) / r.full.0
+                } else {
+                    0.0
+                };
+                format!("{p50:.1} ({p95:.1}) {saved:+.0}%")
+            })
+            .collect();
+        println!(
+            "| {:.3} | {:.1} ({:.1}) | {:.1} | {} |",
+            r.scale,
+            r.full.0,
+            r.full.1,
+            r.bars,
+            cells.join(" | ")
         );
     }
 }

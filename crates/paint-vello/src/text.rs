@@ -55,20 +55,27 @@ pub(crate) fn paint<P: Painter>(
                 }
             }
         }
-        if let Some(d) = &n.decoration {
-            p.set_transform(camera);
-            // JS Math.round ties toward +infinity, as in the Canvas2D painter.
-            let y = (ly + f64::from(d.offset) + 0.5).floor();
-            p.fill_rect(&Rect::new(
-                lx,
-                y,
-                lx + f64::from(l.width),
-                y + f64::from(d.thickness),
-            ));
-        }
+        decoration(p, n, lx, ly, f64::from(l.width), camera);
     }
     p.set_transform(camera);
     drawn
+}
+
+/// The line's underline or strike-through, if any, under `camera`.
+pub(crate) fn decoration<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    lx: f64,
+    ly: f64,
+    width: f64,
+    camera: Affine,
+) {
+    if let Some(d) = &n.decoration {
+        p.set_transform(camera);
+        // JS Math.round ties toward +infinity, as in the Canvas2D painter.
+        let y = (ly + f64::from(d.offset) + 0.5).floor();
+        p.fill_rect(&Rect::new(lx, y, lx + width, y + f64::from(d.thickness)));
+    }
 }
 
 /// Level-of-detail stand-in for text too small to read: one bar per line over the

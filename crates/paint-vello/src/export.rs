@@ -24,6 +24,7 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     lod_scale: 0.0,
     stand_in: crate::StandIn::Coverage,
     elide_clips: false,
+    text: crate::TextLod::OFF,
 };
 
 /// Renders an already-computed scene with `vello_cpu`: the `fagent-paint-core` validation,
