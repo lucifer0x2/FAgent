@@ -1156,6 +1156,17 @@ cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 
 FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 ```
 
+`paint_bench` LOD flags (`crates/engine-wasm/examples/paint_bench/main.rs`):
+
+- `--lod PX` sets the viewer's node LOD (`set_lod`) on the board views, never on the export
+  views; without it LOD is off, as in the viewer default.
+- `--own-fill` draws stand-ins in their own fill only, for comparison images.
+- `--elide-clips-always` elides clips with LOD off too, on every view, export views included
+  (an experiment: the viewer elides clips only while LOD is on).
+- `--compare DIR` (phase 2, `compare.rs`) writes LOD comparison images, contact sheets,
+  `summary.json` and `summary.md` into DIR; keep DIR outside the repository. Nothing else is
+  written to disk.
+
 ### Tests
 
 - `npm --prefix web test` includes `engine-runtime.test.ts` (renderer choice, the WebGPU → WebGL2 →
