@@ -9,8 +9,10 @@ Modes, settings, security notes and build/run instructions are added here in pha
 
 **egui 0.37** through `egui-winit` + `egui-wgpu` on our own `winit 0.30` event loop (not
 `eframe`), with `vello_gpu` drawing the board into a texture on the same wgpu device.
-The spike below passed every gate that could be automated; nothing failed, so the Slint
-fallback was not run.
+The spike below confirmed it: gate 1 passes on the three headless views and at Fit in the
+window, with one marginal failure in a window view at 0.74 device scale (see "Gate
+results"); tabs, cameras and the hide/show/quit paths pass; IME and tray clicks still need
+a manual check. egui failed neither gate 2 nor gate 3, so the Slint fallback was not run.
 
 Why egui: `egui-wgpu 0.37` resolves to the workspace's `wgpu =30.0.2` (one wgpu in the
 tree), so Vello and the UI share one `Device`/`Queue` and the board is never copied
@@ -46,23 +48,25 @@ built with `..Default::default()` so engine fields added later keep their defaul
 - `platform/`: `cfg(target_os)` code only (macOS `Accessory` activation policy while hidden).
 - Fixture: the engine's `paint_bench` port of `web/tests/engine-load-fixture.mjs`, read
   through `#[path]` (224 screens + 5 masters = 229 root frames, 31,330 scene nodes, four
-  bundled fonts, one image). Synthetic content only.
+  bundled fonts, one image). Synthetic content only. The `#[path]` reuse is spike-only (it
+  reads a Task 52 path); the phase 3 app gets its own generator or a shared dev-fixture
+  crate after Task 52 merges.
 
 Run (from `<repo root>`; evidence images go to a directory outside the repository):
 
 ```sh
 cargo build -p fagent-desktop-shell --release
 target/release/desktop-shell --parity --runs 60 --out "$TMPDIR/desktop-spike"   # gates 1 and 4
-FAGENT_DESKTOP_CONFIG_DIR="$TMPDIR/desktop-spike/config" \
-  target/release/desktop-shell --self-test --pause-ms 4000                       # gates 2–4 (scripted)
-target/release/desktop-shell                                                     # by hand
+export FAGENT_DESKTOP_CONFIG_DIR="$TMPDIR/desktop-spike/config"   # never the real config dir
+target/release/desktop-shell --self-test --pause-ms 4000   # gates 2–4 (scripted; refuses without the variable)
+target/release/desktop-shell                               # by hand, same variable
 ```
 
 ### Gate results (Apple M5, Metal, macOS, 2026-11-30)
 
 | Gate | Result | Evidence |
 | --- | --- | --- |
-| 1. `vello_gpu` on Metal draws the 229-frame board into a texture egui shows; matches `vello_cpu` | **Pass** | Headless (`--parity`, 2880 × 1800, DPR 2), straight RGBA8, a pixel fails when a channel differs by > 8, a view passes below 0.5% (the `spikes/native-paint-parity` gate): Fit 0.0007% (max 76), 100% 0.0000% (max 4), 37% 0.4511% (max 85). Composited over white: 0.0000% in every view (max 4–5). In the window (`--self-test`, the texture egui samples, read back, 2466 × 1659): 0.03–0.07% at Fit. |
+| 1. `vello_gpu` on Metal draws the 229-frame board into a texture egui shows; matches `vello_cpu` | **Pass on the three headless views and at Fit in the window; one window view at 0.74 device scale failed marginally (0.5046%, translucent shadow pixels only)** | Headless (`--parity`, 2880 × 1800, DPR 2), straight RGBA8, a pixel fails when a channel differs by > 8, a view passes below 0.5% (the `spikes/native-paint-parity` gate): Fit 0.0007% (max 76), 100% 0.0000% (max 4), 37% 0.4511% (max 85). Composited over white: 0.0000% in every view (max 4–5). In the window (`--self-test`, the texture egui samples, read back, 2466 × 1659): 0.03–0.07% at Fit; 0.5046% (fail) in one run whose restored session left the camera at 74% (device scale 0.74). |
 | 2. Two tabs with independent cameras; Vietnamese Telex in a text field | Tabs **pass**; IME **needs a manual check** | Self-test: tab switch plus a probe camera, hide, show; active tab and both cameras equal, `compute` delta 0. IME: the screen was locked during the run, so no input could be driven; the input path (winit `Ime` events into egui's `TextEdit`) is built and every `Ime::Preedit` / `Ime::Commit` is printed to stderr and shown in the "IME events" panel. |
 | 3. Close hides, process keeps running, tray reopens the same tab and camera, Quit exits | Code paths **pass**; tray clicks **need a manual check** | Self-test through the same `hide` / `show` / `quit` the close button and tray use: window invisible, surface released, board target shrunk to 1 × 1, loop alive while hidden, same tab/cameras after show without recompute, Quit saves the session (restored and compared on the next launch: pass). The menu-bar item itself was not clicked (screen locked). |
 | 4. Numbers | Measured | See below. |
@@ -72,8 +76,11 @@ Every straight-RGBA miss above 8 comes from pixels whose alpha is below 128 in b
 (at 37% all 23,384 of them): the viewer backdrop's soft drop shadow on the transparent
 board, where unpremultiplying amplifies a one-step premultiplied difference of the blur
 filter. On screen the board is composited over an opaque background, where the difference
-is at most 5. A window self-test whose restored session left the camera at 74% device scale
-measured 0.5046% straight (just over the gate; 0% composited), from the same pixels.
+is at most 5, but the gate (`visibleStraight` in `spikes/native-paint-parity/compare.mjs`)
+has no composite-over-white rescue, so the 0.5046% window view counts as a failure. Two
+limits of this check: the reference harness marks text cases `REVIEW_TEXT` rather than
+`PASS`, and a whole-board fraction dilutes local differences, most at Fit, where a
+few wrong frames would hide among 229.
 
 ### Numbers (gate 4)
 
@@ -82,7 +89,7 @@ measured 0.5046% straight (just over the gate; 0% composited), from the same pix
 | Release binary (`target/release/desktop-shell`) | 26.6 MB; 22.6 MB stripped. Includes 4.1 MB of fixture fonts that the app will not embed. |
 | RSS, window open, no board (`--empty`) | 85–86 MB |
 | RSS, both tabs loaded and drawn (229 + 12 frames) | 395–431 MB (peak while loading 400–424 MB) |
-| RSS, window hidden (surface and board target released) | 298–511 MB; unstable on macOS, re-measure in phase 6 |
+| RSS, window hidden (surface and board target released) | 298–511 MB; unstable on macOS, re-measure in phase 5 |
 | Draw at Fit (229 frames, 31,330 nodes, scale 0.023) | p50 15.9 ms, p95 17.2 ms (encode p50 8.6 ms) |
 | Draw at 100% (DPR 2, first frame) | p50 7.8 ms, p95 8.4 ms (encode p50 0.9 ms) |
 
@@ -91,8 +98,12 @@ the submission (encode + `vello_gpu` render + GPU completion), 60 runs after 3 w
 2880 × 1800; no timestamp queries. The table is the quietest run; other agents were
 building on the same machine during later runs (load average 11–18), which gave Fit p50
 24–41 ms and 100% p50 11–19 ms. RSS is `ps -o rss`, sampled every 250 ms during held
-self-test phases; Metal allocations count in RSS on Apple silicon. For reference, the
-browser worker draws the same board in about 12 ms per draw (`docs/VIEWER.md`).
+self-test phases; Metal allocations count in RSS on Apple silicon. Closest browser
+reference: `docs/VIEWER.md` "Measurements — 2026-11-30 (prepared paint cache, Task 37)",
+browser table: pan at Fit draw p50 14.0 ms, at 100% 6.9 ms, on the 2026-11-26 synthetic
+fixture (225 screens + 4 masters). Machine (M3 Pro),
+metric (worker encode + submit during a pan, no GPU wait) and fixture differ from this
+spike, so the numbers are not directly comparable.
 
 ### Dependencies added by the spike
 
@@ -123,11 +134,13 @@ egui uses its own bundled fonts, not system fonts.
 
 ### Open items for phases 2–4
 
-- Phase 3: tray menu actions (status line, Copy MCP URL, MCP toggle, Settings), Cmd+Q
-  through the same `quit`, single instance, keychain, launch at login, the locked-root
+- `docs/REJECTED-APPROACHES.md`: its `vello_gpu` entry says it "runs only in the browser
+  viewer"; rewording it for the native window needs the user's approval (not changed).
+- Phase 3: tray menu actions (status line, Copy MCP URL, MCP toggle, Settings), check that Cmd+Q
+  and logout save the session (the spike saves it in `exiting`; not exercised), single instance, keychain, launch at login, the locked-root
   flow; feed our bundled fonts to egui so UI text uses the same faces; hit test and
   inspector on the existing `Model` API; `vello_cpu` fallback when no adapter is found.
-- Phase 3: decide the hidden-window memory policy from phase 6 numbers (the spike only
+- Phase 3: decide the hidden-window memory policy from phase 5 numbers (the spike only
   releases the surface and the board target).
 - Phase 4 (after Task 52 PR 1 is on `main`): rebase; LOD fields in `View`; port the
   screen-based LOD threshold from `web/src/engine/lodSetting.ts`; any `engine-wasm`
