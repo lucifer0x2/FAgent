@@ -490,8 +490,22 @@ try {
   );
   if (args.strict && failed) process.exitCode = 1;
 } finally {
-  await browser?.close();
-  await viewer?.stop();
-  await backend.stop();
-  cleanUp();
+  // Every step runs even when an earlier one fails, so a browser or preview shutdown error
+  // never leaves the backend, its data root or the bundle behind. Failures are reported and
+  // fail the run without hiding an error the run itself threw.
+  const steps = [
+    ["browser close", () => browser?.close()],
+    ["viewer stop", () => viewer?.stop()],
+    // A failed stop leaves its forced teardown registered: run it.
+    ["backend stop", () => backend.stop().catch((error) => (killBackends(), Promise.reject(error)))],
+    ["temporary files", () => cleanUp()],
+  ];
+  for (const [label, step] of steps) {
+    try {
+      await step();
+    } catch (error) {
+      console.error(`cleanup: ${label} failed: ${error?.stack ?? error}`);
+      process.exitCode = 1;
+    }
+  }
 }
