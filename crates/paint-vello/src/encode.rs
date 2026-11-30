@@ -203,11 +203,11 @@ impl Encoder<'_> {
             return;
         }
         self.stats.nodes += 1;
-        // One cache lookup per drawn node, shared by `units` and `contents`.
+        // One cache lookup per drawn node, shared by `overlaps` and `contents`.
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
         // Group opacity needs an isolated layer only when parts can overlap.
-        if a < 1.0 && self.units(i, c.fill) >= 2 {
+        if a < 1.0 && self.overlaps(i, c.fill) {
             self.stats.layers += 1;
             self.stats.opacity_layers += 1;
             p.push_opacity_layer(a);
@@ -218,19 +218,24 @@ impl Encoder<'_> {
         }
     }
 
-    /// Paint units of node `i` whose cached solid fill is `fill`.
-    fn units(&self, i: usize, fill: Option<Color>) -> usize {
+    /// Whether node `i` (cached solid fill `fill`) paints two or more units that can
+    /// overlap. Stops at the second visible child, so a wide parent is not scanned whole.
+    fn overlaps(&self, i: usize, fill: Option<Color>) -> bool {
         let n = &self.nodes[i];
         let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
-        usize::from(own)
+        let units = usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
             + usize::from(n.decoration.is_some())
             + usize::from(stroke::edges(n).is_some())
-            + n.shadow.len()
-            + self.prepared.children[i]
-                .iter()
-                .filter(|&&c| !self.nodes[c].hidden)
-                .count()
+            + n.shadow.len();
+        units >= 2
+            || units
+                + self.prepared.children[i]
+                    .iter()
+                    .filter(|&&c| !self.nodes[c].hidden)
+                    .take(2 - units)
+                    .count()
+                >= 2
     }
 
     fn contents<P: Painter>(
