@@ -26,15 +26,16 @@
 //   npm run build:engine-wasm                         (web/public/engine-wasm, the engine the
 //     viewer build copies; the web bundle itself is built from this checkout on every run)
 // summary.json records the sha256 of the server binary and of the engine wasm it ran.
-// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed.
+// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed, also
+// on SIGINT/SIGTERM.
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { startBackend } from "./repaint-fixture.mjs";
+import { killBackends, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch } from "./engine-support.mjs";
 import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
@@ -402,6 +403,16 @@ function print(board, row, verdict) {
       `    slowest zoom draws (ms @ device scale): ${row.zoom.slowest?.map((d) => `${d.ms}@${d.scale}`).join(", ") ?? "n/a"}`,
   );
 }
+
+// Interrupted runs still remove the detached backend, its data root and the bundle; the
+// browser goes with Playwright's own exit handler.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]])
+  process.once(signal, () => {
+    console.error(`${signal}: stopping the temporary backend and removing temporary files`);
+    killBackends();
+    rmSync(DIST, { recursive: true, force: true });
+    process.exit(code);
+  });
 
 await mkdir(OUT, { recursive: true });
 const backend = await startBackend();

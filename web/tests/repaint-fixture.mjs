@@ -1,6 +1,7 @@
 // Temporary native backend and a realistic 12-frame page for all-frames-repaint.mjs.
 // SQLite data root in the OS temp directory, ephemeral loopback port; removed by stop().
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,17 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const HEIGHTS = [2400, 3200, 1800, 4000, 2600, 3000, 2200, 3600, 2000, 2800, 3400, 2400];
 /** The frame and text node every edit touches. */
 export const EDITED = { frame: "frame-5", node: "frame-5-s3-c2-title" };
+
+/** Synchronous teardowns of the backends not stopped yet, from spawn on (see killBackends). */
+const live = new Set();
+
+/**
+ * For signal handlers: kills every temporary backend this process started (including one still
+ * starting) and removes its data root, synchronously, before the caller exits.
+ */
+export function killBackends() {
+  for (const kill of live) kill();
+}
 
 export async function startBackend() {
   const dataRoot = await mkdtemp(join(tmpdir(), "fagent-repaint-"));
@@ -30,6 +42,18 @@ export async function startBackend() {
     ["--data-root", dataRoot, "--port", "0", "--workspace", ROOT],
     { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
   );
+  const kill = () => {
+    live.delete(kill);
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    rmSync(dataRoot, { recursive: true, force: true });
+  };
+  live.add(kill);
   let output = "";
   child.stdout.on("data", (bytes) => (output += bytes));
   child.stderr.on("data", (bytes) => (output += bytes));
@@ -42,6 +66,7 @@ export async function startBackend() {
     binary,
     dataRoot,
     async stop() {
+      live.delete(kill);
       if (child.exitCode === null) {
         process.kill(-child.pid, "SIGTERM");
         await new Promise((resolve) => child.once("exit", resolve));
