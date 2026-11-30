@@ -104,3 +104,90 @@ export class FramePacer {
     for (const message of this.held.splice(0)) this.post(message);
   }
 }
+
+/**
+ * Cap on camera and layout redraws (Task 52). Draws are tuned for a ~16 ms budget, so on a
+ * 120 or 144 Hz display the worker draws about 60 times a second (72 at 144 Hz) instead of at
+ * every animation frame. `0` = no cap (`display`: every animation frame).
+ */
+export const DEFAULT_MAX_DRAW_HZ = 60;
+/** Accepted numeric caps, draws per second. */
+const MIN_DRAW_HZ = 1;
+const MAX_DRAW_HZ = 1000;
+
+/**
+ * Build option `VITE_FAGENT_MAX_DRAW_HZ` (`60` default, `120`, `display`), overridden by
+ * `?maxDrawHz=`. Returns draws per second, or 0 for `display` (no cap). Unknown values fall
+ * back to the next source, then to 60.
+ */
+export function maxDrawHz(search = globalThis.location?.search ?? "", build?: string): number {
+  const query = new URLSearchParams(search).get("maxDrawHz");
+  return parseDrawHz(query) ?? parseDrawHz(build) ?? DEFAULT_MAX_DRAW_HZ;
+}
+
+function parseDrawHz(value: string | null | undefined): number | undefined {
+  if (value === "display") return 0;
+  if (!value || !/^\d+(\.\d+)?$/.test(value)) return undefined;
+  const hz = Number(value);
+  return hz >= MIN_DRAW_HZ && hz <= MAX_DRAW_HZ ? hz : undefined;
+}
+
+/** Animation-frame intervals above this are pauses (idle, a hidden page), not a display rate. */
+const MAX_FRAME_INTERVAL_MS = 100;
+/** Intervals below this are not display frames (two callbacks in one frame, a timer). */
+const MIN_FRAME_INTERVAL_MS = 2;
+/** Recent intervals kept; the shortest is the display's (dropped frames only lengthen one). */
+const FRAME_WINDOW = 16;
+/**
+ * Ties go against drawing: on a 90 Hz display one frame plus half a frame is exactly 1/60 s,
+ * and timestamp rounding would otherwise pick 90 or 45 draws/s at random. With this margin it
+ * is 45.
+ */
+const TIE_MS = 0.25;
+
+/**
+ * Decides whether a capped (camera or layout) redraw may start: when the time since the last
+ * draw *start* plus half the measured animation-frame interval reaches 1000 / maxHz, so the
+ * gap is 1000 / maxHz rounded to the nearest whole number of frames: every frame at 60 Hz,
+ * every other frame at 120 Hz (60/s) and at 144 Hz (72/s), every other frame at 90 Hz (45/s,
+ * the tie). The first draw after idle passes at once; a redraw that does not pass
+ * stays pending and passes at a later frame, so the last camera of a gesture is always drawn.
+ * Urgent draws (sync completion, a new surface, paced load progress) do not ask, but they
+ * count as draws.
+ */
+export class DrawCap {
+  private budget: number;
+  private intervals: number[] = [];
+  private lastFrame = -Infinity;
+  private lastStart = -Infinity;
+
+  /** `maxHz` 0: no cap. */
+  constructor(maxHz: number) {
+    this.budget = maxHz > 0 ? 1000 / maxHz : 0;
+  }
+
+  /** An animation frame at `time` (its timestamp): measures the display's frame interval. */
+  frame(time: number) {
+    const delta = time - this.lastFrame;
+    this.lastFrame = time;
+    if (delta < MIN_FRAME_INTERVAL_MS || delta > MAX_FRAME_INTERVAL_MS) return;
+    this.intervals.push(delta);
+    if (this.intervals.length > FRAME_WINDOW) this.intervals.shift();
+  }
+
+  /** Measured animation-frame interval, ms (60 Hz until frames were seen). */
+  interval() {
+    return this.intervals.length ? Math.min(...this.intervals) : 1000 / DEFAULT_MAX_DRAW_HZ;
+  }
+
+  /** Whether a capped redraw may start at `time`. */
+  allows(time: number) {
+    if (!this.budget) return true;
+    return time - this.lastStart + this.interval() / 2 >= this.budget + TIE_MS;
+  }
+
+  /** Any draw (capped or urgent) started at `time`. */
+  started(time: number) {
+    this.lastStart = time;
+  }
+}

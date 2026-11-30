@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { SceneView } from "../hooks/useScene";
 import { useViewerOverscan } from "../hooks/useViewerAccess";
 import { engineClient, type EngineState } from "./client";
+import { maxDrawHz } from "./drawPacing";
 import { rendererChoice, type RendererChoice } from "./flag";
 import type { GpuFault, NodeBounds } from "./protocol";
 
@@ -29,6 +30,15 @@ export const engineView: {
   selection?: { x: number; y: number; width: number; height: number };
 } = {};
 
+let drawHz: number | undefined;
+/**
+ * This session's camera/layout draw cap: `?maxDrawHz=` beats the build option
+ * `VITE_FAGENT_MAX_DRAW_HZ` (60 by default; 0 = `display`, every animation frame).
+ */
+export function sessionMaxDrawHz(): number {
+  return (drawHz ??= maxDrawHz(location.search, import.meta.env.VITE_FAGENT_MAX_DRAW_HZ));
+}
+
 /**
  * Starts the engine Worker once when this session chose the Vello renderer, and exposes
  * `window.fagentEngine` (status, state, camera, selection; `loseDevice` and `gpuFault` are test hooks).
@@ -41,7 +51,12 @@ export function useEngineStart(choice: RendererChoice) {
   }, [choice, overscan]);
   useEffect(() => {
     if (choice.renderer !== "vello") return;
-    engineClient.start(choice.backend, choice.textMode, choice.gpuFault);
+    engineClient.start(
+      choice.backend,
+      choice.textMode,
+      choice.gpuFault,
+      sessionMaxDrawHz(),
+    );
     (window as unknown as { fagentEngine?: unknown }).fagentEngine = {
       status: () => engineClient.status(),
       hitTest: (x: number, y: number, revision: number) =>

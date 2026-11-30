@@ -173,7 +173,9 @@ function runtime(
   const posted: WorkerMessage[] = [];
   /** Images posted with `drawn`, in the transfer list of their message. */
   const transferred: unknown[] = [];
-  const frames: (() => void)[] = [];
+  const frames: ((time?: number) => void)[] = [];
+  /** Animation frames come at 60 Hz after the test clock, so the draw cap never holds one. */
+  let flushes = 0;
   let images = 0;
   const handle = engineRuntime({
     samplePixels: () => {
@@ -204,7 +206,11 @@ function runtime(
     fetchBytes: async () => new ArrayBuffer(0),
     decodeImage: async () => ({ data: new Uint8Array(4), width: 1, height: 1 }),
   });
-  const flush = () => frames.splice(0).forEach((run) => run());
+  /** Runs the pending animation frame at `at` (by default the next 60 Hz frame). */
+  const flush = (at?: number) => {
+    const time = at ?? now() + ++flushes * (1000 / 60);
+    frames.splice(0).forEach((run) => run(time));
+  };
   const attach = (backend: "webgpu" | "webgl2" | "cpu") =>
     handle({ type: "attach", backend, textMode: "outlines" });
   return { handle, posted, transferred, flush, attach };
@@ -824,4 +830,35 @@ test("a pan within the overscan margin leaves no part of the viewport uncovered"
   // Without overscan the same pan exposes a strip (the behaviour this replaces).
   const bare = imageRect(stalePlacement(drawn, { ...drawn, tx: 40 }, 1), drawn, 1).rect;
   assert.ok(bare[0] > 0);
+});
+
+test("worker: on a 120 Hz display camera redraws are capped at 60/s; urgent draws are not", async () => {
+  const run = async (maxDrawHz?: number) => {
+    const { module, calls } = fakeModule();
+    const { handle, flush } = runtime(module);
+    await handle({
+      type: "attach",
+      backend: "webgpu",
+      textMode: "outlines",
+      ...(maxDrawHz === undefined ? {} : { maxDrawHz }),
+    });
+    flush(0); // the new surface's first image
+    const renders = () => calls.filter((call) => call.startsWith("render")).length;
+    const before = renders();
+    // A pan: one camera per 120 Hz animation frame for 11 frames.
+    for (let k = 1; k <= 11; k++) {
+      await handle({ type: "camera", camera: { scale: 1, tx: k, ty: 0, width: 10, height: 10 } });
+      flush((k * 1000) / 120);
+    }
+    const capped = renders() - before;
+    // The last camera came on a frame the cap held back: the next frame draws it.
+    flush((12 * 1000) / 120);
+    const trailing = renders() - before - capped;
+    // A layout right after a draw is drawn at once (a page switch), whatever the cap says.
+    const beforeLayout = renders();
+    await handle({ type: "layout", placements: [], seq: 2 });
+    return { capped, trailing, layout: renders() - beforeLayout };
+  };
+  assert.deepEqual(await run(), { capped: 5, trailing: 1, layout: 1 }, "60/s by default");
+  assert.deepEqual(await run(0), { capped: 11, trailing: 0, layout: 1 }, "display: every frame");
 });

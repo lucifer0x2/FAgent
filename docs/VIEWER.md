@@ -356,7 +356,7 @@ bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu
   (fonts fetched and hash-checked in the worker, images decoded with `createImageBitmap`; see
   "Font and image loading" below), keeps
   every scene in Rust and draws on its own `OffscreenCanvas`, at most one draw per worker
-  animation frame. Between two frame computations the worker yields through a `MessageChannel`
+  animation frame and camera/layout redraws capped at about 60/s ([draw cap](#level-of-detail)). Between two frame computations the worker yields through a `MessageChannel`
   (`web/src/engine/yieldTask.ts`; a nested `setTimeout(0)` chain is clamped to 4 ms per frame),
   so camera, layout and sync messages received meanwhile run first, and a camera or layout
   change is drawn before the next frame starts (also after a frame fetched its fonts, since
@@ -556,6 +556,40 @@ The route chunk (`App`/`PreviewApp`) is revealed without a Suspense fallback (Ta
 the chunk loads and shows the module with a plain state update, so React's 300 ms retry throttle
 after a committed fallback no longer delays the app. The import still starts only when the route
 renders behind `ViewerGate`.
+
+### Level of detail
+
+Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). This section
+covers the web side; the collapse rule itself lives in `crates/paint-vello` and the engine.
+
+**Draw cap.** Camera and layout redraws are capped so each draw keeps a ~16 ms budget on a
+high-refresh display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in
+`workerRuntime.ts`). A capped redraw starts only when the time since the last draw *start* plus
+half the measured animation-frame interval reaches 1000 / maxDrawHz, i.e. the gap is 1000 /
+maxDrawHz rounded to the nearest whole number of frames:
+
+| Display | Draws/s at the default cap (60) |
+| --- | --- |
+| 60 Hz | 60 (every frame, no change) |
+| 90 Hz | 45 (every other frame; the tie goes against drawing) |
+| 120 Hz | 60 (every other frame) |
+| 144 Hz | 72 (every other frame) |
+
+- The frame interval is the shortest of the last 16 gaps between consecutive worker animation
+  frames (2–100 ms; 60 Hz until frames were seen), taken from the frames' timestamps.
+- The first draw after idle is immediate; a held redraw stays pending and is drawn at a later
+  frame, so the last camera of a gesture is always drawn (at most one draw gap later).
+- Urgent draws are not capped: the last draw of a sync (`render(true)`), the first draw on a new
+  surface (`drawAttached`), a layout message (drawn at once so a page switch replaces the old
+  page) and paced load progress (`FramePacer`). They still count as the last draw start.
+- `VITE_FAGENT_MAX_DRAW_HZ` (build time, `web/src/vite-env.d.ts`): `60` (default), `120`, or
+  `display` (no cap, every animation frame). `?maxDrawHz=<n|display>` overrides it for one page
+  load (any number 1–1000; anything else falls back to the build option, then 60). The page
+  sends the value with each `attach` message (`maxDrawHz`, omitted when 60);
+  `fagentEngine.status().pacing` reports `{maxDrawHz, frameMs}` (0 = no cap).
+- No 120 Hz or 144 Hz display was available: the high-refresh behaviour is covered by unit
+  tests only (`web/tests/draw-cap.test.ts` simulates 60, 90, 120 and 144 Hz frames, and
+  `engine-runtime.test.ts` runs the worker at 120 Hz).
 
 ### Measurements — 2026-11-17
 

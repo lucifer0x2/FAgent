@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_DRAW_HZ } from "./drawPacing.ts";
 import { nextBackend } from "./flag.ts";
 import { DEFAULT_OVERSCAN, NO_MARGIN, overscanRatio, type Margin } from "./overscan.ts";
 import type {
@@ -73,6 +74,8 @@ export class EngineClient {
   private overscan = DEFAULT_OVERSCAN;
   /** Debug fault for the first WebGPU attach only (`?engineDebug=1&gpuFault=`). */
   private fault?: GpuFault;
+  /** Camera/layout redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
+  private maxDrawHz = DEFAULT_MAX_DRAW_HZ;
   /** A canvas is attached once (StrictMode runs effects twice). */
   private attached = new WeakSet<HTMLCanvasElement>();
   /** The mounted engine canvas, showing the worker's images. */
@@ -131,11 +134,20 @@ export class EngineClient {
     for (const listener of this.listeners) listener();
   }
 
-  /** Starts the worker once; `backend` is the first backend of this session's chain. */
-  start(backend: Backend, textMode: "outlines" | "atlas", fault?: GpuFault) {
+  /**
+   * Starts the worker once; `backend` is the first backend of this session's chain.
+   * `maxDrawHz`: the draw cap (`maxDrawHz()` in `drawPacing.ts`), sent with each attach.
+   */
+  start(
+    backend: Backend,
+    textMode: "outlines" | "atlas",
+    fault?: GpuFault,
+    maxDrawHz = DEFAULT_MAX_DRAW_HZ,
+  ) {
     if (this.state.phase !== "idle") return;
     this.textMode = textMode;
     this.fault = fault;
+    this.maxDrawHz = maxDrawHz;
     this.update({ phase: "booting", next: backend });
     try {
       const worker = (this.worker = this.createWorker());
@@ -176,6 +188,7 @@ export class EngineClient {
       backend: this.state.next,
       textMode: this.textMode,
       ...(fault ? { fault } : {}),
+      ...(this.maxDrawHz !== DEFAULT_MAX_DRAW_HZ ? { maxDrawHz: this.maxDrawHz } : {}),
     });
   }
 
