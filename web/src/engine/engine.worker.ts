@@ -89,6 +89,7 @@ const handle = engineRuntime({
   yieldTask: messageYield(),
   // GPU waits (attach, probes) poll on a timer: a MessageChannel loop would spin the worker.
   pollTask: () => new Promise((resolve) => setTimeout(resolve, 0)),
+  delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   every: (callback, ms) => {
     const timer = setInterval(callback, ms);
     return () => clearInterval(timer);

@@ -1,7 +1,7 @@
 # Task 52 — Zoom-dependent node LOD: draw cost bounded by what is visible, not by project size
 
 **Priority (user, 2026-11-30):** packaged at the user's request after the large-board lag investigation (log "Viewer lag on large boards", 2026-11-28). The user chose this over the [Task 31](31-vello-world-canvas-tiles.md) tile cache as the first fix; Task 31 stays in the backlog as a later, complementary step.
-**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 done (split in `docs/VIEWER.md`), phase 1 not started. Phase 0 is a measurement gate; the threshold choice in phase 2 needs the user's approval of side-by-side images.
+**Status:** ASSIGNED 2026-11-30 (branch `perf/zoom-node-lod`); phase 0 and phase 1 done on the branch (including the web draw cap and dynamic threshold, decisions B and C); phase 2 (threshold defaults from side-by-side images) pending the user's approval; phase 3 not started. Draft result below.
 **Depends on:** `main` at `d916ced` (Task 37 prepared paint cache, PR #21). Independent of Tasks 31, 33 and 35.
 **Owned scope:** `crates/paint-vello/src/` (`encode.rs`, `cull.rs`, `prepared.rs`, new `lod.rs` + tests), `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/mod.rs` (stats and LOD options only), `crates/engine-wasm/examples/paint_bench/`, `web/src/engine/` (status fields only), new browser benchmark in `web/tests/`, `docs/VIEWER.md`.
 **Workspace:** new branch `perf/zoom-node-lod` from `main`; PR base `main`.
@@ -114,3 +114,16 @@ scripts/check-public-content.sh
 ## Outputs
 
 Code and tests on the branch; `docs/VIEWER.md` "Level of detail" section (rule, bands, threshold, stats) and a measurements entry with before/after tables; the phase 2 images for the user (outside the repo or ignored); this file's "Result" with deviations and open items; a log entry.
+
+## Result (draft, to be finished after phase 2)
+
+Phases 0 and 1 are on `perf/zoom-node-lod`; measurements in `docs/VIEWER.md` ("Fit draw split, Task 52 phase 0" and "node LOD, Task 52 phase 1"), the behaviour in its "Level of detail" section. Deviations and open items so far:
+
+- **Layout redraws are not capped.** Decision C capped camera and layout redraws; a layout message is drawn at once instead, because a page switch must replace the old page before a following sync computes frames. Only camera redraws are capped; sync completion, a new surface and paced load progress stay urgent as decided.
+- **Draw rates follow the rule, not a flat 60/s.** (Time since the last draw start) + half a frame ≥ 1000 / maxDrawHz, with ties against drawing, gives 60/s at 60 and 120 Hz, 72 at 144 Hz, and 45 at 90 Hz, 50 at 100 Hz, 55 at 165 Hz. Covered by unit and worker tests only (no high-refresh display available).
+- **A camera held by the cap during a load** waits out the rest of the budget on a timer and is drawn before the next frame computes (no animation frames run while frames compute).
+- **`test:engine-board --strict` checks LOD with `?lodPx=32`, not 20.** The small board's Fit device scale is 0.189, where the ramp halves N, so 20 collapses nothing there.
+- **GPU parity not run.** `spikes/vello-gpu/parity.mjs --gpu` needs the pinned Chromium, which is missing from `.runtime/browsers` on this machine; the clip-elision experiment (A5) has CPU numbers only.
+- **Clip elision stays gated** (LOD on and scale < 0.5). Ungated, it changes the CPU hashes (random scenes: max channel diff 2, 0.015% of pixels). Enabling it at all scales is the user's decision.
+- **Open, deferred to phase 3:** memory packing of the stand-in data and f64 cull extents; flat-tree grouping (A9); fixtures and `web/tests/engine-lod.mjs` (AC 5–7).
+- **Open, phase 2:** C, the clamp, the preset multipliers and the ramp are the starting values (C = 5,000, clamp 8–64, ×0.5/×1/×2, 4-band ramp) until the user approves defaults from the side-by-side images and a recorded zoom.

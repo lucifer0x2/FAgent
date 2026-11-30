@@ -74,7 +74,7 @@ export type PageMessage =
       textMode: "outlines" | "atlas";
       /** Debug: applied to a WebGPU surface before its present probe. */
       fault?: GpuFault;
-      /** Camera/layout redraws per second (`drawPacing.ts`); 0 = every frame; default 60. */
+      /** Camera redraws per second (`drawPacing.ts`); 0 = every frame; default 60. */
       maxDrawHz?: number;
     }
   | {

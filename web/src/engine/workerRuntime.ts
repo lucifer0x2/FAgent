@@ -23,6 +23,8 @@ export interface RuntimeDeps
    * without one).
    */
   nextFrame(callback: (time?: number) => void): void;
+  /** Resolves after `ms` (a timer). */
+  delay(ms: number): Promise<void>;
   /** Repeats `callback` every `ms` until the returned function is called. */
   every(callback: () => void, ms: number): () => void;
   /** Whether WebGPU exists in this worker (`navigator.gpu`). */
@@ -75,12 +77,15 @@ export function engineRuntime(deps: RuntimeDeps) {
   let rebuilt = false;
   let attaching = false;
   let dirty = false;
-  /** A camera, layout or backend change is pending: drawn at the next opportunity. */
+  /**
+   * A camera, layout or backend change is pending: drawn at the next opportunity the draw cap
+   * allows (layouts, new surfaces and sync completion draw at once).
+   */
   let urgent = false;
   let scheduled = false;
   /** Committed frames' messages, shown progressively (`drawPacing.ts`). */
   const pacer = new FramePacer(deps.now, (message) => deps.post(message));
-  /** Camera and layout redraws per second, from the page's attach (0 = every frame). */
+  /** Camera redraws per second, from the page's attach (0 = every frame). */
   let drawHz = DEFAULT_MAX_DRAW_HZ;
   let cap = new DrawCap(drawHz);
   /** `synced` of a load whose last draw failed: posted after the image that shows its frames. */
@@ -143,8 +148,8 @@ export function engineRuntime(deps: RuntimeDeps) {
 
   /**
    * One drawing opportunity at `time` (between two frame computations, or an animation
-   * frame): committed frames are shown when the pacer says so; a camera or layout change is
-   * drawn when the draw cap allows it (`DrawCap`), otherwise at a later opportunity.
+   * frame): committed frames are shown when the pacer says so; a camera change is drawn when
+   * the draw cap allows it (`DrawCap`), otherwise at a later opportunity.
    */
   const tick = (time = deps.now()) => {
     if (pacer.due()) {
@@ -225,6 +230,13 @@ export function engineRuntime(deps: RuntimeDeps) {
       // shows), and nothing can be drawn until it is done.
       while (attaching) await deps.pollTask();
       tick();
+      // A camera the cap held back: no animation frame runs while frames compute, so the
+      // next opportunity would be the next yield, after the next frame's computation (up to
+      // seconds). Wait out the rest of the cap's budget instead and draw it first.
+      if (dirty && urgent && backend) {
+        await deps.delay(cap.wait(deps.now()));
+        if (dirty && urgent) render();
+      }
     },
   });
 
@@ -467,7 +479,7 @@ export function engineRuntime(deps: RuntimeDeps) {
                 idle: engine.gpu_idle(),
                 /** Device px drawn beyond each viewport side; `maxTexture` 0 = unknown. */
                 overscan: { ratio, ...margin, maxTexture },
-                /** Camera/layout draw cap (0 = none) and the measured frame interval, ms. */
+                /** Camera draw cap (0 = none) and the measured frame interval, ms. */
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
                 /** Collapse threshold, device px (0 = off). */
                 lod: { collapseBelowPx: lod ?? 0 },

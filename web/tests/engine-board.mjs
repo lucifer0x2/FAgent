@@ -104,6 +104,10 @@ async function lodAtFit(browser, base, projectId, revision, lodPx) {
   await page.waitForTimeout(1500);
   const status = () => page.evaluate(() => window.fagentEngine.status());
   const { lastRender: fit, lod } = await status();
+  // The disabled Level of detail select names the pinned value, not the stored preset.
+  const control = await page
+    .getByRole("combobox", { name: /^Level of detail/ })
+    .getAttribute("title");
   // A pan keeps the scale, so every draw uses the same band and threshold.
   const box = await page.locator(".canvas-host").boundingBox();
   const x = box.x + box.width / 2,
@@ -125,6 +129,7 @@ async function lodAtFit(browser, base, projectId, revision, lodPx) {
   const { scale, layers, visited, nodes, collapsed, greeked } = fit;
   return {
     lodPx: lod.collapseBelowPx,
+    control,
     fit: { scale, layers, visited, nodes, collapsed, greeked },
     draws: renders.length,
     encodeP50: pct(encode, 0.5),
@@ -267,6 +272,15 @@ try {
     throw new Error(
       `Fit collapsed ${lod.px32.fit.collapsed} at lodPx 32, ${lod.off.fit.collapsed} at 0`,
     );
+  if (
+    args.strict &&
+    lod &&
+    !(
+      lod.px32.control === "Level of detail: Pinned: 32 px" &&
+      lod.off.control === "Level of detail: Pinned: off"
+    )
+  )
+    throw new Error(`Level of detail select shows ${lod.px32.control} / ${lod.off.control}`);
 } finally {
   await browser?.close();
   await viewer?.stop();

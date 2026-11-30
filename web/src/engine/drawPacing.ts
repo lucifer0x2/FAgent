@@ -106,9 +106,10 @@ export class FramePacer {
 }
 
 /**
- * Cap on camera and layout redraws (Task 52). Draws are tuned for a ~16 ms budget, so on a
- * 120 or 144 Hz display the worker draws about 60 times a second (72 at 144 Hz) instead of at
- * every animation frame. `0` = no cap (`display`: every animation frame).
+ * Cap on camera redraws (Task 52). Draws are tuned for a ~16 ms budget, so on a 120 or 144 Hz
+ * display the worker draws about 60 times a second (72 at 144 Hz) instead of at every
+ * animation frame. Layout redraws are an urgent exception: a page switch must replace the old
+ * page at once, so they are not capped. `0` = no cap (`display`: every animation frame).
  */
 export const DEFAULT_MAX_DRAW_HZ = 60;
 /** Accepted numeric caps, draws per second. */
@@ -146,14 +147,16 @@ const FRAME_WINDOW = 16;
 const TIE_MS = 0.25;
 
 /**
- * Decides whether a capped (camera or layout) redraw may start: when the time since the last
- * draw *start* plus half the measured animation-frame interval reaches 1000 / maxHz, so the
- * gap is 1000 / maxHz rounded to the nearest whole number of frames: every frame at 60 Hz,
- * every other frame at 120 Hz (60/s) and at 144 Hz (72/s), every other frame at 90 Hz (45/s,
- * the tie). The first draw after idle passes at once; a redraw that does not pass
- * stays pending and passes at a later frame, so the last camera of a gesture is always drawn.
- * Urgent draws (sync completion, a new surface, paced load progress) do not ask, but they
- * count as draws.
+ * Decides whether a capped (camera) redraw may start: when the time since the last draw
+ * *start* plus half the measured animation-frame interval reaches 1000 / maxHz, so the gap is
+ * 1000 / maxHz rounded to the nearest whole number of frames, ties against drawing. With the
+ * default 60/s that is every frame at 60 Hz (60/s), every other frame at 90 Hz (45/s: the tie
+ * goes against drawing, not to 90/s, which is above the cap), 100 Hz (50/s), 120 Hz (60/s) and
+ * 144 Hz (72/s), and every third frame at 165 Hz (55/s). The first draw after idle passes at
+ * once; a redraw that does not pass stays pending and passes at a later frame (or, while frames
+ * compute and no animation frames run, after `wait`), so the last camera of a gesture is
+ * always drawn. Urgent draws (a layout, sync completion, a new surface, paced load progress)
+ * do not ask, but they count as draws.
  */
 export class DrawCap {
   private budget: number;
@@ -184,6 +187,15 @@ export class DrawCap {
   allows(time: number) {
     if (!this.budget) return true;
     return time - this.lastStart + this.interval() / 2 >= this.budget + TIE_MS;
+  }
+
+  /**
+   * How long from `time` until a capped redraw may start, ms (0: now). Between two frame
+   * computations no animation frame comes, so the runtime waits this long instead.
+   */
+  wait(time: number) {
+    if (this.allows(time)) return 0;
+    return Math.max(0, this.budget + TIE_MS - this.interval() / 2 - (time - this.lastStart));
   }
 
   /** Any draw (capped or urgent) started at `time`. */
