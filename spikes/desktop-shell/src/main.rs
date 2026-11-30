@@ -1,0 +1,113 @@
+//! Task 47 phase 0b spike: a native window (winit) with egui and `vello_gpu` on one wgpu
+//! device. See `docs/DESKTOP.md` "Spike (phase 0b)" for the gates and results.
+//!
+//! Usage: `desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]]`
+//! - default: the window with two tabs (the fixture board and a small one), a text field
+//!   and a tray icon;
+//! - `--parity`: headless gate 1 (GPU vs `vello_cpu`) and gate 4 draw times;
+//! - `--self-test`: the window runs a scripted hide/show/quit through the same code paths
+//!   as the close button and the tray menu, and prints `selftest <step> pass|fail`.
+mod app;
+mod board;
+mod gpu;
+mod ime_log;
+mod parity;
+mod platform;
+mod render;
+mod selftest;
+mod session;
+mod stats;
+mod tabs;
+mod tray;
+mod ui;
+mod vello_target;
+
+// The synthetic fixture and its board helpers are shared with the engine's paint_bench
+// example (read-only reuse, so the spike draws exactly the board that bench measures).
+#[path = "../../../crates/engine-wasm/examples/paint_bench/board.rs"]
+#[allow(dead_code)]
+mod bench_board;
+#[path = "../../../crates/engine-wasm/examples/paint_bench/fixture.rs"]
+#[allow(dead_code)]
+mod fixture;
+
+use std::path::PathBuf;
+
+pub struct Args {
+    pub screens: usize,
+    pub runs: usize,
+    pub parity: bool,
+    pub self_test: bool,
+    pub empty: bool,
+    /// Self-test: how long each phase is held (external RSS sampling).
+    pub pause_ms: u64,
+    pub out: Option<PathBuf>,
+}
+
+const USAGE: &str =
+    "usage: desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]]";
+
+fn args() -> Args {
+    let mut args = Args {
+        screens: board::DEFAULT_SCREENS,
+        runs: 60,
+        parity: false,
+        self_test: false,
+        empty: false,
+        pause_ms: 300,
+        out: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().unwrap_or_else(|| panic!("{USAGE}"));
+        match flag.as_str() {
+            "--screens" => args.screens = value().parse().expect(USAGE),
+            "--runs" => args.runs = value().parse().expect(USAGE),
+            "--out" => args.out = Some(PathBuf::from(value())),
+            "--pause-ms" => args.pause_ms = value().parse().expect(USAGE),
+            "--parity" => args.parity = true,
+            "--self-test" => args.self_test = true,
+            "--empty" => args.empty = true,
+            _ => panic!("{USAGE}"),
+        }
+    }
+    args
+}
+
+fn main() {
+    let args = args();
+    if args.parity {
+        match parity::run(args.screens, args.runs, args.out.as_deref()) {
+            Ok(true) => {}
+            Ok(false) => std::process::exit(1),
+            Err(e) => {
+                eprintln!("parity: {e}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    std::process::exit(run_window(args));
+}
+
+/// The window app; returns the exit code (failed self-test checks, or 0).
+fn run_window(args: Args) -> i32 {
+    let event_loop = match winit::event_loop::EventLoop::<app::UserEvent>::with_user_event().build()
+    {
+        Ok(event_loop) => event_loop,
+        Err(e) => {
+            eprintln!("event loop: {e}");
+            return 2;
+        }
+    };
+    let proxy = event_loop.create_proxy();
+    tray_icon::menu::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+        let _ = proxy.send_event(app::UserEvent::Menu(event));
+    })));
+    let mut app = app::App::new(args, event_loop.create_proxy());
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("event loop: {e}");
+        return 2;
+    }
+    app.self_test.map_or(0, |t| t.failures as i32)
+}
