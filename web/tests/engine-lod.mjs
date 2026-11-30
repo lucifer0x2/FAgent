@@ -27,11 +27,11 @@
 //   npm run build:engine-wasm                         (web/public/engine-wasm, the engine the
 //     viewer build copies; the web bundle itself is built from this checkout on every run)
 // summary.json records the sha256 of the server binary and of the engine wasm it ran.
-// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed, also
-// on SIGINT/SIGTERM.
+// Writes artifacts/engine-lod/run-*/summary.json (ignored; one directory per run, so
+// concurrent runs do not share files); everything temporary is removed, also on SIGINT/SIGTERM.
 import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,6 @@ import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-lod");
-const DIST = join(OUT, "dist");
 const ENGINE_WASM = join(REPO, "web/public/engine-wasm");
 const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
 // Seeding and validating ~200k nodes on a debug server takes minutes; prefer a release one.
@@ -68,16 +67,16 @@ const pct = (values, p) => {
   return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] * 10) / 10;
 };
 
-async function buildDist() {
+async function buildDist(outDir) {
   const require = createRequire(join(REPO, "web/package.json"));
   const { build } = await import(require.resolve("vite"));
   await build({
     root: join(REPO, "web"),
     configFile: join(REPO, "web/vite.config.ts"),
     logLevel: "warn",
-    build: { outDir: DIST, emptyOutDir: true },
+    build: { outDir, emptyOutDir: true },
   });
-  return DIST;
+  return outDir;
 }
 
 const sha256 = async (path) => createHash("sha256").update(await readFile(path)).digest("hex");
@@ -413,18 +412,30 @@ function print(board, row, verdict) {
   );
 }
 
+// Each run gets its own directory (bundle and summary), so concurrent runs in one checkout
+// never empty, delete or overwrite each other's files. The bundle is always removed; the run
+// directory too when no summary was written.
+await mkdir(OUT, { recursive: true });
+const RUN = await mkdtemp(join(OUT, "run-"));
+const DIST = join(RUN, "dist");
+const SUMMARY = join(RUN, "summary.json");
+const cleanUp = () => rmSync(existsSync(SUMMARY) ? DIST : RUN, { recursive: true, force: true });
+
 // Interrupted runs still remove the detached backend, its data root and the bundle; the
 // browser goes with Playwright's own exit handler.
 for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]])
   process.once(signal, () => {
     console.error(`${signal}: stopping the temporary backend and removing temporary files`);
     killBackends();
-    rmSync(DIST, { recursive: true, force: true });
+    cleanUp();
     process.exit(code);
   });
 
-await mkdir(OUT, { recursive: true });
-const backend = await startBackend();
+// startBackend removes its own child and data root when the backend never becomes ready.
+const backend = await startBackend().catch((error) => {
+  cleanUp();
+  throw error;
+});
 let viewer, browser;
 const summary = { viewport: "1440x900", dpr: 2, ac: AC, eventMs: EVENT_MS, boards: [] };
 let failed = false;
@@ -435,7 +446,7 @@ try {
     `server ${summary.inputs.server.path} sha256 ${summary.inputs.server.sha256.slice(0, 12)}, ` +
       `engine ${summary.inputs.engineWasm.path} sha256 ${summary.inputs.engineWasm.sha256.slice(0, 12)}`,
   );
-  const dist = await buildDist();
+  const dist = await buildDist(DIST);
   viewer = await serveViewer(REPO, dist, backend.base);
   browser = await launch({ gpu: true });
   summary.browser = `${process.env.FAGENT_TEST_CHANNEL ?? "chromium"} ${browser.version()}`;
@@ -473,14 +484,14 @@ try {
   // A run that judged nothing (only `--lod 0`) proves nothing: it is not a pass.
   if (!judgedRows) failed = true;
   summary.judgedRows = judgedRows;
-  await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  await writeFile(SUMMARY, JSON.stringify(summary, null, 2) + "\n");
   console.log(
-    `AC 6: ${failed ? "FAIL" : "PASS"} (${judgedRows} rows judged${judgedRows ? "" : ": none"}; summary: artifacts/engine-lod/summary.json)`,
+    `AC 6: ${failed ? "FAIL" : "PASS"} (${judgedRows} rows judged${judgedRows ? "" : ": none"}; summary: ${relative(REPO, SUMMARY)})`,
   );
   if (args.strict && failed) process.exitCode = 1;
 } finally {
   await browser?.close();
   await viewer?.stop();
   await backend.stop();
-  await rm(DIST, { recursive: true, force: true });
+  cleanUp();
 }
