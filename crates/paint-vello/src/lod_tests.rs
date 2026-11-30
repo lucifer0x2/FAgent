@@ -124,6 +124,43 @@ fn coverage_colors_average_paint_by_area_in_paint_order() {
         "{:?}",
         coverage(&s, 0)
     );
+    // Children side by side add up: two halves cover the whole rect (alpha 1, not
+    // the 0.75 of compositing each by its share), then over the own paint.
+    let s = scene(
+        vec![
+            node("a", None, "frame", box_, json!({"fill": "#ff000080"})),
+            node("b", Some("a"), "frame", half, json!({"fill": "#0000ff"})),
+            node(
+                "c",
+                Some("a"),
+                "frame",
+                [50.0, 0.0, 50.0, 100.0],
+                json!({"fill": "#00ff00"}),
+            ),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [0, 128, 128, 255]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // Stacked children: the later one composites over the earlier one.
+    let s = scene(
+        vec![
+            node("a", None, "frame", box_, json!({})),
+            node("b", Some("a"), "frame", box_, json!({"fill": "#0000ff"})),
+            node("c", Some("a"), "frame", box_, json!({"fill": "#00ff00"})),
+        ],
+        100.0,
+        100.0,
+    );
+    assert!(
+        near(coverage(&s, 0), [0, 255, 0, 255]),
+        "{:?}",
+        coverage(&s, 0)
+    );
     // Node opacity, a gradient as the mean of its stops, an image as the gray.
     let gradient = json!({"type": "linear", "angle": 90, "stops": [[0, "#000"], [1, "#fff"]]});
     let s = scene(

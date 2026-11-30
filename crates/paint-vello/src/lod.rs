@@ -13,8 +13,10 @@
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
 //! in paint order like the encoder draws: the own fill (a gradient as the mean of its
 //! stops), text as its greek bars (0.55 × font size per line at 40% alpha), an image as
-//! a neutral gray, then each child's stand-in composited source-over by the share of the
-//! rect it covers, then the stroke ring by its area; the node opacity is applied last.
+//! a neutral gray, then the children's stand-ins composited source-over as one layer
+//! ([`children`]: side by side they add up by area, as child groups do, and a child over
+//! a full-size one composites over it), then the stroke ring by its area; the node
+//! opacity is applied last.
 //! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
 use crate::color;
 use crate::geometry;
@@ -205,11 +207,10 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             let lookup = prepared.cached(i, n);
             let c = lookup.get();
             let mut p = own(n, c, b, r, total);
-            for &k in kids {
-                if let Some(child) = clipped(k) {
-                    p = over(p, colors[k], area(child) / total);
-                }
-            }
+            let parts = kids
+                .iter()
+                .filter_map(|&k| clipped(k).map(|child| (area(child), colors[k])));
+            p = over(p, children(parts, total), 1.0);
             if let (Some(e), Some(s)) = (edges, &n.stroke) {
                 let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
                 p = over(p, sides(&s.width, c.strokes), ring / total);
@@ -276,6 +277,30 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
         }
     }
     p
+}
+
+/// The children's stand-ins `(area, color)` in paint order as one layer over a rect of
+/// area `total`. Each child is taken to overlap the ones before it as little as the
+/// areas allow, and to cover their mean color where it does: children side by side add
+/// up (Σ area × color, as child groups do, [`crate::groups`]), a child over a
+/// full-size one composites source-over, and the alpha never exceeds 1.
+fn children(parts: impl Iterator<Item = (f64, Premul)>, total: f64) -> Premul {
+    let mut p: Coverage = [0.0; 4];
+    let mut covered = 0.0;
+    for (a, c) in parts {
+        let a = a.min(total);
+        let overlap = (covered + a - total).max(0.0);
+        let keep = if covered > 0.0 {
+            1.0 - overlap / covered * f64::from(c[3])
+        } else {
+            1.0
+        };
+        for k in 0..4 {
+            p[k] = p[k] * keep + f64::from(c[k]) * a / total;
+        }
+        covered = (covered + a).min(total);
+    }
+    p.map(|v| v as f32)
 }
 
 /// Width-weighted mean of the side colors.
