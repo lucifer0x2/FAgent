@@ -61,8 +61,9 @@ fn parses_css_hex_colors_and_rejects_others() {
     for bad in ["red", "#ggg", "#12345", "", "#"] {
         assert_eq!(rgba(bad), None, "{bad}");
     }
-    assert!(color::solid("#ff000000", 1.0).is_none());
-    assert!(color::opaque(&"#fff".into()) && !color::opaque(&"#fff8".into()));
+    assert!(color::solid_color(color::parse("#ff000000"), 1.0).is_none());
+    let opaque = |s: &str| color::opaque(&s.into(), color::parse(s));
+    assert!(opaque("#fff") && !opaque("#fff8"));
 }
 
 #[test]
@@ -429,4 +430,27 @@ fn hidden_subtrees_are_never_painted() {
     assert_eq!(px(&data, w, 5, 5), [0, 0, 0, 0]);
     assert_eq!(px(&data, w, 25, 5), [0, 0, 255, 255]);
     assert_eq!(stats.nodes, 1);
+}
+
+#[test]
+fn prepared_heap_bytes_counts_its_lists() {
+    use crate::Prepared;
+    use std::mem::size_of;
+    assert_eq!(Prepared::default().heap_bytes(), 0);
+    let b = [0.0, 0.0, 10.0, 10.0];
+    let s = scene(
+        vec![
+            node("root", None, "frame", b, json!({})),
+            node("a", Some("root"), "rectangle", b, json!({})),
+            node("b", Some("root"), "rectangle", b, json!({})),
+        ],
+        10.0,
+        10.0,
+    );
+    // Three child lists, two children, one root and three extents at least.
+    let least = 3 * size_of::<Vec<usize>>()
+        + 2 * size_of::<usize>()
+        + size_of::<usize>()
+        + 3 * size_of::<Rect>();
+    assert!(Prepared::new(&s).heap_bytes() >= least);
 }

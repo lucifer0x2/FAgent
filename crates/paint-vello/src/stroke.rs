@@ -4,8 +4,10 @@
 use crate::color;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
+use crate::prepared::Cached;
 use fagent_layout::{SceneNode, SceneStroke};
 use vello_common::kurbo::{BezPath, Rect};
+use vello_common::peniko::Color;
 
 pub(crate) struct Edges {
     pub outer: Rect,
@@ -74,8 +76,9 @@ pub(crate) fn ring_path(e: &Edges) -> BezPath {
     p
 }
 
-pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, s: &str, alpha: f32) {
-    let Some(c) = color::solid(s, alpha) else {
+/// `c` is the parsed ring color (before `alpha`).
+pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, c: Option<Color>, alpha: f32) {
+    let Some(c) = color::solid_color(c, alpha) else {
         return;
     };
     p.set_paint(c.into());
@@ -83,24 +86,29 @@ pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, s: &str, alpha: f32) {
 }
 
 /// Painted after descendants, outside the node's own clip.
-pub(crate) fn paint<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32, device_scale: f64) {
+pub(crate) fn paint<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    c: Cached<'_>,
+    alpha: f32,
+    device_scale: f64,
+) {
     let Some(e) = edges(n) else {
         return;
     };
     let s = n.stroke.as_ref().expect("edges require a stroke");
     if let Some(dash) = s.uniform_dash() {
         let w = f64::from(s.width[0]);
-        return crate::dash::paint(p, &e, &s.color[0], w, dash, alpha, device_scale);
+        return crate::dash::paint(p, &e, c.strokes[0], w, dash, alpha, device_scale);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
-    let colors: Vec<_> = (0..4)
-        .filter(|i| s.width[*i] > 0.0)
-        .map(|i| &s.color[i])
-        .collect();
-    if colors.iter().all(|c| *c == colors[0]) {
-        ring(p, &e, colors[0], alpha);
+    let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
+    let first = painted.next().expect("edges require a painted side");
+    // Same strings, not same parsed colors: `#fff` and `#ffffff` still draw per side.
+    if painted.all(|i| s.color[i] == s.color[first]) {
+        ring(p, &e, c.strokes[first], alpha);
     } else {
-        sides(p, &e, s, alpha, device_scale);
+        sides(p, &e, s, c.strokes, alpha, device_scale);
     }
 }
 
@@ -129,11 +137,15 @@ const NORMAL: [[f64; 2]; 4] = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]
 
 /// Transparent sides first; opaque neighbours push the seam one device pixel so
 /// antialiased wedge edges do not leave a hairline gap.
-fn sides<P: Painter>(p: &mut P, e: &Edges, s: &SceneStroke, alpha: f32, device_scale: f64) {
-    let a = s
-        .color
-        .each_ref()
-        .map(|c| color::parse(c).map_or(0.0, color::alpha));
+fn sides<P: Painter>(
+    p: &mut P,
+    e: &Edges,
+    s: &SceneStroke,
+    colors: &[Option<Color>],
+    alpha: f32,
+    device_scale: f64,
+) {
+    let a: [f32; 4] = std::array::from_fn(|i| colors[i].map_or(0.0, color::alpha));
     let mut order: Vec<usize> = (0..4).filter(|n| s.width[*n] > 0.0).collect();
     order.sort_by(|x, y| {
         a[*x]
@@ -171,7 +183,7 @@ fn sides<P: Painter>(p: &mut P, e: &Edges, s: &SceneStroke, alpha: f32, device_s
             shift(f, prev, n, 0.0),
         ]);
         p.push_clip_layer(&wedge);
-        ring(p, e, &s.color[n], alpha);
+        ring(p, e, colors[n], alpha);
         p.pop_layer();
     }
 }

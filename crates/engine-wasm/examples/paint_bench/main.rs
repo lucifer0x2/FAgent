@@ -1,0 +1,203 @@
+//! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
+//! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
+//! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]`
+//!
+//! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
+//! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
+//! byte-identical output keeps the hash). Writes nothing to disk.
+mod board;
+mod fixture;
+
+use board::{ms, DEVICE, REVISION};
+use sha2::{Digest, Sha256};
+use std::time::Instant;
+use vello_cpu::RenderContext;
+
+const USAGE: &str = "usage: paint_bench [--runs R] [--frames N]";
+
+struct Args {
+    runs: usize,
+    frames: usize,
+}
+
+fn args() -> Args {
+    // 52 screens + 5 masters ≈ 7k scene nodes (printed as `info scene nodes=`).
+    let mut args = Args {
+        runs: 7,
+        frames: 52,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let value = it.next().and_then(|v| v.parse().ok()).expect(USAGE);
+        match flag.as_str() {
+            "--runs" => args.runs = value,
+            "--frames" => args.frames = value,
+            _ => panic!("{USAGE}"),
+        }
+    }
+    assert!(args.runs > 0 && args.frames > 0, "{USAGE}");
+    args
+}
+
+fn metric(name: &str, samples: &[f64]) {
+    let mut s = samples.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    let p50 = if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) / 2.0
+    };
+    println!(
+        "metric {name} p50_ms={p50:.2} min_ms={:.2} max_ms={:.2} runs={n}",
+        s[0],
+        s[n - 1]
+    );
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// (a) parse + accept the snapshot, resolve it (first `required_fonts`), `frame_keys`.
+fn load(fx: &fixture::Fixture, runs: usize) {
+    let (mut parse, mut resolve, mut keys) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..runs {
+        let mut model = fagent_engine_wasm::Model::new();
+        let t = Instant::now();
+        model.load_snapshot(&fx.json).expect("snapshot");
+        parse.push(ms(t));
+        let first = &fx.frames[0];
+        let t = Instant::now();
+        model
+            .required_fonts(REVISION, &first.id, first.width, first.height)
+            .expect("required fonts");
+        resolve.push(ms(t));
+        let t = Instant::now();
+        board::digests(&model, fx);
+        keys.push(ms(t));
+    }
+    metric("load_snapshot", &parse);
+    metric("resolve", &resolve);
+    metric("frame_keys", &keys);
+}
+
+/// (b) every frame's `compute`, a fresh model per run (cold shape plan and measure caches).
+fn compute(fx: &fixture::Fixture, runs: usize) {
+    let mut total = Vec::new();
+    let mut nodes = 0;
+    for _ in 0..runs {
+        let mut model = board::loaded(fx);
+        let digests = board::digests(&model, fx);
+        let t = Instant::now();
+        nodes = board::compute_all(&mut model, fx, &digests);
+        total.push(ms(t));
+    }
+    println!(
+        "info scene frames={} nodes={nodes} authored_nodes={}",
+        fx.frames.len(),
+        fx.authored_nodes
+    );
+    metric("compute_all_frames", &total);
+}
+
+/// (c) `draw` into one reused context and (d) its flush + render, per board view.
+fn views(model: &mut fagent_engine_wasm::Model, runs: usize) {
+    let mut ctx = RenderContext::new(DEVICE.0, DEVICE.1);
+    let mut res = vello_cpu::Resources::new();
+    let mut first = true;
+    for (name, view) in [
+        ("fit_all", board::fit_all(model)),
+        ("dpr2_frame1", board::dpr2_frame1(model)),
+    ] {
+        let (mut encode, mut render) = (Vec::new(), Vec::new());
+        let (stats, cold) = board::encode(&mut ctx, model, &view);
+        let (_, rgba) = board::render(&mut ctx, &mut res);
+        println!(
+            "info {name} scale={:.4} frames={} culled_frames={} nodes={} glyphs={} \
+             layers={} greeked={} analytic_shadows={} first_draw_ms={cold:.2}",
+            view.scale,
+            stats.frames,
+            stats.culled_frames,
+            stats.nodes,
+            stats.glyphs,
+            stats.layers,
+            stats.greeked,
+            stats.analytic_shadows
+        );
+        println!("sha256 {name} {}", hex(Sha256::new_with_prefix(&rgba)));
+        if first {
+            prepared_memory(model);
+            first = false;
+        }
+        for _ in 0..runs {
+            encode.push(board::encode(&mut ctx, model, &view).1);
+            render.push(board::render(&mut ctx, &mut res).0);
+        }
+        metric(&format!("draw_{name}"), &encode);
+        metric(&format!("render_{name}"), &render);
+    }
+}
+
+/// Σ `Prepared::heap_bytes` over the placed frames, after the first draw.
+fn prepared_memory(model: &fagent_engine_wasm::Model) {
+    let (bytes, nodes) = model.placed().fold((0, 0), |(b, n), f| {
+        (b + f.prepared.heap_bytes(), n + f.scene.nodes.len())
+    });
+    println!(
+        "info prepared_heap bytes={bytes} nodes={nodes} bytes_per_node={:.1}",
+        bytes as f64 / nodes as f64
+    );
+}
+
+/// (e) export-like: every frame alone at scale 1, exact options, a new context each.
+fn export(model: &mut fagent_engine_wasm::Model, runs: usize) {
+    let views = board::export_views(model);
+    let mut res = vello_cpu::Resources::new();
+    let (mut encode, mut render, mut total) = (Vec::new(), Vec::new(), Vec::new());
+    let mut oracle = Some(Sha256::new());
+    for _ in 0..runs {
+        let (mut e, mut r, mut hashing) = (0.0, 0.0, 0.0);
+        let t = Instant::now();
+        for (view, w, h) in &views {
+            let mut ctx = RenderContext::new(*w, *h);
+            e += board::encode(&mut ctx, model, view).1;
+            let (elapsed, rgba) = board::render(&mut ctx, &mut res);
+            r += elapsed;
+            if let Some(hash) = oracle.as_mut() {
+                let h = Instant::now();
+                hash.update(&rgba);
+                hashing += ms(h);
+            }
+        }
+        // Context + pixmap allocation and RGBA8 conversion included, the oracle hash not.
+        total.push(ms(t) - hashing);
+        encode.push(e);
+        render.push(r);
+        if let Some(hash) = oracle.take() {
+            println!("sha256 export_frames {}", hex(hash));
+        }
+    }
+    println!("info export frames={}", views.len());
+    metric("export_draw", &encode);
+    metric("export_render", &render);
+    metric("export_total", &total);
+}
+
+fn main() {
+    let args = args();
+    let started = Instant::now();
+    let fx = fixture::build(args.frames);
+    println!(
+        "info bench runs={} frames_arg={} snapshot_bytes={}",
+        args.runs,
+        args.frames,
+        fx.json.len()
+    );
+    load(&fx, args.runs);
+    compute(&fx, args.runs);
+    let mut model = board::board(&fx);
+    views(&mut model, args.runs);
+    export(&mut model, args.runs);
+    println!("info wall total_ms={:.0}", ms(started));
+}

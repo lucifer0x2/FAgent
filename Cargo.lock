@@ -707,6 +707,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "vello_cpu",
  "vello_gpu",
  "wasm-bindgen",
