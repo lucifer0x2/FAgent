@@ -158,6 +158,63 @@ test("worker: a camera the cap holds back during a load is drawn before the next
   assert.equal(drawn.at(-2)?.camera?.tx, 1);
 });
 
+test("worker: a camera an animation frame drew during the cap wait is not drawn again within its budget", async () => {
+  // As above, but an animation frame runs at the end of the wait and draws the held pan; a
+  // camera that arrives right after it waits for the cap again instead of being drawn at once.
+  let clock = 0;
+  const waits: number[] = [];
+  let step = async () => {};
+  const { module, calls } = fakeModule({ onCompute: () => (clock += 5) });
+  const camera = (tx: number) => ({ scale: 1, tx, ty: 0, width: 10, height: 10 });
+  const rt = runtime(
+    module,
+    true,
+    async () => {
+      await Promise.resolve();
+      await step();
+    },
+    () => clock,
+    () => Promise.resolve(),
+    async (ms) => {
+      waits.push(ms);
+      clock += ms;
+      if (waits.length > 1) return;
+      rt.flush(clock); // draws the held pan
+      await rt.handle({ type: "camera", camera: camera(2) });
+    },
+  );
+  const { handle, attach, flush, posted } = rt;
+  await attach("webgpu");
+  flush(0);
+  for (const k of [1, 2]) {
+    await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: k, width: 10, height: 10 } });
+    clock = (k * 1000) / 120;
+    flush(clock);
+  }
+  calls.length = 0;
+  clock = 100;
+  let sent = false;
+  step = async () => {
+    if (sent || !calls.includes("render:webgpu")) return;
+    sent = true;
+    await handle({ type: "camera", camera: camera(1) });
+  };
+  await handle(sync(["a", "b", "c", "d"]));
+  assert.deepEqual(calls.filter((call) => /^(compute|render)/.test(call)), [
+    "compute:a",
+    "render:webgpu", // the first frame, at t=105
+    "compute:b",
+    "render:webgpu", // the pan, by the animation frame at the end of the wait
+    "compute:c",
+    "render:webgpu", // the next camera, after a second wait
+    "compute:d",
+    "render:webgpu", // completion
+  ]);
+  assert.equal(waits.length, 2);
+  const drawn = posted.filter((m) => m.type === "drawn").map((m) => m.camera?.tx);
+  assert.deepEqual(drawn.slice(-3), [1, 2, 2]);
+});
+
 test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {
   const { module, calls } = fakeModule();
   const { handle, attach, posted, flush } = runtime(module);

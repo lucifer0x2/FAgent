@@ -145,6 +145,8 @@ const FRAME_WINDOW = 16;
  * is 45.
  */
 const TIE_MS = 0.25;
+/** Float rounding: `allows(time + wait(time))` holds even when the sum rounds down. */
+const ROUNDING_MS = 1e-6;
 
 /**
  * Decides whether a capped (camera) redraw may start: when the time since the last draw
@@ -186,7 +188,7 @@ export class DrawCap {
   /** Whether a capped redraw may start at `time`. */
   allows(time: number) {
     if (!this.budget) return true;
-    return time - this.lastStart + this.interval() / 2 >= this.budget + TIE_MS;
+    return time - this.lastStart + this.interval() / 2 >= this.budget + TIE_MS - ROUNDING_MS;
   }
 
   /**

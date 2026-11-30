@@ -122,6 +122,18 @@ test("draw cap: urgent draws do not ask, but they count as the last draw", () =>
   assert.equal(cap.allows(25 + 1000 / 60), true);
 });
 
+test("draw cap: a redraw is allowed once its wait is over, whatever the float rounding", () => {
+  const cap = new DrawCap(60);
+  for (let k = 0; k < 4; k++) cap.frame((k * 1000) / 120);
+  for (let start = 0; start < 200; start += 0.37) {
+    cap.started(start);
+    for (let time = start; time < start + 1000 / 60; time += 0.53) {
+      const wait = cap.wait(time);
+      assert.ok(cap.allows(time + wait), `drawn at ${start}, waited ${wait} from ${time}`);
+    }
+  }
+});
+
 test("draw cap: the frame interval is measured from consecutive frames only", () => {
   const cap = new DrawCap(60);
   assert.equal(cap.interval(), 1000 / 60, "60 Hz until frames were seen");
