@@ -97,6 +97,11 @@ const status = (page) => page.evaluate(() => window.fagentEngine.status());
 const state = (page) => page.evaluate(() => window.fagentEngine.state());
 const selected = (page) => new URL(page.url()).searchParams.get("node") ?? "";
 const host = (page) => page.locator(".canvas-host");
+/**
+ * Canvas2D and Vello screenshots compare canvas pixels: the floating zoom controls differ by
+ * renderer (Vello adds the level-of-detail select), so they are hidden in both.
+ */
+const NO_CHROME = ".canvas-overlay-bottom { visibility: hidden !important; }";
 
 async function drawn(page) {
   for (let i = 0; i < 100; i++) {
@@ -135,7 +140,7 @@ await withFixture(async ({ fixture, base }) => {
     const canvas = await open(browser, base, "renderer=canvas2d");
     await canvas.page.getByText("Scene r7", { exact: true }).waitFor();
     await canvas.page.waitForTimeout(300);
-    const canvasShot = await host(canvas.page).screenshot();
+    const canvasShot = await host(canvas.page).screenshot({ style: NO_CHROME });
     const canvasPicks = await clicks(canvas.page, POINTS);
     await clicks(canvas.page, [POINTS[0]]);
     const canvasBounds = await canvas.page.locator(".bounds-grid").innerText();
@@ -153,7 +158,7 @@ await withFixture(async ({ fixture, base }) => {
     assert.equal(first.backend, "webgpu");
     const requests = fixture.requests.slice(before);
     assert.ok(!requests.some((url) => url.includes("/scene?")), "no server scene");
-    const shot = await host(page).screenshot();
+    const shot = await host(page).screenshot({ style: NO_CHROME });
     results.screenshotDiffVsCanvas2d = differing(canvasShot, shot);
     assert.ok(
       results.screenshotDiffVsCanvas2d < 0.01,

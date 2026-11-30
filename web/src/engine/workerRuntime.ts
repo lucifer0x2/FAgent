@@ -91,6 +91,8 @@ export function engineRuntime(deps: RuntimeDeps) {
   let margin = NO_MARGIN;
   /** Overscan ratio per side, from the page (`overscan` message); 0 draws the viewport only. */
   let ratio = DEFAULT_OVERSCAN;
+  /** Collapse threshold from the page (`lod` message), device px; unset until it arrives. */
+  let lod: number | undefined;
   let maxTexture = 0;
   const timings: [number, number][] = [];
   let stopWatch = () => {};
@@ -418,6 +420,19 @@ export function engineRuntime(deps: RuntimeDeps) {
         applyCamera();
         if (camera) requestRender();
         return;
+      case "lod": {
+        await booted;
+        const px =
+          Number.isFinite(message.collapseBelowPx) && message.collapseBelowPx > 0
+            ? message.collapseBelowPx
+            : 0;
+        if (!engine || px === lod) return;
+        lod = px;
+        // A module built before Task 52 has no `set_lod`: it keeps drawing full detail.
+        engine.set_lod?.(px);
+        if (camera) requestRender();
+        return;
+      }
       case "hit":
         await booted;
         return deps.post({
@@ -455,6 +470,8 @@ export function engineRuntime(deps: RuntimeDeps) {
                 overscan: { ratio, ...margin, maxTexture },
                 /** Camera/layout draw cap (0 = none) and the measured frame interval, ms. */
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
+                /** Collapse threshold, device px (0 = off); `supported`: the module has LOD. */
+                lod: { collapseBelowPx: lod ?? 0, supported: typeof engine.set_lod === "function" },
                 /** `[startMs, drawMs]` of recent renders, worker clock. */
                 renders: timings,
                 now: deps.now(),

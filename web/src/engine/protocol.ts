@@ -98,6 +98,11 @@ export type PageMessage =
   | { type: "camera"; camera: Camera }
   /** Fraction of the viewport drawn beyond each edge (`overscan.ts`); 0 = none (default). */
   | { type: "overscan"; ratio: number }
+  /**
+   * Collapse threshold, device px (`lodSetting.ts`; 0 = full detail). The worker passes it to
+   * `engine.set_lod` (bands, ramp and scale gate are applied there) and redraws once.
+   */
+  | { type: "lod"; collapseBelowPx: number }
   | { type: "hit"; id: number; x: number; y: number; revision: number }
   | {
       type: "bounds";
@@ -154,4 +159,8 @@ export interface RenderStats {
   greeked: number;
   culled: number;
   analyticShadows: boolean;
+  /** Nodes tested by the walk (Task 52); absent from modules built before it. */
+  visited?: number;
+  /** Subtrees drawn as one stand-in rect (Task 52). */
+  collapsed?: number;
 }

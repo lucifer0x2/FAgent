@@ -562,6 +562,33 @@ renders behind `ViewerGate`.
 Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). This section
 covers the web side; the collapse rule itself lives in `crates/paint-vello` and the engine.
 
+**Threshold.** The engine draws a subtree smaller than N device px on screen as one stand-in
+rect; it applies its bands, ramp and 0.5 scale gate to N. The main thread picks N
+(`web/src/engine/lodSetting.ts`; workers have no `screen` or `devicePixelRatio`) and sends it
+to the worker as `{type: "lod", collapseBelowPx: N}` (0 = full detail), before or after the
+worker starts; the worker calls `engine.set_lod(N)` and redraws once. A module without
+`set_lod` (built before Task 52) ignores it.
+
+- Default: D = `screen.width` × `screen.height` × `devicePixelRatio`²; auto N = clamp(round(
+  sqrt(D / C)), 8, 64) with C = 5,000 (to be tuned in phase 2): 20 px at 1920×1080 DPR 1, 32 px
+  at 1440×900 DPR 2, 54 px at 2560×1440 DPR 2, 64 px (the clamp) at 2880×1800 DPR 2 and above.
+- Presets (the "Level of detail" select after Fit in the zoom controls of the Vello view,
+  `web/src/components/LodControl.tsx`): Detail ×0.5, Balanced ×1 (default), Fast ×2, Off (0,
+  always full detail; its note says it may be slow on large boards). N = round(auto N × preset
+  × rate factor); the rate factor is sqrt(maxDrawHz / 60) above 60 draws/s (√2 at
+  `VITE_FAGENT_MAX_DRAW_HZ=120`, since draw cost ∝ 1/N²) and 1 otherwise, `display` included.
+- `localStorage["fagent.viewer.lod"]` keeps the preset *name*, not px, so the default follows
+  the screen when the window moves to another monitor; one setting per browser, not per project.
+  Every access is in try/catch; an unreadable, blocked or unknown value reads as `balanced`.
+- N is recomputed on a preset change, on a `devicePixelRatio` change (`matchMedia`
+  `(resolution: <dpr>dppx)`, re-armed after each change) and on window resize
+  (`web/src/engine/useEngineLod.ts`); an unchanged N is not resent.
+- `?lodPx=<n>` (device px, 0–4096; 0 = off) pins N for tests and benchmarks and beats every other
+  source; the select is disabled while it is set.
+- Diagnostics: `fagentEngine.lodPx()` (last N sent), `fagentEngine.status().lod`
+  (`{collapseBelowPx, supported}`), and `lastRender.visited` / `lastRender.collapsed` (nodes
+  tested, stand-ins drawn) once the engine reports them (`RenderStats` in `protocol.ts`).
+
 **Draw cap.** Camera and layout redraws are capped so each draw keeps a ~16 ms budget on a
 high-refresh display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in
 `workerRuntime.ts`). A capped redraw starts only when the time since the last draw *start* plus
@@ -1010,7 +1037,11 @@ cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 
   is a miss, a manifest hit is written again, an oversized record is counted apart, a font
   failure of a superseded sync or of a font only a record lists is not remembered; LRU
   eviction, restored-frame pacing (the first computed frame after restored ones goes at once),
-  the font cache with its byte bound, a retried open and a put over quota).
+  the font cache with its byte bound, a retried open and a put over quota). Task 52 adds
+  `draw-cap.test.ts` (simulated 60/90/120/144 Hz frames: draw rates, immediate first draw,
+  trailing draw, urgent draws, `maxDrawHz` parsing), `lod-setting.test.ts` (formula, clamp,
+  presets, the 120/s factor, `?lodPx=`, storage with a throwing `localStorage`) and worker and
+  client cases for the cap and the `lod` message.
 - `npm --prefix web run test:engine-cache` (`engine-cache-browser.mjs`, real Chromium IndexedDB;
   `FAGENT_TEST_CHANNEL=chrome` for Chrome): one read transaction, misses and damaged records or
   manifests, LRU with touched records (also touched and added in one batch at capacity, with no

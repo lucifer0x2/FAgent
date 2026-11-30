@@ -5,6 +5,7 @@ import { engineClient, type EngineState } from "./client";
 import { maxDrawHz } from "./drawPacing";
 import { rendererChoice, type RendererChoice } from "./flag";
 import type { GpuFault, NodeBounds } from "./protocol";
+import { useEngineLod } from "./useEngineLod";
 
 export function useEngineState(): EngineState {
   return useSyncExternalStore(engineClient.subscribe, engineClient.getState);
@@ -41,14 +42,17 @@ export function sessionMaxDrawHz(): number {
 
 /**
  * Starts the engine Worker once when this session chose the Vello renderer, and exposes
- * `window.fagentEngine` (status, state, camera, selection; `loseDevice` and `gpuFault` are test hooks).
+ * `window.fagentEngine` (status, state, camera, selection, the collapse threshold `lodPx`;
+ * `loseDevice` and `gpuFault` are test hooks).
  * The listener's overscan ratio (`/api/v1/viewer`) reaches the worker whenever it is known.
+ * So does the collapse threshold (`useEngineLod`), recomputed on a preset or screen change.
  */
 export function useEngineStart(choice: RendererChoice) {
   const overscan = useViewerOverscan();
   useEffect(() => {
     if (choice.renderer === "vello") engineClient.setOverscan(overscan);
   }, [choice, overscan]);
+  useEngineLod(choice.renderer === "vello", sessionMaxDrawHz());
   useEffect(() => {
     if (choice.renderer !== "vello") return;
     engineClient.start(
@@ -64,6 +68,7 @@ export function useEngineStart(choice: RendererChoice) {
       state: () => engineClient.getState(),
       camera: () => engineView.camera,
       selection: () => engineView.selection,
+      lodPx: () => engineClient.lodPx(),
       loseDevice: () => engineClient.loseDevice(),
       gpuFault: (fault: GpuFault) => engineClient.gpuFault(fault),
     };

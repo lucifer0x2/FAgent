@@ -78,6 +78,8 @@ function fakeModule(
     onCompute?: () => void;
     /** Whether `reuse` keeps the shown frame (default: nothing is reused). */
     reuse?: (frameId: string) => boolean;
+    /** A module built before Task 52: no `set_lod`. */
+    noLod?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -121,6 +123,7 @@ function fakeModule(
     },
     set_text_mode: () => undefined,
     set_camera: (...args: number[]) => cameras.push(args),
+    ...(options.noLod ? {} : { set_lod: (px: number) => calls.push(`lod:${px}`) }),
     max_texture_size: () => (attached ? (options.maxTexture ?? 8192) : 0),
     render: () => {
       if (lost) throw new Error("WebGPU device lost");
@@ -861,4 +864,46 @@ test("worker: on a 120 Hz display camera redraws are capped at 60/s; urgent draw
   };
   assert.deepEqual(await run(), { capped: 5, trailing: 1, layout: 1 }, "60/s by default");
   assert.deepEqual(await run(0), { capped: 11, trailing: 0, layout: 1 }, "display: every frame");
+});
+
+test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {
+  const { module, calls } = fakeModule();
+  const { handle, attach, posted, flush } = runtime(module);
+  await handle({ type: "lod", collapseBelowPx: 32 }); // before any backend or camera
+  await attach("webgpu");
+  await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: 0, width: 10, height: 10 } });
+  flush();
+  calls.length = 0;
+  await handle({ type: "lod", collapseBelowPx: 32 });
+  flush();
+  assert.deepEqual(calls, [], "an unchanged threshold neither reaches the engine nor redraws");
+  await handle({ type: "lod", collapseBelowPx: 45 });
+  flush();
+  flush();
+  assert.deepEqual(calls, ["lod:45", "render:webgpu"]);
+  calls.length = 0;
+  await handle({ type: "lod", collapseBelowPx: Number.NaN });
+  flush();
+  assert.deepEqual(calls, ["lod:0", "render:webgpu"], "junk reads as off");
+  await handle({ type: "status", id: 1 });
+  assert.deepEqual((posted.at(-1) as { value: { lod: unknown } }).value.lod, {
+    collapseBelowPx: 0,
+    supported: true,
+  });
+});
+
+test("worker: a module without set_lod ignores the threshold and keeps drawing", async () => {
+  const { module, calls } = fakeModule({ noLod: true });
+  const { handle, attach, posted, flush } = runtime(module);
+  await attach("webgpu");
+  await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: 0, width: 10, height: 10 } });
+  flush();
+  await handle({ type: "lod", collapseBelowPx: 32 });
+  flush();
+  assert.equal(calls.filter((call) => call.startsWith("render")).length, 2);
+  await handle({ type: "status", id: 1 });
+  assert.deepEqual((posted.at(-1) as { value: { lod: unknown } }).value.lod, {
+    collapseBelowPx: 32,
+    supported: false,
+  });
 });
