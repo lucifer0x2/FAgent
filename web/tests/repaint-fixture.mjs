@@ -1,6 +1,7 @@
 // Temporary native backend and a realistic 12-frame page for all-frames-repaint.mjs.
 // SQLite data root in the OS temp directory, ephemeral loopback port; removed by stop().
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,17 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const HEIGHTS = [2400, 3200, 1800, 4000, 2600, 3000, 2200, 3600, 2000, 2800, 3400, 2400];
 /** The frame and text node every edit touches. */
 export const EDITED = { frame: "frame-5", node: "frame-5-s3-c2-title" };
+
+/** Synchronous teardowns of the backends not stopped yet, from spawn on (see killBackends). */
+const live = new Set();
+
+/**
+ * For signal handlers: kills every temporary backend this process started (including one still
+ * starting) and removes its data root, synchronously, before the caller exits.
+ */
+export function killBackends() {
+  for (const kill of live) kill();
+}
 
 export async function startBackend() {
   const dataRoot = await mkdtemp(join(tmpdir(), "fagent-repaint-"));
@@ -30,6 +42,18 @@ export async function startBackend() {
     ["--data-root", dataRoot, "--port", "0", "--workspace", ROOT],
     { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
   );
+  const kill = () => {
+    live.delete(kill);
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    rmSync(dataRoot, { recursive: true, force: true });
+  };
+  live.add(kill);
   let output = "";
   child.stdout.on("data", (bytes) => (output += bytes));
   child.stderr.on("data", (bytes) => (output += bytes));
@@ -39,8 +63,10 @@ export async function startBackend() {
   }, "temporary backend", 15_000);
   return {
     base,
+    binary,
     dataRoot,
     async stop() {
+      live.delete(kill);
       if (child.exitCode === null) {
         process.kill(-child.pid, "SIGTERM");
         await new Promise((resolve) => child.once("exit", resolve));
@@ -50,13 +76,14 @@ export async function startBackend() {
   };
 }
 
-const node = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
-const text = (id, parentId, x, y, width, size, value, fill = "#1d2433") =>
+/** MCP create_node operation builders and sample copy, shared with engine-lod-fixture.mjs. */
+export const node = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
+export const text = (id, parentId, x, y, width, size, value, fill = "#1d2433") =>
   node(id, "text", parentId, {
     name: id, text: value, x, y, width, height: "hug",
     fontId: "font_bundled", fontSize: size, lineHeight: Math.round(size * 1.4), fill,
   });
-const COPY =
+export const COPY =
   "Plan, review and ship design changes with live previews, shared tokens and precise layout.";
 
 /** One landing-page-like frame: ten sections of eight cards, about 500 nodes. */

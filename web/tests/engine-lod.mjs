@@ -16,21 +16,34 @@
 // full-detail reference and not judged. A first, unmeasured load per board (cold scene cache)
 // reports its load time and backend: the WebGPU probe can time out there (see coldLoad).
 // Usage: node web/tests/engine-lod.mjs [--boards 50k,200k] [--lod 32,default,0] [--strict]
-//   --strict exits non-zero when a judged row misses AC 6 or the backend is not WebGPU.
-// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed.
-import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+//   Every row but `--lod 0` is judged; it also fails when the engine reports a threshold other
+//   than the requested one or the last camera of a gesture is never drawn.
+//   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, backend
+//   other than WebGPU) or when no row was judged.
+// Build first: the harness uses what is on disk and does not rebuild either input.
+//   cargo build --release --locked -p fagent-server   (target/release/fagent-server; without
+//     it the debug server is used, or set REPAINT_SERVER_BIN)
+//   npm run build:engine-wasm                         (web/public/engine-wasm, the engine the
+//     viewer build copies; the web bundle itself is built from this checkout on every run)
+// summary.json records the sha256 of the server binary and of the engine wasm it ran.
+// Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed, also
+// on SIGINT/SIGTERM.
+import { createHash } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { startBackend } from "./repaint-fixture.mjs";
+import { killBackends, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch } from "./engine-support.mjs";
 import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-lod");
+const DIST = join(OUT, "dist");
+const ENGINE_WASM = join(REPO, "web/public/engine-wasm");
 const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
 // Seeding and validating ~200k nodes on a debug server takes minutes; prefer a release one.
 if (!process.env.REPAINT_SERVER_BIN && existsSync(RELEASE_SERVER))
@@ -57,14 +70,26 @@ const pct = (values, p) => {
 async function buildDist() {
   const require = createRequire(join(REPO, "web/package.json"));
   const { build } = await import(require.resolve("vite"));
-  const outDir = join(OUT, "dist");
   await build({
     root: join(REPO, "web"),
     configFile: join(REPO, "web/vite.config.ts"),
     logLevel: "warn",
-    build: { outDir, emptyOutDir: true },
+    build: { outDir: DIST, emptyOutDir: true },
   });
-  return outDir;
+  return DIST;
+}
+
+const sha256 = async (path) => createHash("sha256").update(await readFile(path)).digest("hex");
+
+/** The prebuilt inputs this run used (see the header), by repository-relative path and hash. */
+async function inputs(serverBinary) {
+  const inRepo = (path) => (path.startsWith(REPO) ? relative(REPO, path) : basename(path));
+  const manifest = JSON.parse(await readFile(join(ENGINE_WASM, "manifest.json"), "utf8"));
+  const wasm = join(ENGINE_WASM, manifest.wasm);
+  return {
+    server: { path: inRepo(serverBinary), sha256: await sha256(serverBinary) },
+    engineWasm: { path: inRepo(wasm), sha256: await sha256(wasm) },
+  };
 }
 
 /** Page init script: input timestamps and the engine worker's camera/drawn messages. */
@@ -105,11 +130,17 @@ async function paced(page, count, send) {
 /** Camera updates and images since page time `from`, and worker draws between two marks. */
 function gesture(probe, status, from, workerFrom, workerTo) {
   const cameras = probe.cameras.filter((c) => c.at >= from);
-  const byKey = new Map(cameras.map((camera) => [camera.key, camera]));
+  // Cameras can repeat a key (a pan back over the same spot): each image belongs to the latest
+  // same-key camera posted before it, never to a later one (no negative latency).
+  const byKey = new Map();
+  for (const camera of cameras) {
+    if (!byKey.has(camera.key)) byKey.set(camera.key, []);
+    byKey.get(camera.key).push(camera);
+  }
   const shown = new Set();
   const latency = [];
   for (const image of probe.drawn.filter((d) => d.at >= from)) {
-    const camera = byKey.get(image.key);
+    const camera = byKey.get(image.key)?.findLast((c) => c.at <= image.at);
     if (!camera || shown.has(camera)) continue;
     shown.add(camera);
     latency.push(image.at - (camera.input || camera.at));
@@ -196,6 +227,47 @@ async function coldLoad(context, base, board) {
   return { loadMs, backend, notes };
 }
 
+const DRAWN_TIMEOUT_MS = 30_000;
+const QUIET_MS = 250;
+
+/**
+ * Engine status once it reports a backend and a draw (`lastRender`) and no draw has ended in
+ * the last QUIET_MS (worker clock), so `lastRender` is the settled camera; a clear error if
+ * that does not happen within DRAWN_TIMEOUT_MS. `status()` is async and waitForFunction takes
+ * a returned Promise as truthy, so the predicate requests a status and checks the latest reply.
+ */
+async function drawnStatus(page, label) {
+  await page.evaluate(() => (window.__lodStatusPoll = { pending: false, status: null }));
+  try {
+    const handle = await page.waitForFunction(
+      (quietMs) => {
+        const poll = window.__lodStatusPoll;
+        if (window.fagentEngine && !poll.pending) {
+          poll.pending = true;
+          window.fagentEngine
+            .status()
+            .then((status) => (poll.status = status))
+            .catch(() => {})
+            .finally(() => (poll.pending = false));
+        }
+        const status = poll.status;
+        if (!status?.backend || !status.lastRender) return null;
+        const last = status.renders?.at(-1);
+        return !last || status.now - last[0] - last[1] >= quietMs ? status : null;
+      },
+      QUIET_MS,
+      { polling: 100, timeout: DRAWN_TIMEOUT_MS },
+    );
+    return await handle.jsonValue();
+  } catch (error) {
+    const last = await page.evaluate(() => window.__lodStatusPoll?.status).catch(() => null);
+    throw new Error(
+      `${label}: no settled engine draw within ${DRAWN_TIMEOUT_MS} ms ` +
+        `(backend ${last?.backend ?? "none"}, lastRender ${last?.lastRender ? "set" : "none"}): ${error.message}`,
+    );
+  }
+}
+
 async function measure(context, base, board, lod) {
   const page = await context.newPage();
   page.setDefaultTimeout(900_000);
@@ -217,10 +289,9 @@ async function measure(context, base, board, lod) {
   await page.goto(`${base}/?${query}`);
   await page.getByText(`Scene r${board.revision}`, { exact: true }).waitFor();
   const loadMs = Date.now() - started;
-  await page.waitForTimeout(1500);
   const status = () => page.evaluate(() => window.fagentEngine.status());
   const now = () => page.evaluate(() => performance.now());
-  const fitStatus = await status();
+  const fitStatus = await drawnStatus(page, `${board.name} lod=${lod} at Fit`);
   const box = await page.locator(".canvas-host").boundingBox();
   const cx = box.x + box.width / 2,
     cy = box.y + box.height / 2;
@@ -250,8 +321,8 @@ async function measure(context, base, board, lod) {
 
   // Zoom from Fit to 100%: equal wheel steps whose product is 1 / (Fit zoom).
   await page.mouse.move(cx, cy);
-  await page.waitForTimeout(300);
-  const fitZoom = (await status()).lastRender.scale / 2;
+  const fitZoom =
+    (await drawnStatus(page, `${board.name} lod=${lod} after the pan`)).lastRender.scale / 2;
   const steps = Number(args["zoom-events"]);
   // The page sees a CDP wheel delta divided by the device scale factor (2).
   const deltaY = (2 * Math.log(fitZoom)) / (steps * WHEEL_SPEED);
@@ -289,10 +360,20 @@ async function measure(context, base, board, lod) {
   };
 }
 
-/** AC 6 for one row; `?lodPx=0` (full detail) is the reference and not judged. */
+/**
+ * AC 6 for one row. The requested threshold decides: `?lodPx=0` (full detail) is the
+ * reference and not judged; every other row is, and fails when the engine reports a
+ * threshold other than the one requested (0 for the default N means LOD never applied).
+ */
 function judge(row) {
-  if (row.collapseBelowPx === 0) return { judged: false };
+  if (row.lod === "0") return { judged: false };
+  const n = row.collapseBelowPx;
   const checks = {
+    lodApplied:
+      typeof n === "number" && (row.lod === "default" ? n > 0 : n === Number(row.lod)),
+    // The last camera of each gesture must reach the screen.
+    panLastEvent: row.pan.lastEventMs !== null,
+    zoomLastEvent: row.zoom.lastEventMs !== null,
     panDraw: row.pan.drawP95 !== null && row.pan.drawP95 <= AC.drawP95,
     zoomDraw: row.zoom.drawP95 !== null && row.zoom.drawP95 <= AC.drawP95,
     panImages: row.pan.imageShare !== null && row.pan.imageShare >= AC.images,
@@ -323,12 +404,28 @@ function print(board, row, verdict) {
   );
 }
 
+// Interrupted runs still remove the detached backend, its data root and the bundle; the
+// browser goes with Playwright's own exit handler.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]])
+  process.once(signal, () => {
+    console.error(`${signal}: stopping the temporary backend and removing temporary files`);
+    killBackends();
+    rmSync(DIST, { recursive: true, force: true });
+    process.exit(code);
+  });
+
 await mkdir(OUT, { recursive: true });
 const backend = await startBackend();
 let viewer, browser;
 const summary = { viewport: "1440x900", dpr: 2, ac: AC, eventMs: EVENT_MS, boards: [] };
 let failed = false;
+let judgedRows = 0;
 try {
+  summary.inputs = await inputs(backend.binary);
+  console.log(
+    `server ${summary.inputs.server.path} sha256 ${summary.inputs.server.sha256.slice(0, 12)}, ` +
+      `engine ${summary.inputs.engineWasm.path} sha256 ${summary.inputs.engineWasm.sha256.slice(0, 12)}`,
+  );
   const dist = await buildDist();
   viewer = await serveViewer(REPO, dist, backend.base);
   browser = await launch({ gpu: true });
@@ -356,6 +453,7 @@ try {
     for (const lod of args.lod.split(",")) {
       const row = await measure(context, viewer.url, board, lod);
       row.verdict = judge(row);
+      if (row.verdict.judged) judgedRows++;
       if (row.verdict.judged && !row.verdict.pass) failed = true;
       print(board, row, row.verdict);
       rows.push(row);
@@ -363,12 +461,17 @@ try {
     await context.close();
     summary.boards.push({ ...board, cold, rows });
   }
+  // A run that judged nothing (only `--lod 0`) proves nothing: it is not a pass.
+  if (!judgedRows) failed = true;
+  summary.judgedRows = judgedRows;
   await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  console.log(`AC 6: ${failed ? "FAIL" : "PASS"} (summary: artifacts/engine-lod/summary.json)`);
+  console.log(
+    `AC 6: ${failed ? "FAIL" : "PASS"} (${judgedRows} rows judged${judgedRows ? "" : ": none"}; summary: artifacts/engine-lod/summary.json)`,
+  );
   if (args.strict && failed) process.exitCode = 1;
 } finally {
   await browser?.close();
   await viewer?.stop();
   await backend.stop();
-  await rm(join(OUT, "dist"), { recursive: true, force: true });
+  await rm(DIST, { recursive: true, force: true });
 }
