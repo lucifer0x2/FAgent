@@ -1,7 +1,7 @@
 # Task 47 — Native desktop app: viewer and optional in-process server
 
 **Priority (user, 2026-11-28):** new product track; not ordered against Tasks 31–46 yet.
-**Status:** Not assigned. Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
+**Status:** In progress (2026-11-30, branch `feat/native-desktop`): phase 0a decided (egui 0.37, see "Technology decision"), phase 0b spike done (`spikes/desktop-shell`, results in `docs/DESKTOP.md`; IME and tray clicks still need a manual check on macOS), phase 1 assigned in parallel. Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
 **Depends on:** nothing merged first. Uses the Vello engine (Tasks 30/34/42) and node memory (Task 41) as they are on `main`.
 **Owned scope:**
 - New crate `crates/desktop` (binary `fagent-desktop`): window, tabs, tray, settings, bottom bar, viewer UI, native engine host, data sources.
@@ -89,7 +89,7 @@ One trait, two implementations, so the UI does not know which mode it is in:
 ### Native viewer and tabs
 
 - **Window:** `winit` + `wgpu` native (Metal / Vulkan / DX12), drawing through `paint-vello` (`gpu`) with `vello_cpu` fallback, reusing `engine-wasm`'s `Model` and `draw`.
-- **UI toolkit:** decided by the phase 0 spike (candidates: `egui` via `eframe`/`egui-wgpu`, `iced`, `slint`). Criteria: embeds a custom `wgpu` paint surface, tabs, IME/text input for settings, accessibility, binary size, RAM.
+- **UI toolkit:** egui 0.37 with `egui-winit` + `egui-wgpu` on our own winit loop (phase 0, see "Technology decision"). Criteria were: embeds a custom `wgpu` paint surface, tabs, IME/text input for settings, accessibility, binary size, RAM.
 - **Tabs (user decision):** one window with several tabs; each tab is one project view with its own engine `Model` and UI state (page, camera, selection, inspector, scroll). Opening a project that already has a tab focuses that tab (one tab per project in this task; two views of one project is a follow-up). Background tabs keep their `Model` and state but do not draw. Switching tabs draws without recompute when nothing changed. Changing the connection mode or the database closes all tabs after a confirmation.
 - **First UI scope (not parity with `web/`):** project list, tabs, page/frame board with pan/zoom, frame selection and hit test, node inspector (read-only props), live updates, bottom bar. Layers panel, notes, interaction states, motion and exports are follow-ups listed in `docs/DESKTOP.md`.
 
@@ -119,13 +119,28 @@ Bottom bar (always visible): mode (`Local` / `External <host:port>`), database (
 
 ## Work
 
-0. **Spike (decision gate, ≤ 2 days).** Native `winit` + `wgpu` window drawing one snapshot through `Model` + `paint-vello` `gpu`, embedded in each candidate toolkit at least as far as "custom paint surface + tabs + one text field". Measure idle RAM, a 229-frame fixture board draw, binary size. Confirm `vello_gpu` 0.4 with native `wgpu` backends builds and matches `vello_cpu` within the viewer's existing tolerance. Write results, the toolkit choice and every new dependency (tray, keychain, config dir, single instance) in `docs/DESKTOP.md` after checking `docs/REJECTED-APPROACHES.md`. Stop and report to the user if `vello_gpu` does not work natively.
-1. **Server embedding API:** library `StorageOptions`, probes, `ServerHandle`, `Jobs` stop, port probe, `/api/v1/viewer` `server` field; `main.rs` on top of it. Tests use temporary data roots; PostgreSQL tests `#[ignore]` like the existing ones.
-2. **Engine native host:** the target-neutral host boundary in `engine-wasm` (or the split crate), native surface + fallback in `crates/desktop`. The wasm build behaves identically.
-3. **Data sources:** `LocalSource` and `RemoteSource` behind one trait, with the same observable results for the same project (snapshot revision, frames, fonts, events).
-4. **App shell:** window, tabs, viewer UI scope, settings, bottom bar, tray hide/restore, session restore, single instance, settings persistence and keychain, the locked-root flow.
-5. **Docs:** `docs/DESKTOP.md` (modes and cases C0–C5, shared root and lock behavior, settings, security notes, build/run), architecture diagram, README section.
-6. **Measure:** idle and loaded RAM for C0/C1/C2 with 1 and 5 tabs, against `fagent-server` + browser viewer on the same fixture; hidden-window RAM; whether a typed shared snapshot for the engine is worth it (report numbers, implement only if the user agrees).
+Phases (2026-11-30; replaces the earlier 0–6 ordering). Measurements of the old step 6 belong to phase 5.
+
+| Phase | Content | Touches Task 52? |
+| --- | --- | --- |
+| 0a | Technology decision (see "Technology decision") | No |
+| 0b | Spike `spikes/desktop-shell`: gates 1–5 in `docs/DESKTOP.md` | No (public engine API only) |
+| 1 | Server embedding API: library `StorageOptions`, read-only probes, `ServerHandle`, `Jobs` stop, port probe, `/api/v1/viewer` `server` field; `main.rs` on top of it. Tests use temporary data roots; PostgreSQL tests `#[ignore]` like the existing ones. | No |
+| 2 | `LocalSource` / `RemoteSource` behind one trait (same snapshot revision, frames, fonts, events for the same project) + the server `embedded` module | No |
+| 3 | App shell on the existing engine API: window, tabs, project list, canvas pan/zoom + hit test + read-only inspector, settings and persistence, keychain, bottom bar, tray hide/restore, session restore, single instance, the locked-root flow | No |
+| 4 | After Task 52 PR 1 is on `main`: rebase, LOD fields in `View`, the native LOD threshold (port of `web/src/engine/lodSetting.ts`), any `engine-wasm` change (native host boundary or crate split; the wasm build stays identical) | **Yes**, so last |
+| 5 | `docs/DESKTOP.md` (modes and cases C0–C5, shared root and lock, settings, security notes, build/run), `docs/ARCHITECTURE.md`, README section; RAM for C0/C1/C2 with 1 and 5 tabs against `fagent-server` + browser viewer on the same fixture, hidden-window RAM, whether a typed shared snapshot is worth it (numbers only; implement only if the user agrees) | No |
+| Later | Linux/Windows port: CI matrix, Linux tray (GTK/appindicator or `ksni`), Wayland, DX12, packaging and signing | Separate task |
+
+**Task 52 boundary.** Until Task 52 PR 1 merges, phases 0–3 do not edit `crates/paint-vello/src/**`, `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/**`, `crates/engine-wasm/examples/paint_bench/**`, `web/src/engine/**`, `web/tests/**` or `docs/VIEWER.md`. They use only `fagent_engine_wasm::{Model, draw, View, DrawStats, …}` and `fagent_paint_vello::{Painter, GpuPainter}` (`gpu`), and build `View` with `..Default::default()` so new LOD fields keep their defaults.
+
+## Technology decision (phase 0a, 2026-11-30)
+
+- **UI: egui 0.37** through `egui-winit` + `egui-wgpu` on our own `winit 0.30` event loop (not `eframe`). `egui-wgpu` resolves to the workspace's `wgpu =30.0.2`, so Vello draws into a texture the UI shows on the same `Device`/`Queue` with no CPU copy; the own loop controls hide-on-close, surface release and single instance; pure Rust, MIT/Apache, AccessKit. Confirmed by the spike (all automatable gates pass; IME and tray clicks need a manual check, see `docs/DESKTOP.md`).
+- Companions: `tray-icon 0.27` + `muda 0.22` (tray, menus), `directories` 6 (config dir); planned: `keyring` 4 (OS keychain), single instance through a lock in the config dir or a small crate.
+- **Fallback: Slint 1.19** (`unstable-wgpu-30`): wgpu API unstable across minors (pin `~1.19`); GPL-3 or royalty-free with attribution, against this MIT/Apache repo. Not needed by the spike.
+- **Eliminated:** iced 0.14 (wgpu 27; 0.15 still in development); gpui (not wgpu, crates.io lags Zed by ~11 months, Windows unclear); Xilem/Masonry and Dioxus Native (alpha); Tauri 2 (webview with JSON/IPC instead of an in-process engine, WebGPU in WKWebView uncertain, WebKitGTK weak on Linux).
+- **Portability (Linux and Windows come later; keep the path open):** platform-specific code only under `crates/desktop/src/platform/` behind `cfg(target_os)` (for example the macOS `Accessory` activation policy); no AppKit calls elsewhere and no shell-outs to OS tools; wgpu with Metal/Vulkan/DX12 backends only; paths through `directories`; board fonts from our `text` crate, never system fonts.
 
 ## Acceptance
 
