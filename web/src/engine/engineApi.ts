@@ -80,6 +80,12 @@ export interface EngineApi {
    * stand-in rect; bands, ramp and scale gate are the engine's (Task 52).
    */
   set_lod(collapse_below_px: number): void;
+  /**
+   * Debug/measurement only (`?engineDebug=1&greekBelowPx=`): text below this many device px
+   * as bars (f32; Infinity = every line, 0 = never, NaN = engine default).
+   */
+  set_greek_below_px(px: number): void;
+  /** Draws the board; returns the render report JSON (`DrawStats`, encodeMs, submitMs, scale). */
   render(): string;
   gpu_idle(): boolean;
   hit_test(x: number, y: number, revision: number): string;

@@ -11,9 +11,22 @@ export interface RendererChoice {
   textMode: "outlines" | "atlas";
   /** Debug (`?engineDebug=1&gpuFault=blank|throw|error`): simulated WebGPU failure at attach. */
   gpuFault?: GpuFault;
+  /**
+   * Debug (`?engineDebug=1&greekBelowPx=<n|inf>`, measurement only): text below this many
+   * device px is drawn as bars (`inf`: every line). Unset keeps the engine default.
+   */
+  greekBelowPx?: number;
 }
 
 const FAULTS: GpuFault[] = ["blank", "throw", "error"];
+
+/** `inf`/`infinity` or a finite number ≥ 0; anything else is ignored. */
+function greekBelowPx(value: string | null): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  if (["inf", "infinity"].includes(value.trim().toLowerCase())) return Infinity;
+  const px = Number(value);
+  return Number.isFinite(px) && px >= 0 ? px : undefined;
+}
 
 const BACKENDS: Record<string, Backend> = {
   vello: "webgpu",
@@ -40,6 +53,7 @@ export function rendererChoice(
     saved(storage);
   const debug = params.get("engineDebug") === "1";
   const fault = debug ? FAULTS.find((f) => f === params.get("gpuFault")) : undefined;
+  const greek = debug ? greekBelowPx(params.get("greekBelowPx")) : undefined;
   const atlas = ["1", "true"].includes(params.get("glyphAtlas") ?? "");
   const canvas = selected === "canvas2d";
   return {
@@ -47,6 +61,7 @@ export function rendererChoice(
     backend: (selected && BACKENDS[selected]) || "webgpu",
     textMode: atlas ? "atlas" : "outlines",
     ...(fault ? { gpuFault: fault } : {}),
+    ...(greek !== undefined ? { greekBelowPx: greek } : {}),
   };
 }
 

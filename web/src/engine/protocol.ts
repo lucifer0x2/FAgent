@@ -76,6 +76,8 @@ export type PageMessage =
       fault?: GpuFault;
       /** Camera redraws per second (`drawPacing.ts`); 0 = every frame; default 60. */
       maxDrawHz?: number;
+      /** Debug (`?engineDebug=1&greekBelowPx=`): text below this many device px as bars. */
+      greekBelowPx?: number;
     }
   | {
       type: "sync";

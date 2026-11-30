@@ -74,6 +74,8 @@ export class EngineClient {
   private overscan = DEFAULT_OVERSCAN;
   /** Debug fault for the first WebGPU attach only (`?engineDebug=1&gpuFault=`). */
   private fault?: GpuFault;
+  /** Debug greeking threshold for every attach (`?engineDebug=1&greekBelowPx=`). */
+  private greekBelowPx?: number;
   /** Camera redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
   private maxDrawHz = DEFAULT_MAX_DRAW_HZ;
   /** Collapse threshold, device px (`lodSetting.ts`); unset until the page computes it. */
@@ -139,17 +141,20 @@ export class EngineClient {
   /**
    * Starts the worker once; `backend` is the first backend of this session's chain.
    * `maxDrawHz`: the draw cap (`maxDrawHz()` in `drawPacing.ts`), sent with each attach.
+   * `greekBelowPx`: debug greeking threshold, sent with each attach when set.
    */
   start(
     backend: Backend,
     textMode: "outlines" | "atlas",
     fault?: GpuFault,
     maxDrawHz = DEFAULT_MAX_DRAW_HZ,
+    greekBelowPx?: number,
   ) {
     if (this.state.phase !== "idle") return;
     this.textMode = textMode;
     this.fault = fault;
     this.maxDrawHz = maxDrawHz;
+    this.greekBelowPx = greekBelowPx;
     this.update({ phase: "booting", next: backend });
     try {
       const worker = (this.worker = this.createWorker());
@@ -192,6 +197,7 @@ export class EngineClient {
       textMode: this.textMode,
       ...(fault ? { fault } : {}),
       ...(this.maxDrawHz !== DEFAULT_MAX_DRAW_HZ ? { maxDrawHz: this.maxDrawHz } : {}),
+      ...(this.greekBelowPx !== undefined ? { greekBelowPx: this.greekBelowPx } : {}),
     });
   }
 

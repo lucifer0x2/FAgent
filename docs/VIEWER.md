@@ -345,7 +345,14 @@ and so do server scenes (`?scene=server` or `fagent.scene`), which only Canvas2D
 explicit renderer wins over the scene choice and the query wins over storage. `?renderer=webgl2`
 and `?renderer=cpu` start further down the chain (testing). Browser tests of the Canvas2D painter
 pin it with `web/tests/canvas2d.mjs`. `?glyphAtlas=1` switches GPU text from outlines
-to the experimental `vello_gpu` glyph atlas (outlines stay the default and the fallback). The status
+to the experimental `vello_gpu` glyph atlas (outlines stay the default and the fallback).
+`?engineDebug=1&greekBelowPx=<n|inf>` (measurement only, Task 53) sets the engine's greeking
+threshold (`set_greek_below_px`): text below n device px is drawn as bars, `inf` greeks every
+line; without the flag the engine keeps its default (4 px) and the call is never made.
+`fagentEngine.status()` reports `textMode` and `greekBelowPx` (null = default), and `renders`
+holds the newest 1,500 draws as `[startMs, drawMs, scale, encodeMs, submitMs, glyphs, greeked,
+collapsed]` (worker clock; `drawMs` = encode + submit + `transferToImageBitmap`, the rest from the
+engine's render report, `scale` in device px per scene px). The status
 bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu`).
 
 **Architecture.** One dedicated Worker (`web/src/engine/engine.worker.ts`) owns one module,
@@ -1168,6 +1175,16 @@ FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 - `--compare DIR` (phase 2, `compare.rs`) writes LOD comparison images, contact sheets,
   `summary.json` and `summary.md` into DIR; keep DIR outside the repository. Nothing else is
   written to disk.
+- `--band [--scales a,b,…]` (Task 53 phase 0, `band.rs`) measures only encode with the board
+  centered at fixed device scales in 2880×1800 (default 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.49,
+  0.55, 0.70), LOD off and, with `--lod PX`, at PX: `full` (as the viewer draws), `bars` (the
+  same view with every text line greeked) and `walk` (null painter), interleaved per run. Per
+  row it prints draw counts (glyphs, bar lines, paths, path elements), p50/p95 per variant, the
+  glyph share ((full − bars) / full) and µs per glyph, the full image's sha256, then one
+  markdown table per LOD. The browser counterpart is `node web/tests/engine-board.mjs --bands`
+  (Fit → 100% in 600 wheel events, lodPx 0/32 × outlines/atlas/bars, per-band encode/submit
+  and glyphs from `status().renders`); `engine-lod.mjs` zooms report the same bands
+  (`--text outlines,atlas,bars` adds unjudged reference rows).
 
 ### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
 

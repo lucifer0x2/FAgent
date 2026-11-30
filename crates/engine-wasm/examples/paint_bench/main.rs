@@ -1,12 +1,15 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--scale [--fixture NAME]] [--lod PX] [--own-fill] [--elide-clips-always]
-//! [--compare DIR]`.
+//! [--split] [--band [--scales S,…]] [--scale [--fixture NAME]] [--lod PX] [--own-fill]
+//! [--elide-clips-always] [--compare DIR]`.
 //!
 //! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
 //!   strips / layers split (`split.rs`) instead of the load, compute, view and export
 //!   sections.
+//! - `--band` (Task 53 phase 0) builds the board and measures only encode at fixed device
+//!   scales around the 0.35–0.5 zoom band (`band.rs`): full, text as bars and the walk,
+//!   LOD off and, with `--lod PX`, at PX; `--scales a,b,…` replaces the default scales.
 //! - `--scale` (Task 52 phase 3) builds the large in-memory boards of `scale_fixture.rs`
 //!   (200k and 1M nested nodes, 200k direct children as a list and as a square grid; one
 //!   with `--fixture NAME`) and reports level-of-detail walk counts, encode times and
@@ -23,6 +26,7 @@
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
 //! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`.
+mod band;
 mod board;
 mod compare;
 mod fixture;
@@ -37,13 +41,17 @@ use std::time::Instant;
 use vello_cpu::RenderContext;
 
 const USAGE: &str =
-    "usage: paint_bench [--runs R] [--frames N] [--split] [--scale [--fixture NAME]] \
-                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]";
+    "usage: paint_bench [--runs R] [--frames N] [--split] [--band [--scales S,...]] \
+                     [--scale [--fixture NAME]] [--lod PX] [--own-fill] \
+                     [--elide-clips-always] [--compare DIR]";
 
 struct Args {
     runs: usize,
     frames: usize,
     split: bool,
+    band: bool,
+    /// `--scales`: device scales for `--band`.
+    scales: Vec<f64>,
     scale: bool,
     only: Option<String>,
     compare: Option<std::path::PathBuf>,
@@ -56,6 +64,8 @@ fn args() -> Args {
         runs: 7,
         frames: 52,
         split: false,
+        band: false,
+        scales: band::DEFAULT_SCALES.to_vec(),
         scale: false,
         only: None,
         compare: None,
@@ -66,6 +76,17 @@ fn args() -> Args {
         let mut value = || it.next().expect(USAGE);
         match flag.as_str() {
             "--split" => args.split = true,
+            "--band" => args.band = true,
+            "--scales" => {
+                args.scales = value()
+                    .split(',')
+                    .map(|s| s.trim().parse().expect(USAGE))
+                    .collect();
+                assert!(
+                    args.scales.iter().all(|s: &f64| *s > 0.0 && s.is_finite()),
+                    "{USAGE}"
+                );
+            }
             "--scale" => args.scale = true,
             "--fixture" => args.only = Some(value()),
             "--own-fill" => args.lod.own_fill = true,
@@ -268,6 +289,9 @@ fn main() {
     } else if args.split {
         let mut model = board::board(&fx);
         split::run(&mut model, args.runs, args.lod);
+    } else if args.band {
+        let mut model = board::board(&fx);
+        band::run(&mut model, args.runs, args.lod, &args.scales);
     } else {
         load(&fx, args.runs);
         compute(&fx, args.runs);

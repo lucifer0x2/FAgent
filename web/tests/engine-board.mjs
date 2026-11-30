@@ -9,7 +9,14 @@
 // Usage: node web/tests/engine-board.mjs [--renderers vello,canvas2d] [--layers open,closed] [--strict]
 //   --strict fails when a vello main-thread long task exceeds 50 ms with the Layers panel
 //   closed (the panel renders one row per node on the main thread for either renderer).
+//   --bands (Task 53 phase 0) runs only the zoom-band rows instead: lodPx 0 and 32 × text
+//   outlines, atlas (?glyphAtlas=1) and bars (?engineDebug=1&greekBelowPx=inf), Layers closed,
+//   Fit → 100% in 600 wheel events 16.7 ms apart; per device-scale band (engine-bands.mjs)
+//   encode/submit p50/p95 and glyph counts, in summary.json under `bands`. Each row fails
+//   unless the engine draws on WebGPU with the requested settings. Prefers the release server
+//   (target/release/fagent-server) when built.
 // Writes artifacts/engine-board/summary.json (ignored); everything temporary is removed.
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +25,7 @@ import { createRequire } from "node:module";
 import { seedProject, startBackend } from "./repaint-fixture.mjs";
 import { serveViewer } from "./repaint-viewer.mjs";
 import { launch, LONG_TASKS } from "./engine-support.mjs";
+import { bandStats, pacedZoom, printBands } from "./engine-bands.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-board");
@@ -27,8 +35,12 @@ const { values: args } = parseArgs({
     renderers: { type: "string", default: "canvas2d,vello,vello-atlas" },
     layers: { type: "string", default: "open,closed" },
     strict: { type: "boolean", default: false },
+    bands: { type: "boolean", default: false },
   },
 });
+const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
+if (args.bands && !process.env.REPAINT_SERVER_BIN && existsSync(RELEASE_SERVER))
+  process.env.REPAINT_SERVER_BIN = RELEASE_SERVER;
 const pct = (values, p) => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -242,22 +254,15 @@ async function run(browser, base, projectId, revision, renderer, layers) {
   return result;
 }
 
-await mkdir(OUT, { recursive: true });
-const backend = await startBackend();
-let viewer, browser, project;
-try {
-  project = await seedProject(backend.base);
-  const dist = await buildDist();
-  viewer = await serveViewer(REPO, dist, backend.base);
-  browser = await launch({ gpu: true });
+/** The default rows: renderers × Layers states, then Fit with lodPx 0/20/32 (`--strict`). */
+async function defaultRows(browser, base, project) {
   const results = [];
   for (const layers of args.layers.split(","))
     for (const renderer of args.renderers.split(","))
       results.push(
-        await run(browser, viewer.url, project.projectId, project.revision, renderer, layers),
+        await run(browser, base, project.projectId, project.revision, renderer, layers),
       );
-  const fitAt = (lodPx) =>
-    lodAtFit(browser, viewer.url, project.projectId, project.revision, lodPx);
+  const fitAt = (lodPx) => lodAtFit(browser, base, project.projectId, project.revision, lodPx);
   const lod = args.renderers.split(",").includes("vello")
     ? { off: await fitAt(0), px20: await fitAt(20), px32: await fitAt(32) }
     : undefined;
@@ -281,6 +286,117 @@ try {
     )
   )
     throw new Error(`Level of detail select shows ${lod.px32.control} / ${lod.off.control}`);
+}
+
+/** `--bands` text modes: query parameters and what `status()` must then report. */
+const BAND_TEXT = {
+  outlines: { query: {}, textMode: "outlines", greekBelowPx: null },
+  atlas: { query: { glyphAtlas: "1" }, textMode: "atlas", greekBelowPx: null },
+  bars: { query: { greekBelowPx: "inf" }, textMode: "outlines", greekBelowPx: Infinity },
+};
+const BAND_ZOOM_EVENTS = 600;
+
+/**
+ * One `--bands` row: Layers closed, Fit → 100% in BAND_ZOOM_EVENTS wheel events (one every
+ * 16.7 ms) about the canvas centre, per-band encode/submit and glyph counts. Throws unless the
+ * engine draws on WebGPU with the requested threshold, text mode and greeking threshold.
+ */
+async function bandRow(browser, base, project, lodPx, text) {
+  const mode = BAND_TEXT[text];
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  await context.addInitScript(() => localStorage.setItem("left-open", "false"));
+  const page = await context.newPage();
+  page.setDefaultTimeout(180_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const query = new URLSearchParams({
+    project: project.projectId,
+    page: "page",
+    frame: ":all:",
+    renderer: "vello",
+    engineDebug: "1",
+    lodPx: String(lodPx),
+    ...mode.query,
+  });
+  await page.goto(`${base}/?${query}`);
+  await page.getByText(`Scene r${project.revision}`, { exact: true }).waitFor();
+  await page.waitForTimeout(1500);
+  const status = () => page.evaluate(() => window.fagentEngine.status());
+  const fit = await status();
+  const label = `lodPx=${lodPx} text=${text}`;
+  const got = `${fit.backend}, lod ${fit.lod?.collapseBelowPx}, ${fit.textMode}, greek ${fit.greekBelowPx}`;
+  if (
+    fit.backend !== "webgpu" ||
+    fit.lod?.collapseBelowPx !== lodPx ||
+    fit.textMode !== mode.textMode ||
+    fit.greekBelowPx !== mode.greekBelowPx
+  )
+    throw new Error(`${label}: engine reports ${got}`);
+  if (!fit.lastRender) throw new Error(`${label}: no engine draw at Fit`);
+  const box = await page.locator(".canvas-host").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const fitZoom = fit.lastRender.scale / 2;
+  const workerFrom = (await status()).now;
+  const deltaY = await pacedZoom(page, fitZoom, BAND_ZOOM_EVENTS);
+  const after = await status();
+  const endLabel = (await page.locator(".zoom-controls").innerText()).replace(/\s+/g, " ").trim();
+  await context.close();
+  const { scale, glyphs, greeked, collapsed, encodeMs, submitMs } = fit.lastRender;
+  return {
+    lodPx,
+    text,
+    textMode: fit.textMode,
+    // JSON has no Infinity: "inf" means every line as bars; null is the engine default.
+    greekBelowPx: fit.greekBelowPx === Infinity ? "inf" : fit.greekBelowPx,
+    backend: fit.backend,
+    fit: { scale, glyphs, greeked, collapsed, encodeMs, submitMs },
+    fitZoom: Math.round(fitZoom * 10000) / 10000,
+    deltaY: Math.round(deltaY * 100) / 100,
+    endLabel,
+    // The worker keeps only its newest draws: false when the zoom's first ones were dropped.
+    drawsComplete: !after.renders.length || after.renders[0][0] < workerFrom,
+    bands: bandStats(after.renders, workerFrom, after.now),
+    errors,
+  };
+}
+
+/** `--bands`: only the band rows, lodPx {0, 32} × text {outlines, atlas, bars}. */
+async function bandRows(browser, base, project) {
+  const bands = [];
+  for (const lodPx of [0, 32])
+    for (const text of Object.keys(BAND_TEXT)) {
+      const row = await bandRow(browser, base, project, lodPx, text);
+      console.log(
+        `lodPx=${lodPx} text=${text}: Fit ${row.fitZoom} → ${row.endLabel}, ` +
+          `${row.fit.glyphs} glyphs at Fit${row.drawsComplete ? "" : ", history truncated"}`,
+      );
+      printBands(row.bands);
+      bands.push(row);
+    }
+  const summary = {
+    nodes: project.nodes,
+    frames: 12,
+    dpr: 2,
+    viewport: "1440x900",
+    zoomEvents: BAND_ZOOM_EVENTS,
+    bands,
+  };
+  await writeFile(join(OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+}
+
+await mkdir(OUT, { recursive: true });
+const backend = await startBackend();
+let viewer, browser, project;
+try {
+  project = await seedProject(backend.base);
+  const dist = await buildDist();
+  viewer = await serveViewer(REPO, dist, backend.base);
+  browser = await launch({ gpu: true });
+  if (args.bands) await bandRows(browser, viewer.url, project);
+  else await defaultRows(browser, viewer.url, project);
 } finally {
   await browser?.close();
   await viewer?.stop();

@@ -60,6 +60,7 @@ export function useEngineStart(choice: RendererChoice) {
       choice.textMode,
       choice.gpuFault,
       sessionMaxDrawHz(),
+      choice.greekBelowPx,
     );
     (window as unknown as { fagentEngine?: unknown }).fagentEngine = {
       status: () => engineClient.status(),

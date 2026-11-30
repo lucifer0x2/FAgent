@@ -323,6 +323,20 @@ impl Engine {
         };
     }
 
+    /// Debug/measurement only (`?engineDebug=1&greekBelowPx=`, Task 53): text whose font
+    /// size is below `px` device px is drawn as bars. +∞ or ≥ 1e6 greeks every line, 0 or
+    /// a negative value never greeks, NaN restores the default (4 px). The viewer calls it
+    /// only when that debug flag is set. Takes effect on the next `render`.
+    pub fn set_greek_below_px(&mut self, px: f32) {
+        self.view.greek_below_px = if px.is_nan() {
+            View::default().greek_below_px
+        } else if px >= 1e6 {
+            f64::INFINITY
+        } else {
+            f64::from(px.max(0.0))
+        };
+    }
+
     pub fn has_image(&self, id: &str, hash: &str) -> bool {
         self.images.get(id).is_some_and(|i| i.hash == hash)
     }

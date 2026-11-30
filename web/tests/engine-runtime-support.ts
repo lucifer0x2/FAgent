@@ -67,6 +67,7 @@ export function fakeModule(
     set_text_mode: () => undefined,
     set_camera: (...args: number[]) => cameras.push(args),
     set_lod: (px: number) => calls.push(`lod:${px}`),
+    set_greek_below_px: () => undefined,
     max_texture_size: () => (attached ? (options.maxTexture ?? 8192) : 0),
     render: () => {
       if (lost) throw new Error("WebGPU device lost");
@@ -75,7 +76,16 @@ export function fakeModule(
         throw new Error("render: simulated WebGPU render failure");
       }
       calls.push(`render:${attached}`);
-      return "{}";
+      // A render report as the engine returns it (fixed stats, the camera's scale).
+      return JSON.stringify({
+        scale: cameras.at(-1)?.[0] ?? 1,
+        encodeMs: 3.14159,
+        submitMs: 0.5,
+        glyphs: 1200,
+        greeked: 7,
+        collapsed: 3,
+        frames: 1,
+      });
     },
     gpu_idle: () => true,
     frame_status: () => "{}",
