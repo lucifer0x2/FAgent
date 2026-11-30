@@ -1,0 +1,376 @@
+//! Node level of detail: stand-in rects, the collapse decision, paint order with
+//! collapsed subtrees, and byte-identical pixels whenever nothing collapses.
+use crate::tests::{node, scene};
+use crate::{encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources};
+use serde_json::{json, Value};
+use vello_common::filter_effects::Filter;
+use vello_common::kurbo::{Affine, BezPath, Rect};
+use vello_common::paint::PaintType;
+use vello_common::peniko::{Fill, ImageAlphaType};
+use vello_cpu::{Pixmap, RenderContext};
+
+/// One recorded painter call: a fill (path or rect) with its solid color, or a layer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Op {
+    Path([u8; 4]),
+    Rect([u8; 4], Rect),
+    Blurred,
+    Push,
+    Pop,
+}
+
+/// Records fills with the solid color they were made with; everything else is ignored.
+#[derive(Default)]
+pub(crate) struct Recorder {
+    pub ops: Vec<Op>,
+    paint: [u8; 4],
+    transform: Affine,
+}
+
+impl crate::Painter for Recorder {
+    fn set_transform(&mut self, t: Affine) {
+        self.transform = t;
+    }
+    fn set_paint(&mut self, paint: PaintType) {
+        self.paint = match paint {
+            PaintType::Solid(c) => c.to_rgba8().to_u8_array(),
+            _ => [0; 4],
+        };
+    }
+    fn set_paint_transform(&mut self, _: Affine) {}
+    fn reset_paint_transform(&mut self) {}
+    fn set_fill_rule(&mut self, _: Fill) {}
+    fn fill_path(&mut self, _: &BezPath) {
+        self.ops.push(Op::Path(self.paint));
+    }
+    fn fill_rect(&mut self, rect: &Rect) {
+        let device = self.transform.transform_rect_bbox(*rect);
+        self.ops.push(Op::Rect(self.paint, device));
+    }
+    fn fill_blurred_rounded_rect_in(&mut self, _: &BezPath, _: &Rect, _: f32, _: f32, _: bool) {
+        self.ops.push(Op::Blurred);
+    }
+    fn push_clip_layer(&mut self, _: &BezPath) {
+        self.ops.push(Op::Push);
+    }
+    fn push_opacity_layer(&mut self, _: f32) {
+        self.ops.push(Op::Push);
+    }
+    fn push_filter_layer(&mut self, _: Filter) {
+        self.ops.push(Op::Push);
+    }
+    fn pop_layer(&mut self) {
+        self.ops.push(Op::Pop);
+    }
+}
+
+pub(crate) fn lod(px: f64, scale: f64) -> EncodeOptions {
+    EncodeOptions {
+        collapse_below_px: px,
+        lod_scale: scale,
+        ..EncodeOptions::default()
+    }
+}
+
+fn record(s: &PaintScene, prepared: &Prepared, scale: f64, o: EncodeOptions) -> Vec<Op> {
+    let mut r = Recorder::default();
+    let camera = Affine::scale(scale);
+    encode_prepared(&mut r, s, prepared, &mut Resources::new(), camera, o);
+    r.ops
+}
+
+#[test]
+fn stand_in_rects_union_descendants_clipped_by_clipping_ancestors() {
+    let s = scene(
+        vec![
+            node("a", None, "frame", [0.0, 0.0, 100.0, 50.0], json!({})),
+            node("b", Some("a"), "frame", [80.0, 40.0, 60.0, 30.0], json!({})),
+            node(
+                "c",
+                None,
+                "frame",
+                [0.0, 100.0, 50.0, 50.0],
+                json!({"clip": true}),
+            ),
+            node(
+                "d",
+                Some("c"),
+                "frame",
+                [40.0, 140.0, 100.0, 100.0],
+                json!({}),
+            ),
+            node(
+                "e",
+                Some("a"),
+                "frame",
+                [0.0, 0.0, 900.0, 900.0],
+                json!({"hidden": true}),
+            ),
+            node("f", None, "frame", [5.0, 5.0, 0.0, 0.0], json!({})),
+        ],
+        200.0,
+        300.0,
+    );
+    let p = Prepared::new(&s);
+    assert_eq!(
+        p.lod.rect(0),
+        [0.0, 0.0, 140.0, 70.0],
+        "own ∪ child, hidden left out"
+    );
+    assert_eq!(p.lod.longest(0), 140.0);
+    assert_eq!(p.lod.rect(2), [0.0, 100.0, 50.0, 150.0], "clipped child");
+    assert_eq!(p.lod.rect(4), [0.0; 4], "hidden");
+    assert_eq!(p.lod.rect(5), [0.0; 4], "empty");
+}
+
+#[test]
+fn a_subtree_below_the_threshold_is_one_rect_and_its_children_are_not_visited() {
+    let s = scene(
+        vec![
+            node(
+                "a",
+                None,
+                "frame",
+                [0.0, 0.0, 100.0, 50.0],
+                json!({"fill": "#ff0000"}),
+            ),
+            node(
+                "b",
+                Some("a"),
+                "frame",
+                [10.0, 10.0, 20.0, 20.0],
+                json!({"fill": "#00ff00"}),
+            ),
+            node(
+                "c",
+                Some("b"),
+                "frame",
+                [12.0, 12.0, 5.0, 5.0],
+                json!({"fill": "#0000ff"}),
+            ),
+        ],
+        100.0,
+        50.0,
+    );
+    let p = Prepared::new(&s);
+    // 100 scene px at 0.1 = 10 device px: below 12, so everything is one rect.
+    let mut r = Recorder::default();
+    let stats = encode_prepared(
+        &mut r,
+        &s,
+        &p,
+        &mut Resources::new(),
+        Affine::scale(0.1),
+        lod(12.0, 0.1),
+    );
+    assert_eq!(
+        r.ops,
+        vec![Op::Rect([255, 0, 0, 255], Rect::new(0.0, 0.0, 10.0, 5.0))]
+    );
+    assert_eq!((stats.visited, stats.nodes, stats.collapsed), (1, 0, 1));
+    // At 8 px the root is drawn and its 2-device-px child collapses.
+    let ops = record(&s, &p, 0.1, lod(8.0, 0.1));
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert_eq!(ops[0], Op::Path([255, 0, 0, 255]));
+    assert!(matches!(ops[1], Op::Rect([0, 255, 0, 255], _)), "{ops:?}");
+    // The decision reads the band scale, not the camera's.
+    assert_eq!(record(&s, &p, 0.1, lod(8.0, 1.0)).len(), 3);
+    // Off: every node drawn.
+    assert_eq!(record(&s, &p, 0.1, lod(0.0, 0.1)).len(), 3);
+}
+
+/// A small deterministic generator (xorshift), so property tests need no dependency.
+pub(crate) struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    /// Uniform in `[lo, hi)`.
+    pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    pub fn chance(&mut self, p: f64) -> bool {
+        self.range(0.0, 1.0) < p
+    }
+}
+
+/// Nested boxes with unique opaque fills (the low byte of red/green/blue is the node
+/// index), random clips, radii, strokes, shadows, opacity and hidden nodes.
+fn random_nodes(rng: &mut Rng, count: usize, unique_fills: bool) -> Vec<Value> {
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut boxes: Vec<[f64; 4]> = Vec::new();
+    for i in 0..count {
+        let parent = (i > 0 && rng.chance(0.85)).then(|| rng.next() as usize % i);
+        let [px, py, pw, ph] = parent.map_or([0.0, 0.0, 400.0, 300.0], |p| boxes[p]);
+        let w = rng.range(0.1, 0.9) * pw + 1.0;
+        let h = rng.range(0.1, 0.9) * ph + 1.0;
+        // Children may stick out of their parent, so clips matter.
+        let x = px + rng.range(-0.2, 1.0) * pw;
+        let y = py + rng.range(-0.2, 1.0) * ph;
+        boxes.push([x, y, w, h]);
+        let fill = if unique_fills {
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                i % 256,
+                (i * 7) % 256,
+                (i * 13) % 256
+            )
+        } else {
+            format!(
+                "#{:06x}{:02x}",
+                rng.next() % 0x100_0000,
+                128 + rng.next() % 128
+            )
+        };
+        let mut extra = json!({
+            "fill": fill,
+            "clip": !unique_fills && rng.chance(0.4),
+            "radius": if rng.chance(0.3) { rng.range(0.0, 12.0) } else { 0.0 },
+        });
+        if !unique_fills {
+            if rng.chance(0.2) {
+                extra["opacity"] = json!(rng.range(0.3, 1.0));
+            }
+            if rng.chance(0.2) {
+                extra["stroke"] = json!({"color": ["#123", "#456", "#789", "#abc"],
+                    "width": [1, 2, 1, 2], "align": "inside"});
+            }
+            if rng.chance(0.1) {
+                extra["shadow"] =
+                    json!([{"x": 2, "y": 2, "blur": 4, "spread": 0, "color": "#0006"}]);
+            }
+            if rng.chance(0.05) {
+                extra["hidden"] = json!(true);
+            }
+        }
+        let id = format!("n{i}");
+        let parent = parent.map(|p| format!("n{p}"));
+        let b = [x as f32, y as f32, w as f32, h as f32];
+        nodes.push(node(&id, parent.as_deref(), "frame", b, extra));
+    }
+    nodes
+}
+
+#[test]
+fn paint_order_is_kept_when_subtrees_collapse() {
+    let (mut collapsed_roots, mut skipped) = (0, 0);
+    for seed in 0..20 {
+        let mut rng = Rng::new(seed);
+        let s = scene(random_nodes(&mut rng, 60, true), 400.0, 300.0);
+        let p = Prepared::new(&s);
+        let scale = rng.range(0.02, 0.4);
+        let px = rng.range(2.0, 40.0);
+        let full = record(&s, &p, scale, EncodeOptions::default());
+        let collapsed = record(&s, &p, scale, lod(px, scale));
+        // Expected: the full order without the descendants of collapsed roots (each
+        // node's color is unique, and a collapsed root keeps its own fill's color).
+        let mut skip = vec![false; s.nodes.len()];
+        let mut roots = Vec::new();
+        mark(&p, &p.roots, scale, px, false, &mut skip, &mut roots);
+        collapsed_roots += roots.len();
+        skipped += skip.iter().filter(|&&s| s).count();
+        let color = |i: usize| {
+            let c = crate::color::parse(s.nodes[i].fill.as_solid()).unwrap();
+            c.to_rgba8().to_u8_array()
+        };
+        let dropped: Vec<[u8; 4]> = (0..s.nodes.len()).filter(|&i| skip[i]).map(color).collect();
+        let expected: Vec<[u8; 4]> = fills(&full)
+            .into_iter()
+            .filter(|c| !dropped.contains(c))
+            .collect();
+        assert_eq!(fills(&collapsed), expected, "seed {seed}");
+        for &i in &roots {
+            let rect = collapsed
+                .iter()
+                .any(|op| matches!(op, Op::Rect(c, _) if *c == color(i)));
+            assert!(rect, "seed {seed}: stand-in of n{i} is a rect");
+        }
+    }
+    assert!(
+        collapsed_roots > 20 && skipped > 100,
+        "{collapsed_roots} {skipped}"
+    );
+}
+
+/// Marks nodes under a collapsed root (`skip`) and lists the collapsed roots.
+fn mark(
+    p: &Prepared,
+    list: &[usize],
+    scale: f64,
+    px: f64,
+    under: bool,
+    skip: &mut [bool],
+    roots: &mut Vec<usize>,
+) {
+    for &i in list {
+        skip[i] = under;
+        let collapse = !under && f64::from(p.lod.longest(i)) * scale < px;
+        if collapse {
+            roots.push(i);
+        }
+        mark(p, &p.children[i], scale, px, under || collapse, skip, roots);
+    }
+}
+
+fn fills(ops: &[Op]) -> Vec<[u8; 4]> {
+    ops.iter()
+        .filter_map(|op| match op {
+            Op::Path(c) | Op::Rect(c, _) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn pixels(s: &PaintScene, p: &Prepared, camera: Affine, o: EncodeOptions) -> Vec<u8> {
+    let mut ctx = RenderContext::new(200, 150);
+    let _: EncodeStats = encode_prepared(&mut ctx, s, p, &mut Resources::new(), camera, o);
+    ctx.flush();
+    let mut pixmap = Pixmap::new(200, 150);
+    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    pixmap.take_rgba8(ImageAlphaType::Alpha)
+}
+
+#[test]
+fn pixels_are_byte_identical_when_nothing_is_below_the_threshold() {
+    for seed in 0..12 {
+        let mut rng = Rng::new(100 + seed);
+        let s = scene(random_nodes(&mut rng, 80, false), 400.0, 300.0);
+        let p = Prepared::new(&s);
+        let scale = rng.range(0.3, 2.0);
+        let camera = Affine::translate((rng.range(-40.0, 10.0), rng.range(-40.0, 10.0)))
+            * Affine::scale(scale);
+        let smallest = (0..s.nodes.len())
+            .map(|i| f64::from(p.lod.longest(i)) * scale)
+            .fold(f64::INFINITY, f64::min);
+        let off = pixels(&s, &p, camera, EncodeOptions::default());
+        // Just under the smallest on-screen stand-in: the option is on, nothing collapses.
+        let on = pixels(&s, &p, camera, lod(smallest * 0.999, scale));
+        assert!(off == on, "seed {seed}");
+    }
+}
+
+#[test]
+fn the_stand_in_rect_is_drawn_without_a_path() {
+    let s = scene(
+        vec![node(
+            "a",
+            None,
+            "frame",
+            [0.0, 0.0, 40.0, 40.0],
+            json!({"fill": "#336699", "radius": 8}),
+        )],
+        40.0,
+        40.0,
+    );
+    let p = Prepared::new(&s);
+    let ops = record(&s, &p, 0.1, lod(8.0, 0.1));
+    let rect = Rect::new(0.0, 0.0, 4.0, 4.0);
+    assert_eq!(ops, vec![Op::Rect([0x33, 0x66, 0x99, 255], rect)]);
+}

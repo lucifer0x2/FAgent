@@ -175,6 +175,14 @@ impl Encoder<'_> {
         if a <= 0.0 {
             return;
         }
+        // Level of detail: decided before any cache or path lookup for this node.
+        let lod = &self.prepared.lod;
+        let collapse = self.options.collapse_below_px;
+        if collapse > 0.0 && f64::from(lod.longest(i)) * self.options.lod_scale < collapse {
+            self.stats.collapsed += 1;
+            lod.draw(p, i, alpha);
+            return;
+        }
         self.stats.nodes += 1;
         // One cache lookup per drawn node, shared by `units` and `contents`.
         let lookup = self.prepared.cached(i, n);

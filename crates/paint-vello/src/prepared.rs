@@ -2,6 +2,7 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::lod::{self, StandIns};
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
@@ -38,6 +39,8 @@ pub struct Prepared {
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
     paths: Vec<OnceLock<BezPath>>,
+    /// Level-of-detail stand-ins ([`crate::lod`]).
+    pub(crate) lod: StandIns,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -200,7 +203,7 @@ impl Prepared {
             })
             .collect();
         colors.shrink_to_fit();
-        Self {
+        let mut prepared = Self {
             children,
             roots,
             extents,
@@ -209,7 +212,10 @@ impl Prepared {
             paths: std::iter::repeat_with(OnceLock::new)
                 .take(nodes.len())
                 .collect(),
-        }
+            lod: StandIns::default(),
+        };
+        prepared.lod = lod::build(nodes, &prepared);
+        prepared
     }
 
     /// Scene-px extent of everything the scene can paint (culling bounds of its roots).
@@ -287,5 +293,6 @@ impl Prepared {
             + self.colors.capacity() * size_of::<Option<Color>>()
             + self.paths.capacity() * size_of::<OnceLock<BezPath>>()
             + paths
+            + self.lod.heap_bytes()
     }
 }
