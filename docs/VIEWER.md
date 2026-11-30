@@ -574,8 +574,10 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
   Rects and their longest sides are contiguous `f32` arrays, so the test reads one `f32` per
   visited node.
 - Never collapsed: a node with no rect that can still paint (a 0 × 0 box with a spread
-  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full.
-  A node with no rect that paints nothing has longest side 0 and collapses to nothing.
+  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full;
+  so are its ancestors below the nearest clipping one, whose stand-ins could not cover that
+  paint (a clipping ancestor bounds it and may still collapse). A node with no rect that
+  paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
   the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
   per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then each child's stand-in
