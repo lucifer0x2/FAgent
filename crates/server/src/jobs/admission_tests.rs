@@ -13,6 +13,8 @@ fn fixture() -> (Jobs, Snapshot) {
             0,
         )),
         done: watch::channel(0).0,
+        stopping: Default::default(),
+        runner_exit: watch::channel(true).1,
     };
     let mut nodes = vec![json!({"id":"page","parentId":null,"kind":"page","sortKey":0,"props":{}})];
     for index in 0..4 {

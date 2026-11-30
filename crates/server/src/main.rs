@@ -1,10 +1,11 @@
 mod startup;
 
-use fagent_server::{router, AppState, Config};
-use std::{net::SocketAddr, time::Duration};
+use fagent_server::{
+    embed::{ServerHandle, StorageOptions, SHUTDOWN_GRACE},
+    AppState, Config,
+};
+use std::net::SocketAddr;
 
-// A stream that still will not end must not keep the process alive; a second Ctrl-C leaves at once.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(startup::Startup {
@@ -60,7 +61,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = Config::for_backend(workspace, actual, render_backend);
     config.viewer_overscan = viewer_overscan;
     config.export_files = export_retention;
-    let state = AppState::new(storage.open()?, config);
+    let opened = storage
+        .open()
+        .map_err(|error| error as Box<dyn std::error::Error>)?;
+    if let (StorageOptions::Postgres { .. }, Some(root)) = (&storage, opened.inbox_root()) {
+        println!(
+            "PostgreSQL file inputs: {}/<slug>/inbox (inboxDir in list_projects)",
+            root.display()
+        );
+    }
+    let state = AppState::new(opened, config);
     if host.is_unspecified() {
         println!("FAgent http://127.0.0.1:{actual} | MCP /mcp | bound to 0.0.0.0:{actual}");
     } else {
@@ -79,6 +89,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::signal::ctrl_c().await;
         println!("Stopping…");
         stopping.begin_shutdown();
+        // A stream that still will not end must not keep the process alive; a second Ctrl-C
+        // leaves at once.
         tokio::spawn(async {
             tokio::select! {
                 _ = tokio::time::sleep(SHUTDOWN_GRACE) => {}
@@ -87,24 +99,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         });
     });
-    let local_state = state.clone();
-    let local = axum::serve(listener, router(state.clone()))
-        .with_graceful_shutdown(async move { local_state.shutting_down().await });
+    let local = ServerHandle::serve(listener, state.clone());
+    let public = public_listener
+        .map(|(listener, public)| ServerHandle::serve_public(listener, public, state.clone()));
     let public = async move {
-        if let Some((listener, public)) = public_listener {
-            let stopping = state.clone();
-            axum::serve(
-                listener,
-                public
-                    .router(state)
-                    .into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async move { stopping.shutting_down().await })
-            .await?;
+        match public {
+            Some(public) => public.wait().await,
+            None => Ok(()),
         }
-        Ok::<(), std::io::Error>(())
     };
-    let result = tokio::try_join!(async { local.await }, public);
+    let result = tokio::try_join!(local.wait(), public);
     signal.abort();
     result?;
     Ok(())

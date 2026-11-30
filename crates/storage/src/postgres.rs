@@ -13,6 +13,7 @@ mod failure_tests;
 mod history;
 mod memory_write;
 mod pool;
+mod probe;
 mod projects;
 mod resources;
 mod schema;
@@ -25,6 +26,7 @@ mod transaction;
 mod viewer_auth;
 pub use config::PostgresConfig;
 use failure::{sql, unavailable};
+pub use probe::{probe_postgres, PostgresProbe};
 pub use schema_name::{DatabaseSchema, DEFAULT_DATABASE_SCHEMA};
 use statements::{Db, Session};
 

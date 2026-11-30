@@ -19,6 +19,7 @@ mod retain;
 mod runner;
 mod shared;
 mod states;
+mod stop;
 mod subtree;
 mod wait;
 use crate::{
@@ -31,7 +32,11 @@ use fagent_storage::{Snapshot, Storage};
 use queue::{Priority, Queue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{atomic::AtomicBool, Arc},
+};
+pub(crate) use stop::STOPPED;
 use tokio::sync::{broadcast, mpsc, watch, Mutex};
 pub use wait::MAX_WAIT_MS;
 
@@ -80,6 +85,10 @@ pub struct Jobs {
     config: Arc<Config>,
     /// Bumped after every job leaves `pending`; `wait` parks on it.
     done: watch::Sender<u64>,
+    /// Set by `stop`: nothing more is admitted and the runner exits after its current job.
+    stopping: AtomicBool,
+    /// Becomes true when the render loop has exited (see `stop`).
+    runner_exit: watch::Receiver<bool>,
 }
 impl Jobs {
     pub fn start(
@@ -88,6 +97,7 @@ impl Jobs {
         store: impl Into<Storage>,
     ) -> Arc<Self> {
         let (doorbell, rings) = mpsc::channel(1);
+        let (exited, runner_exit) = watch::channel(false);
         let jobs = Arc::new(Self {
             table: Mutex::new(Table {
                 exports: export_store::ExportStore::new(config.export_files),
@@ -96,8 +106,17 @@ impl Jobs {
             doorbell,
             config: config.clone(),
             done: watch::channel(0).0,
+            stopping: AtomicBool::new(false),
+            runner_exit,
         });
-        runner::spawn(Arc::downgrade(&jobs), rings, config, events, store.into());
+        runner::spawn(
+            Arc::downgrade(&jobs),
+            rings,
+            config,
+            events,
+            store.into(),
+            exited,
+        );
         jobs
     }
     pub async fn enqueue(&self, snapshot: Snapshot, request: SceneRequest) -> Result<Value> {
@@ -133,6 +152,7 @@ impl Jobs {
         priority: Priority,
     ) -> Result<Value> {
         let mut guard = self.table.lock().await;
+        self.check_running()?;
         guard.expire_exports();
         let value = guard.admit(prepared, retry, priority)?;
         drop(guard);
