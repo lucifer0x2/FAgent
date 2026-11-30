@@ -3,7 +3,7 @@ use crate::{http::router, AppState, PublicViewer};
 use std::{io, net::SocketAddr, time::Duration};
 use tokio::{net::TcpListener, task::JoinHandle};
 
-/// How long a stop waits for open requests and streams to finish before it drops them.
+/// How long a stop waits for open requests and streams to finish.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
 /// How a listener ended.
@@ -11,10 +11,15 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 pub enum Stopped {
     /// Every connection finished within the grace period.
     Drained,
-    /// Connections were still open after the grace period; the listener task was aborted.
+    /// Connections were still open after the grace period. The accept loop was aborted and the
+    /// port is closed, but those connections are not dropped: each runs as its own task and
+    /// keeps its clone of the `AppState` until its request ends. Event and MCP streams end at
+    /// shutdown, so this means a slow ordinary request.
     Aborted,
 }
 
+/// Dropping a handle without `stop` leaves the listener running on the runtime until the
+/// `AppState` shuts down or the runtime ends.
 pub struct ServerHandle {
     state: AppState,
     local_addr: SocketAddr,
@@ -85,18 +90,19 @@ impl ServerHandle {
             .unwrap_or_else(|error| Err(io::Error::other(error)))
     }
 
-    /// Begins shutdown of the whole `AppState` (every listener and event stream on it stops),
-    /// then waits up to [`SHUTDOWN_GRACE`] for this listener's connections to drain. The port
-    /// is closed when this returns. Render jobs are stopped separately
-    /// (`AppState::stop_jobs`).
-    pub async fn stop(mut self) -> Stopped {
+    /// Begins shutdown of the whole `AppState` (every listener, event stream and MCP stream on
+    /// it stops), then waits up to [`SHUTDOWN_GRACE`] for this listener's connections to drain.
+    /// The port is closed when this returns. An error is the listener's own (an accept error or
+    /// a panic). Render jobs are stopped separately (`AppState::stop_jobs`).
+    pub async fn stop(mut self) -> io::Result<Stopped> {
         self.state.begin_shutdown();
         match tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
-            Ok(_) => Stopped::Drained,
+            Ok(Ok(served)) => served.map(|()| Stopped::Drained),
+            Ok(Err(error)) => Err(io::Error::other(error)),
             Err(_) => {
                 self.task.abort();
                 let _ = (&mut self.task).await;
-                Stopped::Aborted
+                Ok(Stopped::Aborted)
             }
         }
     }

@@ -8,6 +8,7 @@ use fagent_storage::{ProjectHandle, ProjectMeta, Snapshot, Storage};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{broadcast, watch};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub struct Config {
@@ -58,6 +59,9 @@ pub struct AppState {
     pub(crate) snapshot_representations: SnapshotRepresentations,
     pub(crate) viewer_auth_limits: Arc<crate::viewer_auth::limits::Limits>,
     shutdown: Arc<watch::Sender<bool>>,
+    /// Cancelled with `begin_shutdown`; ends MCP Streamable HTTP streams, which do not watch
+    /// `shutdown`.
+    pub(crate) mcp_cancel: CancellationToken,
 }
 impl AppState {
     pub fn new(store: impl Into<Storage>, config: Config) -> Self {
@@ -73,13 +77,16 @@ impl AppState {
             snapshot_representations: SnapshotRepresentations::new(),
             viewer_auth_limits: Arc::new(crate::viewer_auth::limits::Limits::new()),
             shutdown: Arc::new(watch::channel(false).0),
+            mcp_cancel: CancellationToken::new(),
         }
     }
     /// Tells long-lived streams to finish. Without it an open event stream holds a graceful
     /// shutdown open for as long as its client stays connected. `send_replace` sets the flag even
-    /// while no stream is subscribed, so a stream opened later still sees it.
+    /// while no stream is subscribed, so a stream opened later still sees it. It also cancels the
+    /// MCP streams (session GET streams and request responses).
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
+        self.mcp_cancel.cancel();
     }
     /// Stops this state's render runner before a host replaces the `AppState`: new renders fail
     /// with `RENDER_STOPPED`, queued ones fail with it too, and the running one finishes or

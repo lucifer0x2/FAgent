@@ -94,7 +94,12 @@ mod tests {
 
     #[test]
     fn transient_storage_failures_are_service_unavailable() {
-        for code in ["QUEUE_FULL", "STORAGE_BUSY", "STORAGE_UNAVAILABLE"] {
+        for code in [
+            "QUEUE_FULL",
+            "STORAGE_BUSY",
+            "STORAGE_UNAVAILABLE",
+            crate::jobs::STOPPED,
+        ] {
             assert_eq!(status(code), StatusCode::SERVICE_UNAVAILABLE, "{code}");
         }
         assert_eq!(status("PROJECT_NOT_FOUND"), StatusCode::NOT_FOUND);
