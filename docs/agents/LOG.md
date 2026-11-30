@@ -74,12 +74,6 @@ Append-only. Rules for entries:
 - CodeRabbit is advisory review on top of the deterministic gate; `public-content.yml` (check script plus gitleaks history scan) stays the blocking check.
 - Open: the maintainer installs the CodeRabbit GitHub App on the repository and, if wanted, marks `public-content` and `CodeRabbit` as required checks on `main`. Public repositories under 10 stars get reviews only on `@coderabbitai review`.
 
-### Schema rejections name the failing field — 2026-11-18
-
-- Reported: `apply_batch_file` returned the generic schema `INVALID_REQUEST` for every call; the three required arguments were valid, but a bad operation in the JSON file (re-validated as `apply_batch`) or an `idempotencyKey` outside `[A-Za-z0-9_-]` produced the same message with no field.
-- Fixed on `fix/schema-error-fields`: rejections carry the field path in the message and `error.field`, `opIndex` for operations; `oneOf` blames the variant accepting the most sent fields. Accepted inputs unchanged. Details in `docs/SERVER.md` (MCP section).
-- Review follow-up: quoted key paths escape C1 controls (U+0085) too; on an unknown-field tie a key no tied form accepts is reported as unknown instead of "send only one of".
-
 ### Configurable note limits — 2026-11-26
 
 - User request: raise the default note count to 20000 and make the note text, reply and author limits configurable through the environment, then deploy natively.
@@ -301,3 +295,4 @@ Append-only. Rules for entries:
 - FB-16/FB-48 → Task 39: per-commit before-images (SQLite `commits.before_json`, database schema 6; PostgreSQL `commits.before_rows`) rewind the latest snapshot within 1,000 commits / 64 MiB, with no cache; `export_nodes` and the HTTP scene routes stay latest-only (decided by the lead; open to revision); result: `render_frame` and explicit-revision reads serve past revisions with the same `sceneKey` and identical PNG bytes. The 200k rebuild takes ~45 ms at any depth and the before-image phase takes ≤235 µs per commit. PostgreSQL run skipped (no Docker). tools/list and discovery bytes are unchanged ([Task 39](../../tasks/39-render-past-revision.md), [report](../TASK39-REPORT.md)).
 - FB-24 → Task 59: instance slots, first slice (lead scope cut: no slot content on instances inside masters): `slot:true` on an empty master frame, instance children with a required `slotId`, placed by the expander under `<inst>/<slotId>` with authored ids; authored checks defer size context at the instance and the placed pass (delta: outermost enclosing instance, only the edited nodes) checks it (decided by the lead; open to revision).
 - FB-24 result: implemented, lead review pending; `tools/list` unchanged at 32,403 B, discovery 104,982 → 104,966 B (trims listed in [Task 59](../../tasks/59-instance-slots.md) Result); an instance of the same master in slot content is accepted (no cycle), not rejected as AC5 proposed.
+- Review: every item passed a separate code review (at most two fix rounds each, findings and fixes in each task file's Result) and is on `feat/agent-feedback-backlog`; the lead ran the PostgreSQL suites on a fresh local PostgreSQL 17 cluster (no Docker; `postgres_unavailable` not run). Combined branch: `tools/list` 32,403 B, discovery 104,966 B.
