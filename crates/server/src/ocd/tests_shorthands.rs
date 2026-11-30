@@ -128,6 +128,15 @@ fn stroke() {
         json!({"stroke":[{"color":"#000"},{"color":"$x","align":"outside"}]})
     );
     assert_eq!(props("rect stroke=[]"), json!({"stroke":[]}));
+    // A JSON array of fields stays positional; so does a per-side color array with a width.
+    assert_eq!(
+        props(r##"rect stroke=["#000",2,"inside"]"##),
+        json!({"stroke":{"color":"#000","width":2,"align":"inside"}})
+    );
+    assert_eq!(
+        props(r##"rect stroke=["#f00","#0f0"],2,inside"##),
+        json!({"stroke":{"color":["#f00","#0f0"],"width":2,"align":"inside"}})
+    );
 }
 
 #[test]

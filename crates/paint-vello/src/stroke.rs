@@ -27,7 +27,9 @@ pub(crate) fn edges(n: &SceneNode, s: &SceneStroke) -> Option<Edges> {
 
 /// How many of `n`'s strokes paint a ring (each one is a separate paint for group opacity).
 pub(crate) fn painted(n: &SceneNode) -> usize {
-    n.strokes().filter(|s| edges(n, s).is_some()).count()
+    n.strokes()
+        .filter(|s| outer(n, s.width, &s.align).is_some())
+        .count()
 }
 
 /// The padding box edge of `n`: inside the widest inside stroke on each side.
@@ -40,18 +42,13 @@ pub(crate) fn inside_edges(n: &SceneNode) -> Option<Edges> {
     edges_for(n, width, "inside")
 }
 
-fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
+/// The outer rect of a ring with `width` and `align` on `n`, when it paints at all.
+fn outer(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Rect> {
     if !width.iter().any(|w| *w > 0.0) {
         return None;
     }
     let [t, r, b, l] = width.map(f64::from);
-    let f = match align {
-        "outside" => 1.0,
-        "center" => 0.5,
-        _ => 0.0,
-    };
-    let k = [[l, t], [r, t], [r, b], [l, b]];
-    let radii = geometry::corners(n);
+    let f = align_factor(align);
     let bounds = geometry::rect(&n.bounds);
     let outer = Rect::new(
         bounds.x0 - l * f,
@@ -59,6 +56,23 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
         bounds.x1 + r * f,
         bounds.y1 + b * f,
     );
+    (outer.width() > 0.0 && outer.height() > 0.0).then_some(outer)
+}
+
+fn align_factor(align: &str) -> f64 {
+    match align {
+        "outside" => 1.0,
+        "center" => 0.5,
+        _ => 0.0,
+    }
+}
+
+fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
+    let outer = outer(n, width, align)?;
+    let [t, r, b, l] = width.map(f64::from);
+    let f = align_factor(align);
+    let k = [[l, t], [r, t], [r, b], [l, b]];
+    let radii = geometry::corners(n);
     let outer_r: Radii = std::array::from_fn(|i| {
         if radii[i][0] > 0.0 {
             [radii[i][0] + k[i][0] * f, radii[i][1] + k[i][1] * f]
@@ -73,7 +87,7 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
             (outer_r[i][1] - k[i][1]).max(0.0),
         ]
     });
-    (outer.width() > 0.0 && outer.height() > 0.0).then_some(Edges {
+    Some(Edges {
         outer,
         inner,
         outer_r,

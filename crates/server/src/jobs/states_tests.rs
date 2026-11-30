@@ -75,9 +75,9 @@ fn state_stroke(dash: Value) -> Value {
 #[test]
 fn a_state_stroke_keeps_its_dash_and_null_or_empty_means_solid() {
     let c = "#000";
-    let solid = json!({"color":[c,c,c,c],"width":[2,2,2,2],"align":"inside"});
+    let solid = json!({"color":[c,c,c,c],"width":[2.,2.,2.,2.],"align":"inside"});
     let mut dashed = solid.clone();
-    dashed["dash"] = json!([4, 2]);
+    dashed["dash"] = json!([4., 2.]);
     assert_eq!(state_stroke(json!([4, 2])), dashed);
     assert_eq!(state_stroke(Value::Null), solid);
     assert_eq!(state_stroke(json!([])), solid);
@@ -103,7 +103,7 @@ fn a_state_stroke_list_replaces_every_resting_stroke() {
     let node = state_strokes(list, resting.clone());
     assert_eq!(node["stroke"]["color"], quad(json!("#00f")));
     assert_eq!(node["extraStrokes"].as_array().unwrap().len(), 1, "{node}");
-    assert_eq!(node["extraStrokes"][0]["dash"], json!([4, 2]));
+    assert_eq!(node["extraStrokes"][0]["dash"], json!([4., 2.]));
     let one = state_strokes(json!({"color":"#0f0"}), resting.clone());
     assert_eq!(one["stroke"]["color"], quad(json!("#0f0")));
     assert!(

@@ -88,9 +88,10 @@ fn partial(part: &Part) -> Result<Option<Map<String, Value>>> {
             false => single(Target::Update),
         },
         Part::Attr(key, raw) if key.text == "stroke" => {
-            // A JSON object or list, all three list fields or `null` replace; a color[,width]
-            // patches.
-            let whole = raw.text.starts_with(['{', '['])
+            // A JSON object, a stroke list, all three list fields or `null` replace; a
+            // color[,width] patches.
+            let whole = raw.text.starts_with('{')
+                || props::stroke_list(raw)
                 || value::is_null(raw)
                 || value::split(raw, ',').len() == 3;
             match whole {

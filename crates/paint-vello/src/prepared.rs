@@ -35,8 +35,7 @@ pub struct Prepared {
     pub(crate) extents: Vec<Rect>,
     paints: Vec<NodePaint>,
     /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
-    /// then one
-    /// color per shadow, then one per gradient stop (only with a gradient fill).
+    /// then one color per shadow, then one per gradient stop (only with a gradient fill).
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.

@@ -187,8 +187,10 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             };
             // A zero-area box (a 1000 × 0 divider) still paints its centre or outside
             // strokes: its own rect is then the union of the strokes' outer rects.
-            let outer = n.strokes().filter_map(|s| stroke::edges(n, s));
-            let mut r = non_empty(b).or_else(|| outer.map(|e| e.outer).reduce(|a, b| a.union(b)));
+            // Per stroke, its ring (built once and reused for the coverage below).
+            let rings: Vec<_> = n.strokes().map(|s| stroke::edges(n, s)).collect();
+            let outer = rings.iter().flatten().map(|e| e.outer);
+            let mut r = non_empty(b).or_else(|| outer.reduce(|a, b| a.union(b)));
             for &c in kids {
                 if let Some(child) = clipped(c) {
                     r = Some(r.map_or(child, |r| r.union(child)));
@@ -216,8 +218,9 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                 .iter()
                 .filter_map(|&k| clipped(k).map(|child| (area(child), colors[k])));
             p = over(p, children(parts, total), 1.0);
-            for (s, colors) in n.strokes().zip(c.strokes.as_chunks::<4>().0) {
-                if let Some(e) = stroke::edges(n, s) {
+            let strokes = n.strokes().zip(c.strokes.as_chunks::<4>().0);
+            for ((s, colors), e) in strokes.zip(&rings) {
+                if let Some(e) = e {
                     let ring = area(e.outer.intersect(r)) - area(e.inner.intersect(r));
                     p = over(p, sides(&s.width, colors), ring / total);
                 }

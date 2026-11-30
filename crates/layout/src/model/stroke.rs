@@ -152,7 +152,9 @@ pub const MAX_STROKES: usize = 4;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StrokeProp {
-    // `Many` first: a derived struct also deserializes from a JSON array.
+    // `Many` first: a derived struct also deserializes from a JSON array. An array that is
+    // not a list of strokes (`["#000", 2]`) still falls back to a positional `One`, as a
+    // direct `StrokeInput` read did before lists; scene-input rejects it on stored paths.
     Many(Vec<StrokeInput>),
     One(StrokeInput),
 }

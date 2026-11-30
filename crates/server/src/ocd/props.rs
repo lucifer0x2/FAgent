@@ -156,9 +156,10 @@ fn descendant_value(props: &mut Map<String, Value>, key: &Token, raw: &Token) ->
     Ok(())
 }
 
-/// `stroke=color[,width[,align]]`, a raw `{json}` object or a `[json]` list of them.
+/// `stroke=color[,width[,align]]` (also as a `[json]` array of those fields), a raw `{json}`
+/// object, or a `[json]` list of stroke objects.
 fn stroke(raw: &Token) -> Result<Value> {
-    if raw.text.starts_with(['{', '[']) {
+    if raw.text.starts_with('{') || stroke_list(raw) {
         return value::scalar(raw);
     }
     Ok(match value::parse(raw)? {
@@ -173,6 +174,15 @@ fn stroke(raw: &Token) -> Result<Value> {
         Value::Null => Value::Null,
         color => json!({ "color": color }),
     })
+}
+
+/// A single `[json]` value that is empty or holds only objects: a stroke list (Task 55), not
+/// the positional `["#000",2,"inside"]` form.
+pub(super) fn stroke_list(raw: &Token) -> bool {
+    raw.text.starts_with('[')
+        && value::split(raw, ',').len() == 1
+        && serde_json::from_str::<Vec<Value>>(&raw.text)
+            .is_ok_and(|items| items.iter().all(Value::is_object))
 }
 
 fn layout<'a>(props: &'a mut Map<String, Value>, at: &Token) -> Result<&'a mut Map<String, Value>> {

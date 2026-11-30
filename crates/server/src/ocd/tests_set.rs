@@ -86,6 +86,15 @@ fn a_partial_stroke_merges_and_a_full_one_replaces() {
         ops("@set card stroke=[]"),
         vec![replaced(json!({"stroke":[]}))]
     );
+    // Positional arrays keep their old meaning: a partial array patches, per-side colors work.
+    assert_eq!(
+        ops(r##"@set card stroke=["#000",2]"##),
+        merged(json!({"stroke":{"color":"#000","width":2}}))
+    );
+    assert_eq!(
+        ops(r##"@set card stroke=["#f00","#0f0"],2"##),
+        merged(json!({"stroke":{"color":["#f00","#0f0"],"width":2}}))
+    );
 }
 
 #[test]
