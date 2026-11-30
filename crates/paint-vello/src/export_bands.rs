@@ -7,7 +7,8 @@
 //! a few levels. So a band grows until every blurred shadow reaching its kept rows lies inside
 //! it whole (exactly as in one pass), up to [`Bands::span`]; past that it falls back to an
 //! overlap of the widest blur's visible reach.
-use fagent_paint_core::PaintScene;
+use fagent_layout::{SceneNode, Shadow};
+use fagent_paint_core::{PaintScene, RenderError};
 
 /// vello_cpu's tile height: band rows, overlaps and band tops are multiples of it.
 pub(super) const STRIP: u32 = 4;
@@ -21,12 +22,17 @@ pub(super) struct Bands {
     pub pixels: u64,
     /// Device pixels a band may grow to so that its blurred shadows are drawn whole.
     pub span: u64,
+    /// Most pixels all bands may draw, overlaps included, as a multiple of the target's.
+    pub redraw: u64,
 }
 pub(super) const BANDS: Bands = Bands {
     single_pass: 16_000_000,
     pixels: 4_194_304,
     span: 16_000_000,
+    redraw: 4,
 };
+
+const BLUR_TOO_WIDE: &str = "A shadow blur this wide cannot be exported in bands at this width and scale; use a smaller scale or blur";
 
 /// The bands of one `width`×`height` target.
 pub(super) struct Plan {
@@ -40,16 +46,43 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub fn new(scene: &PaintScene, scale: f64, (width, height): (u32, u32), bands: Bands) -> Self {
+    /// Fails with `PIXEL_BUDGET` when even a band of one strip plus both fallback overlaps
+    /// would pass [`Bands::span`] at this width, or when the bands would draw more than
+    /// [`Bands::redraw`] times the target's pixels (overlaps redrawn around thin bands): a
+    /// wide target with a large blur. The plan is checked before anything is drawn.
+    pub fn new(
+        scene: &PaintScene,
+        scale: f64,
+        (width, height): (u32, u32),
+        bands: Bands,
+    ) -> Result<Self, RenderError> {
         let pad = shadow_pad(scene, scale);
-        Self {
+        let too_wide = || RenderError::new("PIXEL_BUDGET", BLUR_TOO_WIDE);
+        let rows = band_rows(width, bands, pad).ok_or_else(too_wide)?;
+        let plan = Self {
             width,
             height,
-            rows: band_rows(width, bands.pixels, pad),
+            rows,
             pad,
             span: bands.span,
             filters: filter_rows(scene, scale),
+        };
+        let target = u64::from(width) * u64::from(height);
+        if plan.drawn() > target.saturating_mul(bands.redraw) {
+            return Err(too_wide());
         }
+        Ok(plan)
+    }
+
+    /// Device pixels all bands draw, overlaps included.
+    pub fn drawn(&self) -> u64 {
+        (0..self.height)
+            .step_by(self.rows as usize)
+            .map(|y| {
+                let (top, bottom, _) = self.band(y);
+                u64::from(bottom - top) * u64::from(self.width)
+            })
+            .sum()
     }
 
     /// For the band whose kept rows start at `y`: the rows `[top, bottom)` it draws and how
@@ -77,47 +110,55 @@ impl Plan {
 /// Fallback overlap: rows to the farthest visible Gaussian reach (3 sigma = 1.5 × blur, as
 /// viewport culling assumes) of any shadow at `scale`, plus a strip, in whole strips.
 pub(super) fn shadow_pad(scene: &PaintScene, scale: f64) -> u32 {
-    let blur = scene
-        .nodes
-        .iter()
-        .flat_map(|n| &n.shadow)
-        .map(|s| s.blur.max(0.0))
-        .fold(0.0_f32, f32::max);
+    let blur = blurred(scene).map(|(_, s)| s.blur).fold(0.0_f32, f32::max);
     ((1.5 * f64::from(blur) * scale).ceil() as u32 + STRIP).next_multiple_of(STRIP)
 }
 
-/// Rows each band keeps: what `band_pixels` holds at `width` after both fallback overlaps, in
-/// whole strips. When the overlap leaves too little, a band keeps at least `2 × pad` rows so
-/// redrawn rows stay at most half of it (the band then exceeds `band_pixels`, never the
-/// target); `rows + 2 × pad` stays within vello_cpu's u16 targets.
-pub(super) fn band_rows(width: u32, band_pixels: u64, pad: u32) -> u32 {
-    let budget = (band_pixels / u64::from(width.max(1))).min(u64::from(u16::MAX)) as u32;
-    let rows = budget
+/// Rows each band keeps: what `bands.pixels` holds at `width` after both fallback overlaps, in
+/// whole strips. When the overlap leaves too little, a band keeps up to `2 × pad` rows so
+/// redrawn rows stay at most half of it, but a whole band (`rows + 2 × pad`) never passes
+/// `bands.span` nor vello_cpu's u16 targets. `None` when not even one strip fits.
+pub(super) fn band_rows(width: u32, bands: Bands, pad: u32) -> Option<u32> {
+    let per = |pixels: u64| (pixels / u64::from(width.max(1))).min(u64::from(u16::MAX)) as u32;
+    let most = per(bands.span.max(bands.pixels));
+    if most < 2 * pad + STRIP {
+        return None;
+    }
+    let rows = per(bands.pixels)
         .saturating_sub(2 * pad)
         .max(2 * pad)
-        .max(STRIP)
-        .min(u32::from(u16::MAX) - 2 * pad);
-    rows / STRIP * STRIP
+        .min(most - 2 * pad);
+    Some((rows / STRIP * STRIP).max(STRIP))
 }
 
 /// Device rows a node's blurred shadows can draw into, over-estimated: the shape moved by
 /// its offset and spread, an inset ring grown by 3 sigma + 1, the filter's own 3 sigma
 /// padding and tile rounding (the same reach as `shadow.rs` and vello's `blur_radius`).
 fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
-    let mut rows = Vec::new();
-    for n in &scene.nodes {
-        let blurred = n.shadow.iter().filter(|s| s.blur > 0.0);
-        let reach = blurred
-            .map(|s| {
-                let offset = s.x.abs().max(s.y.abs()) + s.spread.abs();
-                f64::from(offset) + 3.0 * f64::from(s.blur) + 1.0
-            })
-            .fold(None, |m: Option<f64>, r| Some(m.map_or(r, |m| m.max(r))));
-        if let Some(reach) = reach {
+    let grow = 2.0 * f64::from(STRIP);
+    blurred(scene)
+        .map(|(n, s)| {
+            let offset = s.x.abs().max(s.y.abs()) + s.spread.abs();
+            let reach = f64::from(offset) + 3.0 * f64::from(s.blur) + 1.0;
             let (y, h) = (f64::from(n.bounds.y), f64::from(n.bounds.height));
-            let grow = 2.0 * f64::from(STRIP);
-            rows.push(((y - reach) * scale - grow, (y + h + reach) * scale + grow));
-        }
-    }
-    rows
+            ((y - reach) * scale - grow, (y + h + reach) * scale + grow)
+        })
+        .collect()
+}
+
+/// Shadows drawn with a blur filter, as `shadow.rs` draws them: never on a hidden node (whose
+/// `hidden` covers hidden ancestors too) nor when the shadow's source rectangle is empty (an
+/// outer one grown by its spread, an inner one shrunk by it, over-estimated from the bounds).
+fn blurred(scene: &PaintScene) -> impl Iterator<Item = (&SceneNode, &Shadow)> {
+    scene
+        .nodes
+        .iter()
+        .filter(|n| !n.hidden)
+        .flat_map(|n| n.shadow.iter().map(move |s| (n, s)))
+        .filter(|(n, s)| {
+            let spread = if s.inset { -s.spread } else { s.spread };
+            s.blur > 0.0
+                && n.bounds.width + 2.0 * spread > 0.0
+                && n.bounds.height + 2.0 * spread > 0.0
+        })
 }

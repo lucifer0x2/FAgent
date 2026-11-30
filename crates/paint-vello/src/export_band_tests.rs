@@ -202,6 +202,7 @@ fn banded_pixels_match_the_single_pass_across_seams() {
                     single_pass: 0,
                     pixels: 240 * (rows + 2 * u64::from(pad)),
                     span,
+                    redraw: u64::MAX,
                 };
                 let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
                 assert_eq!((banded.width, banded.height), (240, 600));
@@ -233,8 +234,10 @@ fn a_band_holds_its_blurred_shadows_whole_within_its_span() {
             single_pass: 0,
             pixels: 240 * 200,
             span: u64::MAX,
+            redraw: u64::MAX,
         },
-    );
+    )
+    .unwrap();
     // Kept rows 0..120 meet the card (y 18..104 css) whose shadow reaches 18 - 39 css.
     let (top, bottom, keep) = whole.band(0);
     assert_eq!((top, keep), (0, 120));
@@ -252,8 +255,10 @@ fn a_band_holds_its_blurred_shadows_whole_within_its_span() {
             single_pass: 0,
             pixels: 240 * 200,
             span: 0,
+            redraw: u64::MAX,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(fallback.band(240), (200, 400, 120));
     assert_eq!(fallback.band(480), (440, 600, 120));
 }
@@ -303,24 +308,31 @@ fn a_target_taller_than_u16_renders_and_one_wider_fails_the_budget() {
 
 #[test]
 fn bands_fit_their_budget_and_overlaps_cover_the_blur() {
-    for (width, pad) in [(2880, 40), (4000, 24), (100, 4), (65_535, 8)] {
-        let rows = band_rows(width, BANDS.pixels, pad);
+    let fits = |width: u32, rows: u32, pad: u32| {
+        u64::from(rows + 2 * pad) * u64::from(width) <= BANDS.span
+            && rows + 2 * pad <= u32::from(u16::MAX)
+    };
+    for (width, pad) in [(2880, 40), (4000, 24), (100, 4), (65_535, 8), (60_000, 100)] {
+        let rows = band_rows(width, BANDS, pad).unwrap();
         assert_eq!(rows % 4, 0);
-        assert!(rows >= 2 * pad);
+        assert!(rows >= 4 && fits(width, rows, pad), "{width} {pad} {rows}");
         let budget_rows = BANDS.pixels / u64::from(width);
         if budget_rows >= u64::from(4 * pad) {
+            assert!(rows >= 2 * pad);
             assert!(u64::from(rows + 2 * pad) * u64::from(width) <= BANDS.pixels);
         }
     }
-    // The widest blur at the largest scale still leaves a band within vello_cpu's u16 target.
+    // A wide target keeps fewer rows rather than outgrow the span (it used to keep 2 × pad).
+    assert_eq!(band_rows(60_000, BANDS, 100), Some(64));
+    // The widest blur at the largest scale: narrow targets band within the span and u16 ...
     let pad = (1.5_f64 * 1000.0 * 4.0) as u32 + 4;
-    for width in [1, 100, 65_535] {
-        let rows = band_rows(width, BANDS.pixels, pad);
-        assert!(
-            rows >= 2 * pad && rows + 2 * pad <= u32::from(u16::MAX),
-            "{width}"
-        );
+    for width in [1, 100, 1_000] {
+        let rows = band_rows(width, BANDS, pad).unwrap();
+        assert!(rows >= 4 && fits(width, rows, pad), "{width}");
     }
+    // ... and a wide one cannot band at all.
+    assert_eq!(band_rows(2_000, BANDS, pad), None);
+    assert_eq!(band_rows(65_535, BANDS, 124), None);
     let mut s = scene(120.0, 300.0);
     assert_eq!(
         shadow_pad(&parse(s.clone()), 1.0),
@@ -333,6 +345,72 @@ fn bands_fit_their_budget_and_overlaps_cover_the_blur() {
     assert_eq!(shadow_pad(&parse(s), 4.0), 4);
 }
 
+/// A wide target whose blur needs bands past the span fails up front with `PIXEL_BUDGET`
+/// instead of drawing an over-budget band.
+#[test]
+fn a_wide_target_with_a_huge_blur_fails_the_budget_before_drawing() {
+    let mut v = scene(16_000.0, 1_001.0);
+    v["nodes"][1]["shadow"][0]["blur"] = json!(1000);
+    let s = parse(v);
+    let o = RenderOptions {
+        max_pixels: 64_000_000,
+        ..Default::default()
+    };
+    with_resources(|r| {
+        let error = render_png(&s, r, &o, usize::MAX).unwrap_err();
+        assert_eq!(error.code, "PIXEL_BUDGET");
+        assert!(error.message.contains("blur"), "{}", error.message);
+    });
+}
+
+/// A wide target whose fallback bands keep one strip each would redraw its overlaps dozens
+/// of times: the plan fails before drawing instead of running into the job timeout.
+#[test]
+fn thin_fallback_bands_fail_before_drawing() {
+    // 13,000 × 4,800 device px at 4x, the card's blur 100 needs a 604-row overlap.
+    let mut v = scene(3250.0, 1200.0);
+    v["nodes"][1]["shadow"][0]["blur"] = json!(100);
+    let s = parse(v);
+    assert_eq!(shadow_pad(&s, 4.0), 604);
+    assert_eq!(band_rows(13_000, BANDS, 604), Some(20));
+    let error = Plan::new(&s, 4.0, (13_000, 4_800), BANDS).err().unwrap();
+    assert_eq!(error.code, "PIXEL_BUDGET");
+    assert!(error.message.contains("blur"), "{}", error.message);
+    // Without the over-wide blur the same target bands within the bound.
+    let plan = Plan::new(&parse(scene(3250.0, 1200.0)), 4.0, (13_000, 4_800), BANDS).unwrap();
+    assert!(plan.drawn() <= 4 * 13_000 * 4_800, "{}", plan.drawn());
+}
+
+/// Shadows that `shadow.rs` never blurs add no overlap: on a hidden node, or with an empty
+/// source rectangle.
+#[test]
+fn hidden_and_empty_shadows_add_no_overlap() {
+    let wide = |hide: bool| {
+        let mut v = scene(16_000.0, 1_001.0);
+        v["nodes"][1]["shadow"][0]["blur"] = json!(1000);
+        v["nodes"][1]["hidden"] = json!(hide);
+        let mut empty = node(
+            "empty",
+            Some("bg"),
+            "rectangle",
+            [10.0, 500.0, 50.0, 0.0],
+            json!({}),
+        );
+        empty["shadow"] =
+            json!([{"x":0,"y":0,"blur":1000,"spread":0,"color":"#000","inset":false}]);
+        v["nodes"].as_array_mut().unwrap().push(empty);
+        parse(v)
+    };
+    let mut without = scene(16_000.0, 1_001.0);
+    without["nodes"][1]["shadow"] = json!([]);
+    let pad = shadow_pad(&parse(without), 1.0);
+    assert_eq!(shadow_pad(&wide(true), 1.0), pad);
+    assert!(Plan::new(&wide(true), 1.0, (16_000, 1_001), BANDS).is_ok());
+    // Visible, the same blur still cannot band at this width.
+    assert!(shadow_pad(&wide(false), 1.0) > pad);
+    assert!(Plan::new(&wide(false), 1.0, (16_000, 1_001), BANDS).is_err());
+}
+
 /// Cancelling at any check, including the one before each band, ends with CANCELLED.
 #[test]
 fn a_banded_export_cancels_between_bands() {
@@ -341,6 +419,7 @@ fn a_banded_export_cancels_between_bands() {
         single_pass: 0,
         pixels: 240 * 160,
         span: u64::MAX,
+        redraw: u64::MAX,
     };
     with_resources(|r| {
         let calls = Cell::new(0);
@@ -382,6 +461,7 @@ fn the_byte_cap_fails_both_paths_with_the_budget_message() {
             single_pass: 0,
             pixels: 240 * 200,
             span: u64::MAX,
+            redraw: u64::MAX,
         };
         for bands in [BANDS, forced] {
             let size = render_png_with(&s, r, &o, usize::MAX, bands)

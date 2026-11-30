@@ -22,16 +22,17 @@ pub(super) enum Painter<'a> {
     },
 }
 
-/// What one PNG may hold: device pixels and encoded bytes.
+/// What one PNG may hold: device pixels per area and side, and encoded bytes.
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
-    pub pixels: f64,
+    pub pixels: super::png::Budget,
     pub bytes: usize,
 }
 impl Limits {
-    /// A frame render (`render_frame`): the shared 16,000,000 px budget, no byte cap.
+    /// A frame render (`render_frame`): the shared 16,000,000 px budget with both sides at
+    /// most 65,535, so the native backend draws it in one pass as before; no byte cap.
     pub const FRAME: Self = Self {
-        pixels: super::png::MAX_PIXELS,
+        pixels: super::png::FRAME,
         bytes: usize::MAX,
     };
 }
@@ -41,8 +42,8 @@ impl Painter<'_> {
     /// backend (banded above 16,000,000), 16,000,000 on Chromium.
     pub fn export_limits(&self, bytes: usize) -> Limits {
         let pixels = match self {
-            Self::Chromium(_) => super::png::MAX_PIXELS,
-            Self::Native { .. } => super::png::EXPORT_MAX_PIXELS,
+            Self::Chromium(_) => super::png::FRAME,
+            Self::Native { .. } => super::png::EXPORT,
         };
         Limits { pixels, bytes }
     }
@@ -85,7 +86,7 @@ impl Painter<'_> {
                     let cancelled = || control.check().is_err();
                     let options = RenderOptions {
                         scale,
-                        max_pixels: limits.pixels as u64,
+                        max_pixels: limits.pixels.pixels as u64,
                         cancelled: Some(&cancelled),
                         ..Default::default()
                     };

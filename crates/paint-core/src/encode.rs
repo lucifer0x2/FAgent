@@ -98,7 +98,8 @@ fn unpremultiply(rgba: &mut [u8]) {
     }
 }
 
-/// An in-memory sink that refuses to grow past `max` bytes.
+/// An in-memory sink that refuses to grow past `max` bytes, its capacity included: it doubles
+/// like a `Vec` but never reserves beyond `max`, and a failed allocation is an error.
 struct Capped {
     out: Vec<u8>,
     max: usize,
@@ -106,9 +107,16 @@ struct Capped {
 }
 impl Write for Capped {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.out.len() + buf.len() > self.max {
+        let need = self.out.len() + buf.len();
+        if need > self.max {
             self.exceeded = true;
             return Err(io::Error::other("PNG byte budget exceeded"));
+        }
+        if need > self.out.capacity() {
+            let target = need.max(self.out.capacity() * 2).min(self.max);
+            self.out
+                .try_reserve_exact(target - self.out.len())
+                .map_err(io::Error::other)?;
         }
         self.out.extend_from_slice(buf);
         Ok(buf.len())

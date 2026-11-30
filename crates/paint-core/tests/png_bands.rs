@@ -52,7 +52,9 @@ fn banded_png_stops_at_its_byte_cap() {
     let size = encode_png_bands(64, 64, usize::MAX, |y| Ok(rows(&r, y, 8)))
         .unwrap()
         .len();
-    assert!(encode_png_bands(64, 64, size, |y| Ok(rows(&r, y, 8))).is_ok());
+    // At the cap the buffer never reserves past it.
+    let exact = encode_png_bands(64, 64, size, |y| Ok(rows(&r, y, 8))).unwrap();
+    assert!(exact.len() == size && exact.capacity() <= size);
     let error = encode_png_bands(64, 64, size - 1, |y| Ok(rows(&r, y, 8))).unwrap_err();
     assert_eq!(
         (error.code.as_str(), error.message.as_str()),

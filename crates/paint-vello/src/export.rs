@@ -98,8 +98,8 @@ fn render_png_with(
     }
     let w = u16::try_from(width).map_err(|_| RenderError::budget())?;
     options.check()?;
+    let plan = Plan::new(scene, options.scale, (width, height), bands)?;
     let mut setup = Setup::new(scene, resources, options)?;
-    let plan = Plan::new(scene, options.scale, (width, height), bands);
     let stride = width as usize * 4;
     let mut layers = 0;
     let png = encode_png_bands(width, height, max_bytes, |y| {
