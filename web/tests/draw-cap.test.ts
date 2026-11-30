@@ -58,12 +58,15 @@ function simulate(
   return run;
 }
 
-test("draw cap: 60 draws/s at 60 and 120 Hz, 45 at 90 Hz, 72 at 144 Hz", () => {
+test("draw cap: 60 draws/s at 60 and 120 Hz, 45 at 90, 50 at 100, 72 at 144, 55 at 165 Hz", () => {
+  // The 90 Hz tie (1.5 frames = 1/60 s) goes against drawing: 45/s, never 90.
   for (const [hz, expected] of [
     [60, 60],
     [90, 45],
+    [100, 50],
     [120, 60],
     [144, 72],
+    [165, 55],
   ]) {
     for (const noise of [() => 0, jitter(hz)]) {
       const run = simulate(new DrawCap(DEFAULT_MAX_DRAW_HZ), hz, { count: hz, noise });

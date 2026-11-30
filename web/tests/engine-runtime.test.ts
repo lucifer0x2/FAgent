@@ -170,6 +170,7 @@ function runtime(
   yieldTask = () => Promise.resolve(),
   now = () => 0,
   pollTask = yieldTask,
+  delay = (_ms: number) => Promise.resolve(),
 ) {
   const posted: WorkerMessage[] = [];
   /** Images posted with `drawn`, in the transfer list of their message. */
@@ -201,6 +202,7 @@ function runtime(
     nextFrame: (callback) => frames.push(callback),
     hasWebGpu: () => hasWebGpu,
     every: () => () => {},
+    delay,
     now,
     yieldTask,
     pollTask,
@@ -862,6 +864,60 @@ test("worker: on a 120 Hz display camera redraws are capped at 60/s; urgent draw
   };
   assert.deepEqual(await run(), { capped: 5, trailing: 1, layout: 1 }, "60/s by default");
   assert.deepEqual(await run(0), { capped: 11, trailing: 0, layout: 1 }, "display: every frame");
+});
+
+test("worker: a camera the cap holds back during a load is drawn before the next frame computes", async () => {
+  // Frames compute in 5 ms; the first is drawn at once, and a pan sent right after that draw
+  // is within 1/60 s of it. No animation frame runs while the worker computes, so without the
+  // wait the pan would be drawn only after frame c (seconds later for a real frame).
+  let clock = 0;
+  const waits: number[] = [];
+  let step = async () => {};
+  const { module, calls } = fakeModule({ onCompute: () => (clock += 5) });
+  const { handle, attach, flush, posted } = runtime(
+    module,
+    true,
+    async () => {
+      await Promise.resolve();
+      await step();
+    },
+    () => clock,
+    () => Promise.resolve(),
+    async (ms) => {
+      waits.push(ms);
+      clock += ms;
+    },
+  );
+  await attach("webgpu");
+  flush(0);
+  // A short pan on a 120 Hz display measures its frame interval.
+  for (const k of [1, 2]) {
+    await handle({ type: "camera", camera: { scale: 1, tx: 0, ty: k, width: 10, height: 10 } });
+    clock = (k * 1000) / 120;
+    flush(clock);
+  }
+  calls.length = 0;
+  clock = 100;
+  let sent = false;
+  step = async () => {
+    if (sent || !calls.includes("render:webgpu")) return;
+    sent = true;
+    await handle({ type: "camera", camera: { scale: 1, tx: 1, ty: 0, width: 10, height: 10 } });
+  };
+  await handle(sync(["a", "b", "c"]));
+  assert.deepEqual(calls.filter((call) => /^(compute|render)/.test(call)), [
+    "compute:a",
+    "render:webgpu", // the first frame, at t=105
+    "compute:b",
+    "render:webgpu", // the pan, after waiting out the cap, before frame c computes
+    "compute:c",
+    "render:webgpu", // completion
+  ]);
+  // Held at t=110: 1/60 s + the tie margin − half a 120 Hz frame − 5 ms since the last draw.
+  assert.equal(waits.length, 1);
+  assert.ok(Math.abs(waits[0] - (1000 / 60 + 0.25 - 1000 / 240 - 5)) < 1e-9, `waited ${waits[0]}`);
+  const drawn = posted.filter((m) => m.type === "drawn");
+  assert.equal(drawn.at(-2)?.camera?.tx, 1);
 });
 
 test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {
