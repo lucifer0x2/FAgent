@@ -51,6 +51,8 @@ built with `..Default::default()` so engine fields added later keep their defaul
   one timing line per window redraw), `auto_zoom.rs` (`--auto-zoom`, the window zooms
   itself from Fit to 400%); `--text outlines|glyph-run|atlas` and
   `--layer-texture-min PX` change the GPU text mode and the layer texture minimum.
+  `--auto-zoom` neither reads nor saves the session (it always starts at Fit on the first
+  tab), so unlike `--self-test` it does not need `FAGENT_DESKTOP_CONFIG_DIR`.
 - `platform/`: `cfg(target_os)` code only (macOS `Accessory` activation policy while hidden).
 - Fixture: the engine's `paint_bench` port of `web/tests/engine-load-fixture.mjs`, read
   through `#[path]` (224 screens + 5 masters = 229 root frames, 31,330 scene nodes, four
@@ -98,8 +100,8 @@ few wrong frames would hide among 229.
 | RSS, window open, no board (`--empty`) | 85–86 MB |
 | RSS, both tabs loaded and drawn (229 + 12 frames) | 395–431 MB (peak while loading 400–424 MB) |
 | RSS, window hidden (surface and board target released) | 298–511 MB; unstable on macOS, re-measure in phase 5 |
-| Draw at Fit (229 frames, 31,330 nodes, scale 0.023) | p50 15.9 ms, p95 17.2 ms (encode p50 8.6 ms) |
-| Draw at 100% (DPR 2, first frame) | p50 7.8 ms, p95 8.4 ms (encode p50 0.9 ms) |
+| Draw at Fit (229 frames, 31,330 nodes, scale 0.023; `vello_gpu` default 512 px layer textures, before 5634bfd) | p50 15.9 ms, p95 17.2 ms (encode p50 8.6 ms) |
+| Draw at 100% (DPR 2, first frame; 512 px layer textures, before 5634bfd) | p50 7.8 ms, p95 8.4 ms (encode p50 0.9 ms) |
 
 Draw time is CPU wall time from the start of `draw` until `device.poll(wait)` returns after
 the submission (encode + `vello_gpu` render + GPU completion), 60 runs after 3 warm-ups,
@@ -113,6 +115,12 @@ fixture (225 screens + 4 masters). Machine (M3 Pro),
 metric (worker encode + submit during a pan, no GPU wait) and fixture differ from this
 spike, so the numbers are not directly comparable.
 
+Since 5634bfd the renderer, `--parity` included, starts its layer textures at 2048 px
+(see "Zoom band"). That removes the zoom band's warm-up cost but costs the same to about
+10 ms more render submit at Fit in noisy sweeps, so the Fit row above (measured at 512 px)
+is a lower bound for the current code. Gate 4 was not re-measured: the machine stayed
+under load (load average up to about 50) after the change.
+
 ### Findings from the first manual run (2026-11-30)
 
 #### UI text
@@ -124,7 +132,9 @@ normally and match `vello_cpu`). Cause: egui 0.37 has no default features, so wi
 has a font. Fix: `ui_fonts.rs` installs `renderer/fonts/NotoSans.ttf` (OFL, already the
 bundled fallback face) for the proportional and monospace families; a unit test checks
 glyph coverage for the UI strings and Vietnamese (`tiếng Việt`, `Đường`, `ỹ ậ ữ`). Not a
-system font, as the portability rule requires.
+system font, as the portability rule requires. Limits: there is no fallback chain, so CJK
+or emoji typed into the IME field still draw as tofu, and the "monospace" family is the
+proportional Noto Sans, so the code-point column does not align (phase 3 items).
 
 #### Zoom band
 
@@ -142,10 +152,11 @@ Two causes, measured separately:
    drawn so far (`LayersConfig::min_texture_size`). Zooming in from Fit, the band's
    many layers do not fit 512 px pages, so `Renderer::render` schedules many rounds per
    frame until a later, larger zoom has grown the pages. The proof is that the same view
-   costs about 3× more before than after: in one process, a second sweep over the same
-   scales is cheap (512 px, band mean of repeats 67–72 ms in pass 1, 40 ms in pass 2, same
-   draw stats), and at 8.6% zoom eight repeats cost render submit 11–13 + GPU 25–31 ms in
-   pass 1 against 2.5–3.5 + 3.4–5.7 ms in pass 2. The first draw at a newly reached size
+   costs more before the pages have grown than after: in one process, a second sweep over
+   the same scales, with the same draw stats, is cheaper (512 px, band mean of repeats
+   67–72 ms in pass 1 and 40 ms in pass 2, about 1.7× in total time), and at 8.6% zoom
+   eight repeats cost render submit + GPU 36–44 ms in pass 1 (11–13 + 25–31) against
+   6–9 ms in pass 2 (2.5–3.5 + 3.4–5.7), about 5×. The first draw at a newly reached size
    also reallocates the pages: 137–410 ms spikes at 5.9% and 9.5%. Fix: the renderer
    bridge builds the renderer with `Renderer::new_with` and a 2048 px minimum (in a
    probe, 1024 px halved the effect and 4096 px was slower again).
@@ -176,8 +187,13 @@ grown its pages and pays the same there). In the window (`--auto-zoom --frame-lo
 steps, 203 frames; the window was on another Space, so the surface was occluded and these
 are CPU times only): 5–45% mean frame interval 19.2 → 11.5 ms (render submit 9.5 → 2.1
 ms), frames over 33 ms 1 → 0; board texture reallocations stayed at 3 (the initial 1 × 1
-target and the first layout), so the board texture is not a cause. Peak RSS of those runs
-568 MB (512 px) and 458 MB (2048 px): no measurable growth. Parity is unchanged (same
+target and two canvas sizes while the first layout settled), so the board texture is not a
+cause. Memory cost, computed: an Rgba8 layer page is 16 MiB at 2048 × 2048 against 1 MiB
+at 512 × 512; with a page in each of the two parity pools, plus the scratch texture when
+a frame needs it, that is about 32–48 MiB of GPU memory from the first layered frame
+(more if a frame needs more pages). 512 px pages grow to similar sizes after a deep zoom
+anyway (toward the 2880 × 1800 canvas, about 20 MiB a page). Peak RSS was not a usable
+measure (568 MB at 512 px, 458 MB at 2048 px in single runs). Parity is unchanged (same
 diff numbers as gate 1). Evidence logs stay outside the repository.
 
 ### Dependencies added by the spike
@@ -216,6 +232,8 @@ egui 0.37 bundles no font by default; the spike gives it the repository's Noto S
   and logout save the session (the spike saves it in `exiting`; not exercised), single instance, keychain, launch at login, the locked-root
   flow; one embedded copy of the UI font (the spike holds two, see Numbers); hit test and
   inspector on the existing `Model` API; `vello_cpu` fallback when no adapter is found.
+- Phase 3: UI font fallback chain (CJK, emoji) from bundled fonts and a real monospace
+  face for code-point and log text (the spike maps "monospace" to Noto Sans).
 - Phase 3: decide the hidden-window memory policy from phase 5 numbers (the spike only
   releases the surface and the board target).
 - Phase 4 (after Task 52 PR 1 is on `main`): rebase; LOD fields in `View`; port the
