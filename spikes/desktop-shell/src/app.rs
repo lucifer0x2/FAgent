@@ -1,6 +1,8 @@
 //! The winit application: one window (hidden, never destroyed, on close), the shared
 //! GPU, egui state, tabs and the tray. `hide`, `show` and `quit` are the only paths
 //! for the close button, the tray menu and the self-test alike.
+use crate::auto_zoom::AutoZoom;
+use crate::frame_log::{self, FrameLog, FrameTimes};
 use crate::gpu::{self, Gpu};
 use crate::ime_log::ImeLog;
 use crate::render::Painter;
@@ -8,6 +10,7 @@ use crate::selftest::SelfTest;
 use crate::session::Session;
 use crate::tabs::{Camera, Tab, Tabs};
 use crate::tray::{Tray, TrayCommand};
+use crate::vello_target::ms as vello_ms;
 use crate::{board, platform, ui, Args};
 use egui_winit::accesskit_winit;
 use std::sync::Arc;
@@ -54,11 +57,15 @@ pub struct App {
     pub started: Instant,
     /// When egui asked for a delayed repaint.
     repaint_at: Option<Instant>,
+    frame_log: Option<FrameLog>,
+    pub auto_zoom: Option<AutoZoom>,
 }
 
 impl App {
     pub fn new(args: Args, proxy: EventLoopProxy<UserEvent>) -> Self {
         let self_test = args.self_test.then(SelfTest::default);
+        let frame_log = args.frame_log.then(FrameLog::default);
+        let auto_zoom = args.auto_zoom.then(AutoZoom::default);
         Self {
             args,
             proxy,
@@ -79,6 +86,8 @@ impl App {
             self_test,
             started: Instant::now(),
             repaint_at: None,
+            frame_log,
+            auto_zoom,
         }
     }
 
@@ -100,7 +109,8 @@ impl App {
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let mut painter = Painter::new(&gpu, config.format);
+        let mut painter = Painter::new(&gpu, config.format, self.args.layer_texture_min);
+        painter.vello.text = self.args.text;
         println!(
             "info adapter {} surface {:?}",
             gpu.describe(),
@@ -233,6 +243,8 @@ impl App {
         let Some(surface) = &win.surface else {
             return;
         };
+        let started = Instant::now();
+        painter.times = FrameTimes::default();
         let input = win.egui.take_egui_input(&win.window);
         let status = ui::Status {
             backend: gpu.describe(),
@@ -254,13 +266,16 @@ impl App {
                 },
             );
         });
+        painter.times.ui_ms = vello_ms(started.elapsed());
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
         let ppp = output.pixels_per_point;
         if let Some(rect) = canvas {
             painter.update_board(gpu, &mut self.tabs, rect, f64::from(ppp));
         }
+        let t = Instant::now();
         let jobs = self.egui_ctx.tessellate(output.shapes, ppp);
+        painter.times.tessellate_ms = vello_ms(t.elapsed());
         let skipped = painter
             .paint(
                 gpu,
@@ -274,6 +289,15 @@ impl App {
                 eprintln!("paint: {e}");
                 false
             });
+        if let Some(log) = &mut self.frame_log {
+            let cx = frame_log::Context {
+                zoom: self.tabs.active().map_or(0.0, |t| t.camera.zoom),
+                reallocs: painter.reallocs,
+                computes: self.computes,
+                total_ms: vello_ms(started.elapsed()),
+            };
+            log.record(&painter.times, &cx);
+        }
         let delay = output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
@@ -363,6 +387,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         if self.self_test.is_some() {
             self.tick_self_test(event_loop);
+        } else if self.auto_zoom.is_some() {
+            self.tick_auto_zoom(event_loop);
         } else if let Some(at) = self.repaint_at {
             event_loop.set_control_flow(ControlFlow::WaitUntil(at));
         } else {

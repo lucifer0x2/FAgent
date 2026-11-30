@@ -1,14 +1,16 @@
 //! Task 47 phase 0b spike: a native window (winit) with egui and `vello_gpu` on one wgpu
 //! device. See `docs/DESKTOP.md` "Spike (phase 0b)" for the gates and results.
 //!
-//! Usage: `desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]]`
+//! Usage: `desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]] [--zoom-sweep] [--text outlines|glyph-run|atlas] [--frame-log] [--auto-zoom] [--layer-texture-min PX]`
 //! - default: the window with two tabs (the fixture board and a small one), a text field
 //!   and a tray icon;
 //! - `--parity`: headless gate 1 (GPU vs `vello_cpu`) and gate 4 draw times;
 //! - `--self-test`: the window runs a scripted hide/show/quit through the same code paths
 //!   as the close button and the tray menu, and prints `selftest <step> pass|fail`.
 mod app;
+mod auto_zoom;
 mod board;
+mod frame_log;
 mod gpu;
 mod ime_log;
 mod parity;
@@ -17,6 +19,7 @@ mod render;
 mod selftest;
 mod session;
 mod stats;
+mod sweep;
 mod tabs;
 mod tray;
 mod ui;
@@ -32,12 +35,22 @@ mod bench_board;
 #[allow(dead_code)]
 mod fixture;
 
+use fagent_paint_vello::GpuText;
 use std::path::PathBuf;
 
 pub struct Args {
     pub screens: usize,
     pub runs: usize,
     pub parity: bool,
+    pub zoom_sweep: bool,
+    /// GPU text in the window and the zoom sweep (`--parity` always uses outlines).
+    pub text: GpuText,
+    /// Window: one `frame …` timing line per redraw on stdout.
+    pub frame_log: bool,
+    /// Window: zoom from Fit to 400% one step per drawn board, then quit.
+    pub auto_zoom: bool,
+    /// Window and zoom sweep: minimum side of `vello_gpu` layer textures.
+    pub layer_texture_min: u16,
     pub self_test: bool,
     pub empty: bool,
     /// Self-test: how long each phase is held (external RSS sampling).
@@ -46,13 +59,18 @@ pub struct Args {
 }
 
 const USAGE: &str =
-    "usage: desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]]";
+    "usage: desktop-shell [--screens N] [--empty] [--self-test [--pause-ms MS]] [--parity [--runs R] [--out DIR]] [--zoom-sweep] [--text outlines|glyph-run|atlas] [--frame-log] [--auto-zoom] [--layer-texture-min PX]";
 
 fn args() -> Args {
     let mut args = Args {
         screens: board::DEFAULT_SCREENS,
         runs: 60,
         parity: false,
+        zoom_sweep: false,
+        text: GpuText::Outlines,
+        frame_log: false,
+        auto_zoom: false,
+        layer_texture_min: vello_target::LAYER_TEXTURE_MIN,
         self_test: false,
         empty: false,
         pause_ms: 300,
@@ -67,6 +85,11 @@ fn args() -> Args {
             "--out" => args.out = Some(PathBuf::from(value())),
             "--pause-ms" => args.pause_ms = value().parse().expect(USAGE),
             "--parity" => args.parity = true,
+            "--zoom-sweep" => args.zoom_sweep = true,
+            "--text" => args.text = text_mode(&value()),
+            "--frame-log" => args.frame_log = true,
+            "--auto-zoom" => args.auto_zoom = true,
+            "--layer-texture-min" => args.layer_texture_min = value().parse().expect(USAGE),
             "--self-test" => args.self_test = true,
             "--empty" => args.empty = true,
             _ => panic!("{USAGE}"),
@@ -75,12 +98,28 @@ fn args() -> Args {
     args
 }
 
+fn text_mode(name: &str) -> GpuText {
+    match name {
+        "outlines" => GpuText::Outlines,
+        "glyph-run" => GpuText::GlyphRun,
+        "atlas" => GpuText::Atlas,
+        _ => panic!("{USAGE}"),
+    }
+}
+
 fn main() {
     let args = args();
     // The self-test saves a session file: never into the real OS config dir.
     if args.self_test && std::env::var_os("FAGENT_DESKTOP_CONFIG_DIR").is_none() {
         eprintln!("--self-test needs FAGENT_DESKTOP_CONFIG_DIR (a temporary directory)");
         std::process::exit(2);
+    }
+    if args.zoom_sweep {
+        if let Err(e) = sweep::run(args.screens, args.text, args.layer_texture_min) {
+            eprintln!("zoom sweep: {e}");
+            std::process::exit(2);
+        }
+        return;
     }
     if args.parity {
         match parity::run(args.screens, args.runs, args.out.as_deref()) {

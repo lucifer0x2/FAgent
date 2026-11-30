@@ -7,7 +7,7 @@ use crate::board::{self, Loaded};
 use crate::gpu::{self, Gpu};
 use crate::stats::Samples;
 use crate::tabs::Camera;
-use crate::vello_target::{ms, VelloTarget};
+use crate::vello_target::{ms, VelloTarget, LAYER_TEXTURE_MIN};
 use fagent_engine_wasm::{draw, View};
 use fagent_paint_vello::pixmap_source;
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
@@ -118,7 +118,7 @@ pub fn write_png(path: &Path, rgba: &[u8], size: (u32, u32)) -> Result<(), Strin
 pub fn run(screens: usize, runs: usize, out: Option<&Path>) -> Result<bool, String> {
     let gpu = Gpu::new(gpu::instance(), None)?;
     println!("info adapter {}", gpu.describe());
-    let mut target = VelloTarget::new(&gpu.device, &gpu.queue);
+    let mut target = VelloTarget::new(&gpu.device, &gpu.queue, LAYER_TEXTURE_MIN);
     let mut gpu_board = gpu_board(&gpu, &mut target, screens)?;
     let mut cpu_board = cpu_board(screens)?;
     println!(

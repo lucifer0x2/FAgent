@@ -28,11 +28,20 @@ pub struct VelloTarget {
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     next_texture: u64,
+    /// How GPU text is drawn (outline paths by default, as in the browser engine).
+    pub text: GpuText,
 }
 
+/// Minimum side of `vello_gpu`'s intermediate layer textures (its default; it only grows
+/// them to fit the largest layer drawn so far). `--layer-texture-min` overrides it.
+pub const LAYER_TEXTURE_MIN: u16 = 512;
+
 impl VelloTarget {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let (renderer, resources) = vello_gpu::Renderer::new(
+    /// `layer_texture_min`: see [`LAYER_TEXTURE_MIN`].
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layer_texture_min: u16) -> Self {
+        let mut memory = vello_gpu::MemorySettings::default();
+        memory.layers_config.min_texture_size = vello_gpu::SizeU16::new(layer_texture_min);
+        let (renderer, resources) = vello_gpu::Renderer::new_with(
             device,
             queue,
             &vello_gpu::RenderTargetConfig {
@@ -40,6 +49,7 @@ impl VelloTarget {
                 width: 1,
                 height: 1,
             },
+            vello_gpu::RenderSettings::default().with_memory_settings(memory),
         );
         Self {
             renderer,
@@ -49,6 +59,7 @@ impl VelloTarget {
             texture: None,
             view: None,
             next_texture: 1,
+            text: GpuText::Outlines,
         }
     }
 
@@ -154,7 +165,7 @@ impl VelloTarget {
         let mut painter = GpuPainter {
             scene: &mut self.scene,
             resources: &mut self.resources,
-            text: GpuText::Outlines,
+            text: self.text,
         };
         let stats = draw(&mut painter, model, view);
         let t1 = Instant::now();
