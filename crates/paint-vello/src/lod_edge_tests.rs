@@ -105,6 +105,49 @@ fn a_box_without_a_stand_in_rect_that_can_still_paint_never_collapses() {
 }
 
 #[test]
+fn a_never_collapsed_child_keeps_unclipped_ancestors_whole() {
+    // A transparent 8 × 8 group holding a 0 × 0 box whose shadow spreads 10 px: the
+    // group's rect is 8 × 8, but collapsing it would drop the shadow.
+    let shadow = json!([{"x": 0, "y": 0, "blur": 0, "spread": 10, "color": "#000"}]);
+    let build = |clip: bool| {
+        scene(
+            vec![
+                node(
+                    "g",
+                    None,
+                    "frame",
+                    [0.0, 0.0, 8.0, 8.0],
+                    json!({"clip": clip}),
+                ),
+                node(
+                    "a",
+                    Some("g"),
+                    "frame",
+                    [4.0, 4.0, 0.0, 0.0],
+                    json!({"shadow": shadow}),
+                ),
+            ],
+            100.0,
+            100.0,
+        )
+    };
+    let s = build(false);
+    let p = Prepared::new(&s);
+    assert_eq!(p.lod.longest(1), f32::INFINITY);
+    assert_eq!(p.lod.longest(0), f32::INFINITY, "the group inherits it");
+    let (full, _) = encode(&s, &p, 0.25, EncodeOptions::default());
+    let (ops, stats) = encode(&s, &p, 0.25, lod(4.0, 0.25));
+    assert_eq!(stats.collapsed, 0);
+    assert_eq!(ops, full);
+    // A clipping group bounds the shadow by its 8 × 8 box, so it may still collapse.
+    let s = build(true);
+    let p = Prepared::new(&s);
+    assert_eq!(p.lod.longest(0), 8.0);
+    let (_, stats) = encode(&s, &p, 0.25, lod(4.0, 0.25));
+    assert_eq!(stats.collapsed, 1);
+}
+
+#[test]
 fn children_with_opacity_zero_add_nothing_like_hidden_ones() {
     let red = json!({"fill": "#ff0000"});
     let gone = |extra: Value| {

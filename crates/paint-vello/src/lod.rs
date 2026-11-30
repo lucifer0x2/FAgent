@@ -6,7 +6,7 @@
 //! The rect is the union of the node's own bounds and its visible descendants' rects
 //! (no shadow, stroke or text growth), each clipped by clipping ancestors; a zero-area
 //! box uses its stroke's outer rect, and one that may still paint without any rect is
-//! never collapsed. Rects and
+//! never collapsed, nor are its ancestors below the nearest clipping one. Rects and
 //! their longest sides are kept as contiguous `f32` arrays: the collapse test reads one
 //! `f32` per visited node before any other cache.
 //!
@@ -203,6 +203,11 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                 }
                 continue;
             };
+            // A never-collapsed descendant may paint outside this rect; unless this
+            // node's clip bounds it, collapsing here would hide it all the same.
+            if !n.clip && kids.iter().any(|&c| never[c]) {
+                never[i] = true;
+            }
             let total = area(r);
             let lookup = prepared.cached(i, n);
             let c = lookup.get();

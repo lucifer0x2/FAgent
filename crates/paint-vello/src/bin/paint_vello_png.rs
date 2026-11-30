@@ -108,9 +108,10 @@ fn run() -> Result<Value, Box<dyn Error>> {
     let mut writer = png::Encoder::new(fs::File::create(output)?, width, height);
     writer.set_color(png::ColorType::Rgba);
     writer.set_depth(png::BitDepth::Eight);
-    writer
-        .write_header()?
-        .write_image_data(&pixmap.take_rgba8(ImageAlphaType::Alpha))?;
+    let mut writer = writer.write_header()?;
+    writer.write_image_data(&pixmap.take_rgba8(ImageAlphaType::Alpha))?;
+    // `finish` writes the end chunk and reports its error; `Drop` would swallow it.
+    writer.finish()?;
     Ok(json!({
         "ok": true, "width": width, "height": height,
         "stats": {"nodes": stats.nodes, "glyphs": stats.glyphs, "layers": stats.layers,

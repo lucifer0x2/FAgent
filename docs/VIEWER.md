@@ -574,8 +574,10 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
   Rects and their longest sides are contiguous `f32` arrays, so the test reads one `f32` per
   visited node.
 - Never collapsed: a node with no rect that can still paint (a 0 × 0 box with a spread
-  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full.
-  A node with no rect that paints nothing has longest side 0 and collapses to nothing.
+  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full;
+  so are its ancestors below the nearest clipping one, whose stand-ins could not cover that
+  paint (a clipping ancestor bounds it and may still collapse). A node with no rect that
+  paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
   the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
   per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then the children's
@@ -1155,6 +1157,17 @@ at Fit and `lodPx=0` does not.
 cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41 --lod 20
 FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 ```
+
+`paint_bench` LOD flags (`crates/engine-wasm/examples/paint_bench/main.rs`):
+
+- `--lod PX` sets the viewer's node LOD (`set_lod`) on the board views, never on the export
+  views; without it LOD is off, as in the viewer default.
+- `--own-fill` draws stand-ins in their own fill only, for comparison images.
+- `--elide-clips-always` elides clips with LOD off too, on every view, export views included
+  (an experiment: the viewer elides clips only while LOD is on).
+- `--compare DIR` (phase 2, `compare.rs`) writes LOD comparison images, contact sheets,
+  `summary.json` and `summary.md` into DIR; keep DIR outside the repository. Nothing else is
+  written to disk.
 
 ### Measurements — 2026-11-30 (scale fixtures and child groups, Task 52 phase 3)
 

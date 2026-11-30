@@ -534,12 +534,19 @@ fn pixels_are_byte_identical_when_nothing_is_below_the_threshold() {
         let scale = rng.range(0.3, 2.0);
         let camera = Affine::translate((rng.range(-40.0, 10.0), rng.range(-40.0, 10.0)))
             * Affine::scale(scale);
+        // Hidden nodes have a zero longest side; they would make the threshold 0 (off).
         let smallest = (0..s.nodes.len())
             .map(|i| f64::from(p.lod.longest(i)) * scale)
+            .filter(|&v| v > 0.0)
             .fold(f64::INFINITY, f64::min);
+        assert!(smallest > 0.0 && smallest.is_finite(), "seed {seed}");
         let off = pixels(&s, &p, camera, EncodeOptions::default());
         // Just under the smallest on-screen stand-in: the option is on, nothing collapses.
-        let on = pixels(&s, &p, camera, lod(smallest * 0.999, scale));
+        let o = lod(smallest * 0.999, scale);
+        let mut r = Recorder::default();
+        let stats = encode_prepared(&mut r, &s, &p, &mut Resources::new(), camera, o);
+        assert_eq!(stats.collapsed, 0, "seed {seed}");
+        let on = pixels(&s, &p, camera, o);
         assert!(off == on, "seed {seed}");
     }
 }

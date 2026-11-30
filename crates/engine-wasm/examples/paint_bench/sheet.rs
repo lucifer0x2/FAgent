@@ -116,6 +116,8 @@ impl Image {
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().expect("png header");
         writer.write_image_data(&self.rgb).expect("png data");
+        // `finish` writes the end chunk and flushes; `Drop` would swallow those errors.
+        writer.finish().expect("png finish");
     }
 }
 

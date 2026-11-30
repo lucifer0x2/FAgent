@@ -67,7 +67,7 @@ These override the design and phases above where they differ.
 
 **C. 60 Hz draw cap.**
 
-- In the worker `tick`, a camera or layout redraw runs only when (time since the last draw start) + half the measured animation-frame interval ≥ 1000 / maxDrawHz: 60 on 60 Hz and 120 Hz displays, about 72 on 144 Hz. The first draw after idle is immediate, the last camera of a gesture is always drawn, urgent draws (sync completion, `drawAttached`, `FramePacer` progress) are not capped.
+- In the worker `tick`, a camera or layout redraw runs only when (time since the last draw start) + half the measured animation-frame interval ≥ 1000 / maxDrawHz: 60 on 60 Hz and 120 Hz displays, about 72 on 144 Hz. The first draw after idle is immediate, the last camera of a gesture is always drawn, urgent draws (sync completion, `drawAttached`, `FramePacer` progress) are not capped. **Update (user, 2026-11-30):** the half-frame rule is replaced by a fixed-timestep accumulator (`DrawCap` in `web/src/engine/drawPacing.ts`): each animation frame adds its elapsed time, a pending camera draws when the accumulator reaches 1000 / maxDrawHz less a quarter-frame tolerance, and the draw takes one budget out, so the average rate is min(display, maxDrawHz) on every display (60/s at 60, 90, 120, 144 and 165 Hz with the default cap). The urgent exceptions above stay uncapped and restart the budget; see the Result.
 - Build option `VITE_FAGENT_MAX_DRAW_HZ` = 60 (default) | 120 | display (no cap), with a type declaration and docs; `?maxDrawHz=` overrides it through the worker init message. At 120 the auto N is multiplied by √2.
 - A pure function in `web/src/engine/drawPacing.ts` with unit tests at 60, 90, 120 and 144 Hz (rates, trailing draw, immediate leading draw, urgent draws uncapped); no real 120 Hz display is available, so this is covered by unit tests only. A separate commit in PR 1, before phase 2.
 
@@ -165,3 +165,4 @@ Two PRs against `main`, both pushed, not merged. Measurements are in `docs/VIEWE
 - Stacked children: a node stand-in treats children stacked inside a smaller area as side by side (`children()` in `lod.rs`); exact for auto-layout rows and columns.
 - 1M nodes cannot be seeded in the browser (server cap 200,000), so 1M has native numbers only.
 - AC 5 for thin sections and wide grids (rule or spatial grouping, above).
+- `png` as a dev-dependency of `fagent-engine-wasm` (`=0.18.1`) for the `paint_bench --compare` contact sheets: the workspace already pins the same version (`fagent-paint-vello`, `fagent-paint-core`, `fagent-server`), so `Cargo.lock` gains only an edge, no new crate, and it is not linked into the wasm engine. Needs the user's confirmation against the "no new dependency" rule; the alternative is to drop the PNG sheets from `--compare`.
