@@ -108,7 +108,7 @@ fn device_view(scale: f64, tx: f64, ty: f64) -> View {
 }
 
 /// "Fit all": the whole board centered in the device (viewer defaults: greeking and
-/// analytic shadows on at this scale).
+/// analytic shadows on at this scale; node LOD off).
 pub fn fit_all(model: &Model) -> View {
     let (w, h) = model.placed().fold((0.0f64, 0.0f64), |(w, h), f| {
         let p = &f.placement;
@@ -117,6 +117,22 @@ pub fn fit_all(model: &Model) -> View {
     let (dw, dh) = (f64::from(DEVICE.0), f64::from(DEVICE.1));
     let scale = (dw / w).min(dh / h);
     device_view(scale, (dw - w * scale) / 2.0, (dh - h * scale) / 2.0)
+}
+
+/// The viewer's node level-of-detail settings for the board views (`--lod`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lod {
+    /// `set_lod` value; 0 = off.
+    pub px: f64,
+}
+
+impl Lod {
+    pub fn apply(self, view: View) -> View {
+        View {
+            collapse_below_px: self.px,
+            ..view
+        }
+    }
 }
 
 /// 100% zoom at DPR 2 on the top-left corner of the first placed frame.
@@ -140,6 +156,7 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 greek_below_px: 0.0,
                 analytic_shadows_below: 0.0,
                 backdrop: false,
+                collapse_below_px: 0.0,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))

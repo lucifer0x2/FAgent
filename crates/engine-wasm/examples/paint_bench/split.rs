@@ -176,12 +176,15 @@ fn quantiles(samples: &[f64]) -> (f64, f64) {
 
 fn stats_line(name: &str, view: &View, stats: &DrawStats, counts: &Counts) {
     println!(
-        "info split_{name} scale={:.4} frames={} nodes={} layers={} greeked={} glyphs={} \
-         paths={} path_elements={} rects={} blurred={} clip_layers={} opacity_layers={} \
-         filter_layers={}",
+        "info split_{name} scale={:.4} lod_px={} frames={} visited={} nodes={} collapsed={} \
+         layers={} greeked={} glyphs={} paths={} path_elements={} rects={} blurred={} \
+         clip_layers={} opacity_layers={} filter_layers={}",
         view.scale,
+        view.collapse_below_px,
         stats.frames,
+        stats.visited,
         stats.nodes,
+        stats.collapsed,
         stats.layers,
         stats.greeked,
         stats.glyphs,
@@ -196,8 +199,8 @@ fn stats_line(name: &str, view: &View, stats: &DrawStats, counts: &Counts) {
 }
 
 /// The split at Fit (all frames in view), `runs` interleaved rounds after one warm-up.
-pub fn run(model: &mut Model, runs: usize) {
-    let view = board::fit_all(model);
+pub fn run(model: &mut Model, runs: usize, lod: board::Lod) {
+    let view = lod.apply(board::fit_all(model));
     // One context per variant, so a variant never starts from another one's buffers.
     let mut ctxs: Vec<RenderContext> = VARIANTS
         .iter()

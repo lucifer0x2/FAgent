@@ -1,9 +1,10 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split]`. `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's
-//! walk / strips / layers split (`split.rs`) instead of the load, compute, view and export
-//! sections.
+//! [--split] [--lod PX]`. `--split` (Task 52 phase 0) builds the board and measures only the
+//! Fit draw's walk / strips / layers split (`split.rs`) instead of the load, compute, view
+//! and export sections. `--lod PX` sets the viewer's node level of detail (`set_lod`) on the
+//! board views (never on the export views); without it LOD is off, as in the viewer default.
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
@@ -17,12 +18,13 @@ use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split]";
+const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX]";
 
 struct Args {
     runs: usize,
     frames: usize,
     split: bool,
+    lod: board::Lod,
 }
 
 fn args() -> Args {
@@ -31,6 +33,7 @@ fn args() -> Args {
         runs: 7,
         frames: 52,
         split: false,
+        lod: board::Lod::default(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -38,10 +41,12 @@ fn args() -> Args {
             args.split = true;
             continue;
         }
-        let value = it.next().and_then(|v| v.parse().ok()).expect(USAGE);
+        let value = it.next().expect(USAGE);
+        let number = || value.parse::<usize>().expect(USAGE);
         match flag.as_str() {
-            "--runs" => args.runs = value,
-            "--frames" => args.frames = value,
+            "--runs" => args.runs = number(),
+            "--frames" => args.frames = number(),
+            "--lod" => args.lod.px = value.parse().ok().filter(|v: &f64| *v >= 0.0).expect(USAGE),
             _ => panic!("{USAGE}"),
         }
     }
@@ -112,24 +117,28 @@ fn compute(fx: &fixture::Fixture, runs: usize) {
 }
 
 /// (c) `draw` into one reused context and (d) its flush + render, per board view.
-fn views(model: &mut fagent_engine_wasm::Model, runs: usize) {
+fn views(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
     let mut ctx = RenderContext::new(DEVICE.0, DEVICE.1);
     let mut res = vello_cpu::Resources::new();
     let mut first = true;
     for (name, view) in [
-        ("fit_all", board::fit_all(model)),
-        ("dpr2_frame1", board::dpr2_frame1(model)),
+        ("fit_all", lod.apply(board::fit_all(model))),
+        ("dpr2_frame1", lod.apply(board::dpr2_frame1(model))),
     ] {
         let (mut encode, mut render) = (Vec::new(), Vec::new());
         let (stats, cold) = board::encode(&mut ctx, model, &view);
         let (_, rgba) = board::render(&mut ctx, &mut res);
         println!(
-            "info {name} scale={:.4} frames={} culled_frames={} nodes={} glyphs={} \
-             layers={} greeked={} analytic_shadows={} first_draw_ms={cold:.2}",
+            "info {name} scale={:.4} lod_px={} frames={} culled_frames={} visited={} \
+             nodes={} collapsed={} glyphs={} layers={} greeked={} analytic_shadows={} \
+             first_draw_ms={cold:.2}",
             view.scale,
+            view.collapse_below_px,
             stats.frames,
             stats.culled_frames,
+            stats.visited,
             stats.nodes,
+            stats.collapsed,
             stats.glyphs,
             stats.layers,
             stats.greeked,
@@ -206,12 +215,12 @@ fn main() {
     );
     if args.split {
         let mut model = board::board(&fx);
-        split::run(&mut model, args.runs);
+        split::run(&mut model, args.runs, args.lod);
     } else {
         load(&fx, args.runs);
         compute(&fx, args.runs);
         let mut model = board::board(&fx);
-        views(&mut model, args.runs);
+        views(&mut model, args.runs, args.lod);
         export(&mut model, args.runs);
     }
     println!("info wall total_ms={:.0}", ms(started));

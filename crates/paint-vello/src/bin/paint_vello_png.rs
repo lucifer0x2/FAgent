@@ -86,6 +86,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
         viewport: (request["cull"].as_bool() != Some(false))
             .then(|| Rect::new(0.0, 0.0, f64::from(w), f64::from(h))),
         greek_below_px: request["greekBelowPx"].as_f64().unwrap_or(0.0),
+        ..EncodeOptions::default()
     };
     let camera = Affine::translate((tx, ty)) * Affine::scale(scale);
     let mut pixmap = Pixmap::new(w, h);

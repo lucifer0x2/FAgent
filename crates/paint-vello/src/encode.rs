@@ -57,10 +57,18 @@ pub struct EncodeOptions {
     /// Level of detail: text whose font size is below this many device px is drawn as
     /// one translucent bar per line ("greeking"); 0 always draws glyphs.
     pub greek_below_px: f64,
+    /// Level of detail: a subtree whose stand-in's longest side is below this many
+    /// device px at `lod_scale` is drawn as its stand-in ([`crate::lod`]); 0 = off.
+    pub collapse_below_px: f64,
+    /// Device scale the collapse decision uses (the viewer passes its zoom band's
+    /// scale, so decisions change only at band edges). Read only when collapsing.
+    pub lod_scale: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EncodeStats {
+    /// Nodes the walk tested (hidden, culled, collapsed and drawn ones).
+    pub visited: usize,
     pub nodes: usize,
     pub glyphs: usize,
     pub layers: usize,
@@ -71,6 +79,8 @@ pub struct EncodeStats {
     pub culled: usize,
     /// Text lines drawn as bars by `greek_below_px`.
     pub greeked: usize,
+    /// Subtrees drawn as their stand-in by `collapse_below_px` (counted at their root).
+    pub collapsed: usize,
 }
 
 const MAX_DEPTH: usize = 128;
@@ -148,6 +158,7 @@ struct Encoder<'a> {
 
 impl Encoder<'_> {
     fn draw<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
+        self.stats.visited += 1;
         // A hidden node (`visible:false`) and its subtree are never painted.
         if depth > MAX_DEPTH || self.nodes[i].hidden {
             return;
@@ -236,7 +247,9 @@ impl Encoder<'_> {
                 .as_ref()
                 .and_then(|a| self.resources.images.get(a))
             {
-                Some(image) => draw_image(p, n, c.path(), image, alpha),
+                Some(image) => {
+                    self.stats.layers += usize::from(draw_image(p, n, c.path(), image, alpha));
+                }
                 None => self.placeholder(p, n, alpha),
             },
             _ => {}
@@ -314,7 +327,14 @@ fn bits(c: char) -> [u8; 5] {
 
 /// `fit`/`fill` stretch, `contain` letterboxes, `cover` crops; always centered and
 /// clipped to the node's rounded box. `crop` selects a normalized source rect first.
-fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Image, alpha: f32) {
+/// Returns whether it drew (and so pushed its clip layer).
+fn draw_image<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    path: &BezPath,
+    image: &Image,
+    alpha: f32,
+) -> bool {
     let b = geometry::rect(&n.bounds);
     let [cx, cy, cw, ch] = n
         .crop
@@ -324,7 +344,7 @@ fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Imag
     let (iw, ih) = (f64::from(image.width), f64::from(image.height));
     let (sw, sh) = (iw * cw, ih * ch);
     if sw <= 0.0 || sh <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
-        return;
+        return false;
     }
     let (w, h) = match n.fit.as_str() {
         "cover" | "contain" => {
@@ -359,4 +379,5 @@ fn draw_image<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, image: &Imag
     p.fill_rect(&Rect::new(x, y, x + w, y + h));
     p.reset_paint_transform();
     p.pop_layer();
+    true
 }

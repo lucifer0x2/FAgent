@@ -7,6 +7,11 @@ use fagent_paint_vello::vello_common::peniko::Color;
 use fagent_paint_vello::{encode_prepared, EncodeOptions, Painter, Shadows};
 use serde::Serialize;
 
+/// Node collapse is off at and above this device scale, so 100%-ish zooms stay exact.
+pub const LOD_GATE_SCALE: f64 = 0.5;
+/// Bands below the gate over which the collapse threshold ramps up to its full value.
+pub const LOD_RAMP_BANDS: i32 = 4;
+
 /// Camera and level-of-detail policy for one frame of output, in device px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -24,6 +29,9 @@ pub struct View {
     /// The viewer's white frame box with its drop shadow; off for exact scene captures
     /// (parity), which compare against a transparent Canvas2D reference.
     pub backdrop: bool,
+    /// Node level of detail (`set_lod`): subtrees below this many device px are drawn
+    /// as stand-ins at device scales under [`LOD_GATE_SCALE`]; 0 = off (the default).
+    pub collapse_below_px: f64,
 }
 
 impl Default for View {
@@ -37,6 +45,7 @@ impl Default for View {
             greek_below_px: 4.0,
             analytic_shadows_below: 0.5,
             backdrop: true,
+            collapse_below_px: 0.0,
         }
     }
 }
@@ -48,6 +57,29 @@ impl View {
 
     fn device(&self) -> Rect {
         Rect::new(0.0, 0.0, self.width, self.height)
+    }
+
+    /// The collapse threshold and decision scale for this draw, `(0, 0)` when off.
+    ///
+    /// Policy (Task 52): the device scale is quantized down to a power of √2 (its
+    /// band), and the decision uses the band's scale, so a subtree changes level only
+    /// when the band changes. Nothing collapses at [`LOD_GATE_SCALE`] and above; in the
+    /// [`LOD_RAMP_BANDS`] bands just below it the threshold halves per band towards the
+    /// gate (for 32 px: 32 → 16 → 8 → 4), so nothing pops when the gate is crossed.
+    pub fn lod(&self) -> (f64, f64) {
+        let on = self.collapse_below_px > 0.0 && self.collapse_below_px.is_finite();
+        if !on || !(self.scale > 0.0 && self.scale < LOD_GATE_SCALE) {
+            return (0.0, 0.0);
+        }
+        let band = (2.0 * self.scale.log2()).floor();
+        let gate = (2.0 * LOD_GATE_SCALE.log2()).round();
+        // At least 1: the first band below the gate.
+        let below = (gate - band).max(1.0);
+        let ramp = (f64::from(LOD_RAMP_BANDS) - below).max(0.0);
+        (
+            self.collapse_below_px * 0.5f64.powf(ramp),
+            2f64.powf(band / 2.0),
+        )
     }
 
     pub fn shadows(&self) -> Shadows {
@@ -64,11 +96,15 @@ impl View {
 pub struct DrawStats {
     pub frames: usize,
     pub culled_frames: usize,
+    /// Nodes the encoder tested (hidden, culled, collapsed and drawn ones).
+    pub visited: usize,
     pub nodes: usize,
     pub glyphs: usize,
     pub layers: usize,
     pub culled: usize,
     pub greeked: usize,
+    /// Subtrees drawn as their level-of-detail stand-in.
+    pub collapsed: usize,
     pub analytic_shadows: bool,
 }
 
@@ -80,10 +116,13 @@ const BACKDROP_OFFSET_Y: f64 = 5.0;
 pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
     let camera = view.camera();
     let device = view.device();
+    let (collapse_below_px, lod_scale) = view.lod();
     let options = EncodeOptions {
         shadows: view.shadows(),
         viewport: Some(device),
         greek_below_px: view.greek_below_px,
+        collapse_below_px,
+        lod_scale,
     };
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
@@ -126,6 +165,8 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
             p.fill_rect(&backdrop);
         }
         let s = encode_prepared(p, &frame.scene, &frame.prepared, paint, at, options);
+        stats.visited += s.visited;
+        stats.collapsed += s.collapsed;
         stats.nodes += s.nodes;
         stats.glyphs += s.glyphs;
         stats.layers += s.layers;
@@ -133,4 +174,54 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         stats.greeked += s.greeked;
     }
     stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lod(px: f64, scale: f64) -> (f64, f64) {
+        View {
+            scale,
+            collapse_below_px: px,
+            ..View::default()
+        }
+        .lod()
+    }
+
+    #[test]
+    fn lod_is_off_by_default_at_the_gate_and_for_bad_values() {
+        assert_eq!(View::default().lod(), (0.0, 0.0));
+        assert_eq!(lod(32.0, 0.5), (0.0, 0.0));
+        assert_eq!(lod(32.0, 2.0), (0.0, 0.0));
+        assert_eq!(lod(f64::NAN, 0.1), (0.0, 0.0));
+        assert_eq!(lod(f64::INFINITY, 0.1), (0.0, 0.0));
+        assert_eq!(lod(-4.0, 0.1), (0.0, 0.0));
+        assert_eq!(lod(32.0, 0.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn decisions_use_the_band_scale_and_ramp_down_towards_the_gate() {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        // Bands just below the gate: 0.354, 0.25, 0.177, then the full threshold.
+        let (px, band) = lod(32.0, 0.49);
+        assert_eq!(px, 4.0);
+        assert!((band - 0.5 * half).abs() < 1e-12, "{band}");
+        assert_eq!(lod(32.0, 0.3).0, 8.0);
+        assert_eq!(lod(32.0, 0.2).0, 16.0);
+        assert_eq!(lod(32.0, 0.15).0, 32.0);
+        assert_eq!(lod(32.0, 0.013).0, 32.0);
+        // Within one band the decision scale does not change.
+        assert_eq!(lod(32.0, 0.0130).1, lod(32.0, 0.0138).1);
+        assert!(lod(32.0, 0.013).1 <= 0.013);
+        // The scene-px threshold (px / band) only shrinks while zooming in.
+        let mut last = f64::INFINITY;
+        for i in 0..300 {
+            let scale = 0.005 * (0.5f64 / 0.005).powf(f64::from(i) / 300.0);
+            let (px, band) = lod(32.0, scale);
+            let scene = if px > 0.0 { px / band } else { 0.0 };
+            assert!(scene <= last, "{scale}: {scene} > {last}");
+            last = scene;
+        }
+    }
 }

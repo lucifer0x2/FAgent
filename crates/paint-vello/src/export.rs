@@ -20,6 +20,8 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     shadows: Shadows::Filter,
     viewport: None,
     greek_below_px: 0.0,
+    collapse_below_px: 0.0,
+    lod_scale: 0.0,
 };
 
 /// Renders an already-computed scene with `vello_cpu`: the `fagent-paint-core` validation,
