@@ -64,7 +64,12 @@ impl StandIns {
 
     /// Node `i`'s coverage color (straight alpha).
     pub fn color(&self, i: usize) -> Color {
-        unpremultiply(self.colors[i].map(|v| f32::from(v) / 255.0))
+        unpremultiply(self.premul(i))
+    }
+
+    /// Node `i`'s coverage color, premultiplied.
+    pub fn premul(&self, i: usize) -> Premul {
+        self.colors[i].map(|v| f32::from(v) / 255.0)
     }
 
     /// Whether node `i` clips but every visible child stays inside its clip shape, so
@@ -114,6 +119,27 @@ pub(crate) fn over(dst: Premul, src: Premul, share: f64) -> Premul {
 
 pub(crate) fn premul(c: Color) -> Premul {
     c.premultiply().components
+}
+
+/// Unnormalised coverage of side-by-side parts: Σ area × premultiplied color, px².
+pub(crate) type Coverage = [f64; 4];
+
+/// Adds a part of `area` px² painted with `color` to `sum`.
+pub(crate) fn add(sum: &mut Coverage, area: f64, color: Premul) {
+    for k in 0..4 {
+        sum[k] += area * f64::from(color[k]);
+    }
+}
+
+/// `sum` spread over `total` px²: exact for parts that do not overlap. Overlapping
+/// parts count twice, so an alpha above 1 is clamped and the color channels are scaled
+/// with it (the area-weighted mean color, opaque).
+pub(crate) fn average(sum: Coverage, total: f64) -> Premul {
+    if total <= 0.0 {
+        return [0.0; 4];
+    }
+    let scale = (1.0 / total).min(1.0 / sum[3].max(f64::MIN_POSITIVE));
+    sum.map(|v| (v * scale) as f32)
 }
 
 fn area(r: Rect) -> f64 {

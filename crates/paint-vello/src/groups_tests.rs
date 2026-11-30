@@ -2,7 +2,7 @@
 //! only skips what would have been culled), group collapse in paint order, and walk
 //! counts that follow the visible groups rather than the child count.
 use crate::groups::GROUP;
-use crate::lod_tests::{lod, near, Op, Recorder};
+use crate::lod_tests::{lod, Op, Recorder};
 use crate::tests::{node, scene};
 use crate::{encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared, Resources};
 use serde_json::{json, Value};
@@ -181,23 +181,8 @@ fn a_group_below_the_threshold_is_one_rect_in_paint_order() {
     );
     assert!((r1.y0 - 12.8).abs() < 1e-4, "{r1:?}");
     assert_eq!((stats.collapsed, stats.groups, stats.nodes), (2, 2, 2));
-    // The run's color: its children's colors by area (48 of 80 px² per cell covered).
-    let colors: Vec<[f32; 4]> = (1..65)
-        .map(|i| p.lod.color(i).premultiply().components)
-        .collect();
-    let share = 48.0 / 80.0 * (128.0 * 40.0) / (126.0 * 38.0) / 64.0;
-    let mut want = [0.0f32; 4];
-    for c in &colors {
-        let a = c[3] * share;
-        want = std::array::from_fn(|k| c[k] * share + want[k] * (1.0 - a));
-    }
-    let want = vello_common::peniko::Color::new([
-        want[0] / want[3],
-        want[1] / want[3],
-        want[2] / want[3],
-        want[3],
-    ]);
-    assert!(near(c0, want.to_rgba8().to_u8_array()), "{c0:?} {want:?}");
+    // The run is drawn with its group's color ([`touching_members_keep_their_coverage_at_every_group_level`]).
+    assert_eq!(c0, p.groups.color(0).to_rgba8().to_u8_array());
     // Above a run's size but below a child's, each child collapses on its own.
     let (ops, stats) = record(&s, &p, camera, view(lod(10.0, 0.1)));
     assert_eq!(stats.collapsed, 128, "{stats:?}");
@@ -205,6 +190,74 @@ fn a_group_below_the_threshold_is_one_rect_in_paint_order() {
     // Off: every child drawn in full.
     let (_, stats) = record(&s, &p, camera, view(lod(0.0, 0.1)));
     assert_eq!((stats.collapsed, stats.nodes), (0, 130));
+}
+
+#[test]
+fn touching_members_keep_their_coverage_at_every_group_level() {
+    // 4160 opaque 10 × 6 children in 4 columns at pitch 10 × 8: side by side in a row,
+    // 2 px apart between rows. 65 runs of 64, then 2 groups of runs.
+    let count = 4160;
+    let s = grid(count, 4, false, |i| {
+        let (x, y) = ((i % 4) * 10, (i / 4) * 8);
+        json!({"bounds": {"x": x, "y": y, "width": 10, "height": 6}})
+    });
+    let p = Prepared::new(&s);
+    assert_eq!(p.groups.len(), 65 + 2);
+    // Covered area over the group rect, and Σ area × premultiplied color over it.
+    let want = |members: std::ops::Range<usize>, height: f64| {
+        let area = 40.0 * height;
+        let mut sum = [0.0f64; 4];
+        for i in members {
+            let c = p.lod.premul(i + 1);
+            for k in 0..4 {
+                sum[k] += 60.0 * f64::from(c[k]) / area;
+            }
+        }
+        sum
+    };
+    let check = |g: usize, want: [f64; 4]| {
+        let got = p.groups.color(g).premultiply().components;
+        for k in 0..4 {
+            assert!(
+                (f64::from(got[k]) - want[k]).abs() < 1e-4,
+                "group {g}: {got:?} vs {want:?}"
+            );
+        }
+    };
+    // A run: 16 rows, 64 × 60 of 40 × 126 px² covered.
+    let leaf = want(0..64, 126.0);
+    assert!((leaf[3] - 3840.0 / 5040.0).abs() < 1e-6, "{leaf:?}");
+    check(0, leaf);
+    // A group of 64 runs: 1024 rows, 4096 × 60 of 40 × 8190 px², the same coverage as
+    // its members rather than less.
+    let level2 = want(0..4096, 8190.0);
+    assert!(
+        (level2[3] - 245_760.0 / 327_600.0).abs() < 1e-6,
+        "{level2:?}"
+    );
+    check(65, level2);
+    // Overlapping members: alpha is clamped to 1 and the color is their mean.
+    let s = grid(
+        GROUP + 1,
+        4,
+        false,
+        |_| json!({"bounds": {"x": 0, "y": 0, "width": 10, "height": 6}}),
+    );
+    let p = Prepared::new(&s);
+    let mut mean = [0.0f64; 4];
+    for i in 1..=GROUP {
+        let c = p.lod.premul(i);
+        for k in 0..4 {
+            mean[k] += f64::from(c[k]) / GROUP as f64;
+        }
+    }
+    let got = p.groups.color(0).premultiply().components;
+    for k in 0..4 {
+        assert!(
+            (f64::from(got[k]) - mean[k]).abs() < 1e-4,
+            "{got:?} vs {mean:?}"
+        );
+    }
 }
 
 #[test]

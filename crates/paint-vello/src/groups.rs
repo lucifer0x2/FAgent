@@ -11,15 +11,18 @@
 //! - **Collapse** (LOD on only): a group whose stand-in's longest side is below the
 //!   threshold is drawn as one rect, as if the run were a node with no paint of its own.
 //!   That is the node rule applied to a virtual node: its stand-in rect contains every
-//!   member's, so a group collapses only when each member would have collapsed; its
-//!   color composites the members' stand-in colors in paint order by their area share;
-//!   it is drawn where the run's first member would be, so paint order is kept. What
+//!   member's, so a group collapses only when each member would have collapsed. Its
+//!   color is the members' coverage: Σ (member stand-in area × premultiplied stand-in
+//!   color) over the group rect's area, exact for members side by side (a run in a list
+//!   or grid) and clamped to alpha 1 where members overlap; a group of groups adds its
+//!   members' sums, so the alpha does not drift with the level. It is drawn where the
+//!   run's first member would be, so paint order is kept. What
 //!   changes is only inside a region already below the threshold: one averaged rect in
 //!   place of the members' rects. Consecutive runs are compact only where paint order is
 //!   (lists, narrow grids, imported drawings); in a wide row-major grid a run is a
 //!   one-cell-high strip that rarely collapses (documented limit).
 use crate::cull;
-use crate::lod::{self, Premul, StandIns};
+use crate::lod::{self, Coverage, StandIns};
 use crate::painter::Painter;
 use fagent_layout::SceneNode;
 use std::collections::HashMap;
@@ -108,12 +111,12 @@ impl Groups {
             + self.colors.capacity() * size_of::<Color>()
     }
 
-    /// Adds one group over `members`, in paint order.
-    fn push(&mut self, span: Span, members: impl Iterator<Item = Member>) {
+    /// Adds one group over `members` and returns its coverage sum.
+    fn push(&mut self, span: Span, members: impl Iterator<Item = Member>) -> Coverage {
         let mut extent: Option<Rect> = None;
         let mut rect: Option<[f32; 4]> = None;
         let mut never = false;
-        let mut parts: Vec<([f32; 4], Premul)> = Vec::new();
+        let mut sum: Coverage = [0.0; 4];
         for m in members {
             if !m.extent.x0.is_nan() {
                 extent = Some(extent.map_or(m.extent, |x| x.union(m.extent)));
@@ -124,17 +127,14 @@ impl Groups {
                 rect = Some(rect.map_or(r, |[a, b, c, d]| {
                     [a.min(x0), b.min(y0), c.max(x1), d.max(y1)]
                 }));
-                parts.push((r, lod::premul(m.color)));
+                for k in 0..4 {
+                    sum[k] += m.sum[k];
+                }
             }
         }
         let rect = rect.unwrap_or([0.0; 4]);
         let [x0, y0, x1, y1] = rect;
         let total = f64::from(x1 - x0) * f64::from(y1 - y0);
-        let mut color: Premul = [0.0; 4];
-        for ([a, b, c, d], src) in parts {
-            let share = f64::from(c - a) * f64::from(d - b) / total;
-            color = lod::over(color, src, share);
-        }
         self.spans.push(span);
         // A group with no painting member is never visible: culled before its members.
         self.extents.push(extent.unwrap_or(EMPTY));
@@ -144,16 +144,24 @@ impl Groups {
         } else {
             (x1 - x0).max(y1 - y0)
         });
-        self.colors.push(lod::unpremultiply(color));
+        self.colors
+            .push(lod::unpremultiply(lod::average(sum, total)));
+        sum
     }
 
-    fn member(&self, g: usize) -> Member {
+    fn member(&self, g: usize, sum: Coverage) -> Member {
         Member {
             extent: self.extents[g],
             rect: self.rects[g],
             longest: self.longest[g],
-            color: self.colors[g],
+            sum,
         }
+    }
+
+    /// Group `g`'s stand-in color (straight alpha).
+    #[cfg(test)]
+    pub fn color(&self, g: usize) -> Color {
+        self.colors[g]
     }
 }
 
@@ -163,7 +171,8 @@ struct Member {
     extent: Rect,
     rect: [f32; 4],
     longest: f32,
-    color: Color,
+    /// Σ area × premultiplied color of its leaf members' stand-ins ([`lod::add`]).
+    sum: Coverage,
 }
 
 /// An extent no viewport intersects: every comparison with NaN fails ([`crate::cull::visible`]).
@@ -201,6 +210,8 @@ pub(crate) fn build(
     lod: &StandIns,
 ) -> Groups {
     let mut groups = Groups::default();
+    // Coverage sums by group, for the level above (build time only).
+    let mut sums: Vec<Coverage> = Vec::new();
     for (parent, kids) in children.iter().enumerate() {
         if kids.len() <= GROUP {
             continue;
@@ -214,16 +225,19 @@ pub(crate) fn build(
                 leaf: true,
             };
             // Hidden and transparent members are never painted or tested on their own.
-            let members = chunk
-                .iter()
-                .filter(|&&m| lod::paints(&nodes[m]))
-                .map(|&m| Member {
+            let members = chunk.iter().filter(|&&m| lod::paints(&nodes[m])).map(|&m| {
+                let rect @ [x0, y0, x1, y1] = lod.rect(m);
+                let mut sum = [0.0; 4];
+                let area = f64::from(x1 - x0) * f64::from(y1 - y0);
+                lod::add(&mut sum, area, lod.premul(m));
+                Member {
                     extent: bbox(extents[m]),
-                    rect: lod.rect(m),
+                    rect,
                     longest: lod.longest(m),
-                    color: lod.color(m),
-                });
-            groups.push(span, members);
+                    sum,
+                }
+            });
+            sums.push(groups.push(span, members));
         }
         let mut level = first..groups.spans.len();
         while level.len() > GROUP {
@@ -236,8 +250,8 @@ pub(crate) fn build(
                     end: end as u32,
                     leaf: false,
                 };
-                let members: Vec<Member> = (at..end).map(|g| groups.member(g)).collect();
-                groups.push(span, members.into_iter());
+                let members: Vec<Member> = (at..end).map(|g| groups.member(g, sums[g])).collect();
+                sums.push(groups.push(span, members.into_iter()));
                 at = end;
             }
             level = next..groups.spans.len();
