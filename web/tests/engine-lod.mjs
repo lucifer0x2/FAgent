@@ -20,11 +20,18 @@
 //   than the requested one or the last camera of a gesture is never drawn.
 //   --strict exits non-zero when a judged row fails (AC 6, threshold, last camera, backend
 //   other than WebGPU) or when no row was judged.
+// Build first: the harness uses what is on disk and does not rebuild either input.
+//   cargo build --release --locked -p fagent-server   (target/release/fagent-server; without
+//     it the debug server is used, or set REPAINT_SERVER_BIN)
+//   npm run build:engine-wasm                         (web/public/engine-wasm, the engine the
+//     viewer build copies; the web bundle itself is built from this checkout on every run)
+// summary.json records the sha256 of the server binary and of the engine wasm it ran.
 // Writes artifacts/engine-lod/summary.json (ignored); everything temporary is removed.
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { startBackend } from "./repaint-fixture.mjs";
@@ -34,6 +41,8 @@ import { BOARDS, seedBoard } from "./engine-lod-fixture.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = join(REPO, "artifacts/engine-lod");
+const DIST = join(OUT, "dist");
+const ENGINE_WASM = join(REPO, "web/public/engine-wasm");
 const RELEASE_SERVER = join(REPO, "target/release/fagent-server");
 // Seeding and validating ~200k nodes on a debug server takes minutes; prefer a release one.
 if (!process.env.REPAINT_SERVER_BIN && existsSync(RELEASE_SERVER))
@@ -60,14 +69,26 @@ const pct = (values, p) => {
 async function buildDist() {
   const require = createRequire(join(REPO, "web/package.json"));
   const { build } = await import(require.resolve("vite"));
-  const outDir = join(OUT, "dist");
   await build({
     root: join(REPO, "web"),
     configFile: join(REPO, "web/vite.config.ts"),
     logLevel: "warn",
-    build: { outDir, emptyOutDir: true },
+    build: { outDir: DIST, emptyOutDir: true },
   });
-  return outDir;
+  return DIST;
+}
+
+const sha256 = async (path) => createHash("sha256").update(await readFile(path)).digest("hex");
+
+/** The prebuilt inputs this run used (see the header), by repository-relative path and hash. */
+async function inputs(serverBinary) {
+  const inRepo = (path) => (path.startsWith(REPO) ? relative(REPO, path) : basename(path));
+  const manifest = JSON.parse(await readFile(join(ENGINE_WASM, "manifest.json"), "utf8"));
+  const wasm = join(ENGINE_WASM, manifest.wasm);
+  return {
+    server: { path: inRepo(serverBinary), sha256: await sha256(serverBinary) },
+    engineWasm: { path: inRepo(wasm), sha256: await sha256(wasm) },
+  };
 }
 
 /** Page init script: input timestamps and the engine worker's camera/drawn messages. */
@@ -389,6 +410,11 @@ const summary = { viewport: "1440x900", dpr: 2, ac: AC, eventMs: EVENT_MS, board
 let failed = false;
 let judgedRows = 0;
 try {
+  summary.inputs = await inputs(backend.binary);
+  console.log(
+    `server ${summary.inputs.server.path} sha256 ${summary.inputs.server.sha256.slice(0, 12)}, ` +
+      `engine ${summary.inputs.engineWasm.path} sha256 ${summary.inputs.engineWasm.sha256.slice(0, 12)}`,
+  );
   const dist = await buildDist();
   viewer = await serveViewer(REPO, dist, backend.base);
   browser = await launch({ gpu: true });
@@ -436,5 +462,5 @@ try {
   await browser?.close();
   await viewer?.stop();
   await backend.stop();
-  await rm(join(OUT, "dist"), { recursive: true, force: true });
+  await rm(DIST, { recursive: true, force: true });
 }

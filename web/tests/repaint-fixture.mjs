@@ -39,6 +39,7 @@ export async function startBackend() {
   }, "temporary backend", 15_000);
   return {
     base,
+    binary,
     dataRoot,
     async stop() {
       if (child.exitCode === null) {

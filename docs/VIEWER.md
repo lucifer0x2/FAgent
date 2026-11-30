@@ -1307,8 +1307,17 @@ The first load of the 200k board in a fresh context (cold scene cache, 11–13 s
 WebGL2 in four of five runs (Chrome and Chromium): `WebGPU unavailable: renderer probe timed out` (the 3 s probe in
 `workerRuntime.ts`). The harness reports that load separately and measures warm loads.
 
+The harness does not rebuild its native inputs: build the release server and the engine wasm
+from the checkout under test first (it falls back to the debug server when there is no release
+one). `summary.json` records the sha256 of the server binary and of the engine wasm it ran. Every
+row but `lodPx=0` is judged; a row also fails when the engine reports a threshold other than the
+requested one or a gesture's last camera is never drawn, and `--strict` fails a run that judged
+no row.
+
 ```bash
-FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-lod   # --strict fails on AC 6
+cargo build --release --locked -p fagent-server
+npm run build:engine-wasm
+FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-lod -- --strict   # fails on AC 6
 npm --prefix web run test:engine-lod -- --boards 50k --lod 32
 ```
 
