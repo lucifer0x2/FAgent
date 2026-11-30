@@ -34,6 +34,9 @@ pub struct View {
     pub collapse_below_px: f64,
     /// Stand-in color; the own-fill variant only for comparison images (bench).
     pub stand_in: StandIn,
+    /// Experiment only (bench): skip clips that cannot cut at every scale, LOD on or
+    /// off. The viewer elides them only while collapsing (not byte-identical).
+    pub elide_clips_ungated: bool,
 }
 
 impl Default for View {
@@ -49,6 +52,7 @@ impl Default for View {
             backdrop: true,
             collapse_below_px: 0.0,
             stand_in: StandIn::Coverage,
+            elide_clips_ungated: false,
         }
     }
 }
@@ -127,7 +131,10 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         collapse_below_px,
         lod_scale,
         stand_in: view.stand_in,
+        elide_clips: collapse_below_px > 0.0 || view.elide_clips_ungated,
     };
+    // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
+    let backdrop_shadow = collapse_below_px <= 0.0 || BACKDROP_BLUR_SIGMA * view.scale >= 0.5;
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
         ..DrawStats::default()
@@ -156,15 +163,17 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         stats.frames += 1;
         if view.backdrop {
             p.set_transform(at);
-            let source = backdrop + Vec2::new(0.0, BACKDROP_OFFSET_Y);
-            p.set_paint(BACKDROP_SHADOW.into());
-            p.fill_blurred_rounded_rect_in(
-                &source.inflate(reach, reach).to_path(0.1),
-                &source,
-                0.0,
-                BACKDROP_BLUR_SIGMA as f32,
-                false,
-            );
+            if backdrop_shadow {
+                let source = backdrop + Vec2::new(0.0, BACKDROP_OFFSET_Y);
+                p.set_paint(BACKDROP_SHADOW.into());
+                p.fill_blurred_rounded_rect_in(
+                    &source.inflate(reach, reach).to_path(0.1),
+                    &source,
+                    0.0,
+                    BACKDROP_BLUR_SIGMA as f32,
+                    false,
+                );
+            }
             p.set_paint(Color::WHITE.into());
             p.fill_rect(&backdrop);
         }

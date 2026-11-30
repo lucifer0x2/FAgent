@@ -523,3 +523,95 @@ fn the_stand_in_rect_is_drawn_without_a_path() {
     let rect = Rect::new(0.0, 0.0, 4.0, 4.0);
     assert_eq!(ops, vec![Op::Rect([0x33, 0x66, 0x99, 255], rect)]);
 }
+
+#[test]
+fn a_clip_is_free_only_when_every_child_paints_inside_its_shape() {
+    let clip = json!({"clip": true, "fill": "#fff"});
+    let rounded = json!({"clip": true, "fill": "#fff", "radius": 10});
+    let child = json!({"fill": "#f00"});
+    let s = scene(
+        vec![
+            node("a", None, "frame", [0.0, 0.0, 100.0, 100.0], clip.clone()),
+            node(
+                "a1",
+                Some("a"),
+                "frame",
+                [10.0, 10.0, 80.0, 80.0],
+                child.clone(),
+            ),
+            node("b", None, "frame", [0.0, 0.0, 100.0, 100.0], clip.clone()),
+            node(
+                "b1",
+                Some("b"),
+                "frame",
+                [50.0, 50.0, 80.0, 20.0],
+                child.clone(),
+            ),
+            node(
+                "c",
+                None,
+                "frame",
+                [0.0, 0.0, 100.0, 100.0],
+                rounded.clone(),
+            ),
+            node(
+                "c1",
+                Some("c"),
+                "frame",
+                [0.0, 0.0, 20.0, 20.0],
+                child.clone(),
+            ),
+            node("d", None, "frame", [0.0, 0.0, 100.0, 100.0], rounded),
+            node(
+                "d1",
+                Some("d"),
+                "frame",
+                [3.0, 3.0, 94.0, 94.0],
+                child.clone(),
+            ),
+            node(
+                "e",
+                None,
+                "frame",
+                [0.0, 0.0, 100.0, 100.0],
+                json!({"fill": "#fff"}),
+            ),
+            node(
+                "e1",
+                Some("e"),
+                "frame",
+                [10.0, 10.0, 10.0, 10.0],
+                child.clone(),
+            ),
+            node("f", None, "frame", [0.0, 0.0, 100.0, 100.0], clip),
+            node(
+                "f1",
+                Some("f"),
+                "frame",
+                [-50.0, 0.0, 10.0, 10.0],
+                json!({"hidden": true}),
+            ),
+        ],
+        100.0,
+        100.0,
+    );
+    let p = Prepared::new(&s);
+    let free: Vec<bool> = (0..s.nodes.len()).map(|i| p.lod.clip_free(i)).collect();
+    // a: inside; b: sticks out; c: in the rounded corner; d: inside the rounded box
+    // (3 px in, radius 10: the corner point is 9.9 px from the arc center); e: no clip;
+    // f: only a hidden child sticks out.
+    assert_eq!(
+        [free[0], free[2], free[4], free[6], free[8], free[10]],
+        [true, false, false, true, false, true]
+    );
+    let layers = |o: EncodeOptions| {
+        let ops = record(&s, &p, 1.0, o);
+        ops.iter().filter(|op| **op == Op::Push).count()
+    };
+    let elide = EncodeOptions {
+        elide_clips: true,
+        ..EncodeOptions::default()
+    };
+    assert_eq!(layers(EncodeOptions::default()), 5, "a, b, c, d, f");
+    assert_eq!(layers(elide), 2, "b and c keep their clip");
+}

@@ -126,6 +126,9 @@ pub struct Lod {
     pub px: f64,
     /// `--own-fill`: stand-ins in their own fill only (comparison images).
     pub own_fill: bool,
+    /// `--elide-clips-always`: the clip elision experiment with its gate off, on every
+    /// view including the export views.
+    pub elide_ungated: bool,
 }
 
 impl Lod {
@@ -137,6 +140,7 @@ impl Lod {
             } else {
                 StandIn::Coverage
             },
+            elide_clips_ungated: self.elide_ungated,
             ..view
         }
     }
@@ -165,6 +169,7 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 backdrop: false,
                 collapse_below_px: 0.0,
                 stand_in: StandIn::Coverage,
+                elide_clips_ungated: false,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))

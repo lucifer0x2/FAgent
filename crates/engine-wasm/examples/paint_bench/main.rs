@@ -1,11 +1,16 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--lod PX] [--own-fill]`. `--split` (Task 52 phase 0) builds the board and
-//! measures only the Fit draw's walk / strips / layers split (`split.rs`) instead of the load,
-//! compute, view and export sections. `--lod PX` sets the viewer's node level of detail
-//! (`set_lod`) on the board views (never on the export views); without it LOD is off, as in
-//! the viewer default. `--own-fill` draws stand-ins in their own fill only (comparisons).
+//! [--split] [--lod PX] [--own-fill] [--elide-clips-always]`.
+//!
+//! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
+//!   strips / layers split (`split.rs`) instead of the load, compute, view and export
+//!   sections.
+//! - `--lod PX` sets the viewer's node level of detail (`set_lod`) on the board views (never
+//!   on the export views); without it LOD is off, as in the viewer default.
+//! - `--own-fill` draws stand-ins in their own fill only (comparison images).
+//! - `--elide-clips-always` runs the clip elision experiment with its gate off on every
+//!   view, export views included (the viewer elides clips only while collapsing).
 //!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
@@ -19,7 +24,8 @@ use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX] [--own-fill]";
+const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX] \
+                     [--own-fill] [--elide-clips-always]";
 
 struct Args {
     runs: usize,
@@ -42,6 +48,7 @@ fn args() -> Args {
         match flag.as_str() {
             "--split" => args.split = true,
             "--own-fill" => args.lod.own_fill = true,
+            "--elide-clips-always" => args.lod.elide_ungated = true,
             "--runs" => args.runs = value().parse().expect(USAGE),
             "--frames" => args.frames = value().parse().expect(USAGE),
             "--lod" => {
@@ -171,8 +178,22 @@ fn prepared_memory(model: &fagent_engine_wasm::Model) {
 }
 
 /// (e) export-like: every frame alone at scale 1, exact options, a new context each.
-fn export(model: &mut fagent_engine_wasm::Model, runs: usize) {
-    let views = board::export_views(model);
+fn export(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
+    // Export stays exact: only the ungated clip elision experiment reaches these views.
+    let views: Vec<_> = board::export_views(model)
+        .into_iter()
+        .map(|(view, w, h)| {
+            let elide_clips_ungated = lod.elide_ungated;
+            (
+                fagent_engine_wasm::View {
+                    elide_clips_ungated,
+                    ..view
+                },
+                w,
+                h,
+            )
+        })
+        .collect();
     let mut res = vello_cpu::Resources::new();
     let (mut encode, mut render, mut total) = (Vec::new(), Vec::new(), Vec::new());
     let mut oracle = Some(Sha256::new());
@@ -222,7 +243,7 @@ fn main() {
         compute(&fx, args.runs);
         let mut model = board::board(&fx);
         views(&mut model, args.runs, args.lod);
-        export(&mut model, args.runs);
+        export(&mut model, args.runs, args.lod);
     }
     println!("info wall total_ms={:.0}", ms(started));
 }

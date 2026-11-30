@@ -18,7 +18,7 @@ use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
-use crate::stroke;
+use crate::{cull, stroke};
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
 use vello_common::peniko::Color;
@@ -42,6 +42,8 @@ pub(crate) struct StandIns {
     longest: Vec<f32>,
     /// The coverage color (straight alpha, node opacity applied).
     colors: Vec<Color>,
+    /// Clipping nodes whose clip cannot cut anything ([`cull::inside_clip`]).
+    clip_free: Vec<bool>,
 }
 
 impl StandIns {
@@ -59,6 +61,13 @@ impl StandIns {
     /// Node `i`'s coverage color (straight alpha).
     pub fn color(&self, i: usize) -> Color {
         self.colors[i]
+    }
+
+    /// Whether node `i` clips but every visible child stays inside its clip shape, so
+    /// the clip layer can be skipped (gated by the caller: not byte-identical).
+    #[inline]
+    pub fn clip_free(&self, i: usize) -> bool {
+        self.clip_free[i]
     }
 
     /// Draws node `i`'s stand-in with `color` at the inherited `alpha`: one
@@ -79,6 +88,7 @@ impl StandIns {
         self.rects.capacity() * size_of::<[f32; 4]>()
             + self.longest.capacity() * size_of::<f32>()
             + self.colors.capacity() * size_of::<Color>()
+            + self.clip_free.capacity() * size_of::<bool>()
     }
 }
 
@@ -105,6 +115,7 @@ fn area(r: Rect) -> f64 {
 pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     let mut rects: Vec<Option<Rect>> = vec![None; nodes.len()];
     let mut colors: Vec<Premul> = vec![[0.0; 4]; nodes.len()];
+    let mut clip_free = vec![false; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = prepared.roots.iter().map(|&i| (i, false)).collect();
     let mut seen = vec![false; nodes.len()];
@@ -116,6 +127,7 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             }
             let kids = &prepared.children[i];
             let b = geometry::rect(&n.bounds);
+            clip_free[i] = n.clip && cull::inside_clip(nodes, prepared, i);
             let clipped = |c: usize| {
                 let r = rects[c]?;
                 let r = if n.clip { r.intersect(b) } else { r };
@@ -162,6 +174,7 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
         rects,
         longest,
         colors: colors.into_iter().map(unpremultiply).collect(),
+        clip_free,
     }
 }
 

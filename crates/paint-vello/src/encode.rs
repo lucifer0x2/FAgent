@@ -66,6 +66,10 @@ pub struct EncodeOptions {
     pub lod_scale: f64,
     /// The stand-in color; [`StandIn::OwnFill`] only for comparison images.
     pub stand_in: StandIn,
+    /// Level of detail: skip the clip layer of a node whose children all paint inside
+    /// its clip shape. Not guaranteed byte-identical (antialiasing at touching edges,
+    /// layer compositing rounding), so the viewer gates it like collapsing.
+    pub elide_clips: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -273,7 +277,9 @@ impl Encoder<'_> {
         let kids = &prepared.children[i];
         if !kids.is_empty() {
             let b = &n.bounds;
-            if !n.clip {
+            // A clip that cannot cut anything is skipped when the caller allows it.
+            let elided = n.clip && self.options.elide_clips && prepared.lod.clip_free(i);
+            if !n.clip || elided {
                 for &k in kids {
                     self.draw(p, k, alpha, depth + 1);
                 }

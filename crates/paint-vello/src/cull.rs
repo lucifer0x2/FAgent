@@ -70,6 +70,40 @@ pub(crate) fn extents(nodes: &[SceneNode], children: &[Vec<usize>], roots: &[usi
     out
 }
 
+/// Whether every visible child of node `i` paints inside `i`'s rounded box, so a clip
+/// to that box cannot cut anything. Each child's culling extent (its subtree's paint,
+/// shadows to 3 sigma) must lie in the box, and its 4 corners in the box rounded by the
+/// largest corner radius (a larger radius only shrinks a rounded rect). Conservative
+/// for paint up to the shadow tails past 3 sigma.
+pub(crate) fn inside_clip(nodes: &[SceneNode], prepared: &crate::Prepared, i: usize) -> bool {
+    let b = geometry::rect(&nodes[i].bounds);
+    if b.width() <= 0.0 || b.height() <= 0.0 {
+        return false; // an empty clip hides its children
+    }
+    let r = geometry::corners(&nodes[i])
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, &v| m.max(v));
+    let inside = |x: f64, y: f64| {
+        let dx = (b.x0 + r - x).max(x - (b.x1 - r)).max(0.0);
+        let dy = (b.y0 + r - y).max(y - (b.y1 - r)).max(0.0);
+        dx * dx + dy * dy <= r * r
+    };
+    prepared.children[i]
+        .iter()
+        .filter(|&&c| !nodes[c].hidden)
+        .all(|&c| {
+            let e = prepared.extents[c];
+            e.x0 >= b.x0
+                && e.y0 >= b.y0
+                && e.x1 <= b.x1
+                && e.y1 <= b.y1
+                && [(e.x0, e.y0), (e.x1, e.y0), (e.x1, e.y1), (e.x0, e.y1)]
+                    .iter()
+                    .all(|&(x, y)| inside(x, y))
+        })
+}
+
 /// Whether `extent` (scene px) can touch `viewport` (device px) under `camera`.
 pub(crate) fn visible(extent: Rect, camera: Affine, viewport: Rect) -> bool {
     let d = camera.transform_rect_bbox(extent);
