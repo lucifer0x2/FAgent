@@ -223,3 +223,7 @@ Append-only. Rules for entries:
 - User request: package the large-board lag fix as a task and push it. Packaged [Task 52](../../tasks/52-zoom-band-node-lod.md) from the 2026-11-28 measurements and traversal simulation: collapse subtrees below a zoom-band threshold into stand-ins, group flat children in paint order, skip clips that cannot cut, off outside the viewer.
 - Decisions: the user chose node LOD before the Task 31 tile cache; event coalescing and camera-independent path caches already exist, so the task targets fewer paths and layers, not cached command lists; no collapse at device scale ≥ 0.5; the threshold is the user's call from side-by-side images (phase 2).
 - Open: not assigned.
+
+### Task 53 packaged — 2026-11-30
+
+- User request: "the zoom band 0.35–0.5 is still slow". Packaged [Task 53](../../tasks/53-zoom-band-glyph-cost.md): phase 0 gate on glyph share of encode in that band, then candidate directions for the user to choose; depends on Task 52 merging. A scratch native band split (not committed) measured glyphs at ~80–85% of encode from device scale 0.25 to 0.7.
