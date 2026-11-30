@@ -281,3 +281,8 @@ Append-only. Rules for entries:
 - Decision (user, 2026-11-30): the `png = "=0.18.1"` dev-dependency of `fagent-engine-wasm` is approved as an exception to "no new dependency" (task 52 Authority and Result updated). PR #24 took this branch by merge, not rebase (its history has merge commits).
 - Follow-up (CodeRabbit advisories on `4d35d22`): `startBackend()` kills the child and removes the data root when readiness fails (a never-ready fake server left both before, none now); `engine-lod.mjs` builds and reports into its own `artifacts/engine-lod/run-*` directory, so concurrent runs no longer share the bundle or `summary.json`. Verified: `node --check`, the fake-server repro; the browser bench was not run.
 - Follow-up (CodeRabbit advisory on `49365ce`): the bench's final cleanup runs every step (browser, viewer, backend with its forced teardown on failure, temporary files) and reports failures instead of stopping at the first. Verified with injected browser/viewer shutdown errors: backend killed, data root and run directory removed, the run's own error still reported.
+
+### Task 53 packaged — 2026-11-30
+
+- User request: "the zoom band 0.35–0.5 is still slow". Packaged [Task 53](../../tasks/53-zoom-band-glyph-cost.md): phase 0 gate on glyph share of encode in that band, then candidate directions for the user to choose; depends on Task 52 merging. A scratch native band split (not committed) measured glyphs at ~80–85% of encode from device scale 0.25 to 0.7.
+- PR review (CodeRabbit, 2 findings on AC 3): fixed. AC 3 allows candidate F's switch at rest, requires band-scale decisions (greeking today uses the exact scale, so it switches mid-band) and changes only towards more detail, and sends band-edge images to the user.
