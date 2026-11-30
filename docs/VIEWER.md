@@ -569,13 +569,19 @@ before any cache or path lookup for the node, a subtree whose stand-in rect has 
 visited. The stand-in is built once per frame in `Prepared` and does not depend on the camera:
 
 - Rect: the union of the node's own bounds and its visible descendants' rects (no shadow,
-  stroke or text growth), each clipped by its clipping ancestors. Rects and their longest
-  sides are contiguous `f32` arrays, so the test reads one `f32` per visited node.
+  stroke or text growth), each clipped by its clipping ancestors. A zero-area box (a
+  1000 × 0 divider) with a centre or outside stroke uses the stroke's outer rect instead.
+  Rects and their longest sides are contiguous `f32` arrays, so the test reads one `f32` per
+  visited node.
+- Never collapsed: a node with no rect that can still paint (a 0 × 0 box with a spread
+  shadow, text lines outside a zero box) has longest side ∞, so it is always drawn in full.
+  A node with no rect that paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
   the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
   per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then each child's stand-in
   composited source-over by the share of the rect it covers, then the stroke ring by its
-  area; node opacity last. Hidden nodes and shadows add nothing.
+  area; node opacity last. Hidden nodes, nodes with opacity ≤ 0 (the encoder returns before
+  drawing them) and shadows add nothing, to the rect or to the color.
 - Drawn with one `fill_rect` at the inherited alpha, no path and no layer. `StandIn::OwnFill`
   (the node's own fill only) exists for comparison images in the bench.
 
@@ -594,7 +600,9 @@ off at ≥ 0.5):
 
 - Clip elision: a clipping node's layer is skipped when every visible child's culling extent
   (shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box
-  rounded by the largest corner radius (`cull::inside_clip`, precomputed per node). With the
+  rounded by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and
+  text descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are
+  not known when this is precomputed, and the label runs past a small node). With the
   gate removed it changes all three CPU bench hashes (random scenes: max channel diff 2,
   0.015% of pixels), so enabling it at every scale is left to the user.
 - The frame backdrop shadow is not drawn when its device blur (sigma 10 × scale) is below
@@ -602,8 +610,10 @@ off at ≥ 0.5):
 
 **Stats.** `DrawStats` and `lastRender` report `visited` (nodes the walk tested: hidden, culled,
 collapsed and drawn) and `collapsed` (stand-ins drawn, counted at their root); `nodes` counts
-only fully drawn nodes. `layers` now also counts the clip layer every image pushes (before
-Task 52 these were missing: 6,409 of them on the 400-frame bench board).
+only fully drawn nodes. `layers` now counts every pushed layer: clip layers of nodes and
+images, shadow cut-outs and blurs, dash clips and stroke-wedge clips, plus opacity layers
+(before Task 52 image clips and the shadow, dash and wedge layers were missing). On the
+400-frame bench board at Fit with LOD off that is 27,633 (27,232 clip + 401 opacity).
 
 **Known limit.** Collapse prunes subtrees, so dense content that is flat (many direct children
 of one node) or drawn at scale ≥ 0.5 still costs O(visible nodes) per draw, by design. Phase 3
@@ -1087,15 +1097,17 @@ only (no fine rasterization), ms:
 | --- | ---: | ---: | ---: |
 | Nodes visited | 56,069 | 2,805 | 405 |
 | Drawn in full / stand-ins | 56,069 / 0 | 400 / 2,405 | 0 / 405 |
-| Layers / greeked bars | 26,029 / 38,444 | 0 / 0 | 0 / 0 |
+| Layers / greeked bars | 27,633 / 38,444 | 0 / 0 | 0 / 0 |
 | Paths asked | 23,634 | 400 | 0 |
 | Walk p50 | 7.51 | 0.07 | 0.02 |
 | **Full encode p50 (p95)** | **30.19 (42.42)** | **0.50 (0.78)** | **0.10 (0.23)** |
 
 LOD off keeps the phase 0 image hashes (`paint_bench --frames 400`), and with LOD on the
 `dpr2_frame1` (scale 2) and export hashes are unchanged. `layers` with LOD off is higher than
-phase 0's 21,224 because image clip layers are now counted. `Prepared` grows by 8.7% (424 →
-461 bytes per node) for the stand-in rects, longest sides, colors and clip flags.
+phase 0's 21,224 because image clips and the shadow, dash and stroke-wedge layers are now
+counted (26,029 when these times were measured with image clips only; 27,633 after the review
+fix that counts the other three: only the count changed, not the work). `Prepared` grows by
+8.7% (424 → 461 bytes per node) for the stand-in rects, longest sides, colors and clip flags.
 
 Browser (`npm --prefix web run test:engine-board`, Google Chrome 158 new headless, WebGPU,
 1440×900 at DPR 2, Layers closed; the 12-frame / 4,944-node board at Fit, device scale 0.189,
