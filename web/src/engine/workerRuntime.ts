@@ -455,8 +455,10 @@ export function engineRuntime(deps: RuntimeDeps) {
             ? message.collapseBelowPx
             : 0;
         if (!engine || px === lod) return;
-        lod = px;
+        // Record the threshold only once the engine took it: if the call throws, the same
+        // value sent again is applied rather than skipped.
         engine.set_lod(px);
+        lod = px;
         if (camera) requestRender();
         return;
       }

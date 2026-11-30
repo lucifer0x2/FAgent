@@ -356,3 +356,18 @@ test("worker: a collapse threshold from the page reaches the engine once and red
     collapseBelowPx: 0,
   });
 });
+
+test("worker: a collapse threshold the engine rejected is applied when sent again", async () => {
+  const { module, calls, engine } = fakeModule();
+  const { handle, attach } = runtime(module);
+  await attach("webgpu");
+  const setLod = engine.set_lod;
+  engine.set_lod = () => {
+    throw new Error("set_lod: simulated failure");
+  };
+  await assert.rejects(handle({ type: "lod", collapseBelowPx: 32 }), /simulated failure/);
+  engine.set_lod = setLod;
+  calls.length = 0;
+  await handle({ type: "lod", collapseBelowPx: 32 });
+  assert.deepEqual(calls, ["lod:32"], "the same value is not skipped as already set");
+});
