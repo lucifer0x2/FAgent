@@ -55,7 +55,8 @@ impl StandIns {
         self.longest[i]
     }
 
-    #[cfg(test)]
+    /// Node `i`'s stand-in rect `[x0, y0, x1, y1]` in scene px (all zero: none).
+    #[inline]
     pub fn rect(&self, i: usize) -> [f32; 4] {
         self.rects[i]
     }
@@ -75,14 +76,7 @@ impl StandIns {
     /// Draws node `i`'s stand-in with `color` at the inherited `alpha`: one
     /// `fill_rect`, no layer. The current transform must be the camera.
     pub fn draw<P: Painter>(&self, p: &mut P, i: usize, color: Color, alpha: f32) {
-        let [x0, y0, x1, y1] = self.rects[i].map(f64::from);
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        if let Some(c) = color::solid_color(Some(color), alpha) {
-            p.set_paint(c.into());
-            p.fill_rect(&Rect::new(x0, y0, x1, y1));
-        }
+        fill_stand_in(p, self.rects[i], color, alpha);
     }
 
     pub fn heap_bytes(&self) -> usize {
@@ -94,17 +88,30 @@ impl StandIns {
     }
 }
 
+/// A stand-in `rect` filled with `color` at the inherited `alpha`: one `fill_rect`, no
+/// layer; nothing for an empty rect. The current transform must be the camera.
+pub(crate) fn fill_stand_in<P: Painter>(p: &mut P, rect: [f32; 4], color: Color, alpha: f32) {
+    let [x0, y0, x1, y1] = rect.map(f64::from);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    if let Some(c) = color::solid_color(Some(color), alpha) {
+        p.set_paint(c.into());
+        p.fill_rect(&Rect::new(x0, y0, x1, y1));
+    }
+}
+
 /// Premultiplied RGBA.
-type Premul = [f32; 4];
+pub(crate) type Premul = [f32; 4];
 
 /// Source-over of `src`, spread over `share` of the rect, onto `dst`.
-fn over(dst: Premul, src: Premul, share: f64) -> Premul {
+pub(crate) fn over(dst: Premul, src: Premul, share: f64) -> Premul {
     let f = share.clamp(0.0, 1.0) as f32;
     let a = src[3] * f;
     std::array::from_fn(|k| src[k] * f + dst[k] * (1.0 - a))
 }
 
-fn premul(c: Color) -> Premul {
+pub(crate) fn premul(c: Color) -> Premul {
     c.premultiply().components
 }
 
@@ -303,7 +310,7 @@ fn mean(colors: &[Option<Color>]) -> Option<Color> {
 }
 
 /// Straight-alpha color from premultiplied components.
-fn unpremultiply([r, g, b, a]: Premul) -> Color {
+pub(crate) fn unpremultiply([r, g, b, a]: Premul) -> Color {
     if a <= 0.0 {
         return Color::TRANSPARENT;
     }

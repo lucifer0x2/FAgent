@@ -10,6 +10,7 @@ pub mod export;
 mod geometry;
 #[cfg(feature = "gpu")]
 mod gpu;
+mod groups;
 mod lod;
 mod painter;
 mod prepared;
@@ -35,6 +36,8 @@ pub use vello_common;
 mod dash_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod groups_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod lod_edge_tests;
 #[cfg(all(test, feature = "cpu"))]

@@ -74,8 +74,11 @@ pub struct EncodeOptions {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EncodeStats {
-    /// Nodes the walk tested (hidden, culled, collapsed and drawn ones).
+    /// Nodes and child groups the walk tested (hidden, culled, collapsed and drawn
+    /// ones; [`crate::groups`]): the walk's cost.
     pub visited: usize,
+    /// Of `visited`, the child groups tested.
+    pub groups: usize,
     pub nodes: usize,
     pub glyphs: usize,
     /// Every layer pushed: node clips, group opacity, image clips, outer shadow cuts
@@ -85,11 +88,12 @@ pub struct EncodeStats {
     /// Of `layers`, the isolated group-opacity layers.
     pub opacity_layers: usize,
     pub placeholders: usize,
-    /// Subtrees skipped by viewport culling (counted at their root).
+    /// Subtrees and child groups skipped by viewport culling (counted at their root).
     pub culled: usize,
     /// Text lines drawn as bars by `greek_below_px`.
     pub greeked: usize,
-    /// Subtrees drawn as their stand-in by `collapse_below_px` (counted at their root).
+    /// Subtrees and child groups drawn as their stand-in by `collapse_below_px` (counted
+    /// at their root).
     pub collapsed: usize,
 }
 
@@ -218,6 +222,62 @@ impl Encoder<'_> {
         }
     }
 
+    /// Node `i`'s children in paint order: through its child groups when it has them.
+    fn children<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
+        let prepared = self.prepared;
+        let kids = &prepared.children[i];
+        match prepared.groups.top(i, kids.len()) {
+            Some(top) => self.groups(p, kids, top, alpha, depth),
+            None => {
+                for &k in kids {
+                    self.draw(p, k, alpha, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// Child groups `range` of a node at `depth` whose children are `kids`: each is
+    /// culled, collapsed or opened in order ([`crate::groups`]).
+    fn groups<P: Painter>(
+        &mut self,
+        p: &mut P,
+        kids: &[usize],
+        range: std::ops::Range<usize>,
+        alpha: f32,
+        depth: usize,
+    ) {
+        let groups = &self.prepared.groups;
+        let collapse = self.options.collapse_below_px;
+        // Own-fill comparison images draw every member's own stand-in instead.
+        let merge = collapse > 0.0 && self.options.stand_in == StandIn::Coverage;
+        for g in range {
+            self.stats.visited += 1;
+            self.stats.groups += 1;
+            if let Some(view) = self.options.viewport {
+                if !groups.visible(g, self.camera, view) {
+                    self.stats.culled += 1;
+                    continue;
+                }
+            }
+            if merge
+                && depth < MAX_DEPTH
+                && f64::from(groups.longest(g)) * self.options.lod_scale < collapse
+            {
+                self.stats.collapsed += 1;
+                groups.draw(p, g, alpha);
+                continue;
+            }
+            let span = groups.span(g);
+            if span.leaf {
+                for &k in &kids[span.range()] {
+                    self.draw(p, k, alpha, depth + 1);
+                }
+            } else {
+                self.groups(p, kids, span.range(), alpha, depth);
+            }
+        }
+    }
+
     /// Paint units of node `i` whose cached solid fill is `fill`.
     fn units(&self, i: usize, fill: Option<Color>) -> usize {
         let n = &self.nodes[i];
@@ -288,15 +348,11 @@ impl Encoder<'_> {
             // A clip that cannot cut anything is skipped when the caller allows it.
             let elided = n.clip && self.options.elide_clips && prepared.lod.clip_free(i);
             if !n.clip || elided {
-                for &k in kids {
-                    self.draw(p, k, alpha, depth + 1);
-                }
+                self.children(p, i, alpha, depth);
             } else if b.width > 0.0 && b.height > 0.0 {
                 self.stats.layers += 1;
                 p.push_clip_layer(c.path());
-                for &k in kids {
-                    self.draw(p, k, alpha, depth + 1);
-                }
+                self.children(p, i, alpha, depth);
                 p.pop_layer();
             }
         }
