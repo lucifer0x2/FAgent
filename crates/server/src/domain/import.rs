@@ -111,6 +111,11 @@ async fn resolve(state: &AppState, item: Item) -> Result<Resolved> {
 pub(super) async fn run(state: &AppState, args: Value) -> Result<Value> {
     let (commit, item) = split(args)?;
     let item: Item = serde_json::from_value(item)?;
+    if item.url.is_some() {
+        // An unknown project fails before any download. Replay is decided by storage on the
+        // downloaded bytes (it hashes content, never the source), so a retry downloads again.
+        state.project_meta(commit.project_id.clone()).await?;
+    }
     let Resolved {
         media_type,
         font,

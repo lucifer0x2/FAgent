@@ -400,7 +400,9 @@ sent and again on every redirect:
   2002::/16 and 3fff::/20). One blocked answer rejects the host. IP literals in any form
   (`2130706433`, `0x7f.1`) are normalised and checked the same way. The name is resolved once
   per request and the connection uses only the vetted addresses, so a DNS answer cannot change
-  between the check and the connection.
+  between the check and the connection. On DNS64/NAT64 networks a public host that resolves
+  only into 64:ff9b::/96 is refused (fail closed). Because the check runs on resolver answers,
+  `URL_REJECTED` versus `URL_FETCH_FAILED` reveals whether an internal name resolves.
 - At most 3 redirects (301, 302, 303, 307, 308); each target is checked again and https never
   redirects to http. The final answer must be `200`.
 - No proxy (proxy environment variables are ignored), no cookies, no `Authorization`,
@@ -414,7 +416,8 @@ sent and again on every redirect:
 - A `Content-Length` over 24 MiB is rejected before the body is read, and a body without one
   stops at the first chunk that crosses 24 MiB.
 - 10 s to connect and 30 s for the whole download, redirects and body included; at most four
-  downloads run at once per server and waiting counts against the 30 s.
+  downloads, and at most four blocking DNS lookups, run at once per server; waiting counts
+  against the 30 s. An unknown `projectId` fails before anything is downloaded.
 
 Errors name `field: "url"` (or `mediaType` for a signature mismatch) and never repeat the URL's
 path or query: `URL_REJECTED` for a policy refusal (nothing is downloaded), `URL_FETCH_FAILED`

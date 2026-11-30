@@ -100,20 +100,30 @@ fn aliases(media_type: &str) -> &'static [&'static str] {
     }
 }
 
-/// Content-Type must be absent, generic binary, or the declared type (or an alias of it).
-/// Any Content-Encoding other than identity is refused: nothing is decompressed.
+/// Content-Type must be absent, generic binary, or the declared type (or an alias of it); a
+/// response with several Content-Type headers is refused. Any Content-Encoding value other
+/// than identity, in any of its headers, is refused: nothing is decompressed.
 pub(crate) fn check_headers(headers: &HeaderMap, media_type: &str) -> Result<(), ApiError> {
-    if let Some(encoding) = headers.get(header::CONTENT_ENCODING) {
-        let encoding = encoding.to_str().unwrap_or("").trim();
-        if !encoding.eq_ignore_ascii_case("identity") {
+    for value in headers.get_all(header::CONTENT_ENCODING) {
+        let value = value.to_str().unwrap_or("x");
+        if value
+            .split(',')
+            .any(|coding| !coding.trim().eq_ignore_ascii_case("identity"))
+        {
             return Err(rejected(
                 "Compressed responses (Content-Encoding) are not accepted",
             ));
         }
     }
-    let Some(value) = headers.get(header::CONTENT_TYPE) else {
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let Some(value) = types.next() else {
         return Ok(());
     };
+    if types.next().is_some() {
+        return Err(rejected(
+            "Responses with several Content-Type headers are not accepted",
+        ));
+    }
     let label = value.to_str().unwrap_or("");
     let label = label
         .split(';')

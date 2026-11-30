@@ -242,7 +242,7 @@ async fn read_capped_stops_at_the_chunk_that_crosses_the_cap() {
         polled: 0,
         limit: 4,
     };
-    let error = read_capped(&mut body, 3 * MIB + 10, "image/png")
+    let error = read_capped(&mut body, 3 * MIB + 10, 0, "image/png")
         .await
         .unwrap_err();
     assert_eq!(
@@ -256,13 +256,9 @@ async fn read_capped_stops_at_the_chunk_that_crosses_the_cap() {
         polled: 0,
         limit: 3,
     };
-    assert_eq!(
-        read_capped(&mut body, 100, "image/png")
-            .await
-            .unwrap()
-            .len(),
-        100
-    );
+    // Content-Length presizes the buffer, never beyond the cap.
+    let bytes = read_capped(&mut body, 100, 100, "image/png").await.unwrap();
+    assert_eq!((bytes.len(), bytes.capacity()), (100, 100));
 }
 
 #[tokio::test]
@@ -275,7 +271,7 @@ async fn read_capped_aborts_on_a_wrong_signature_after_64_bytes() {
         polled: 0,
         limit: 2,
     };
-    let error = read_capped(&mut body, 1 << 20, "image/png")
+    let error = read_capped(&mut body, 1 << 20, 0, "image/png")
         .await
         .unwrap_err();
     assert_eq!(error.0.code, "VALIDATION_FAILED");
@@ -286,7 +282,9 @@ async fn read_capped_aborts_on_a_wrong_signature_after_64_bytes() {
         polled: 0,
         limit: 2,
     };
-    assert!(read_capped(&mut body, 1 << 20, "font/woff2").await.is_err());
+    assert!(read_capped(&mut body, 1 << 20, 0, "font/woff2")
+        .await
+        .is_err());
 }
 
 /// A plain-http server on 127.0.0.1 answering `/hop/<n>` with a redirect to `/hop/<n-1>`
@@ -327,4 +325,32 @@ async fn names_resolve_once_per_hop_and_reach_only_vetted_addresses() {
     let fetcher = Fetcher::with_resolver(policy, resolver);
     let (code, ..) = code(fetcher.fetch(&url, "image/png", 1024).await);
     assert_eq!(code, "URL_REJECTED");
+}
+
+#[test]
+fn every_content_encoding_and_content_type_header_is_checked() {
+    let check = |pairs: &[(header::HeaderName, &str)]| {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(name, HeaderValue::from_str(value).unwrap());
+        }
+        policy::check_headers(&headers, "image/png").map_err(|e| e.0.code)
+    };
+    let (encoding, kind) = (header::CONTENT_ENCODING, header::CONTENT_TYPE);
+    assert_eq!(
+        check(&[
+            (encoding.clone(), "identity"),
+            (encoding.clone(), "Identity")
+        ]),
+        Ok(())
+    );
+    for rejected in [
+        vec![(encoding.clone(), "identity"), (encoding.clone(), "gzip")],
+        vec![(encoding.clone(), "identity, gzip")],
+        vec![(encoding.clone(), "")],
+        vec![(kind.clone(), "image/png"), (kind.clone(), "text/html")],
+        vec![(kind.clone(), "image/png"), (kind.clone(), "image/png")],
+    ] {
+        assert_eq!(check(&rejected), Err("URL_REJECTED".into()), "{rejected:?}");
+    }
 }

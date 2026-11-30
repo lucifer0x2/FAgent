@@ -61,11 +61,20 @@ type Lookup = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;
 pub(crate) trait Resolver: Send + Sync + 'static {
     fn lookup(&self, host: String) -> Lookup;
 }
-struct System;
+/// The system resolver on blocking threads. Each lookup holds a permit until `getaddrinfo`
+/// returns, even when the fetch that started it has timed out and gone, so at most
+/// `MAX_CONCURRENT` lookups run at once.
+struct System(Arc<Semaphore>);
 impl Resolver for System {
     fn lookup(&self, host: String) -> Lookup {
+        let permits = self.0.clone();
         Box::pin(async move {
-            let addrs = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let permit = permits.acquire_owned().await.map_err(io::Error::other)?;
+            let lookup = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0))
+            });
+            let addrs = lookup.await.map_err(io::Error::other)??;
             Ok(addrs.map(|a| a.ip()).collect())
         })
     }
@@ -123,7 +132,8 @@ pub(crate) struct Fetcher {
 }
 impl Fetcher {
     pub(crate) fn new(policy: UrlImport) -> Self {
-        Self::with_resolver(policy, Arc::new(System))
+        let lookups = Arc::new(Semaphore::new(MAX_CONCURRENT));
+        Self::with_resolver(policy, Arc::new(System(lookups)))
     }
 
     pub(crate) fn with_resolver(policy: UrlImport, resolver: Arc<dyn Resolver>) -> Self {
@@ -215,22 +225,26 @@ impl Fetcher {
             (url, redirects) = (next, redirects + 1);
         };
         policy::check_headers(response.headers(), media_type)?;
-        if response.content_length().is_some_and(|n| n > cap as u64) {
+        let length = response.content_length();
+        if length.is_some_and(|n| n > cap as u64) {
             return Err(policy::too_large(cap));
         }
-        read_capped(&mut response, cap, media_type).await
+        let expected = length.map_or(0, |n| n as usize);
+        read_capped(&mut response, cap, expected, media_type).await
     }
 }
 
 /// Reads the body, failing as soon as it passes `cap` (no chunk is read after the one that
-/// crosses it) or its first `SNIFF_BYTES` do not carry `media_type`'s signature.
+/// crosses it) or its first `SNIFF_BYTES` do not carry `media_type`'s signature. `expected`
+/// (the Content-Length, or 0) presizes the buffer so a full-size body is not regrown.
 pub(crate) async fn read_capped(
     body: &mut impl Chunks,
     cap: usize,
+    expected: usize,
     media_type: &str,
 ) -> Result<Vec<u8>> {
     let matches = |bytes: &[u8]| fagent_storage::media_signature_matches(media_type, bytes);
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(expected.min(cap));
     let mut sniffed = false;
     while let Some(chunk) = body.next_chunk().await? {
         if bytes.len() + chunk.len() > cap {

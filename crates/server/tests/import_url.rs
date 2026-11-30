@@ -351,3 +351,18 @@ async fn assets_of_exactly_24_mib_import_by_url_path_and_copy() {
         .await;
     assert_eq!(copied["asset"]["byteSize"], CAP, "{copied}");
 }
+
+#[tokio::test]
+async fn an_unknown_project_fails_before_any_download() {
+    let assets = serve().await;
+    let s = loopback().await;
+    let url = assets.url("/ok.png");
+    let result = s
+        .call(
+            "import_asset",
+            args("p_missing", 0, "k", "image/png", json!({"url":url})),
+        )
+        .await;
+    assert_eq!(result["error"]["code"], "PROJECT_NOT_FOUND", "{result}");
+    assert_eq!(assets.hits(), 0);
+}
