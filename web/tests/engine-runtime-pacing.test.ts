@@ -151,9 +151,10 @@ test("worker: a camera the cap holds back during a load is drawn before the next
     "compute:c",
     "render:webgpu", // completion
   ]);
-  // Held at t=110: 1/60 s + the tie margin − half a 120 Hz frame − 5 ms since the last draw.
+  // Held at t=110: 1/60 s less the tolerance (a quarter of a 120 Hz frame), less 5 ms since the
+  // progress draw (an urgent draw: the budget restarts from it).
   assert.equal(waits.length, 1);
-  assert.ok(Math.abs(waits[0] - (1000 / 60 + 0.25 - 1000 / 240 - 5)) < 1e-9, `waited ${waits[0]}`);
+  assert.ok(Math.abs(waits[0] - (1000 / 60 - 1000 / 480 - 5)) < 1e-9, `waited ${waits[0]}`);
   const drawn = posted.filter((m) => m.type === "drawn");
   assert.equal(drawn.at(-2)?.camera?.tx, 1);
 });

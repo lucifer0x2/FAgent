@@ -265,15 +265,17 @@ test("a camera or layout change during a load is drawn before the next frame, un
   let clock = 0;
   let step = async () => {};
   const { module, calls } = fakeModule({ onCompute: () => (clock += 10) });
-  const { handle, attach, posted } = runtime(
-    module,
-    true,
-    async () => {
-      await Promise.resolve();
-      await step();
-    },
-    () => clock,
-  );
+  const yieldTask = async () => {
+    await Promise.resolve();
+    await step();
+  };
+  // The pan comes 10 ms after the progress draw: the yield waits out the rest of the draw cap's
+  // budget (`DrawCap.wait`) on the test clock.
+  const delay = async (ms: number) => {
+    clock += ms;
+  };
+  const now = () => clock;
+  const { handle, attach, posted } = runtime(module, true, yieldTask, now, yieldTask, delay);
   await attach("webgpu");
   await handle({ type: "layout", placements: [], seq: 1 });
   calls.length = 0;

@@ -156,7 +156,7 @@ export function engineRuntime(deps: RuntimeDeps) {
       if (dirty) render(false, time);
       // Nothing was committed since the last image, which therefore shows these frames.
       else pacer.release();
-    } else if (dirty && (urgent ? cap.allows(time) : !pacer.pending())) render(false, time);
+    } else if (dirty && (urgent ? cap.allows(time) : !pacer.pending())) render(false, time, urgent);
   };
   const schedule = () => {
     if (scheduled || !backend) return;
@@ -237,7 +237,7 @@ export function engineRuntime(deps: RuntimeDeps) {
       // arrived after that draw is not drawn twice within one budget.
       if (dirty && urgent && backend) {
         await deps.delay(cap.wait(deps.now()));
-        if (dirty && urgent && cap.allows(deps.now())) render();
+        if (dirty && urgent && cap.allows(deps.now())) render(false, deps.now(), true);
       }
     },
   });
@@ -352,10 +352,11 @@ export function engineRuntime(deps: RuntimeDeps) {
 
   /**
    * `releaseAll`: the last image of a sync also shows every held frame. `at`: when this draw
-   * opportunity started (the animation frame's timestamp), for the draw cap. Returns whether
-   * an image was posted.
+   * opportunity started (the animation frame's timestamp), for the draw cap. `capped`: the
+   * cap allowed this draw (`DrawCap.started`); any other draw is urgent and restarts its budget
+   * (`DrawCap.restart`). Returns whether an image was posted.
    */
-  function render(releaseAll = false, at = deps.now()): boolean {
+  function render(releaseAll = false, at = deps.now(), capped = false): boolean {
     if (!engine || !backend || attaching) return false;
     if (backend === "webgpu" && !engine.device_lost() && checkGpuError()) return false;
     const releasing = releaseAll || completion !== undefined || pacer.due();
@@ -363,7 +364,8 @@ export function engineRuntime(deps: RuntimeDeps) {
     urgent = false;
     try {
       const start = deps.now();
-      cap.started(at);
+      if (capped) cap.started(at);
+      else cap.restart(at);
       engine.render();
       const image = canvas!.transferToImageBitmap();
       const ms = deps.now() - start;
