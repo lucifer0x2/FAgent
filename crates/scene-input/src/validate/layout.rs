@@ -1,7 +1,9 @@
 use super::{breakpoints, layout_rule::validate_layout_rule, scope::Resolver, values::number};
-use crate::{error::*, model::*};
+use crate::{error::*, model::*, responsive};
 use fagent_layout::percentage;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::cell::OnceCell;
 
 /// Fill in a hug axis has no size to fill; on the cross axis, stretch says what was meant.
 fn fill_in_hug(key: &str, parent: &Value) -> StorageError {
@@ -31,13 +33,118 @@ fn stretches_cross(key: &str, parent: &Value) -> bool {
             .all(|entry| stretches(&entry["layout"]))
 }
 
+/// `props` with its `responsive` entry at `width` applied (`None`: the base props).
+fn at_width(props: &Map<String, Value>, width: Option<u32>) -> Cow<'_, Map<String, Value>> {
+    match width {
+        Some(width) if props.contains_key("responsive") => {
+            let mut map = props.clone();
+            responsive::patch(&mut map, f64::from(width));
+            Cow::Owned(map)
+        }
+        _ => Cow::Borrowed(props),
+    }
+}
+
+/// The thresholds of `list` when its entries apply, else none.
+fn list(patches: bool, list: &Value) -> impl Iterator<Item = u32> + '_ {
+    responsive::thresholds(if patches { list } else { &Value::Null })
+}
+
+/// One step of a definite-axis walk: `Some(answer)` stops at this size, `None` continues
+/// to the parent (fill and percentages take their size from it).
+fn axis_step(size: &Value, positive: bool) -> Option<bool> {
+    if let Some(size) = size.as_f64() {
+        return Some(!positive || size > 0.);
+    }
+    let relative = size == "fill"
+        || size
+            .as_str()
+            .and_then(percentage)
+            .is_some_and(|v| !positive || v > 0.);
+    (!relative).then_some(false)
+}
+
+/// A node's ancestors, nearest first, each resolved at most once per node check, and
+/// whether its entries apply (never on a page child: a scene root ignores its own list).
+struct Chain<'a> {
+    nodes: Vec<(&'a Node, bool, OnceCell<Value>)>,
+}
+
 impl Resolver<'_> {
+    /// Whether `node`'s `responsive` entries apply at render: not on a page child, which
+    /// is a scene root (root frame, component master or page-level instance).
+    fn patches(&self, node: &Node) -> bool {
+        let parent = node.parent_id.as_ref().and_then(|id| self.find(id));
+        !parent.is_some_and(|parent| parent.kind == NodeKind::Page)
+    }
+
     pub(super) fn layout_properties(&self, n: &Node, p: &Map<String, Value>) -> Result<()> {
+        let chain = Chain {
+            nodes: self
+                .ancestors(&n.id)
+                .map(|node| (node, self.patches(node), OnceCell::new()))
+                .collect(),
+        };
+        let own = self.patches(n);
+        let mut widths: Vec<u32> = list(own, p.get("responsive").unwrap_or(&Value::Null))
+            .chain(
+                (chain.nodes.iter())
+                    .flat_map(|(node, patches, _)| list(*patches, &node.props["responsive"])),
+            )
+            .collect();
+        widths.sort_unstable();
+        widths.dedup();
+        // The base first, so a base error carries no width; then each entry's interval.
+        self.layout_at(n, p, None, &chain)?;
+        for width in widths {
+            let props = at_width(p, own.then_some(width));
+            self.layout_at(n, &props, Some(width), &chain)
+                .map_err(|mut e| {
+                    e.message = format!("{} at viewport widths up to {width}", e.message);
+                    e
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Ancestor `index` of `chain` (0 = parent) with its entry at `width` applied.
+    fn ancestor<'c>(
+        &self,
+        chain: &'c Chain,
+        index: usize,
+        width: Option<u32>,
+    ) -> Result<Option<Cow<'c, Value>>> {
+        let Some((node, patches, cell)) = chain.nodes.get(index) else {
+            return Ok(None);
+        };
+        let props = match cell.get() {
+            Some(props) => props,
+            None => {
+                let props = self.resolve_scoped_props(node)?;
+                cell.get_or_init(|| props)
+            }
+        };
+        Ok(Some(match props.as_object() {
+            Some(map) if *patches => match at_width(map, width) {
+                Cow::Owned(map) => Cow::Owned(Value::Object(map)),
+                Cow::Borrowed(_) => Cow::Borrowed(props),
+            },
+            _ => Cow::Borrowed(props),
+        }))
+    }
+
+    fn layout_at(
+        &self,
+        n: &Node,
+        p: &Map<String, Value>,
+        width: Option<u32>,
+        chain: &Chain,
+    ) -> Result<()> {
         for key in ["width", "height"] {
             if let Some(v) = p.get(key) {
                 if !matches!(v.as_str(), Some("fill" | "hug")) {
                     if v.as_str().and_then(percentage).is_some() {
-                        if !self.definite_axis(self.ancestors(&n.id), key, false)? {
+                        if !self.definite_axis(None, chain, width, key, false)? {
                             return Err(StorageError::validation(
                                 key,
                                 "Percentage requires a definite parent axis",
@@ -53,8 +160,7 @@ impl Resolver<'_> {
                     }
                 }
                 if v == "fill" && n.props.get("component").is_none() {
-                    if let Some(parent) = n.parent_id.as_ref().and_then(|id| self.find(id)) {
-                        let props = self.resolve_scoped_props(parent)?;
+                    if let Some(props) = self.ancestor(chain, 0, width)? {
                         let hugs =
                             props.get(key).is_none() || props.get(key).is_some_and(|v| v == "hug");
                         if hugs && !stretches_cross(key, &props) {
@@ -97,7 +203,9 @@ impl Resolver<'_> {
             }
             if breakpoints::wraps(v)
                 && !self.definite_axis(
-                    std::iter::once(n).chain(self.ancestors(&n.id)),
+                    Some(p.get("width").unwrap_or(&Value::Null)),
+                    chain,
+                    width,
                     "width",
                     true,
                 )?
@@ -108,8 +216,7 @@ impl Resolver<'_> {
                 ));
             }
         }
-        if let Some(parent) = n.parent_id.as_ref().and_then(|id| self.find(id)) {
-            let parent = self.resolve_scoped_props(parent)?;
+        if let Some(parent) = self.ancestor(chain, 0, width)? {
             if breakpoints::wraps(&parent["layout"])
                 && p.get("width").is_some_and(|v| v == "fill")
                 && p.get("minWidth")
@@ -125,26 +232,23 @@ impl Resolver<'_> {
         Ok(())
     }
 
-    fn definite_axis<'a>(
+    /// Whether `key` is definite: the node's own size (`own`, when the walk starts at the
+    /// node; `Null` when unset) or else the ancestors' at `width`, until one decides.
+    fn definite_axis(
         &self,
-        nodes: impl Iterator<Item = &'a Node>,
+        own: Option<&Value>,
+        chain: &Chain,
+        width: Option<u32>,
         key: &str,
         positive: bool,
     ) -> Result<bool> {
-        // Node validation checks cycles before calling property validation.
-        for node in nodes {
-            let props = self.resolve_scoped_props(node)?;
-            let size = &props[key];
-            if let Some(size) = size.as_f64() {
-                return Ok(!positive || size > 0.);
-            }
-            if size != "fill"
-                && !size
-                    .as_str()
-                    .and_then(percentage)
-                    .is_some_and(|v| !positive || v > 0.)
-            {
-                return Ok(false);
+        if let Some(answer) = own.and_then(|size| axis_step(size, positive)) {
+            return Ok(answer);
+        }
+        for index in 0..chain.nodes.len() {
+            let props = self.ancestor(chain, index, width)?.unwrap();
+            if let Some(answer) = axis_step(&props[key], positive) {
+                return Ok(answer);
             }
         }
         Ok(false)

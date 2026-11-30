@@ -1,7 +1,7 @@
 //! Resolution after the caller's explicit full-snapshot validation boundary.
 use super::{scope::Resolver, tokens::unsupported_theme, Candidate};
 use crate::{Node, Result, Snapshot};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,9 +66,7 @@ impl ScopedResources {
                 let effective = resolver.effective_theme(&node)?.to_owned();
                 node.props = resolver.resolve_scoped_props(&node)?;
                 node.props["effectiveTheme"] = Value::String(effective);
-                if node.props["visible"] == false {
-                    node.props["opacity"] = json!(0);
-                }
+                super::refs::mirror_hidden(&mut node.props);
                 Ok(node)
             })
             .collect()

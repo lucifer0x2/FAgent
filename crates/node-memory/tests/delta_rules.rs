@@ -132,3 +132,48 @@ fn a_token_type_change_reaches_styles_using_it() {
     let ops = [token("c", "dimension", json!(4))];
     judge(&mut state, &ops, fails("tokenId"));
 }
+
+#[test]
+fn an_ancestor_responsive_entry_reaches_descendants() {
+    // Task 58: a descendant's size checks run at the widths of its ancestors' entries.
+    let mut state = base(&[
+        create(
+            "panel",
+            NodeKind::Frame,
+            "f1",
+            json!({"width": 60, "height": 50, "layout": {"mode": "column"}}),
+        ),
+        create(
+            "box",
+            NodeKind::Rectangle,
+            "panel",
+            json!({"width": "50%", "height": 10}),
+        ),
+        create(
+            "mp",
+            NodeKind::Frame,
+            "m1",
+            json!({"width": 8, "height": 8}),
+        ),
+        create(
+            "mb",
+            NodeKind::Rectangle,
+            "mp",
+            json!({"width": "50%", "height": 2}),
+        ),
+    ]);
+    let hug = |id: &str| {
+        let list = json!([{"maxWidth": 600, "props": {"width": "hug"}}]);
+        update(id, json!({"responsive": list}), true)
+    };
+    judge(&mut state, &[hug("panel")], fails("width"));
+    judge(&mut state, &[hug("mp")], fails("width"));
+    let fixed = json!({"responsive": [{"maxWidth": 600, "props": {"width": 4}}]});
+    let repaired = [
+        hug("panel"),
+        update("box", fixed.clone(), true),
+        hug("mp"),
+        update("mb", fixed, true),
+    ];
+    judge(&mut state, &repaired, ACCEPT);
+}

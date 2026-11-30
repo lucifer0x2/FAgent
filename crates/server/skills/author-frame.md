@@ -157,8 +157,8 @@ or `"hug"` (long page; needs a row/column layout) `height`, for example `{"width
 Use a child group with `width:"fill",height:"hug"` for a content section, and a
 `row` or `column` layout for its children. Choose widths deliberately: fixed for
 an icon, fill for the flexible content area, hug for content-driven dimensions.
-Text needs a valid font (for example `fontId:"font_bundled"`), `fontSize`, and
-`lineHeight`, or a valid text style providing those fields.
+Text needs a valid font (e.g. `fontId:"font_bundled"`), `fontSize` and
+`lineHeight`, directly or from a valid text style.
 
 Keep UI copy semantic: one text node per paragraph or coherent label with its full
 source string, meaningful spaces and intentional hard breaks; wrapping paragraphs
@@ -195,8 +195,7 @@ Stacks align like CSS flexbox, so centering and right edges need no x/y math:
 - Menu whose items match the widest: `{"width":"hug","height":"hug","layout":{"mode":"column","padding":4,"align":"stretch"}}`,
   items `{"height":28,"layout":{"mode":"row","padding":[0,8],"align":"center"}}` with **no** `width`.
 
-`padding` is a number or a CSS shorthand list (`[all]`, `[vertical, horizontal]`,
-`[top, horizontal, bottom]`, `[top, right, bottom, left]`). `align` (cross axis:
+`padding` is a number or a 1-4 value CSS shorthand list. `align` (cross axis:
 start, center, end, stretch) and `justify` (main axis: start, center, end,
 space-between) default to start and need row or column. `stretch` sizes only
 children whose cross size is unset; numbers, percentages and `hug` keep their size. With
@@ -219,30 +218,28 @@ the base and narrow layout together.
 ```
 
 At 600 px and below, the stack places the same children in their authored order.
-Above 600 px, free layout uses their authored x/y. Up to eight thresholds are
-allowed, as increasing unique integers from 1 to 100000. The first inclusive
+Above 600 px, free layout uses their authored x/y. The first inclusive
 match wins across the requested frame viewport, including for nested containers.
 Each alternate rule supplies its own mode, padding, gap, alignment and wrap as
-needed. Defaults apply to omitted properties, and variants cannot nest. Padding
-and gap accept dimension refs in every rule.
+needed. Padding and gap accept dimension refs in every rule.
 
-Size a child with e.g. `width:"50%"` or `height:"37.5%"` when that parent
-axis is numeric or follows a fill/percentage chain to a numeric axis. Use literal
-decimal values from 0% to 100% and keep min/max in pixels. The percentage basis
-is the parent's content box in a stack and padding box under free positioning.
-Use separate viewport reads to verify positions and dimensions on both sides
-of each breakpoint.
+A child's own `responsive` list patches its size, position or visibility by the
+same rule: `[{"maxWidth":600,"props":{"visible":false}}]` hides it at 600 px and
+below. Verify with viewport reads on both sides of each breakpoint.
+
+Size a child with e.g. `width:"50%"` or `height:"37.5%"` (literal decimals 0%-100%;
+min/max stay pixels) when that parent axis is numeric or a fill/percentage chain
+to one. The basis is the parent's content box in a stack, padding box when free.
 
 ## Constraints and limitations
 
-- `minWidth`/`maxWidth` and the height equivalents are finite numeric bounds.
-  Keep minimum no greater than maximum; ensure fixed siblings plus gaps/padding
-  can fit the narrow viewport. A minimum can intentionally cause overflow, so
-  it is not evidence of responsiveness by itself.
+- Keep numeric `minWidth` <= `maxWidth` (and heights alike); ensure fixed
+  siblings plus gaps/padding can fit the narrow viewport. A minimum can
+  intentionally cause overflow, so it is not evidence of responsiveness by itself.
 - Use `height:"hug"` for wrapping text and content groups that should grow.
   Do not put fill on an axis whose parent's hug size depends on that fill child;
   the engine rejects ambiguous sizing cycles; for equal-width items in a hug
-  column use the parent's `align:"stretch"` instead. Root width is a number.
+  column use the parent's `align:"stretch"` instead.
 - Fade a whole control (disabled button, keycap) with `opacity` on its group or
   frame: like CSS, the group renders as one image and then fades, so overlapping
   layers inside do not show through. Do not pre-mix colors layer by layer.
@@ -255,9 +252,8 @@ of each breakpoint.
   supported); text fill inside a card column does not need this extra minimum.
   Use row/card height hug for content-driven rows. Gap applies between rows too;
   the last fill card may expand across the entire row. Oversized minima overflow.
-- Missing/false wrap preserves no-wrap. True is only for row containers; wrap
-  must be a literal boolean. In a wrapping row `justify` and `align` apply per
-  line. No column wrap, `alignSelf`,
+- Wrap defaults to false, is row-only and a literal boolean. In a wrapping row
+  `justify` and `align` apply per line. No column wrap, `alignSelf`,
   `space-around`/`space-evenly` or general CSS/Grid. A fixed sidebar/body minimum still
   needs deliberate authoring; row wrap alone does not make a dashboard mobile.
 - Mark icons and illustrations that code should use as files with

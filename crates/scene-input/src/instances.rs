@@ -12,8 +12,8 @@ fn not_object() -> StorageError {
 
 /// Keys an `overrides.<descendantId>` patch may set on a master descendant. Font keys
 /// (`fontSize`, `lineHeight`, `fontId`, `fontWeight`, `fontStyle`) and the position (`x`,
-/// `y`) stay master-only. A `<nestedInstanceId>/<descendantId>` target reaches through a
-/// nested instance (see [`expand`]).
+/// `y`, also inside a `responsive` entry) stay master-only. A `<nestedInstanceId>/<descendantId>`
+/// target reaches through a nested instance (see [`expand`]).
 pub const OVERRIDE_KEYS: &[&str] = &[
     "text",
     "fill",
@@ -41,9 +41,10 @@ pub const OVERRIDE_KEYS: &[&str] = &[
     "minHeight",
     "maxHeight",
     "layout",
+    "responsive",
 ];
 /// Keys an instance node may author; all but `componentId` and `overrides` patch the
-/// expanded root (`stroke`, `layout` and `states` merge, the rest replace).
+/// expanded root (`stroke`, `layout` and `states` merge, the rest, `responsive` included, replace).
 pub const INSTANCE_KEYS: &[&str] = &[
     "componentId",
     "overrides",
@@ -66,6 +67,7 @@ pub const INSTANCE_KEYS: &[&str] = &[
     "states",
     "clip",
     "layout",
+    "responsive",
 ];
 
 /// Hands a nested instance the outer overrides addressed through it: a key

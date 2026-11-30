@@ -8,11 +8,12 @@ keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
 - Instance keys (all but `componentId` and `overrides` patch the expanded root):
   `componentId`, `overrides`, `name`, `x`, `y`, `width`, `height`, `minWidth`,
   `maxWidth`, `minHeight`, `maxHeight`, `visible`, `theme`, `fill`, `stroke`,
-  `shadow`, `radius`, `opacity`, `states`, `clip`, `layout`.
+  `shadow`, `radius`, `opacity`, `states`, `clip`, `layout`, `responsive`.
 - Override keys (per master descendant): `text`, `fill`, `visible`, `styleId`,
   `assetId`, `name`, `stroke`, `shadow`, `states`, `opacity`, `radius`, `clip`,
   `textDecoration`, `textTransform`, `textAlign`, `letterSpacing`, `textWrap`,
-  `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`.
+  `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`,
+  `responsive`.
 
 `stroke` and `layout` merge key by key (a `layout` patch's `breakpoints` replace
 the master's whole list) and `states` merges per state; every other key replaces
@@ -20,6 +21,13 @@ the master value. So `{"inner":{"width":164,"layout":{"justify":"center"}}}`
 keeps the inner row's padding and gap, and an instance's own `layout:{"padding":8}`
 moves the master's children. A patch changes the base rule only: at a width where a
 master breakpoint applies, that full rule still wins, so patch `breakpoints` as well.
+`responsive` (Task 58) replaces the whole list too: on the instance it replaces the master
+root's list, in an override the descendant's list, and override entries cannot set `x` or `y`
+(position stays master-only). Precedence follows the same rule: at a width where a master
+`responsive` entry applies, its values beat an overridden base value (`width`, `visible`, ...),
+so patch the `responsive` list as well. A master root's own list applies to its instances,
+never when the master frame (or a page-level instance) is the rendered scene root, so
+a page-level master root's entries cannot set `x` or `y`, and nor can a page-level instance's own entries.
 A stroke patch `{"dash":[4,2]}` dashes the master stroke (it needs one width and color on
 every side, also after later master edits); `{"dash":[]}` draws a dashed master stroke solid.
 Use `[]`, not `null`: a merging write (`update_node` `merge:true`, OCD `@set`) deletes a

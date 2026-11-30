@@ -53,7 +53,6 @@ fn render() -> String {
     out.push_str(
         "\n## Notes\n\n\
          - \"Required\" keys may come from a text style through `styleId` instead of being authored.\n\
-         - Root frames need a numeric `width`; `height` is a number or, with row/column, `\"hug\"`.\n\
          - Text color is `fill`; a container's background is `fill`; corner rounding is `radius`.\n\
          - `update_node` replaces the whole `layout` object (unless `merge:true`): resend `mode` with the other layout keys.\n\
          - `links` targets are root frame IDs checked at the end of the batch; `flowStart` goes on \

@@ -8,8 +8,8 @@
 //!
 //! From each member the closure adds the instances of every component master that
 //! contains it (in either revision), and, when the member *descends*, its children.
-//! A node's checks read its ancestors' resolved `width`, `height` and `layout`, their
-//! `theme` scope and whether one is a `component` master; nothing reads children. So a
+//! A node's checks read its ancestors' resolved `width`, `height`, `layout` and
+//! `responsive` entries, their `theme` scope and whether one is a `component` master; nothing reads children. So a
 //! member descends when it is new, moved, changed one of those props, uses a changed
 //! token inside one of the size props, or names a theme that disappeared. Style values
 //! hold only fill or text properties, so style users do not descend.
@@ -19,9 +19,16 @@ use crate::validate::Lookup;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Authored props that descendants consult.
-const INHERITED: [&str; 5] = ["width", "height", "layout", "theme", "component"];
+const INHERITED: [&str; 6] = [
+    "width",
+    "height",
+    "layout",
+    "responsive",
+    "theme",
+    "component",
+];
 /// Props whose resolved values descendants consult.
-const SIZES: [&str; 3] = ["width", "height", "layout"];
+const SIZES: [&str; 4] = ["width", "height", "layout", "responsive"];
 
 pub(super) struct Affected {
     /// Ids to recheck, in id order; some may not exist after the batch (deleted).

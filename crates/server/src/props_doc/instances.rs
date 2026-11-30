@@ -19,8 +19,9 @@ pub(super) fn section() -> String {
          alike) reaches into an instance nested in the master and wins over that instance's \
          own override. Each value is a partial props object accepting {}, validated for the \
          target's kind against the fully merged value; `layout` merges per key and its \
-         `breakpoints` replace the master's list; at a width where a master breakpoint applies, \
-         that full rule wins over the patched base layout, so patch `breakpoints` too. \
+         `breakpoints` replace the master's list, as `responsive` does (no `x`/`y` in entries); \
+         where a master breakpoint or `responsive` entry applies, it wins over the patched \
+         base, so patch that list too. \
          Shadow arrays (also a state's) and stroke lists replace; states merge per \
          state and visual property (stroke too), so a hover patch keeps focus/pressed and \
          other hover keys. {MORE}",

@@ -110,6 +110,27 @@ Above all thresholds, the base layout applies. Every rule is validated in all
 themes and follows the same wrap guards. Render, preview and `inspect_layout`
 share the computed scene for the same revision, viewport, theme and state.
 
+Every node except pages may set `responsive` (Task 58) to up to eight
+`{maxWidth, props}` entries with the same thresholds and selection rule: at the
+selected frame's render viewport width, the first entry with `viewport.width <=
+maxWidth` patches the node's `visible`, `x`, `y`, `width`, `height`, `minWidth`,
+`maxWidth`, `minHeight` and `maxHeight` (same values and token refs as the base
+keys; other keys stay base). It is a media query, not a container query. Scene
+input preparation (`fagent_scene_input::frame_input`) applies it once and drops
+the key, so the layout crate, every renderer and export see plain props; the
+scene root ignores its own list when it is a page child (its box is the viewport);
+a nested frame rendered alone applies it. A non-empty list on a
+non-component root frame is rejected (`[]` passes); component roots and page-level
+instances (scene roots when rendered alone) may carry one, but page-level component root
+entries never set `x`/`y` (each instance places itself), nor do a page-level
+instance's. Storage runs the size checks (definite axes for percentages, fill
+inside hug, min/max, wrap minima) at every width interval defined by the node's
+and its ancestors' thresholds, naming the width in the message; like render, it
+never applies the list of a page child (a scene root), while an instance placed
+inside a frame is checked with its root list applied. Reads keep the authored
+list in `props` and the resolved base plus list in `resolvedProps`; viewport
+reads show the effect in computed bounds.
+
 Viewer addresses use `/?project=<projectId>&page=<pageId>&frame=<frameId>[&node=<nodeId>]`.
 All query values are percent-encoded stable IDs, including virtual IDs with `/`.
 The three required scope keys open without a selected node; `frame=:all:` denotes

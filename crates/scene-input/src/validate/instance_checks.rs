@@ -6,6 +6,7 @@ use crate::{
     instances::{INSTANCE_KEYS, OVERRIDE_KEYS},
     *,
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One authored node's instance checks, in `Candidate::validate_instances`' order.
@@ -101,6 +102,7 @@ fn check_instance(
                 ));
             }
         }
+        check_override_entries(target, patch)?;
         let child = placed
             .get(&format!("{}/{target}", node.id))
             .ok_or_else(|| {
@@ -143,6 +145,18 @@ pub(super) fn check_expanded<'a>(
         }
     }
     Ok(())
+}
+
+/// Position stays master-only: an override's `responsive` entries cannot set `x` or `y`.
+fn check_override_entries(target: &str, patch: &serde_json::Map<String, Value>) -> Result<()> {
+    let list = patch.get("responsive").unwrap_or(&Value::Null);
+    match super::responsive::position_entry(list) {
+        Some((i, key)) => Err(StorageError::validation(
+            &format!("props.overrides.{target}.responsive[{i}].props.{key}"),
+            "Position is master-only; override entries cannot set x or y",
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Whether `id` or one of its ancestors is a component master.
