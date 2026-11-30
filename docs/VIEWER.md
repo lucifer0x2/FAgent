@@ -559,15 +559,61 @@ renders behind `ViewerGate`.
 
 ### Level of detail
 
-Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). This section
-covers the web side; the collapse rule itself lives in `crates/paint-vello` and the engine.
+Task 52 ([tasks/52-zoom-band-node-lod.md](../tasks/52-zoom-band-node-lod.md)). The mechanism
+lives in `crates/paint-vello` (`lod.rs`, `encode.rs`), the zoom policy in the engine
+(`View::lod()` in `crates/engine-wasm/src/draw.rs`), and the threshold N on the page.
+
+**Collapse rule.** While walking a frame, after the hidden, cull and zero-opacity tests and
+before any cache or path lookup for the node, a subtree whose stand-in rect has a longest side
+× decision scale below the threshold is drawn as its stand-in and its children are not
+visited. The stand-in is built once per frame in `Prepared` and does not depend on the camera:
+
+- Rect: the union of the node's own bounds and its visible descendants' rects (no shadow,
+  stroke or text growth), each clipped by its clipping ancestors. Rects and their longest
+  sides are contiguous `f32` arrays, so the test reads one `f32` per visited node.
+- Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
+  the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
+  per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then each child's stand-in
+  composited source-over by the share of the rect it covers, then the stroke ring by its
+  area; node opacity last. Hidden nodes and shadows add nothing.
+- Drawn with one `fill_rect` at the inherited alpha, no path and no layer. `StandIn::OwnFill`
+  (the node's own fill only) exists for comparison images in the bench.
+
+**Bands, ramp and gate** (`View::lod()`). The device scale is quantized down to a power of √2
+(band = floor(2 · log2 scale)) and the decision uses the band's scale, so a subtree changes
+level only at a band edge, never within a gesture. Nothing collapses at device scale ≥ 0.5
+(`LOD_GATE_SCALE`), so images there are byte-identical to LOD off. In the four bands just
+below the gate (`LOD_RAMP_BANDS`) the threshold halves per band towards it: for N = 32,
+32 below 0.177, then 16, 8 and 4 px in the band just under 0.5, so nothing pops at the gate.
+`EncodeOptions` carries the result (`collapse_below_px`, 0 = off, and `lod_scale`, the
+band's scale); `vello_cpu` export and parity captures never set it and stay byte-identical
+(the parity worker calls `set_lod(0)`).
+
+**Also gated by LOD** (on and scale < 0.5; neither is guaranteed byte-identical, so both stay
+off at ≥ 0.5):
+
+- Clip elision: a clipping node's layer is skipped when every visible child's culling extent
+  (shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box
+  rounded by the largest corner radius (`cull::inside_clip`, precomputed per node). With the
+  gate removed it changes all three CPU bench hashes (random scenes: max channel diff 2,
+  0.015% of pixels), so enabling it at every scale is left to the user.
+- The frame backdrop shadow is not drawn when its device blur (sigma 10 × scale) is below
+  0.5 px.
+
+**Stats.** `DrawStats` and `lastRender` report `visited` (nodes the walk tested: hidden, culled,
+collapsed and drawn) and `collapsed` (stand-ins drawn, counted at their root); `nodes` counts
+only fully drawn nodes. `layers` now also counts the clip layer every image pushes (before
+Task 52 these were missing: 6,409 of them on the 400-frame bench board).
+
+**Known limit.** Collapse prunes subtrees, so dense content that is flat (many direct children
+of one node) or drawn at scale ≥ 0.5 still costs O(visible nodes) per draw, by design. Phase 3
+plans grouping runs of consecutive children for flat trees.
 
 **Threshold.** The engine draws a subtree smaller than N device px on screen as one stand-in
 rect; it applies its bands, ramp and 0.5 scale gate to N. The main thread picks N
 (`web/src/engine/lodSetting.ts`; workers have no `screen` or `devicePixelRatio`) and sends it
 to the worker as `{type: "lod", collapseBelowPx: N}` (0 = full detail), before or after the
-worker starts; the worker calls `engine.set_lod(N)` and redraws once. A module without
-`set_lod` (built before Task 52) ignores it.
+worker starts; the worker calls `engine.set_lod(N)` (wasm, `f32` device px) and redraws once.
 
 - Default: D = `screen.width` × `screen.height` × `devicePixelRatio`²; auto N = clamp(round(
   sqrt(D / C)), 8, 64) with C = 5,000 (to be tuned in phase 2): 20 px at 1920×1080 DPR 1, 32 px
@@ -586,8 +632,8 @@ worker starts; the worker calls `engine.set_lod(N)` and redraws once. A module w
 - `?lodPx=<n>` (device px, 0–4096; 0 = off) pins N for tests and benchmarks and beats every other
   source; the select is disabled while it is set.
 - Diagnostics: `fagentEngine.lodPx()` (last N sent), `fagentEngine.status().lod`
-  (`{collapseBelowPx, supported}`), and `lastRender.visited` / `lastRender.collapsed` (nodes
-  tested, stand-ins drawn) once the engine reports them (`RenderStats` in `protocol.ts`).
+  (`{collapseBelowPx}`), and `lastRender.visited` / `collapsed` / `layers` (`RenderStats` in
+  `protocol.ts`).
 
 **Draw cap.** Camera and layout redraws are capped so each draw keeps a ~16 ms budget on a
 high-refresh display (`DrawCap` in `web/src/engine/drawPacing.ts`, used by `tick` in
@@ -1013,6 +1059,52 @@ Vello-side work is ~3/4 of encode and the walk ~1/4. Collapsing subtrees removes
 
 ```bash
 cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41
+```
+
+### Measurements — 2026-11-30 (node LOD, Task 52 phase 1)
+
+Same bench and machine as phase 0 (`--frames 400 --split`, Fit at 2880×1800, device scale
+0.0131, far below the ramp, so N applies in full), one round of 41 runs each with load
+average 6–8, so absolute times are higher than in phase 0; compare within the table. Encode
+only (no fine rasterization), ms:
+
+| Fit, 405 frames | LOD off | N = 20 | N = 32 |
+| --- | ---: | ---: | ---: |
+| Nodes visited | 56,069 | 2,805 | 405 |
+| Drawn in full / stand-ins | 56,069 / 0 | 400 / 2,405 | 0 / 405 |
+| Layers / greeked bars | 26,029 / 38,444 | 0 / 0 | 0 / 0 |
+| Paths asked | 23,634 | 400 | 0 |
+| Walk p50 | 7.51 | 0.07 | 0.02 |
+| **Full encode p50 (p95)** | **30.19 (42.42)** | **0.50 (0.78)** | **0.10 (0.23)** |
+
+LOD off keeps the phase 0 image hashes (`paint_bench --frames 400`), and with LOD on the
+`dpr2_frame1` (scale 2) and export hashes are unchanged. `layers` with LOD off is higher than
+phase 0's 21,224 because image clip layers are now counted. `Prepared` grows by 8.7% (424 →
+461 bytes per node) for the stand-in rects, longest sides, colors and clip flags.
+
+Browser (`npm --prefix web run test:engine-board`, Google Chrome 158 new headless, WebGPU,
+1440×900 at DPR 2, Layers closed; the 12-frame / 4,944-node board at Fit, device scale 0.189,
+so the ramp halves N; `?lodPx=` pinned; encode/submit from `lastRender` over a 60-step pan,
+48–58 distinct draws; load average ~6), ms p50 / p95:
+
+| Fit, 12 frames | `lodPx=0` | `lodPx=20` | `lodPx=32` (default here) |
+| --- | ---: | ---: | ---: |
+| Visited / stand-ins | 4,944 / 0 | 4,944 / 0 | 4,944 / 960 |
+| Layers | 1,572 | 1,560 | 1,560 |
+| Encode | 20.5 / 24.9 | 17.2 / 20.1 | 15.1 / 18.1 |
+| Submit | 4.4 / 7.2 | 3.5 / 4.8 | 4.0 / 6.4 |
+
+An earlier run of the same harness gave encode 11.1 / 17.6, 11.9 / 14.5 and 11.6 / 13.0 ms, so
+on this board the differences are within machine noise. Its subtrees are 10 px or more at Fit
+(N/2 = 10 px at `lodPx=20` collapses nothing; at 32 the 960 stand-ins are leaves, so nothing
+fewer is visited); only clip elision (12 layers) and the backdrop shadow skip apply. The board
+that LOD targets is the 400-frame one above; its browser numbers come with phase 3
+(`web/tests/engine-lod.mjs`). The harness now fails under `--strict` unless `lodPx=32` collapses
+at Fit and `lodPx=0` does not.
+
+```bash
+cargo run --release -p fagent-engine-wasm --example paint_bench -- --frames 400 --split --runs 41 --lod 20
+FAGENT_TEST_CHANNEL=chrome npm --prefix web run test:engine-board
 ```
 
 ### Tests
