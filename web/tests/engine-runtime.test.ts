@@ -835,7 +835,7 @@ test("a pan within the overscan margin leaves no part of the viewport uncovered"
   assert.ok(bare[0] > 0);
 });
 
-test("worker: on a 120 Hz display camera redraws are capped at 60/s; urgent draws are not", async () => {
+test("worker: on a 120 Hz display camera redraws are capped at 60/s; layouts are not", async () => {
   const run = async (maxDrawHz?: number) => {
     const { module, calls } = fakeModule();
     const { handle, flush } = runtime(module);
@@ -864,6 +864,77 @@ test("worker: on a 120 Hz display camera redraws are capped at 60/s; urgent draw
   };
   assert.deepEqual(await run(), { capped: 5, trailing: 1, layout: 1 }, "60/s by default");
   assert.deepEqual(await run(0), { capped: 11, trailing: 0, layout: 1 }, "display: every frame");
+});
+
+/**
+ * A worker on a 120 Hz display whose last camera was drawn at `CAMERA_DRAWN` (two frames into
+ * a pan): until 1/60 s after it, the cap holds another camera back.
+ */
+const CAMERA_DRAWN = 1000 / 60;
+async function drewCamera120(options: Parameters<typeof fakeModule>[0] = {}, backend = "webgpu") {
+  let clock = 0;
+  const fake = fakeModule({ ...options, onCompute: () => (clock += 1) });
+  const rt = runtime(fake.module, true, () => Promise.resolve(), () => clock);
+  const at = (time: number) => {
+    clock = time;
+    rt.flush(time);
+  };
+  await rt.attach(backend as "webgpu");
+  at(0); // the new surface's first image
+  for (const k of [1, 2]) {
+    await rt.handle({ type: "camera", camera: { scale: 1, tx: k, ty: 0, width: 10, height: 10 } });
+    at((k * 1000) / 120); // held at 1/120 s, drawn at 1/60 s
+  }
+  const renders = () => fake.calls.filter((call) => call.startsWith("render")).length;
+  assert.equal(renders(), 2, "the first image and the pan's second camera");
+  fake.calls.length = 0;
+  clock = CAMERA_DRAWN + 3; // within 8 ms of the camera draw
+  return { ...fake, ...rt, at, renders };
+}
+
+test("worker: at 120 Hz, urgent draws right after a camera draw are not capped", async () => {
+  // Control: a camera here is held back until 1/60 s after the last draw.
+  {
+    const { handle, at, renders } = await drewCamera120();
+    await handle({ type: "camera", camera: { scale: 1, tx: 9, ty: 0, width: 10, height: 10 } });
+    at(CAMERA_DRAWN + 1000 / 120);
+    assert.equal(renders(), 0, "a camera 1/120 s after the last draw waits");
+  }
+  // Sync completion (`render(true)` before `synced`).
+  {
+    const { handle, calls, posted } = await drewCamera120();
+    await handle(sync(["a"]));
+    assert.deepEqual(calls.filter((call) => /^(compute|render)/.test(call)), [
+      "compute:a",
+      "render:webgpu",
+    ]);
+    assert.equal(posted.at(-1)?.type, "synced");
+    assert.equal(posted.at(-2)?.type, "drawn", "synced follows the image of its frames");
+  }
+  // Paced load progress: the first computed frame is drawn before the next one computes.
+  {
+    const { handle, calls } = await drewCamera120();
+    await handle(sync(["a", "b"]));
+    assert.deepEqual(calls.filter((call) => /^(compute|render)/.test(call)), [
+      "compute:a",
+      "render:webgpu", // progress: the pacer says the first frame is due
+      "compute:b",
+      "render:webgpu", // completion
+    ]);
+  }
+  // A new surface (`drawAttached`) draws a camera that arrived while it attached.
+  {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const { handle, calls, posted } = await drewCamera120({ gate }, "webgl2");
+    const attached = handle({ type: "attach", backend: "webgpu", textMode: "outlines" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await handle({ type: "camera", camera: { scale: 1, tx: 9, ty: 0, width: 10, height: 10 } });
+    open();
+    await attached; // no animation frame runs below
+    assert.deepEqual(calls.filter((call) => call.startsWith("render")), ["render:webgpu"]);
+    assert.equal((posted.at(-1) as { camera?: { tx: number } }).camera?.tx, 9);
+  }
 });
 
 test("worker: a camera the cap holds back during a load is drawn before the next frame computes", async () => {
