@@ -152,15 +152,21 @@ export type WorkerMessage =
 export interface RenderStats {
   encodeMs: number;
   submitMs: number;
+  /** Device viewport the draw used, px, and its scale (device px per scene unit). */
+  width: number;
+  height: number;
+  scale: number;
   frames: number;
   culledFrames: number;
+  /** Nodes tested by the walk: hidden, culled, collapsed and drawn ones (Task 52). */
+  visited: number;
   nodes: number;
   glyphs: number;
+  /** Clip, opacity, filter and image clip layers pushed. */
+  layers: number;
   greeked: number;
   culled: number;
+  /** Subtrees drawn as one level-of-detail stand-in rect (Task 52). */
+  collapsed: number;
   analyticShadows: boolean;
-  /** Nodes tested by the walk (Task 52); absent from modules built before it. */
-  visited?: number;
-  /** Subtrees drawn as one stand-in rect (Task 52). */
-  collapsed?: number;
 }

@@ -77,10 +77,9 @@ export interface EngineApi {
   ): void;
   /**
    * Collapse threshold, device px (f32; 0 = off): subtrees smaller on screen are drawn as one
-   * stand-in rect; bands, ramp and scale gate are the engine's (Task 52). Optional: modules
-   * built before it lack the method, and the worker then ignores the setting.
+   * stand-in rect; bands, ramp and scale gate are the engine's (Task 52).
    */
-  set_lod?(collapse_below_px: number): void;
+  set_lod(collapse_below_px: number): void;
   render(): string;
   gpu_idle(): boolean;
   hit_test(x: number, y: number, revision: number): string;

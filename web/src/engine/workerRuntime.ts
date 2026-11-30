@@ -428,8 +428,7 @@ export function engineRuntime(deps: RuntimeDeps) {
             : 0;
         if (!engine || px === lod) return;
         lod = px;
-        // A module built before Task 52 has no `set_lod`: it keeps drawing full detail.
-        engine.set_lod?.(px);
+        engine.set_lod(px);
         if (camera) requestRender();
         return;
       }
@@ -470,8 +469,8 @@ export function engineRuntime(deps: RuntimeDeps) {
                 overscan: { ratio, ...margin, maxTexture },
                 /** Camera/layout draw cap (0 = none) and the measured frame interval, ms. */
                 pacing: { maxDrawHz: drawHz, frameMs: Math.round(cap.interval() * 100) / 100 },
-                /** Collapse threshold, device px (0 = off); `supported`: the module has LOD. */
-                lod: { collapseBelowPx: lod ?? 0, supported: typeof engine.set_lod === "function" },
+                /** Collapse threshold, device px (0 = off). */
+                lod: { collapseBelowPx: lod ?? 0 },
                 /** `[startMs, drawMs]` of recent renders, worker clock. */
                 renders: timings,
                 now: deps.now(),
