@@ -57,10 +57,17 @@ export async function startBackend() {
   let output = "";
   child.stdout.on("data", (bytes) => (output += bytes));
   child.stderr.on("data", (bytes) => (output += bytes));
-  const base = await waitFor(() => {
-    if (child.exitCode !== null) throw new Error(output);
-    return output.match(/FAgent (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-  }, "temporary backend", 15_000);
+  let base;
+  try {
+    base = await waitFor(() => {
+      if (child.exitCode !== null) throw new Error(output);
+      return output.match(/FAgent (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+    }, "temporary backend", 15_000);
+  } catch (error) {
+    // No stop handle reaches the caller: kill the child and remove the data root here.
+    kill();
+    throw error;
+  }
   return {
     base,
     binary,
