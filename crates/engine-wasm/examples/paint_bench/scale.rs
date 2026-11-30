@@ -4,12 +4,18 @@
 //! the level-of-detail data. Per fixture and view one line:
 //! `info scale_<fixture>_<view>_lod<px> visited=… collapsed=… nodes=… layers=… culled=…
 //! encode_p50_ms=… encode_p95_ms=… first_ms=…` (encode = `draw` into `vello_cpu`, strips
-//! included, rasterization not), and `info scale_<fixture>_prepared …`.
+//! included, rasterization not), and `info scale_<fixture>_prepared …`. The flat
+//! fixtures also check that child groups leave LOD-off pixels unchanged:
+//! `sha256 scale_<fixture>_groups_lod_off <hex>` after asserting that every camera of
+//! [`grouping_pixels`] renders the same pixels with and without the groups.
 use crate::board::{self, ms, DEVICE};
-use crate::scale_fixture::{self, SPECS};
+use crate::hex;
+use crate::scale_fixture::{self, Shape, SPECS};
 use crate::split::quantiles;
 use fagent_engine_wasm::{Model, View};
-use fagent_paint_vello::Prepared;
+use fagent_paint_vello::vello_common::kurbo::{Affine, Rect};
+use fagent_paint_vello::{encode_prepared, EncodeOptions, PaintScene, Prepared, Resources};
+use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
@@ -28,6 +34,9 @@ pub fn run(runs: usize, only: Option<&str>) {
             ms(t)
         );
         prepared(&model, spec.name, runs.max(3));
+        if let Shape::Flat { .. } = spec.shape {
+            grouping_pixels(&model, spec.name);
+        }
         let fit = board::fit_in(&model, w, h);
         let mid = board::centered(&model, 0.1, w, h);
         for (view_name, view) in [("fit", fit), ("s0.1", mid)] {
@@ -108,4 +117,60 @@ fn measure(model: &mut Model, name: &str, view: &View, runs: usize) {
         stats.culled,
         stats.greeked,
     );
+}
+
+/// LOD off, child groups only cull (`crate::groups` in `fagent-paint-vello`): the flat
+/// frame drawn with `Prepared::from_nodes` (grouped) and `from_nodes_without_lod` (no
+/// groups) must give the same pixels. A 480 × 300 device keeps it fast; the cameras are
+/// Fit, scale 0.1 and 1 at the middle, and 0.37 at a corner (groups cut by the edges).
+fn grouping_pixels(model: &Model, name: &str) {
+    const W: u16 = 480;
+    const H: u16 = 300;
+    let frame = model.placed().next().expect("a flat frame");
+    let scene = &frame.scene;
+    let (grouped, plain) = (
+        Prepared::from_nodes(&scene.nodes),
+        Prepared::from_nodes_without_lod(&scene.nodes),
+    );
+    let (w, h) = (frame.placement.width, frame.placement.height);
+    let fit = (f64::from(W) / w).min(f64::from(H) / h);
+    let centered = |s: f64| {
+        (
+            s,
+            (f64::from(W) - w * s) / 2.0,
+            (f64::from(H) - h * s) / 2.0,
+        )
+    };
+    let cameras = [
+        centered(fit),
+        centered(0.1),
+        centered(1.0),
+        (0.37, -40.0, -25.0),
+    ];
+    let mut hash = Sha256::new();
+    for (scale, tx, ty) in cameras {
+        let camera = Affine::translate((tx, ty)) * Affine::scale(scale);
+        let a = pixels(scene, &grouped, camera, W, H);
+        let b = pixels(scene, &plain, camera, W, H);
+        assert!(a == b, "{name}: grouped pixels differ at scale {scale}");
+        hash.update(&a);
+    }
+    println!("sha256 scale_{name}_groups_lod_off {}", hex(hash));
+}
+
+fn pixels(scene: &PaintScene, prepared: &Prepared, camera: Affine, w: u16, h: u16) -> Vec<u8> {
+    let mut ctx = RenderContext::new(w, h);
+    let options = EncodeOptions {
+        viewport: Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h))),
+        ..EncodeOptions::default()
+    };
+    encode_prepared(
+        &mut ctx,
+        scene,
+        prepared,
+        &mut Resources::new(),
+        camera,
+        options,
+    );
+    board::render(&mut ctx, &mut vello_cpu::Resources::new()).1
 }
