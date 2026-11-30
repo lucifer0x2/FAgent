@@ -167,7 +167,7 @@ fn once(ctx: &mut RenderContext, model: &mut Model, view: &View, variant: Varian
 }
 
 /// p50 and p95 (nearest rank) of `samples`.
-fn quantiles(samples: &[f64]) -> (f64, f64) {
+pub fn quantiles(samples: &[f64]) -> (f64, f64) {
     let mut s = samples.to_vec();
     s.sort_by(f64::total_cmp);
     let rank = |q: f64| s[((q * s.len() as f64).ceil() as usize).clamp(1, s.len()) - 1];

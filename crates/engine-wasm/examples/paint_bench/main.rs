@@ -1,11 +1,16 @@
 //! Native compute + paint benchmark (Task 37 item 1) on a synthetic board, through the
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
-//! [--split] [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]`.
+//! [--split] [--scale [--fixture NAME]] [--lod PX] [--own-fill] [--elide-clips-always]
+//! [--compare DIR]`.
 //!
 //! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
 //!   strips / layers split (`split.rs`) instead of the load, compute, view and export
 //!   sections.
+//! - `--scale` (Task 52 phase 3) builds the large in-memory boards of `scale_fixture.rs`
+//!   (200k and 1M nested nodes, 200k direct children as a list and as a square grid; one
+//!   with `--fixture NAME`) and reports level-of-detail walk counts, encode times and
+//!   `Prepared` costs (`scale.rs`); `--frames` and `--lod` do not apply.
 //! - `--lod PX` sets the viewer's node level of detail (`set_lod`) on the board views (never
 //!   on the export views); without it LOD is off, as in the viewer default.
 //! - `--own-fill` draws stand-ins in their own fill only (comparison images).
@@ -21,6 +26,8 @@
 mod board;
 mod compare;
 mod fixture;
+mod scale;
+mod scale_fixture;
 mod sheet;
 mod split;
 
@@ -29,13 +36,16 @@ use sha2::{Digest, Sha256};
 use std::time::Instant;
 use vello_cpu::RenderContext;
 
-const USAGE: &str = "usage: paint_bench [--runs R] [--frames N] [--split] [--lod PX] \
-                     [--own-fill] [--elide-clips-always] [--compare DIR]";
+const USAGE: &str =
+    "usage: paint_bench [--runs R] [--frames N] [--split] [--scale [--fixture NAME]] \
+                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]";
 
 struct Args {
     runs: usize,
     frames: usize,
     split: bool,
+    scale: bool,
+    only: Option<String>,
     compare: Option<std::path::PathBuf>,
     lod: board::Lod,
 }
@@ -46,6 +56,8 @@ fn args() -> Args {
         runs: 7,
         frames: 52,
         split: false,
+        scale: false,
+        only: None,
         compare: None,
         lod: board::Lod::default(),
     };
@@ -54,6 +66,8 @@ fn args() -> Args {
         let mut value = || it.next().expect(USAGE);
         match flag.as_str() {
             "--split" => args.split = true,
+            "--scale" => args.scale = true,
+            "--fixture" => args.only = Some(value()),
             "--own-fill" => args.lod.own_fill = true,
             "--elide-clips-always" => args.lod.elide_always = true,
             "--compare" => args.compare = Some(value().into()),
@@ -236,6 +250,11 @@ fn export(model: &mut fagent_engine_wasm::Model, runs: usize, lod: board::Lod) {
 fn main() {
     let args = args();
     let started = Instant::now();
+    if args.scale {
+        scale::run(args.runs, args.only.as_deref());
+        println!("info wall total_ms={:.0}", ms(started));
+        return;
+    }
     let fx = fixture::build(args.frames);
     println!(
         "info bench runs={} frames_arg={} snapshot_bytes={}",
