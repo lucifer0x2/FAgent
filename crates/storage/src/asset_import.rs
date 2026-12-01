@@ -84,7 +84,7 @@ fn manifest(item: &ImportAssetItem) -> Result<Asset> {
     if item.bytes.is_empty() || item.bytes.len() > MAX_ASSET_BYTES {
         return Err(StorageError::validation(
             "bytes",
-            "Asset must contain 1 byte to 10 MiB",
+            &format!("Asset must contain 1 byte to {MAX_ASSET_MIB} MiB"),
         ));
     }
     let (width, height) = crate::assets::asset_dimensions(&item.media_type, &item.bytes)?;

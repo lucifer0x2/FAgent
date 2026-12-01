@@ -180,3 +180,48 @@ async fn note_operations_cost_little_in_tools_list() {
     // AC12: notes may add at most 2 000 bytes to tools/list.
     assert!(bytes <= 2000, "{bytes}");
 }
+
+/// FB-29: a note on a virtual node (`card/title`) is stored on its instance with
+/// `virtualPath`; reads flag a path the master no longer has; deleting the instance
+/// deletes the note.
+#[tokio::test]
+async fn virtual_note_over_mcp() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let title = json!({"op":"create_node","id":"title","kind":"rectangle","parentId":"card-master","props":{"width":20,"height":10}});
+    let mut ops = design().as_array().unwrap().clone();
+    ops.extend([
+        json!({"op":"create_node","id":"card-master","kind":"frame","parentId":"page","props":{"component":{"name":"Card"},"width":100,"height":50}}),
+        title.clone(),
+        json!({"op":"create_node","id":"card","kind":"instance","parentId":"frame","props":{"componentId":"card-master"}}),
+    ]);
+    s.batch(&p, 0, "seed", Value::Array(ops)).await;
+    let r = s
+        .batch(&p, 1, "note", json!([note("v", "card/title")]))
+        .await;
+    assert_eq!(r["changedIds"], json!(["v"]), "{r}");
+    let stored = json!({"id":"v","nodeId":"card","virtualPath":"title","text":"Intent v","author":"designer"});
+    for mode in ["reference", "expand"] {
+        let read = context(&s, &p, "frame", json!({"instances":mode})).await;
+        assert_eq!(read["notes"], json!([stored]), "{mode}: {read}");
+    }
+    let snapshot = s.get(&format!("/api/v1/projects/{p}/snapshot")).await;
+    assert_eq!(snapshot["notes"], json!([stored]));
+    // The master loses the child: the note stays, flagged, and still takes replies.
+    let ops =
+        json!([{"op":"delete_subtree","id":"title"},{"op":"reply_note","id":"v","text":"ok"}]);
+    assert_eq!(s.batch(&p, 2, "drop", ops).await["committedRevision"], 3);
+    let read = context(&s, &p, "frame", json!({})).await;
+    assert_eq!(read["notes"][0]["virtualPathMissing"], true, "{read}");
+    assert_eq!(read["notes"][0]["replies"][0]["text"], "ok");
+    s.batch(&p, 3, "back", json!([title])).await;
+    let read = context(&s, &p, "frame", json!({})).await;
+    assert!(
+        read["notes"][0].get("virtualPathMissing").is_none(),
+        "{read}"
+    );
+    let r = s
+        .batch(&p, 4, "del", json!([{"op":"delete_subtree","id":"card"}]))
+        .await;
+    assert_eq!(r["deletedNoteIds"], json!(["v"]), "{r}");
+}

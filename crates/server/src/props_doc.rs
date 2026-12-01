@@ -53,7 +53,6 @@ fn render() -> String {
     out.push_str(
         "\n## Notes\n\n\
          - \"Required\" keys may come from a text style through `styleId` instead of being authored.\n\
-         - Root frames need a numeric `width`; `height` is a number or, with row/column, `\"hug\"`.\n\
          - Text color is `fill`; a container's background is `fill`; corner rounding is `radius`.\n\
          - `update_node` replaces the whole `layout` object (unless `merge:true`): resend `mode` with the other layout keys.\n\
          - `links` targets are root frame IDs checked at the end of the batch; `flowStart` goes on \
@@ -61,12 +60,12 @@ fn render() -> String {
          - Text wrap collapses ASCII spaces/tabs and preserves LF; NBSP and narrow NBSP remain nonbreaking. Leading/trailing paragraph spaces (also in `text` overrides) are dropped (`TEXT_SPACE_COLLAPSED`); indent with parent padding or gap. Long ordinary words break at graphemes. `textWrap:nowrap` preserves LF and can overflow fixed boxes.\n\
          - Text widths use ceil 1/64px; line y is the alphabetic baseline with font metrics and half-leading. Source text is preserved; lines contain transformed display text.\n\
          - Map letterSpacing to CSS px, textAlign to text-align, textTransform to text-transform on authored text, maxLines to line-clamp (ellipsis) or max-height+overflow:hidden (clip); decoration is continuous (skip-ink:none). Glyph diagnostics prove cmap mappings, not shaping.\n\
-         - Paint maps to CSS: `radius` arrays to `border-radius` (overlapping radii scale together), linear/radial `fill` to `linear-gradient`/`radial-gradient` (premultiplied alpha), `shadow` to `box-shadow`. SVG export keeps radii and gradients; shadow and stroke are omitted with `SVG_SHADOW_NOT_EXPORTED`/`SVG_STROKE_NOT_EXPORTED`.\n\
+         - Paint maps to CSS: `radius` arrays to `border-radius` (overlapping radii scale together), linear/radial `fill` to `linear-gradient`/`radial-gradient` (premultiplied alpha), `shadow` to `box-shadow`. SVG export keeps radii and gradients and omits shadow/stroke (`SVG_SHADOW_NOT_EXPORTED`/`SVG_STROKE_NOT_EXPORTED`).\n\
          - Not supported: blur, conic gradients, gradient or shadow on text, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
     );
     out.push_str(&animations::section());
     out.push_str(&instances::section());
-    out.push_str("\n## Interaction states\n\n`states` declares hover, pressed, focus and disabled as flat objects of fill, opacity, radius, stroke and shadow (box kinds), with the same token/style references as resting props. No state inherits another or changes children. `update_node` replaces the entire states object; {} clears it. State strokes paint after layout, even inside strokes: resting borders reserve space. A state shadow replaces all resting layers; [] clears them. No font weight. Read statesMode:resolved and map declared variants to CSS pseudo-classes. Hover animations need one explicit keyframe; there is no `to` property or implicit states.hover target.\n");
+    out.push_str("\n## Interaction states\n\n`states` declares hover, pressed, focus and disabled as flat objects of fill, opacity, radius, stroke and shadow (box kinds), with the same token/style references as resting props. No state inherits another or changes children. `update_node` replaces the entire states object; {} clears it. State strokes paint after layout, even inside ones: resting borders reserve space. A state shadow or stroke replaces all resting layers; [] clears them. No font weight. Read statesMode:resolved and map declared variants to CSS pseudo-classes. Hover animations need one explicit keyframe; there is no `to` property or implicit states.hover target.\n");
     out
 }
 

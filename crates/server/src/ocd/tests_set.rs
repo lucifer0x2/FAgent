@@ -75,6 +75,31 @@ fn a_partial_stroke_merges_and_a_full_one_replaces() {
         ops(r##"@set card stroke={"color":"#000"}"##),
         vec![replaced(json!({"stroke":{"color":"#000"}}))]
     );
+    // A list is one whole value; `[]` clears every stroke.
+    assert_eq!(
+        ops(r##"@set card stroke=[{"color":"#000"},{"color":"#f00","width":2}]"##),
+        vec![replaced(
+            json!({"stroke":[{"color":"#000"},{"color":"#f00","width":2}]})
+        )]
+    );
+    assert_eq!(
+        ops("@set card stroke=[]"),
+        vec![replaced(json!({"stroke":[]}))]
+    );
+    // Positional arrays keep their old meaning: a partial array patches, per-side colors work.
+    assert_eq!(
+        ops(r##"@set card stroke=["#000",2]"##),
+        merged(json!({"stroke":{"color":"#000","width":2}}))
+    );
+    assert_eq!(
+        ops(r##"@set card stroke=["#f00","#0f0"],2"##),
+        merged(json!({"stroke":{"color":["#f00","#0f0"],"width":2}}))
+    );
+    // A lone reference object is a positional color that patches, not a stroke list.
+    assert_eq!(
+        ops(r#"@set card stroke=[{"tokenId":"line"}]"#),
+        merged(json!({"stroke":{"color":{"tokenId":"line"}}}))
+    );
 }
 
 #[test]

@@ -48,7 +48,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId` → ProjectRef. The URL accepts a project ID or slug.
 - `POST /projects` with `{slug,name}` → ProjectRef with `privacy_status: "private"`. Local only.
 - `PATCH /projects/:projectId` with `{privacy_status}` → updated ProjectRef. Local only. The authored revision stays the same. The equivalent MCP tool is `update_project` with `{projectId,privacy_status}`.
-- `GET /projects/:projectId/snapshot` → HTTP snapshot with `schemaVersion`, `projectId`, `slug`, `name`, `revision`, `privacy_status`, `nodes`, `tokens`, `styles`, `assets`, `fonts`, `notes`, `retention`, `truncated:false`. Notes: `{id,nodeId,text,author?,resolved?,replies?}` (see `docs/SERVER.md` "Notes"). Nodes: `{id,parentId,sortKey,kind,props}`; `sortKey` is a number (integer sibling index), not a string. Authored data is not replaced by computed data.
+- `GET /projects/:projectId/snapshot` → HTTP snapshot with `schemaVersion`, `projectId`, `slug`, `name`, `revision`, `privacy_status`, `nodes`, `tokens`, `styles`, `assets`, `fonts`, `notes`, `retention`, `truncated:false`. Notes: `{id,nodeId,virtualPath?,text,author?,resolved?,replies?}` (see `docs/SERVER.md` "Notes"); `virtualPath` is set when the note was written on a virtual ID (`card/title` is stored as `nodeId:"card"`, `virtualPath:"title"`). Nodes: `{id,parentId,sortKey,kind,props}`; `sortKey` is a number (integer sibling index), not a string. Authored data is not replaced by computed data.
   - `?nodeFormat=rows` opts into `nodeFormat:"rows-v1"` with `nodeColumns:["id","parentId","sortKey","kind","props","extra"]`. Each node becomes an array in that order. `parentId` remains nullable. The trailing `extra` object, when present, contains additional top-level node fields. All other snapshot fields use the default representation.
   - Both formats return a strong, format-specific `ETag` on GET and HEAD. Visibility changes the ETag even if the authored revision stays the same. Cache control is `private, no-cache` locally and `no-store` on the public listener. A matching `If-None-Match` returns a bodyless `304 Not Modified` after authoritative project lookup and access checks. IDs and slugs for the same project select the same representation. See [HTTP snapshot cache](MOKA-SNAPSHOT-CACHE.md#http-snapshot-response-cache).
 - `GET /projects/:projectId/events?cursor=<projectId>:<revision>` → SSE. Durable `commit` event data `{projectId,revision,changedIds}`, SSE id `<projectId>:<revision>`. `reset_required` data `{projectId,currentRevision,reason}`. `scene_ready` includes `{projectId,revision,sceneKey,jobId}`. Heartbeats are comments. Last-Event-ID also accepted. Register before snapshot/read durable log to avoid a gap; replay after cursor.
@@ -58,7 +58,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - Project and workspace SSE send `project_visibility_changed` with `{}` and
   no cursor ID when the visible list may change. The public listener suppresses
   private project hints and ends streams whose project becomes private.
-- `GET /projects/:projectId/scene?frameId=...&revision=...&width=...&height=...&theme=default&state=default` → RenderJob below. This is a read request for a computed representation and may enqueue bounded work. Scene revision must exactly match requested revision. Old unavailable snapshot returns `REVISION_UNAVAILABLE` with `currentRevision` (only the latest revision can be read or rendered).
+- `GET /projects/:projectId/scene?frameId=...&revision=...&width=...&height=...&theme=default&state=default` → RenderJob below. This is a read request for a computed representation and may enqueue bounded work. Scene revision must exactly match requested revision. Another revision returns `REVISION_UNAVAILABLE` with `currentRevision`: this route and `POST /projects/:projectId/exports` serve the latest revision only. MCP `render_frame` and explicit-revision reads rebuild an earlier revision within a bounded window (Task 39; `SERVER.md`); outside it the error also carries `oldestRevision`.
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
@@ -66,7 +66,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -109,6 +109,27 @@ The first rule with `viewport.width <= maxWidth` supplies the complete layout.
 Above all thresholds, the base layout applies. Every rule is validated in all
 themes and follows the same wrap guards. Render, preview and `inspect_layout`
 share the computed scene for the same revision, viewport, theme and state.
+
+Every node except pages may set `responsive` (Task 58) to up to eight
+`{maxWidth, props}` entries with the same thresholds and selection rule: at the
+selected frame's render viewport width, the first entry with `viewport.width <=
+maxWidth` patches the node's `visible`, `x`, `y`, `width`, `height`, `minWidth`,
+`maxWidth`, `minHeight` and `maxHeight` (same values and token refs as the base
+keys; other keys stay base). It is a media query, not a container query. Scene
+input preparation (`fagent_scene_input::frame_input`) applies it once and drops
+the key, so the layout crate, every renderer and export see plain props; the
+scene root ignores its own list when it is a page child (its box is the viewport);
+a nested frame rendered alone applies it. A non-empty list on a
+non-component root frame is rejected (`[]` passes); component roots and page-level
+instances (scene roots when rendered alone) may carry one, but page-level component root
+entries never set `x`/`y` (each instance places itself), nor do a page-level
+instance's. Storage runs the size checks (definite axes for percentages, fill
+inside hug, min/max, wrap minima) at every width interval defined by the node's
+and its ancestors' thresholds, naming the width in the message; like render, it
+never applies the list of a page child (a scene root), while an instance placed
+inside a frame is checked with its root list applied. Reads keep the authored
+list in `props` and the resolved base plus list in `resolvedProps`; viewport
+reads show the effect in computed bounds.
 
 Viewer addresses use `/?project=<projectId>&page=<pageId>&frame=<frameId>[&node=<nodeId>]`.
 All query values are percent-encoded stable IDs, including virtual IDs with `/`.
@@ -174,7 +195,7 @@ independent. Snapshot database `schemaVersion:4` is separate from scene/API
 representation schema 1.
 
 Components are authored `frame` nodes with `props.component:{name}`. An authored
-`instance` is a leaf with `componentId`, optional sizing/position/name/visibility,
+`instance` has `componentId`, optional sizing/position/name/visibility,
 root paint and `layout` keys (`INSTANCE_KEYS`, including `states` and `clip`) and
 `overrides` keyed by master descendant ID or `<nestedInstanceId>/<descendantId>`,
 limited to `OVERRIDE_KEYS` (paint, text, visibility, `states`, `clip`, text paint,
@@ -182,6 +203,17 @@ sizing and `layout` keys; no font keys or position). The lists are in [Component
 and renderer receive ordinary frames and stable virtual children
 `<instanceId>/<masterChildId>`. Virtual children are read-only. Snapshot and bundle
 data always retain authored references, never the expanded tree.
+
+Slots (Task 59): a master descendant frame with `slot:true` (empty in the master) is a
+slot. The authored children of an instance are its slot content: each carries
+`slotId` naming a slot of that instance's master and keeps its authored ID. Two parents
+apply. Authored reads (snapshot, outline, subtree, reference context) report the
+authored `parentId`, the instance. The expansion (scenes, the engine input,
+`instances:"expand"` context, `inspect_layout`, `find_nodes`) reports the placed parent
+`<instanceId>/<slotId>`, which is read-only like every virtual node; create slot
+content with `parentId` set to the instance. Instance `childCount` and
+`computed.children` count virtual nodes only. An instance inside a master cannot have
+children yet (`VALIDATION_FAILED`, `parentId`).
 
 `get_design_context` defaults to `instances:"reference"`: scoped instances remain
 leaves, `components` lists each needed master definition once as a cursor entry
@@ -191,8 +223,9 @@ page; a page without definitions has no `components` key), and optional instance
 of instances listed within `depth` (all instances without `depth`) plus every
 master nested inside them; so `depth:0` lists none. `instances:"expand"` returns the virtual tree and its computed bounds.
 The mode is part of cursor identity. Compact resources include dependencies of both
-master definitions and placed overrides. Outline/subtree expose reference leaves
-with `componentId` and expanded `childCount`; virtual IDs can be read directly.
+master definitions and placed overrides. Outline/subtree expose instances with
+`componentId`, the virtual `childCount` and their slot content as authored children;
+virtual IDs can be read directly.
 `find_nodes` retains authored instance kinds. It also takes `instances` (default
 `"reference"`): reference searches authored nodes and reports matches it skipped inside
 instances as `skippedInstanceMatches`; virtual nodes still match when a `nodeId` scope
@@ -202,6 +235,7 @@ Cycles, nesting beyond 8 levels and an expanded project above 200,000 nodes fail
 before commit. `COMPONENT_IN_USE` returns `count` and at most 20 `instanceIds`;
 virtual mutations return `INSTANCE_CHILD_READONLY`. Component subtrees cannot use
 links, flow starts or animations. Master updates invalidate scenes at the new revision.
+Notes may name virtual IDs; they are stored on the authored instance with `virtualPath`.
 Expansion retains master-root and descendant interaction states; an instance and its
 overrides merge `states` per state. Opt-in `resolvedStates` also applies
 to reference component definitions. See [Components and instances](COMPONENTS.md).
@@ -284,7 +318,9 @@ context. Queue rejection can be retried directly. Existing scene cache,
 render pixel/node limits, queue and active-job/worker deadlines apply. Cold
 requests currently pay for PNG generation as well as layout/measurement.
 
-Commit/idempotency retention is currently lifetime, with no pruning or GC.
+Commit/idempotency retention is currently lifetime, with no pruning or GC. Commits also keep
+per-commit before-images (database schema 6, Task 39) for the project lifetime; past
+revisions are readable only within the rewind window (1,000 commits, 64 MiB).
 SSE detects malformed/foreign/ahead cursors, replay gaps and broadcast overflow
 and requests an authoritative snapshot reset. Backup/import/restore are Rust
 storage APIs documented in `BACKUP.md`; no corresponding MCP tool is advertised.

@@ -1,7 +1,7 @@
 //! Scripted batches for the delta-rule cases: each passes through or ends in a state
 //! only end-of-batch rules see. Deep chains with a subtree moved past depth 128 (and
 //! often back), links to frames created later in the batch, masters unmarked and marked
-//! again, and batches with several end-of-batch errors.
+//! again, batches with several end-of-batch errors, and filled slots.
 use super::random_cases::MASTERS;
 use super::random_ops::{Gen, Pool};
 use fagent_node_memory::Operation;
@@ -11,7 +11,7 @@ use serde_json::json;
 impl Gen<'_> {
     /// A short batch built to pass through or end in a state only end-of-batch rules see.
     pub(super) fn scripted(&mut self, pool: &mut Pool) -> Vec<Operation> {
-        match self.rng.below(6) {
+        match self.rng.below(7) {
             0 | 1 => self.deep_move(pool),
             2 => {
                 let mut ops = self.link_then_create(pool);
@@ -19,7 +19,8 @@ impl Gen<'_> {
                 ops
             }
             3 | 4 => self.unmark_and_mark(pool),
-            _ => (0..3).map(|_| self.several(pool)).collect(),
+            5 => (0..3).map(|_| self.several(pool)).collect(),
+            _ => self.filled_slot(pool),
         }
     }
 
@@ -130,5 +131,58 @@ impl Gen<'_> {
                 merge: true,
             },
         }
+    }
+
+    /// A slot frame in a master, an instance of it on a root frame and a child (with a
+    /// child of its own) filling the slot, with sizes that hold in most placements.
+    fn filled_slot(&mut self, pool: &mut Pool) -> Vec<Operation> {
+        self.counter += 1;
+        let n = self.counter;
+        let master = MASTERS[self.rng.below(3)];
+        let widths = [json!("fill"), json!("50%"), json!(6), json!("hug")];
+        let mut width = || widths[self.rng.below(4)].clone();
+        let (slot, child, grandchild) = (width(), width(), width());
+        let frame = self.pick_of(pool, &[NodeKind::Frame]);
+        let create = |id: String, kind: NodeKind, parent: String, props| Operation::CreateNode {
+            id,
+            kind,
+            parent_id: Some(parent),
+            props,
+            index: None,
+        };
+        let ops = vec![
+            create(
+                format!("sl{n}"),
+                NodeKind::Frame,
+                master.into(),
+                json!({"slot": true, "width": slot, "height": 6, "layout": {"mode": "row"}}),
+            ),
+            create(
+                format!("si{n}"),
+                NodeKind::Instance,
+                frame,
+                json!({"componentId": master}),
+            ),
+            create(
+                format!("sc{n}"),
+                NodeKind::Frame,
+                format!("si{n}"),
+                json!({"slotId": format!("sl{n}"), "width": child, "height": 4}),
+            ),
+            create(
+                format!("scc{n}"),
+                NodeKind::Rectangle,
+                format!("sc{n}"),
+                json!({"width": grandchild, "height": 2}),
+            ),
+        ];
+        for (id, kind) in [
+            ("sl", NodeKind::Frame),
+            ("si", NodeKind::Instance),
+            ("sc", NodeKind::Frame),
+        ] {
+            pool.nodes.push((format!("{id}{n}"), kind));
+        }
+        ops
     }
 }

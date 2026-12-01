@@ -104,7 +104,7 @@ fn build() -> Vec<Tool> {
         (
             "get_outline",
             vec!["projectId"],
-            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here to find the page or frame ID for a scoped read; depth:1 lists every page with its root frames. properties adds props with only those authored keys. Instances are leaves with componentId and childCount.",
+            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here to find the page or frame ID for a scoped read; depth:1 lists every page with its root frames. properties adds props with only those authored keys. Instances: componentId, childCount and slot children.",
         ),
         (
             "get_subtree",
@@ -132,7 +132,7 @@ fn build() -> Vec<Tool> {
             properties["statesMode"] = json!({"enum":["none","resolved"]});
             description.push_str(" statesMode:resolved adds resolvedStates with only visual overrides differing from default; none (default) omits it.");
             description.push_str(" animated lists animation refs and triggers across the frame, including explicit triggerNodeId. If animatedTruncated is true, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
-            description.push_str(" notes lists the intent notes on the frame, its descendants and ancestors: open (default), all (adds resolved:true ones) or none; absent when there are none.");
+            description.push_str(" notes lists the intent notes on the frame, its descendants and ancestors: open (default), all (adds resolved:true ones) or none; absent when none.");
             description.push_str(" compact:true (default false) shrinks the read: resolvedProps keep only keys whose resolved value differs from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, closed over style and alias/theme references (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
             description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) enqueue cached render jobs without waiting. Repeat the same read when computed.status is pending; ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. Pending/failed comparisons return reflow:null.");
         }
@@ -151,8 +151,8 @@ fn build() -> Vec<Tool> {
     for (name, purpose) in [
         ("list_tokens", "Named design tokens and their per-theme values: the system behind the token references in authored props."),
         ("list_styles", "Named styles and the properties each one sets, as referenced by authored props."),
-        ("list_assets", "Image and binary asset metadata. Bytes are fetched over the HTTP resource URL; local paths are never returned."),
-        ("list_fonts", "Font metadata that text nodes reference by ID, including the bundled font_bundled."),
+        ("list_assets", "Image and binary asset metadata; bytes are at the HTTP resource URL, never a local path."),
+        ("list_fonts", "Font metadata text nodes reference by ID, incl. the bundled font_bundled."),
     ] {
         add(
             name,

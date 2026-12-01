@@ -26,11 +26,7 @@ pub(crate) fn paint<P: Painter>(
     }
     let bounds = geometry::rect(&n.bounds);
     let radius = geometry::corners(n);
-    let edges = n
-        .stroke
-        .as_ref()
-        .filter(|s| s.align == "inside")
-        .and_then(|_| stroke::edges(n));
+    let edges = stroke::inside_edges(n);
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
     let shadows = n.shadow.iter().zip(cached.shadows).rev();
     let mut layers = 0;

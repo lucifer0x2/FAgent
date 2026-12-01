@@ -8,8 +8,9 @@
 //! each instance's copy of a master node resolve on its own, and accepting a batch must
 //! equal `Candidate::validate`, which checks every copy. It covers the closure's
 //! instances, never the whole project. Errors are the full validator's; when a batch
-//! has several, the first reported may differ (task rule 6).
-use super::{affected::Affected, expand::expand, facts, graph, Facts};
+//! has several, the first reported may differ (task rule 6). Members inside unchanged
+//! slot content are checked last, by the slot pass in [`enclosed`].
+use super::{affected::Affected, enclosed, expand::expand, facts, graph, Facts};
 use crate::bench_phase::{count, time};
 use crate::validate::instance_checks::{check_expanded, check_instance_node};
 use crate::validate::Lookup;
@@ -46,6 +47,9 @@ pub(super) fn check(
             check_one(after, node, expanded, themes)?;
         }
         Ok(())
+    })?;
+    time("delta.slots", || {
+        enclosed::check(after, &affected.enclosed, themes, (room, max_nodes))
     })?;
     Ok(next)
 }

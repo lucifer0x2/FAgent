@@ -125,7 +125,7 @@ fn load<C: GenericClient>(
             }
         }
     }
-    sort(&mut snapshot);
+    crate::past::sort(&mut snapshot);
     Ok((snapshot, binaries))
 }
 
@@ -150,22 +150,8 @@ fn header(project: projects::ProjectRow) -> Snapshot {
     }
 }
 
-/// The public entity order, independent of input order.
-pub(super) fn sort(snapshot: &mut Snapshot) {
-    snapshot
-        .nodes
-        .sort_by(|a, b| (&a.parent_id, a.sort_key, &a.id).cmp(&(&b.parent_id, b.sort_key, &b.id)));
-    // SQL text ordering follows the database locale; public arrays use Rust's
-    // bytewise order regardless of how PostgreSQL was initialized.
-    snapshot.tokens.sort_by(|a, b| a.id.cmp(&b.id));
-    snapshot.styles.sort_by(|a, b| a.id.cmp(&b.id));
-    snapshot.assets.sort_by(|a, b| a.id.cmp(&b.id));
-    snapshot.fonts.sort_by(|a, b| a.id.cmp(&b.id));
-    snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
-}
-
 /// Asset status follows its binary; an asset-backed font follows its asset.
-/// Bundled fonts keep their stored status. Requires `sort` first.
+/// Bundled fonts keep their stored status. Requires `past::sort` first.
 pub(super) fn apply_readiness(snapshot: &mut Snapshot, binaries: &Binaries) {
     for asset in &mut snapshot.assets {
         asset.status = if binaries.contains(&asset.content_hash) {

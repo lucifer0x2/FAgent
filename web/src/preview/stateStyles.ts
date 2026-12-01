@@ -10,6 +10,7 @@ import {
   insetDeclarations,
   changed,
   nodeDeclarations,
+  sceneStrokes,
   strokeDeclarations,
   type Declarations,
 } from "./paintStyle.ts";
@@ -25,8 +26,8 @@ export const STATE_SELECTORS: [StateName, string][] = [
 
 export interface StateStyles {
   css: string;
-  /** Nodes whose stroke overlay is needed by the default scene or by some state. */
-  strokeIds: Set<string>;
+  /** Stroke overlays per node: the most strokes in the default scene or any state. */
+  strokeCounts: Map<string, number>;
   /** Nodes whose inset-shadow overlay is needed by the default scene or by some state. */
   insetIds: Set<string>;
   /** Nodes that differ in at least one state, per state. */
@@ -45,11 +46,37 @@ const rule = (selector: string, declarations: Declarations) => {
   return body ? `${selector}{${body}}` : "";
 };
 
-function nodeRules(selector: string, base: SceneNode, state: SceneNode) {
-  const stroke = changed(
-    strokeDeclarations(base.stroke, base.radius ?? 0, base.bounds),
-    strokeDeclarations(state.stroke, state.radius ?? 0, state.bounds),
-  );
+/** A state stroke list replaces the resting one: per overlay index, write every declaration
+ * once one differs. Once any index differs, every overlay the state does not use, up to
+ * `overlays` (the node's most strokes in any scene), gets `display:none`, so an overlay
+ * only another state shows stays hidden while both states match. */
+function strokeRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  overlays: number,
+) {
+  const [from, to] = [sceneStrokes(base), sceneStrokes(state)];
+  const rules: string[] = [];
+  const used = Math.max(from.length, to.length);
+  for (let k = 0; k < used; k++) {
+    const next = strokeDeclarations(to[k], state.radius ?? 0, state.bounds);
+    const before = strokeDeclarations(from[k], base.radius ?? 0, base.bounds);
+    if (Object.keys(changed(before, next)).length)
+      rules.push(rule(`${selector}>.oc-stroke-${k}`, next));
+  }
+  if (!rules.length) return rules;
+  for (let k = used; k < overlays; k++)
+    rules.push(rule(`${selector}>.oc-stroke-${k}`, { display: "none" }));
+  return rules;
+}
+
+function nodeRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  overlays: number,
+) {
   return [
     rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
     rule(
@@ -57,13 +84,7 @@ function nodeRules(selector: string, base: SceneNode, state: SceneNode) {
       changed(boxDeclarations(base), boxDeclarations(state)),
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
-    // A stroke replaces the whole stroke object: write every declaration once one differs.
-    Object.keys(stroke).length
-      ? rule(
-          `${selector}>.oc-stroke`,
-          strokeDeclarations(state.stroke, state.radius ?? 0, state.bounds),
-        )
-      : "",
+    ...strokeRules(selector, base, state, overlays),
   ].filter(Boolean);
 }
 
@@ -71,11 +92,18 @@ export function stateStyles(
   base: Scene,
   states: Partial<Record<StateName, Scene>>,
 ): StateStyles {
-  const strokeIds = new Set(
-    base.nodes.filter((n) => n.stroke).map((n) => n.id),
-  );
+  const strokeCounts = new Map<string, number>();
+  const count = (node: SceneNode) => {
+    const n = sceneStrokes(node).length;
+    if (n > (strokeCounts.get(node.id) ?? 0)) strokeCounts.set(node.id, n);
+  };
+  base.nodes.forEach(count);
   const insetIds = new Set(base.nodes.filter(hasInset).map((n) => n.id));
   const byId = new Map(base.nodes.map((node) => [node.id, node]));
+  // Overlay counts over every state first: a state hides the overlays it leaves unused,
+  // including those only another state shows.
+  for (const [name] of STATE_SELECTORS)
+    for (const node of states[name]?.nodes ?? []) if (byId.has(node.id)) count(node);
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
   for (const [name, condition] of STATE_SELECTORS) {
@@ -85,12 +113,12 @@ export function stateStyles(
     for (const node of scene.nodes) {
       const resting = byId.get(node.id);
       if (!resting) continue;
-      if (node.stroke) strokeIds.add(node.id);
       if (hasInset(node)) insetIds.add(node.id);
       const rules = nodeRules(
         `${nodeSelector(node.id)}${condition}`,
         resting,
         node,
+        strokeCounts.get(node.id) ?? 0,
       );
       if (rules.length) {
         ids.push(node.id);
@@ -99,5 +127,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeIds, insetIds, changedIds };
+  return { css: css.join("\n"), strokeCounts, insetIds, changedIds };
 }

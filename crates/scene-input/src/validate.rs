@@ -27,10 +27,12 @@ mod prop_keys;
 mod properties;
 mod quad;
 mod refs;
+mod responsive;
 mod root_size;
 mod scope;
 mod scoped;
 mod shadow;
+mod slots;
 mod states;
 mod stroke;
 pub mod structural;
@@ -47,6 +49,7 @@ pub use duplicate::{
 pub use font_references::{referenced_font_ids, FontReferences};
 pub use index::NodeIndex;
 pub use lookup::{reference_keys, Lookup};
+pub use notes::resolve_note_anchor;
 pub use refs::{
     resolved_expanded_nodes, resolved_nodes, resolved_nodes_for_theme, resolved_tokens_for_theme,
 };

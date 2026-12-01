@@ -2,15 +2,19 @@
 //! own props and an `overrides.<id>` patch apply to the master node they change.
 use serde_json::{Map, Value};
 
-/// The props of an instance's expanded root: the master root's props without `component`,
-/// patched by the instance's own props (all but `componentId` and `overrides`).
+/// The props of an instance's expanded root: the master root's props without `component`
+/// (and `slotId`, its own placement), patched by the instance's own props (all but `componentId`, `overrides`
+/// and `slotId`).
 /// `None` when either side is not an object.
 pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Value> {
     let mut root = master.clone();
-    root.as_object_mut()?.remove("component");
+    let master_root = root.as_object_mut()?;
+    master_root.remove("component");
+    master_root.remove("slotId");
     let mut patch = instance.as_object()?.clone();
     patch.remove("componentId");
     patch.remove("overrides");
+    patch.remove("slotId");
     merge_props(&mut root, &patch);
     Some(root)
 }
@@ -87,9 +91,10 @@ mod tests {
 
     #[test]
     fn root_props_drop_component_and_instance_only_keys() {
-        let master = json!({"component":{"name":"B"},"fill":"#000","layout":{"mode":"row"}});
+        let master = json!({"component":{"name":"B"},"slotId":"s","fill":"#000",
+            "layout":{"mode":"row"}});
         let instance = json!({"componentId":"m","overrides":{"t":{"text":"x"}},
-            "layout":{"padding":4}});
+            "slotId":"body","layout":{"padding":4}});
         assert_eq!(
             instance_root_props(&master, &instance).unwrap(),
             json!({"fill":"#000","layout":{"mode":"row","padding":4}})

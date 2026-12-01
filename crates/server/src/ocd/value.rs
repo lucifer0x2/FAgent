@@ -78,13 +78,7 @@ pub fn index(raw: &Token) -> Result<Value> {
 /// An override target: a master descendant ID, or IDs joined by `/` through nested
 /// instances (`btn/label`).
 pub fn override_target(token: &Token) -> Result<String> {
-    let valid = token.text.split('/').all(|segment| {
-        !segment.is_empty()
-            && segment
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    });
-    if valid {
+    if id_path(&token.text) {
         Ok(token.text.clone())
     } else {
         Err(token.error(format!(
@@ -92,6 +86,29 @@ pub fn override_target(token: &Token) -> Result<String> {
             token.text
         )))
     }
+}
+
+/// A note anchor: a node ID, or a virtual node ID (`card/title`, an instance ID and an
+/// override-target path under it).
+pub fn node_ref(token: &Token) -> Result<String> {
+    if id_path(&token.text) {
+        Ok(token.text.clone())
+    } else {
+        Err(token.error(format!(
+            "Invalid node ID `{}`; use letters, digits, _ and -, or a virtual ID joined by / (card/title)",
+            token.text
+        )))
+    }
+}
+
+/// Non-empty ID segments (letters, digits, `_` and `-`) joined by `/`.
+fn id_path(text: &str) -> bool {
+    text.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
 }
 
 /// A resource or node ID: letters, digits, `_` and `-`.

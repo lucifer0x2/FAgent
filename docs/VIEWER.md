@@ -145,7 +145,8 @@ the scene once at 1:1 with `drawScene` when a job arrives: that offscreen canvas
 pipeline and stays byte-identical to the worker PNG, which is what the acceptance run compares.
 Each node paints fill, then image or text; a node's `stroke` paints after its whole subtree
 (`renderer/stroke.ts`), under ancestor clips and opacity but not its own clip, so an outside
-stroke of a clipping frame stays visible.
+stroke of a clipping frame stays visible. The engine paints `extraStrokes` the same way, each
+over the previous one, and counts each entry as one paint for group opacity.
 `npm --prefix web run test:zoom` measures sharpness against a `drawScene` reference mid-gesture
 and at rest, canvas allocation, and frame cost on 800×600, 1440×900 and 2880×1800 fixtures.
 
@@ -337,7 +338,9 @@ See `docs/URL-NAVIGATION.md` for verification and the navigation contract.
 Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-RESEARCH.md](VELLO-GPU-RENDERER-RESEARCH.md)).
 Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
-the HTML preview uses CSS `border-style: dashed`.
+the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
+`stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
+entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
 
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
 same). `?renderer=canvas2d` (or `localStorage["fagent.renderer"] = "canvas2d"`) keeps Canvas2D,

@@ -23,6 +23,7 @@ fn lazy_scope_index_is_reused_and_its_full_metadata_fits_admission_reservation()
         .map(|i| Note {
             id: format!("note{i}"),
             node_id: "page".into(),
+            virtual_path: None,
             text: "Intent".into(),
             author: None,
             resolved: false,

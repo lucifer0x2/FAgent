@@ -41,10 +41,18 @@ pub(super) fn rules(layout: &Map<String, Value>) -> Result<Vec<&Map<String, Valu
     Ok(rules)
 }
 
-pub(super) fn wraps(layout: &Value) -> bool {
-    let wrap = |rule: &Value| rule["wrap"] == true;
-    wrap(layout)
-        || layout["breakpoints"]
-            .as_array()
-            .is_some_and(|entries| entries.iter().any(|entry| wrap(&entry["layout"])))
+/// The rule `layout` applies at viewport `width`: the first breakpoint whose `maxWidth`
+/// is at or above it, else the base (`None`: above every threshold).
+pub(super) fn at(layout: &Value, width: Option<u32>) -> &Value {
+    let applies = |entry: &&Value, width: u32| {
+        entry["maxWidth"]
+            .as_u64()
+            .is_some_and(|max| u64::from(width) <= max)
+    };
+    width
+        .and_then(|width| {
+            let entries = layout["breakpoints"].as_array()?;
+            entries.iter().find(|entry| applies(entry, width))
+        })
+        .map_or(layout, |entry| &entry["layout"])
 }

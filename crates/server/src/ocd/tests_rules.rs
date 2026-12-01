@@ -72,6 +72,38 @@ fn default_note_ids_depend_on_node_and_text_and_stay_valid() {
 }
 
 #[test]
+fn note_on_virtual_id() {
+    assert_eq!(
+        ops("@note card/title id=n1 \"why\"\n@note-set n1 node=card/btn/label"),
+        vec![
+            json!({"op":"create_note","id":"n1","nodeId":"card/title","text":"why"}),
+            json!({"op":"update_note","id":"n1","nodeId":"card/btn/label"}),
+        ]
+    );
+    for bad in [
+        "@note card//title \"why\"",
+        "@note-set n1 node=card/ \"why\"",
+    ] {
+        let message = compile(bad).unwrap_err().message;
+        assert!(message.starts_with("Invalid node ID"), "{message}");
+    }
+    // Note IDs themselves stay plain IDs.
+    assert!(compile("@reply n/1 \"ok\"").is_err());
+}
+
+#[test]
+fn note_auto_id_has_no_slash() {
+    let id = ops("@note card/title \"why\"")[0]["id"].clone();
+    let id = id.as_str().unwrap();
+    assert!(
+        id.starts_with("note-card-title-") && !id.contains('/'),
+        "{id}"
+    );
+    // The hash keeps the raw ID: `card/title` and `card-title` get different notes.
+    assert_ne!(note_id("card/title", "why"), note_id("card-title", "why"));
+}
+
+#[test]
 fn dotted_descendant_keys_use_node_shorthands() {
     let source = "page#p\n  use#a input ph.r=8 ph.stroke=#fff,2 ph.fill=$pri ph.text=42 ph.p=4\n";
     assert_eq!(
@@ -150,4 +182,23 @@ fn source_cap_counts_utf8_bytes() {
     let (line, _, message) = at(&source);
     assert_eq!(line, 2);
     assert!(message.contains("UTF-8 bytes"), "{message}");
+}
+
+/// Slot content (Task 59): lines indented under a `use` are its children, and their size
+/// defaults are not inferred from the instance (its slot's layout is unknown here).
+#[test]
+fn lines_under_a_use_fill_its_slots_without_size_defaults() {
+    let compiled = ops(
+        "page#p\n  comp#dlg 200x100 col\n    frame#body slot=true w=fill\n  frame#root 400x300 col\n    use#d dlg\n      text#t slotId=body \"Hi\"\n      frame#n slotId=7 10x10\n",
+    );
+    assert_eq!(compiled[2]["props"], json!({"slot":true,"width":"fill"}));
+    assert_eq!(
+        compiled[5],
+        json!({"op":"create_node","id":"t","kind":"text","parentId":"d",
+            "props":{"text":"Hi","slotId":"body"}})
+    );
+    assert_eq!(compiled[6]["props"]["slotId"], "7");
+    // Under a column frame the same text gets a fill width.
+    let framed = ops("page#p\n  frame#root 400x300 col\n    text#t \"Hi\"\n");
+    assert_eq!(framed[2]["props"]["width"], "fill");
 }

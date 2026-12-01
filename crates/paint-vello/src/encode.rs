@@ -286,7 +286,7 @@ impl Encoder<'_> {
         let units = usize::from(own)
             + usize::from(n.kind == "text" && n.lines.len() > 1)
             + usize::from(n.decoration.is_some())
-            + usize::from(stroke::edges(n).is_some())
+            + stroke::painted(n)
             + n.shadow.len();
         units >= 2
             || units

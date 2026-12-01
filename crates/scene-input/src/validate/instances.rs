@@ -1,24 +1,25 @@
 //! Component graph, override shape and authored/virtual write boundaries.
 use super::instance_checks::{check_expanded, check_instance_node};
 use super::Candidate;
-use crate::{instances::expand, *};
+use crate::{instances::expand_placed, *};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Candidate {
     /// Component graph, expansion and instance checks of every node; nothing to
-    /// check when no instance or master exists.
+    /// check when no instance, master or slot key exists.
     pub(super) fn validate_instances(&self, themes: &BTreeSet<String>) -> Result<()> {
-        if !self
-            .nodes
-            .values()
-            .any(|n| n.kind == NodeKind::Instance || n.props.get("component").is_some())
-        {
+        if !self.nodes.values().any(|n| {
+            n.kind == NodeKind::Instance
+                || ["component", "slot", "slotId"]
+                    .iter()
+                    .any(|key| n.props.get(key).is_some())
+        }) {
             return Ok(());
         }
         let has_instances = self.nodes.values().any(|n| n.kind == NodeKind::Instance);
         self.instance_graph()?;
-        let expanded = crate::bench_phase::time("validate.instances.expand", || {
-            expand(&self.nodes.values().cloned().collect::<Vec<_>>())
+        let (expanded, content) = crate::bench_phase::time("validate.instances.expand", || {
+            expand_placed(&self.nodes.values().cloned().collect::<Vec<_>>())
         })?;
         let order: Vec<_> = expanded.iter().map(|node| node.id.clone()).collect();
         let placed: BTreeMap<_, _> = expanded.into_iter().map(|n| (n.id.clone(), n)).collect();
@@ -28,15 +29,21 @@ impl Candidate {
         if has_instances {
             // The bounded expander rejects direct/indirect cycles and depth explosions.
             // Preserve the expander's authored-ID/depth-first order, rather than
-            // BTreeMap's virtual-ID order, for failure precedence.
-            let order = order.iter().map(|id| &placed[id]).filter(|n| {
-                n.id.contains('/')
-                    || self
-                        .nodes
-                        .get(&n.id)
-                        .is_some_and(|n| n.kind == NodeKind::Instance)
-            });
-            check_expanded(self, &placed, order, themes)?;
+            // BTreeMap's virtual-ID order, for failure precedence. Slot content is
+            // checked where it is placed.
+            let order: Vec<&Node> = order
+                .iter()
+                .map(|id| &placed[id])
+                .filter(|n| {
+                    n.id.contains('/')
+                        || content.contains(&n.id)
+                        || self
+                            .nodes
+                            .get(&n.id)
+                            .is_some_and(|n| n.kind == NodeKind::Instance)
+                })
+                .collect();
+            check_expanded(self, &placed, order.into_iter(), themes)?;
         }
         Ok(())
     }
@@ -63,7 +70,7 @@ impl Candidate {
         {
             return Err(StorageError::new(
                 "INSTANCE_CHILD_READONLY",
-                &format!("Virtual children are read-only; update_node {instance} props.overrides"),
+                &format!("Virtual children are read-only; update_node {instance} props.overrides, or fill a slot: create_node parentId {instance} with props.slotId"),
             ));
         }
         Ok(())

@@ -1,7 +1,8 @@
 //! Note directives, one per note operation: `@note nodeId "text" [id=] [author=]` creates,
 //! `@reply noteId "text" [author=]` appends a reply, `@note-set noteId ["text"]
 //! [resolved=true|false] [node=nodeId]` edits, `@resolve noteId` closes and `@note-del noteId`
-//! deletes. The quoted text may come before or after the attributes.
+//! deletes. The quoted text may come before or after the attributes. `@note` and `node=` take
+//! a node ID or a virtual node ID (`card/title`), stored on its instance.
 use super::auto_id::{cut, hash};
 use super::directives::{only_positional, token_of};
 use super::error::Result;
@@ -11,9 +12,11 @@ use super::value;
 use serde_json::{json, Map, Value};
 
 pub fn operation(d: &DirectiveStmt) -> Result<Value> {
+    if d.name.text == "note" {
+        return create(d, value::node_ref(&d.positional[0])?);
+    }
     let target = value::id(&d.positional[0])?;
     Ok(match d.name.text.as_str() {
-        "note" => create(d, target)?,
         "reply" => {
             let (text, attrs) = read(d, &["author"])?;
             let text = text.ok_or_else(|| d.name.error("@reply needs a quoted text"))?;
@@ -81,7 +84,8 @@ fn read(d: &DirectiveStmt, allowed: &[&str]) -> Result<(Option<Value>, Map<Strin
 
 fn attribute(key: &str, raw: &Token) -> Result<Value> {
     match key {
-        "id" | "node" => Ok(json!(value::id(raw)?)),
+        "id" => Ok(json!(value::id(raw)?)),
+        "node" => Ok(json!(value::node_ref(raw)?)),
         "resolved" => match value::scalar(raw)? {
             flag @ Value::Bool(_) => Ok(flag),
             _ => Err(raw.error("resolved takes true or false")),
@@ -91,11 +95,13 @@ fn attribute(key: &str, raw: &Token) -> Result<Value> {
 }
 
 /// `note-<nodeId>-<hash of nodeId and text>`: the same note gets the same ID in any batch,
-/// different notes on one node differ, and a long node ID is cut so the ID fits 128 chars.
+/// different notes on one node differ, and a long node ID is cut so the ID fits 128 chars;
+/// the `/` of a virtual node ID becomes `-` (note IDs take no `/`).
 pub fn note_id(node: &str, text: &str) -> String {
     let digest = hash(&[node, text]) >> 16;
+    let node_part = node.replace('/', "-");
     format!(
         "note-{}-{digest:012x}",
-        cut(node, 128 - "note--".len() - 12)
+        cut(&node_part, 128 - "note--".len() - 12)
     )
 }

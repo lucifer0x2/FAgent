@@ -1,4 +1,5 @@
-//! Box stroke: authored input (one value or 4 sides) and the normalized scene form.
+//! Box stroke: authored input (one value or 4 sides, one stroke or a list) and the
+//! normalized scene form.
 use crate::util::{err, finite};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -140,5 +141,47 @@ impl StrokeInput {
         } else {
             [0.0; 4]
         }
+    }
+}
+
+/// Most strokes one node takes; the scene carries the first and up to 3 `extraStrokes`.
+pub const MAX_STROKES: usize = 4;
+
+/// Authored `stroke`: one stroke, or a list painted in order, bottom first. A single object
+/// serializes exactly as before, so existing inputs keep their hash (`sourceSceneKey`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StrokeProp {
+    // `Many` first: a derived struct also deserializes from a JSON array. An array that is
+    // not a list of strokes (`["#000", 2]`) still falls back to a positional `One`, as a
+    // direct `StrokeInput` read did before lists; scene-input rejects it on stored paths.
+    Many(Vec<StrokeInput>),
+    One(StrokeInput),
+}
+
+impl StrokeProp {
+    pub fn entries(&self) -> &[StrokeInput] {
+        match self {
+            Self::Many(v) => v,
+            Self::One(s) => std::slice::from_ref(s),
+        }
+    }
+    pub(crate) fn check(&self) -> Result<(), super::LayoutError> {
+        if self.entries().len() > MAX_STROKES {
+            return Err(err("Invalid stroke"));
+        }
+        self.entries().iter().try_for_each(StrokeInput::check)
+    }
+    /// Per-side maximum of the inside entries' widths: entries overlap at the edge.
+    pub fn inside_insets(&self) -> [f32; 4] {
+        self.entries().iter().fold([0.0; 4], |acc, s| {
+            let w = s.inside_insets();
+            std::array::from_fn(|i| acc[i].max(w[i]))
+        })
+    }
+    /// The scene `stroke` (first painted entry) and `extraStrokes` (the other painted ones).
+    pub fn scene(&self) -> (Option<SceneStroke>, Vec<SceneStroke>) {
+        let mut painted = self.entries().iter().filter_map(StrokeInput::scene);
+        (painted.next(), painted.collect())
     }
 }

@@ -12,6 +12,11 @@ pub(super) fn for_scope(nodes: &[(&Node, usize)]) -> Value {
             || layout["breakpoints"]
                 .as_array()
                 .is_some_and(|entries| entries.iter().any(|entry| stack(&entry["layout"])))
+            // Per-node breakpoint patches change bounds with the viewport.
+            || (*depth > 0
+                && node.props["responsive"]
+                    .as_array()
+                    .is_some_and(|entries| !entries.is_empty()))
             || (*depth > 0
                 && ["width", "height"].into_iter().any(|key| {
                     node.props[key]

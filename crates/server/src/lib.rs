@@ -26,6 +26,7 @@ mod snapshot_http;
 mod state;
 mod svg;
 mod text_diagnostics;
+mod url_fetch;
 mod viewer_auth;
 mod viewer_origin;
 mod viewer_privacy;
@@ -39,6 +40,7 @@ pub use http::router;
 pub use jobs::ExportRetention;
 pub use public_viewer::PublicViewer;
 pub use state::{AppState, Config};
+pub use url_fetch::UrlImport;
 
 /// Names of the published MCP tools in `tools/list` order, so tests and tooling compare against
 /// the catalog instead of a hardcoded count.

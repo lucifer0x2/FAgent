@@ -354,6 +354,30 @@ fn duplicates_guard_both_pages_and_never_add_roots() {
     assert_eq!(check(moved, &["p1"]), unsupported);
 }
 
+/// A note on a virtual node (`instance/label2`) is anchored to its instance, so the
+/// instance's page (`p1`) is the one to guard, not the master's.
+#[test]
+fn scoped_virtual_note_uses_instance_page() {
+    let (before, ..) = fixture();
+    let engine = engine();
+    let project = engine.load(before.clone()).unwrap();
+    let check = |operations: Value, pages: &[&str]| {
+        let operations = ops(operations);
+        let prepared = ready(project.begin(before.revision, &operations));
+        let request = request(&before, before.revision, &operations);
+        let pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
+        public(guard::check(&prepared, &request, &pages, &[])).map_err(|e| e["code"].clone())
+    };
+    let unsupported = Err(json!("SCOPED_OPERATION_UNSUPPORTED"));
+    let create = json!([{"op":"create_note","id":"n2","nodeId":"instance/label2","text":"x"}]);
+    assert_eq!(check(create.clone(), &["p1"]), Ok(()));
+    assert_eq!(check(create.clone(), &["p2"]), unsupported);
+    assert_eq!(check(create, &["library"]), unsupported);
+    let moved = json!([{"op":"update_note","id":"note","nodeId":"instance/nested/label"}]);
+    assert_eq!(check(moved.clone(), &["p2"]), unsupported);
+    assert_eq!(check(moved, &["p1", "p2"]), Ok(()));
+}
+
 #[test]
 fn guard_golden_matrix_matches_the_memory_guard() {
     let (before, unrelated, overlapping) = fixture();

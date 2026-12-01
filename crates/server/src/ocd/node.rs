@@ -18,7 +18,8 @@ pub struct Open {
     pub anchor: String,
     pub children: usize,
     pub siblings: Siblings,
-    /// The container's layout, or `None` under `@in`, whose stored parent is not known here.
+    /// The container's layout, or `None` under `@in` (stored parent unknown here) and
+    /// under `use` (its children fill master slots).
     pub parent: Option<Parent>,
     /// The `@in` line: its children name their own IDs, and it must have at least one.
     pub within: Option<super::lexer::Token>,
@@ -138,7 +139,9 @@ pub fn create(node: NodeStmt, stack: &mut Vec<Open>, batch: &mut Batch) -> Resul
         anchor,
         children: 0,
         siblings: Siblings::default(),
-        parent: Some(Parent::of(&props)),
+        // Slot content under a `use` takes its layout from a master slot, unknown here,
+        // so no size defaults are written (as under `@in`).
+        parent: (node.kind != Kind::Use).then(|| Parent::of(&props)),
         within: None,
         comp: node.kind == Kind::Comp,
         page: node.kind == Kind::Page,

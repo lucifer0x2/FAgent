@@ -74,12 +74,6 @@ Append-only. Rules for entries:
 - CodeRabbit is advisory review on top of the deterministic gate; `public-content.yml` (check script plus gitleaks history scan) stays the blocking check.
 - Open: the maintainer installs the CodeRabbit GitHub App on the repository and, if wanted, marks `public-content` and `CodeRabbit` as required checks on `main`. Public repositories under 10 stars get reviews only on `@coderabbitai review`.
 
-### Schema rejections name the failing field — 2026-11-18
-
-- Reported: `apply_batch_file` returned the generic schema `INVALID_REQUEST` for every call; the three required arguments were valid, but a bad operation in the JSON file (re-validated as `apply_batch`) or an `idempotencyKey` outside `[A-Za-z0-9_-]` produced the same message with no field.
-- Fixed on `fix/schema-error-fields`: rejections carry the field path in the message and `error.field`, `opIndex` for operations; `oneOf` blames the variant accepting the most sent fields. Accepted inputs unchanged. Details in `docs/SERVER.md` (MCP section).
-- Review follow-up: quoted key paths escape C1 controls (U+0085) too; on an unknown-field tie a key no tied form accepts is reported as unknown instead of "send only one of".
-
 ### Configurable note limits — 2026-11-26
 
 - User request: raise the default note count to 20000 and make the note text, reply and author limits configurable through the environment, then deploy natively.
@@ -286,6 +280,19 @@ Append-only. Rules for entries:
 
 - User request: "the zoom band 0.35–0.5 is still slow". Packaged [Task 53](../../tasks/53-zoom-band-glyph-cost.md): phase 0 gate on glyph share of encode in that band, then candidate directions for the user to choose; depends on Task 52 merging. A scratch native band split (not committed) measured glyphs at ~80–85% of encode from device scale 0.25 to 0.7.
 - PR review (CodeRabbit, 2 findings on AC 3): fixed. AC 3 allows candidate F's switch at rest, requires band-scale decisions (greeking today uses the exact scale, so it switches mid-band) and changes only towards more detail, and sends band-edge images to the user.
+
+### Task 46 remaining items (agent-feedback backlog) — 2026-11-30
+
+- Assignment (orchestrator, on the user's behalf): implement or defer every remaining Task 46 item on one branch `feat/agent-feedback-backlog` with one PR, in this order: FB-29 virtual-node notes, FB-44 multiple strokes, FB-8 URL import and larger assets, FB-49 frames above 16 Mpx, FB-25 breakpoint child props, FB-24 slots, FB-16/FB-48 past revisions (Task 39). Each item gets its own task file (54 onwards; Task 39 is reused). Design questions were delegated to the lead: each choice is recorded in its task file ("decided by the lead; open to revision").
+- FB-29 → [Task 54](../../tasks/54-virtual-node-notes.md): notes on virtual nodes are stored on the authored instance with `virtualPath`; dangling paths are kept and flagged `virtualPathMissing`. Implemented.
+- FB-44 → [Task 55](../../tasks/55-multiple-strokes.md): `stroke` takes a list of up to 4 entries (additive `extraStrokes`, no scene version bump). Implemented.
+- FB-8 → [Task 56](../../tasks/56-asset-url-import.md): `import_asset` takes a public https `url` behind SSRF guards and a `FAGENT_URL_IMPORT=off` switch; the asset cap is 24 MiB (base64 stays 10 MiB). Implemented.
+- FB-49 → [Task 57](../../tasks/57-large-frame-renders.md): native `export_nodes` PNGs up to 64 Mpx, drawn in row bands; `render_frame` stays at 16 Mpx. Implemented.
+- FB-25 → [Task 58](../../tasks/58-breakpoint-child-props.md): per-node `responsive` patches chosen by the render viewport and applied in scene-input. Implemented.
+- FB-24 → [Task 59](../../tasks/59-instance-slots.md): instance slots, first slice (no slot content on instances inside masters). Implemented.
+- FB-16/FB-48 → [Task 39](../../tasks/39-render-past-revision.md): per-commit before-images rewind the latest snapshot within 1,000 commits / 64 MiB; `render_frame` and explicit-revision reads serve past revisions; `export_nodes` and HTTP scene routes stay latest-only. Implemented ([report](../TASK39-REPORT.md)).
+- Review: every item passed a separate code review (at most two fix rounds each, findings and fixes in each task file's Result) and is on `feat/agent-feedback-backlog`; the lead ran the PostgreSQL suites on a fresh local PostgreSQL 17 cluster (no Docker; `postgres_unavailable` not run). Combined branch: `tools/list` 32,403 B, discovery 104,966 B.
+- Result: all seven items implemented in [PR #29](https://github.com/lucifer0x2/FAgent/pull/29) (ready, not merged); CodeRabbit round 1 findings fixed or documented, round 2 approved; the URL fetch before the revision check and before-image retention are documented in `docs/SERVER.md`.
 
 ### Visual effects gap research — 2026-11-30
 

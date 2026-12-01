@@ -45,4 +45,6 @@ mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod strokes_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod tests;

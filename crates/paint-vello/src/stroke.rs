@@ -1,6 +1,8 @@
 //! CSS borders: an even-odd ring between the outer and inner rounded rects, and
 //! per-side colors as the ring clipped to each side's wedge (as Chrome draws them).
-//! A uniform stroke with `dash` is drawn by [`crate::dash`].
+//! A uniform stroke with `dash` is drawn by [`crate::dash`]. A node's strokes (`stroke`,
+//! then `extraStrokes`) are each placed at the node edge by their own align and painted
+//! in order, bottom first.
 use crate::color;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
@@ -18,19 +20,35 @@ pub(crate) struct Edges {
     pub k: [[f64; 2]; 4],
 }
 
-pub(crate) fn edges(n: &SceneNode) -> Option<Edges> {
-    let s = n.stroke.as_ref()?;
-    if !s.width.iter().any(|w| *w > 0.0) {
+/// The ring of stroke `s`, one of `n`'s strokes.
+pub(crate) fn edges(n: &SceneNode, s: &SceneStroke) -> Option<Edges> {
+    edges_for(n, s.width, &s.align)
+}
+
+/// How many of `n`'s strokes paint a ring (each one is a separate paint for group opacity).
+pub(crate) fn painted(n: &SceneNode) -> usize {
+    n.strokes()
+        .filter(|s| outer(n, s.width, &s.align).is_some())
+        .count()
+}
+
+/// The padding box edge of `n`: inside the widest inside stroke on each side.
+pub(crate) fn inside_edges(n: &SceneNode) -> Option<Edges> {
+    let mut inside = n.strokes().filter(|s| s.align == "inside").peekable();
+    inside.peek()?;
+    let width = inside.fold([0.0_f32; 4], |acc, s| {
+        std::array::from_fn(|i| acc[i].max(s.width[i]))
+    });
+    edges_for(n, width, "inside")
+}
+
+/// The outer rect of a ring with `width` and `align` on `n`, when it paints at all.
+fn outer(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Rect> {
+    if !width.iter().any(|w| *w > 0.0) {
         return None;
     }
-    let [t, r, b, l] = s.width.map(f64::from);
-    let f = match s.align.as_str() {
-        "outside" => 1.0,
-        "center" => 0.5,
-        _ => 0.0,
-    };
-    let k = [[l, t], [r, t], [r, b], [l, b]];
-    let radii = geometry::corners(n);
+    let [t, r, b, l] = width.map(f64::from);
+    let f = align_factor(align);
     let bounds = geometry::rect(&n.bounds);
     let outer = Rect::new(
         bounds.x0 - l * f,
@@ -38,6 +56,23 @@ pub(crate) fn edges(n: &SceneNode) -> Option<Edges> {
         bounds.x1 + r * f,
         bounds.y1 + b * f,
     );
+    (outer.width() > 0.0 && outer.height() > 0.0).then_some(outer)
+}
+
+fn align_factor(align: &str) -> f64 {
+    match align {
+        "outside" => 1.0,
+        "center" => 0.5,
+        _ => 0.0,
+    }
+}
+
+fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
+    let outer = outer(n, width, align)?;
+    let [t, r, b, l] = width.map(f64::from);
+    let f = align_factor(align);
+    let k = [[l, t], [r, t], [r, b], [l, b]];
+    let radii = geometry::corners(n);
     let outer_r: Radii = std::array::from_fn(|i| {
         if radii[i][0] > 0.0 {
             [radii[i][0] + k[i][0] * f, radii[i][1] + k[i][1] * f]
@@ -52,7 +87,7 @@ pub(crate) fn edges(n: &SceneNode) -> Option<Edges> {
             (outer_r[i][1] - k[i][1]).max(0.0),
         ]
     });
-    (outer.width() > 0.0 && outer.height() > 0.0).then_some(Edges {
+    Some(Edges {
         outer,
         inner,
         outer_r,
@@ -85,8 +120,8 @@ pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, c: Option<Color>, alpha: f3
     p.fill_path(&ring_path(e));
 }
 
-/// Painted after descendants, outside the node's own clip. Returns the number of
-/// layers pushed (dash clips, per-side wedge clips).
+/// Painted after descendants, outside the node's own clip: every stroke in order, bottom
+/// first. Returns the number of layers pushed (dash clips, per-side wedge clips).
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -94,23 +129,37 @@ pub(crate) fn paint<P: Painter>(
     alpha: f32,
     device_scale: f64,
 ) -> usize {
-    let Some(e) = edges(n) else {
+    n.strokes()
+        .zip(c.strokes.as_chunks::<4>().0)
+        .map(|(s, colors)| paint_one(p, n, s, colors, alpha, device_scale))
+        .sum()
+}
+
+/// One stroke; `colors` are its 4 parsed side colors.
+fn paint_one<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    s: &SceneStroke,
+    colors: &[Option<Color>],
+    alpha: f32,
+    device_scale: f64,
+) -> usize {
+    let Some(e) = edges(n, s) else {
         return 0;
     };
-    let s = n.stroke.as_ref().expect("edges require a stroke");
     if let Some(dash) = s.uniform_dash() {
         let w = f64::from(s.width[0]);
-        return crate::dash::paint(p, &e, c.strokes[0], w, dash, alpha, device_scale);
+        return crate::dash::paint(p, &e, colors[0], w, dash, alpha, device_scale);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
     let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
     let first = painted.next().expect("edges require a painted side");
     // Same strings, not same parsed colors: `#fff` and `#ffffff` still draw per side.
     if painted.all(|i| s.color[i] == s.color[first]) {
-        ring(p, &e, c.strokes[first], alpha);
+        ring(p, &e, colors[first], alpha);
         0
     } else {
-        sides(p, &e, s, c.strokes, alpha, device_scale)
+        sides(p, &e, s, colors, alpha, device_scale)
     }
 }
 

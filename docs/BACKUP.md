@@ -20,7 +20,9 @@ and SHA-256/byte length for each file.
 Import creates a new project ID at revision 0, preserving authored node, token,
 style, asset and font IDs/data/hashes. Commit/idempotency history is cleared, so a
 former key can be used for a new request. Restore preserves source identity,
-revision R and both histories. Retrying an original request with its original
+revision R and both histories, but sets every commit's before-images to NULL (bundle
+before-images are not validated): a restored project can rebuild only revision R and
+later ones (Task 39). Retrying an original request with its original
 project ID/base revision/key returns its recorded result. A new slug changes the
 folder and metadata slug only. Existing destination slugs and existing source
 identities in the same data root return `PROJECT_EXISTS`; no overwrite occurs.
@@ -48,8 +50,9 @@ Sans font/license accompany uploaded resources. Live unreferenced files and
 SQLite sidecars are excluded. Restored resource binaries reside in `assets/`;
 the built-in font also remains available from the bundled runtime.
 
-Bounds: 128 MiB archive, 64 MiB standalone DB, 10 MiB per asset/font, 2 MiB
-manifest, 4,096 non-manifest files. DB preflight caps nodes/styles at 200,000 each,
+Bounds: 128 MiB archive, 64 MiB standalone DB, 24 MiB per asset/font (10 MiB before
+Task 56: older servers reject bundles with larger assets), 2 MiB manifest, 4,096
+non-manifest files. DB preflight caps nodes/styles at 200,000 each,
 tokens at 4,096, asset rows at 4,093 and font rows at 4,096 before snapshot loading.
 File bytes reserve 2 MiB for manifest overhead; headers/final TAR must also fit
 the archive limit.
@@ -79,11 +82,13 @@ public projects.
 
 ## Migration policy
 
-Internal database schema 5 is separate from authored project schema 4 and layout
+Internal database schema 6 is separate from authored project schema 4 and layout
 input schema 1. Opening an older supported project upgrades before writer setup. Every step
 (schema 2 adds `retention_metadata`, schema 3 adds the `notes` table, and schema 4
 marks support for component/instance nodes without changing SQL columns, and
-schema 5 adds default-private project visibility) and the
+schema 5 adds default-private project visibility, and schema 6 adds the nullable
+`commits.before_json` before-images of Task 39; commits written earlier keep NULL, so
+past revisions before the upgrade cannot be rebuilt) and the
 project metadata/PRAGMA version change run in one transaction. Authored IDs,
 revision, binary references and idempotency history stay intact. Supported
 retention is commits from 1 and lifetime idempotency, without expiration.
@@ -91,14 +96,24 @@ retention is commits from 1 and lifetime idempotency, without expiration.
 SQL failure returns `MIGRATION_FAILED` and rolls back DDL/data/version changes.
 Resolve the failure before reopening; do not bypass it by editing versions.
 Future versions or disagreeing PRAGMA/metadata versions return
-`SCHEMA_UNSUPPORTED`. Bundle v1 accepts database schemas 1–5. It validates the exact
+`SCHEMA_UNSUPPORTED`. Bundle v1 accepts database schemas 1–6. It validates the exact
 schema for the declared version before upgrading only its private staging database;
 unexpected tables, views, triggers or mismatched versions remain rejected. Export
-always writes schema 5 and retains authored components, instance references and
+always writes schema 6, without before-images (export clears them in its private
+copy, so they never count toward the bundle size limit), and retains authored components, instance references and
 overrides; virtual children are never persisted. There is no public bundle route yet.
 Note rows are bounded by the server's note limit (20000 by default, `FAGENT_MAX_NOTES`), their JSON `id` must equal the row and each note must
-anchor to an existing node. The database schema upgrade is one-way:
-an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it. No downgrade or overwrite restore is provided.
+anchor to an existing node. An optional `virtualPath` (Task 54) must be 1–8 IDs joined by `/` on
+an instance anchor; it is checked for shape only, so a path a master edit left dangling
+still imports. No schema change: a binary from before Task 54 rejects a project or bundle that
+holds a `virtualPath` note (notes deny unknown fields); before rolling back, re-anchor
+(`update_note nodeId`) or delete those notes. Slot content (Task 59) is stored as ordinary
+node rows with `slot`/`slotId` props, with no schema change; a binary from before Task 59
+rejects a project or bundle that holds it (unknown keys, children of an instance), so
+before rolling back move that content out of its instances. The database schema upgrade is one-way:
+an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it, so rolling back only the
+binary cannot open an upgraded project (for example schema 6 under a schema-5 binary). Take a
+backup or export a bundle before upgrading. No downgrade or overwrite restore is provided.
 
 ## Executed verification
 

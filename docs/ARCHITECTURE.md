@@ -92,8 +92,12 @@ Choosing:
   quarter of the memory and a faster cold start. The raster is single-threaded and CPU-only
   (a GPU export, Task 34 phase 5, was not pursued: raster is not the bottleneck); the warm p95
   was slightly above Chromium's in this run.
+- `export_nodes` PNGs above 16 Mpx (up to 64 Mpx, so any frame at 2x) exist only on `vello`,
+  drawn in row bands and streamed into the PNG
+  ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
-  draws them solid.
+  draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
+  only the first (the scene's `stroke`; `extraStrokes` are ignored).
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
   match"), where a 1–2% difference (text up to ~6.6%) can count. It needs the Node worker,

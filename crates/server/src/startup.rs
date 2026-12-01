@@ -8,7 +8,8 @@ mod storage;
 use fagent_server::{ExportRetention, PublicViewer, RenderBackend};
 use fagent_storage::NoteLimits;
 use options::{
-    bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, viewer_overscan,
+    bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, url_import,
+    viewer_overscan,
 };
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
 pub use storage::StorageOptions;
@@ -18,6 +19,7 @@ pub const HELP: &str =
 [--public-viewer-port 3848 --public-viewer-origin https://machine.tailnet.ts.net]
 [--public-viewer-live-updates on|off]
 [--render-backend chromium|vello] [--export-ttl-secs SECONDS] [--export-budget-mib MIB]
+[--url-import on|off]
 RENDER_BACKEND defaults to the backend chosen at build time by FAGENT_RENDER_BACKEND (chromium
 unless the binary was built with vello). --render-backend overrides RENDER_BACKEND. chromium
 needs the Node worker runtime (worker/, renderer/dist, layout-step) in the workspace; a build
@@ -53,7 +55,10 @@ Export download files are kept in memory only, so a restart ends every download 
 --export-ttl-secs or FAGENT_EXPORT_TTL_SECS sets how long (default 86400, from 60 to 604800);
 --export-budget-mib or FAGENT_EXPORT_BUDGET_MIB sets their total size (default 512, from 48 to
 8192), evicting the oldest exports first, which can end a URL before its expiresAt. Each flag
-overrides its variable.";
+overrides its variable.
+import_asset can download one asset from a public https url (no private, loopback or link-local
+addresses). --url-import off or FAGENT_URL_IMPORT=off turns that off for servers that must not
+make outbound requests; the flag overrides the variable (default on).";
 
 pub struct Startup {
     pub storage: StorageOptions,
@@ -68,6 +73,8 @@ pub struct Startup {
     pub note_limits: NoteLimits,
     /// Export file lifetime and byte budget from the flags or `FAGENT_EXPORT_*`.
     pub export_retention: ExportRetention,
+    /// Whether `import_asset` accepts `url` (`--url-import`, `FAGENT_URL_IMPORT`; default on).
+    pub url_import: bool,
 }
 
 impl Startup {
@@ -85,6 +92,7 @@ impl Startup {
         let mut backend = None;
         let mut export_ttl = None;
         let mut export_budget = None;
+        let mut url_flag = None;
         let mut workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut args = env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -142,6 +150,12 @@ impl Startup {
                 "--export-ttl-secs" => {
                     export_ttl = Some(args.next().ok_or("--export-ttl-secs needs a number")?)
                 }
+                "--url-import" => {
+                    url_flag = Some(
+                        switch(&args.next().ok_or("--url-import needs on or off")?)
+                            .ok_or("--url-import must be on or off")?,
+                    )
+                }
                 "--export-budget-mib" => {
                     export_budget = Some(args.next().ok_or("--export-budget-mib needs a number")?)
                 }
@@ -153,6 +167,7 @@ impl Startup {
         let viewer_overscan = viewer_overscan()?;
         let note_limits = note_limits::note_limits()?;
         let export_retention = export_retention::export_retention(export_ttl, export_budget)?;
+        let url_import = url_import(url_flag)?;
         let port = match port {
             Some(port) => port,
             None => env_port()?,
@@ -200,6 +215,7 @@ impl Startup {
             viewer_overscan,
             note_limits,
             export_retention,
+            url_import,
         }))
     }
 }

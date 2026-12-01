@@ -299,3 +299,33 @@ async fn schema_rejections_name_the_failing_field() {
         "{items}"
     );
 }
+
+/// Note anchors take virtual node IDs (`card/title`); other characters still fail the
+/// schema. A virtual ID that passes the schema reaches validation.
+#[tokio::test]
+async fn note_node_id_accepts_virtual_rejects_bad_chars() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let call = |op: Value| {
+        let args = json!({"projectId":p,"idempotencyKey":"k","operations":[op]});
+        let s = &s;
+        async move { s.call("apply_batch", args).await["error"].clone() }
+    };
+    for op in [
+        json!({"op":"create_note","id":"n1","nodeId":"card/title","text":"x"}),
+        json!({"op":"update_note","id":"n1","nodeId":"card/btn/label"}),
+    ] {
+        let error = call(op.clone()).await;
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{op}: {error}");
+    }
+    for op in [
+        json!({"op":"create_note","id":"n1","nodeId":"card/ti tle","text":"x"}),
+        json!({"op":"update_note","id":"n1","nodeId":"card.title"}),
+    ] {
+        let error = call(op.clone()).await;
+        assert_eq!(error["code"], "INVALID_REQUEST", "{op}: {error}");
+        assert_eq!(error["field"], "operations[0].nodeId", "{op}: {error}");
+    }
+    let note_id = json!({"op":"create_note","id":"n/1","nodeId":"card","text":"x"});
+    assert_eq!(call(note_id).await["code"], "INVALID_REQUEST");
+}

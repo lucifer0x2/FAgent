@@ -72,11 +72,16 @@ pub(super) fn apply_mode(
     let persisted = {
         let _phase = crate::bench_phase::Span::new("persist");
         let rows = prepared.rows();
-        memory_write::written(&rows)
-            .and_then(|written| {
+        let images = crate::bench_phase::time("history.before_images", || {
+            crate::past::BeforeImages::from_rows(prepared.before(), &rows).encode()
+        });
+        images
+            .and_then(|images| Ok((images, memory_write::written(&rows)?)))
+            .and_then(|(images, written)| {
                 let (key, envelope) = (&request.idempotency_key, &envelope);
+                let images = images.as_deref();
                 transaction::persist(
-                    &mut db, &id, revision, written, key, &hash, envelope, &result, None,
+                    &mut db, &id, revision, written, key, &hash, envelope, &result, None, images,
                 )
             })
             .and_then(|()| tx.commit().map_err(sql))

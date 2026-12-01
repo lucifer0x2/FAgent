@@ -116,7 +116,7 @@ async fn states_real_png_pixels_cache_diagnostics_and_no_layout_shift() {
         if state == "focus" {
             assert_eq!(
                 job["scene"]["nodes"][1]["stroke"]["width"],
-                json!([8, 4, 6, 2])
+                json!([8., 4., 6., 2.])
             );
         }
         if state == "pressed" {

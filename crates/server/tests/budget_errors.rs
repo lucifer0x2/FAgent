@@ -1,5 +1,6 @@
-//! FB-13/FB-49: pixel budget failures state the limit; FB-16/FB-48: revision failures name the
-//! latest revision. Runs on the native backend, so no render worker is needed.
+//! FB-13/FB-49: pixel budget failures state the limit and native exports go up to 64 Mpx
+//! (Task 57); FB-16/FB-48: revision failures name the latest revision. Runs on the native
+//! backend, so no render worker is needed.
 #[allow(dead_code)]
 mod native_support;
 use native_support::Server;
@@ -74,10 +75,59 @@ async fn render_and_export_budget_errors_state_the_numbers() {
             json!({"projectId":p,"nodeIds":["huge"],"settings":[{"scale":4}]}),
         )
         .await;
+    // Task 57: a native export PNG may hold 64,000,000 px (drawn in bands above 16,000,000).
     let error = &export["exports"][0]["error"];
     assert_eq!(error["code"], "PIXEL_BUDGET", "{export}");
-    assert_eq!(error["maxScale"], 1.9);
+    assert_eq!(error["maxScale"], 3.8);
+    assert_eq!(error["maxPixels"], 64_000_000);
     assert_eq!(error["requestedPixels"], 70_560_000);
+}
+
+/// Task 57 (FB-49): the 1440×6000 frame that render_frame refuses at 2x exports at 2x on the
+/// native backend, drawn in bands; every row, seams included, has the expected fill.
+#[tokio::test]
+async fn a_frame_above_16_mpx_exports_in_bands() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    assert_eq!(s.batch(&p, 0, design()).await["committedRevision"], 1);
+    let args = json!({"projectId":p,"nodeIds":["long"],"settings":[{"scale":2}]});
+    let export = loop {
+        let export = s.call("export_nodes", args.clone()).await;
+        if export["exports"][0]["status"] != "pending" {
+            break export;
+        }
+    };
+    let file = &export["exports"][0]["files"][0];
+    assert_eq!(export["exports"][0]["status"], "ready", "{export}");
+    assert_eq!(
+        (&file["width"], &file["height"], &file["scale"]),
+        (&json!(2880), &json!(12000), &json!(2.0))
+    );
+    let bytes = s
+        .client
+        .get(file["url"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(file["bytes"], bytes.len());
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes.to_vec()))
+        .read_info()
+        .unwrap();
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut rgba).unwrap();
+    assert_eq!((info.width, info.height), (2880, 12000));
+    // The 2100 px red square covers the top 4200 device rows; the white frame the rest.
+    let (red, white) = ([0xef, 0x44, 0x44, 0xff], [0xff; 4]);
+    for (y, row) in rgba.chunks(2880 * 4).enumerate() {
+        let expected = if y < 4200 { red } else { white };
+        assert_eq!(row[..4], expected, "row {y}");
+        if y >= 4200 {
+            assert!(row.chunks(4).all(|px| px == white), "row {y}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -85,29 +135,41 @@ async fn revision_errors_name_the_latest_revision() {
     let s = Server::start().await;
     let p = s.project().await;
     assert_eq!(s.batch(&p, 0, design()).await["committedRevision"], 1);
-    let check = |value: &Value| {
+    let error_of = |value: &Value, text: &str| {
         let error = &value["error"];
         assert_eq!(error["code"], "REVISION_UNAVAILABLE", "{value}");
         assert_eq!(error["currentRevision"], 1, "{value}");
-        assert!(error["message"]
-            .as_str()
-            .unwrap()
-            .contains("only the latest revision (1)"));
+        assert_eq!(error["field"], "revision", "{value}");
+        assert!(error["message"].as_str().unwrap().contains(text), "{value}");
+        error.clone()
+    };
+    // Task 39: render_frame and reads rebuild past revisions; a revision outside the
+    // window names the usable range.
+    let window = |value: &Value| {
+        let error = error_of(value, "revisions 0–1 can be read or rendered");
+        assert_eq!(error["oldestRevision"], 0, "{value}");
     };
     let mut args = render("long", 320, 200, 1.0);
-    args["revision"] = json!(0);
-    check(&enqueue(&s, &p, args).await);
+    args["revision"] = json!(2);
+    window(&enqueue(&s, &p, args).await);
+    window(
+        &s.call(
+            "get_subtree",
+            json!({"projectId":p,"nodeId":"long","revision":2}),
+        )
+        .await,
+    );
+    // export_nodes and the HTTP scene routes serve the latest revision only.
+    let check = |value: &Value| {
+        error_of(
+            value,
+            "only the latest revision (1) can be read or rendered by this tool",
+        );
+    };
     check(
         &s.call(
             "export_nodes",
             json!({"projectId":p,"nodeIds":["huge"],"revision":0}),
-        )
-        .await,
-    );
-    check(
-        &s.call(
-            "get_subtree",
-            json!({"projectId":p,"nodeId":"long","revision":0}),
         )
         .await,
     );

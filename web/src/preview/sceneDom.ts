@@ -4,7 +4,8 @@
  * and the shared renderer helpers. Element per node:
  *   .oc-node[data-oc-id]  position, size, opacity; animated translate/scale/rotate/opacity
  *     .oc-box             fill (background, or text colour), radius, clip; content + children
- *     .oc-stroke          border overlay after the subtree, outside the node's own clip
+ *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
+ *                         own clip, bottom first (`stroke`, then `extraStrokes`)
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
@@ -12,6 +13,7 @@ import type { Resources, Scene, SceneNode } from "../../../renderer/types";
 import {
   boxDeclarations,
   nodeDeclarations,
+  sceneStrokes,
   strokeDeclarations,
   insetDeclarations,
   type Declarations,
@@ -74,7 +76,7 @@ function imageContent(
 export function buildSceneDom(
   scene: Scene,
   resources: Resources,
-  strokeIds: Set<string>,
+  strokeCounts: Map<string, number>,
   insetIds: Set<string>,
 ): SceneDom {
   const root = document.createElement("div");
@@ -112,10 +114,11 @@ export function buildSceneDom(
       apply(inset,insetDeclarations(node)); box.append(inset);
     }
     element.append(box);
-    if (strokeIds.has(node.id)) {
+    const strokes = sceneStrokes(node);
+    for (let k = 0; k < (strokeCounts.get(node.id) ?? 0); k++) {
       const stroke = document.createElement("div");
-      stroke.className = "oc-stroke";
-      apply(stroke, strokeDeclarations(node.stroke, node.radius ?? 0, node.bounds));
+      stroke.className = `oc-stroke oc-stroke-${k}`;
+      apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds));
       element.append(stroke);
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);

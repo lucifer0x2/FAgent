@@ -5,7 +5,9 @@
 //! `guard_tests` pins its outcomes and results for every operation class, guarded
 //! page set and history shape in `guard_golden.json`.
 use crate::scoped::{coverage, index::PageIndex};
-use crate::{concurrent, BatchRequest, BatchResult, NodeKind, Operation, Result, StorageError};
+use crate::{
+    anchor_node, concurrent, BatchRequest, BatchResult, NodeKind, Operation, Result, StorageError,
+};
 use fagent_node_memory::Prepared;
 use fagent_scene_input::read_scope::ReadView;
 use serde_json::Value;
@@ -202,11 +204,14 @@ fn notes(
             Operation::ReplyNote { id, .. } | Operation::DeleteNote { id } => (id, None),
             _ => continue,
         };
-        // A requested anchor may be deleted later in the batch; its old page counts.
+        // A requested anchor may be deleted later in the batch; its old page counts. A
+        // virtual anchor (`card/title`) lies on its authored instance's page.
         let anchors = [
             before.note(id).map(|n| before.page(&n.node_id)),
             after.note(id).map(|n| after.page(&n.node_id)),
-            anchor.map(|node| after.page(node).or_else(|| before.page(node))),
+            anchor
+                .map(|node| anchor_node(node))
+                .map(|node| after.page(node).or_else(|| before.page(node))),
         ];
         for page in anchors.into_iter().flatten() {
             if !page.is_some_and(guarded) {

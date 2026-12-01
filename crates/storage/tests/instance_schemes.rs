@@ -229,3 +229,46 @@ fn an_empty_dash_override_clears_a_master_dash_through_a_merge_write() {
     let nodes = resolved_expanded_nodes(&p.snapshot().unwrap(), "default").unwrap();
     assert_eq!(props(&nodes, "two/box")["stroke"]["dash"], json!([6, 3]));
 }
+
+/// A stroke list replaces the master stroke whole; an object over a master list replaces
+/// the list (so it needs its own color); `[]` clears every stroke on that instance.
+#[test]
+fn stroke_list_overrides_replace_the_master_stroke_whole() {
+    let (_temp, _store, p) = setup();
+    p.apply_batch(request(&p, 0, "fixture", schemes::fixture()))
+        .unwrap();
+    let list = json!([{"color":"#000"},{"color":"#0f0","width":3,"align":"outside"}]);
+    let ops = vec![
+        update("one", true, json!({"overrides":{"box":{"stroke":list}}})),
+        update("two", true, json!({"overrides":{"box":{"stroke":[]}}})),
+    ];
+    p.apply_batch(request(&p, 1, "lists", ops)).unwrap();
+    let nodes = resolved_expanded_nodes(&p.snapshot().unwrap(), "default").unwrap();
+    assert_eq!(props(&nodes, "one/box")["stroke"], list);
+    assert_eq!(props(&nodes, "two/box")["stroke"], json!([]));
+
+    let (_temp, _store, p) = setup();
+    p.apply_batch(request(&p, 0, "fixture", schemes::fixture()))
+        .unwrap();
+    let mut one = props(&p.snapshot().unwrap().nodes, "one").clone();
+    one["overrides"]["box"]["stroke"] = json!({"dash":[4,2]});
+    let ops = vec![
+        update("box", true, json!({"stroke":list})),
+        update("one", false, one.clone()),
+    ];
+    let e = p.apply_batch(request(&p, 1, "no-color", ops)).unwrap_err();
+    assert_eq!(
+        e.field.as_deref(),
+        Some("props.overrides.box.stroke.color"),
+        "{e:?}"
+    );
+    one["overrides"]["box"]["stroke"] = json!({"color":"#00f"});
+    let ops = vec![
+        update("box", true, json!({"stroke":list})),
+        update("one", false, one),
+    ];
+    p.apply_batch(request(&p, 1, "object", ops)).unwrap();
+    let nodes = resolved_expanded_nodes(&p.snapshot().unwrap(), "default").unwrap();
+    assert_eq!(props(&nodes, "one/box")["stroke"], json!({"color":"#00f"}));
+    assert_eq!(props(&nodes, "two/box")["stroke"], list);
+}
