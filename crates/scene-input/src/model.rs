@@ -14,9 +14,9 @@ pub const MAX_ASSET_MIB: usize = MAX_ASSET_BYTES / (1024 * 1024);
 /// Assets one `import_assets` call commits as a single revision, and their total bytes.
 pub const MAX_IMPORT_ITEMS: usize = 50;
 pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
-/// Authored and expanded nodes per project. Only the Task24 benchmark feature raises it.
+/// Authored and expanded nodes per project. The Task24 benchmark feature raises it further.
 #[cfg(not(feature = "large-project-bench"))]
-pub const MAX_NODES: usize = 200_000;
+pub const MAX_NODES: usize = 1_000_000;
 #[cfg(feature = "large-project-bench")]
 pub const MAX_NODES: usize = 2_000_000;
 

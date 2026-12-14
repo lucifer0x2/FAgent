@@ -10,6 +10,7 @@ mod easing;
 mod font_face;
 mod font_references;
 mod index;
+mod indexed_lookup;
 mod instance_checks;
 mod instance_graph;
 mod instances;

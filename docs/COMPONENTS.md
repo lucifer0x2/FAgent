@@ -84,7 +84,7 @@ virtual-child scope reads that child directly.
 `instances:"expand"` (or a scope on the instance), effective overridden child text; its
 default `"reference"` skips virtual children and counts them in `skippedInstanceMatches`.
 Snapshot/bundle storage remains authored. Cycles/depth >8,
-invalid override kinds/refs and an expanded project >200,000 nodes are rejected
+invalid override kinds/refs and an expanded project >1,000,000 nodes are rejected
 atomically; deleting an in-use master returns `COMPONENT_IN_USE` with `count` and
 up to 20 `instanceIds`. No new MCP tool is added.
 

@@ -231,7 +231,7 @@ virtual IDs can be read directly.
 instances as `skippedInstanceMatches`; virtual nodes still match when a `nodeId` scope
 is on or inside the instance or `ids`/`parentId` name them. `"expand"` searches
 effective child text in every instance. The mode is part of cursor identity.
-Cycles, nesting beyond 8 levels and an expanded project above 200,000 nodes fail
+Cycles, nesting beyond 8 levels and an expanded project above 1,000,000 nodes fail
 before commit. `COMPONENT_IN_USE` returns `count` and at most 20 `instanceIds`;
 virtual mutations return `INSTANCE_CHILD_READONLY`. Component subtrees cannot use
 links, flow starts or animations. Master updates invalidate scenes at the new revision.

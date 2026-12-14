@@ -1,4 +1,5 @@
 //! Component graph, override shape and authored/virtual write boundaries.
+use super::indexed_lookup::IndexedCandidate;
 use super::instance_checks::{check_expanded, check_instance_node};
 use super::Candidate;
 use crate::{instances::expand_placed, *};
@@ -23,8 +24,10 @@ impl Candidate {
         })?;
         let order: Vec<_> = expanded.iter().map(|node| node.id.clone()).collect();
         let placed: BTreeMap<_, _> = expanded.into_iter().map(|n| (n.id.clone(), n)).collect();
+        // Slot checks ask for the children of every instance: one index, not a scan each.
+        let lookup = IndexedCandidate::new(self);
         for node in self.nodes.values() {
-            check_instance_node(self, node, &placed, themes)?;
+            check_instance_node(&lookup, node, &placed, themes)?;
         }
         if has_instances {
             // The bounded expander rejects direct/indirect cycles and depth explosions.
@@ -43,7 +46,7 @@ impl Candidate {
                             .is_some_and(|n| n.kind == NodeKind::Instance)
                 })
                 .collect();
-            check_expanded(self, &placed, order.into_iter(), themes)?;
+            check_expanded(&lookup, &placed, order.into_iter(), themes)?;
         }
         Ok(())
     }
