@@ -1,4 +1,5 @@
 use fagent_layout::{LayoutInput, Scene};
+use fagent_scene_input::read_scope::{ScopeIndex, ScopedSnapshot};
 use fagent_scene_input::{
     check_viewport, frame_input, scene_diagnostics, Node, ResolvedNodes, SceneOptions, Snapshot,
     StorageError,
@@ -6,6 +7,7 @@ use fagent_scene_input::{
 use fagent_text::{Font, FontSet, FontSetMeasurer, TextError};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, StorageError>;
 
@@ -107,9 +109,9 @@ impl SceneEngine {
         self.compute_with_diagnostics_resolved(snapshot, &resolve(snapshot, options)?, options)
     }
 
-    /// `compute_with_diagnostics` with the snapshot already resolved for `options.theme`:
-    /// resolving every node of a large project takes far longer than laying out one frame,
-    /// so callers computing several frames of one revision resolve it once.
+    /// `compute_with_diagnostics` with the frame already resolved for `options.theme`
+    /// (its own closure or the whole snapshot), so callers that also key or prepare fonts
+    /// for that frame resolve it once.
     pub fn compute_with_diagnostics_resolved(
         &self,
         snapshot: &Snapshot,
@@ -166,10 +168,18 @@ impl SceneEngine {
     }
 }
 
-/// The viewport budget check of `make_input`, then the snapshot resolved for its theme.
+/// The viewport budget check of `make_input`, then only the requested frame's closure
+/// resolved for its theme.
 fn resolve(snapshot: &Snapshot, options: &SceneOptions) -> Result<ResolvedNodes> {
     check_viewport(options.width, options.height, 1.0)?;
-    ResolvedNodes::new(snapshot, &options.theme)
+    trusted(snapshot).resolve_frame(&options.frame_id, &options.theme)
+}
+
+/// Scoped reads over a snapshot from the server's validated store. Every revision the
+/// browser receives passed full validation on commit and on load, so validating the whole
+/// project again here would only repeat that work (seconds at ~200k expanded nodes).
+pub(crate) fn trusted(snapshot: &Snapshot) -> ScopedSnapshot<'_> {
+    ScopedSnapshot::from_validated(snapshot, Arc::new(ScopeIndex::new(snapshot)))
 }
 
 /// `make_input` from nodes already resolved for `options.theme`.

@@ -93,7 +93,7 @@ pub trait Lookup {
     fn incoming_links(&self, target: &str) -> Vec<&str>;
 }
 
-fn sibling_order(nodes: &mut [&Node]) {
+pub(super) fn sibling_order(nodes: &mut [&Node]) {
     nodes.sort_by(|a, b| (a.sort_key, &a.id).cmp(&(b.sort_key, &b.id)));
 }
 
