@@ -26,8 +26,8 @@ pub struct FrameKey {
     pub error: Option<StorageError>,
 }
 
-/// One snapshot parse; each frame expands and resolves only its own closure. Snapshots
-/// come from the server's validated store, so the project is not validated again here.
+/// One snapshot parse; each frame checks its own ancestry and resolves only its own
+/// closure (`ScopedSnapshot::resolve_frame`), so one corrupt frame fails alone.
 pub fn frame_keys(
     snapshot: &Snapshot,
     frames: &[FrameKeyRequest],
@@ -39,6 +39,16 @@ pub fn frame_keys(
     frame_keys_with(snapshot, frames, theme, |frame_id| {
         scoped.resolve_frame(frame_id, theme)
     })
+}
+
+/// `frame_keys` with nodes already resolved for `theme`, every frame read from them.
+pub fn frame_keys_resolved(
+    snapshot: &Snapshot,
+    resolved: &ResolvedNodes,
+    frames: &[FrameKeyRequest],
+    theme: &str,
+) -> Result<Vec<FrameKey>> {
+    frame_keys_with(snapshot, frames, theme, |_| Ok(resolved))
 }
 
 /// `frame_keys` resolving each frame through `resolve`, for callers that keep resolved

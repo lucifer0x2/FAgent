@@ -50,12 +50,19 @@ impl ResolvedNodes {
         }
     }
 
+    /// `id` and its descendants in sibling order (pre-order). Iterative, and each node is
+    /// taken once, so a corrupt tree can neither recurse without bound nor loop.
     fn collect(&self, id: &str, out: &mut Vec<Node>) {
-        if let Some(&index) = self.first.get(id) {
-            out.push(self.all[index].clone());
-            for &child in self.children.get(id).into_iter().flatten() {
-                self.collect(&self.all[child].id, out);
+        let mut taken = HashSet::new();
+        let mut pending: Vec<usize> = self.first.get(id).copied().into_iter().collect();
+        while let Some(index) = pending.pop() {
+            if !taken.insert(index) {
+                continue;
             }
+            let node = &self.all[index];
+            out.push(node.clone());
+            let children = self.children.get(&node.id).into_iter().flatten().rev();
+            pending.extend(children.filter_map(|&child| self.first.get(&self.all[child].id)));
         }
     }
 }

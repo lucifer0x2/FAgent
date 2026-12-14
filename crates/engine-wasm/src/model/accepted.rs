@@ -1,7 +1,7 @@
 //! One accepted project revision: the snapshot the page sent, its read index and the
 //! frames resolved from it so far.
 use super::{Result, THEME};
-use fagent_scene_wasm::read_scope::{ScopeIndex, ScopedSnapshot};
+use fagent_scene_wasm::read_scope::{ScopeIndex, ScopedSnapshot, SharedResources};
 use fagent_scene_wasm::{ResolvedNodes, Snapshot};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,6 +13,8 @@ pub(super) struct Accepted {
     pub(super) snapshot: Snapshot,
     /// Node positions, children and instance users, built once per revision.
     index: Arc<ScopeIndex>,
+    /// Token, style, asset and font maps, built once per revision for every frame.
+    resources: SharedResources,
     /// Frames resolved at this revision by frame id; keys, fonts and compute of one frame
     /// share one pass. A frame resolves only its own closure (its subtree, the masters it
     /// uses and its ancestors), never the whole project: on a project with ~200k expanded
@@ -26,15 +28,17 @@ impl Accepted {
             project_id: snapshot.project_id.clone(),
             revision: snapshot.revision,
             index: Arc::new(ScopeIndex::new(&snapshot)),
+            resources: SharedResources::default(),
             snapshot,
             resolved: RefCell::default(),
         }
     }
 
-    /// Snapshots come from the server's validated store (full validation on commit and on
-    /// load), so they are read through the trusted scoped boundary without revalidating.
+    /// Scoped reads of this revision: each frame checks its own ancestry and resolves its
+    /// own closure (`resolve_frame`); the project is not validated as a whole here.
     fn scoped(&self) -> ScopedSnapshot<'_> {
         ScopedSnapshot::from_validated(&self.snapshot, Arc::clone(&self.index))
+            .with_resources(&self.resources)
     }
 
     /// This frame resolved for the engine theme, once per revision.

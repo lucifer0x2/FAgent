@@ -56,6 +56,10 @@ non-manifest files. DB preflight caps nodes/styles at 1,000,000 each,
 tokens at 4,096, asset rows at 4,093 and font rows at 4,096 before snapshot loading.
 File bytes reserve 2 MiB for manifest overhead; headers/final TAR must also fit
 the archive limit.
+The byte bounds bind well before the node count: authored rows take roughly
+250–300 bytes per node, so a 64 MiB standalone DB holds about 220–270k nodes, far
+below the 1,000,000-node project cap. Larger projects cannot be backed up or exported
+as a bundle until these byte bounds are raised.
 
 Import requires the exact manifest file set and verifies every hash/size. It
 rejects duplicate paths, absolute/relative traversal, backslashes, links,

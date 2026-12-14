@@ -175,9 +175,9 @@ fn resolve(snapshot: &Snapshot, options: &SceneOptions) -> Result<ResolvedNodes>
     trusted(snapshot).resolve_frame(&options.frame_id, &options.theme)
 }
 
-/// Scoped reads over a snapshot from the server's validated store. Every revision the
-/// browser receives passed full validation on commit and on load, so validating the whole
-/// project again here would only repeat that work (seconds at ~200k expanded nodes).
+/// Scoped reads of a snapshot the page received from the server. The whole project is
+/// not validated again (seconds at ~200k expanded nodes): `resolve_frame` checks the node
+/// cap and the frame's ancestry, and property validity is the server's (commit checks).
 pub(crate) fn trusted(snapshot: &Snapshot) -> ScopedSnapshot<'_> {
     ScopedSnapshot::from_validated(snapshot, Arc::new(ScopeIndex::new(snapshot)))
 }
