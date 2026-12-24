@@ -192,5 +192,7 @@ the work by you, as defined in the Apache-2.0 license, shall be dual licensed as
 any additional terms or conditions.
 
 Bundled fonts keep their own licenses: Noto Sans ([renderer/fonts/OFL.txt](renderer/fonts/OFL.txt))
-and the Lato test fixtures ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt)) are under
-the SIL Open Font License 1.1.
+and Lato ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt); test fixtures and the desktop
+app's UI) are under the SIL Open Font License 1.1. The desktop app's icons are a subset of Material
+Symbols under the Apache License 2.0
+([crates/desktop/assets/icons/LICENSE.txt](crates/desktop/assets/icons/LICENSE.txt)).
