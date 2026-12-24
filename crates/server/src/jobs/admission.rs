@@ -10,6 +10,29 @@ use fagent_storage::SharedSnapshot;
 use fagent_storage::Snapshot;
 use serde_json::{json, Value};
 
+/// Which existing record of the same work answers a request instead of a new job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reuse {
+    /// Any record, a failed one included: a context read reports it, never retries it.
+    Any,
+    /// Pending, or ready with its PNG: `render_frame`, exports and prerenders retry the rest.
+    Clean,
+    /// Pending, or ready with a computed scene, at any output scale and even when painting it
+    /// failed: `inspect_layout` reads bounds, which no scale or paint error changes.
+    Scene,
+}
+
+impl Reuse {
+    fn accepts(self, entry: &Entry, key: &str, scene: &str) -> bool {
+        let failed = entry.value["status"] == "failed";
+        match self {
+            Self::Any => entry.key == key,
+            Self::Clean => entry.key == key && !failed && entry.value.get("error").is_none(),
+            Self::Scene => entry.scene == scene && !failed && entry.value["kind"] != "export",
+        }
+    }
+}
+
 impl Jobs {
     /// Every frame validates against the same snapshot before any job is admitted.
     #[cfg(test)]
@@ -43,11 +66,11 @@ impl Jobs {
         table.expire_exports();
         let new = prepared
             .iter()
-            .filter(|p| table.cached(&p.key, true).is_none())
+            .filter(|p| table.cached(p, Reuse::Clean).is_none())
             .count();
         let promoted = prepared
             .iter()
-            .filter_map(|p| table.cached(&p.key, true))
+            .filter_map(|p| table.cached(p, Reuse::Clean))
             .filter(|entry| {
                 table
                     .queue
@@ -62,13 +85,13 @@ impl Jobs {
         }
         let keep: Vec<_> = prepared
             .iter()
-            .filter_map(|p| table.cached(&p.key, true))
+            .filter_map(|p| table.cached(p, Reuse::Clean))
             .filter_map(|entry| entry.value["jobId"].as_str().map(str::to_owned))
             .collect();
         table.reserve(new, &keep)?;
         let values = prepared
             .into_iter()
-            .map(|p| table.admit(p, true, Priority::Direct))
+            .map(|p| table.admit(p, Reuse::Clean, Priority::Direct))
             .collect::<Result<Vec<_>>>()?;
         drop(table);
         let _ = self.doorbell.try_send(());
@@ -81,21 +104,22 @@ impl Jobs {
 mod tests;
 
 impl Table {
-    fn cached(&self, key: &str, retry: bool) -> Option<&Entry> {
-        self.entries.iter().rev().find(|e| {
-            e.key == key
-                && (!retry || (e.value["status"] != "failed" && e.value.get("error").is_none()))
-        })
+    fn cached(&self, work: &Prepared, reuse: Reuse) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| reuse.accepts(e, &work.key, &work.scene))
     }
 
     pub(super) fn admit(
         &mut self,
         prepared: Prepared,
-        retry: bool,
+        reuse: Reuse,
         priority: Priority,
     ) -> Result<Value> {
         let Prepared {
             key,
+            scene,
             input,
             overflow,
             project,
@@ -104,10 +128,8 @@ impl Table {
             export,
         } = prepared;
         let direct = priority == Priority::Direct;
-        if let Some(entry) = self.entries.iter_mut().rev().find(|e| {
-            e.key == key
-                && (!retry || (e.value["status"] != "failed" && e.value.get("error").is_none()))
-        }) {
+        let mut entries = self.entries.iter_mut().rev();
+        if let Some(entry) = entries.find(|e| reuse.accepts(e, &key, &scene)) {
             entry.requested |= direct;
             let value = entry.value.clone();
             if direct && value["status"] == "pending" {
@@ -149,10 +171,12 @@ impl Table {
         }
         self.entries.push_back(Entry {
             key,
+            scene,
             value: value.clone(),
             png: None,
             requested: direct,
             files: Vec::new(),
+            warnings: None,
         });
         Ok(value)
     }

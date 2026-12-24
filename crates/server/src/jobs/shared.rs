@@ -1,5 +1,7 @@
 //! Authoritative runtime preparation; custom snapshots retain full validation.
-use super::{input, prepared::Prepared, queue::Priority, ExportSpec, Jobs, SceneRequest};
+use super::{
+    admission::Reuse, input, prepared::Prepared, queue::Priority, ExportSpec, Jobs, SceneRequest,
+};
 use crate::{error::Result, state::Config};
 use fagent_scene_input::{scene_diagnostics::Intent, SceneOptions};
 use fagent_storage::SharedSnapshot;
@@ -51,7 +53,17 @@ impl Jobs {
         snapshot: &SharedSnapshot,
         request: SceneRequest,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, true, Priority::Direct, None)
+        self.admit_shared(snapshot, request, Reuse::Clean, Priority::Direct, None)
+            .await
+    }
+
+    /// A job holding the computed scene of `request`, whatever its output scale was.
+    pub(crate) async fn scene_shared(
+        &self,
+        snapshot: &SharedSnapshot,
+        request: SceneRequest,
+    ) -> Result<Value> {
+        self.admit_shared(snapshot, request, Reuse::Scene, Priority::Direct, None)
             .await
     }
 
@@ -60,7 +72,7 @@ impl Jobs {
         snapshot: &SharedSnapshot,
         request: SceneRequest,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, false, Priority::Direct, None)
+        self.admit_shared(snapshot, request, Reuse::Any, Priority::Direct, None)
             .await
     }
 
@@ -69,7 +81,7 @@ impl Jobs {
         snapshot: &SharedSnapshot,
         request: SceneRequest,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, true, Priority::Background, None)
+        self.admit_shared(snapshot, request, Reuse::Clean, Priority::Background, None)
             .await
     }
 
@@ -79,19 +91,25 @@ impl Jobs {
         request: SceneRequest,
         spec: ExportSpec,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, true, Priority::Direct, Some(spec))
-            .await
+        self.admit_shared(
+            snapshot,
+            request,
+            Reuse::Clean,
+            Priority::Direct,
+            Some(spec),
+        )
+        .await
     }
 
     async fn admit_shared(
         &self,
         snapshot: &SharedSnapshot,
         request: SceneRequest,
-        retry: bool,
+        reuse: Reuse,
         priority: Priority,
         export: Option<ExportSpec>,
     ) -> Result<Value> {
         let prepared = Prepared::shared(snapshot, request, &self.config, export)?;
-        self.admit_one(prepared, retry, priority).await
+        self.admit_one(prepared, reuse, priority).await
     }
 }

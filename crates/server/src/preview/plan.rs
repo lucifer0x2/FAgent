@@ -1,5 +1,6 @@
 //! Where each node goes on a preview and which of its files it is drawn from.
 use fagent_paint_core::Cell;
+use serde_json::Value;
 
 /// One exported PNG: its pixels per design pixel and its size in pixels.
 #[derive(Clone, Copy, Debug)]
@@ -7,6 +8,18 @@ pub struct File {
     pub scale: f64,
     pub width: u32,
     pub height: u32,
+}
+
+impl File {
+    /// From metadata with `scale`, `width` and `height`; `None` when one is missing.
+    pub fn of(meta: &Value) -> Option<Self> {
+        let side = |key: &str| meta[key].as_u64().and_then(|n| u32::try_from(n).ok());
+        Some(Self {
+            scale: meta["scale"].as_f64()?,
+            width: side("width")?,
+            height: side("height")?,
+        })
+    }
 }
 
 /// One node on the preview, drawn from its file number `file`.

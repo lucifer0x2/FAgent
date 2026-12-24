@@ -468,32 +468,40 @@ order, never sources or paths. A one-item call is the same canonical request as
 `import_asset`. History stores one internal `import_asset` entry per item, which bundle
 validation and `concurrent` accept.
 
-`render_frame` accepts either `{projectId,revision,frameId,viewport,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, `waitMs` without `jobId`, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status. `revision` may be an earlier revision within the rewind window (see "Past revisions" below).
+`render_frame` accepts either `{projectId,revision,frameId,viewport,waitMs?,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status. `revision` may be an earlier revision within the rewind window (see "Past revisions" below).
 
 Reusable masters, instance expansion, reference contexts and virtual read/write
 boundaries are specified in [Components and instances](COMPONENTS.md).
 
 Scene is opt-in (`src/render_response.rs`): the MCP response is the job record without `scene`, the computed node/line/font/asset tree that is tens to hundreds of KB for a real frame. It keeps `jobId`, `status`, `projectId`, `revision`, `frameId`, `sceneKey`, and once the job has left `pending`, `provenance`, `diagnostics`, `readiness`, `imageUrl`/`image` (PNG dimensions) or `error`. Its size grows with fonts, assets and diagnostics, not with node count (a 300-node frame: about 3.6 KB for the whole `tools/call` result, against 88 KB with the scene; `tests/render_response.rs`). Read bounds and text lines with `inspect_layout` for that `sceneKey`, which pages and selects fields. Alternatively, pass `includeScene: true` (boolean, accepted in both modes, default `false`) to receive the full record exactly as before. `includeScene` is the only field added to the published schema. The job table, `get_design_context` and `inspect_layout` are unaffected, and the HTTP `/api/v1/jobs/:id` route that the viewer reads still returns the full record.
 
-Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted only with `jobId`; on the enqueue form, or out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. The project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; the context read itself still never waits. The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
+Bounded wait: `waitMs` (integer 0–10,000, default 0) is accepted in both modes; out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. On the enqueue form the call makes or reuses the job and then waits for it like a poll, so a render usually takes one call; if its record is evicted meanwhile, the job is made again while time is left. In a poll, the project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; the context read itself still never waits. The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
 
-## Inspecting a render job: `inspect_layout`
+## Inspecting a scene: `inspect_layout`
+
+`inspect_layout` takes one of two argument shapes; as for `render_frame`, the published
+schema is their flat union and a call that mixes them returns `INVALID_REQUEST`.
 
 ```json
+{"projectId":"p_example","revision":7,"frameId":"home","viewport":{"width":390,"height":844}}
 {"projectId":"p_example","jobId":"j_…","sceneKey":"…","fields":["bounds"],"limit":100}
 ```
 
+The first shape is one call instead of a render, a poll and a read (see "A frame in one
+call"). The second reads an existing job at once and answers with node objects.
+
 | Field | Meaning |
 | --- | --- |
-| `projectId`, `jobId`, `sceneKey` | Required; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `jobId`, `sceneKey` | The second shape; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `revision`, `frameId`, `viewport` | The first shape, with optional `theme`, `state` (as in `render_frame`) and `waitMs` (0–10,000, default 10,000). |
 | `nodeIds` | Optional, ≤200 IDs; only those scene nodes are returned (unknown IDs are ignored). |
 | `fields` | 1–2 of `bounds`, `lines`; default both. Order and duplicates do not matter. Every node always has `id`. |
 | `limit` | 1–200 nodes per page, default 200. |
-| `budget` | 1,024–65,536 bytes of `structuredContent` per page. **Omitted means no byte cap**, which is the v1 behaviour. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
-| `cursor` | `nextCursor` of the previous page; repeat `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
+| `budget` | 1,024–65,536 bytes of `structuredContent` per page. With a job, **omitted means no byte cap**, which is the v1 behaviour; with a frame it means 65,536. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
+| `cursor` | `nextCursor` of the previous page; repeat the scene arguments and `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
 | `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items, counted together: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
 
-Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
+Response with a job: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
 scene order; following `nextCursor` returns every selected node exactly once.
 A `visible:false` node (or a descendant of one, below the scene root) takes no layout space:
@@ -501,10 +509,10 @@ it is reported with `hidden: true`, zero-size `bounds` at its parent's origin an
 `get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
 fails with `EMPTY_BOUNDS`.
 
-- A call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
+- A job call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
   `truncated:true` and drop the rest; it now also returns `nextCursor`.
-- The cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
+- With a job, the cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
   returns `INVALID_CURSOR`. `fields`, `limit` and `budget` shape each page, not the node
   list, so a later page may change them (before FB-38 they were bound too). It does not bind a
   revision: the job's scene is immutable, so commits after the render do not invalidate it.
@@ -512,6 +520,47 @@ fails with `EMPTY_BOUNDS`.
   must restart from a new render.
 - `diagnostics` is repeated on every page. `fields:["bounds"]` drops the text line lists;
   on the stacks sample it is ~25% smaller per viewport (`TASK07-REPORT.md`, 07B).
+
+### A frame in one call
+
+With `revision`, `frameId` and `viewport` the call takes any job that already holds this
+scene (a render at any scale, a commit's prerender, a past render), else makes one in the
+requested queue tier, waits up to `waitMs` and returns the first page as rows:
+
+```json
+{"schemaVersion":2,"projectId":"p_example","revision":7,"jobId":"job_…","sceneKey":"…","status":"ready",
+ "provenance":{"frameId":"home","viewport":{"width":390.0,"height":844.0},"theme":"default","state":"default"},
+ "imageUrl":"http://127.0.0.1:3847/api/v1/jobs/job_…/image",
+ "effectiveTheme":"default",
+ "nodeColumns":["id","x","y","width","height","lines","extra"],
+ "lineColumns":["text","x","y","width","inkX","inkY","inkWidth","inkHeight"],
+ "nodes":[["home",0,0,390,844],
+          ["title",16,24,120.5,28,[["Hello",0,21.375,50.203,0.5,-14.25,49,15]]],
+          ["hint",16,60,0,0,[],{"hidden":true}]],
+ "diagnostics":[],"truncated":false}
+```
+
+- It says what the job form says, each thing once. A line's `x` and `y` (its baseline) are
+  relative to the node and `ink…`, the measured glyph extent, to that `x` and `y` (the
+  `inkBounds` of the job form). `extra` holds `hidden: true` and an `effectiveTheme` other
+  than the frame's, which stands once at the top. A row ends where nothing follows: no `extra`, no lines.
+- Overflow items leave out `sourceSceneKey` and `scope`, the summary also `provenance`, and a
+  `message` stands only on the first item it applies to. Codes, severities, counts, totals,
+  `diagnosticsPage` and the diagnostics share of `budget` are those of the job form.
+- Numbers are rounded to 0.001 px. Boxes lie on a 1/64 px (0.0156) grid, so a rounded value
+  still names one grid position, and the distance between two edges added up from rows is off
+  by at most 0.002 px: an overflow of one grid step, and so one of a pixel, neither disappears
+  nor appears. Diagnostics are computed from the exact values.
+- `status:"pending"` (no `nodes`): the wait ended first. The same call goes on waiting for the
+  same job, and `jobId` with `sceneKey` also work in the job form and in `render_frame`.
+- `status:"failed"` (no `nodes`) has the job's `error`; the next call tries again.
+- A scene whose PNG could not be painted is `ready` with `imageError` instead of `imageUrl`,
+  and with the `readiness` entries that are not ready. It is not computed again.
+- `revision` is exact: the latest one or one within the rewind window, whatever is committed
+  meanwhile. The cursor binds the arguments, not the job, so the next page is also right after
+  a commit or once the job was evicted (its scene is then computed again).
+
+A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
 
 ## Exporting node images: `export_nodes`
 
@@ -521,12 +570,75 @@ fails with `EMPTY_BOUNDS`.
 - `exportSettings` is a node prop (every kind except page): an array of 0–8 settings. `[]` clears it (or `update_node` `merge:true` with `null` removes the key). Two settings yielding the same file name, unknown keys (`constraint` → use scale/width/height, `type` → `format`) and formats other than `png` and `svg` are rejected with `field` `exportSettings[i]…`.
 - SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
 - The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
-- `preview` (256–2048, MCP only; the HTTP route rejects it) also returns one PNG as image content in the same result, to check a layout without downloading files. It shows the nodes that are ready when the call returns, side by side in request order with their tops aligned, a gap of `preview`/64 pixels and a transparent background; its longest edge is at most `preview`. The structured result gains `preview: {width, height, scale, nodeIds}`: `scale` is preview pixels per design pixel, one for all nodes, and `nodeIds` names them left to right. The scale never passes the largest PNG of any shown node, so nothing is upscaled: with 1x exports a preview is at most 1x. Each node is drawn from its smallest PNG that is large enough, area-averaged with alpha-weighted color. Pending and failed nodes are left out, as are nodes with only SVG files and nodes whose files were already evicted; with none left there is no image and no `preview` field. The PNG is at most 2 MiB (about 2.8 MB as base64): a larger one is reduced to 3/4 of its size, again until it fits, and `width`, `height` and `scale` describe what was sent. The image is drawn from the export files on every call, so a repeated call previews the same without a new job, and never appears in `structuredContent`. If drawing it fails, the exports are returned as usual with `preview: {error}` and no image. One preview is drawn at a time, from one file at a time read row by row, so memory does not grow with the exports: a 2048×2048 preview of a 64,000,000-pixel PNG adds 17 MiB of heap at its peak, 29 MiB when the size limit reduces it, and four such calls at once 35 MiB (`cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture`).
+- `preview` (256–2048, MCP only; the HTTP route rejects it) also returns one PNG as image content in the same result: the ready nodes come back as one image in the same call, so download files only when you need them. It shows the nodes that are ready when the call returns, side by side in request order with their tops aligned and a gap of `preview`/64 pixels; its longest edge is at most `preview`. The structured result gains `preview: {width, height, scale, nodeIds, warnings}` (see "Warnings of a preview"): `scale` is preview pixels per design pixel, one for all nodes, and `nodeIds` names them left to right. The scale never passes the largest PNG of any shown node, so nothing is upscaled: with 1x exports a preview is at most 1x. Each node is drawn from its smallest PNG that is large enough, area-averaged with alpha-weighted color. The gaps and everything transparent, such as a frame without a fill or the outside of a rounded corner, are mid gray (`#808080`): some clients show transparency as white, where the edge of a white screen disappears. The gray is no part of the design, and the exported files keep their transparency. Pending and failed nodes are left out, as are nodes with only SVG files and nodes whose files were already evicted; with none left there is no image and no `preview` field. The PNG is at most 2 MiB (about 2.8 MB as base64): a larger one is reduced to 3/4 of its size, again until it fits, and `width`, `height` and `scale` describe what was sent. The image is drawn from the export files on every call, so a repeated call previews the same without a new job, and never appears in `structuredContent`. If drawing it fails, the exports are returned as usual with `preview: {error}` and no image. One preview is drawn at a time, from one file at a time read row by row, so memory does not grow with the exports: a 2048×2048 preview of a 64,000,000-pixel PNG adds 17 MiB of heap at its peak, 29 MiB when the size limit reduces it, and four such calls at once 35 MiB (`cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture`).
 - Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head; exports serve the latest revision only), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a `render_frame` PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up); so does an `export_nodes` PNG on `chromium`, while one on `vello` holds up to 64,000,000 (below). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - Exports above 16 Mpx ([Task 57](../tasks/57-large-frame-renders.md)): on `vello`, an `export_nodes` PNG may hold 64,000,000 device pixels (any frame that lays out exports at 2x), width at most 65,535. Up to 16,000,000 pixels it is one pass with unchanged bytes; above, it is drawn in full-width row bands of about 4 Mpx (a band grows, up to 16 Mpx, to hold every blurred shadow reaching its rows whole) and streamed into one PNG, so memory stays near one band instead of the whole image. The encoder stops at the bytes left in the job's 48 MiB and fails with the same `PIXEL_BUDGET` message; a band, overlaps included, never passes 16,000,000 px and all bands together draw at most 4× the image, so a very wide target with a very large shadow blur fails `PIXEL_BUDGET` ("A shadow blur this wide…") instead. `render_frame`, `get_design_context` viewports, the layout's CSS-pixel budget and `chromium` keep 16,000,000 in one pass with both sides at most 65,535 device px. A side over its limit (65,535; for a `vello` export only the width) fails at paint with `PIXEL_BUDGET`, `maxSide` and a `maxScale` within it. Render a larger frame with `export_nodes` on its root frame.
 - `GET /api/v1/jobs/{job}/files/{index}` serves a file with its MIME type and `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`; `FILE_NOT_FOUND` (404) for a wrong index or a render job, `IMAGE_NOT_READY` (409) while pending or failed, `EXPORT_EXPIRED` (410) once the files expired, `JOB_NOT_FOUND` (404) for an unknown job (including any job from before a server restart); both messages say to re-run `export_nodes`. `GET /api/v1/jobs/{job}` returns the export record (`kind:"export"`, `nodeId`, `files`, `expiresAt`, `provenance`, `readiness`; no `scene`, no `imageUrl`).
 - Retention: a ready export's files move to an in-memory export store separate from the 32 retained job records, so render and prerender churn never evicts them (the job record itself may go; its URLs keep working, and a repeat call then makes a new job). Files stay `--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` seconds after the job finishes (default 86400 = 24 hours, from 60 to 604800), within `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` MiB of export files in total (default 512, from 48 to 8192; the flag overrides the variable, an empty variable is unset, any other invalid value stops startup and names the flag or variable): a new export first drops the oldest exports that no longer fit (the newest is always kept; one job holds at most 48 MiB). Expired files also drop their job record, so an identical call never returns a dead URL. Budget eviction can therefore end a URL before its `expiresAt`, and the URL then answers `EXPORT_EXPIRED` (410). Nothing is written to disk and a restart forgets every export (its URLs answer `JOB_NOT_FOUND`); a larger budget is RAM held by the server process. Library callers set `ExportRetention` through `Config::export_files`; a server started with non-default values prints them once. The public viewer admits a file URL by its export's project as before. No filesystem path is returned or accepted.
+
+### Preview of a batch
+
+`apply_batch` and `apply_batch_file` also take `preview` (256–2048, MCP only), so "write, then
+look" is one call. After the commit the result carries one image of the root frames the batch
+changed and a `preview` field; everything else in the result, and a call without the option,
+is unchanged. The picture never touches the commit, which is done before it is started.
+
+```json
+"preview":{"revision":8,"nodeIds":["home","menu"],"width":804,"height":844,"scale":1.0,
+           "warnings":{"total":0,"items":[]},
+           "pending":["help"],"failed":[{"nodeId":"cart","error":{"code":"RESOURCE_NOT_READY",…}}],
+           "omitted":["button"]}
+```
+
+- `revision` is the committed revision, and the picture shows exactly that one: the frames are
+  `render_frame` jobs of this revision (the commit's prerenders when it made them), not exports
+  of the latest one, so a commit that lands meanwhile changes neither.
+- `nodeIds` are the frames in the picture, left to right, each at its authored size in the
+  `default` theme fallback and state; layout, scale and limits are those of the
+  `export_nodes` preview. `[]` without an image: no frame to show, such as a batch of notes.
+- Changed frames are those that hold a node the batch created, changed, moved away or deleted,
+  then those that show one through a component master, a style or a token whose value changed,
+  then changed masters; each group in document order. A frame that only got another sort key
+  is not one of them.
+- `omitted` names the changed frames left out: those past the first 8, and component masters
+  without a numeric size (look at an instance). It holds at most 20 IDs; `omittedCount` is
+  present when there are more and counts them all.
+- The call waits up to 10 seconds for all frames together. `pending` names the frames that were
+  not ready: ask `export_nodes` for them with `preview`, or repeat the call.
+- `failed` has one error per frame that could not be drawn. The others are shown.
+- A replay (`replayed: true`) shows the revision it repeats, not the latest one, as long as that
+  revision is within the rewind window; past it `preview` is `{revision, error}`.
+- `dryRun: true` commits nothing, so `preview` is `{error}` with `PREVIEW_UNAVAILABLE`. A batch
+  that fails returns its error alone.
+- If drawing the image fails, `preview` has `error` and `nodeIds: []`.
+
+### Warnings of a preview
+
+`preview.warnings` says what is wrong with the picture it comes with, for exports and batches:
+
+```json
+"warnings":{"total":7,"items":[
+  {"code":"TEXT_CONTENT_OUTSIDE_BOX","severity":"warning","nodeId":"title","outsideLineCount":1,
+   "outsideBy":{"right":12.35},"clipNodeIds":["home"]},
+  {"code":"MISSING_GLYPH","severity":"warning","nodeId":"icon","message":"font=body: cmap has no mapping for U+E40D; …"}]}
+```
+
+- Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, and a
+  glyph or ellipsis the font or measurer lacks. Info items (small ink overhang, an authored
+  `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
+- Only nodes in the picture count: the shown nodes and their descendants, without
+  `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
+  a node whose export failed, is not listed. The filter runs before the list is cut.
+- `items` holds at most 5, taking turns between the shown nodes; `total` counts all of them.
+  `atLeast: true` is added when the scene had already cut its own list (over 500 overflow
+  items or 20 glyph items), so there may be more.
+- `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
+  first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
+- `total: 0` means checked and none found. `notChecked` names shown nodes whose job record was
+  already gone, so nothing is known about them; when that is all of them, `total` and `items`
+  are absent. A result without a picture has no `warnings`: nothing was shown, so look at
+  `error`, `pending` and `failed`, or at each entry of `exports`.
 
 ## MCP skill resources and context diagnostics
 

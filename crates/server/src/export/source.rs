@@ -10,7 +10,7 @@ use fagent_storage::{
 };
 use serde_json::Value;
 
-pub(super) struct Source<'a> {
+pub(crate) struct Source<'a> {
     shared: &'a SharedSnapshot,
     scoped: Option<ScopedSnapshot<'a>>,
     legacy: Option<(Vec<Node>, Vec<Node>)>,

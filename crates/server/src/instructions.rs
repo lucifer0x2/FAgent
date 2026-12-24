@@ -35,9 +35,9 @@ write there, keep payloads out of the conversation: save large or iterative batc
 <name>.ocd and call apply_batch_file; on an error fix that line in the file and call again. \
 Import images and fonts by path, several in one import_assets call.
 
-Checking: render_frame at the committed revision, wait with {jobId, waitMs} (no tight polling), \
-look at the PNG and read bounds and text lines with inspect_layout. Check the authored size and \
-a narrower one.
+Checking: preview on a batch shows the changed screens: look, fix. Read bounds and text lines \
+with inspect_layout at the authored size and a narrower one; render_frame gives a state or exact \
+pixels.
 
 Finding: find_nodes for a known name, visible text, kind, ID or parent; get_outline for \
 structure. For a viewer link /?project=&page=&frame=&node= URL-decode the values, confirm the \
