@@ -319,12 +319,7 @@ impl Core {
         let tab = self.tabs.remove(index);
         self.backend.send(Command::Close(tab.project.clone()));
         self.release(&tab.project, painter);
-        self.active = match self.active {
-            Some(active) if active > index => Some(active - 1),
-            Some(active) if active == index && self.tabs.is_empty() => None,
-            Some(active) if active == index => Some(index.saturating_sub(1)),
-            other => other,
-        };
+        self.active = front_after(self.active, index, self.tabs.len());
     }
 
     fn close_all(&mut self, mut painter: Option<&mut Painter>) {
@@ -579,4 +574,12 @@ impl Core {
         self.backend.send(Command::Quit);
         self.backend.join();
     }
+}
+
+/// The tab in front after the one at `closed` is gone and `left` remain: the same project, or
+/// the one that takes the closed one's place, so its close button comes under the pointer.
+pub(crate) fn front_after(front: Option<usize>, closed: usize, left: usize) -> Option<usize> {
+    let front = front?;
+    let front = if front > closed { front - 1 } else { front };
+    Some(front.min(left.checked_sub(1)?))
 }
