@@ -806,9 +806,13 @@ in source order, then operation order:
   project, each failing one skipped. A later failure is told only when it reads nothing a
   skipped operation writes: its node, the ancestors, sibling counts, tokens, styles, themes and
   masters it uses. A reference to what neither the project nor any operation has is told once,
-  even inside a skipped part of the tree.
+  even inside a skipped part of the tree, unless it stands in a property its node does not take.
+  One in `overrides` counts at the end of the batch, as for a valid one: it may name what a
+  later operation creates, and is told with the last operation that wrote it. The search ends
+  with the eighth failure and reads the project a few times at most.
 - When a source has syntax errors, the design is only asked for such missing references, on
-  the lines that compile, and an ID that stands in a wrong line is not called missing.
+  the lines that compile, and an ID that stands in a wrong line is not called missing. It is
+  not asked about a batch over 500 operations, of which it would see only a part.
 - Not collected: failures of the whole batch after its last operation (links, flows, notes,
   slots, animation triggers, component cycles, limits), which describe a state the batch does
   not reach; the design's answer to operations of the wrong shape; `REVISION_CONFLICT`, key

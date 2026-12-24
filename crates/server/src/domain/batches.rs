@@ -18,10 +18,13 @@ async fn explain(
         if let Some(inline) = args["operations"].as_array_mut() {
             operations.append(inline);
         }
-        operations.truncate(fagent_storage::MAX_BATCH_OPS);
+        // Of a batch that is too long only a part could be previewed, or was compiled: what
+        // that part refers to may be created by the rest.
+        let whole = operations.len() <= fagent_storage::MAX_BATCH_OPS;
         let request = json!({"projectId":args["projectId"],
             "idempotencyKey":args["idempotencyKey"],"operations":operations});
-        if let Ok(request) = serde_json::from_value::<BatchRequest>(request) {
+        let request = serde_json::from_value::<BatchRequest>(request);
+        if let Some(request) = request.ok().filter(|_| whole) {
             let project = request.project_id.clone();
             let preview = move |p: &fagent_storage::ProjectHandle| p.dry_run_batch(request);
             found = state.project(project, preview).await.err();

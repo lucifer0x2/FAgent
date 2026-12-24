@@ -67,3 +67,50 @@ async fn a_single_failure_is_told_as_before_and_many_are_cut() {
     let size = serde_json::to_vec(&many).unwrap().len();
     assert!(size < 2_048, "{size} B");
 }
+
+/// Overrides name what the whole batch leaves behind, so what a batch is cut off from cannot be
+/// called missing.
+#[tokio::test]
+async fn an_override_is_judged_against_the_whole_batch() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let base = "page#p\n  comp#m 10x10\n    rect#mr 5x5\n  frame#f 100x100\n";
+    let send = |key: &str, source: String, operations: Value| {
+        let mut args = json!({"projectId":p,"idempotencyKey":key,"source":source});
+        if operations.is_array() {
+            args["operations"] = operations;
+        }
+        s.call("apply_batch", args)
+    };
+    let base = send("base", base.into(), Value::Null).await;
+    assert_eq!(base["committedRevision"], 1, "{base}");
+    let uses = "@in f\n  group#g\n    use#i m mr.fill=$later\n";
+    let rects = "    rect 1x1\n".repeat(498);
+    // More than 500 operations: the token is created by a line that was not read.
+    let extra = "    rect 1x1\n@token later #fff\n";
+    let error = send("k", format!("{uses}{rects}{extra}"), Value::Null).await;
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(message.contains("more than 500 operations"), "{error}");
+    assert!(!error.to_string().contains("later"), "{error}");
+    // A wrong line beside JSON operations that go over the limit together.
+    let token = json!([{"op":"upsert_token",
+        "token":{"id":"later","name":"Later","type":"color","value":"#fff"}}]);
+    let error = send(
+        "k",
+        format!("{uses}{rects}    rect colr=1\n"),
+        token.clone(),
+    )
+    .await;
+    assert_eq!(error["error"]["message"], "Unknown key `colr`", "{error}");
+    assert!(!error.to_string().contains("later"), "{error}");
+    // Within the limit both the wrong opacity and what nothing creates are told.
+    let wrong = "@in f\n  use#i m opacity=2 mr.fill=$later\n  use#j m mr.fill=$never\n";
+    let error = send("k", wrong.into(), token).await;
+    assert_eq!(error["error"]["field"], "opacity", "{error}");
+    let others = error["error"]["otherErrors"].as_array().unwrap();
+    assert_eq!(others.len(), 1, "{error}");
+    assert_eq!(
+        (&others[0]["line"], &others[0]["nodeId"]),
+        (&json!(3), &json!("j"))
+    );
+}
