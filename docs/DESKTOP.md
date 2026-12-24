@@ -1,9 +1,9 @@
 # Native desktop app (Task 47)
 
 `fagent-desktop` (`crates/desktop`) is the FAgent viewer as a native app, with an optional MCP
-server in the same process. Status (2026-12-24): phases 0–4 are built and checked on macOS;
-phase 5 (memory comparison with the browser viewer) and the items under "Not done yet" are
-open. Design, cases C0–C5 and acceptance criteria:
+server in the same process. Status (2026-12-24): phases 0–4 are built and checked on macOS, with
+a shell that follows the owner's design; phase 5 (memory comparison with the browser viewer) and
+the items under "Not done yet" are open. Design, cases C0–C5 and acceptance criteria:
 [`tasks/47-native-desktop-app.md`](../tasks/47-native-desktop-app.md).
 
 ## Run
@@ -55,6 +55,25 @@ select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the sel
 percentage opens a menu with the zooms and the level of detail, which is saved at once.
 Cmd/Ctrl + W closes the tab (or hides the window), Cmd/Ctrl + comma opens settings.
 
+The shell follows the owner's design of 2026-12-24; colors, type and card sizes are in
+`src/ui/{theme,fonts,layout}.rs`. It has a light theme only. On macOS the tab bar is the window's
+title bar.
+
+- **Cards** keep a size that follows the window, never their content: what does not fit scrolls
+  inside the card. The inspector can be put away.
+- **Layers** start closed and open one level at a time; closing a row forgets what was open below
+  it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
+  the camera there.
+- **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
+- **Pages** show all their frames; there is no All pages view (owner's decision, for now).
+- **Copy link** gives the web viewer's address of a node: on the external server, or on this
+  app's own port while MCP is on. The app serves no web viewer, so there the link only names the
+  node for an agent.
+- **PNG and SVG** export through the server's own export code; the backend is the one the build
+  uses for exports.
+- **The library** shows up to three frames of a project's first page. Pictures are made one at a
+  time in the background; projects over 48 MB, or whose frames take over 5 s, keep a drawn cover.
+
 Closing the window hides it: the process, the MCP port and every tab stay. Changes that arrive
 meanwhile are computed when the window is shown again, only for the frames that changed. Quit is
 in the tray menu and the app menu; it stops the port, releases the storage and saves the open
@@ -64,7 +83,7 @@ tabs for the next launch. A second launch brings the running window to the front
 
 | Where | What |
 | --- | --- |
-| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `instance.lock`, `focus.sock`; JSON files are readable by the user only |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
 | Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
@@ -82,7 +101,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   thread for at most 8 ms per redraw, reusing every frame whose content digest is unchanged. The
   board layout is a port of `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
-  the winit window. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
+  the winit window. `layers` holds the open rows of the layers card, `covers` and `recent` what the
+  library shows, `login` the login item. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
   (Task 52); a test compares the constants.
 
 ## Checks
@@ -111,8 +131,10 @@ phase 5 comparison.
   the settings fields, a real keychain entry.
 - **Launch at login**: not on Windows (the switch says so). The login item was checked as a file,
   not by logging in. If it was turned off in macOS System Settings, the page still shows it on.
-- **Viewer**: an All pages board, layers panel, notes, interaction states, motion, exports; a font
-  fallback chain for CJK and emoji and a monospace face.
+- **Shell**: a dark theme; the file dialogs, trackpad feel and screen readers were not tried by
+  hand.
+- **Viewer**: an All pages board, notes, interaction states, playing motion; a font fallback chain
+  for CJK and emoji and a monospace face.
 - **No `vello_cpu` fallback**: egui needs a GPU device as well, so without an adapter the app
   reports the error and exits.
 - **Linux and Windows** were not built. The tray needs `libappindicator` or the `ksni` feature on

@@ -68,6 +68,7 @@ impl Window {
                 running: true,
                 problem: None,
                 settings: &Settings::default(),
+                opened: &Default::default(),
                 state: &mut self.state,
                 renderer: "",
                 board: TextureId::default(),

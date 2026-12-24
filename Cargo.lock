@@ -1581,6 +1581,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tray-icon",
+ "vello_cpu 0.4.0",
  "vello_gpu",
  "wgpu",
  "winit",
