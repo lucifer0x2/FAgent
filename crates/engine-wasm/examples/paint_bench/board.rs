@@ -191,6 +191,7 @@ pub fn export_views(model: &Model) -> Vec<(View, u16, u16)> {
                 collapse_below_px: 0.0,
                 stand_in: StandIn::Coverage,
                 elide_clips_always: false,
+                direct: false,
             };
             let px = |v: u32| u16::try_from(v).expect("frame device size fits u16");
             (view, px(w), px(h))
