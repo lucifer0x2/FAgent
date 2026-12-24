@@ -135,6 +135,46 @@ async fn a_commit_is_not_held_back_by_the_previews_of_others() {
     assert!(about.get("pending").is_none());
 }
 
+/// Others hold the revisions they compare for longer than the call may wait: it reads none of
+/// its own, and the commit's result comes back in time.
+#[tokio::test]
+async fn a_preview_reads_no_revision_before_its_turn() {
+    let d = Design::new().await;
+    let done = d
+        .commit(json!([{"op":"update_node","id":"a","props":{"fill":"#ff0000"}}]))
+        .await;
+    let others = (Reading::turn(soon()).await, Reading::turn(soon()).await);
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let (about, png) = look(&d.state, None, &done, 256, deadline).await;
+    assert!(Instant::now() < deadline + Duration::from_secs(4));
+    assert_eq!(about["error"]["code"], "PREVIEW_UNAVAILABLE", "{about}");
+    assert_eq!(about["revision"], 2);
+    assert!(png.is_none());
+    drop(others);
+    let (about, _) = look(&d.state, None, &done, 256, soon()).await;
+    assert_eq!(about["nodeIds"], json!(["a"]));
+}
+
+/// After the deadline a frame that lost its job is not asked for again, which would read the
+/// project once more.
+#[tokio::test]
+async fn a_frame_without_a_job_is_pending_after_the_deadline() {
+    let d = Design::new().await;
+    let source = d.read();
+    let (requests, _) = requests(&source, vec!["a".into()]).unwrap();
+    let asked = Asked::of(&d.state, source, requests).await;
+    let Ok(Fate::Pending(job) | Fate::Ready(job, _)) = &asked.0[0].1 else {
+        panic!("the frame has a job");
+    };
+    let job = job.clone();
+    d.state.jobs.evict(&job).await;
+    let asked = Asked(vec![(asked.0[0].0.clone(), Ok(Fate::Pending(job)))]);
+    let before = d.state.jobs.records().await.len();
+    let renders = asked.wait(&d.state, &d.project, Instant::now()).await;
+    assert!(matches!(renders.0[0].1, Fate::Pending(_)));
+    assert_eq!(d.state.jobs.records().await.len(), before);
+}
+
 /// A waiting call holds no image, so other jobs can take the place of its record meanwhile.
 #[tokio::test]
 async fn a_frame_whose_record_went_while_the_call_waited_is_pending() {

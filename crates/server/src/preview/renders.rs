@@ -1,5 +1,6 @@
-//! The frames of a batch preview: rendered together, then drawn on one sheet, both within one
-//! deadline. While a call waits it holds no PNG, scene or project, so many can wait at once.
+//! The frames of a batch preview: rendered together, then drawn on one sheet. Neither starts
+//! after the deadline of the call. While a call waits it holds no PNG, scene or project, so
+//! many can wait at once.
 use super::{draw, turn, File, Picture, Preview};
 use crate::{
     error::{ApiError, Result},
@@ -10,7 +11,34 @@ use crate::{
 };
 use fagent_storage::SharedSnapshot;
 use serde_json::{json, Value};
-use tokio::time::{timeout_at, Instant};
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::{timeout_at, Instant},
+};
+
+/// Previews that hold projects at a time. A replay rebuilds two past revisions, each a copy of
+/// the whole project, so concurrent ones must not add up.
+static READERS: Semaphore = Semaphore::const_new(2);
+
+/// The right to hold the revisions a preview compares and renders.
+pub(super) struct Reading {
+    _reader: SemaphorePermit<'static>,
+}
+
+impl Reading {
+    /// Fails when the turn does not come until `deadline`.
+    pub(super) async fn turn(deadline: Instant) -> Result<Self> {
+        match timeout_at(deadline, READERS.acquire()).await {
+            Ok(reader) => Ok(Self {
+                _reader: reader.expect("the readers are never closed"),
+            }),
+            Err(_) => Err(ApiError::new(
+                "PREVIEW_UNAVAILABLE",
+                "Other previews took all the time this one could wait; ask export_nodes for the frames with preview and this revision",
+            )),
+        }
+    }
+}
 
 /// What became of a frame: all a call keeps of its job record, which holds the whole scene.
 pub(super) enum Fate {
@@ -50,49 +78,65 @@ impl From<ApiError> for Fate {
 /// Every requested frame, in request order.
 pub(super) struct Renders(pub Vec<(String, Fate)>);
 
-/// Renders every frame of `shared`, waiting for all of them together until `deadline`. The jobs
-/// are those of `render_frame` at this revision, so the prerenders of the commit are taken over.
-pub(super) async fn render(
-    state: &AppState,
-    project: &str,
-    shared: SharedSnapshot,
-    requests: Vec<SceneRequest>,
-    deadline: Instant,
-) -> Renders {
-    let mut first = Vec::with_capacity(requests.len());
-    for request in &requests {
-        let job = state.jobs.enqueue_shared(&shared, request.clone()).await;
-        first.push(job.map(|job| Fate::of(&job)));
+/// The frames of a preview and what became of asking for each.
+pub(super) struct Asked(pub Vec<(SceneRequest, Result<Fate>)>);
+
+impl Asked {
+    /// Asks for every frame of `shared`. The jobs are those of `render_frame` at this revision,
+    /// so the prerenders of the commit are taken over.
+    pub(super) async fn of(
+        state: &AppState,
+        shared: SharedSnapshot,
+        requests: Vec<SceneRequest>,
+    ) -> Self {
+        let mut asked = Vec::with_capacity(requests.len());
+        for request in requests {
+            let job = state.jobs.enqueue_shared(&shared, request.clone()).await;
+            asked.push((request, job.map(|job| Fate::of(&job))));
+        }
+        Self(asked)
     }
-    // A past revision is a copy of the whole project; the few frames asked for again read it
-    // once more.
-    drop(shared);
-    let mut renders = Vec::with_capacity(requests.len());
-    let left = || deadline.saturating_duration_since(Instant::now());
-    for (request, fate) in requests.into_iter().zip(first) {
-        let waited = match fate {
-            Ok(Fate::Pending(id)) => {
-                let job = state.jobs.wait(&id, left(), state.shutting_down()).await;
-                job.map(|job| Fate::of(&job))
-            }
-            fate => fate,
-        };
-        let enqueue = || async {
-            let shared = reads::shared_at(state, project, request.revision).await?;
-            state.jobs.enqueue_shared(&shared, request.clone()).await
-        };
-        let fate = match waited {
-            // The queue was full, or the record is gone again: the frames waited for since
-            // then have made room.
-            Err(e) if matches!(e.0.code.as_str(), "QUEUE_FULL" | "JOB_NOT_FOUND") => {
-                let job = settle(state, left().as_millis() as u64, enqueue).await;
-                job.map(|job| Fate::of(&job))
-            }
-            fate => fate,
-        };
-        renders.push((request.frame_id, fate.unwrap_or_else(Fate::from)));
+
+    /// Waits for all of them together until `deadline`. The few frames that have to be asked for
+    /// again read the project once more, in a turn of their own.
+    pub(super) async fn wait(self, state: &AppState, project: &str, deadline: Instant) -> Renders {
+        let mut renders = Vec::with_capacity(self.0.len());
+        let left = || deadline.saturating_duration_since(Instant::now());
+        for (request, fate) in self.0 {
+            let waited = match fate {
+                Ok(Fate::Pending(id)) => {
+                    let job = state.jobs.wait(&id, left(), state.shutting_down()).await;
+                    job.map(|job| Fate::of(&job))
+                }
+                fate => fate,
+            };
+            let enqueue = || async {
+                let _reading = Reading::turn(deadline).await?;
+                let shared = reads::shared_at(state, project, request.revision).await?;
+                state.jobs.enqueue_shared(&shared, request.clone()).await
+            };
+            let fate = match waited {
+                // The queue was full, or the record is gone again: the frames waited for since
+                // then have made room.
+                Err(e) if lost(&e) && !left().is_zero() => {
+                    let job = settle(state, left().as_millis() as u64, enqueue).await;
+                    job.map(|job| Fate::of(&job))
+                }
+                fate => fate,
+            };
+            let fate = match fate {
+                Err(e) if lost(&e) => Fate::Pending(String::new()),
+                fate => fate.unwrap_or_else(Fate::from),
+            };
+            renders.push((request.frame_id, fate));
+        }
+        Renders(renders)
     }
-    Renders(renders)
+}
+
+/// Whether a frame has no job only because of the other jobs: asked for again it gets one.
+fn lost(error: &ApiError) -> bool {
+    matches!(error.0.code.as_str(), "QUEUE_FULL" | "JOB_NOT_FOUND")
 }
 
 impl Renders {
