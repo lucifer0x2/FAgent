@@ -72,4 +72,12 @@ fn an_oversized_id_costs_no_comparison() {
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(near, None);
     assert!(message.len() < 400, "{} B", message.len());
+
+    // Counting its characters once per master alone would be billions of steps.
+    let lookup = project(0, 100_000);
+    let started = Instant::now();
+    let (_, near) = told(&lookup, &format!("component:{id}"));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(near, None);
 }

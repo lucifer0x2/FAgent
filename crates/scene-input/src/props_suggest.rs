@@ -30,8 +30,11 @@ pub fn suggest_among<'a>(
     let lower = key.to_ascii_lowercase();
     // Short keys tolerate one edit so "id" does not turn into "x".
     let tolerance = (lower.len() / 3).clamp(1, 2);
+    // A key may be as long as a request and the candidates very many, so it is counted once.
+    let shortest = lower.chars().count().saturating_sub(tolerance);
     candidates
         .into_iter()
+        .filter(|candidate| candidate.len() >= shortest)
         .filter_map(|candidate| {
             let distance = distance_within(&lower, &candidate.to_ascii_lowercase(), tolerance)?;
             Some((distance, candidate))
