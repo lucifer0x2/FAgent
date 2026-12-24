@@ -112,7 +112,6 @@ impl VelloTarget {
 
     /// Recreates the target when the size changed; true when a new texture was made.
     pub fn ensure_size(&mut self, device: &wgpu::Device, width: u32, height: u32) -> bool {
-        let (width, height) = (width.clamp(1, 8192), height.clamp(1, 8192));
         if self.size() == Some((width, height)) {
             return false;
         }

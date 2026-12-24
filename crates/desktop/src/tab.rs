@@ -2,16 +2,27 @@
 //! was hidden or another tab was in front (page, camera, selection). No GPU types here.
 use crate::{
     backend::Live,
-    board::{fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    board::{
+        fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Pass, Resource,
+    },
     layers::Layers,
     session::SavedTab,
 };
 use fagent_engine_wasm::{Model, NodeBounds};
 use fagent_paint_vello::Image;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 
 #[cfg(test)]
 pub(crate) mod fixture;
+#[cfg(test)]
+#[path = "tab/loading_tests.rs"]
+mod loading_tests;
 mod steering;
 
 pub use steering::LABEL_ROOM;
@@ -30,6 +41,8 @@ pub struct Shape {
 }
 
 pub struct Tab {
+    /// No other tab of this launch has it, not even a later one of the same project.
+    id: u64,
     pub project: String,
     /// The list's name until the document is loaded.
     name: String,
@@ -56,7 +69,8 @@ pub struct Tab {
     pub live: Live,
     /// The engine refused the snapshot.
     pub error: Option<String>,
-    /// Grows whenever the board shows something else at the same camera.
+    /// Grows whenever the board shows something else at the same camera: the pixels of the same
+    /// `content` always fit together.
     pub content: u64,
     /// `compute` calls since the tab opened.
     pub computes: usize,
@@ -64,7 +78,9 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(project: String, name: String) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             project,
             name,
             model: Model::new(),
@@ -108,6 +124,10 @@ impl Tab {
             camera: self.placed.then_some(self.camera),
             selection: self.selection.clone(),
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn name(&self) -> &str {
@@ -166,6 +186,8 @@ impl Tab {
     }
 
     fn load_page(&mut self) {
+        // What is computed but not shown yet: most of it is still right at the next revision.
+        self.loader.show(&mut self.model, &mut Pass::default());
         self.place();
         let Some(document) = self.document.clone() else {
             return;
@@ -203,6 +225,12 @@ impl Tab {
         self.load_page();
     }
 
+    /// The GPU's images are gone; they are fetched again when the tab is next drawn.
+    pub fn forget_images(&mut self) {
+        self.loader.forget_images(&mut self.model);
+        self.load_page();
+    }
+
     /// Work [`Tab::run`] can do now.
     pub fn has_work(&self) -> bool {
         self.incoming.is_some() || self.loader.has_work()
@@ -226,6 +254,15 @@ impl Tab {
         }
     }
 
+    /// What failed while the connection was lost is asked for again once it is back.
+    pub fn set_live(&mut self, live: Live) {
+        let back = self.live != Live::On && live == Live::On;
+        self.live = live;
+        if back && self.loader.retry_failed() {
+            self.load_page();
+        }
+    }
+
     pub fn take_requests(&mut self) -> Vec<Resource> {
         self.loader.take_requests()
     }
@@ -235,7 +272,7 @@ impl Tab {
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.loader.image(&mut self.model, image, source);
+        self.loader.image(image, source);
     }
 
     pub fn frame_error(&self, frame: &str) -> Option<&str> {

@@ -8,6 +8,7 @@ mod board;
 mod gpu;
 mod picture;
 mod sheet;
+mod shrink;
 mod vello_target;
 
 pub use board::{BoardView, Draws};
@@ -34,11 +35,13 @@ impl Painter {
         egui.callback_resources.insert(picture);
         Self {
             egui,
-            board: BoardPainter::new(vello),
+            board: BoardPainter::new(&gpu.device, vello),
         }
     }
 
     pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage) -> (Image, ImageId) {
+        let smaller = shrink::to_fit(image, gpu.device.limits().max_texture_dimension_2d);
+        let image = smaller.as_ref().unwrap_or(image);
         let (width, height) = (image.width, image.height);
         self.board
             .vello
@@ -60,11 +63,10 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`. Returns true when new content was put off and
-    /// another frame is needed.
-    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
+    /// Draws what changed of `tab` in `view`.
+    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
         let (board, picture) = self.board();
-        board.draw(gpu, picture, tab, view)
+        board.draw(gpu, picture, tab, view);
     }
 
     /// How often the board was drawn since launch.
