@@ -1,6 +1,8 @@
 //! Fills the engine model with a page's frames on the UI thread, a slice at a time, so the
 //! window keeps drawing while a large board loads. Each frame is reused when its content
 //! digest is unchanged, else computed once its fonts are there and shown once its images are.
+//! New frames are shown together, because the whole board is drawn anew for them; until then the
+//! model stays what the board shows, so a pan can draw more of it (`render::board`).
 //! What it needs is asked for through [`Loader::take_requests`] and answered by the host.
 use super::FrameSpec;
 use fagent_engine_wasm::Model;
@@ -9,8 +11,11 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// New frames are shown at most this often while more of them are on their way.
+const SHOW_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceKind {
@@ -56,6 +61,11 @@ pub struct Loader {
     revision: u64,
     queue: VecDeque<Step>,
     waiting: Vec<(Step, Vec<Resource>)>,
+    /// Computed and staged, with all their images: to be shown.
+    ready: Vec<FrameSpec>,
+    /// Images the model gets with the frames that wait for them.
+    images: Vec<(String, Image)>,
+    shown_at: Option<Instant>,
     resources: HashMap<Resource, State>,
     requests: Vec<Resource>,
     errors: HashMap<String, String>,
@@ -93,14 +103,14 @@ impl Loader {
         self.resources.retain(|_, state| *state != State::Failed);
     }
 
-    /// Work that `run` can do now (not only waiting for resources).
+    /// Work that `run` can do now or soon (not only waiting for resources).
     pub fn has_work(&self) -> bool {
-        !self.queue.is_empty()
+        !self.queue.is_empty() || !self.ready.is_empty()
     }
 
     /// Frames not shown yet at this revision.
     pub fn remaining(&self) -> usize {
-        self.queue.len() + self.waiting.len()
+        self.queue.len() + self.waiting.len() + self.ready.len()
     }
 
     pub fn error(&self, frame: &str) -> Option<&str> {
@@ -133,10 +143,10 @@ impl Loader {
 
     /// A decoded and uploaded image, or `None` when it is unavailable: the frame is then shown
     /// without it.
-    pub fn image(&mut self, model: &mut Model, image: Resource, source: Option<Image>) {
+    pub fn image(&mut self, image: Resource, source: Option<Image>) {
         let loaded = source.is_some();
         if let Some(source) = source {
-            model.add_image(&image.id, source);
+            self.images.push((image.id.clone(), source));
         }
         self.arrived(image, loaded);
     }
@@ -159,6 +169,7 @@ impl Loader {
     }
 
     /// Works through the queue until it is empty or `deadline` has passed; at least one frame.
+    /// Shows what is ready when it is time for it.
     pub fn run(&mut self, model: &mut Model, deadline: Instant) -> Pass {
         let mut pass = Pass::default();
         while let Some(step) = self.queue.pop_front() {
@@ -172,13 +183,18 @@ impl Loader {
                 break;
             }
         }
+        let last = self.queue.is_empty() && self.waiting.is_empty();
+        let due = |at: Instant| at.elapsed() >= SHOW_EVERY;
+        if last || self.shown_at.is_none_or(due) {
+            self.show(model, &mut pass);
+        }
         pass
     }
 
     fn advance(&mut self, model: &mut Model, step: Step, pass: &mut Pass) -> Result<(), String> {
         let frame = match step {
             Step::Staged(frame) => {
-                self.show(model, &frame, pass);
+                self.ready.push(frame);
                 return Ok(());
             }
             Step::Frame(frame) => frame,
@@ -215,7 +231,7 @@ impl Loader {
             .collect();
         let needs = self.need(images);
         if needs.is_empty() {
-            self.show(model, &frame, pass);
+            self.ready.push(frame);
         } else {
             self.waiting.push((Step::Staged(frame), needs));
         }
@@ -240,17 +256,27 @@ impl Loader {
         needs
     }
 
-    fn show(&mut self, model: &mut Model, frame: &FrameSpec, pass: &mut Pass) {
-        if !model.commit(&frame.id) {
+    /// Puts what is ready into the model. The board has to be drawn whole after it.
+    pub fn show(&mut self, model: &mut Model, pass: &mut Pass) {
+        if self.ready.is_empty() {
             return;
         }
-        pass.shown += 1;
-        if !frame.hug {
-            return;
+        self.shown_at = Some(Instant::now());
+        for (id, image) in self.images.drain(..) {
+            model.add_image(&id, image);
         }
-        if let Some(shown) = model.frame(&frame.id) {
-            let height = shown.summary.height;
-            pass.resized |= self.heights.insert(frame.id.clone(), height) != Some(height);
+        for frame in self.ready.drain(..) {
+            if !model.commit(&frame.id) {
+                continue;
+            }
+            pass.shown += 1;
+            if !frame.hug {
+                continue;
+            }
+            if let Some(shown) = model.frame(&frame.id) {
+                let height = shown.summary.height;
+                pass.resized |= self.heights.insert(frame.id, height) != Some(height);
+            }
         }
     }
 }

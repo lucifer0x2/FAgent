@@ -47,15 +47,25 @@ pub fn with_text(nodes: Value) -> Tab {
 }
 
 fn received(project: &str, name: &str, nodes: Value, fonts: Value) -> Tab {
+    let mut tab = Tab::new(project.into(), name.into());
+    receive(&mut tab, 1, nodes, fonts);
+    tab
+}
+
+/// The tab receives `nodes` as a later revision of its project, without text.
+pub fn edit(tab: &mut Tab, revision: u64, nodes: Value) {
+    receive(tab, revision, nodes, json!([]));
+}
+
+fn receive(tab: &mut Tab, revision: u64, nodes: Value, fonts: Value) {
     let json = json!({
-        "schemaVersion":4,"projectId":project,"slug":"p","name":name,"revision":1,"nodes":nodes,
+        "schemaVersion":4,"projectId":tab.project,"slug":"p","name":tab.name(),
+        "revision":revision,"nodes":nodes,
         "tokens":[],"styles":[],"assets":[],"fonts":fonts,
         "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
     })
     .to_string();
-    let mut tab = Tab::new(project.into(), name.into());
     tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
-    tab
 }
 
 /// Computes one frame at most.

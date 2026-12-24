@@ -333,10 +333,10 @@ impl App {
             .map_or((win.config.width, win.config.height), |monitor| {
                 monitor.size().into()
             });
-        let late = canvas.is_some_and(|canvas| {
+        if let Some(canvas) = canvas {
             self.core
-                .draw_board(gpu, painter, canvas, f64::from(ppp), screen)
-        });
+                .draw_board(gpu, painter, canvas, f64::from(ppp), screen);
+        }
         let jobs = self.context.tessellate(output.shapes, ppp);
         painter.textures(gpu, &output.textures_delta);
         let retry = present(gpu, painter, surface, &win.config, &jobs, ppp);
@@ -368,7 +368,7 @@ impl App {
             .get(&egui::ViewportId::ROOT)
             .map(|viewport| viewport.repaint_delay);
         self.repaint_at = None;
-        if more || late || retry || acted || delay.is_some_and(|delay| delay.is_zero()) {
+        if more || retry || acted || delay.is_some_and(|delay| delay.is_zero()) {
             win.window.request_redraw();
         } else if let Some(delay) = delay {
             // Later (cursor blink, tooltips); `Duration::MAX` is never.
