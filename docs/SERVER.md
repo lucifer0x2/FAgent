@@ -1028,12 +1028,18 @@ the keys of `properties`, and an instance's component and overrides on each line
 are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
 frame is a `frame` unless `properties` has `component`. Pages work as above.
 
-The source is data, not a script to run, but the joined pages compile: in an empty project
-with the same fonts and assets they create the same nodes, tokens and styles, when the frame
-and its masters sit on pages, no `use` stands before its master in the tree, and its links
-stay inside. Notes are not part of it. Tests: `src/ocd/print/tests.rs` (every catalog key,
-random values), `src/reads/tree_ocd/tests.rs` (against the object form and storage) and
-`tests/ocd_context.rs`.
+The source is data, not a script to run, but the pages joined as they are, `@in` lines
+included, compile: in an empty project with the same fonts and assets they create the same
+nodes, tokens and styles in the same order, when the read has no `depth`, `properties` or
+expanded instances and nothing in the arrays instead of a line, the frame and its masters sit
+on pages, no `use` has to stand before its master (a master placed after its use in the frame,
+or one that needs a master inside the frame or inside another one), and its links stay inside.
+Notes are not part of it. A page compiles alone too, but it goes on where the one before
+ended: it names tokens, parents and masters of earlier pages. A batch takes 500 operations, so
+read a larger frame with a `limit` of 450 and apply its pages in order, each as a batch.
+Tests: `src/ocd/print/tests.rs` (every catalog key, random values),
+`src/reads/tree_ocd/tests.rs` (against the object form), `tests_copy.rs` (against storage) and
+`tests_random.rs` (random projects) beside it, and `tests/ocd_context.rs`.
 
 ### Component definitions in design context
 

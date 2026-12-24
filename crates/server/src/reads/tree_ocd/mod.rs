@@ -22,6 +22,12 @@ mod tests_copy;
 mod tests_decode;
 #[cfg(test)]
 mod tests_fixture;
+#[cfg(test)]
+mod tests_generate;
+#[cfg(test)]
+mod tests_random;
+#[cfg(test)]
+mod tests_values;
 
 use super::{
     animated, compact::Referenced, index::TreeIndex, pagination, viewports::Computed, ReadRequest,
