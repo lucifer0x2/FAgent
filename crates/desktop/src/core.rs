@@ -293,7 +293,7 @@ impl Core {
                 return;
             }
         }
-        tab.live = live;
+        tab.set_live(live);
     }
 
     fn position(&self, project: &str) -> Option<usize> {

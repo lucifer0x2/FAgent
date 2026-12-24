@@ -328,7 +328,7 @@ fn a_pan_while_frames_change_never_mixes_two_revisions() {
     tab.pan(-100.0, -100.0);
     window.draw(&mut tab);
     let start = window.painter.draws();
-    fixture::edit(&mut tab, 2, nodes("#0000ff"));
+    fixture::receive(&mut tab, 2, nodes("#0000ff"));
     for step in 1.. {
         if !tab.has_work() {
             break;
