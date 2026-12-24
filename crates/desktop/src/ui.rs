@@ -143,8 +143,23 @@ pub struct Shell<'a> {
     pub board: TextureId,
 }
 
+/// Runs `add`, and once more when a list in it scrolled: egui moves a list after painting it, so
+/// it would follow the fingers one frame late.
+pub(crate) fn settled<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let scrolled = ui.input(|input| input.smooth_scroll_delta());
+    let result = add(ui);
+    if ui.input(|input| input.smooth_scroll_delta()) != scrolled {
+        ui.ctx().request_discard("a list scrolled");
+    }
+    result
+}
+
 /// Builds one pass. Returns the canvas when a board is in front.
-pub fn build(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> Option<Rect> {
+pub fn build(ui: &mut egui::Ui, shell: Shell<'_>, actions: &mut Vec<Action>) -> Option<Rect> {
+    settled(ui, |ui| pass(ui, shell, actions))
+}
+
+fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> Option<Rect> {
     topbar::show(ui, &shell, actions);
     statusbar::show(ui, &shell, actions);
     let page = egui::CentralPanel::no_frame().show(ui, |ui| {
