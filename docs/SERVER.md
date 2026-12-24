@@ -785,6 +785,72 @@ counts the encoded rows and their declarations, so page boundaries may differ.
 Repeat the same `nodeFormat` to follow a cursor within its revision. Omit
 `nodeFormat` to receive node objects.
 
+### OCD text for design context
+
+`nodeFormat: "ocd"` returns the frame as OCD source, the syntax `apply_batch` takes: the
+smallest form, about 30 % of the tokens of `compact:true` on phone screens. Every page
+declares `nodeFormat: "ocd-v1"` and has one string `source` instead of `nodes`,
+`components`, `tokens` and `styles`:
+
+```ocd
+@token ink #111827 night=#EEF2FF
+@token brand $ink type=color // =#111827 night=#EEF2FF
+@style body font=font_bundled size=14/20 fill=$ink
+page#library "Library"
+  comp#input name="Input" 336x44 row p=0,12 align=center r=8
+    text#ph .body w=hug h=hug "Placeholder"
+page#home "Home"
+  frame#card w=400 h=hug col p=32 gap=16 // bounds=0,0,400,140
+    use#email input theme=night ph="Email" // bounds=32,32,336,44
+      // email/ph bounds=12,12,40,20
+```
+
+A statement holds authored values only and all of them; a missing key is unset. What the
+object form adds and the statement does not show follows it as a comment. The writer
+(`src/ocd/print/`) is the parser's inverse: it compiles every line it prints and compares the
+result with the node. Where each fact of the object form (`compact:true`) goes:
+
+| Fact | In the OCD form |
+| --- | --- |
+| `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
+| `sortKey` | The order of siblings. It is no input of any tool; `get_outline` has the raw key. |
+| `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
+| Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
+| The page above a root frame | A `page#id` line with its props, which no other form has; any other parent is `@in <parentId>`. |
+| `tokens`, `styles` | Lines before the tree, alias targets first; only those the frame references (`resources: "referenced"`). `name=` is left out when it is the ID, `type=` when the value implies it (`#hex` color, number dimension). |
+| Token `resolvedValue` | The literal on the line. When that is not the value (an alias, or a read under another theme): `// =<value>`, plus `<theme>=<value>` for each other theme in force in the read where it differs. |
+| Style `resolvedValue` | The style's line with its tokens' values. |
+| `effectiveTheme` | The nearest `theme=` above, else the read's `theme`; `// theme=<name>` where that rule gives another one (a parent outside the page or scope, a slot's master). |
+| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. Two are left to the reader: a `visible=false` node resolves to opacity 0, and `family=` with weight and style names an item of `fonts`. |
+| `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
+| `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
+| Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines={json}`. |
+| `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
+| `omittedChildren` | `// omittedChildren=<n>`. |
+| `components` | Each needed master once, complete, before what uses it; not repeated when its tree is part of the scope or of another master. |
+| `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
+| `notes`, `assets`, `fonts` | Unchanged arrays, absent when empty. |
+| `diagnostics`, `navigation`, `animated`, `computed`, `reflow` | Unchanged. |
+| `limits`, a null `viewport` | Left out: they repeat the request. |
+
+What no line can say stays in its JSON form in `nodes`, `tokens` or `styles` on the same
+page, and a comment in the tree marks its place: a token with a theme called `name` or
+`type`, a text style that sets only `fill`, a stored node no write would leave.
+
+Options work as in the other forms. `compact` is implied. With `properties` a missing key may
+also be a filtered one, and an instance always names its component and overrides. Virtual
+nodes of `instances: "expand"` have IDs with `/`, which a batch rejects. The byte budget ends
+a page; `limit` counts lines (the page and `@in` lines above a node belong to it) and has no
+default here. Every page nests on its own: a node whose parent has no line above on that page
+goes under `@in <parentId>`.
+
+The source is data, not a script to run, but the joined pages compile: in an empty project
+with the same fonts and assets they create the same nodes, tokens and styles, when the frame
+and its masters sit on pages, no `use` stands before its master in the tree, and its links
+stay inside. Notes are not part of it. Tests: `src/ocd/print/tests.rs` (every catalog key,
+random values), `src/reads/tree_ocd/tests.rs` (against the object form and storage) and
+`tests/ocd_context.rs`.
+
 ### Component definitions in design context
 
 With `instances: "reference"` (the default), `get_design_context` lists each master

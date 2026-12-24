@@ -181,7 +181,7 @@ fn entry(
         }
         value["props"] = props;
     }
-    super::super::text_escape::annotate(&mut value);
+    crate::text_escape::annotate(&mut value);
     value
 }
 

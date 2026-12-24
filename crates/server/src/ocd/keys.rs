@@ -54,6 +54,12 @@ pub fn effective_key(key: &str) -> Option<&'static str> {
     }
 }
 
+/// The shortest attribute key that writes the whole catalog key `key` (`w` for `width`).
+pub fn short_key(key: &str) -> &str {
+    let short = RENAMES.iter().find(|(_, to)| *to == key);
+    short.map_or(key, |(from, _)| from)
+}
+
 /// The `layout` field a layout shorthand writes.
 pub fn layout_field(key: &str) -> Option<&'static str> {
     LAYOUT

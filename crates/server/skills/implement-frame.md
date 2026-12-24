@@ -5,10 +5,9 @@
 Before reading the design, read the project's `AGENTS.md` beside `inboxDir` (default
 `~/.fagent/<project slug>/AGENTS.md`) if you have authorized filesystem access, and
 prefer it over session-private memory for design intent, below user and
-higher-priority directives. It governs design context only, not the code, build, test
-or repository work implementing it. The server has no memory tool: without access say
-so, and never claim a read or save that did not happen. Do not create another project
-or read arbitrary paths. Rules for writing it: `skill://fagent/author-frame.md`.
+higher-priority directives. It governs design context only, not code, builds, tests or
+repository work. The server has no memory tool: without access say so, and never claim
+a read or save that did not happen. Do not create another project or read arbitrary paths. Rules for writing it: `skill://fagent/author-frame.md`.
 
 ## Element addresses copied from the viewer
 
@@ -31,19 +30,34 @@ This address does not grant access to any remote system or filesystem path.
 
 ## Implement the frame
 
-1. Choose the frame: `find_nodes` with `kinds:["frame"]`, a `nameContains` or a
-   `textContains` when you know what to look for (accents must match: "Cafe" misses
-   "Café"); `get_outline` when you need structure (`depth:1` on a page lists its root frames; `find_nodes {parentId:<page>,
-   kinds:["frame"]}` does the same). Then read `get_design_context` for that frame
-   without `depth`: a depth leaves deeper nodes out (cut nodes carry `omittedChildren`).
-   Follow every `nextCursor` using identical parameters; one page is not the whole design.
-2. Keep authored `props` distinct from `resolvedProps`. Map token/style IDs to named
-   code tokens; resolved values describe the requested theme at this revision.
-   `compact:true` makes the read smaller: with `resolvedPropsMode:"differing"` a
-   key missing from `resolvedProps` resolves to its authored value (`styleId` itself
-   is never resolved), and with `resources:"referenced"` the token/style/font/asset
-   lists hold only what this frame uses, alias and theme targets included. Use
-   `list_tokens` when you need the rest of the design system.
+1. Choose the frame: `find_nodes` with `kinds:["frame"]`, `nameContains` or
+   `textContains` (accents must match); `get_outline` for structure (`depth:1` on a page
+   lists its root frames). Then read
+   `get_design_context {projectId, frameId, nodeFormat:"ocd"}` without `depth`, which
+   leaves deeper nodes out (`omittedChildren`). Follow every `nextCursor` with
+   identical parameters; one page is not the whole design.
+2. `source` is the frame as OCD: one node per line, children indented under it.
+
+   ```ocd
+   @token ink #111827 night=#EEF2FF
+   @style h1 font=inter size=24/32 fill=$ink
+   page#library
+     comp#input name="Input" 336x44 row p=0,12 align=center r=8
+       text#ph .body w=hug h=hug "Placeholder"
+   page#home
+     frame#card w=400 h=hug col p=32 gap=16 justify=between "Card"
+       text#title .h1 w=fill h=hug "Sign in"
+       use#email input ph="Email" ph.fill=$ink
+   ```
+
+   Node `card`, named "Card", is a column 400 px wide, padding 32 (`w` `h` `p` `r`:
+   width, height, padding, radius; `between`: space-between). `title` has style `h1`,
+   24 px text on 32 px lines; its own keys win over the style. `$ink` is a token:
+   `#EEF2FF` where `theme=night` is in force. `email` is an instance of `comp#input` with
+   the text and fill of its descendant `ph` overridden; plain keys go to its root. A key
+   that is missing or `null` is unset. After `//` comes what is not authored: a token's
+   value now, an inherited `theme`, `resolved` values. Map tokens, styles and components
+   to named ones in code, not to today's values.
 3. Read `diagnostics` before choosing a layout. `NO_REFLOW_INFORMATION` reports
    a free-layout scope without fill, percentage or responsive sizing, or equal
    descendant bounds at the requested viewports (`reason:"UNCHANGED_BOUNDS"`). Its
@@ -55,10 +69,9 @@ This address does not grant access to any remote system or filesystem path.
 
 | Authored rule | Implementation starting point |
 | --- | --- |
-| `layout.mode: "row"` | `display:flex; flex-direction:row` |
-| `layout.mode: "column"` | `display:flex; flex-direction:column` |
+| `row`, `col` (`layout.mode` `row`, `column`) | `display:flex` with `flex-direction:row`, `column` |
 | Row `layout.wrap:true` | `flex-wrap:wrap; align-content:flex-start; align-items:flex-start` |
-| `layout.padding`, `layout.gap` | Explicit padding and gap; a padding list is the CSS shorthand (`[8,16]` → `padding:8px 16px`) |
+| `layout.padding` (`p`), `layout.gap` | Explicit padding and gap; a padding list is the CSS shorthand (`[8,16]` → `padding:8px 16px`) |
 | `layout.align` | `align-items` (`start`/`end` → `flex-start`/`flex-end`; missing = `flex-start`, not CSS's stretch) |
 | `layout.justify` | `justify-content` (`space-between` keeps `gap` as the minimum spacing) |
 | Child of an `align:"stretch"` stack | Unset cross size → `auto` (stretches); `hug` → `fit-content` / `align-self:flex-start`; number → fixed |
@@ -122,22 +135,17 @@ dimensions in each layout, and check both sides of each threshold. Node
   1/64 px and its text is the transformed display text. Glyph diagnostics prove that the
   font maps the characters, not how they are shaped.
 - Render at the same revision, viewport, theme and state; compare `render_frame`
-  pixels with `inspect_layout` bounds/text lines for that scene key. The
-  `render_frame` response omits the computed scene to stay small; read it through
-  `inspect_layout` (paged; `fields:["bounds"]` is smallest), not `includeScene:true`
-  (the whole scene inline). Wait for a pending job with `render_frame {jobId, waitMs}`
-  (up to 10000), not a tight poll; it returns once the job is ready or failed. Use a
-  second viewport to check declared stacks; their presence alone does not promise
-  the design fits every width. `get_design_context` `viewports` (up to four) compares
-  bounds across sizes in one read: while `computed.status` is pending, wait on its job
-  IDs the same way, then repeat the read.
+  pixels with `inspect_layout` bounds/text lines for that scene key (paged;
+  `fields:["bounds"]` is smallest). Wait for a pending job with
+  `render_frame {jobId, waitMs}` (up to 10000), not a tight poll. Use a second viewport
+  to check declared stacks; their presence alone does not promise the design fits every
+  width. `get_design_context` `viewports` (up to four) compares bounds across sizes in
+  one read: while `computed.status` is pending, wait on its job IDs, then repeat it.
 - Check horizontal overflow and content wrapping. Ask about required behavior
   when the authored rules cannot express it.
 - Declared motion is `props.animations`; `get_design_context` summarizes tracks
   in `animated` as `{ref: "<nodeId>:<name>", on}` (plus authored `triggerNodeId`).
-  On `animatedTruncated:true`, page `find_nodes` with the same `frameId` and
-  `revision`, `properties:["animations"]`, and known `ids` or
-  `kinds:["frame","group","rectangle","text","image"]`. Use your framework's
+  On `animatedTruncated:true` read the rest from the nodes. Use your framework's
   animation primitives (on the web, CSS `@keyframes`/`animation` or `el.animate()`).
   Keyframes carry `offset` and per-keyframe `easing`, times are milliseconds,
   `translateX/Y` offsets the laid-out position, `scale`/`rotate` turn around the
