@@ -1,4 +1,4 @@
-//! The settings window. It edits a copy; nothing changes until Apply, and a failed Apply
+//! The settings page. It edits a copy; nothing changes until Apply, and a failed Apply
 //! leaves what runs as it is.
 use super::{theme, Action, Problem, Shell};
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     settings::{Draft, Engine, Mode, Settings},
     source::{is_exposed, parse_origin},
 };
-use egui::{Context, RichText, TextEdit};
+use egui::{RichText, TextEdit};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +125,13 @@ impl SettingsForm {
     }
 }
 
-pub(super) fn show(context: &Context, shell: &mut Shell<'_>, actions: &mut Vec<Action>) {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    _page: egui::Rect,
+    shell: &mut Shell<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let context = &ui.ctx().clone();
     let Some(mut form) = shell.state.settings.take() else {
         return;
     };

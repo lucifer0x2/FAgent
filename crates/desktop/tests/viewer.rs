@@ -5,7 +5,7 @@ mod support;
 
 use fagent_desktop::{
     backend::{Backend, Command, Live, Message, Notify, Test},
-    board::Camera,
+    board::{Area, Camera},
     secrets::MemorySecrets,
     service::Status,
     session::{SavedTab, Session},
@@ -218,7 +218,7 @@ fn an_agent_edit_reaches_the_open_tab_and_only_its_frame_is_computed() {
     assert_eq!(names, ["Card", "Second"]);
     // The hug frame takes its text's height instead of the 600 px default.
     assert_eq!(tab.board().frames[1].height, 28.0);
-    tab.fit((800.0, 600.0));
+    tab.fit(Area::of((800.0, 600.0)));
     let (x, y) = tab.camera.canvas(10.0, tab.board().frames[0].y + 5.0);
     tab.select_at(x, y);
     assert_eq!(tab.selection(), Some("text"));

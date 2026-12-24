@@ -2,7 +2,7 @@
 //! was hidden or another tab was in front (page, camera, selection). No GPU types here.
 use crate::{
     backend::Live,
-    board::{fit_frame_board, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    board::{fit_frame_board, Area, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
     session::SavedTab,
 };
 use fagent_engine_wasm::{Model, NodeBounds};
@@ -25,6 +25,8 @@ pub struct Tab {
     pub placed: bool,
     /// The selected node; may be a virtual instance child.
     selection: Option<String>,
+    /// The node the camera should move to, until the board has done it.
+    focus: Option<String>,
     pub live: Live,
     /// The engine refused the snapshot.
     pub error: Option<String>,
@@ -48,6 +50,7 @@ impl Tab {
             camera: Camera::default(),
             placed: false,
             selection: None,
+            focus: None,
             live: Live::On,
             error: None,
             content: 0,
@@ -202,19 +205,28 @@ impl Tab {
         self.loader.error(frame)
     }
 
-    /// Shows the whole page in a `canvas` of logical points.
-    pub fn fit(&mut self, canvas: (f64, f64)) {
+    /// Shows the whole page in `area` of the canvas.
+    pub fn fit(&mut self, area: Area) {
         let extent = [0.0, 0.0, self.board.width, self.board.height];
-        self.camera = Camera::fit(extent, canvas);
+        self.camera = Camera::fit(extent, area);
         self.placed = true;
     }
 
     /// Shows one frame of the page.
-    pub fn fit_frame(&mut self, frame: &str, canvas: (f64, f64)) {
+    pub fn fit_frame(&mut self, frame: &str, area: Area) {
         if let Some(at) = self.board.frames.iter().find(|at| at.id == frame) {
-            self.camera = Camera::fit([at.x, at.y, at.width, at.height], canvas);
+            self.camera = Camera::fit([at.x, at.y, at.width, at.height], area);
             self.placed = true;
         }
+    }
+
+    /// Asks the board to move the camera to a node at its next pass.
+    pub fn focus(&mut self, node: String) {
+        self.focus = Some(node);
+    }
+
+    pub fn take_focus(&mut self) -> Option<String> {
+        self.focus.take()
     }
 
     pub fn select(&mut self, node: Option<String>) {

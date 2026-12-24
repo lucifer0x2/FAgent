@@ -1,59 +1,61 @@
 //! The board canvas: the Vello texture, pan and zoom, selection, and what egui draws over it
 //! (frame names, frames still loading, the selection outline).
-use super::{theme, Action};
-use crate::{board::Camera, tab::Tab};
+use super::{layout::Cards, theme, Action, Shell};
+use crate::{
+    board::{Area, Camera},
+    tab::Tab,
+};
 use egui::{
     text::{LayoutJob, TextWrapping},
-    Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, TextureId,
+    Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind,
 };
 
 /// A frame narrower than this on screen has no room for its name.
 const LABEL_MIN_WIDTH: f32 = 40.0;
 const LABEL_HEIGHT: f32 = 18.0;
 
-/// Canvas size in logical points.
-pub(super) fn size(rect: Rect) -> (f64, f64) {
-    (f64::from(rect.width()), f64::from(rect.height()))
+/// `part` of the board as the camera sees it.
+pub(super) fn area(board: Rect, part: Rect) -> Area {
+    let at = part.min - board.min;
+    Area {
+        x: at.x.into(),
+        y: at.y.into(),
+        width: part.width().into(),
+        height: part.height().into(),
+    }
 }
 
 pub(super) fn show(
     ui: &mut egui::Ui,
-    tab: &mut Tab,
+    rect: Rect,
+    cards: &Cards,
     index: usize,
-    board: TextureId,
+    shell: &mut Shell<'_>,
     actions: &mut Vec<Action>,
-) -> Rect {
-    let panel = egui::CentralPanel::no_frame().show(ui, |ui| {
-        let rect = ui.available_rect_before_wrap();
-        let id = ui.scope_id().with(("board", &tab.project));
-        let response = ui.interact(rect, id, Sense::click_and_drag());
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Design board"));
-        ui.painter()
-            .rect_filled(rect, 0.0, theme::board_background(ui.visuals()));
-        if !tab.placed && tab.document().is_some() {
-            tab.fit(size(rect));
+) {
+    let board = shell.board;
+    let tab = &mut shell.tabs[index];
+    let free = area(rect, cards.free);
+    let id = ui.scope_id().with(("board", &tab.project));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Design board"));
+    if !tab.placed && tab.document().is_some() {
+        tab.fit(free);
+    }
+    if let Some(node) = tab.take_focus() {
+        tab.fit_frame(&node, free);
+    }
+    navigate(ui, &response, rect, &mut tab.camera);
+    if let Some(at) = response.interact_pointer_pos() {
+        let at = at - rect.min;
+        if response.clicked() {
+            tab.select_at(f64::from(at.x), f64::from(at.y));
         }
-        navigate(ui, &response, rect, &mut tab.camera);
-        if let Some(at) = response.interact_pointer_pos() {
-            let at = at - rect.min;
-            if response.clicked() {
-                tab.select_at(f64::from(at.x), f64::from(at.y));
-            }
-            if response.double_clicked() {
-                if let Some(frame) = tab.selected_frame().map(|frame| frame.id.clone()) {
-                    tab.fit_frame(&frame, size(rect));
-                }
-            }
-        }
-        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        ui.painter().image(board, rect, uv, Color32::WHITE);
-        overlay(ui, rect, tab);
-        toolbar(ui, rect, tab);
-        message(ui, rect, tab, index, actions);
-        rect
-    });
-    panel.inner
+    }
+    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().image(board, rect, uv, Color32::WHITE);
+    overlay(ui, rect, tab);
+    message(ui, rect, tab, index, actions);
 }
 
 fn navigate(ui: &egui::Ui, response: &egui::Response, rect: Rect, camera: &mut Camera) {
@@ -132,23 +134,6 @@ fn text(painter: &Painter, at: egui::Pos2, text: &str, width: f32, color: Color3
     job.wrap = TextWrapping::truncate_at_width(width);
     let galley = painter.layout_job(job);
     painter.galley(at, galley, color);
-}
-
-/// Fit, 100% and the zoom, in the canvas corner.
-fn toolbar(ui: &mut egui::Ui, canvas: Rect, tab: &mut Tab) {
-    let area = Rect::from_min_size(canvas.min + egui::vec2(12.0, 12.0), egui::vec2(260.0, 34.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    egui::Frame::popup(child.style()).show(&mut child, |ui| {
-        ui.horizontal(|ui| {
-            if ui.button("Fit").clicked() {
-                tab.fit(size(canvas));
-            }
-            if ui.button("100%").clicked() {
-                tab.camera = tab.camera.hundred(size(canvas));
-            }
-            ui.label(format!("{:.1}%", tab.camera.zoom * 100.0));
-        });
-    });
 }
 
 /// What stands in the way of a board: nothing loaded yet, or an error for the whole tab.

@@ -17,6 +17,27 @@ pub struct Camera {
     pub y: f64,
 }
 
+/// A rectangle of the canvas in logical points, from the canvas top-left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    /// A whole canvas.
+    pub fn of((width, height): (f64, f64)) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }
+    }
+}
+
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -28,17 +49,16 @@ impl Default for Camera {
 }
 
 impl Camera {
-    /// The scene rectangle `[x, y, width, height]` centered in a `canvas` of logical points,
-    /// at 100% at most.
-    pub fn fit([x, y, width, height]: [f64; 4], canvas: (f64, f64)) -> Self {
+    /// The scene rectangle `[x, y, width, height]` centered in `area`, at 100% at most.
+    pub fn fit([x, y, width, height]: [f64; 4], area: Area) -> Self {
         let room = |side: f64| (side - 2.0 * FIT_MARGIN).max(1.0);
-        let zoom = (room(canvas.0) / width.max(1.0))
-            .min(room(canvas.1) / height.max(1.0))
+        let zoom = (room(area.width) / width.max(1.0))
+            .min(room(area.height) / height.max(1.0))
             .clamp(MIN_ZOOM, 1.0);
         Self {
             zoom,
-            x: (canvas.0 - width * zoom) / 2.0 - x * zoom,
-            y: (canvas.1 - height * zoom) / 2.0 - y * zoom,
+            x: area.x + (area.width - width * zoom) / 2.0 - x * zoom,
+            y: area.y + (area.height - height * zoom) / 2.0 - y * zoom,
         }
     }
 
@@ -119,7 +139,7 @@ mod tests {
 
     #[test]
     fn fit_centers_a_rectangle_and_never_enlarges_it() {
-        let canvas = (1000.0, 1000.0);
+        let canvas = Area::of((1000.0, 1000.0));
         let camera = Camera::fit([100.0, 50.0, 4000.0, 1000.0], canvas);
         let (left, top) = camera.canvas(100.0, 50.0);
         let (right, bottom) = camera.canvas(4100.0, 1050.0);

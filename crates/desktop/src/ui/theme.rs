@@ -1,82 +1,117 @@
-//! Colors, spacing and fonts on top of egui's own light and dark styles; the theme follows the
-//! system.
-use egui::{Color32, Context, CornerRadius, FontId, Stroke, TextStyle, Theme, Visuals};
+//! The design's colors and type, on top of egui's light style. The design has one theme, so the
+//! app stays light whatever the system uses.
+use egui::{Color32, Context, CornerRadius, FontId, Shadow, Stroke, TextStyle, Theme, Visuals};
 
-/// The web viewer's accent (`--blue` in `web/src/styles.css`).
-pub const ACCENT: Color32 = Color32::from_rgb(0x12, 0x67, 0xd6);
-pub const DANGER: Color32 = Color32::from_rgb(0xd1, 0x34, 0x38);
-pub const OK: Color32 = Color32::from_rgb(0x1a, 0x8f, 0x5a);
+const fn rgb(value: u32) -> Color32 {
+    Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+
+/// Titles, values and names.
+pub const INK: Color32 = rgb(0x20232c);
+/// Labels, secondary text and most icons.
+pub const MUTED: Color32 = rgb(0x656d7c);
+/// Counts and icons of items that are not in front.
+pub const FAINT: Color32 = rgb(0x8d95a4);
+/// Icons of layers and canvas controls.
+pub const ICON: Color32 = rgb(0x4c5566);
+/// Dividers.
+pub const LINE: Color32 = rgb(0xe6e8ed);
+/// Borders of text fields and outlined buttons.
+pub const BORDER: Color32 = rgb(0xd6dbe3);
+pub const CARD: Color32 = Color32::WHITE;
+/// Behind the board, the library and the settings page.
+pub const BOARD: Color32 = rgb(0xf1f3f6);
+/// The dot grid on [`BOARD`].
+pub const DOT: Color32 = rgb(0xd7dce3);
+/// The tab in front, and hovered rows.
+pub const TAB: Color32 = rgb(0xeff1f5);
+/// Quiet buttons, disabled fields and the track of a segmented control.
+pub const QUIET: Color32 = rgb(0xf1f3f6);
+pub const ACCENT: Color32 = rgb(0x2866ec);
+/// Selected rows and soft buttons.
+pub const ACCENT_SOFT: Color32 = rgb(0xeaf1ff);
+/// A switch that is off.
+pub const OFF: Color32 = rgb(0xc1c7d1);
+pub const OK: Color32 = rgb(0x23b778);
+pub const OK_SOFT: Color32 = rgb(0xd8f6e9);
+pub const DANGER: Color32 = rgb(0xc93a3a);
+pub const DANGER_SOFT: Color32 = rgb(0xfdecec);
+
+/// Corner radius of a floating card.
+pub const CARD_RADIUS: u8 = 16;
+
+/// The two shadows under a floating card, far one first.
+pub fn card_shadows() -> [Shadow; 2] {
+    [
+        Shadow {
+            offset: [0, 10],
+            blur: 30,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0x22, 0x2d, 0x3e, 0x13),
+        },
+        Shadow {
+            offset: [0, 2],
+            blur: 4,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0x1c, 0x26, 0x32, 0x0b),
+        },
+    ]
+}
+
+/// The hairline around a floating card.
+pub fn card_outline() -> Stroke {
+    Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x15, 0x23, 0x2a, 0x0c))
+}
 
 pub fn install(context: &Context) {
     context.set_fonts(super::fonts::definitions());
-    for (theme, visuals) in [(Theme::Light, light()), (Theme::Dark, dark())] {
-        context.set_visuals_of(theme, visuals);
-        context.style_mut_of(theme, |style| {
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(10.0, 4.0);
-            style.spacing.interact_size.y = 26.0;
-            for (text, size) in [
-                (TextStyle::Body, 13.0),
-                (TextStyle::Button, 13.0),
-                (TextStyle::Small, 11.0),
-                (TextStyle::Heading, 18.0),
-            ] {
-                style.text_styles.insert(text, FontId::proportional(size));
-            }
-        });
-    }
+    context.set_theme(Theme::Light);
+    context.set_visuals_of(Theme::Light, visuals());
+    context.style_mut_of(Theme::Light, |style| {
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(12.0, 6.0);
+        style.spacing.interact_size.y = 32.0;
+        // Bars appear while the pointer is over the list, on top of its content.
+        style.spacing.scroll = egui::style::ScrollStyle::floating();
+        for (text, font) in [
+            (TextStyle::Body, FontId::proportional(14.0)),
+            (TextStyle::Button, super::fonts::bold(14.0)),
+            (TextStyle::Small, FontId::proportional(13.0)),
+            (TextStyle::Heading, super::fonts::bold(17.0)),
+        ] {
+            style.text_styles.insert(text, font);
+        }
+    });
 }
 
-fn light() -> Visuals {
+fn visuals() -> Visuals {
     let mut visuals = Visuals::light();
-    visuals.panel_fill = Color32::from_rgb(0xfb, 0xfc, 0xfd);
-    visuals.window_fill = Color32::WHITE;
-    // Text fields: egui's white would vanish on these panels.
-    visuals.extreme_bg_color = Color32::from_rgb(0xed, 0xf0, 0xf4);
-    shape(&mut visuals, Color32::from_rgb(0xd9, 0xe8, 0xfc), ACCENT);
-    visuals.widgets.noninteractive.bg_stroke =
-        Stroke::new(1.0, Color32::from_rgb(0xe4, 0xe7, 0xeb));
-    visuals
-}
-
-fn dark() -> Visuals {
-    let mut visuals = Visuals::dark();
-    visuals.panel_fill = Color32::from_rgb(0x1b, 0x1e, 0x24);
-    visuals.window_fill = Color32::from_rgb(0x22, 0x26, 0x2d);
-    let light_accent = Color32::from_rgb(0x8a, 0xbc, 0xff);
-    shape(
-        &mut visuals,
-        Color32::from_rgb(0x1f, 0x3d, 0x66),
-        light_accent,
-    );
-    visuals.widgets.noninteractive.bg_stroke =
-        Stroke::new(1.0, Color32::from_rgb(0x31, 0x36, 0x3f));
-    visuals
-}
-
-fn shape(visuals: &mut Visuals, selection: Color32, accent: Color32) {
-    visuals.selection.bg_fill = selection;
-    visuals.selection.stroke = Stroke::new(1.0, accent);
-    visuals.hyperlink_color = accent;
-    let radius = CornerRadius::same(5);
+    visuals.panel_fill = BOARD;
+    visuals.window_fill = CARD;
+    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.menu_corner_radius = CornerRadius::same(12);
+    visuals.window_stroke = card_outline();
+    visuals.window_shadow = card_shadows()[0];
+    visuals.popup_shadow = card_shadows()[0];
+    visuals.extreme_bg_color = CARD;
+    visuals.hyperlink_color = ACCENT;
+    visuals.override_text_color = None;
+    visuals.selection.bg_fill = ACCENT_SOFT;
+    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
     let widgets = &mut visuals.widgets;
-    for widget in [
-        &mut widgets.noninteractive,
-        &mut widgets.inactive,
-        &mut widgets.hovered,
-        &mut widgets.active,
-        &mut widgets.open,
+    for (widget, fill, border) in [
+        (&mut widgets.noninteractive, CARD, LINE),
+        (&mut widgets.inactive, QUIET, BORDER),
+        (&mut widgets.hovered, TAB, BORDER),
+        (&mut widgets.active, ACCENT_SOFT, ACCENT),
+        (&mut widgets.open, TAB, BORDER),
     ] {
-        widget.corner_radius = radius;
+        widget.corner_radius = CornerRadius::same(9);
         widget.expansion = 0.0;
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0, border);
+        widget.fg_stroke = Stroke::new(1.0, INK);
     }
-}
-
-/// The board's own background; frames are white with a soft shadow in both themes.
-pub fn board_background(visuals: &Visuals) -> Color32 {
-    if visuals.dark_mode {
-        Color32::from_rgb(0x12, 0x15, 0x1a)
-    } else {
-        Color32::from_rgb(0xe9, 0xed, 0xf2)
-    }
+    visuals
 }

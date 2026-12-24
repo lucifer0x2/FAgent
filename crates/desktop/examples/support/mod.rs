@@ -2,11 +2,20 @@
 use fagent_storage::{BatchRequest, ImportAssetRequest, Storage};
 use serde_json::{json, Value};
 
-/// Two projects: `storefront` with a component, `screens` screens and an image, and an empty one.
-/// Returns the ID of the first.
+/// Six projects. `storefront` has a phone app of three detailed screens on its first page, a
+/// page of `screens` instance screens with an image, and a components page; the others are one
+/// or two plain screens. Returns the ID of `storefront`.
 pub fn seed(storage: &Storage, screens: usize) -> String {
     let project = storage.create_project("storefront", "Storefront").unwrap();
-    storage.create_project("brand-kit", "Café kit").unwrap();
+    for (slug, name, fill) in [
+        ("brand-kit", "Café kit", "#f3d9b1"),
+        ("field-notes", "Field notes", "#dbe8d3"),
+        ("harbor", "Harbor", "#c9dcec"),
+        ("night-train", "Night train", "#2b2745"),
+        ("tide-clock", "Tide clock", "#0f4c5c"),
+    ] {
+        small(storage, slug, name, fill);
+    }
     let (width, height) = (64u32, 64u32);
     let mut image = Vec::new();
     let mut encoder = png::Encoder::new(&mut image, width, height);
@@ -20,9 +29,10 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
         .collect();
     writer.write_image_data(&pixels).unwrap();
     writer.finish().unwrap();
-    let mut operations = vec![
+    let mut operations = phone_app();
+    operations.extend([
         node("components", "page", None, json!({"name":"Components"})),
-        node("home", "page", None, json!({"name":"Home"})),
+        node("home", "page", None, json!({"name":"Website"})),
         node(
             "card",
             "frame",
@@ -40,7 +50,7 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
             14,
             "#616975",
         ),
-    ];
+    ]);
     for screen in 0..screens {
         let id = format!("screen-{screen}");
         let (width, name) = match screen % 3 {
@@ -102,5 +112,130 @@ fn text(id: &str, parent: &str, text: &str, size: u32, fill: &str) -> Value {
         Some(parent),
         json!({"text":text,"width":260,"height":"hug","fontId":"font_bundled","fontSize":size,
             "lineHeight":size * 7 / 5,"fill":fill}),
+    )
+}
+
+/// One page with two plain screens.
+fn small(storage: &Storage, slug: &str, name: &str, fill: &str) {
+    let project = storage.create_project(slug, name).unwrap();
+    let mut operations = vec![node("main", "page", None, json!({"name":"Main"}))];
+    for screen in ["one", "two"] {
+        operations.push(node(
+            screen,
+            "frame",
+            Some("main"),
+            json!({"name":format!("Screen {screen}"),"width":390,"height":844,"fill":fill,
+                "radius":32,"clip":true,"layout":{"mode":"column","padding":32,"gap":16}}),
+        ));
+        let title = format!("{screen}-title");
+        operations.push(text(&title, screen, name, 40, "#c2562f"));
+    }
+    let request: BatchRequest = serde_json::from_value(json!({
+        "projectId":project.id(),"idempotencyKey":"seed","operations":operations
+    }))
+    .unwrap();
+    project.apply_batch(request).unwrap();
+}
+
+/// The first page of `storefront`: three phone screens with nested groups, a fade-in and a
+/// chart, so the layers card and the inspector have something to show.
+fn phone_app() -> Vec<Value> {
+    let mut operations = vec![node("app", "page", None, json!({"name":"Mobile app"}))];
+    for (id, name, fill) in [
+        ("welcome", "Welcome", "#17324d"),
+        ("details", "Product details", "#fafbf6"),
+        ("checkout", "Checkout", "#eef3ea"),
+    ] {
+        let ink = if id == "welcome" {
+            "#ffffff"
+        } else {
+            "#17324d"
+        };
+        operations.push(node(
+            id,
+            "frame",
+            Some("app"),
+            json!({"name":name,"width":390,"height":844,"radius":32,"clip":true,"fill":fill,
+                "layout":{"mode":"free"}}),
+        ));
+        let part = |suffix: &str| format!("{id}-{suffix}");
+        operations.push(node(
+            &part("status"),
+            "group",
+            Some(id),
+            json!({"name":"Status bar","x":0,"y":0,"width":390,"height":44,"layout":{"mode":"free"}}),
+        ));
+        operations.push(label(
+            &part("time"),
+            &part("status"),
+            "9:41",
+            [32, 14, 60],
+            14,
+            ink,
+        ));
+        operations.push(node(
+            &part("hero"),
+            "rectangle",
+            Some(id),
+            json!({"name":"Hero","x":0,"y":44,"width":390,"height":270,"fill":"#e9a15f"}),
+        ));
+        operations.push(node(
+            &part("sun"),
+            "rectangle",
+            Some(id),
+            json!({"name":"Sun","x":230,"y":90,"width":96,"height":96,"radius":48,"fill":"#fff1c4"}),
+        ));
+        operations.push(label(&part("title"), id, name, [32, 340, 326], 32, ink));
+        operations.push(node(
+            &part("metrics"),
+            "group",
+            Some(id),
+            json!({"name":"Order metrics","x":24,"y":420,"width":342,"height":96,"radius":18,
+                "fill":"#7f9bb333","layout":{"mode":"row","padding":16,"gap":8}}),
+        ));
+        for (index, (name, value)) in [("Price", "48"), ("Rating", "4.9"), ("Stock", "12")]
+            .into_iter()
+            .enumerate()
+        {
+            let metric = part(&format!("metric-{index}"));
+            operations.push(node(
+                &metric,
+                "group",
+                Some(&part("metrics")),
+                json!({"name":name,"width":98,"height":64,"layout":{"mode":"free"}}),
+            ));
+            let value_id = format!("{metric}-value");
+            operations.push(label(&value_id, &metric, value, [0, 0, 98], 22, ink));
+            let name_id = format!("{metric}-name");
+            operations.push(label(&name_id, &metric, name, [0, 34, 98], 13, ink));
+        }
+        operations.push(node(
+            &part("buy"),
+            "group",
+            Some(id),
+            json!({"name":"Main button","x":32,"y":740,"width":326,"height":60,"radius":30,
+                "fill":"#1f6f5c","layout":{"mode":"free"}}),
+        ));
+        operations.push(label(
+            &part("buy-label"),
+            &part("buy"),
+            "Continue",
+            [120, 18, 120],
+            17,
+            "#ffffff",
+        ));
+    }
+    operations
+}
+
+/// A text at `[x, y, width]` in its parent.
+fn label(id: &str, parent: &str, text: &str, at: [u32; 3], size: u32, fill: &str) -> Value {
+    let [x, y, width] = at;
+    node(
+        id,
+        "text",
+        Some(parent),
+        json!({"text":text,"x":x,"y":y,"width":width,"height":size * 7 / 5,
+            "fontId":"font_bundled","fontSize":size,"lineHeight":size * 7 / 5,"fill":fill}),
     )
 }

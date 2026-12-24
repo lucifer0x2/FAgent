@@ -9,7 +9,7 @@ use crate::{
     settings::{Draft, Mode, Settings},
     source::{ProjectRef, SourceError},
     tab::Tab,
-    ui::{self, Action, Problem, Section, SettingsForm, Shell, UiState},
+    ui::{self, Action, Pick, Problem, Section, SettingsForm, Shell, UiState},
 };
 use fagent_paint_vello::vello_common::TextureId as ImageId;
 use std::{
@@ -277,6 +277,7 @@ impl Core {
             Action::Send(command) => self.backend.send(command),
             Action::Settings(section) => self.show_settings(section),
             Action::CopyMcpUrl => self.clipboard = self.status.mcp_url(),
+            Action::Copy(text) => self.clipboard = Some(text),
             Action::ConnectTo(port) => {
                 let mut settings = self.settings.clone();
                 settings.mode = Mode::External;
@@ -289,6 +290,19 @@ impl Core {
                 self.problem = None;
                 self.backend.send(Command::Start(Box::new(draft)));
             }
+            // The window's own: `App` answers them.
+            Action::Pick(_) | Action::Window(_) => {}
+        }
+    }
+
+    /// The path chosen for [`Action::Pick`], or `None` when the dialog was cancelled.
+    pub fn picked(&mut self, pick: Pick, path: Option<PathBuf>) {
+        let Some(_path) = path else {
+            return;
+        };
+        match pick {
+            Pick::DataFolder(_) => {}
+            Pick::Export(_) => {}
         }
     }
 
