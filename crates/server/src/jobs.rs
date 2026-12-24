@@ -25,6 +25,7 @@ mod wait;
 use crate::{
     error::{ApiError, Result},
     state::Config,
+    text_diagnostics::Warnings,
 };
 use admission::Reuse;
 pub use export::{ExportSetting, ExportSpec};
@@ -71,6 +72,8 @@ struct Entry {
     requested: bool,
     /// A finished export's files until `record` publishes them to `Table::exports`.
     files: Vec<export::StoredFile>,
+    /// Warnings about a finished export's node: its record keeps no scene to find them in.
+    warnings: Option<Warnings>,
 }
 /// Job records and the queue share one lock, so a queued job always has its record.
 #[derive(Default)]
@@ -186,6 +189,15 @@ impl Jobs {
         table
             .owner(id)
             .ok_or_else(|| ApiError::new("JOB_NOT_FOUND", "Render job is unavailable"))
+    }
+    /// Warnings about what the PNG of ready job `id` shows, node `node_id`; `None` when the
+    /// record is gone.
+    pub(crate) async fn warnings(&self, id: &str, node_id: &str) -> Option<Warnings> {
+        let table = self.table.lock().await;
+        let entry = table.entries.iter().find(|e| e.value["jobId"] == id)?;
+        let scene = entry.value.get("scene");
+        let found = || scene.map(|scene| crate::text_diagnostics::warnings(scene, node_id));
+        entry.warnings.clone().or_else(found)
     }
     pub async fn image(&self, id: &str) -> Result<Vec<u8>> {
         let table = self.table.lock().await;

@@ -4,7 +4,10 @@
 pub(crate) mod batch;
 mod frames;
 mod plan;
-use crate::error::{ApiError, Result};
+use crate::{
+    error::{ApiError, Result},
+    text_diagnostics::{report_shown, Warnings},
+};
 use axum::body::Bytes;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use fagent_paint_core::{RenderError, Sheet, PNG_BYTES_EXCEEDED};
@@ -25,6 +28,8 @@ static LANE: Semaphore = Semaphore::const_new(1);
 pub(crate) struct Picture {
     pub node_id: String,
     pub files: Vec<(File, Bytes)>,
+    /// Warnings about what the PNGs show; `None` when they are not known.
+    pub warnings: Option<Warnings>,
 }
 
 /// A preview's metadata and its PNG.
@@ -49,6 +54,10 @@ pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
         .collect();
     let plan = Plan::new(&sizes, edge);
     let node_ids: Vec<String> = pictures.iter().map(|p| p.node_id.clone()).collect();
+    let warnings = pictures
+        .iter()
+        .map(|p| (p.node_id.as_str(), p.warnings.as_ref()));
+    let warnings = report_shown(warnings.collect());
     // Keep only the file each node is drawn from.
     let files: Vec<Bytes> = pictures
         .into_iter()
@@ -67,7 +76,8 @@ pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
     let (sent, _) = blocking(sheet, |sheet| encode(sheet)).await?;
     let (width, height) = sent.size;
     let scale = (plan.scale * sent.factor * 1e6).round() / 1e6;
-    let about = json!({"width":width,"height":height,"scale":scale,"nodeIds":node_ids});
+    let about =
+        json!({"width":width,"height":height,"scale":scale,"nodeIds":node_ids,"warnings":warnings});
     Ok(Preview {
         about,
         png: sent.png,
