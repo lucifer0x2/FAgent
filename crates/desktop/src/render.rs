@@ -8,6 +8,7 @@ mod board;
 mod gpu;
 mod picture;
 mod sheet;
+mod shrink;
 mod vello_target;
 
 pub use board::{BoardView, Draws};
@@ -39,6 +40,8 @@ impl Painter {
     }
 
     pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage) -> (Image, ImageId) {
+        let smaller = shrink::to_fit(image, gpu.device.limits().max_texture_dimension_2d);
+        let image = smaller.as_ref().unwrap_or(image);
         let (width, height) = (image.width, image.height);
         self.board
             .vello
