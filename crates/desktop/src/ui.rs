@@ -22,6 +22,7 @@ mod inspector;
 mod layers;
 mod layout;
 mod library;
+mod list;
 mod notices;
 mod pages;
 mod settings_page;

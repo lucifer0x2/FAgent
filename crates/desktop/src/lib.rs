@@ -2,7 +2,7 @@
 //! limits: `docs/DESKTOP.md`; design and acceptance: `tasks/47-native-desktop-app.md`.
 //!
 //! - `source`, `service`, `backend`: where the data comes from and what runs behind the viewer;
-//! - `board`, `tab`: one open project, free of GPU and window types;
+//! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it;
 //! - `app`, `tray`, `platform`, `instance`: the window and its life on the desktop.
 pub mod app;
@@ -11,6 +11,7 @@ pub mod board;
 pub mod core;
 mod files;
 pub mod instance;
+pub mod layers;
 pub mod lod;
 pub mod paths;
 mod platform;
