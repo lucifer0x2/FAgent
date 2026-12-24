@@ -15,6 +15,10 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_compare;
+#[cfg(test)]
+mod tests_copy;
+#[cfg(test)]
 mod tests_decode;
 #[cfg(test)]
 mod tests_fixture;

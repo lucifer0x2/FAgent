@@ -34,14 +34,14 @@ fn normal(value: &Value) -> Value {
 /// The line of `node` under `parent`, checked by compiling both as one source.
 fn line(node: &Node, parent: Option<&Node>) -> String {
     let props = object(node.props.clone());
-    let text = super::node(node, &props, parent)
+    let text = super::node(node, &props, parent, None)
         .unwrap_or_else(|| panic!("no line for {} {}", node.kind.as_str(), node.props));
     assert_eq!(text.lines().count(), 1, "{text}");
     let source = match parent {
         None => text.clone(),
         Some(parent) => {
             let above = object(parent.props.clone());
-            let above = super::node(parent, &above, None).unwrap();
+            let above = super::node(parent, &above, None, None).unwrap();
             let indent = "  ".repeat(usize::from(parent.kind != NodeKind::Page));
             let root = if indent.is_empty() { "" } else { "page#root\n" };
             format!("{root}{indent}{above}\n{indent}  {text}")
@@ -269,7 +269,7 @@ fn a_filtered_line_does_not_claim_that_hidden_sizes_are_unset() {
     );
     let shown = object(json!({"text":"x"}));
     assert_eq!(
-        super::node(&node, &shown, Some(&stack)).unwrap(),
+        super::node(&node, &shown, Some(&stack), None).unwrap(),
         "text#t \"x\""
     );
     // A root frame whose height the filter hides is no root frame without a height.
@@ -281,7 +281,7 @@ fn a_filtered_line_does_not_claim_that_hidden_sizes_are_unset() {
     );
     let shown = object(json!({"name":"F"}));
     assert_eq!(
-        super::node(&root, &shown, Some(&page())).unwrap(),
+        super::node(&root, &shown, Some(&page()), None).unwrap(),
         "frame#f \"F\""
     );
 }
@@ -290,7 +290,7 @@ fn a_filtered_line_does_not_claim_that_hidden_sizes_are_unset() {
 fn what_no_line_can_say_is_reported() {
     let node = |kind, props: Value| {
         let node = new("n", kind, None, props.clone());
-        super::node(&node, &object(props), Some(&page()))
+        super::node(&node, &object(props), Some(&page()), None)
     };
     // The compiler would give this root frame a height.
     assert_eq!(

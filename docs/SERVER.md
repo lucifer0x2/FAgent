@@ -990,7 +990,7 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | Fact | In the OCD form |
 | --- | --- |
 | `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
-| `sortKey` | The order of siblings. It is no input of any tool; `get_outline` has the raw key. |
+| `sortKey` | The order of siblings, except that a master comes before what uses it: a line that is not last among the siblings above it has `index=<its place among them>`, which the compiler takes too. The order of the pages is not said; `get_outline` has it, and the raw key, which is no input of any tool. |
 | `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
 | Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
 | The page above a root frame | A `page#id` line with its props, which no other form has; any other parent is `@in <parentId>`. |
@@ -1004,7 +1004,7 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
 | `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
 | `omittedChildren` | `// omittedChildren=<n>`. |
-| `components` | Each needed master once, complete, before what uses it; not repeated when its tree is part of the scope or of another master. |
+| `components` | Each needed master once, complete whatever `depth` and `properties` ask, before what uses it, else in project order. One that the read lists in the frame, or that is inside another master, is defined there. |
 | `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
 | `notes`, `assets`, `fonts` | Unchanged arrays, absent when empty. |
 | `diagnostics`, `navigation`, `animated`, `computed`, `reflow` | Unchanged. |
