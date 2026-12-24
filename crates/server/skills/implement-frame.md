@@ -22,8 +22,8 @@ latest authored revision intentionally.
 2. Call `get_design_context {projectId, frameId}` for surrounding authored structure,
    resources and notes; use `get_subtree {projectId, nodeId}` for a smaller authored read. For virtual instance
    children use `instances:"expand"` when expanded surrounding structure is needed.
-3. Confirm page/frame ancestry. If an ID was deleted or moved, explain the mismatch
-   and ask for a current link; do not silently substitute the first frame.
+3. Confirm page/frame ancestry. If an ID was deleted or moved, say so and ask
+   for a current link; do not silently substitute the first frame.
 
 The browser restores project/page/frame/selection before its stored local selection.
 This address does not grant access to any remote system or filesystem path.
@@ -56,13 +56,14 @@ This address does not grant access to any remote system or filesystem path.
    `#EEF2FF` where `theme=night` is in force. `email` is an instance of `comp#input` with
    the text and fill of its descendant `ph` overridden; plain keys go to its root. A key
    that is missing or `null` is unset. After `//` comes what is not authored: a token's
-   value now, an inherited `theme`, `resolved` values. Map tokens, styles and components
-   to named ones in code, not to today's values.
+   value now, an inherited `theme`, `resolved` values. What OCD cannot say (a token with a
+   theme named `type`) is in `tokens`, `styles` or `nodes` beside `source`. Map tokens,
+   styles and components to named ones in code, not to today's values.
 3. Read `diagnostics` before choosing a layout. `NO_REFLOW_INFORMATION` reports
    a free-layout scope without fill, percentage or responsive sizing, or equal
    descendant bounds at the requested viewports (`reason:"UNCHANGED_BOUNDS"`). Its
    `authoredSize` is the frame's width and height in the design. State proposed responsive
-   assumptions explicitly or ask the user. Do not silently deliver absolute
+   assumptions or ask the user. Do not silently deliver absolute
    positioning as a complete responsive translation.
 
 ## Structure and sizing
@@ -97,13 +98,13 @@ This address does not grant access to any remote system or filesystem path.
 A free child's x/y counts from its parent's outer edge; CSS absolute offsets count from
 the padding box, so subtract the parent's inside `border-left`/`border-top`.
 
-These are starting rules, not a CSS equivalence guarantee. Without `align`/`justify`
+These rules are a start, not CSS equivalence. Without `align`/`justify`
 the engine uses start alignment, and it never shrinks fixed siblings. Alignment
 overflow is unsafe like CSS: a centered child wider than its stack spills on both
 sides. `align`/`justify` move boxes, not the lines inside a text box. Respect fixed sizes
 and test fill/min/max combinations instead of assuming browser flex defaults.
-Text with `height:"hug"` grows as its width changes and lines wrap: keep its
-height automatic; a measured line count is not a height rule.
+Text with `height:"hug"` grows as lines wrap: keep its height automatic; a measured
+line count is no height rule.
 Wrap is opt-in (missing/false means nowrap). Preserve positive `minWidth` on each
 direct fill child of a wrapping row and the row's definite width/fill chain.
 Gap applies both across and between lines; fill cards share each line separately,
@@ -137,12 +138,12 @@ dimensions in each layout, and check both sides of each threshold. Node
 - Render at the same revision, viewport, theme and state; compare `render_frame`
   pixels with `inspect_layout` bounds/text lines for that scene key (paged;
   `fields:["bounds"]` is smallest). Wait for a pending job with
-  `render_frame {jobId, waitMs}` (up to 10000), not a tight poll. Use a second viewport
-  to check declared stacks; their presence alone does not promise the design fits every
-  width. `get_design_context` with `viewports` (up to four) and `waitMs` returns the
-  bounds at those sizes in one read; repeat it while `computed.status` is pending.
-- Check horizontal overflow and content wrapping. Ask about required behavior
-  when the authored rules cannot express it.
+  `render_frame {jobId, waitMs}` (up to 10000), not a tight poll. Check declared
+  stacks at a second viewport; they alone do not promise that every width fits.
+  `get_design_context` with `viewports` (up to four) and `waitMs` returns the bounds at
+  those sizes in one read; repeat it while `computed.status` is pending.
+- Check horizontal overflow and wrapping; ask about behavior the authored rules cannot
+  express.
 - Declared motion is `props.animations`; `get_design_context` summarizes tracks
   in `animated` as `{ref: "<nodeId>:<name>", on}` (plus authored `triggerNodeId`).
   On `animatedTruncated:true` read the rest from the nodes. Use your framework's
@@ -182,7 +183,6 @@ dimensions in each layout, and check both sides of each threshold. Node
   previews all declaring nodes at once; layout and children retain resting geometry.
   Named token themes may be requested. Hover motion uses one explicit keyframe
   authored on the animated node.
-
 
 ## Notes
 
