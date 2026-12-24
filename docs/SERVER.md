@@ -858,9 +858,11 @@ first. Without `waitMs` (or with 0) it then answers at once; with `waitMs` (inte
 10,000, only with `viewports`) it waits until every job has left `pending`, under one
 deadline for all of them, so a cold read has its bounds in one call. At the deadline, or
 when the server shuts down, it answers with the jobs as they are. A viewport the full queue
-rejected is tried again once the ones before it are done. The wait holds no lock or read
-transaction, the answer keeps the revision the read started at, and `waitMs` is not part of
-the cursor. In addition to the existing context fields:
+rejected is tried again once the ones before it are done, and a job evicted meanwhile is made
+again and waited for in the time left. The wait holds no lock or read transaction, the answer
+keeps the revision the read started at, and `waitMs` is not part of the cursor. A read that
+node memory cannot serve is repeated on the database inside the call, at the same revision
+and under the same deadline. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
