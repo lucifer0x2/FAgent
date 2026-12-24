@@ -132,6 +132,7 @@ impl App {
         let window = event_loop
             .create_window(platform::own_title_bar(attributes))
             .map_err(|error| error.to_string())?;
+        platform::keep_presses(&window);
         let window = Arc::new(window);
         let instance = render::instance();
         let surface = instance

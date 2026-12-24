@@ -2,7 +2,9 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{own_title_bar, place_buttons, set_hidden, start_hidden, ui_font, ui_tracking};
+pub use macos::{
+    keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, ui_font, ui_tracking,
+};
 
 #[cfg(not(target_os = "macos"))]
 use winit::window::{Window, WindowAttributes};
@@ -16,6 +18,9 @@ pub fn set_hidden(_hidden: bool) {}
 pub fn own_title_bar(attributes: WindowAttributes) -> WindowAttributes {
     attributes
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn keep_presses(_window: &Window) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn place_buttons(_window: &Window, _left: f64, _height: f64) {}

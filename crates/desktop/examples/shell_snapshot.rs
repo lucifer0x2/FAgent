@@ -204,12 +204,16 @@ impl Window {
     }
 
     fn save(&mut self, path: PathBuf) {
-        // Layouts settle, and camera moves and other animations end, within a second.
+        self.settle();
+        self.write(path);
+    }
+
+    /// Layouts settle, and camera moves and other animations end, within a second.
+    fn settle(&mut self) {
         for _ in 0..50 {
             self.frame();
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.write(path);
     }
 
     fn write(&self, path: PathBuf) {
@@ -295,6 +299,9 @@ const SHOTS: &[&str] = &[
     "inspector-hidden",
     "layers",
     "frames",
+    "tabs",
+    "tabs-end",
+    "tabs-small",
     "projects-menu",
     "settings",
     "settings-postgres",
@@ -367,6 +374,13 @@ fn main() {
 
     if wanted("library-long") {
         long_library(&dir.path().join("long"), path("library-long"));
+    }
+
+    if ["tabs", "tabs-end", "tabs-small"]
+        .iter()
+        .any(|name| wanted(name))
+    {
+        many_tabs(&dir.path().join("tabs"), &wanted, &path);
     }
 
     opened_before(&root, &settings).save(&config).unwrap();
@@ -573,6 +587,55 @@ fn long_library(dir: &Path, path: PathBuf) {
     ];
     window.until("the covers are read", covered);
     window.save(path);
+    window.core.quit();
+}
+
+/// More open projects than the bar has room for: at the end, in the middle with the pointer on
+/// a cut name, and in the smallest window.
+fn many_tabs(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
+    let root = dir.join("data");
+    let store = Store::open(&root).unwrap().into();
+    for (index, name) in [
+        "Storefront checkout and payments",
+        "Field notes",
+        "Internationalization guidelines",
+        "Delivery tracking for couriers",
+        "Icons",
+        "Onboarding flow, second round",
+        "Warehouse dashboard",
+        "Loyalty program and rewards",
+        "Support console",
+    ]
+    .iter()
+    .enumerate()
+    {
+        support::empty(&store, &format!("project-{index}"), name);
+    }
+    drop(store);
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::open(&dir.join("config"), settings);
+    window.until("the database opens", listed);
+    let projects = window.core.projects().unwrap().as_ref().unwrap().clone();
+    for project in projects {
+        window.core.open(project);
+    }
+    window.until("the project in front loads", loaded);
+    window.save_if(wanted("tabs-end"), path("tabs-end"));
+    if wanted("tabs") {
+        window.core.active = Some(4);
+        window.frame();
+        window.settle();
+        window.events = vec![egui::Event::PointerMoved(egui::pos2(713.0, 29.0))];
+        window.save(path("tabs"));
+    }
+    if wanted("tabs-small") {
+        window.events = vec![egui::Event::PointerGone];
+        window.resize(SMALLEST);
+        window.save(path("tabs-small"));
+    }
     window.core.quit();
 }
 

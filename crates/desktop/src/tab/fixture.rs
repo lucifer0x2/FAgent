@@ -11,13 +11,18 @@ pub fn node(id: &str, parent: Option<&str>, kind: &str, props: Value) -> Value {
 
 /// A tab that has received `nodes` and not looked at them yet.
 pub fn tab(nodes: Value) -> Tab {
+    named("p", "P", nodes)
+}
+
+/// [`tab`] of a project of its own.
+pub fn named(project: &str, name: &str, nodes: Value) -> Tab {
     let json = json!({
-        "schemaVersion":4,"projectId":"p","slug":"p","name":"P","revision":1,"nodes":nodes,
+        "schemaVersion":4,"projectId":project,"slug":"p","name":name,"revision":1,"nodes":nodes,
         "tokens":[],"styles":[],"assets":[],"fonts":[],
         "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
     })
     .to_string();
-    let mut tab = Tab::new("p".into(), "P".into());
+    let mut tab = Tab::new(project.into(), name.into());
     tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
     tab
 }
