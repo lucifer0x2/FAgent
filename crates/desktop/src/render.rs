@@ -60,11 +60,10 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`. Returns true when new content was put off and
-    /// another frame is needed.
-    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
+    /// Draws what changed of `tab` in `view`.
+    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
         let (board, picture) = self.board();
-        board.draw(gpu, picture, tab, view)
+        board.draw(gpu, picture, tab, view);
     }
 
     /// How often the board was drawn since launch.

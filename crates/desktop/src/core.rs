@@ -541,7 +541,7 @@ impl Core {
         }
     }
 
-    /// Draws the tab in front into the board texture. Returns true when it was put off.
+    /// Draws the tab in front into the board texture.
     pub fn draw_board(
         &mut self,
         gpu: &Gpu,
@@ -549,9 +549,9 @@ impl Core {
         canvas: egui::Rect,
         pixels_per_point: f64,
         screen: (u32, u32),
-    ) -> bool {
+    ) {
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
-            return false;
+            return;
         };
         self.moving = self.looked.replace(tab.camera) != Some(tab.camera);
         // Whole pixels, from edge to edge: the picture is painted texel by texel.
@@ -567,7 +567,7 @@ impl Core {
             pixels_per_point,
             collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
         };
-        painter.draw_board(gpu, tab, view)
+        painter.draw_board(gpu, tab, view);
     }
 
     /// Saves the session, then stops the backend and waits for it (within its own limits).

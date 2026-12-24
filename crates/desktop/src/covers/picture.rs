@@ -129,7 +129,7 @@ impl Sketch {
             self.images += image.rgba.len();
             pixmap_source(image.rgba, image.width, image.height).ok()
         });
-        self.loader.image(&mut self.model, resource, source);
+        self.loader.image(resource, source);
     }
 
     /// The cover of a project that takes too long.

@@ -2,7 +2,9 @@
 //! was hidden or another tab was in front (page, camera, selection). No GPU types here.
 use crate::{
     backend::Live,
-    board::{fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    board::{
+        fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Pass, Resource,
+    },
     layers::Layers,
     session::SavedTab,
 };
@@ -18,6 +20,9 @@ use std::{
 
 #[cfg(test)]
 pub(crate) mod fixture;
+#[cfg(test)]
+#[path = "tab/loading_tests.rs"]
+mod loading_tests;
 mod steering;
 
 pub use steering::LABEL_ROOM;
@@ -62,7 +67,8 @@ pub struct Tab {
     pub live: Live,
     /// The engine refused the snapshot.
     pub error: Option<String>,
-    /// Grows whenever the board shows something else at the same camera.
+    /// Grows whenever the board shows something else at the same camera: the pixels of the same
+    /// `content` always fit together.
     pub content: u64,
     /// `compute` calls since the tab opened.
     pub computes: usize,
@@ -177,6 +183,8 @@ impl Tab {
     }
 
     fn load_page(&mut self) {
+        // What is computed but not shown yet: most of it is still right at the next revision.
+        self.loader.show(&mut self.model, &mut Pass::default());
         self.place();
         let Some(document) = self.document.clone() else {
             return;
@@ -246,7 +254,7 @@ impl Tab {
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.loader.image(&mut self.model, image, source);
+        self.loader.image(image, source);
     }
 
     pub fn frame_error(&self, frame: &str) -> Option<&str> {

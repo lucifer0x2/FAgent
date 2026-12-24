@@ -108,7 +108,7 @@ impl<'a> Window<'a> {
         window.pixels()
     }
 
-    fn draw(&mut self, tab: &mut Tab) -> bool {
+    fn draw(&mut self, tab: &mut Tab) {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
@@ -116,7 +116,7 @@ impl<'a> Window<'a> {
             pixels_per_point: SCALE.into(),
             collapse_below_px: 20.0,
         };
-        self.painter.draw_board(self.gpu, tab, view)
+        self.painter.draw_board(self.gpu, tab, view);
     }
 
     /// What the window shows, as RGBA rows.
@@ -263,7 +263,7 @@ fn new_content_a_new_size_and_a_new_window_are_drawn_whole() {
 
     tab.retry();
     fixture::load(&mut tab);
-    assert!(!window.draw(&mut tab));
+    window.draw(&mut tab);
     assert_eq!(
         window.painter.draws().whole,
         2,
@@ -307,4 +307,42 @@ fn a_tab_never_shows_the_pixels_of_another_one_with_its_project() {
     let mut again = filled("#0000ff");
     window.draw(&mut again);
     assert_eq!(window.pixels(), Window::first_look(&gpu, &mut again));
+}
+
+#[test]
+fn a_pan_while_frames_change_never_mixes_two_revisions() {
+    let Some(gpu) = gpu() else { return };
+    // Frames next to each other, all larger than the window.
+    let nodes = |fill: &str| {
+        let mut nodes = vec![node("home", None, "page", json!({}))];
+        nodes.extend((0..12).map(|index| {
+            let look = json!({"width":900,"height":700,"fill":fill});
+            node(&format!("f{index}"), Some("home"), "frame", look)
+        }));
+        json!(nodes)
+    };
+    let mut tab = fixture::tab(nodes("#ff0000"));
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    let mut window = Window::open(&gpu);
+    tab.pan(-100.0, -100.0);
+    window.draw(&mut tab);
+    let start = window.painter.draws();
+    fixture::edit(&mut tab, 2, nodes("#0000ff"));
+    for step in 1.. {
+        if !tab.has_work() {
+            break;
+        }
+        fixture::step(&mut tab);
+        // Further than a patch reaches, so every step needs one.
+        tab.pan(if step % 8 < 4 { -40.0 } else { 40.0 }, 0.0);
+        window.draw(&mut tab);
+        // A look takes so long that the next step would be drawn whole.
+        if step % 3 == 0 {
+            let seen = window.pixels() == Window::first_look(&gpu, &mut tab);
+            assert!(seen, "step {step}");
+        }
+    }
+    let draws = window.painter.draws();
+    assert!(draws.patches > start.patches, "{draws:?}");
 }
