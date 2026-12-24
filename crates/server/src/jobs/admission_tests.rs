@@ -91,6 +91,40 @@ async fn insufficient_batch_capacity_admits_no_partial_jobs_and_retry_reuses_ids
     assert_eq!(jobs.table.lock().await.entries.len(), 6);
 }
 
+/// A prerender that someone asks for joins the requested renders, so it needs a place among them:
+/// else a caller could fill the table by asking for prerenders alone.
+#[tokio::test]
+async fn an_asked_for_prerender_needs_a_place_among_the_requested_renders() {
+    let (jobs, snapshot) = fixture();
+    for width in [200.0, 201.0] {
+        let batch = jobs.enqueue_batch(&snapshot, requests(width)).await;
+        assert_eq!(batch.unwrap().len(), 4);
+    }
+    let asked = requests(300.0).remove(0);
+    let ask = |priority| {
+        let (snapshot, asked) = (snapshot.clone(), asked.clone());
+        jobs.enqueue_inner(snapshot, asked, Reuse::Clean, priority, None)
+    };
+    let queued = ask(Priority::Background).await.unwrap();
+    let id = queued["jobId"].as_str().unwrap();
+    for refused in [
+        ask(Priority::Direct).await.map(drop),
+        jobs.enqueue_batch(&snapshot, vec![asked.clone()])
+            .await
+            .map(drop),
+    ] {
+        assert_eq!(refused.unwrap_err().0.code, "QUEUE_FULL");
+        let table = jobs.table.lock().await;
+        assert!(table.queue.is_background(id));
+        assert!(!table.entries.back().unwrap().requested);
+    }
+    jobs.table.lock().await.queue.pop().unwrap();
+    assert_eq!(ask(Priority::Direct).await.unwrap()["jobId"], id);
+    let table = jobs.table.lock().await;
+    assert!(!table.queue.is_background(id));
+    assert!(table.entries.back().unwrap().requested);
+}
+
 /// The viewer accepts a job only for its requested revision. Job keys hash the layout input,
 /// which carries the revision, so an unchanged frame at a new revision gets a fresh job of that
 /// revision instead of a reused job labelled with the old one.

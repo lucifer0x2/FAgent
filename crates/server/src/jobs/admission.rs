@@ -4,7 +4,7 @@ use super::{
     queue::{Priority, Work, DIRECT_CAP},
     Entry, Jobs, Table,
 };
-use crate::error::Result;
+use crate::error::{ApiError, Result};
 use fagent_storage::SharedSnapshot;
 #[cfg(test)]
 use fagent_storage::Snapshot;
@@ -77,7 +77,8 @@ impl Jobs {
                     .is_background(entry.value["jobId"].as_str().unwrap_or_default())
             })
             .count();
-        if new > 0 && table.queue.direct_len() + new + promoted > DIRECT_CAP {
+        let joining = new + promoted;
+        if joining > 0 && table.queue.direct_len() + joining > DIRECT_CAP {
             return Err(table.pace.queue_full(
                 "Render queue cannot fit this batch; retry later",
                 table.queue.direct_len() + 1,
@@ -111,6 +112,12 @@ impl Table {
             .find(|e| reuse.accepts(e, &work.key, &work.scene))
     }
 
+    fn queue_full(&self) -> ApiError {
+        let ahead = self.queue.direct_len() + 1;
+        self.pace
+            .queue_full("Render queue is full; retry later", ahead)
+    }
+
     pub(super) fn admit(
         &mut self,
         prepared: Prepared,
@@ -130,13 +137,13 @@ impl Table {
         let direct = priority == Priority::Direct;
         let mut entries = self.entries.iter_mut().rev();
         if let Some(entry) = entries.find(|e| reuse.accepts(e, &key, &scene)) {
-            entry.requested |= direct;
-            let value = entry.value.clone();
-            if direct && value["status"] == "pending" {
-                self.queue
-                    .promote(value["jobId"].as_str().unwrap_or_default());
+            let id = entry.value["jobId"].as_str().unwrap_or_default();
+            // A prerender someone now waits for takes one of the requested renders' places.
+            if direct && self.queue.is_background(id) && !self.queue.promote(id) {
+                return Err(self.queue_full());
             }
-            return Ok(value);
+            entry.requested |= direct;
+            return Ok(entry.value.clone());
         }
         let id = format!("job_{}", uuid::Uuid::new_v4().simple());
         let mut value = json!({"jobId":id,"status":"pending","projectId":project,"revision":revision,"frameId":request.frame_id,"sceneKey":key});
@@ -157,15 +164,13 @@ impl Table {
             Priority::Direct => {
                 self.make_room()?;
                 if !self.queue.push_direct(work) {
-                    return Err(self.pace.queue_full(
-                        "Render queue is full; retry later",
-                        self.queue.direct_len() + 1,
-                    ));
+                    return Err(self.queue_full());
                 }
             }
             Priority::Background => {
                 let dropped = self.queue.push_background(work);
                 self.forget(&dropped);
+                // Both tiers and the running job hold fewer than the table, so there is room.
                 self.make_room()?;
             }
         }
