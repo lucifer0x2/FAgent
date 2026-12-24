@@ -93,6 +93,15 @@ async fn a_frame_read_as_ocd_can_be_written_to_another_project() {
             assert_eq!(a, b, "{tool} {id}");
         }
     }
+    // So can its pages, joined as they came, `@in` lines included.
+    for limit in 1..6 {
+        let mut paged = args.clone();
+        paged["limit"] = json!(limit);
+        let joined = source(&pages(&s, paged).await);
+        let copy = project(&s, &format!("pages-{limit}"), &joined).await;
+        let read = json!({"projectId":copy,"frameId":"card","nodeFormat":"ocd"});
+        assert_eq!(source(&pages(&s, read).await), text, "{joined}");
+    }
     // An earlier revision reads the same way.
     let edit = json!([{"op":"update_node","id":"title","props":{"text":"Changed"}}]);
     s.batch(&first, 1, "edit", edit).await;
@@ -102,7 +111,7 @@ async fn a_frame_read_as_ocd_can_be_written_to_another_project() {
 }
 
 #[tokio::test]
-async fn pages_end_at_the_budget_or_an_explicit_limit_and_join_to_one_source() {
+async fn pages_end_at_the_budget_or_an_explicit_limit_and_copy_the_frame_one_by_one() {
     let s = Server::start().await;
     let rows: String = (0..300)
         .map(|i| format!("    group#g{i} row\n      rect#r{i} 8x8 fill=$ink\n"))
@@ -120,13 +129,6 @@ async fn pages_end_at_the_budget_or_an_explicit_limit_and_join_to_one_source() {
     let args = json!({"projectId":p,"frameId":"card","nodeFormat":"ocd"});
     let whole = pages(&s, args.clone()).await;
     assert_eq!(whole.len(), 1, "no node limit unless one is asked for");
-    let statements = |text: &str| -> Vec<String> {
-        let lines = text.lines().map(str::trim_start);
-        lines
-            .filter(|l| !l.starts_with("@in "))
-            .map(Into::into)
-            .collect()
-    };
     for extra in [json!({"budget":4096}), json!({"limit":50})] {
         let mut paged = args.clone();
         paged
@@ -144,7 +146,24 @@ async fn pages_end_at_the_budget_or_an_explicit_limit_and_join_to_one_source() {
             );
             assert!(serde_json::to_vec(page).unwrap().len() <= 4096 || extra["budget"].is_null());
         }
-        assert_eq!(statements(&source(&paged)), statements(&source(&whole)));
+        // Together they are over the operations of one batch: each page is one.
+        let slug = format!("copy-{}", paged.len());
+        let copy = s
+            .call("create_project", json!({"slug":slug,"name":slug}))
+            .await;
+        let copy = copy["projectId"].as_str().unwrap().to_owned();
+        let texts = paged.iter().map(|p| p["source"].as_str().unwrap());
+        for (revision, text) in texts.filter(|text| !text.is_empty()).enumerate() {
+            let batch = json!({"projectId":copy,"expectedRevision":revision,"idempotencyKey":format!("page-{revision}"),"source":text});
+            let result = s.call("apply_batch", batch).await;
+            assert_eq!(
+                result["committedRevision"],
+                revision + 1,
+                "{result}\n{text}"
+            );
+        }
+        let read = json!({"projectId":copy,"frameId":"card","nodeFormat":"ocd"});
+        assert_eq!(source(&pages(&s, read).await), source(&whole));
     }
 }
 

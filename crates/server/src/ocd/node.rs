@@ -1,6 +1,7 @@
 //! One node line into `create_node`: its ID (written, or from `auto_id`), parent, props and
 //! the defaults written for it. Every `comp` above it in the source records it as a master
-//! descendant, so a later `use` of that comp can check its override targets.
+//! descendant, so a later `use` of that comp can check its override targets; `@in` a node of
+//! this source goes on with the masters that node is in.
 use super::auto_id::Siblings;
 use super::defaults::{self, Parent};
 use super::error::{Class, Result};
@@ -24,7 +25,9 @@ pub struct Open {
     pub parent: Option<Parent>,
     /// The `@in` line: its children name their own IDs, and it must have at least one.
     pub within: Option<super::lexer::Token>,
-    pub comp: bool,
+    /// The masters this line adds a descendant to for each line under it: a `comp` itself, or
+    /// all those around the node an `@in` line names.
+    pub masters: Vec<String>,
     /// A page line: frames directly under it are root frames.
     pub page: bool,
 }
@@ -37,6 +40,8 @@ pub struct Batch {
     masters: HashMap<String, Vec<String>>,
     /// Masters with a descendant an error kept from being read.
     partial: HashSet<String>,
+    /// The masters each node of this source is in, itself included; none has no entry.
+    around: HashMap<String, Vec<String>>,
     pub auto_ids: Vec<(usize, String)>,
 }
 
@@ -53,8 +58,23 @@ impl Open {
             siblings: Siblings::default(),
             parent: None,
             within: None,
-            comp: false,
+            masters: Vec::new(),
             page: false,
+        }
+    }
+
+    /// `@in id`, written at `at`.
+    pub fn within(id: String, at: super::lexer::Token, batch: &Batch) -> Self {
+        Self {
+            anchor: id.clone(),
+            children: 0,
+            siblings: Siblings::default(),
+            parent: None,
+            within: Some(at),
+            masters: batch.around(&id),
+            // The stored parent's kind is not known here.
+            page: false,
+            id,
         }
     }
 }
@@ -62,17 +82,29 @@ impl Open {
 impl Batch {
     /// Registers `id`, created on `line` under `stack`; without one, the masters above miss a
     /// descendant this source does not name.
-    fn created(&mut self, id: Option<&str>, line: usize, stack: &[Open]) {
-        if let Some(id) = id {
-            self.ids.entry(id.to_owned()).or_insert(line);
-        }
-        for open in stack.iter().filter(|open| open.comp) {
-            let descendants = self.masters.entry(open.id.clone()).or_default();
+    fn created(&mut self, id: Option<&str>, comp: bool, line: usize, stack: &[Open]) {
+        // What is above an `@in` line is not above its children.
+        let start = stack.iter().rposition(|open| open.within.is_some());
+        let mut around: Vec<String> = Vec::new();
+        for master in stack[start.unwrap_or(0)..].iter().flat_map(|o| &o.masters) {
+            let descendants = self.masters.entry(master.clone()).or_default();
             match id {
                 Some(id) => descendants.push(id.to_owned()),
-                None => drop(self.partial.insert(open.id.clone())),
+                None => drop(self.partial.insert(master.clone())),
             }
+            around.push(master.clone());
         }
+        let Some(id) = id else { return };
+        self.ids.entry(id.to_owned()).or_insert(line);
+        around.extend(comp.then(|| id.to_owned()));
+        if !around.is_empty() {
+            self.around.insert(id.to_owned(), around);
+        }
+    }
+
+    /// The masters node `id` of this source is in, itself included.
+    pub fn around(&self, id: &str) -> Vec<String> {
+        self.around.get(id).cloned().unwrap_or_default()
     }
 
     /// The descendants of a master written in this source, when all of them are known.
@@ -191,7 +223,8 @@ pub fn create(
         }
         None => (None, None),
     };
-    batch.created(Some(&id), head.line, stack);
+    let comp = node.kind == Kind::Comp;
+    batch.created(Some(&id), comp, head.line, stack);
     match node.kind {
         Kind::Text => {
             let (width, height) = text_size;
@@ -226,7 +259,7 @@ pub fn create(
         // so no size defaults are written (as under `@in`).
         parent: (node.kind != Kind::Use).then(|| Parent::of(&props)),
         within: None,
-        comp: node.kind == Kind::Comp,
+        masters: comp.then(|| id.clone()).into_iter().collect(),
         page: node.kind == Kind::Page,
     });
     let mut op = json!({"op":"create_node","id":id,"kind":kind(node.kind),
@@ -258,16 +291,17 @@ pub fn without_text_sizes(node: &NodeStmt) -> impl Iterator<Item = &Part> {
 /// kind when its head could be read, else as a container nothing is known about.
 pub fn recover(node: Option<&NodeStmt>, line: usize, stack: &mut Vec<Open>, batch: &mut Batch) {
     let id = node.and_then(|node| value::id(node.id.as_ref()?).ok());
-    batch.created(id.as_deref(), line, stack);
+    let comp = node.is_some_and(|node| node.kind == Kind::Comp) && id.is_some();
+    batch.created(id.as_deref(), comp, line, stack);
     if let Some(parent) = stack.last_mut() {
         parent.children += 1;
     }
     let mut open = Open::unknown();
     if let Some(node) = node {
-        open.comp = node.kind == Kind::Comp && id.is_some();
         open.page = node.kind == Kind::Page;
     }
     if let Some(id) = id {
+        open.masters.extend(comp.then(|| id.clone()));
         open.anchor = id.clone();
         open.id = id;
     }
