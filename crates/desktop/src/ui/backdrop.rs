@@ -2,7 +2,7 @@
 //! with the camera.
 use super::theme;
 use egui::{
-    pos2, vec2, Color32, ColorImage, Id, Mesh, Rect, Shape, TextureHandle, TextureOptions,
+    pos2, vec2, Color32, ColorImage, Context, Id, Mesh, Rect, Shape, TextureHandle, TextureOptions,
     TextureWrapMode, Ui,
 };
 
@@ -13,7 +13,7 @@ const FIRST: egui::Vec2 = vec2(7.0, 15.0);
 const RADIUS: f32 = 0.91;
 
 /// Paints the dots over `rect` as one quad: a repeated texture of one dot.
-pub(super) fn dots(ui: &Ui, rect: Rect) {
+pub(crate) fn dots(ui: &Ui, rect: Rect) {
     let texture = texture(ui);
     // The dot is in the middle of its texture.
     let origin = rect.min + FIRST - vec2(STEP, STEP) / 2.0;
@@ -27,10 +27,20 @@ pub(super) fn dots(ui: &Ui, rect: Rect) {
     ui.painter().add(Shape::mesh(mesh));
 }
 
+/// Where the texture is kept.
+fn kept() -> Id {
+    Id::unique("backdrop-dot")
+}
+
+/// The texture is made again when it is next needed.
+pub(super) fn forget(context: &Context) {
+    context.data_mut(|data| data.remove::<TextureHandle>(kept()));
+}
+
 /// One dot at this window's pixel density, made again when the window moves to another screen.
 fn texture(ui: &Ui) -> TextureHandle {
     let side = (STEP * ui.pixels_per_point()).round().max(1.0) as usize;
-    let id = Id::unique("backdrop-dot");
+    let id = kept();
     if let Some(texture) = ui.data(|data| data.get_temp::<TextureHandle>(id)) {
         if texture.size()[0] == side {
             return texture;

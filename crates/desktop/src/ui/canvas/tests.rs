@@ -231,6 +231,36 @@ fn a_scroll_moves_the_board_only_when_no_card_is_under_the_pointer() {
 }
 
 #[test]
+fn a_pan_and_a_zoom_in_one_frame_both_reach_the_board() {
+    let mut window = Window::open();
+    let at = pos2(720.0, 200.0);
+    window.pass(vec![Event::PointerMoved(at)]);
+    let start = window.tab().camera;
+    let step = |phase, y: f32, modifiers| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers,
+    };
+    let mut events = vec![
+        step(egui::TouchPhase::Start, 0.0, Modifiers::NONE),
+        step(egui::TouchPhase::Move, -20.0, Modifiers::NONE),
+        step(egui::TouchPhase::Move, -2.0, Modifiers::COMMAND),
+    ];
+    crate::scroll::Trackpad::default().arrange(&mut events, window.time);
+    window.pass(events);
+    let mut panned = start;
+    panned.pan(0.0, -20.0);
+    let y = f64::from(at.y - super::super::layout::TOP_BAR);
+    panned.zoom_at((-2.0_f64 / 200.0).exp(), at.x.into(), y);
+    let camera = window.tab().camera;
+    assert!((camera.zoom / panned.zoom - 1.0).abs() < 1e-6);
+    let off = (camera.x - panned.x).hypot(camera.y - panned.y);
+    assert!(off < 1.0, "{camera:?} {panned:?}");
+}
+
+#[test]
 fn moves_repaint_until_they_end_and_then_the_window_rests() {
     let mut window = Window::open();
     let page = window.tab().camera;

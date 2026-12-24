@@ -97,11 +97,13 @@ fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: boo
             input.pointer.hover_pos(),
         )
     });
+    // One frame has both when Cmd was pressed in it: the pan came first.
+    if scroll != egui::Vec2::ZERO {
+        tab.pan(scroll.x.into(), scroll.y.into());
+    }
     if zoom != 1.0 {
         let at = pointer.unwrap_or(canvas.center()) - canvas.min;
         tab.zoom_at(zoom.into(), at.x.into(), at.y.into());
-    } else if scroll != egui::Vec2::ZERO {
-        tab.pan(scroll.x.into(), scroll.y.into());
     }
 }
 

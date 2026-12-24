@@ -53,6 +53,11 @@ impl Sheet {
         }
     }
 
+    /// The longest side of a view whose sheet has sides of at most `side`.
+    pub fn largest_view(side: u32) -> u32 {
+        (side as i32 / CELL * CELL - STRIDE).max(1) as u32
+    }
+
     /// What a new sheet has to be filled with.
     pub fn first(view: (u32, u32)) -> Patch {
         Patch {
@@ -202,6 +207,15 @@ mod tests {
                 y -= way * far(seed >> 16, view.1) * (step / 80 % 3 - 1);
                 assert!(drawn.show(x, y), "step {step} of {view:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_largest_view_has_a_sheet_that_fits() {
+        for side in [2048, 8191, 16384] {
+            let view = Sheet::largest_view(side);
+            assert!(Sheet::new((view, view)).size().0 <= side);
+            assert!(view + STRIDE as u32 + CELL as u32 > side);
         }
     }
 

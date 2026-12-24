@@ -28,7 +28,8 @@ impl CallbackTrait for Board {
 /// Lives in egui's callback resources.
 pub struct Picture {
     pipeline: wgpu::RenderPipeline,
-    origin: wgpu::Buffer,
+    /// `place` of the shader.
+    place: wgpu::Buffer,
     texture: wgpu::BindGroup,
 }
 
@@ -65,29 +66,30 @@ impl Picture {
             multiview_mask: None,
             cache: None,
         });
-        let origin = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("board origin"),
+        let place = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("board place"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {
-            texture: bind(device, &pipeline, board, &origin),
+            texture: bind(device, &pipeline, board, &place),
             pipeline,
-            origin,
+            place,
         }
     }
 
     /// Shows another texture.
     pub fn show(&mut self, device: &wgpu::Device, board: &wgpu::TextureView) {
-        self.texture = bind(device, &self.pipeline, board, &self.origin);
+        self.texture = bind(device, &self.pipeline, board, &self.place);
     }
 
-    /// Puts `texel` under the window's pixel `at`.
-    pub fn place(&self, queue: &wgpu::Queue, texel: (i32, i32), at: (i32, i32)) {
-        let origin = [texel.0 - at.0, texel.1 - at.1, 0, 0];
-        let bytes: Vec<u8> = origin.into_iter().flat_map(i32::to_ne_bytes).collect();
-        queue.write_buffer(&self.origin, 0, &bytes);
+    /// Puts `texel` under the window's pixel `at`, for a view of `size` pixels.
+    pub fn place(&self, queue: &wgpu::Queue, texel: (i32, i32), at: (i32, i32), size: (u32, u32)) {
+        let end = (at.0 + size.0 as i32, at.1 + size.1 as i32);
+        let place = [texel.0 - at.0, texel.1 - at.1, end.0, end.1];
+        let bytes: Vec<u8> = place.into_iter().flat_map(i32::to_ne_bytes).collect();
+        queue.write_buffer(&self.place, 0, &bytes);
     }
 }
 
@@ -95,7 +97,7 @@ fn bind(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
     board: &wgpu::TextureView,
-    origin: &wgpu::Buffer,
+    place: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("board picture"),
@@ -107,7 +109,7 @@ fn bind(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: origin.as_entire_binding(),
+                resource: place.as_entire_binding(),
             },
         ],
     })

@@ -8,13 +8,6 @@ use super::{
 };
 use crate::{board::Camera, tab::Tab};
 use fagent_engine_wasm::View;
-use std::time::{Duration, Instant};
-
-/// While frames keep arriving, the board is drawn anew for them at most this often.
-const LOADING_REDRAW: Duration = Duration::from_millis(100);
-
-/// The longest side of a view: with the room for a pan it still fits a texture.
-const MAX_SIDE: u32 = 8000;
 
 /// How the active tab is drawn into the canvas.
 #[derive(Clone, Copy, PartialEq)]
@@ -63,12 +56,12 @@ impl BoardView {
 
 /// What the texture holds.
 struct Shown {
-    project: String,
+    /// [`Tab::id`] and [`Tab::content`].
+    tab: u64,
     content: u64,
     /// The view the sheet's origin comes from.
     first: BoardView,
     sheet: Sheet,
-    drawn_at: Instant,
 }
 
 /// How often the board was drawn since launch.
@@ -82,14 +75,18 @@ pub struct Draws {
 
 pub struct BoardPainter {
     pub vello: VelloTarget,
+    /// The longest side of a view whose sheet fits a texture. What a canvas has beyond it stays
+    /// empty.
+    pub max_side: u32,
     shown: Option<Shown>,
     pub draws: Draws,
 }
 
 impl BoardPainter {
-    pub fn new(vello: VelloTarget) -> Self {
+    pub fn new(device: &wgpu::Device, vello: VelloTarget) -> Self {
         Self {
             vello,
+            max_side: Sheet::largest_view(device.limits().max_texture_dimension_2d),
             shown: None,
             draws: Draws::default(),
         }
@@ -109,24 +106,17 @@ impl BoardPainter {
         }
     }
 
-    /// Makes the texture hold what `tab` shows in `view`, and the picture show it. Returns true
-    /// when new content was put off (see [`LOADING_REDRAW`]) and another frame is needed.
-    pub fn draw(
-        &mut self,
-        gpu: &Gpu,
-        picture: &mut Picture,
-        tab: &mut Tab,
-        view: BoardView,
-    ) -> bool {
-        let size = (view.size.0.min(MAX_SIDE), view.size.1.min(MAX_SIDE));
+    /// Makes the texture hold what `tab` shows in `view`, and the picture show it.
+    pub fn draw(&mut self, gpu: &Gpu, picture: &mut Picture, tab: &mut Tab, view: BoardView) {
+        let size = (
+            view.size.0.min(self.max_side),
+            view.size.1.min(self.max_side),
+        );
         let view = BoardView { size, ..view };
         if let Some(mut shown) = self.shown.take() {
-            let pan = view
-                .panned(&shown.first)
-                .filter(|_| shown.project == tab.project);
-            let new = shown.content != tab.content;
-            let late = new && tab.has_work() && shown.drawn_at.elapsed() < LOADING_REDRAW;
-            if let Some((dx, dy)) = pan.filter(|_| late || !new) {
+            // A patch of other content would not fit what is there.
+            let same = (shown.tab, shown.content) == (tab.id(), tab.content);
+            if let Some((dx, dy)) = view.panned(&shown.first).filter(|_| same) {
                 let window = Patch {
                     x: (-dx, size.0 as i32 - dx),
                     y: (-dy, size.1 as i32 - dy),
@@ -137,9 +127,9 @@ impl BoardPainter {
                         self.render(gpu, tab, &shown.first, patch, Some(at));
                         self.draws.patches += 1;
                     }
-                    picture.place(&gpu.queue, shown.sheet.at(-dx, -dy), view.at);
+                    picture.place(&gpu.queue, shown.sheet.at(-dx, -dy), view.at, size);
                     self.shown = Some(shown);
-                    return late;
+                    return;
                 }
             }
         }
@@ -147,15 +137,13 @@ impl BoardPainter {
         self.resize(gpu, picture, sheet.size());
         self.render(gpu, tab, &view, Sheet::first(size), None);
         self.draws.whole += 1;
-        picture.place(&gpu.queue, (0, 0), view.at);
+        picture.place(&gpu.queue, (0, 0), view.at, size);
         self.shown = Some(Shown {
-            project: tab.project.clone(),
+            tab: tab.id(),
             content: tab.content,
             first: view,
             sheet,
-            drawn_at: Instant::now(),
         });
-        false
     }
 
     /// Draws `patch` of the board as `first` sees it, over what the texture has `at` that point;

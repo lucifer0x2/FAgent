@@ -12,7 +12,11 @@ use crate::{
     ui::{self, Action, Pick, Section, WindowAction},
 };
 use egui_winit::accesskit_winit;
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tray_icon::menu::MenuEvent;
 use winit::{
     application::ApplicationHandler,
@@ -26,6 +30,11 @@ use winit::{
 const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
 /// The title bar buttons' distance from the window's edge (macOS).
 const BUTTONS_LEFT: f64 = 20.0;
+
+/// A driver that restarts takes a moment, and may take the GPU away more than once: a lost one is
+/// replaced at most this often, and after so many tries within a minute the app gives up.
+const REVIVE_EVERY: Duration = Duration::from_secs(1);
+const REVIVALS: usize = 8;
 
 /// How the app starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,11 +66,52 @@ struct AppWindow {
     egui: egui_winit::State,
 }
 
-/// The GPU half, made with the first window.
+impl AppWindow {
+    /// A new surface with the settings of the last one.
+    fn open_surface(&mut self, gpu: &Gpu) {
+        // A window has one at a time.
+        self.surface = None;
+        match gpu.instance.create_surface(self.window.clone()) {
+            Ok(surface) => {
+                surface.configure(&gpu.device, &self.config);
+                self.surface = Some(surface);
+            }
+            Err(error) => eprintln!("surface: {error}"),
+        }
+    }
+}
+
+/// The GPU half, made with the first window, and again when the GPU is lost.
 struct Graphics {
     gpu: Gpu,
     painter: Painter,
     renderer: String,
+}
+
+impl Graphics {
+    /// Also returns the window's surface and its settings.
+    fn new(
+        window: &Arc<Window>,
+    ) -> Result<(Self, wgpu::Surface<'static>, wgpu::SurfaceConfiguration), String> {
+        let instance = render::instance();
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|error| error.to_string())?;
+        let gpu = Gpu::new(instance, Some(&surface))?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("The window cannot be drawn on this GPU")?;
+        config.format = config.format.remove_srgb_suffix();
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        surface.configure(&gpu.device, &config);
+        let graphics = Self {
+            painter: Painter::new(&gpu, config.format),
+            renderer: gpu.describe(),
+            gpu,
+        };
+        Ok((graphics, surface, config))
+    }
 }
 
 pub struct App {
@@ -75,9 +125,11 @@ pub struct App {
     hidden: bool,
     modifiers: ModifiersState,
     trackpad: Trackpad,
+    /// When the GPU was made anew lately (see [`REVIVALS`]).
+    revivals: Vec<Instant>,
     /// When egui asked for a later repaint.
     repaint_at: Option<Instant>,
-    /// Why the app could not start; `main` reports it.
+    /// Why the app could not start or go on; `main` reports it.
     failure: Option<String>,
 }
 
@@ -109,6 +161,7 @@ pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Resu
         hidden: false,
         modifiers: ModifiersState::default(),
         trackpad: Trackpad::default(),
+        revivals: Vec::new(),
         repaint_at: None,
         failure: None,
     };
@@ -117,7 +170,17 @@ pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Resu
         .map_err(|error| error.to_string())?;
     match app.failure {
         None => Ok(app.core),
-        Some(failure) => Err(failure),
+        Some(failure) => {
+            // A window that was open has closed by itself: say why where it can be read.
+            if app.window.is_some() {
+                rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_title("FAgent had to close")
+                    .set_description(format!("{failure}. Your tabs are saved."))
+                    .show();
+            }
+            Err(failure)
+        }
     }
 }
 
@@ -134,33 +197,18 @@ impl App {
             .map_err(|error| error.to_string())?;
         platform::keep_presses(&window);
         let window = Arc::new(window);
-        let instance = render::instance();
-        let surface = instance
-            .create_surface(window.clone())
-            .map_err(|error| error.to_string())?;
-        let gpu = Gpu::new(instance, Some(&surface))?;
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
-            .ok_or("The window cannot be drawn on this GPU")?;
-        config.format = config.format.remove_srgb_suffix();
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        surface.configure(&gpu.device, &config);
+        let (graphics, surface, config) = Graphics::new(&window)?;
         let mut egui = egui_winit::State::new(
             self.context.clone(),
             egui::ViewportId::ROOT,
             event_loop,
             Some(window.scale_factor() as f32),
             window.theme(),
-            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+            Some(graphics.gpu.device.limits().max_texture_dimension_2d as usize),
         );
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
-        self.graphics = Some(Graphics {
-            painter: Painter::new(&gpu, config.format),
-            renderer: gpu.describe(),
-            gpu,
-        });
+        self.graphics = Some(graphics);
         self.window = Some(AppWindow {
             window,
             surface: Some(surface),
@@ -204,13 +252,7 @@ impl App {
         };
         platform::set_hidden(false);
         if win.surface.is_none() {
-            match graphics.gpu.instance.create_surface(win.window.clone()) {
-                Ok(surface) => {
-                    surface.configure(&graphics.gpu.device, &win.config);
-                    win.surface = Some(surface);
-                }
-                Err(error) => eprintln!("surface: {error}"),
-            }
+            win.open_surface(&graphics.gpu);
         }
         win.window.set_visible(true);
         win.window.set_minimized(false);
@@ -299,7 +341,56 @@ impl App {
         true
     }
 
-    fn redraw(&mut self) {
+    /// Makes everything on the GPU anew. Tabs, models and cameras stay; images and covers are
+    /// fetched again.
+    fn revive(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(win) = &mut self.window else {
+            return;
+        };
+        let now = Instant::now();
+        let lately = |at: &Instant| now.duration_since(*at) < Duration::from_secs(60);
+        self.revivals.retain(lately);
+        let next = self.revivals.last().map(|last| *last + REVIVE_EVERY);
+        if let Some(next) = next.filter(|next| *next > now) {
+            // Every move of the mouse asks for a frame.
+            self.repaint_at = Some(next);
+            return;
+        }
+        if self.revivals.len() == REVIVALS {
+            self.failure = Some("The GPU was lost and could not be set up again".into());
+            return event_loop.exit();
+        }
+        self.revivals.push(now);
+        win.surface = None;
+        match Graphics::new(&win.window) {
+            Ok((graphics, surface, config)) => {
+                let side = graphics.gpu.device.limits().max_texture_dimension_2d;
+                win.egui.set_max_texture_side(side as usize);
+                (win.surface, win.config) = (Some(surface), config);
+                self.graphics = Some(graphics);
+                self.core.gpu_replaced();
+                ui::resend_textures(&self.context);
+                win.window.request_redraw();
+            }
+            Err(error) => {
+                eprintln!("GPU: {error}");
+                self.repaint_at = Some(now + REVIVE_EVERY);
+            }
+        }
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        if self.hidden {
+            return;
+        }
+        let gone = |graphics: &Graphics| graphics.gpu.is_lost();
+        let no_surface = self
+            .window
+            .as_ref()
+            .is_some_and(|win| win.surface.is_none());
+        if no_surface || self.graphics.as_ref().is_some_and(gone) {
+            return self.revive(event_loop);
+        }
         let (Some(win), Some(graphics)) = (&mut self.window, &mut self.graphics) else {
             return;
         };
@@ -333,14 +424,21 @@ impl App {
             .map_or((win.config.width, win.config.height), |monitor| {
                 monitor.size().into()
             });
-        let late = canvas.is_some_and(|canvas| {
-            self.core
-                .draw_board(gpu, painter, canvas, f64::from(ppp), screen)
-        });
         let jobs = self.context.tessellate(output.shapes, ppp);
-        painter.textures(gpu, &output.textures_delta);
-        let retry = present(gpu, painter, surface, &win.config, &jobs, ppp);
+        let drawn = gpu.draw(|| {
+            if let Some(canvas) = canvas {
+                self.core
+                    .draw_board(gpu, painter, canvas, f64::from(ppp), screen);
+            }
+            painter.textures(gpu, &output.textures_delta);
+            present(gpu, painter, surface, &win.config, &jobs, ppp)
+        });
+        // The next frame starts with a new GPU when this one was lost.
+        let shown = drawn.filter(|_| !gpu.is_lost()).unwrap_or(Shown::No);
         painter.free_textures(output.textures_delta);
+        if shown == Shown::Lost {
+            win.open_surface(gpu);
+        }
 
         let acted = !actions.is_empty();
         for action in actions {
@@ -368,7 +466,7 @@ impl App {
             .get(&egui::ViewportId::ROOT)
             .map(|viewport| viewport.repaint_delay);
         self.repaint_at = None;
-        if more || late || retry || acted || delay.is_some_and(|delay| delay.is_zero()) {
+        if more || shown != Shown::Yes || acted || delay.is_some_and(|delay| delay.is_zero()) {
             win.window.request_redraw();
         } else if let Some(delay) = delay {
             // Later (cursor blink, tooltips); `Duration::MAX` is never.
@@ -418,8 +516,18 @@ fn ask(window: &Window, proxy: &EventLoopProxy<UserEvent>, pick: Pick) {
     }
 }
 
-/// Paints into the window. Returns true when the surface had to be set up again and the frame
-/// must be repeated.
+/// What became of a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// It is on screen, or nobody could see it.
+    Yes,
+    /// It must be repeated.
+    No,
+    /// The same, on a new surface.
+    Lost,
+}
+
+/// Paints into the window.
 fn present(
     gpu: &Gpu,
     painter: &mut Painter,
@@ -427,26 +535,29 @@ fn present(
     config: &wgpu::SurfaceConfiguration,
     jobs: &[egui::ClippedPrimitive],
     pixels_per_point: f32,
-) -> bool {
+) -> Shown {
     use wgpu::CurrentSurfaceTexture as Current;
     let frame = match surface.get_current_texture() {
         Current::Success(frame) | Current::Suboptimal(frame) => frame,
-        Current::Outdated | Current::Lost => {
+        Current::Outdated => {
             surface.configure(&gpu.device, config);
-            return true;
+            return Shown::No;
         }
+        Current::Lost => return Shown::Lost,
         // The window redraws when it is exposed again.
-        Current::Occluded | Current::Timeout => return false,
+        Current::Occluded | Current::Timeout => return Shown::Yes,
+        // This may be the first a lost GPU tells.
+        _ if gpu.is_lost() => return Shown::No,
         other => {
             eprintln!("surface: {other:?}");
-            return false;
+            return Shown::Yes;
         }
     };
     let target = frame.texture.create_view(&Default::default());
     let size = [config.width, config.height];
     painter.paint(gpu, &target, size, jobs, pixels_per_point);
     gpu.queue.present(frame);
-    false
+    Shown::Yes
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -499,10 +610,10 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match &event {
             WindowEvent::CloseRequested => return self.hide(),
-            WindowEvent::RedrawRequested => return self.redraw(),
+            WindowEvent::RedrawRequested => return self.redraw(event_loop),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, .. } if self.shortcut(event) => return,
             _ => {}

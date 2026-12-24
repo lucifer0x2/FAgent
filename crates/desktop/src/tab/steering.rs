@@ -118,11 +118,19 @@ impl Tab {
     /// The user's own pan, which ends any move.
     pub fn pan(&mut self, dx: f64, dy: f64) {
         self.steering.stop();
-        let Camera { x, y, .. } = self.camera;
-        // What a step has beyond whole pixels goes with the next one.
-        let (to_x, to_y) = (x + self.owed.0 + dx, y + self.owed.1 + dy);
-        (self.camera.x, self.camera.y) = (self.grid.near(x, to_x), self.grid.near(y, to_y));
-        self.owed = (to_x - self.camera.x, to_y - self.camera.y);
+        let step = |from: f64, owed: f64, by: f64| {
+            // An axis without input stands still, whatever it owes.
+            if by == 0.0 {
+                return (from, owed);
+            }
+            // What a step has beyond whole pixels goes with the next one.
+            let to = from + owed + by;
+            let at = self.grid.near(from, to);
+            (at, to - at)
+        };
+        let (x, owed_x) = step(self.camera.x, self.owed.0, dx);
+        let (y, owed_y) = step(self.camera.y, self.owed.1, dy);
+        (self.camera.x, self.camera.y, self.owed) = (x, y, (owed_x, owed_y));
     }
 
     /// The user's own zoom around a canvas point, which ends any move.

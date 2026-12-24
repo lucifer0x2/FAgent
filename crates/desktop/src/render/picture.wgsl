@@ -1,7 +1,7 @@
-// The board's texture, pixel for pixel: `origin` is the texel under the window's first pixel.
-// The texture's edges meet (see `sheet.rs`).
+// The board's texture, pixel for pixel. The texture's edges meet (see `sheet.rs`).
 @group(0) @binding(0) var board: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> origin: vec4<i32>;
+// The texel under the window's first pixel, and the window's pixel where the board ends.
+@group(0) @binding(1) var<uniform> place: vec4<i32>;
 
 @vertex
 fn corner(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -12,7 +12,12 @@ fn corner(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn pixel(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(at.xy);
+    // Further on the texture would start over.
+    if any(pixel >= place.zw) {
+        return vec4<f32>();
+    }
     let size = vec2<i32>(textureDimensions(board));
-    let texel = (vec2<i32>(at.xy) + origin.xy) % size;
+    let texel = (pixel + place.xy) % size;
     return textureLoad(board, (texel + size) % size, 0);
 }

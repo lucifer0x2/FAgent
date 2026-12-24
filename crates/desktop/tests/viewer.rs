@@ -89,7 +89,7 @@ impl App {
             }
             Message::Live { project, live } => {
                 if let Some(tab) = self.tab_mut(&project) {
-                    tab.live = live;
+                    tab.set_live(live);
                 }
             }
             Message::Font {
