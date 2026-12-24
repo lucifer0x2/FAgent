@@ -14,6 +14,8 @@ pub struct Document {
     pub revision: u64,
     pub pages: Vec<Page>,
     nodes: HashMap<String, Node>,
+    /// Parent ID → its children's IDs, in sibling order.
+    children: HashMap<String, Vec<String>>,
     /// Asset id → media type, for the images a scene names.
     media: HashMap<String, String>,
 }
@@ -53,6 +55,11 @@ impl Node {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or(&self.id)
+    }
+
+    /// False when the node itself is authored with `visible: false`.
+    pub fn is_visible(&self) -> bool {
+        self.props.get("visible") != Some(&Value::Bool(false))
     }
 
     fn frame(&self) -> FrameSpec {
@@ -101,6 +108,15 @@ impl Document {
         // Children in sibling order, ties by ID, as storage reads them.
         wire.nodes
             .sort_by(|a, b| a.sort_key.total_cmp(&b.sort_key).then(a.id.cmp(&b.id)));
+        let mut children: HashMap<String, Vec<String>> = HashMap::new();
+        for node in &wire.nodes {
+            if let Some(parent) = &node.parent_id {
+                children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(node.id.clone());
+            }
+        }
         let mut frames: HashMap<&str, Vec<FrameSpec>> = HashMap::new();
         for node in wire.nodes.iter().filter(|node| node.kind == "frame") {
             if let Some(parent) = &node.parent_id {
@@ -122,6 +138,7 @@ impl Document {
             name: wire.name,
             revision: wire.revision,
             pages,
+            children,
             media: wire
                 .assets
                 .into_iter()
@@ -162,20 +179,33 @@ impl Document {
             .as_object()
     }
 
-    /// The page and root frame that hold `id`.
-    pub fn locate(&self, id: &str) -> Option<(&Page, &FrameSpec)> {
-        let mut at = self.nodes.get(id.split('/').next()?)?;
+    /// The authored children of a node, in sibling order.
+    pub fn children(&self, id: &str) -> &[String] {
+        self.children.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The nodes from the page's own child down to `id`, both included. A virtual instance
+    /// child ends at its instance.
+    pub fn path(&self, id: &str) -> Option<Vec<&Node>> {
+        let mut path = vec![self.nodes.get(id.split('/').next()?)?];
         // Bounded by the node count, in case a parent chain loops.
-        for _ in 0..self.nodes.len() {
-            let parent = self.nodes.get(at.parent_id.as_deref()?)?;
+        while path.len() <= self.nodes.len() {
+            let parent = self.nodes.get(path.last()?.parent_id.as_deref()?)?;
             if parent.kind == "page" {
-                let page = self.page(&parent.id)?;
-                let frame = page.frames.iter().find(|frame| frame.id == at.id)?;
-                return Some((page, frame));
+                path.reverse();
+                return Some(path);
             }
-            at = parent;
+            path.push(parent);
         }
         None
+    }
+
+    /// The page and root frame that hold `id`.
+    pub fn locate(&self, id: &str) -> Option<(&Page, &FrameSpec)> {
+        let top = *self.path(id)?.first()?;
+        let page = self.page(top.parent_id.as_deref()?)?;
+        let frame = page.frames.iter().find(|frame| frame.id == top.id)?;
+        Some((page, frame))
     }
 }
 
@@ -226,5 +256,16 @@ mod tests {
         assert_eq!((page.id.as_str(), frame.id.as_str()), ("home", "early"));
         assert!(doc.locate("home").is_none());
         assert!(doc.locate("gone").is_none());
+        let path = doc.path("card/title").unwrap();
+        let path: Vec<_> = path.iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(path, ["early", "card"]);
+    }
+
+    #[test]
+    fn children_are_in_sibling_order() {
+        let doc = document();
+        assert_eq!(doc.children("home"), ["early", "late"]);
+        assert_eq!(doc.children("early"), ["card"]);
+        assert!(doc.children("title").is_empty());
     }
 }
