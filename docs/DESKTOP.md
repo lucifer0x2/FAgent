@@ -13,11 +13,14 @@ cargo build --release -p fagent-desktop
 target/release/fagent-desktop
 ```
 
-It takes no options; everything is in its settings window. Two environment variables:
+Everything is on its settings page (the gear, or Cmd/Ctrl + comma). The only option is
+`--hidden`: start in the menu bar or tray without a window, as the login item does. Two
+environment variables:
 
 - `FAGENT_DATA_ROOT`: the default SQLite data root (else `~/.fagent`, as `fagent-server`).
 - `FAGENT_DESKTOP_CONFIG_DIR`: another directory for settings and session. Passwords are then
-  kept in memory only, never in the system keychain. Tests and measurements set both.
+  kept in memory only, never in the system keychain, and launch at login is off limits. Tests
+  and measurements set both.
 
 ## Modes
 
@@ -60,6 +63,7 @@ tabs for the next launch. A second launch brings the running window to the front
 | --- | --- |
 | Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `instance.lock`, `focus.sock`; JSON files are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
+| Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
 The settings file holds the PostgreSQL URL without its password. A stored password is used only
 for the exact URL or origin it was saved with. A viewer password is sent only over HTTPS or to
@@ -102,7 +106,8 @@ phase 5 comparison.
   twice today (document and engine).
 - **By hand on macOS**: tray menu clicks, Cmd+Q and logout saving the session, Vietnamese Telex in
   the settings fields, a real keychain entry.
-- **Settings**: launch at login and a folder picker (the data root is typed).
+- **Launch at login**: not on Windows (the switch says so). The login item was checked as a file,
+  not by logging in. If it was turned off in macOS System Settings, the page still shows it on.
 - **Viewer**: an All pages board, layers panel, notes, interaction states, motion, exports; a font
   fallback chain for CJK and emoji and a monospace face.
 - **No `vello_cpu` fallback**: egui needs a GPU device as well, so without an adapter the app

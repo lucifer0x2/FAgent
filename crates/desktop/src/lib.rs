@@ -12,6 +12,7 @@ pub mod core;
 mod files;
 pub mod instance;
 pub mod lod;
+pub mod login;
 pub mod paths;
 mod platform;
 pub mod render;
