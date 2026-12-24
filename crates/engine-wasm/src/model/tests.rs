@@ -1,5 +1,5 @@
 use super::*;
-use crate::draw::{draw, View};
+use crate::draw::{draw, Backdrop, View};
 use crate::frame::Placement;
 use fagent_scene_wasm::SceneEngine;
 use serde_json::{json, Value};
@@ -250,6 +250,56 @@ fn draws_placed_frames_with_backdrop_and_culls_offscreen_ones() {
     assert!(stats.analytic_shadows);
     assert_eq!(stats.glyphs, 0, "1.6 px text is drawn as LOD bars");
     assert!(stats.greeked > 0);
+}
+
+/// `[r, g, b, a]` of the frame drawn alone on a card, 40 px from the picture's corner.
+fn on_a_card(props: Value, at: [(u16, u16); 3]) -> [[u8; 4]; 3] {
+    use fagent_paint_vello::vello_common::pixmap::Pixmap;
+    let mut document = snapshot(3, "Hello engine");
+    document["nodes"][1]["props"] = props;
+    let nodes = document["nodes"].as_array_mut().unwrap();
+    nodes.retain(|node| node["parentId"] != "frame" && node["parentId"] != "card");
+    let mut model = Model::new();
+    model.load_snapshot(&document.to_string()).unwrap();
+    model.set_layout(vec![place("frame", 0.0)]);
+    model.compute(3, "frame", 200.0, 100.0, "d").unwrap();
+    model.commit("frame");
+    let view = View {
+        tx: 40.0,
+        ty: 40.0,
+        width: 280.0,
+        height: 180.0,
+        backdrop: Backdrop::Card,
+        ..View::default()
+    };
+    let mut ctx = vello_cpu::RenderContext::new(280, 180);
+    draw(&mut ctx, &mut model, &view);
+    let mut pixmap = Pixmap::new(280, 180);
+    ctx.flush();
+    ctx.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    at.map(|(x, y)| {
+        let pixel = pixmap.sample(x, y);
+        [pixel.r, pixel.g, pixel.b, pixel.a]
+    })
+}
+
+#[test]
+fn a_card_follows_the_frame_radius_and_is_white_only_under_a_see_through_fill() {
+    // The frame's corner, its middle, and below it.
+    let at = [(41, 41), (140, 90), (140, 146)];
+    let frame = |fill: &str, radius: u32| json!({"width":200,"height":100,"clip":true,"fill":fill,"radius":radius});
+    let [corner, middle, below] = on_a_card(frame("#112233", 32), at);
+    assert!(
+        corner[3] < 40,
+        "only shadow shows at a round corner: {corner:?}"
+    );
+    assert_eq!(middle, [0x11, 0x22, 0x33, 255]);
+    assert!(below[3] > 0 && below[3] < 60, "a soft shadow: {below:?}");
+    let [corner, middle, _] = on_a_card(frame("#00000000", 32), at);
+    assert!(corner[3] < 40, "the white is rounded too: {corner:?}");
+    assert_eq!(middle, [255; 4]);
+    let [corner, ..] = on_a_card(frame("#112233", 0), at);
+    assert_eq!(corner, [0x11, 0x22, 0x33, 255]);
 }
 
 fn hit(model: &Model, x: f64, y: f64, revision: u64) -> Option<(String, String)> {

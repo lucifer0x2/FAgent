@@ -1,12 +1,18 @@
 //! A camera maps scene px to logical points of the canvas; the device view multiplies by the
 //! window's pixels per point.
-use fagent_engine_wasm::View;
+use fagent_engine_wasm::{Backdrop, View};
 use serde::{Deserialize, Serialize};
 
 const MIN_ZOOM: f64 = 0.005;
 const MAX_ZOOM: f64 = 64.0;
 /// Free logical points around the content after Fit.
 const FIT_MARGIN: f64 = 24.0;
+/// A node this long on screen can be made out; a shorter one is zoomed in on.
+const CLEAR_SIDE: f64 = 60.0;
+/// Moving to a node never zooms in past this.
+const REVEAL_ZOOM: f64 = 2.0;
+/// What the zoom buttons and keys multiply by.
+const ZOOM_STEP: f64 = 1.25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
@@ -27,6 +33,25 @@ pub struct Area {
 }
 
 impl Area {
+    /// The area without its top `points`.
+    pub fn below(self, points: f64) -> Self {
+        Self {
+            y: self.y + points,
+            height: (self.height - points).max(1.0),
+            ..self
+        }
+    }
+
+    fn center(self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
+    /// The largest zoom at which `width` × `height` scene px keep the margin free.
+    fn fitting(self, width: f64, height: f64) -> f64 {
+        let room = |side: f64| (side - 2.0 * FIT_MARGIN).max(1.0);
+        (room(self.width) / width.max(1.0)).min(room(self.height) / height.max(1.0))
+    }
+
     /// A whole canvas.
     pub fn of((width, height): (f64, f64)) -> Self {
         Self {
@@ -50,23 +75,44 @@ impl Default for Camera {
 
 impl Camera {
     /// The scene rectangle `[x, y, width, height]` centered in `area`, at 100% at most.
-    pub fn fit([x, y, width, height]: [f64; 4], area: Area) -> Self {
-        let room = |side: f64| (side - 2.0 * FIT_MARGIN).max(1.0);
-        let zoom = (room(area.width) / width.max(1.0))
-            .min(room(area.height) / height.max(1.0))
-            .clamp(MIN_ZOOM, 1.0);
+    pub fn fit(content: [f64; 4], area: Area) -> Self {
+        let zoom = area.fitting(content[2], content[3]).clamp(MIN_ZOOM, 1.0);
+        Self::centered(content, area, zoom)
+    }
+
+    fn centered([x, y, width, height]: [f64; 4], area: Area, zoom: f64) -> Self {
+        let center = area.center();
         Self {
             zoom,
-            x: area.x + (area.width - width * zoom) / 2.0 - x * zoom,
-            y: area.y + (area.height - height * zoom) / 2.0 - y * zoom,
+            x: center.0 - (x + width / 2.0) * zoom,
+            y: center.1 - (y + height / 2.0) * zoom,
         }
     }
 
-    /// 100% around the canvas center.
-    pub fn hundred(self, canvas: (f64, f64)) -> Self {
+    /// `node` centered in `area`. The zoom stays when the node is whole and clear on screen,
+    /// else it changes just enough.
+    pub fn reveal(self, node: [f64; 4], area: Area) -> Self {
+        let [_, _, width, height] = node;
+        let clear = (CLEAR_SIDE / width.max(height).max(1.0)).min(REVEAL_ZOOM);
+        let zoom = self
+            .zoom
+            .max(clear)
+            .min(area.fitting(width, height))
+            .clamp(MIN_ZOOM, MAX_ZOOM);
+        Self::centered(node, area, zoom)
+    }
+
+    /// The same view at `zoom`, around the center of `area`.
+    pub fn zoomed(self, zoom: f64, area: Area) -> Self {
         let mut camera = self;
-        camera.zoom_at(1.0 / self.zoom, canvas.0 / 2.0, canvas.1 / 2.0);
+        let center = area.center();
+        camera.zoom_at(zoom / self.zoom, center.0, center.1);
         camera
+    }
+
+    /// The zoom one step in or out from here.
+    pub fn step(self, closer: bool) -> f64 {
+        self.zoom * if closer { ZOOM_STEP } else { 1.0 / ZOOM_STEP }
     }
 
     pub fn pan(&mut self, dx: f64, dy: f64) {
@@ -103,6 +149,7 @@ impl Camera {
             width: f64::from(device.0),
             height: f64::from(device.1),
             collapse_below_px,
+            backdrop: Backdrop::Card,
             ..View::default()
         }
     }
@@ -129,12 +176,60 @@ mod tests {
         let after = camera.scene(300.0, 200.0);
         assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9);
         assert_eq!(camera.zoom, 1.0);
-        let hundred = Camera {
+    }
+
+    #[test]
+    fn zoom_buttons_keep_the_middle_of_the_free_area() {
+        let camera = Camera {
             zoom: 0.25,
-            ..camera
+            x: 10.0,
+            y: 20.0,
+        };
+        let area = Area {
+            x: 278.0,
+            y: 0.0,
+            width: 864.0,
+            height: 723.0,
+        };
+        let before = camera.scene(710.0, 361.5);
+        for zoom in [1.0, camera.step(true), camera.step(false)] {
+            let next = camera.zoomed(zoom, area);
+            let after = next.scene(710.0, 361.5);
+            assert!((next.zoom - zoom).abs() < 1e-12);
+            assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9);
         }
-        .hundred((800.0, 600.0));
-        assert_eq!(hundred.zoom, 1.0);
+        assert_eq!(camera.zoomed(1e9, area).zoom, MAX_ZOOM);
+    }
+
+    #[test]
+    fn reveal_changes_the_zoom_only_as_much_as_the_node_needs() {
+        let area = Area {
+            x: 278.0,
+            y: 0.0,
+            width: 848.0,
+            height: 648.0,
+        };
+        let zoom = |from: f64, node: [f64; 4]| {
+            let camera = Camera {
+                zoom: from,
+                ..Camera::default()
+            };
+            let next = camera.reveal(node, area);
+            let (x, y) = next.canvas(node[0] + node[2] / 2.0, node[1] + node[3] / 2.0);
+            assert!((x - 702.0).abs() < 1e-9 && (y - 324.0).abs() < 1e-9);
+            // Asking again from there changes nothing.
+            assert_eq!(next.reveal(node, area), next);
+            next.zoom
+        };
+        let button = [500.0, 90.0, 300.0, 60.0];
+        assert_eq!(zoom(0.64, button), 0.64, "clear already");
+        assert_eq!(zoom(0.1, button), 0.2, "just clear");
+        assert_eq!(zoom(8.0, button), 800.0 / 300.0, "just whole");
+        let icon = [500.0, 90.0, 16.0, 16.0];
+        assert_eq!(zoom(0.64, icon), 2.0, "200% at most");
+        assert_eq!(zoom(5.0, icon), 5.0, "the user's own zoom stays");
+        let landscape = [0.0, 0.0, 8000.0, 600.0];
+        assert_eq!(zoom(0.64, landscape), 0.1);
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod support;
 use fagent_desktop::{
     backend::{Backend, Message, Notify},
     core::Core,
+    lod::Preset,
     secrets::MemorySecrets,
     service::ApplyError,
     settings::{Mode, Settings},
@@ -145,5 +146,27 @@ fn the_mcp_switch_keeps_tabs_and_reports_a_port_that_is_taken() {
     app.core.act(Action::Retry, None);
     assert!(app.core.projects().is_none());
     app.until("the list is read again", |core| core.projects().is_some());
+    app.core.quit();
+}
+
+#[test]
+fn the_level_of_detail_is_saved_without_touching_what_runs() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = App::launch(config.path(), on(root.path()), Vec::new());
+    app.until("the database is open", Core::is_local);
+    let status = app.core.status.clone();
+    app.core.act(Action::Detail(Preset::Fast), None);
+    assert_eq!(app.core.settings.detail, Preset::Fast);
+    let saved = Settings::load(config.path()).unwrap();
+    assert_eq!(saved, app.core.settings);
+    let quiet = Duration::from_millis(200);
+    assert!(
+        !matches!(
+            app.messages.recv_timeout(quiet),
+            Ok(Message::Applied { .. })
+        ),
+        "nothing was applied again"
+    );
+    assert_eq!(app.core.status, status);
     app.core.quit();
 }

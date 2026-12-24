@@ -193,7 +193,7 @@ fn drawn(
         ty: margin,
         width: cols * (FRAME.0 + GAP) * scale + 2.0 * margin,
         height: rows * (FRAME.1 + GAP) * scale + 2.0 * margin,
-        backdrop: false,
+        backdrop: Backdrop::None,
         collapse_below_px: px,
         stand_in: StandIn::OwnFill,
         ..View::default()
