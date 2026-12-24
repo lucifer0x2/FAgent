@@ -1,0 +1,414 @@
+//! The app's background half: a thread with a tokio runtime that owns the [`Service`] and all
+//! I/O. The UI thread sends [`Command`]s and gets [`Message`]s; neither ever blocks the other.
+use crate::{
+    board::{Document, Resource, ResourceKind},
+    secrets::SecretStore,
+    service::{
+        test_database, test_external, test_port, Applied, ApplyError, DatabaseReport, Service,
+        Status, Target,
+    },
+    settings::{Draft, Settings},
+    source::{ProjectRef, Source, SourceError},
+};
+use fagent_paint_core::{decode_image, DecodedImage, RenderOptions};
+use fagent_server::embed::SqliteProbe;
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, thread, time::Duration};
+use tokio::{
+    sync::{mpsc, Semaphore},
+    task::{JoinHandle, JoinSet},
+};
+
+mod watch;
+
+pub use watch::Live;
+use watch::Watch;
+
+/// Fonts and images fetched at once.
+const FETCHES: usize = 6;
+/// Hints about the project list arrive in bursts while an agent works.
+const LIST_DEBOUNCE: Duration = Duration::from_millis(300);
+
+pub enum Command {
+    /// Runs the saved settings at launch; nothing is saved again.
+    Start(Box<Draft>),
+    /// Runs and then saves what the settings screen holds.
+    Apply(Box<Draft>),
+    /// Loads a project and follows it until `Close`.
+    Open(String),
+    Close(String),
+    /// Reads the project again now (a server without live updates, or after a failure).
+    Reload(String),
+    Fetch {
+        project: String,
+        resource: Resource,
+        /// An image's media type.
+        media: Option<String>,
+    },
+    TestPort(u16),
+    TestDatabase(Box<Draft>),
+    TestExternal(Box<Draft>),
+    Quit,
+}
+
+pub enum Message {
+    /// The result of `Start` or `Apply`, and what runs now.
+    Applied {
+        result: Result<Applied, ApplyError>,
+        /// Another database or server runs now: every tab closes. It can be true beside an
+        /// error (the database opened, its MCP port did not).
+        switched: bool,
+        status: Status,
+        /// The saved settings after `Apply`; an error when they run but could not be saved.
+        saved: Option<Result<Box<Settings>, String>>,
+    },
+    /// A draft that cannot be run at all (a missing URL, a locked keychain).
+    Rejected(String),
+    Projects(Result<Vec<ProjectRef>, SourceError>),
+    Snapshot {
+        project: String,
+        document: Arc<Document>,
+        json: String,
+    },
+    Live {
+        project: String,
+        live: Live,
+    },
+    Font {
+        project: String,
+        resource: Resource,
+        bytes: Option<Vec<u8>>,
+    },
+    Image {
+        project: String,
+        resource: Resource,
+        image: Option<DecodedImage>,
+    },
+    Tested(Test),
+    /// The listener is closed and the storage released; the process may exit.
+    Stopped,
+}
+
+/// The result of a "Test" button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Test {
+    Port { ok: bool, text: String },
+    Database { ok: bool, text: String },
+    External { ok: bool, text: String },
+}
+
+pub type Notify = Arc<dyn Fn(Message) + Send + Sync>;
+
+/// The sending side of the background thread.
+pub struct Backend {
+    commands: mpsc::UnboundedSender<Command>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Backend {
+    /// `notify` is called on background threads. `config_dir` receives `desktop.json`.
+    pub fn spawn(
+        service: Service,
+        secrets: Arc<dyn SecretStore>,
+        config_dir: PathBuf,
+        notify: Notify,
+    ) -> std::io::Result<Self> {
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .thread_name("fagent-backend")
+            .enable_all()
+            .build()?;
+        let worker = Worker {
+            service,
+            secrets,
+            config_dir,
+            notify,
+            source: None,
+            watches: HashMap::new(),
+            fetches: JoinSet::new(),
+            slots: Arc::new(Semaphore::new(FETCHES)),
+            list: None,
+        };
+        let thread = thread::Builder::new()
+            .name("fagent-backend-main".into())
+            .spawn(move || {
+                runtime.block_on(worker.run(receiver));
+                // Storage calls still running on blocking threads must not hold up the exit.
+                runtime.shutdown_timeout(Duration::from_secs(1));
+            })?;
+        Ok(Self {
+            commands,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn send(&self, command: Command) {
+        // The thread ends only after `Quit`; commands after it have no meaning.
+        let _ = self.commands.send(command);
+    }
+
+    /// Waits for the thread after `Quit`.
+    pub fn join(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Worker {
+    service: Service,
+    secrets: Arc<dyn SecretStore>,
+    config_dir: PathBuf,
+    notify: Notify,
+    source: Option<Arc<dyn Source>>,
+    watches: HashMap<String, Watch>,
+    fetches: JoinSet<()>,
+    slots: Arc<Semaphore>,
+    list: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+        while let Some(command) = commands.recv().await {
+            while self.fetches.try_join_next().is_some() {}
+            match command {
+                Command::Start(draft) => self.apply(*draft, false).await,
+                Command::Apply(draft) => self.apply(*draft, true).await,
+                Command::Open(project) | Command::Reload(project) => self.watch(project),
+                Command::Close(project) => {
+                    self.watches.remove(&project);
+                }
+                Command::Fetch {
+                    project,
+                    resource,
+                    media,
+                } => self.fetch(project, resource, media),
+                Command::TestPort(port) => self.test_port(port),
+                Command::TestDatabase(draft) => self.test_database(*draft),
+                Command::TestExternal(draft) => self.test_external(*draft),
+                Command::Quit => break,
+            }
+        }
+        self.detach();
+        self.watches.clear();
+        self.service.close().await;
+        (self.notify)(Message::Stopped);
+    }
+
+    async fn apply(&mut self, draft: Draft, save: bool) {
+        let target = match resolve(draft.clone(), self.secrets.clone()).await {
+            Ok(target) => target,
+            Err(message) => return (self.notify)(Message::Rejected(message)),
+        };
+        let before = self.service.generation();
+        let result = self.service.apply(target).await;
+        let after = self.service.generation();
+        let switched = before.connection != after.connection;
+        if before != after {
+            self.replace_source(!switched);
+        } else {
+            // "Try again" on a failed list, with nothing else to change.
+            self.list_projects();
+        }
+        let saved = if save && result.is_ok() {
+            let (dir, secrets) = (self.config_dir.clone(), self.secrets.clone());
+            let saved = tokio::task::spawn_blocking(move || draft.commit(&dir, &*secrets)).await;
+            Some(
+                saved
+                    .unwrap_or_else(|_| Err("Settings could not be saved".into()))
+                    .map(Box::new),
+            )
+        } else {
+            None
+        };
+        (self.notify)(Message::Applied {
+            result,
+            switched,
+            status: self.service.status(),
+            saved,
+        });
+    }
+
+    /// Ends everything that reads from the current source, except the watches.
+    fn detach(&mut self) {
+        self.fetches.abort_all();
+        if let Some(list) = self.list.take() {
+            list.abort();
+        }
+    }
+
+    fn replace_source(&mut self, keep_tabs: bool) {
+        let Some(source) = self.service.source() else {
+            return;
+        };
+        // After a restart the same storage answers the old source's reads, so they go on.
+        if !keep_tabs {
+            self.fetches.abort_all();
+            self.watches.clear();
+        }
+        self.source = Some(source.clone());
+        for (project, watch) in &mut self.watches {
+            watch.follow(project, source.clone(), self.notify.clone());
+        }
+        self.list_projects();
+    }
+
+    /// Reads the project list now and follows it.
+    fn list_projects(&mut self) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        if let Some(list) = self.list.take() {
+            list.abort();
+        }
+        self.list = Some(tokio::spawn(list(source, self.notify.clone())));
+    }
+
+    fn watch(&mut self, project: String) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        let watch = self.watches.entry(project.clone()).or_default();
+        watch.follow(&project, source, self.notify.clone());
+    }
+
+    fn fetch(&mut self, project: String, resource: Resource, media: Option<String>) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        let (notify, slots) = (self.notify.clone(), self.slots.clone());
+        self.fetches.spawn(async move {
+            let _slot = slots.acquire_owned().await;
+            let bytes = match resource.kind {
+                ResourceKind::Font => source.font(&project, &resource.id).await,
+                ResourceKind::Image => source.asset(&project, &resource.id).await,
+            };
+            let bytes = bytes
+                .inspect_err(|error| eprintln!("{:?} {}: {error}", resource.kind, resource.id))
+                .ok();
+            notify(match resource.kind {
+                // The engine checks the hash when it loads the font.
+                ResourceKind::Font => Message::Font {
+                    project,
+                    resource,
+                    bytes,
+                },
+                ResourceKind::Image => {
+                    let hash = resource.hash.clone();
+                    let image = tokio::task::spawn_blocking(move || {
+                        decode(&bytes?, &hash, media.as_deref()?)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    Message::Image {
+                        project,
+                        resource,
+                        image,
+                    }
+                }
+            });
+        });
+    }
+
+    fn test_port(&self, port: u16) {
+        let own = self.service.status().listener.and_then(|origin| {
+            let (_, port) = origin.rsplit_once(':')?;
+            port.parse().ok()
+        });
+        let notify = self.notify.clone();
+        tokio::spawn(async move {
+            let text = test_port(port, own).await;
+            let ok = text == "Free" || own == Some(port);
+            notify(Message::Tested(Test::Port { ok, text }));
+        });
+    }
+
+    fn test_database(&self, draft: Draft) {
+        let open = self
+            .service
+            .storage()
+            .map(|(options, storage)| (options.clone(), storage.clone()));
+        let (notify, secrets) = (self.notify.clone(), self.secrets.clone());
+        tokio::spawn(async move {
+            let (ok, text) = match resolve(draft, secrets).await {
+                Ok(Target::Local { database, .. }) => {
+                    let report = test_database(&database, open).await;
+                    let bad = matches!(
+                        report,
+                        DatabaseReport::Failed(_) | DatabaseReport::Sqlite(SqliteProbe::Locked)
+                    );
+                    (!bad, report.to_string())
+                }
+                Ok(Target::External { .. }) => return,
+                Err(message) => (false, message),
+            };
+            notify(Message::Tested(Test::Database { ok, text }));
+        });
+    }
+
+    fn test_external(&self, draft: Draft) {
+        let (notify, secrets) = (self.notify.clone(), self.secrets.clone());
+        tokio::spawn(async move {
+            let result = match resolve(draft, secrets).await {
+                Ok(Target::External { url, password }) => test_external(&url, password)
+                    .await
+                    .map_err(|error| error.message),
+                Ok(Target::Local { .. }) => return,
+                Err(message) => Err(message),
+            };
+            let (ok, text) = match result {
+                Ok(info) => {
+                    let version = info.version.as_deref().unwrap_or("(older version)");
+                    let access = if info.read_only { ", read-only" } else { "" };
+                    let live = if info.live_updates { "on" } else { "off" };
+                    let text = format!("FAgent {version}{access}, live updates {live}");
+                    (true, text)
+                }
+                Err(message) => (false, message),
+            };
+            notify(Message::Tested(Test::External { ok, text }));
+        });
+    }
+}
+
+/// The keychain may ask the user for access, so it is read off the runtime's threads.
+async fn resolve(draft: Draft, secrets: Arc<dyn SecretStore>) -> Result<Target, String> {
+    tokio::task::spawn_blocking(move || draft.target(&*secrets))
+        .await
+        .map_err(|_| "The settings could not be read".to_owned())?
+}
+
+/// Sends the project list now and after every hint that it changed.
+async fn list(source: Arc<dyn Source>, notify: Notify) {
+    // Subscribed before the first read, so no change falls between them.
+    let mut hints = source.workspace();
+    loop {
+        notify(Message::Projects(source.projects().await));
+        if hints.next().await.is_none() {
+            return;
+        }
+        let quiet = tokio::time::sleep(LIST_DEBOUNCE);
+        let mut quiet = std::pin::pin!(quiet);
+        loop {
+            tokio::select! {
+                () = &mut quiet => break,
+                hint = hints.next() => if hint.is_none() { break },
+            }
+        }
+    }
+}
+
+fn decode(bytes: &[u8], hash: &str, media: &str) -> Option<DecodedImage> {
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !digest.eq_ignore_ascii_case(hash) {
+        eprintln!("image: the bytes do not match their manifest");
+        return None;
+    }
+    decode_image(bytes, media, &RenderOptions::default())
+        .inspect_err(|error| eprintln!("image: {error:?}"))
+        .ok()
+}

@@ -1,0 +1,418 @@
+//! The app without its window: state, what backend messages do to it, and what the shell's
+//! actions start. The window (`app.rs`) and the offscreen check (`examples/shell_snapshot.rs`)
+//! drive the same code.
+use crate::{
+    backend::{Backend, Command, Live, Message},
+    render::{BoardView, Gpu, Painter},
+    service::{ApplyError, Status},
+    session::Session,
+    settings::{Draft, Mode, Settings},
+    source::{ProjectRef, SourceError},
+    tab::Tab,
+    ui::{self, Action, Problem, Section, SettingsForm, Shell, UiState},
+};
+use fagent_paint_vello::vello_common::TextureId as ImageId;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+/// Time one frame may spend computing scenes, so the window stays responsive while a board
+/// loads.
+const LOAD_BUDGET: Duration = Duration::from_millis(8);
+
+pub struct Core {
+    config_dir: PathBuf,
+    backend: Backend,
+    pub settings: Settings,
+    pub status: Status,
+    /// A configuration runs (its first `Applied` succeeded).
+    running: bool,
+    problem: Option<Problem>,
+    projects: Option<Result<Vec<ProjectRef>, SourceError>>,
+    pub tabs: Vec<Tab>,
+    pub active: Option<usize>,
+    pub ui: UiState,
+    /// The saved session until the first connection is up.
+    session: Option<Session>,
+    /// GPU images by project, released with the tab.
+    images: HashMap<String, Vec<ImageId>>,
+    /// Text for the system clipboard.
+    clipboard: Option<String>,
+    /// The window's inner size, for the next launch.
+    pub window: Option<[f64; 2]>,
+}
+
+impl Core {
+    /// Starts the saved settings on `backend`.
+    pub fn new(backend: Backend, config_dir: PathBuf, settings: Settings) -> Self {
+        let session = Session::load(&config_dir);
+        backend.send(Command::Start(Box::new(Draft::new(settings.clone()))));
+        Self {
+            config_dir,
+            backend,
+            status: Status::default(),
+            running: false,
+            problem: None,
+            projects: None,
+            tabs: Vec::new(),
+            active: None,
+            ui: UiState::default(),
+            window: session.window,
+            session: Some(session),
+            settings,
+            images: HashMap::new(),
+            clipboard: None,
+        }
+    }
+
+    /// The project list as last read; `None` until the first answer.
+    pub fn projects(&self) -> Option<&Result<Vec<ProjectRef>, SourceError>> {
+        self.projects.as_ref()
+    }
+
+    pub fn problem(&self) -> Option<&Problem> {
+        self.problem.as_ref()
+    }
+
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+
+    /// Applies one backend message. Images need the GPU; without one they are dropped and
+    /// their frames are drawn without them.
+    pub fn receive(&mut self, message: Message, gpu: Option<(&Gpu, &mut Painter)>) {
+        match message {
+            Message::Applied {
+                result,
+                switched,
+                status,
+                saved,
+            } => {
+                self.status = status;
+                if switched {
+                    self.close_all(gpu.map(|(_, painter)| painter));
+                    self.running = true;
+                    self.projects = None;
+                }
+                match result {
+                    Ok(_) => self.applied(saved),
+                    Err(error) => self.failed(Problem::Apply(error)),
+                }
+            }
+            Message::Rejected(message) => self.failed(Problem::Rejected(message)),
+            Message::Projects(projects) => self.projects = Some(projects),
+            Message::Snapshot {
+                project,
+                document,
+                json,
+            } => {
+                if let Some(tab) = self.tab(&project) {
+                    tab.receive(document, json);
+                }
+            }
+            Message::Live { project, live } => self.live(&project, live),
+            Message::Font {
+                project,
+                resource,
+                bytes,
+            } => {
+                if let Some(tab) = self.tab(&project) {
+                    tab.font(resource, bytes.as_deref());
+                }
+            }
+            Message::Image {
+                project,
+                resource,
+                image,
+            } => {
+                let Some(index) = self.position(&project) else {
+                    return;
+                };
+                let source = image.zip(gpu).map(|(image, (gpu, painter))| {
+                    let (source, id) = painter.upload(gpu, &image);
+                    self.images.entry(project).or_default().push(id);
+                    source
+                });
+                self.tabs[index].image(resource, source);
+            }
+            Message::Tested(test) => {
+                if let Some(form) = &mut self.ui.settings {
+                    form.tested(test);
+                }
+            }
+            Message::Stopped => {}
+        }
+    }
+
+    fn applied(&mut self, saved: Option<Result<Box<Settings>, String>>) {
+        self.running = true;
+        self.problem = None;
+        match saved {
+            Some(Ok(settings)) => {
+                self.settings = *settings;
+                self.ui.settings = None;
+            }
+            Some(Err(error)) => {
+                if let Some(form) = &mut self.ui.settings {
+                    form.failed(error);
+                }
+            }
+            None => {}
+        }
+        self.restore();
+    }
+
+    fn failed(&mut self, problem: Problem) {
+        let text = match &problem {
+            Problem::Apply(error) => error.to_string(),
+            Problem::Rejected(message) => message.clone(),
+        };
+        match &mut self.ui.settings {
+            Some(form) if form.is_applying() => form.failed(text),
+            // At launch the project list explains what blocks it, unless something runs.
+            _ if self.running => self.ui.notices.push(text),
+            _ => {}
+        }
+        self.problem = Some(problem);
+    }
+
+    /// Opens the saved tabs once, when the same database or server is up.
+    fn restore(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        if !self.settings.restore_session
+            || session.connection != Session::connection(&self.settings)
+        {
+            return;
+        }
+        for saved in session.tabs {
+            if self.position(&saved.project).is_none() {
+                self.backend.send(Command::Open(saved.project.clone()));
+                self.tabs.push(Tab::restored(saved));
+            }
+        }
+        self.active = session.active.and_then(|id| self.position(&id));
+    }
+
+    fn live(&mut self, project: &str, live: Live) {
+        let Some(index) = self.position(project) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        if let Live::Lost(error) = &live {
+            if error.code == "PROJECT_NOT_FOUND" && tab.document().is_none() {
+                // A restored tab whose project was deleted since.
+                let notice = format!("“{}” no longer exists; its tab was closed.", tab.name());
+                self.ui.notices.push(notice);
+                self.close(index, None);
+                return;
+            }
+        }
+        tab.live = live;
+    }
+
+    fn position(&self, project: &str) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.project == project)
+    }
+
+    fn tab(&mut self, project: &str) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.project == project)
+    }
+
+    pub fn open(&mut self, project: ProjectRef) {
+        let index = self.position(&project.project_id).unwrap_or_else(|| {
+            self.backend.send(Command::Open(project.project_id.clone()));
+            self.tabs.push(Tab::new(project.project_id, project.name));
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+    }
+
+    /// Closes a tab; the one to its left comes to the front, else the next one.
+    pub fn close(&mut self, index: usize, painter: Option<&mut Painter>) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(index);
+        self.backend.send(Command::Close(tab.project.clone()));
+        self.release(&tab.project, painter);
+        self.active = match self.active {
+            Some(active) if active > index => Some(active - 1),
+            Some(active) if active == index && self.tabs.is_empty() => None,
+            Some(active) if active == index => Some(index.saturating_sub(1)),
+            other => other,
+        };
+    }
+
+    fn close_all(&mut self, mut painter: Option<&mut Painter>) {
+        for tab in std::mem::take(&mut self.tabs) {
+            self.release(&tab.project, painter.as_deref_mut());
+        }
+        self.active = None;
+    }
+
+    fn release(&mut self, project: &str, painter: Option<&mut Painter>) {
+        let images = self.images.remove(project).unwrap_or_default();
+        if let Some(painter) = painter {
+            for image in images {
+                painter.release_image(image);
+            }
+        }
+    }
+
+    pub fn act(&mut self, action: Action, painter: Option<&mut Painter>) {
+        match action {
+            Action::Open(project) => self.open(project),
+            Action::Select(index) => self.active = index,
+            Action::Close(index) => self.close(index, painter),
+            Action::Reload(index) => {
+                if let Some(tab) = self.tabs.get_mut(index) {
+                    tab.retry();
+                    self.backend.send(Command::Reload(tab.project.clone()));
+                }
+            }
+            Action::Send(command) => self.backend.send(command),
+            Action::Settings(section) => self.show_settings(section),
+            Action::CopyMcpUrl => self.clipboard = self.status.mcp_url(),
+            Action::ConnectTo(port) => {
+                let mut settings = self.settings.clone();
+                settings.mode = Mode::External;
+                settings.external_url = format!("http://127.0.0.1:{port}");
+                self.apply(settings);
+            }
+            Action::Retry => {
+                let draft = Draft::new(self.settings.clone());
+                self.projects = None;
+                self.problem = None;
+                self.backend.send(Command::Start(Box::new(draft)));
+            }
+        }
+    }
+
+    pub fn show_settings(&mut self, section: Section) {
+        match &mut self.ui.settings {
+            Some(form) => form.focus(section),
+            None => self.ui.settings = Some(SettingsForm::new(&self.settings, section)),
+        }
+    }
+
+    fn apply(&mut self, settings: Settings) {
+        let draft = Draft::new(settings);
+        self.backend.send(Command::Apply(Box::new(draft)));
+    }
+
+    /// The tray's "Turn MCP on/off".
+    pub fn toggle_mcp(&mut self) {
+        let mut settings = self.settings.clone();
+        settings.mcp.enabled = self.status.listener.is_none();
+        self.apply(settings);
+    }
+
+    /// The app runs its own storage (not an external server).
+    pub fn is_local(&self) -> bool {
+        self.running && self.status.database.is_some()
+    }
+
+    /// Nothing runs, and why is known.
+    pub fn is_blocked(&self) -> bool {
+        !self.running && self.problem.is_some()
+    }
+
+    /// The MCP port cannot be used: the tray shows the reason through the window.
+    pub fn port_problem(&self) -> bool {
+        matches!(self.problem, Some(Problem::Apply(ApplyError::Port { .. })))
+    }
+
+    /// Computes what the tab in front still needs. Returns true when there is more to do.
+    pub fn load(&mut self) -> bool {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
+            return false;
+        };
+        if tab.has_work() {
+            tab.run(Instant::now() + LOAD_BUDGET);
+        }
+        for resource in tab.take_requests() {
+            let media = tab
+                .document()
+                .and_then(|document| document.media_type(&resource.id))
+                .map(str::to_owned);
+            self.backend.send(Command::Fetch {
+                project: tab.project.clone(),
+                resource,
+                media,
+            });
+        }
+        tab.has_work()
+    }
+
+    /// Builds one egui pass; returns the canvas when a board is in front.
+    pub fn build(
+        &mut self,
+        ui: &mut egui::Ui,
+        board: egui::TextureId,
+        renderer: &str,
+        actions: &mut Vec<Action>,
+    ) -> Option<egui::Rect> {
+        let shell = Shell {
+            tabs: &mut self.tabs,
+            active: self.active,
+            projects: self.projects.as_ref(),
+            status: &self.status,
+            running: self.running,
+            problem: self.problem.as_ref(),
+            settings: &self.settings,
+            state: &mut self.ui,
+            renderer,
+            board,
+        };
+        ui::build(ui, shell, actions)
+    }
+
+    /// Draws the tab in front into the board texture. Returns true when it was put off.
+    pub fn draw_board(
+        &mut self,
+        gpu: &Gpu,
+        painter: &mut Painter,
+        canvas: egui::Rect,
+        pixels_per_point: f64,
+        screen: (u32, u32),
+    ) -> bool {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
+            return false;
+        };
+        let device = |side: f32| (f64::from(side) * pixels_per_point).round().max(1.0) as u32;
+        let view = BoardView {
+            camera: tab.camera,
+            size: (device(canvas.width()), device(canvas.height())),
+            pixels_per_point,
+            collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
+        };
+        painter.draw_board(gpu, tab, view)
+    }
+
+    /// Saves the session, then stops the backend and waits for it (within its own limits).
+    pub fn quit(&mut self) {
+        let unrestored = self
+            .session
+            .take()
+            .filter(|session| !session.tabs.is_empty());
+        // Nothing ran this time: keep the tabs of the last run.
+        let session = unrestored.unwrap_or_else(|| Session {
+            connection: Session::connection(&self.settings),
+            tabs: self.tabs.iter().map(Tab::saved).collect(),
+            active: self
+                .active
+                .and_then(|index| self.tabs.get(index))
+                .map(|tab| tab.project.clone()),
+            window: self.window,
+        });
+        if let Err(error) = session.save(&self.config_dir) {
+            eprintln!("session: {error}");
+        }
+        self.backend.send(Command::Quit);
+        self.backend.join();
+    }
+}

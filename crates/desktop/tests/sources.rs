@@ -1,5 +1,6 @@
 //! `LocalSource` and `RemoteSource` answer the same for the same project; the remote one also
 //! against a password-protected public viewer without live updates.
+#[allow(dead_code)]
 mod support;
 
 use axum::{

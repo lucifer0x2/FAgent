@@ -1,0 +1,11 @@
+//! One project as the viewer shows it: the parsed document, where its frames sit on the board,
+//! the camera, and the loader that fills the engine model.
+mod camera;
+mod document;
+mod layout;
+mod loader;
+
+pub use camera::Camera;
+pub use document::{Document, FrameSpec, Node, Page};
+pub use layout::{fit_frame_board, Board};
+pub use loader::{Loader, Pass, Resource, ResourceKind};
