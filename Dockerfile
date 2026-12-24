@@ -78,6 +78,7 @@ COPY web web
 COPY --from=scene-wasm /out/scene-wasm web/public/scene-wasm
 COPY --from=engine-wasm /out/engine-wasm /tmp/engine-wasm
 COPY scripts/compress-scene-wasm.mjs scripts/package-engine-wasm.mjs scripts/
+COPY vendor/vello_gpu/LICENSE-MIT vendor/vello_gpu/
 RUN node scripts/package-engine-wasm.mjs /tmp/engine-wasm web/public/engine-wasm \
     && node scripts/compress-scene-wasm.mjs web/public/scene-wasm \
     && if [ "$FAGENT_RENDER_BACKEND" = chromium ]; then npm run build:renderer; fi \

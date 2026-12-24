@@ -133,16 +133,16 @@ impl Shape {
     /// Whether `e` lies in the shape: in the box, with its 4 corners in the rounded one.
     pub fn holds(&self, e: Rect) -> bool {
         let (b, r) = (self.bounds, self.radius);
+        if !(e.x0 >= b.x0 && e.y0 >= b.y0 && e.x1 <= b.x1 && e.y1 <= b.y1) {
+            return false;
+        }
         let inside = |x: f64, y: f64| {
             let dx = (b.x0 + r - x).max(x - (b.x1 - r)).max(0.0);
             let dy = (b.y0 + r - y).max(y - (b.y1 - r)).max(0.0);
             dx * dx + dy * dy <= r * r
         };
-        e.x0 >= b.x0
-            && e.y0 >= b.y0
-            && e.x1 <= b.x1
-            && e.y1 <= b.y1
-            && [(e.x0, e.y0), (e.x1, e.y0), (e.x1, e.y1), (e.x0, e.y1)]
+        r == 0.0
+            || [(e.x0, e.y0), (e.x1, e.y0), (e.x1, e.y1), (e.x0, e.y1)]
                 .iter()
                 .all(|&(x, y)| inside(x, y))
     }

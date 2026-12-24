@@ -5,10 +5,12 @@ use crate::{PathRun, PathSize, Scene};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use vello_common::TextureId;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-use vello_common::kurbo::{Affine, BezPath, Cap, Circle, Point, Rect, Shape, Stroke, Vec2};
+use vello_common::kurbo::{Affine, BezPath, Cap, Circle, PathEl, Point, Rect, Shape, Stroke, Vec2};
 use vello_common::paint::{Image, ImageSource, PaintType, TextureRegion};
 use vello_common::peniko::color::{AlphaColor, Srgb};
 use vello_common::peniko::{
@@ -268,11 +270,12 @@ fn threaded(threads: usize) -> Scene {
 
 /// Compares what `draw` records without threads and into `scene`.
 #[track_caller]
-fn assert_same(scene: &mut Scene, draw: impl Fn(&mut Scene)) -> usize {
+fn assert_same(scene: &mut Scene, mut draw: impl FnMut(&mut Scene)) -> usize {
     let mut serial = Scene::new(scene.width(), scene.height());
     draw(&mut serial);
     draw(scene);
     scene.flush();
+    assert_eq!(serial.strip_batches(), (0, 0));
     let (commands, strips, alphas) = serial.recorded();
     let threaded = scene.recorded();
     assert!(strips == threaded.1, "strips differ");
@@ -400,6 +403,124 @@ fn a_batch_that_panicked_on_a_thread_is_done_again() {
     }
 }
 
+/// Neither hangs nor leaves something out silently.
+#[test]
+fn a_scene_that_panicked_has_to_be_reset() {
+    for count in [10, 20_000] {
+        let mut scene = threaded(2);
+        let flush = |scene: &mut Scene| {
+            let flushed = catch_unwind(AssertUnwindSafe(|| scene.flush()));
+            flushed.map_err(|panic| *panic.downcast::<&str>().unwrap())
+        };
+        dots(&mut scene, count);
+        scene.parallel.as_mut().unwrap().panic = true;
+        assert_eq!(flush(&mut scene), Err("as the test asked for"));
+        scene.parallel.as_mut().unwrap().panic = false;
+        dots(&mut scene, count);
+        let again = flush(&mut scene);
+        assert!(again.is_err_and(|message| message.contains("has to be reset")));
+        assert!(!scene.parallel.as_ref().unwrap().is_finished());
+        scene.reset();
+        assert_same(&mut scene, |scene| dots(scene, count));
+    }
+}
+
+#[test]
+#[should_panic(expected = "a clip is still open")]
+fn threads_do_not_start_within_a_clip() {
+    let mut scene = Scene::new(WIDTH, HEIGHT);
+    scene.push_clip_path(&Circle::new((100.0, 100.0), 50.0).to_path(0.1));
+    scene.set_strip_threads(2, || {});
+}
+
+#[test]
+#[should_panic(expected = "a clip is still open")]
+fn threads_do_not_end_within_a_clip() {
+    let mut scene = threaded(2);
+    scene.push_clip_rect(&Rect::new(0.0, 0.0, 50.0, 50.0));
+    scene.set_strip_threads(0, || {});
+}
+
+/// As the board draws: every part that crosses the edge of a card is cut on its own.
+#[test]
+fn clips_that_change_all_the_time_do_not_end_batches() {
+    let clips: Vec<_> = (0..3)
+        .map(|index| Circle::new((90.0 + 40.0 * f64::from(index), 100.0), 70.0).to_path(0.1))
+        .collect();
+    let mut scene = threaded(3);
+    let mut most = 0;
+    for count in [3, 9000] {
+        scene.reset();
+        assert_same(&mut scene, |scene| {
+            for index in 0..count {
+                // The same one several times, then another one, alone or in the first.
+                let clip = &clips[index / 5 % 3];
+                let nested = index % 7 == 0;
+                if nested {
+                    scene.push_clip_path(&clips[0]);
+                }
+                scene.set_transform(Affine::translate((index as f64 * 0.01, 0.0)));
+                scene.push_clip_path(clip);
+                scene.fill_rect(&Rect::new(20.5, 30.0, 190.0, 99.0));
+                scene.pop_clip();
+                if nested {
+                    scene.pop_clip();
+                }
+                most = most.max(scene.parallel.as_ref().map_or(0, |p| p.closed));
+            }
+        });
+    }
+    assert!((10..900).contains(&most), "{most} batches of 9000 parts");
+}
+
+/// Clips count as work, but only what is drawn closes a batch.
+#[test]
+fn a_run_may_follow_a_clip_that_fills_the_batch() {
+    let clip: BezPath = (0..2 * BATCH)
+        .map(|index| Point::new((index % 90) as f64, (index % 71) as f64))
+        .enumerate()
+        .map(|(index, at)| match index {
+            0 => PathEl::MoveTo(at),
+            _ => PathEl::LineTo(at),
+        })
+        .collect();
+    let dot = Circle::new((30.0, 30.0), 9.0).to_path(0.1);
+    let line: Arc<dyn PathRun> = Arc::new(Line(vec![dot; 300]));
+    assert_same(&mut threaded(2), |scene| {
+        scene.push_clip_path(&clip);
+        scene.fill_path_run(&line, Affine::IDENTITY, Vec2::ZERO, Vec2::new(1.0, 1.0));
+        scene.pop_clip();
+    });
+}
+
+/// A clip that is popped in a filter layer was made for the viewport around it.
+#[test]
+fn a_clip_may_end_within_a_filter_layer() {
+    let [outer, inner] =
+        [(100.0, 80.0), (140.0, 60.0)].map(|(x, r)| Circle::new((x, 100.0), r).to_path(0.1));
+    let all = Rect::new(0.5, 0.5, 300.0, 300.0);
+    let blur = FilterPrimitive::gaussian_blur(6.0, EdgeMode::None);
+    let mut scene = threaded(2);
+    assert_same(&mut scene, |scene| {
+        scene.push_clip_rect(&all);
+        scene.push_clip_path(&outer);
+        scene.push_filter_layer(Filter::from_primitive(blur.clone()));
+        scene.fill_rect(&all);
+        scene.pop_clip();
+        scene.push_clip_path(&inner);
+        scene.fill_path(&outer);
+        scene.push_filter_layer(Filter::from_primitive(blur.clone()));
+        scene.fill_path(&outer);
+        scene.pop_layer();
+        scene.fill_path(&all.to_path(0.1));
+        scene.pop_layer();
+        scene.fill_path(&all.to_path(0.1));
+        scene.pop_clip();
+        scene.pop_clip();
+        scene.fill_path(&all.to_path(0.1));
+    });
+}
+
 #[test]
 #[should_panic(expected = "`Scene::flush`")]
 fn rendering_an_unfinished_scene_panics() {
@@ -442,6 +563,13 @@ fn small_scenes_wake_no_thread() {
         scene.reset();
         dots(&mut scene, count);
         assert_eq!(scene.parallel.as_ref().unwrap().sent, woken, "{count} dots");
+        if woken {
+            // The recording thread does nothing until they had a chance.
+            std::thread::sleep(Duration::from_millis(200));
+        }
         scene.flush();
+        let (by_threads, all) = scene.strip_batches();
+        assert_eq!(by_threads > 0, woken, "{count} dots");
+        assert!(by_threads <= all && all > 0, "{by_threads} of {all}");
     }
 }
