@@ -276,3 +276,12 @@ Append-only. Rules for entries:
 - Found: the client cut the server instructions at about 4 KB of 11.5 KB, so the inbox, asset import and design-to-code guidance never reached the agent. `create_project` returned an `inboxDir` that did not exist, and `export_nodes` returns only URLs, which costs an extra call per review.
 - Assignment (user): put the proposed fixes in one task file and push it to `main`.
 - Result and stop: [Task 60](../../tasks/60-mcp-session-tokens.md) with four phases: connect text, inbox and batch results; inline export preview; smaller documents; vector icons. It takes over the open parts of Task 22 (22b for exports, 22c). Phase 4 waits for scope approval. Nothing implemented yet.
+
+### Task 60 phases 1–3 and a second round — 2026-12-25
+
+- Assignment (user): merge `main` into `feat/native-desktop`, build Task 60 there, then let a team of agents and Codex look for further savings without losing quality, build them and have Codex review the result.
+- Result: "Results" in [Task 60](../../tasks/60-mcp-session-tokens.md). A replayed session of three screens and their HTML reads half as many tokens as before; its budgets went down, none was raised.
+- Decisions: OCD is the compact read format because agents write it anyway; generated IDs stay unpredictable; a dry run is no step of the published loop.
+- Codex review, two rounds: 32 findings, 31 of them real and fixed. Worth knowing: past revisions are copies of the whole project, so everything that rebuilds them takes turns; a very long `@set` path overflowed the stack before this work already. Not changed: `tools/list` leaves out the pattern of IDs that are only copied from a result, and the error of the call names it.
+- Verified: the server, storage, scene and node-memory tests fail only where the base does (no Chromium worker here). The preview reached the model in Codex CLI; Claude Code was not tried.
+- Open: phase 4 needs the user's scope approval; the benchmark with 3–5 real runs.
