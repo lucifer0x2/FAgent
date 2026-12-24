@@ -38,8 +38,8 @@ mod persistence;
 mod postgres;
 mod project;
 pub use postgres::{
-    probe_postgres, DatabaseSchema, PostgresBackend, PostgresConfig, PostgresProbe,
-    DEFAULT_DATABASE_SCHEMA,
+    is_redacted_postgres_url, probe_postgres, DatabaseSchema, PostgresBackend, PostgresConfig,
+    PostgresProbe, DEFAULT_DATABASE_SCHEMA,
 };
 mod store;
 mod support;
