@@ -114,8 +114,7 @@ fn random_scenes_look_the_same_with_fewer_layers() {
     }
     println!("layers {layers:?}, {far} pixels further than 8/255");
     assert!(layers.1 * 10 < layers.0 * 8, "{layers:?}");
-    // What lies inside a clip but in the pixels of its edge is not cut again.
-    assert!(far < scenes as usize * 120_000 / 10_000, "{far}");
+    assert!(far < 100, "{far} of {scenes} scenes");
 }
 
 #[test]
@@ -224,8 +223,8 @@ fn what_sticks_out_is_cut_with_its_children_shadows_and_strokes() {
 
 /// A row as high as its cards cuts their shadows, which meet in the gaps between them.
 #[test]
-fn cards_that_fill_a_row_need_no_layer_for_it() {
-    for (color, layers) in [("#1d243340", 0), ("#1d2433", 6)] {
+fn cards_that_fill_a_row_need_no_layer_for_soft_shadows() {
+    for (color, layers) in [("#1d243340", 0), ("#1d2433", 4)] {
         let shadow = json!([{"x": 0, "y": 4, "blur": 12, "spread": 0, "color": color}]);
         let row = json!({"fill": "transparent", "clip": true});
         let mut nodes = vec![node("row", None, "frame", [20.0, 20.0, 288.0, 100.0], row)];
@@ -235,9 +234,9 @@ fn cards_that_fill_a_row_need_no_layer_for_it() {
             node(&format!("card{i}"), Some("row"), "frame", bounds, look)
         }));
         let pair = look(nodes);
-        // Strong ones keep their filter, each in a layer that cuts it.
+        // Strong ones would show at the edge of the row, under the cards that touch it.
         assert_eq!((pair.layered.layers, pair.direct.layers), (4, layers));
-        assert!(pair.over(8) < 100, "{color}: {}", pair.over(8));
+        assert_eq!(pair.over(8), 0, "{color}");
     }
 }
 

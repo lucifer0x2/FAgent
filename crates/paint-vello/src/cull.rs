@@ -126,7 +126,7 @@ impl Shape {
             0.0 => straight,
             // At the least; a corner may be nearer than the edges.
             _ if self.holds(e) => 0.0,
-            _ => -1.0,
+            _ => f64::NEG_INFINITY,
         }
     }
 

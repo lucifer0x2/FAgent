@@ -101,6 +101,26 @@ fn pages() -> Tab {
     fixture::with_text(nodes.into())
 }
 
+/// Frames whose sections reach both sides, each with a line of text that sticks out, so that the
+/// clip of the frame has something to cut.
+fn bleeds() -> Tab {
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    for page in ["one", "two", "three"] {
+        let free = json!({"mode":"free"});
+        let look = json!({"width":150,"height":500,"clip":true,"fill":"#ffffff","layout":free});
+        nodes.push(node(page, Some("home"), "frame", look));
+        for (index, fill) in ["#17324d", "#e8a15e", "#000000"].into_iter().enumerate() {
+            let look = json!({"y":index * 160,"width":150,"height":120,"fill":fill});
+            let id = format!("{page}-{index}");
+            nodes.push(node(&id, Some(page), "rectangle", look));
+        }
+        let text = json!({"x":90,"y":126,"width":200,"height":24,"fontId":FONT,"fontSize":16,
+            "lineHeight":24,"text":"Longer than that","fill":"#17324d"});
+        nodes.push(node(&format!("{page}-text"), Some(page), "text", text));
+    }
+    fixture::with_text(nodes.into())
+}
+
 /// How far two pictures are apart, and the share of pixels further than 8 of 255.
 struct Apart {
     pixels: usize,
@@ -152,6 +172,7 @@ fn the_board_looks_as_its_layers_do() {
         ("cards", board(false)),
         ("shadows", board(true)),
         ("pages", pages()),
+        ("bleeds", bleeds()),
     ];
     for (name, mut tab) in boards {
         tab.set_pixels_per_point(SCALE.into());
@@ -211,6 +232,11 @@ fn a_depth_texture_changes_no_pixel() {
 #[test]
 fn pages_panned_show_what_a_first_look_would() {
     let Some(gpu) = gpu() else { return };
+    let mut tab = bleeds();
+    tab.set_pixels_per_point(SCALE.into());
+    let most = walk(&gpu, &mut tab, &[0.31, 0.77, 1.0, 2.2]);
+    println!("bleeds panned: {most} of 255");
+    assert!(most <= 2, "{most} of 255");
     let mut tab = pages();
     tab.set_pixels_per_point(SCALE.into());
     let most = walk(&gpu, &mut tab, &[0.13, 0.31, 0.77, 1.0, 2.2]);

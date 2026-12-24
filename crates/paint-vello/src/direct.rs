@@ -16,17 +16,18 @@ use vello_common::peniko::Color;
 /// More parts than this at the edge of one clip keep the layer.
 const MOST_PARTS: usize = 256;
 
-/// The product of two alphas up to which it does not show that two parts blend at the edge of a
-/// clip: a pixel covered by `a` differs by `a (1 - a)` of it, 2/255 at most.
-const FAINT: f64 = 0.03;
+/// How far a pixel may be from what a layer gives, of 1: the difference up to which the
+/// project's pixel comparisons do not count one.
+const FAINT: f64 = 8.0 / 255.0;
+
+/// Scene px from the edge of a clip within which a part shares the edge's pixels at 100%.
+const NEAR: f64 = 1.0;
 
 /// How the clipping nodes of one [`Prepared`] can cut their children.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Clips {
     /// By node; only those with `clip` and painting children.
     nodes: HashMap<usize, Clip>,
-    /// Nodes that may paint outside the nearest clip around them, when that one can cut them.
-    cut: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +43,7 @@ struct Clip {
 pub(crate) enum Cut {
     /// Nothing in view can be cut.
     Nothing,
-    /// The nodes [`Clips::is_cut`] names are cut one by one.
+    /// Each part that reaches the edge is cut on its own.
     Parts,
     Layer,
 }
@@ -51,10 +52,7 @@ impl Clips {
     /// `nodes` is the list `prepared` was built from.
     pub fn new(nodes: &[SceneNode], prepared: &Prepared) -> Self {
         let extents = cull::clip_extents(nodes, &prepared.children, &prepared.roots);
-        let mut clips = Self {
-            nodes: HashMap::new(),
-            cut: vec![false; nodes.len()],
-        };
+        let mut clips = Self::default();
         for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.clip) {
             let Some(reach) = reach(nodes, prepared, &extents, i) else {
                 continue;
@@ -65,15 +63,9 @@ impl Clips {
                 extents: &extents,
                 shape: cull::Shape::of(n),
                 found: Vec::new(),
-                cut: Vec::new(),
             };
             parts.add_children(i);
             let direct = parts.are_separate();
-            if direct {
-                for part in parts.cut {
-                    clips.cut[part] = true;
-                }
-            }
             clips.nodes.insert(i, Clip { reach, direct });
         }
         clips
@@ -98,13 +90,8 @@ impl Clips {
         })
     }
 
-    /// Whether something of node `i` may cross the nearest clip around it.
-    pub fn is_cut(&self, i: usize) -> bool {
-        self.cut[i]
-    }
-
     pub fn heap_bytes(&self) -> usize {
-        self.nodes.capacity() * std::mem::size_of::<(usize, Clip)>() + self.cut.capacity()
+        self.nodes.capacity() * std::mem::size_of::<(usize, Clip)>()
     }
 }
 
@@ -126,10 +113,10 @@ impl Seen {
         }
     }
 
-    /// Whether `clip` cuts something drawn over `area`. What touches the edge from inside is
-    /// not cut, in no view: a part of a board has to look as it does in the whole of it.
+    /// Whether `clip` cuts something drawn over `area`. What only touches its edge is cut as
+    /// well: a layer blends it there with the coverage of the edge too.
     pub fn cuts(&self, area: Rect, clip: cull::Shape) -> bool {
-        !clip.holds(area) && !self.is_clear(area, clip)
+        !self.is_clear(area, clip)
     }
 
     /// Whether what is seen of `area` stays off the pixels of `clip`'s edge.
@@ -158,6 +145,8 @@ struct Part {
     alpha: f64,
     /// The largest alpha it has where the shape ends.
     at_edge: f64,
+    /// It ends where the shape does, so its own edge covers those pixels in part.
+    touches: bool,
     /// Everything it covers.
     area: Rect,
 }
@@ -169,6 +158,7 @@ impl Part {
             sigma: 0.0,
             alpha,
             at_edge: alpha,
+            touches: false,
             area,
         }
     }
@@ -182,21 +172,17 @@ impl Part {
         let spread = f64::from(s.spread);
         let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
         let core = moved.inflate(spread, spread);
-        let left = match shape.gap(core) {
-            gap if gap < 0.0 => 1.0,
-            gap => tail(gap, sigma),
-        };
         Self {
             core,
             sigma,
             alpha,
-            at_edge: alpha * left,
+            at_edge: alpha * left_at(shape.gap(core), sigma),
+            touches: false,
             area,
         }
     }
 
-    /// Whether it shows that `self` and `other` are cut one by one: whether the product of their
-    /// alphas at the edge of the clip may be more than faint.
+    /// Whether it shows that `self` and `other` are cut one by one.
     fn shows_over(&self, other: &Self) -> bool {
         if is_empty(self.area.intersect(other.area)) {
             return false;
@@ -213,7 +199,14 @@ impl Part {
             both * half(self) * half(other)
         };
         let product = self.alpha * other.alpha * between;
-        product.min(self.at_edge * other.at_edge) > FAINT
+        // Where the edge covers `a` of a pixel, a layer blends both parts and takes `a` of that.
+        // Cutting them one by one differs by the product of their alphas times at most:
+        let most = match (self.touches, other.touches) {
+            (false, false) => 0.25,       // a (1 - a)
+            (true, true) => 27.0 / 256.0, // a^3 (1 - a)
+            _ => 4.0 / 27.0,              // a^2 (1 - a)
+        };
+        most * product.min(self.at_edge * other.at_edge) > FAINT
     }
 }
 
@@ -223,6 +216,21 @@ fn tail(distance: f64, sigma: f64) -> f64 {
         0.5 * (-0.5 * (distance / sigma).powi(2)).exp()
     } else {
         0.0
+    }
+}
+
+/// What a blur leaves `distance` outside the edge of a straight box, or inside when negative.
+fn left_at(distance: f64, sigma: f64) -> f64 {
+    if sigma <= 0.0 {
+        return if distance < 0.0 { 1.0 } else { 0.0 };
+    }
+    // The tail of the normal distribution, to a few percent.
+    let x = distance.abs() / sigma;
+    let outside = 0.5 * (-0.717 * x - 0.416 * x * x).exp();
+    if distance < 0.0 {
+        1.0 - outside
+    } else {
+        outside
     }
 }
 
@@ -241,8 +249,6 @@ struct Parts<'a> {
     extents: &'a [Rect],
     shape: cull::Shape,
     found: Vec<Part>,
-    /// The nodes they belong to, and those above them.
-    cut: Vec<usize>,
 }
 
 impl Parts<'_> {
@@ -254,10 +260,9 @@ impl Parts<'_> {
 
     fn add(&mut self, i: usize) {
         let n = &self.nodes[i];
-        if !lod::paints(n) || self.shape.holds(self.extents[i]) {
+        if !lod::paints(n) || self.is_inside(self.extents[i]) {
             return;
         }
-        self.cut.push(i);
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
         for (s, color) in n.shadow.iter().zip(c.shadows) {
@@ -292,9 +297,14 @@ impl Parts<'_> {
     }
 
     fn push(&mut self, part: Part) {
-        if part.alpha > 0.0 && !is_empty(part.area) && !self.shape.holds(part.area) {
-            self.found.push(part);
+        if part.alpha > 0.0 && !is_empty(part.area) && !self.is_inside(part.area) {
+            let touches = self.shape.holds(part.area);
+            self.found.push(Part { touches, ..part });
         }
+    }
+
+    fn is_inside(&self, area: Rect) -> bool {
+        self.shape.holds(area.inflate(NEAR, NEAR))
     }
 
     /// Whether cutting each part on its own looks like cutting all of them at once.
