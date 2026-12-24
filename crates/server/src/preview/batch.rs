@@ -12,7 +12,6 @@ use crate::{
     settle::settle,
     state::AppState,
 };
-use axum::body::Bytes;
 use fagent_storage::SharedSnapshot;
 use rmcp::model::CallToolResult;
 use serde_json::{json, Value};
@@ -168,37 +167,37 @@ async fn render(state: &AppState, shared: &SharedSnapshot, requests: Vec<SceneRe
 
 impl Looked {
     async fn add(&mut self, state: &AppState, frame: String, job: Result<Value>) {
-        let png = match job {
+        let picture = match job {
             Ok(job) if job["status"] == "pending" => return self.pending.push(json!(frame)),
             Ok(job) => match job.get("error") {
                 // Not computed, or computed without a PNG.
                 Some(error) => Err(error.clone()),
-                None => png(state, &job)
-                    .await
-                    .map_err(|e| e.value()["error"].clone()),
+                None => {
+                    let picture = picture(state, &frame, &job).await;
+                    picture.map_err(|e| e.value()["error"].clone())
+                }
             },
             Err(error) => Err(error.value()["error"].clone()),
         };
-        match png {
-            Ok(file) => self.pictures.push(Picture {
-                node_id: frame,
-                files: vec![file],
-            }),
+        match picture {
+            Ok(picture) => self.pictures.push(picture),
             Err(error) => self.failed.push(json!({"nodeId":frame,"error":error})),
         }
     }
 }
 
-/// The PNG of a ready render at scale 1.
-async fn png(state: &AppState, job: &Value) -> Result<(File, Bytes)> {
-    let png = state
-        .jobs
-        .image(job["jobId"].as_str().unwrap_or_default())
-        .await?;
+/// A ready render of `frame` at scale 1.
+async fn picture(state: &AppState, frame: &str, job: &Value) -> Result<Picture> {
+    let id = job["jobId"].as_str().unwrap_or_default();
+    let png = state.jobs.image(id).await?;
     let mut meta = job["image"].clone();
     meta["scale"] = json!(1);
     let size = File::of(&meta).ok_or_else(|| ApiError::new("WORKER_FAILED", "Not a PNG"))?;
-    Ok((size, png.into()))
+    Ok(Picture {
+        node_id: frame.to_owned(),
+        files: vec![(size, png.into())],
+        warnings: state.jobs.warnings(id, frame).await,
+    })
 }
 
 #[cfg(test)]

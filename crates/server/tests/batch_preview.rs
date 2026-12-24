@@ -76,7 +76,7 @@ async fn the_screens_just_written_come_back_as_one_image_of_the_commit() {
     assert_eq!(done["committedRevision"], 1, "{done}");
     assert_eq!(
         done["preview"],
-        json!({"revision":1,"nodeIds":["home","menu","help"],"width":118,"height":60,"scale":1.0})
+        json!({"revision":1,"nodeIds":["home","menu","help"],"width":118,"height":60,"scale":1.0,"warnings":{"total":0,"items":[]}})
     );
     let image = image.unwrap();
     assert_eq!((image.0, image.1), (118, 60));
@@ -88,7 +88,7 @@ async fn the_screens_just_written_come_back_as_one_image_of_the_commit() {
     let (done, image) = apply(&s, &p, 1, paint("box", "#2563eb"), json!({"preview":2048})).await;
     assert_eq!(
         done["preview"],
-        json!({"revision":2,"nodeIds":["help"],"width":30,"height":40,"scale":1.0})
+        json!({"revision":2,"nodeIds":["help"],"width":30,"height":40,"scale":1.0,"warnings":{"total":0,"items":[]}})
     );
     assert_eq!(pixel(&image.unwrap(), 5, 5), BLUE);
 

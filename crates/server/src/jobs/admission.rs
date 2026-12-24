@@ -176,6 +176,7 @@ impl Table {
             png: None,
             requested: direct,
             files: Vec::new(),
+            warnings: None,
         });
         Ok(value)
     }

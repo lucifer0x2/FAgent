@@ -50,7 +50,12 @@ async fn pictures(state: &AppState, exports: &Value) -> Vec<Picture> {
         }
         if !files.is_empty() {
             let node_id = item["nodeId"].as_str().unwrap_or_default().to_owned();
-            pictures.push(Picture { node_id, files });
+            let warnings = state.jobs.warnings(job, &node_id).await;
+            pictures.push(Picture {
+                node_id,
+                files,
+                warnings,
+            });
         }
     }
     pictures

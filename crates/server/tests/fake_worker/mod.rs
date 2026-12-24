@@ -33,10 +33,14 @@ const node = (n, origin) => {
   const p = n.props;
   const x = n.parentId ? origin.x + (p.x ?? 0) : 0;
   const y = n.parentId ? origin.y + (p.y ?? 0) : 0;
+  const placed = { id: n.id, parentId: n.parentId, kind: n.kind, effectiveTheme: 'default',
+    opacity: 1, clip: n.kind === 'frame' };
+  if (p.visible === false) {
+    return { ...placed, bounds: { ...origin, width: 0, height: 0 }, lines: [], hidden: true };
+  }
   const lines = p.text === undefined ? []
     : [{ text: p.text, x: 0, y: p.fontSize, width: p.text.length * 10 }];
-  return { id: n.id, parentId: n.parentId, kind: n.kind, effectiveTheme: 'default',
-    bounds: { x, y, width: p.width, height: p.height }, lines, opacity: 1, clip: n.kind === 'frame' };
+  return { ...placed, bounds: { x, y, width: p.width, height: p.height }, lines };
 };
 const compute = (input) => {
   const at = new Map();

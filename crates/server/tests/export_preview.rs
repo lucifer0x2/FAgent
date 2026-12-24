@@ -94,7 +94,7 @@ async fn a_preview_adds_one_image_and_leaves_the_exports_unchanged() {
     // 40 and 60 design pixels at 2x with a gap of 4, in request order.
     assert_eq!(
         about,
-        json!({"width":204,"height":120,"scale":2.0,"nodeIds":["box","inner"]})
+        json!({"width":204,"height":120,"scale":2.0,"nodeIds":["box","inner"],"warnings":{"total":0,"items":[]}})
     );
     let image = image.unwrap();
     assert_eq!((image.0, image.1), (204, 120));
@@ -116,7 +116,7 @@ async fn the_longest_edge_is_reduced_to_the_preview_and_never_enlarged() {
     let (value, image) = parts(&call(json!(["frame"]), json!([{"scale":4}]), 256).await);
     assert_eq!(
         value["preview"],
-        json!({"width":256,"height":160,"scale":0.8,"nodeIds":["frame"]})
+        json!({"width":256,"height":160,"scale":0.8,"nodeIds":["frame"],"warnings":{"total":0,"items":[]}})
     );
     let image = image.unwrap();
     assert_eq!((image.0, image.1), (256, 160));

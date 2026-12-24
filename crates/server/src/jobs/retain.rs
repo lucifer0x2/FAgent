@@ -85,6 +85,7 @@ mod tests {
             png: None,
             requested,
             files: Vec::new(),
+            warnings: None,
         }
     }
     fn ids(table: &Table) -> Vec<String> {
