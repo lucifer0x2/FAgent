@@ -222,6 +222,12 @@ impl Tab {
         self.load_page();
     }
 
+    /// The GPU's images are gone; they are fetched again when the tab is next drawn.
+    pub fn forget_images(&mut self) {
+        self.loader.forget_images(&mut self.model);
+        self.load_page();
+    }
+
     /// Work [`Tab::run`] can do now.
     pub fn has_work(&self) -> bool {
         self.incoming.is_some() || self.loader.has_work()

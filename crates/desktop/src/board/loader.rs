@@ -106,6 +106,17 @@ impl Loader {
         self.resources.len() < before
     }
 
+    /// Every image the model has is gone: [`Loader::begin`] asks for them again.
+    pub fn forget_images(&mut self, model: &mut Model) {
+        self.images.clear();
+        model.paint.clear_images();
+        let gone = |resource: &Resource, state: &State| {
+            resource.kind == ResourceKind::Image && *state == State::Ready
+        };
+        self.resources
+            .retain(|resource, state| !gone(resource, state));
+    }
+
     /// Work that `run` can do now or soon (not only waiting for resources).
     pub fn has_work(&self) -> bool {
         !self.queue.is_empty() || !self.ready.is_empty()
