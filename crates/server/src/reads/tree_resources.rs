@@ -30,7 +30,10 @@ pub(super) fn entries(
     }
     Ok(entries)
 }
-fn resolve_style(value: &Value, tokens: &std::collections::BTreeMap<String, Value>) -> Value {
+pub(super) fn resolve_style(
+    value: &Value,
+    tokens: &std::collections::BTreeMap<String, Value>,
+) -> Value {
     if let Some(id) = value["tokenId"].as_str() {
         return tokens.get(id).cloned().unwrap_or(Value::Null);
     }

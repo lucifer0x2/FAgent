@@ -261,7 +261,9 @@ pixels. It is mutually exclusive with legacy `viewport`. Single `viewport` and
 no-viewport calls preserve the authored-only response and viewport echo.
 
 Multi-viewport context reuses immutable render jobs at scale 1/default state and
-the requested concrete theme, without awaiting Chromium. The additive fields are:
+the requested concrete theme. Without `waitMs` the read does not wait for them; `waitMs`
+(0–10,000, only with `viewports`) waits for all of them under one deadline. The additive
+fields are:
 
 ```json
 {
@@ -300,9 +302,9 @@ and byte-budget filters never reduce this comparison. False returns the existing
 `authoredSize` always preserves authored dimensions. True suppresses that code
 for the successful measured comparison. No breakpoint semantics are inferred.
 
-Poll jobs then repeat the same read from page one until ready before consuming
-continuations. Complete node bounds are indivisible pagination items; the normal
-64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
+While pending, poll the jobs or pass `waitMs`, and repeat the same read from page one
+until ready before consuming continuations. Complete node bounds are indivisible
+pagination items; the normal 64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
 `CONTEXT_ITEM_TOO_LARGE` errors apply, including to fixed metadata, except that
 measured overflow advisories (`TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items and their per-job
 `TEXT_OVERFLOW_SUMMARY`) never cause it on their own: they get at most a quarter

@@ -109,6 +109,15 @@ pub(super) fn definitions_indexed(
     components
 }
 
+/// The virtual nodes of instance `node` in preorder; slot content keeps its authored IDs and
+/// is not among them.
+pub(super) fn virtual_nodes<'a>(node: &Node, expanded: &TreeIndex<'a>) -> Vec<(&'a Node, usize)> {
+    let prefix = format!("{}/", node.id);
+    let mut nodes = expanded.preorder(Some(&node.id));
+    nodes.retain(|(child, _)| child.id.starts_with(&prefix));
+    nodes
+}
+
 pub(super) fn reference(
     node: &Node,
     value: &mut Value,
@@ -120,19 +129,16 @@ pub(super) fn reference(
     }
     value["componentId"] = node.props["componentId"].clone();
     // Virtual nodes only: slot content (authored ids) is listed as authored children.
-    let prefix = format!("{}/", node.id);
-    let virtual_nodes = || {
-        let nodes = expanded.preorder(Some(&node.id)).into_iter();
-        nodes.filter(|(child, _)| child.id.starts_with(&prefix))
-    };
-    value["childCount"] = json!(virtual_nodes().count());
+    let virtual_nodes = virtual_nodes(node, expanded);
+    value["childCount"] = json!(virtual_nodes.len());
     if let Some(overrides) = node.props.get("overrides") {
         value["overrides"] = overrides.clone();
     }
     // Resolved master properties belong in its definition, not repeated per reference.
     value.as_object_mut().unwrap().remove("resolvedProps");
     if let Some(computed) = computed {
-        let children: BTreeMap<_, _> = virtual_nodes()
+        let children: BTreeMap<_, _> = virtual_nodes
+            .iter()
             .map(|(child, _)| (child.id.clone(), json!({"bounds":computed.bounds.get(&child.id),"lines":computed.lines.get(&child.id)}))).collect();
         value["computed"] = json!({"bounds":computed.bounds.get(&node.id),"children":children});
     }

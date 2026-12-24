@@ -683,8 +683,14 @@ both retains the old behavior. No layout or breakpoint authoring schema changes.
 ```
 
 This read enqueues the existing immutable `SceneRequest` jobs at scale 1 and
-default interaction state, or reads their process-local cache. It does not wait
-for worker/Chromium completion. In addition to the existing context fields:
+default interaction state, or reads their process-local cache. All jobs are enqueued
+first. Without `waitMs` (or with 0) it then answers at once; with `waitMs` (integer up to
+10,000, only with `viewports`) it waits until every job has left `pending`, under one
+deadline for all of them, so a cold read has its bounds in one call. At the deadline, or
+when the server shuts down, it answers with the jobs as they are. A viewport the full queue
+rejected is tried again once the ones before it are done. The wait holds no lock or read
+transaction, the answer keeps the revision the read started at, and `waitMs` is not part of
+the cursor. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
@@ -707,9 +713,9 @@ Pending/failure never becomes false; an authored all-free diagnostic may still b
 present independently of job readiness. No result certifies other viewport sizes,
 absence of overflow or breakpoint behavior.
 
-While pending, poll the returned job IDs using `render_frame` (with `waitMs`) or HTTP, then repeat
-the identical context request **without cursor** until ready. Start pagination at
-that point. Node bounds travel with each node as one indivisible page item, even
+While pending, repeat the identical context request **without cursor** until ready, with
+`waitMs` or after polling the returned job IDs (`render_frame` with `waitMs`, or HTTP).
+Start pagination at that point. Node bounds travel with each node as one indivisible page item, even
 when property filters omit all authored geometry. All pages include `truncated`
 and `nextCursor`; continuation binds revision, theme and the ordered viewports,
 along with the other query parameters except `properties`, `budget` and `limit` (see
@@ -732,7 +738,7 @@ There is no second layout engine or bounds-only worker path. Cache hits reuse
 the exact render/inspect scene key. The existing 45-second **active-job** deadline,
 30-second worker operation/resource deadlines, one-active/eight-queued limit and
 32 retained records still apply; queue waiting is outside the active deadline.
-The context read itself never polls or holds a read transaction across that wait.
+The context read holds no read transaction across that wait.
 Measured local examples and exact commands are in `TASK03-REPORT.md`.
 
 ## Compact context: `compact:true`
@@ -785,6 +791,78 @@ the same property and resource rules with either encoding. The byte budget
 counts the encoded rows and their declarations, so page boundaries may differ.
 Repeat the same `nodeFormat` to follow a cursor within its revision. Omit
 `nodeFormat` to receive node objects.
+
+### OCD text for design context
+
+`nodeFormat: "ocd"` returns the frame as OCD source, the syntax `apply_batch` takes: the
+smallest form, about 30 % of the tokens of `compact:true` on phone screens. Every page
+declares `nodeFormat: "ocd-v1"` and has one string `source` instead of `nodes`,
+`components`, `tokens` and `styles`:
+
+```ocd
+@token ink #111827 night=#EEF2FF
+@token brand $ink type=color // =#111827 night=#EEF2FF
+@style body font=font_bundled size=14/20 fill=$ink
+page#library "Library"
+  comp#input name="Input" 336x44 row p=0,12 align=center r=8
+    text#ph .body w=hug h=hug "Placeholder"
+page#home "Home"
+  frame#card w=400 h=hug col p=32 gap=16 // bounds=0,0,400,140
+    use#email input theme=night ph="Email" // bounds=32,32,336,44
+      // email/ph bounds=12,12,40,20
+```
+
+A statement holds authored values only and all of them; a missing key is unset. What the
+object form adds and the statement does not show follows it as a comment. The writer
+(`src/ocd/print/`) is the parser's inverse: it compiles every line it prints and compares the
+result with the node. Where each fact of the object form (`compact:true`) goes:
+
+| Fact | In the OCD form |
+| --- | --- |
+| `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
+| `sortKey` | The order of siblings. It is no input of any tool; `get_outline` has the raw key. |
+| `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
+| Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
+| The page above a root frame | A `page#id` line with its props, which no other form has; any other parent is `@in <parentId>`. |
+| `tokens`, `styles` | Lines before the tree, alias targets first; only those the frame references (`resources: "referenced"`). `name=` is left out when it is the ID, `type=` when the value implies it (`#hex` color, number dimension). |
+| Token `resolvedValue` | The literal on the line. When that is not the value (an alias, or a read under another theme): `// =<value>`, plus `<theme>=<value>` for each other theme in force in the read where it differs. |
+| Style `resolvedValue` | The style's line with its tokens' values. |
+| `effectiveTheme` | The nearest `theme=` above, else the read's `theme`; `// theme=<name>` where that rule gives another one (a parent outside the page or scope, a slot's master). |
+| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. Two are left to the reader: a `visible=false` node resolves to opacity 0, and `family=` with weight and style names an item of `fonts`. |
+| `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
+| `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
+| Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
+| `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
+| `omittedChildren` | `// omittedChildren=<n>`. |
+| `components` | Each needed master once, complete, before what uses it; not repeated when its tree is part of the scope or of another master. |
+| `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
+| `notes`, `assets`, `fonts` | Unchanged arrays, absent when empty. |
+| `diagnostics`, `navigation`, `animated`, `computed`, `reflow` | Unchanged. |
+| `limits`, a null `viewport` | Left out: they repeat the request. |
+
+What no line can say stays in its JSON form in `nodes`, `tokens` or `styles` on the same
+page: a token with a theme called `name` or `type`, a text style that sets only `fill`, a
+stored node no write would leave (a comment marks its place in the tree). The arrays appear
+only then.
+
+Options work as in the other forms. `compact` is implied. With `properties` a missing key may
+also be a filtered one, and an instance always names its component and overrides. Virtual
+nodes of `instances: "expand"` have IDs with `/`, which a batch rejects. The byte budget ends
+a page; `limit` counts lines (the page and `@in` lines above a node belong to it) and has no
+default here. Every page nests on its own: a node whose parent has no line above on that page
+goes under `@in <parentId>`.
+
+`get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
+the keys of `properties`, and an instance's component and overrides on each line. Its comments
+are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
+frame is a `frame` unless `properties` has `component`. Pages work as above.
+
+The source is data, not a script to run, but the joined pages compile: in an empty project
+with the same fonts and assets they create the same nodes, tokens and styles, when the frame
+and its masters sit on pages, no `use` stands before its master in the tree, and its links
+stay inside. Notes are not part of it. Tests: `src/ocd/print/tests.rs` (every catalog key,
+random values), `src/reads/tree_ocd/tests.rs` (against the object form and storage) and
+`tests/ocd_context.rs`.
 
 ### Component definitions in design context
 
@@ -881,6 +959,7 @@ reads: outline, subtree and context keep their schemas and responses.
 | `parentId` | One node ID; matches its direct children only (not deeper descendants). `parentId:<pageId>` with `kinds:["frame"]` lists the page's root frames. An unknown ID matches nothing. |
 | `properties` | ≤20 authored prop keys to attach to every match, same column filter as `get_subtree`; omitted means no `props`. |
 | `instances` | `reference` (default) or `expand`, as in `get_design_context`. `reference` searches authored nodes: an instance matches as itself and the virtual nodes inside it (IDs with `/`) are skipped. They are still searched when the request addresses them: a `nodeId` scope on the instance or inside it, `ids` (a virtual ID resolves), or `parentId`. `expand` searches every instance's virtual subtree. Part of cursor identity. |
+| `paths` | `shared` replaces the `path` of every match by one `ancestors` map per page, `{"<id>": {kind, name?, parentId?}}`, and `matchedOn` by one list for the page. Follow `parentId` from the match: the map holds at least its 8 nearest ancestors, or all up to the scope root (which has no `parentId` there) unless `pathTruncated`. Omitted, each match has its own `path`. |
 | `limit`, `budget`, `cursor`, `revision` | 1–200 matches per page (default 50), 1,024–65,536 bytes (default 65,536), and the usual cursor/revision. No `depth`, `theme` or `viewport`. |
 
 At least one of `kinds`, `nameContains`, `textContains`, `ids`, `parentId` is required, otherwise
@@ -925,8 +1004,8 @@ truncated, nextCursor, limits {nodes, bytes}
   only matches are inside instances, not that nothing matched.
 - Read cursors (`find_nodes`, `get_outline`, `get_subtree`, `get_design_context` and the
   `list_*` tools): a cursor binds the project, the revision, the tool and every query
-  field except `properties`, `budget`, `limit` and `revision`, which change neither the
-  entry list nor its order, so a later page may change them and still continues the
+  field except `properties`, `paths`, `waitMs`, `budget`, `limit` and `revision`, which change
+  neither the entry list nor its order, so a later page may change them and still continues the
   same read. Changing a bound field returns `INVALID_CURSOR` with that field named in
   the message and `error.field` (`kinds`, `nodeId`, `tool`, …); a commit since the
   first page returns `INVALID_CURSOR` naming both revisions, with `currentRevision`

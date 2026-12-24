@@ -10,7 +10,11 @@ use fagent_storage::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
+use tokio::time::Instant;
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +48,7 @@ fn scope_ids(
         .collect())
 }
 
-/// Enqueue/read the existing bounded jobs; never wait on Chromium in a context read.
+/// Enqueue/read the existing bounded jobs. Waits for them only when the request has `waitMs`.
 pub(super) async fn compute(
     state: &AppState,
     shared: &SharedSnapshot,
@@ -52,7 +56,10 @@ pub(super) async fn compute(
 ) -> Result<Option<Computed>> {
     let snapshot = &shared.snapshot;
     let Some(viewports) = &req.viewports else {
-        return Ok(None);
+        return match req.wait_ms {
+            Some(_) => Err(ApiError::invalid("waitMs requires viewports")),
+            None => Ok(None),
+        };
     };
     if req.viewport.is_some() || req.node_id.is_some() {
         return Err(ApiError::invalid(
@@ -86,23 +93,7 @@ pub(super) async fn compute(
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     let mut pending = false;
     let mut failed = false;
-    for viewport in viewports {
-        let request = SceneRequest {
-            frame_id: frame.into(),
-            revision: snapshot.revision,
-            width: viewport.width,
-            height: viewport.height,
-            theme: req.theme.clone().unwrap_or_else(|| "default".into()),
-            state: "default".into(),
-            scale: 1.0,
-        };
-        let job = match state.jobs.context_shared(shared, request).await {
-            Ok(job) => job,
-            Err(e) if e.0.code == "QUEUE_FULL" => {
-                json!({"status":"failed","error":e.value()["error"]})
-            }
-            Err(e) => return Err(e),
-        };
+    for (viewport, job) in viewports.iter().zip(jobs(state, shared, req, frame).await?) {
         let mut item = json!({"viewport":viewport,"jobId":job["jobId"],"sceneKey":job["sceneKey"],"status":job["status"]});
         let text: Vec<_> = job["diagnostics"]
             .as_array()
@@ -170,6 +161,67 @@ pub(super) async fn compute(
         lines,
         diagnostics,
     }))
+}
+
+/// The job of each viewport, all enqueued before any is waited for. With `waitMs` one deadline
+/// covers them together; a job still pending then is returned as it is.
+async fn jobs(
+    state: &AppState,
+    shared: &SharedSnapshot,
+    req: &ReadRequest,
+    frame: &str,
+) -> Result<Vec<Value>> {
+    let viewports = req.viewports.as_deref().unwrap_or_default();
+    let mut jobs = Vec::new();
+    for viewport in viewports {
+        jobs.push(enqueue(state, shared, req, frame, viewport).await?);
+    }
+    let Some(wait) = req.wait_ms.filter(|ms| *ms > 0) else {
+        return Ok(jobs);
+    };
+    let deadline = Instant::now() + Duration::from_millis(wait);
+    for (viewport, job) in viewports.iter().zip(&mut jobs) {
+        // The jobs waited for so far have left room in the queue.
+        if job["error"]["code"] == "QUEUE_FULL" {
+            *job = enqueue(state, shared, req, frame, viewport).await?;
+        }
+        let Some(id) = job["jobId"].as_str().filter(|_| job["status"] == "pending") else {
+            continue;
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        *job = match state.jobs.wait(id, left, state.shutting_down()).await {
+            Err(e) if e.0.code == "JOB_NOT_FOUND" => {
+                // Evicted meanwhile: the same as repeating the read.
+                enqueue(state, shared, req, frame, viewport).await?
+            }
+            waited => waited?,
+        };
+    }
+    Ok(jobs)
+}
+
+async fn enqueue(
+    state: &AppState,
+    shared: &SharedSnapshot,
+    req: &ReadRequest,
+    frame: &str,
+    viewport: &Viewport,
+) -> Result<Value> {
+    let request = SceneRequest {
+        frame_id: frame.into(),
+        revision: shared.snapshot.revision,
+        width: viewport.width,
+        height: viewport.height,
+        theme: req.theme.clone().unwrap_or_else(|| "default".into()),
+        state: "default".into(),
+        scale: 1.0,
+    };
+    match state.jobs.context_shared(shared, request).await {
+        Err(e) if e.0.code == "QUEUE_FULL" => {
+            Ok(json!({"status":"failed","error":e.value()["error"]}))
+        }
+        job => job,
+    }
 }
 
 fn validate(viewports: &[Viewport]) -> Result<()> {

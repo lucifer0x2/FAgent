@@ -14,6 +14,7 @@ mod lexer;
 mod node;
 mod notes;
 mod parser;
+pub mod print;
 mod props;
 mod set;
 mod value;

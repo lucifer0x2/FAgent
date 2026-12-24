@@ -141,13 +141,13 @@ fn offset(scope: &str, cursor: Option<&str>) -> Result<usize> {
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(invalid)
 }
-fn invalid() -> ApiError {
+pub(super) fn invalid() -> ApiError {
     ApiError::new(
         "INVALID_CURSOR",
         "Cursor is malformed, stale or belongs to another read scope; restart the read",
     )
 }
-fn cursor(scope: &str, offset: usize) -> String {
+pub(super) fn cursor(scope: &str, offset: usize) -> String {
     URL_SAFE_NO_PAD.encode(json!({"scope":scope,"offset":offset}).to_string())
 }
 
