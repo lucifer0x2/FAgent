@@ -17,9 +17,13 @@ const SIZE: [u32; 2] = [840, 600];
 const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// Tests end without it, as nothing, unless `FAGENT_REQUIRE_GPU` is set.
 pub(super) fn gpu() -> Option<Gpu> {
-    Gpu::new(instance(), None)
-        .inspect_err(|error| eprintln!("skipped, no GPU: {error}"))
+    let gpu = Gpu::new(instance(), None);
+    if std::env::var_os("FAGENT_REQUIRE_GPU").is_some() {
+        return Some(gpu.expect("FAGENT_REQUIRE_GPU is set"));
+    }
+    gpu.inspect_err(|error| eprintln!("skipped, no GPU: {error}"))
         .ok()
 }
 

@@ -201,7 +201,7 @@ fn the_board_looks_as_its_layers_do() {
                 100.0 * after.far,
                 after.most,
             );
-            assert!(change.far < 0.005, "{name} at {zoom}: {:.4}", change.far);
+            assert_eq!(change.far, 0.0, "{name} at {zoom}: {}", change.most);
             assert!(after.far < 0.005, "{name} at {zoom}: {:.4}", after.far);
         }
     }
@@ -227,6 +227,48 @@ fn a_depth_texture_changes_no_pixel() {
             assert!(without.pixels() == now, "{zoom}");
         }
     }
+}
+
+/// The GPU refuses a depth texture of another size than the board's, if it gets one.
+#[test]
+fn only_whole_draws_use_the_depth_texture() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = pages();
+    tab.set_pixels_per_point(SCALE.into());
+    tab.camera = Camera {
+        zoom: 1.0,
+        x: 11.3,
+        y: 7.77,
+    };
+    let mut window = Window::open(&gpu);
+    window.draw(&mut tab);
+    let small = wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 8,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    };
+    let depth = gpu.device.create_texture(&small);
+    window.painter.board.vello.depth = Some(depth.create_view(&Default::default()));
+    let refused = |window: &mut Window<'_>, tab: &mut Tab| {
+        let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        window.draw(tab);
+        pollster::block_on(errors.pop()).is_some()
+    };
+    tab.pan(-40.0, 0.0);
+    let patches = window.painter.draws().patches;
+    assert!(!refused(&mut window, &mut tab), "a strip has none");
+    assert!(window.painter.draws().patches > patches);
+    tab.camera.zoom = 1.1;
+    assert!(refused(&mut window, &mut tab), "a whole draw has one");
 }
 
 #[test]
