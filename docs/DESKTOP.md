@@ -38,13 +38,18 @@ environment variables:
   app's own MCP switch replaces running `fagent-server` on that root.
 - **Changing MCP or its port** restarts the server part over the same storage: tabs stay open and
   continue from their last revision. **Changing the database or mode** closes the tabs, after a
-  confirmation. A change that fails leaves what runs as it is.
+  confirmation.
+- **Apply** gets the new configuration ready beside the old one, saves the settings and the
+  password, and only then switches. If any step fails, also a denied keychain or a settings file
+  that cannot be written, the old connection, its tabs and the saved settings stay. An MCP port
+  that does not change stays open during a switch.
 - **PostgreSQL is yours to manage.** Apply opens it as `fagent-server` does (it creates the
   runtime schema when missing); only "Test connection" is read-only. Commits made by other
   servers on the same database appear when a tab reloads, not live.
 - **External** servers answer only loopback hosts, so reach another machine through a port
   forward to a `127.0.0.1` URL or through its public viewer (with its password). Without live
-  updates the bottom bar offers Reload.
+  updates the bottom bar offers Reload. The app's own MCP address is refused, because External
+  mode would close it.
 
 ## Window, tabs and tray
 
@@ -72,7 +77,8 @@ title bar.
   under the pointer. Only the bar's free space moves (drag) or zooms (double click) the window:
   `platform::keep_presses` stops AppKit from dragging it by the top 32 points.
 - **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
-  stop and the arrow keys walk them. A token or style shows its name and copies its value: colors
+  stop and the arrow keys walk them. Every tab keeps its own scroll position and whether the card
+  is put away. A token or style shows its name and copies its value: colors
   as `#RRGGBB` or `#RRGGBBAA`, gradients as text.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
@@ -107,7 +113,10 @@ tabs for the next launch. A second launch brings the running window to the front
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
 | Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
-The settings file holds the PostgreSQL URL without its password. A stored password is used only
+The settings file holds the PostgreSQL URL without its password. Percent-encode `#`, `/`, `?`,
+`@` and `%` in a password: a URL that the PostgreSQL driver and the URL syntax read differently is
+refused before it is opened or saved. An external URL with a password in it is never saved,
+whichever mode is active. A stored password is used only
 for the exact URL or origin it was saved with. A viewer password is sent only over HTTPS or to
 this machine. Plain HTTP to a host outside private networks shows a warning.
 
