@@ -42,6 +42,22 @@ fn design() -> Value {
     json!(ops)
 }
 
+/// Text that is cut, or not drawn, in one picture and whole in another, with what clips each.
+fn cuts() -> Value {
+    let inside = |id: &str, kind: &str, props: Value| json!({"op":"create_node","id":id,"kind":kind,"parentId":"cuts","props":props});
+    json!([
+        {"op":"create_node","id":"cuts","kind":"frame","parentId":"page","props":{"width":300,"height":60}},
+        inside("narrow", "frame", json!({"x":0,"y":0,"width":20,"height":40})),
+        text("long", "narrow", 120, json!({})),
+        inside("unseen", "group", json!({"x":0,"y":0,"width":150,"height":40,"opacity":0})),
+        text("spill", "unseen", 20, json!({})),
+        inside("edge", "group", json!({"x":0,"y":0,"width":20,"height":40})),
+        text("out", "edge", 120, json!({})),
+        {"op":"create_node","id":"open","kind":"frame","parentId":"page","props":{"width":20,"height":60,"clip":false}},
+        text("past", "open", 120, json!({})),
+    ])
+}
+
 async fn export(s: &Mcp, p: &str, nodes: Value) -> Value {
     let args = json!({"projectId":p,"nodeIds":nodes,"preview":256});
     loop {
@@ -103,13 +119,50 @@ async fn check(s: &Mcp, p: &str) {
     assert!(!plain.to_string().contains("warnings"), "{plain}");
 }
 
+/// A picture is drawn without the ancestors of its node and cut at its edges: a clip or an
+/// invisible node above it neither causes nor hides a warning, and its own edge does.
+async fn check_cuts(s: &Mcp, p: &str, revision: u64) {
+    let ask = json!({"projectId":p,"expectedRevision":revision,"idempotencyKey":"cuts","operations":cuts(),"preview":256});
+    let written = s.call("apply_batch", ask).await;
+    assert_eq!(written["committedRevision"], revision + 1, "{written}");
+    let whole = |shown: &Value| {
+        let items = shown["preview"]["warnings"]["items"].as_array().unwrap();
+        let told = items.iter().map(|item| {
+            let past = item["outsideBy"].is_object();
+            json!([item["nodeId"], past, item["clipNodeIds"]])
+        });
+        json!(told.collect::<Vec<_>>())
+    };
+    // The whole frames: what narrow cuts, and what the edge of open cuts.
+    assert_eq!(
+        whole(&written),
+        json!([["long", false, ["narrow"]], ["past", false, ["open"]]]),
+        "{written}"
+    );
+    for (node, told) in [
+        ("long", json!([])),
+        ("narrow", json!([["long", false, ["narrow"]]])),
+        ("spill", json!([["spill", true, ["spill"]]])),
+        ("unseen", json!([])),
+        ("edge", json!([["out", false, ["edge"]]])),
+        ("out", json!([])),
+        ("open", json!([["past", false, ["open"]]])),
+    ] {
+        let shown = export(s, p, json!([node])).await;
+        assert_eq!(whole(&shown), told, "{node}: {shown}");
+        let total = &shown["preview"]["warnings"]["total"];
+        assert_eq!(*total, told.as_array().unwrap().len(), "{node}: {shown}");
+    }
+}
+
 #[tokio::test]
 async fn warnings_are_those_of_the_picture_on_the_native_backend() {
     let s = Server::start().await;
     let p = s.project().await;
     check(&s, &p).await;
+    check_cuts(&s, &p, 1).await;
     let glyph = json!([text("odd", "clean", 150, json!({"text":"🦄"}))]);
-    let ask = json!({"projectId":p,"expectedRevision":1,"idempotencyKey":"odd","operations":glyph});
+    let ask = json!({"projectId":p,"expectedRevision":2,"idempotencyKey":"odd","operations":glyph});
     s.call("apply_batch", ask).await;
     let shown = export(&s, &p, json!(["clean"])).await;
     let warnings = &shown["preview"]["warnings"];
@@ -127,6 +180,7 @@ async fn warnings_are_those_of_the_picture_on_the_chromium_backend() {
     .await;
     let p = s.project().await;
     check(&s, &p).await;
+    check_cuts(&s, &p, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -163,6 +217,7 @@ async fn warnings_are_those_of_the_picture_on_postgres() {
     let again = s.call("apply_batch", gone).await;
     assert_eq!(again["replayed"], true, "{again}");
     assert_eq!(again["preview"], first["preview"]);
+    check_cuts(&s, p, 3).await;
     state.begin_shutdown();
     task.abort();
 }

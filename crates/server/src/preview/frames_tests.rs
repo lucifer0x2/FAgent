@@ -146,3 +146,42 @@ fn masters_styles_and_tokens_lead_to_the_screens_that_show_them() {
         {"op":"upsert_token","token":{"id":"accent","name":"Accent","type":"color","value":"#abcdef"}}]);
     assert_eq!(d.frames(mixed), ["c", "a"]);
 }
+
+/// A token and a style may have the ID of a node.
+#[test]
+fn a_node_with_the_id_of_a_changed_token_or_style_is_not_a_changed_node() {
+    let d = Design::new();
+    let twins = json!([
+        {"op":"create_node","id":"ink","kind":"rectangle","parentId":"b","props":{"width":5,"height":5}},
+        {"op":"create_node","id":"body","kind":"rectangle","parentId":"b","props":{"width":5,"height":5}},
+    ]);
+    // The nodes alone: no screen shows them through the token or the style of the same ID.
+    assert_eq!(d.frames(twins), ["b"]);
+    let token = json!([{"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":"#0000ff"}}]);
+    assert_eq!(d.frames(token), ["a", "c"]);
+    let style = json!([{"op":"upsert_style","style":{"id":"body","name":"Body","kind":"text","value":{"fontId":"font_bundled","fontSize":11,"lineHeight":12}}}]);
+    assert_eq!(d.frames(style), ["c"]);
+    let node = json!([{"op":"update_node","id":"ink","props":{"fill":"#ff0000"}}]);
+    assert_eq!(d.frames(node), ["b"]);
+}
+
+/// The most aliases a project can hold, all of one token. A search through every token for each
+/// alias took 17 s here in a debug build; one index of them takes a fraction of a second.
+#[test]
+fn thousands_of_aliases_of_one_token_are_followed_in_one_pass() {
+    let d = Design::new();
+    let alias = |i: usize| json!({"op":"upsert_token","token":{"id":format!("x{i}"),"name":format!("X{i}"),"type":"color","value":{"aliasId":"ink"}}});
+    let ids: Vec<usize> = (0..4093).collect();
+    for part in ids.chunks(500) {
+        let part: Vec<Value> = part.iter().copied().map(alias).collect();
+        d.apply(json!(part));
+    }
+    let last = json!([{"op":"update_node","id":"b","props":{"fill":{"tokenId":"x4092"}}}]);
+    assert_eq!(d.frames(last), ["b"]);
+    let ink = json!([{"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":"#0000ff"}}]);
+    let started = std::time::Instant::now();
+    assert_eq!(d.frames(ink), ["a", "b", "c"]);
+    let took = started.elapsed();
+    println!("4,094 aliases: {took:?}");
+    assert!(took.as_secs() < 10, "{took:?}");
+}
