@@ -1,0 +1,253 @@
+//! What drawing without layers and with a depth texture may change: next to nothing. The board
+//! of a window is compared with the exact drawing, layer by layer (level of detail off), and
+//! with the same on the CPU.
+use super::*;
+use fagent_engine_wasm::{draw, Model};
+use serde_json::Value;
+use vello_cpu::{peniko::ImageAlphaType, Pixmap, RenderContext};
+
+/// Frames with what a real page has and [`board`] does not: sections over the whole width, a
+/// card with a picture over its round corners, one that sticks out of its frame, parts that
+/// overlap at a corner, half transparent fills, and a shadow only the filter can draw.
+fn pages() -> Tab {
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    let free = json!({"mode":"free"});
+    for (page, radius) in [("one", 0), ("two", 40)] {
+        let mut add = |id: &str, parent: &str, kind: &str, look: Value| {
+            let parent = match parent {
+                "" => page.to_owned(),
+                parent => format!("{page}-{parent}"),
+            };
+            nodes.push(node(&format!("{page}-{id}"), Some(&parent), kind, look));
+        };
+        let soft = json!([{"x":0,"y":8,"blur":28,"color":"#13182a2e"}]);
+        let ring = json!({"color":"#8a5a00","width":2,"align":"center"});
+        let blend = json!({"type":"linear","angle":120,"stops":[[0,"#2456d6"],[1,"#d62456aa"]]});
+        add(
+            "hero",
+            "",
+            "frame",
+            json!({"width":520,"height":180,"fill":"#17324d","layout":free}),
+        );
+        add(
+            "glow",
+            "hero",
+            "rectangle",
+            json!({"x":-60,"y":-60,"width":200,"height":200,
+            "radius":100,"fill":"#ffc85788"}),
+        );
+        add(
+            "title",
+            "hero",
+            "text",
+            json!({"x":20,"y":60,"width":700,"height":70,"fontId":FONT,
+            "text":"Sections reach both edges","fontSize":52,"lineHeight":60,"fill":"#ffffff"}),
+        );
+        for (index, x) in [20, 280, 440].into_iter().enumerate() {
+            let card = format!("card{index}");
+            add(
+                &card,
+                "",
+                "frame",
+                json!({"x":x,"y":210,"width":230,"height":210,"radius":18,
+                "clip":true,"fill":"#fffaf0","shadow":soft,"layout":free}),
+            );
+            add(
+                &format!("head{index}"),
+                &card,
+                "rectangle",
+                json!({"width":230,"height":90,"fill":blend}),
+            );
+            add(
+                &format!("text{index}"),
+                &card,
+                "text",
+                json!({"x":16,"y":104,"width":300,
+                "height":60,"fontId":FONT,"text":"A name that does not fit in here",
+                "fontSize":18,"lineHeight":24,"fill":"#1d2433"}),
+            );
+        }
+        add(
+            "badge",
+            "card1",
+            "rectangle",
+            json!({"x":180,"y":0,"width":50,"height":34,
+            "fill":"#d62456"}),
+        );
+        add(
+            "faded",
+            "",
+            "frame",
+            json!({"x":20,"y":450,"width":230,"height":120,"radius":12,
+            "opacity":0.55,"fill":"#2456d6","shadow":soft,"stroke":ring,"layout":free}),
+        );
+        add(
+            "sheet",
+            "",
+            "frame",
+            json!({"x":280,"y":450,"width":220,"height":120,
+            "radius":[30,30,0,0],"fill":"#ffffff","shadow":soft,"layout":free}),
+        );
+        add(
+            "bar",
+            "",
+            "rectangle",
+            json!({"y":600,"width":520,"height":60,"fill":"#101418"}),
+        );
+        let look = json!({"width":520,"height":660,"radius":radius,"clip":true,"fill":"#f4f6fa",
+            "layout":free});
+        nodes.insert(1, node(page, Some("home"), "frame", look));
+    }
+    fixture::with_text(nodes.into())
+}
+
+/// How far two pictures are apart, and the share of pixels further than 8 of 255.
+struct Apart {
+    pixels: usize,
+    most: usize,
+    far: f64,
+}
+
+fn apart(a: &[u8], b: &[u8]) -> Apart {
+    let mut counts = [0; 256];
+    for (a, b) in a.chunks(4).zip(b.chunks(4)) {
+        let channels = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
+        counts[usize::from(channels.max().unwrap())] += 1;
+    }
+    let over = |limit: usize| counts[limit + 1..].iter().sum::<usize>();
+    Apart {
+        pixels: over(0),
+        most: (0..256).rev().find(|&i| counts[i] > 0).unwrap(),
+        far: over(8) as f64 / counts.iter().sum::<usize>() as f64,
+    }
+}
+
+/// The board of `window` on the CPU, under the same bar and over the same ground.
+fn on_the_cpu(model: &mut Model, camera: Camera) -> Vec<u8> {
+    let bar = (TOP * SCALE) as u32;
+    let (width, height) = (SIZE[0], SIZE[1] - bar);
+    let view = camera.view(SCALE.into(), (width, height), 0.0);
+    let mut context = RenderContext::new(width as u16, height as u16);
+    draw(&mut context, model, &view);
+    context.flush();
+    let mut pixels = Pixmap::new(width as u16, height as u16);
+    context.render(&mut pixels, &mut vello_cpu::Resources::new());
+    let board = pixels.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+    let over = |pixel: &[u8]| {
+        let ground = 255 - pixel[3];
+        [pixel[0] + ground, pixel[1] + ground, pixel[2] + ground, 255]
+    };
+    board.chunks(4).flat_map(over).collect()
+}
+
+/// `pixels` of a window without its bar.
+fn canvas(pixels: &[u8]) -> &[u8] {
+    &pixels[(TOP * SCALE) as usize * SIZE[0] as usize * 4..]
+}
+
+#[test]
+fn the_board_looks_as_its_layers_do() {
+    let Some(gpu) = gpu() else { return };
+    let boards = [
+        ("cards", board(false)),
+        ("shadows", board(true)),
+        ("pages", pages()),
+    ];
+    for (name, mut tab) in boards {
+        tab.set_pixels_per_point(SCALE.into());
+        // Below 25% the level of detail changes the picture itself.
+        for zoom in [0.27, 0.5, 0.83, 1.0, 1.61, 3.3] {
+            tab.camera = Camera {
+                zoom,
+                x: 11.3,
+                y: 7.77,
+            };
+            let mut exact = Window::open(&gpu);
+            exact.collapse = 0.0;
+            exact.draw(&mut tab);
+            let (exact, now) = (exact.pixels(), Window::first_look(&gpu, &mut tab));
+            let cpu = on_the_cpu(&mut tab.model, tab.camera);
+            let change = apart(&exact, &now);
+            let [before, after] = [&exact, &now].map(|look| apart(canvas(look), &cpu));
+            println!(
+                "{name} at {zoom}: {} pixels, {} of 255 at most, {:.4} % by more than 8; \
+                 to the CPU {:.4} % before ({}), {:.4} % now ({})",
+                change.pixels,
+                change.most,
+                100.0 * change.far,
+                100.0 * before.far,
+                before.most,
+                100.0 * after.far,
+                after.most,
+            );
+            assert!(change.far < 0.005, "{name} at {zoom}: {:.4}", change.far);
+            assert!(after.far < 0.005, "{name} at {zoom}: {:.4}", after.far);
+        }
+    }
+}
+
+#[test]
+fn a_depth_texture_changes_no_pixel() {
+    let Some(gpu) = gpu() else { return };
+    for mut tab in [board(true), pages()] {
+        tab.set_pixels_per_point(SCALE.into());
+        let mut without = Window::open(&gpu);
+        // Makes the textures, which stay while the size does.
+        without.draw(&mut tab);
+        assert!(without.painter.board.vello.depth.take().is_some());
+        for zoom in [0.09, 0.3, 1.0, 2.7] {
+            tab.camera = Camera {
+                zoom,
+                x: 11.3,
+                y: 7.77,
+            };
+            without.draw(&mut tab);
+            let now = Window::first_look(&gpu, &mut tab);
+            assert!(without.pixels() == now, "{zoom}");
+        }
+    }
+}
+
+#[test]
+fn pages_panned_show_what_a_first_look_would() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = pages();
+    tab.set_pixels_per_point(SCALE.into());
+    let most = walk(&gpu, &mut tab, &[0.13, 0.31, 0.77, 1.0, 2.2]);
+    // One shadow is still filtered: see `shadows_of_a_panned_board_are_as_close_as_two_first_looks`.
+    assert!(most <= 5, "{most} of 255");
+}
+
+/// Vello blurs this one with a filter, in a layer larger than the view.
+#[test]
+fn a_strong_shadow_far_zoomed_in_does_not_empty_the_board() {
+    let Some(gpu) = gpu() else { return };
+    let look = json!({"x":40,"y":40,"width":900,"height":500,"radius":16,"fill":"#ffffff",
+        "shadow":[{"x":0,"y":6,"blur":20,"color":"#1d2433"}]});
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":1000,"height":600,"fill":"#ff0000",
+            "layout":{"mode":"free"}})
+        ),
+        node("card", Some("one"), "frame", look),
+    ]));
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    tab.camera = Camera {
+        zoom: 8.0,
+        x: -200.0,
+        y: -400.0,
+    };
+    let size = [3840, 1200];
+    let mut window = Window::sized(&gpu, size);
+    window.draw(&mut tab);
+    let pixels = window.pixels();
+    let at = |x: u32, y: u32| &pixels[((y * size[0] + x) * 4) as usize..][..4];
+    assert_eq!(at(3000, 1000), [255; 4], "the card");
+    let shadow = at(200, 1000);
+    assert!(shadow[0] < 200 && shadow[1] < 60, "{shadow:?}");
+}

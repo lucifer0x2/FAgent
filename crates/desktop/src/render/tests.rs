@@ -9,6 +9,8 @@ use egui::{pos2, vec2, Rect};
 use serde_json::json;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod look;
+
 const SCALE: f32 = 2.0;
 const SIZE: [u32; 2] = [840, 600];
 /// The canvas starts under a bar.
@@ -78,6 +80,8 @@ struct Window<'a> {
     context: egui::Context,
     /// With text and the dots over the board, which egui keeps in textures of its own.
     shell: bool,
+    /// `BoardView::collapse_below_px`.
+    collapse: f64,
 }
 
 impl<'a> Window<'a> {
@@ -109,6 +113,7 @@ impl<'a> Window<'a> {
             size,
             context,
             shell: false,
+            collapse: 20.0,
         }
     }
 
@@ -125,7 +130,7 @@ impl<'a> Window<'a> {
             at: (0, (TOP * SCALE) as i32),
             size: (self.size[0], self.size[1] - (TOP * SCALE) as u32),
             pixels_per_point: SCALE.into(),
-            collapse_below_px: 20.0,
+            collapse_below_px: self.collapse,
         };
         self.painter.draw_board(self.gpu, tab, view);
     }
