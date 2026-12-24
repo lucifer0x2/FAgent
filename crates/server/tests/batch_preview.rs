@@ -220,6 +220,31 @@ async fn frames_past_the_limit_and_masters_without_a_size_are_named() {
     assert!(image.is_none());
 }
 
+/// Above 20 changed IDs the result counts them, but the picture is chosen from all of them:
+/// the screen that sorts last is shown too.
+#[tokio::test]
+async fn a_batch_too_long_to_list_still_shows_every_screen_it_changed() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let mut operations = screens();
+    let boxes = (0..24).map(|i| {
+        json!({"op":"create_node","id":format!("a{i:02}"),"kind":"rectangle","parentId":"home",
+            "props":{"width":4,"height":4,"fill":"#2563eb"}})
+    });
+    operations.as_array_mut().unwrap().extend(boxes);
+    let (done, image) = apply(&s, &p, 0, operations, json!({"preview":256})).await;
+    assert_eq!(done["changedCount"], 29, "{done}");
+    assert!(done.get("changedIds").is_none(), "{done}");
+    assert!(done.get("collateralIds").is_none(), "{done}");
+    assert_eq!(done["preview"]["nodeIds"], json!(["home", "menu", "help"]));
+    assert!(image.is_some());
+    // A deleted screen has no picture; the others did not change.
+    let gone = json!([{"op":"delete_subtree","id":"home"}]);
+    let (done, _) = apply(&s, &p, 1, gone, json!({"preview":256})).await;
+    assert!(done["changedCount"].as_u64().unwrap() > 20, "{done}");
+    assert_eq!(done["preview"]["nodeIds"], json!([]), "{done}");
+}
+
 #[tokio::test]
 async fn a_batch_file_previews_like_an_inline_batch() {
     let s = Server::start().await;

@@ -18,6 +18,18 @@ impl Rejection {
         self
     }
 
+    /// The same rejection, carrying the other failures of its batch (`others`).
+    pub(crate) fn with(mut self, others: Vec<StorageError>) -> Self {
+        if !others.is_empty() {
+            self.error.node_context().others = others;
+        }
+        self
+    }
+
+    pub(crate) fn error(&self) -> &StorageError {
+        &self.error
+    }
+
     pub(crate) fn into_error(self) -> StorageError {
         *self.error
     }

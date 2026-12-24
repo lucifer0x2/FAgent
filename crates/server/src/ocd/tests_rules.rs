@@ -1,8 +1,8 @@
 //! Review findings on Task26: linear lists, `@in`, generated IDs, descendant shorthands,
 //! `@style` keys and parser edges.
 use super::notes::note_id;
-use super::tests::ops;
-use super::{compile, OcdError};
+use super::tests::{compile, ops};
+use super::OcdError;
 use serde_json::json;
 use std::time::{Duration, Instant};
 

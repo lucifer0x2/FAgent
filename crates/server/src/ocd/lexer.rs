@@ -1,7 +1,9 @@
 //! Splits source into indented lines of whitespace-separated tokens. A quoted string or a
 //! `{json}`/`[json]` value is one token even when it contains spaces; `//` after whitespace
 //! starts a comment. Columns count characters, not bytes, from 1.
-use super::error::{OcdError, Result};
+use super::error::{Class, OcdError, Result};
+use super::issues::Issues;
+use super::parser::starts_statement;
 
 /// One token and where it starts.
 #[derive(Debug, Clone)]
@@ -38,51 +40,76 @@ impl Token {
 /// A non-empty line: its nesting depth (2 spaces per level) and tokens.
 #[derive(Debug)]
 pub struct Line {
+    pub number: usize,
     pub depth: usize,
+    /// Empty when the line's first token has no end.
     pub tokens: Vec<Token>,
+    /// A token that has no end was dropped, with the rest of the line.
+    pub cut: bool,
 }
 
-pub fn lines(source: &str) -> Result<Vec<Line>> {
+pub fn lines(source: &str, issues: &mut Issues) -> Vec<Line> {
     let mut out = Vec::new();
+    // A string or JSON value was left open: it may go on over the next lines.
+    let mut open = false;
     for (index, raw) in source.lines().enumerate() {
+        if issues.more {
+            break;
+        }
         let line = index + 1;
-        let chars: Vec<char> = raw.chars().collect();
-        let indent = chars.iter().take_while(|c| **c == ' ').count();
-        let tokens = tokens(&chars, indent, line)?;
-        if tokens.is_empty() {
+        if raw.trim_start().is_empty() {
             continue;
         }
-        if chars[indent].is_whitespace() {
-            let message = match chars[indent] {
-                '\t' => "Indent with spaces, not tabs".to_owned(),
-                other => format!("Indent with ASCII spaces, not U+{:04X}", other as u32),
-            };
-            return Err(OcdError::new(line, indent + 1, message));
+        if open && !starts_statement(raw) {
+            issues.lines.insert(line);
+            // It may also have been a parent of the lines below.
+            issues.nesting = true;
+            continue;
         }
-        if indent % 2 != 0 {
-            return Err(OcdError::new(
-                line,
-                indent + 1,
-                format!("Indent is {indent} spaces; use 2 spaces per level"),
-            ));
+        let chars: Vec<char> = raw.chars().collect();
+        let indent = chars.iter().take_while(|c| **c == ' ').count();
+        let mut tokens = Vec::new();
+        let read = read_tokens(&chars, indent, line, &mut tokens);
+        let cut = read.is_err();
+        open = cut;
+        if let Err(error) = read {
+            issues.add(error, false);
+        } else if tokens.is_empty() {
+            continue;
+        }
+        let message = match chars[indent] {
+            '\t' => Some("Indent with spaces, not tabs".to_owned()),
+            other if other.is_whitespace() => Some(format!(
+                "Indent with ASCII spaces, not U+{:04X}",
+                other as u32
+            )),
+            _ if indent % 2 != 0 => {
+                Some(format!("Indent is {indent} spaces; use 2 spaces per level"))
+            }
+            _ => None,
+        };
+        if let Some(message) = message {
+            let error = OcdError::new(line, indent + 1, message).class(Class::Nesting);
+            issues.add(error, false);
         }
         out.push(Line {
+            number: line,
             depth: indent / 2,
             tokens,
+            cut,
         });
     }
-    Ok(out)
+    out
 }
 
-fn tokens(chars: &[char], start: usize, line: usize) -> Result<Vec<Token>> {
-    let mut out = Vec::new();
+fn read_tokens(chars: &[char], start: usize, line: usize, out: &mut Vec<Token>) -> Result<()> {
     let mut i = start;
     loop {
         while i < chars.len() && chars[i].is_whitespace() {
             i += 1;
         }
         if i >= chars.len() || (chars[i] == '/' && chars.get(i + 1) == Some(&'/')) {
-            return Ok(out);
+            return Ok(());
         }
         let begin = i;
         while i < chars.len() && !chars[i].is_whitespace() {

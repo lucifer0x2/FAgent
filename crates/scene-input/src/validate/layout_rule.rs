@@ -143,7 +143,8 @@ impl Resolver<'_> {
             let list = v.is_array();
             self.resolve_quad(v, "dimension", "layout.padding")
                 .map_err(|e| {
-                    if list {
+                    let missing = e.node.as_ref().is_some_and(|n| n.missing.is_some());
+                    if list && !missing {
                         StorageError::validation("layout.padding", PADDING_HELP)
                     } else {
                         e

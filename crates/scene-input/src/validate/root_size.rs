@@ -5,13 +5,31 @@ use super::breakpoints;
 use crate::error::*;
 use serde_json::{Map, Value};
 
+fn width_error() -> StorageError {
+    StorageError::validation("width", "Root frames require a numeric width")
+}
+
+fn height_error() -> StorageError {
+    let message = "Root frames require a numeric height or \"hug\"";
+    StorageError::validation("height", message)
+}
+
+/// A root frame's own answer to a size it never takes, given before the checks other nodes
+/// share: those would offer `fill`, `hug` or a percentage, which a root frame refuses.
+pub(super) fn check_root_words(p: &Map<String, Value>) -> Result<()> {
+    if p.get("width").is_some_and(Value::is_string) {
+        return Err(width_error());
+    }
+    match p.get("height") {
+        Some(height) if height.is_string() && height != "hug" => Err(height_error()),
+        _ => Ok(()),
+    }
+}
+
 /// Checks resolved props of a frame placed directly under a page that is not a component.
 pub(super) fn check_root_size(p: &Map<String, Value>) -> Result<()> {
     if !p.get("width").is_some_and(Value::is_number) {
-        return Err(StorageError::validation(
-            "width",
-            "Root frames require a numeric width",
-        ));
+        return Err(width_error());
     }
     match p.get("height") {
         Some(height) if height.is_number() => Ok(()),
@@ -31,9 +49,6 @@ pub(super) fn check_root_size(p: &Map<String, Value>) -> Result<()> {
                 ))
             }
         }
-        _ => Err(StorageError::validation(
-            "height",
-            "Root frames require a numeric height or \"hug\"",
-        )),
+        _ => Err(height_error()),
     }
 }

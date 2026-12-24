@@ -16,7 +16,7 @@
     {"code":"VALIDATION_FAILED","field":"pageIds","message":"Guarded page does not exist","retryable":false},
     {"code":"VALIDATION_FAILED","field":"pageIds","message":"Supply 1–100 distinct existing page IDs","retryable":false},
     {"code":"VALIDATION_FAILED","field":"prefix","message":"prefix must contain 1–127 ASCII letters, digits, underscores or hyphens","opIndex":0,"retryable":false},
-    {"code":"VALIDATION_FAILED","field":"tokenId","message":"Referenced token does not exist; forward references are not supported","nodeId":"r1","nodeKind":"rectangle","opIndex":0,"retryable":false},
+    {"code":"VALIDATION_FAILED","field":"tokenId","message":"Token `missing` does not exist (create it before its first use); existing color tokens: alias, base","nodeId":"r1","nodeKind":"rectangle","opIndex":0,"retryable":false},
     {"code":"VALIDATION_FAILED","field":"width","message":"Expected a finite number within the supported range","nodeId":"r1","nodeKind":"rectangle","opIndex":0,"retryable":false}
   ],
   "cases": [

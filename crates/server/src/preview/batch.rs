@@ -27,7 +27,7 @@ const MAX_NAMED: usize = 20;
 pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Result<CallToolResult> {
     let edge = args.as_object_mut().and_then(|a| a.remove("preview"));
     let Some(edge) = edge.as_ref().and_then(Value::as_u64) else {
-        let answer = domain::mutate(state, name, args).await?;
+        let answer = domain::mutate_for_client(state, name, args).await?;
         return Ok(CallToolResult::structured(answer));
     };
     // What the batch finds, to tell which frames lose nodes. A project that cannot be read
@@ -37,8 +37,12 @@ pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Resul
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await
         .ok();
-    let mut answer = domain::mutate(state, name, args).await?;
+    let (mut answer, targets) = domain::run(state, name, args).await?;
+    // The picture needs every changed ID, so a long list is summarized only after it.
     let (about, png) = look(state, before, &answer, edge as u32).await;
+    if let Some(targets) = targets {
+        targets.summarize(state, &mut answer).await;
+    }
     answer["preview"] = about;
     Ok(result(answer, png))
 }

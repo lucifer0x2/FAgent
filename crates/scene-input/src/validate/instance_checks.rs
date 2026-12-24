@@ -67,13 +67,11 @@ fn check_instance(
             ));
         }
     }
-    let master = node.props["componentId"]
-        .as_str()
-        .and_then(|id| lookup.node(id))
+    let id = node.props["componentId"].as_str();
+    let named = id.and_then(|id| lookup.node(id));
+    let master = named
         .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
-        .ok_or_else(|| {
-            StorageError::validation("props.componentId", "Expected a component frame")
-        })?;
+        .ok_or_else(|| super::missing::component(lookup, id, named))?;
     let Some(value) = node.props.get("overrides") else {
         return Ok(());
     };

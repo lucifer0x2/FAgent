@@ -1,16 +1,15 @@
 # JSON operations for apply_batch
 
-Prefer OCD `source` (`skill://fagent/ocd.md`): it compiles to these same operations.
-`operations` stay supported, alone or after a `source` in one batch.
+Prefer OCD `source` (`skill://fagent/ocd.md`): it compiles to these operations, which
+run alone or after a `source` in one batch.
 
 These are ordered `tools/call` parameter objects for a fresh project whose
 `create_project` response supplied revision 0. Replace `PROJECT_ID` with its ID;
-sample IDs, colors and text are illustrative, not design requirements. The first batch
-creates a reusable master, a shared text style, two instances and a named scheme; the
-second instance sets the master root's `fill` on itself and overrides the descendant
-`label`. The second batch edits text with `update_node`, `id` and
-`props.text`/`fontSize`; there is no `update_text`, `nodeId` or `props.content`. The
-third changes a token.
+sample IDs, colors and text are illustrative. The first batch creates a reusable
+master, a shared text style, two instances and a named scheme; the second instance sets
+the master root's `fill` on itself and overrides the descendant `label`. The second
+batch edits text with `update_node`, `id` and `props.text`/`fontSize`; there is no
+`update_text`, `nodeId` or `props.content`.
 
 <!-- structured-authoring-calls -->
 ```json
