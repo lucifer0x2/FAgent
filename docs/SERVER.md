@@ -1020,7 +1020,8 @@ also be a filtered one, and an instance always names its component and overrides
 nodes of `instances: "expand"` have IDs with `/`, which a batch rejects. The byte budget ends
 a page; `limit` counts lines (the page and `@in` lines above a node belong to it) and has no
 default here. Every page nests on its own: a node whose parent has no line above on that page
-goes under `@in <parentId>`.
+goes under `@in <parentId>`, and the compiler counts it to the master around that parent when
+the pages are joined.
 
 `get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
 the keys of `properties`, and an instance's component and overrides on each line. Its comments
