@@ -30,9 +30,44 @@ enum Ink {
     Warn,
 }
 
+/// What cuts a line: a clip, or the edge of a picture, which only counts past `ink` pixels of
+/// glyph overhang.
+struct Cut<'a> {
+    id: &'a Value,
+    bounds: [f64; 4],
+    authored: bool,
+    ink: f64,
+}
+
+/// Adds the items of the whole scene to its diagnostics, at most [`MAX_NODES`], and a summary.
 pub fn append(scene: &mut Value, intentional: &[String]) {
-    let Some(nodes) = scene["nodes"].as_array() else {
+    let mut issues = measured(scene, None, intentional);
+    let total = issues.len();
+    if total == 0 {
         return;
+    }
+    issues.truncate(MAX_NODES);
+    // One summary per job carries the full provenance once; items reference it by key.
+    issues.push(
+        json!({"code":TEXT_OVERFLOW_SUMMARY,"scope":"complete-measured-scene-before-pagination",
+        "sourceSceneKey":scene["provenance"]["sourceSceneKey"],"reportedNodes":issues.len(),
+        "omittedNodes":total-issues.len(),"provenance":scene["provenance"]}),
+    );
+    if let Some(diagnostics) = scene["diagnostics"].as_array_mut() {
+        diagnostics.extend(issues);
+    }
+}
+
+/// All items of a picture of the node `root`: it and what it holds, drawn without its ancestors
+/// and cut at its edges, as an export or the PNG of a frame shows them.
+pub fn of_picture(scene: &Value, root: &str, intentional: &[String]) -> Vec<Value> {
+    measured(scene, Some(root), intentional)
+}
+
+/// The items of the scene, or of the picture of one node, warnings first.
+fn measured(scene: &Value, picture: Option<&str>, intentional: &[String]) -> Vec<Value> {
+    let Some(nodes) = scene["nodes"].as_array() else {
+        return Vec::new();
     };
     let by_id: HashMap<_, _> = nodes
         .iter()
@@ -46,25 +81,33 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
             continue;
         };
         let tolerance = ink_tolerance(node);
-        // (id, bounds, authored): only an ancestor's authored `clip:true` is a deliberate cut;
-        // a frame's default clip and the text's own clip stay warnings.
+        // Only an ancestor's authored `clip:true` is a deliberate cut; a frame's default clip
+        // and the text's own clip stay warnings.
         let mut clips = Vec::new();
         let mut current = Some(node);
         let mut hidden = false;
+        let mut shown = picture.is_none();
         while let Some(ancestor) = current {
             hidden |= ancestor["opacity"].as_f64() == Some(0.);
-            if ancestor["clip"] == true {
-                if let Some(bounds) = rect(&ancestor["bounds"]) {
-                    let authored =
-                        ancestor["clipAuthored"] == true && !std::ptr::eq(ancestor, node);
-                    clips.push((ancestor["id"].clone(), bounds, authored));
-                }
+            shown |= picture.is_some_and(|root| ancestor["id"] == root);
+            let clip = ancestor["clip"] == true;
+            let edge = shown && picture.is_some();
+            if let Some(bounds) = rect(&ancestor["bounds"]).filter(|_| clip || edge) {
+                clips.push(Cut {
+                    id: &ancestor["id"],
+                    bounds,
+                    authored: ancestor["clipAuthored"] == true && !std::ptr::eq(ancestor, node),
+                    ink: if clip { EDGE_TOLERANCE } else { tolerance },
+                });
+            }
+            if edge {
+                break;
             }
             current = ancestor["parentId"]
                 .as_str()
                 .and_then(|p| by_id.get(p).copied());
         }
-        if hidden {
+        if hidden || !shown {
             continue;
         }
         let mut examples = Vec::new();
@@ -88,9 +131,9 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
             let ink_class = ink.map_or(Ink::Fits, |r| classify(r, advance, own, tolerance));
             let cuts: Vec<_> = clips
                 .iter()
-                .filter(|(_, b, _)| {
-                    outside_x(advance, *b, EDGE_TOLERANCE)
-                        || ink.is_some_and(|r| outside(r, *b, EDGE_TOLERANCE))
+                .filter(|cut| {
+                    outside_x(advance, cut.bounds, EDGE_TOLERANCE)
+                        || ink.is_some_and(|r| outside(r, cut.bounds, cut.ink))
                 })
                 .collect();
             if !advance_outside && ink_class == Ink::Fits && cuts.is_empty() {
@@ -98,11 +141,11 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
             }
             own_warn |= advance_outside || ink_class == Ink::Warn;
             ink_info |= ink_class == Ink::Info;
-            default_cut |= cuts.iter().any(|(_, _, authored)| !authored);
-            authored_cut |= cuts.iter().any(|(_, _, authored)| *authored);
+            default_cut |= cuts.iter().any(|cut| !cut.authored);
+            authored_cut |= cuts.iter().any(|cut| cut.authored);
             count += 1;
             if examples.len() < 2 {
-                let clip_ids: Vec<_> = cuts.iter().map(|(id, _, _)| id).collect();
+                let clip_ids: Vec<_> = cuts.iter().map(|cut| cut.id).collect();
                 examples.push(json!({"lineIndex":index,"advance":{"x":advance[0],"baselineY":advance[1],"width":width,"outsideOwnBox":advance_outside},
                     "ink":ink.map(|r| json!({"x":r[0],"y":r[1],"width":r[2],"height":r[3],"outsideOwnBox":ink_class != Ink::Fits})),"clipNodeIds":clip_ids}));
             }
@@ -140,23 +183,10 @@ pub fn append(scene: &mut Value, intentional: &[String]) {
         }
         issues.push(issue);
     }
-    let total = issues.len();
-    if total == 0 {
-        return;
-    }
     // Warnings first (stable, so node order holds within a severity): every cap or drop
     // downstream keeps the first items, so info can never push a warning out.
     issues.sort_by_key(|issue| issue["severity"] != "warning");
-    issues.truncate(MAX_NODES);
-    // One summary per job carries the full provenance once; items reference it by key.
-    issues.push(
-        json!({"code":TEXT_OVERFLOW_SUMMARY,"scope":"complete-measured-scene-before-pagination",
-        "sourceSceneKey":scene["provenance"]["sourceSceneKey"],"reportedNodes":issues.len(),
-        "omittedNodes":total-issues.len(),"provenance":scene["provenance"]}),
-    );
-    if let Some(diagnostics) = scene["diagnostics"].as_array_mut() {
-        diagnostics.extend(issues);
-    }
+    issues
 }
 fn finite(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
@@ -212,8 +242,6 @@ fn own_ink_tolerance(advance: [f64; 4], own: [f64; 4]) -> f64 {
 fn outside_x(r: [f64; 4], b: [f64; 4], tolerance: f64) -> bool {
     r[0] < b[0] - tolerance || r[0] + r[2] > b[0] + b[2] + tolerance
 }
-fn outside(r: [f64; 4], b: [f64; 4], horizontal_tolerance: f64) -> bool {
-    outside_x(r, b, horizontal_tolerance)
-        || r[1] < b[1] - EDGE_TOLERANCE
-        || r[1] + r[3] > b[1] + b[3] + EDGE_TOLERANCE
+fn outside(r: [f64; 4], b: [f64; 4], tolerance: f64) -> bool {
+    outside_x(r, b, tolerance) || r[1] < b[1] - tolerance || r[1] + r[3] > b[1] + b[3] + tolerance
 }

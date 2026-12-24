@@ -1,7 +1,8 @@
 //! The warnings a preview carries: what is wrong with the pictures it shows, small enough to
-//! read next to them. A scene covers its whole frame, so its diagnostics are first narrowed to
-//! the visible nodes in the picture, then counted, and only then cut to the first few.
-use super::budget::{is_item, is_warning, SUMMARY};
+//! read next to them. A scene covers its whole frame, so its text is measured again as the
+//! picture shows it, its other diagnostics are narrowed to the visible nodes in the picture, and
+//! only what is left is counted and cut to the first few.
+use super::{budget::is_warning, overflow::of_picture};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
@@ -22,36 +23,26 @@ const TOLERANCE: f64 = 0.5;
 /// The warnings of one picture.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Warnings {
-    /// Code and node of every warning, in scene order.
+    /// Code and node of every warning.
     found: Vec<(String, String)>,
     /// The first [`LISTED`] in full.
     items: Vec<Value>,
-    /// The scene had cut its own list, so there may be more.
+    /// The scene had cut its list of glyph diagnostics, so there may be more.
     cut: bool,
 }
 
-/// Warnings about the visible nodes of `root`'s subtree in the computed scene of its frame.
-pub(crate) fn warnings(scene: &Value, root: &str) -> Warnings {
+/// Warnings about the picture of `root`, a node in the computed `scene` of its frame, which is
+/// drawn without its ancestors. `intentional` names the text that is meant to overflow.
+pub(crate) fn warnings(scene: &Value, root: &str, intentional: &[String]) -> Warnings {
     let visible = visible(scene, root);
     let mut out = Warnings::default();
-    let list = scene["diagnostics"].as_array();
-    for issue in list.into_iter().flatten() {
-        let item = match issue.as_str() {
-            Some(text) if text.starts_with(GLYPHS_CUT) => {
-                out.cut = true;
-                continue;
-            }
-            Some(text) => glyph(text),
-            // The scene stores warnings before info, so it cut a warning only if it kept
-            // nothing else.
-            None if issue["code"] == SUMMARY => {
-                let mut items = list.into_iter().flatten().filter(|d| is_item(d));
-                out.cut |= issue["omittedNodes"].as_u64() > Some(0) && items.all(is_warning);
-                continue;
-            }
-            None => Some(issue).filter(|d| is_warning(d)).map(overflow),
-        };
-        let Some(item) = item else { continue };
+    let texts = scene["diagnostics"].as_array().into_iter().flatten();
+    let texts: Vec<&str> = texts.filter_map(Value::as_str).collect();
+    out.cut = texts.iter().any(|text| text.starts_with(GLYPHS_CUT));
+    let glyphs = texts.into_iter().filter_map(glyph);
+    let measured = of_picture(scene, root, intentional);
+    let measured = measured.iter().filter(|issue| is_warning(issue));
+    for item in glyphs.chain(measured.map(overflow)) {
         let node = item["nodeId"].as_str().unwrap_or_default();
         if !visible.contains(node) {
             continue;

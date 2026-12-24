@@ -34,7 +34,7 @@ const node = (n, origin) => {
   const x = n.parentId ? origin.x + (p.x ?? 0) : 0;
   const y = n.parentId ? origin.y + (p.y ?? 0) : 0;
   const placed = { id: n.id, parentId: n.parentId, kind: n.kind, effectiveTheme: 'default',
-    opacity: 1, clip: n.kind === 'frame' };
+    opacity: p.opacity ?? 1, clip: p.clip ?? n.kind === 'frame', clipAuthored: p.clip === true };
   if (p.visible === false) {
     return { ...placed, bounds: { ...origin, width: 0, height: 0 }, lines: [], hidden: true };
   }

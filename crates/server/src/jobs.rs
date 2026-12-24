@@ -73,6 +73,8 @@ struct Entry {
     requested: bool,
     /// A finished export's files until `record` publishes them to `Table::exports`.
     files: Vec<export::StoredFile>,
+    /// Text that is meant to overflow, for the warnings about a picture.
+    overflow: Vec<String>,
     /// Warnings about a finished export's node: its record keeps no scene to find them in.
     warnings: Option<Warnings>,
 }
@@ -197,7 +199,10 @@ impl Jobs {
         let table = self.table.lock().await;
         let entry = table.entries.iter().find(|e| e.value["jobId"] == id)?;
         let scene = entry.value.get("scene");
-        let found = || scene.map(|scene| crate::text_diagnostics::warnings(scene, node_id));
+        let found = || {
+            let warnings = crate::text_diagnostics::warnings;
+            scene.map(|scene| warnings(scene, node_id, &entry.overflow))
+        };
         entry.warnings.clone().or_else(found)
     }
     /// The PNG of ready job `id`, sharing the bytes of its record.

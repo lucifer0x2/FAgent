@@ -5,5 +5,5 @@ mod overflow;
 
 pub use intent::{overflow_ids, Intent};
 pub use overflow::{
-    append, TEXT_CLIPPED_BY_ANCESTOR, TEXT_CONTENT_OUTSIDE_BOX, TEXT_OVERFLOW_SUMMARY,
+    append, of_picture, TEXT_CLIPPED_BY_ANCESTOR, TEXT_CONTENT_OUTSIDE_BOX, TEXT_OVERFLOW_SUMMARY,
 };

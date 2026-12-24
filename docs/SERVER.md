@@ -635,9 +635,14 @@ is unchanged. The picture never touches the commit, which is done before it is s
 - Only nodes in the picture count: the shown nodes and their descendants, without
   `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
   a node whose export failed, is not listed. The filter runs before the list is cut.
+- Text is measured as the picture shows it, not as the scene of its frame does: an exported node
+  is drawn without its ancestors, so a clip or an `opacity: 0` above it neither causes nor hides
+  a warning, and it is cut at its own edges, so text that sticks out of it is one, clip or not.
+  `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
+  picture of a batch, about which `inspect_layout` has nothing to say.
 - `items` holds at most 5, taking turns between the shown nodes; `total` counts all of them.
-  `atLeast: true` is added when the scene had already cut its own list (over 500 overflow
-  items or 20 glyph items), so there may be more.
+  `atLeast: true` is added when the scene had already cut its list of 20 glyph items, so there
+  may be more.
 - `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
   first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
 - `total: 0` means checked and none found. `notChecked` names shown nodes whose job record was

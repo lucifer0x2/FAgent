@@ -145,7 +145,7 @@ impl Table {
             value["nodeId"] = json!(spec.node_id);
         }
         let work = Work {
-            text_overflow_intent: overflow,
+            text_overflow_intent: overflow.clone(),
             id,
             key: key.clone(),
             input,
@@ -176,6 +176,7 @@ impl Table {
             png: None,
             requested: direct,
             files: Vec::new(),
+            overflow,
             warnings: None,
         });
         Ok(value)
