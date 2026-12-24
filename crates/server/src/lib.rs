@@ -6,6 +6,7 @@ mod error;
 mod event_visibility;
 mod events;
 mod export;
+mod failures;
 mod fingerprint;
 mod fonts;
 mod http;

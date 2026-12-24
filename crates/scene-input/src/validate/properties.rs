@@ -1,6 +1,7 @@
 use super::{
     animations::check_animations,
     links::check_links,
+    missing,
     prop_keys::{check_keys, check_required},
     scope::Resolver,
     stroke::validate_stroke,
@@ -14,13 +15,11 @@ impl Resolver<'_> {
             check_keys(&n.kind, authored)?;
         }
         if n.kind == NodeKind::Instance {
-            let master = n.props["componentId"]
-                .as_str()
+            let id = n.props["componentId"].as_str();
+            let master = id
                 .and_then(|id| self.find(id))
                 .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
-                .ok_or_else(|| {
-                    StorageError::validation("props.componentId", "Expected a component frame")
-                })?;
+                .ok_or_else(|| self.missing_component(id))?;
             let mut placed = n.clone();
             placed.kind = NodeKind::Frame;
             placed.props = crate::instance_paint::instance_root_props(&master.props, &n.props)
@@ -33,6 +32,15 @@ impl Resolver<'_> {
         // Entry shape first: the per-width size checks below read the entries.
         if let Some(list) = p.get("responsive") {
             self.check_responsive_node(n, list)?;
+        }
+        let root = n.kind == NodeKind::Frame
+            && n.props.get("component").is_none()
+            && n.parent_id
+                .as_ref()
+                .and_then(|p| self.find(p))
+                .is_some_and(|p| p.kind == NodeKind::Page);
+        if root {
+            super::root_size::check_root_words(p)?;
         }
         self.layout_properties(n, p)?;
         for (k, v) in p {
@@ -96,19 +104,15 @@ impl Resolver<'_> {
                     }
                 }
                 "fontId" => {
-                    if self.lookup.font(v.as_str().unwrap_or("")).is_none() {
-                        return Err(StorageError::validation(
-                            k,
-                            "Referenced font does not exist",
-                        ));
+                    let id = v.as_str().unwrap_or("");
+                    if self.lookup.font(id).is_none() {
+                        return Err(missing::font(self.lookup, id));
                     }
                 }
                 "assetId" => {
-                    if self.lookup.asset(v.as_str().unwrap_or("")).is_none() {
-                        return Err(StorageError::validation(
-                            k,
-                            "Referenced asset does not exist",
-                        ));
+                    let id = v.as_str().unwrap_or("");
+                    if self.lookup.asset(id).is_none() {
+                        return Err(missing::asset(id));
                     }
                 }
                 "fit" => crate::image_fit::check_fit(v)?,
@@ -138,13 +142,7 @@ impl Resolver<'_> {
                 ));
             }
         }
-        if n.kind == NodeKind::Frame
-            && n.props.get("component").is_none()
-            && n.parent_id
-                .as_ref()
-                .and_then(|p| self.find(p))
-                .is_some_and(|p| p.kind == NodeKind::Page)
-        {
+        if root {
             super::root_size::check_root_size(p)?;
         }
         Ok(())

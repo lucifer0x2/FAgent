@@ -5,7 +5,7 @@
 //! a node ID or a virtual node ID (`card/title`), stored on its instance.
 use super::auto_id::{cut, hash};
 use super::directives::{only_positional, token_of};
-use super::error::Result;
+use super::error::{Class, OcdError, Result};
 use super::lexer::Token;
 use super::parser::{DirectiveStmt, Part};
 use super::value;
@@ -19,7 +19,7 @@ pub fn operation(d: &DirectiveStmt) -> Result<Value> {
     Ok(match d.name.text.as_str() {
         "reply" => {
             let (text, attrs) = read(d, &["author"])?;
-            let text = text.ok_or_else(|| d.name.error("@reply needs a quoted text"))?;
+            let text = text.ok_or_else(|| lacking(d, "@reply needs a quoted text"))?;
             let mut op = json!({"op":"reply_note","id":target,"text":text});
             op.as_object_mut().unwrap().extend(attrs);
             op
@@ -34,7 +34,7 @@ pub fn operation(d: &DirectiveStmt) -> Result<Value> {
                 fields.insert(key, value);
             }
             if fields.len() == 2 {
-                return Err(d.name.error("@note-set needs \"text\", resolved= or node="));
+                return Err(lacking(d, "@note-set needs \"text\", resolved= or node="));
             }
             op
         }
@@ -50,9 +50,13 @@ pub fn operation(d: &DirectiveStmt) -> Result<Value> {
     })
 }
 
+fn lacking(d: &DirectiveStmt, message: &str) -> OcdError {
+    d.name.error(message).class(Class::Lacking)
+}
+
 fn create(d: &DirectiveStmt, node: String) -> Result<Value> {
     let (text, mut attrs) = read(d, &["id", "author"])?;
-    let text = text.ok_or_else(|| d.name.error("@note needs a quoted text"))?;
+    let text = text.ok_or_else(|| lacking(d, "@note needs a quoted text"))?;
     let id = match attrs.remove("id") {
         Some(id) => id,
         None => json!(note_id(&node, text.as_str().unwrap_or_default())),

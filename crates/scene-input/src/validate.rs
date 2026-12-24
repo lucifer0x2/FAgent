@@ -19,6 +19,7 @@ mod layout;
 mod layout_rule;
 mod links;
 mod lookup;
+mod missing;
 mod navigation;
 mod node;
 mod notes;
@@ -50,6 +51,7 @@ pub use duplicate::{
 pub use font_references::{referenced_font_ids, FontReferences};
 pub use index::NodeIndex;
 pub use lookup::{reference_keys, Lookup};
+pub use missing::missing_reference;
 pub use notes::resolve_note_anchor;
 pub use refs::{
     resolved_expanded_nodes, resolved_nodes, resolved_nodes_for_theme, resolved_tokens_for_theme,

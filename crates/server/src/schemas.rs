@@ -43,9 +43,15 @@ pub fn validate_import_item(item: &Value, index: usize) -> crate::error::Result<
     let schema = ITEM.get_or_init(import::item_validation);
     validation::validate_element(schema, item, "items", index)
 }
-/// Index of the first `apply_batch` operation that fails the published operation schema.
-pub fn invalid_operation(operations: &[Value]) -> Option<usize> {
-    batch::invalid_operation(operations)
+/// The errors of `apply_batch` operations, one per operation.
+pub fn operation_errors(operations: &[Value]) -> Vec<crate::ApiError> {
+    batch::operation_errors(operations)
+}
+/// The errors of a batch tool's other fields, one per field.
+pub fn field_errors(tool: &str, args: &Value) -> Vec<crate::ApiError> {
+    let tool = catalog().0.iter().find(|t| t.name == tool);
+    let schema = tool.map(|t| Value::Object((*t.input_schema).clone()));
+    batch::field_errors(&schema.unwrap_or_default(), args)
 }
 pub fn tools() -> Vec<Tool> {
     catalog().0.clone()

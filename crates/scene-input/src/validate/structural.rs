@@ -8,9 +8,15 @@ fn on(mut error: StorageError, id: &str) -> StorageError {
     error
 }
 
+/// An error on node `id` whose cause is that node `missing` does not exist.
+fn absent(mut error: StorageError, id: &str, missing: &str) -> StorageError {
+    error.node_context().missing = Some(format!("node:{missing}"));
+    on(error, id)
+}
+
 pub fn missing_node(id: &str) -> StorageError {
     let message = format!("Node `{id}` does not exist (deleted or never created)");
-    on(StorageError::validation("id", &message), id)
+    absent(StorageError::validation("id", &message), id, id)
 }
 
 pub fn duplicate_node(id: &str) -> StorageError {
@@ -22,7 +28,7 @@ pub fn missing_parent(id: &str, parent: &str) -> StorageError {
     let message = format!(
         "Parent `{parent}` of `{id}` does not exist (deleted or never created); forward references are not supported"
     );
-    on(StorageError::validation("parentId", &message), id)
+    absent(StorageError::validation("parentId", &message), id, parent)
 }
 
 pub fn not_container(id: &str, parent: &str, parent_kind: &str) -> StorageError {

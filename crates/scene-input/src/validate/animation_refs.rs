@@ -47,9 +47,10 @@ impl Resolver<'_> {
     /// A reference error names the animation field, not the bare `tokenId`.
     fn resolve_at(&self, v: &mut Value, expected: &str, field: &str) -> Result<()> {
         if v.is_object() {
-            *v = self
-                .resolve_value(v, expected)
-                .map_err(|e| StorageError::validation(field, &e.message))?;
+            *v = self.resolve_value(v, expected).map_err(|mut e| {
+                e.field = Some(field.into());
+                e
+            })?;
         }
         Ok(())
     }

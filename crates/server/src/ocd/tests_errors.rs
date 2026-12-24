@@ -1,5 +1,6 @@
 //! Parse errors name the right line and character column.
-use super::{compile, OcdError};
+use super::tests::compile;
+use super::OcdError;
 
 fn error(source: &str) -> OcdError {
     compile(source).expect_err(source)
@@ -22,6 +23,14 @@ fn unknown_key_reports_its_column_and_a_suggestion() {
         (e.line, e.column, e.suggestion.as_deref()),
         (2, 11, Some("p"))
     );
+    for (wrong, meant) in [
+        ("jsutify", "justify"),
+        ("famly", "family"),
+        ("sise", "size"),
+    ] {
+        let e = error(&format!("page#p\n  frame#a {wrong}=4\n"));
+        assert_eq!(e.suggestion.as_deref(), Some(meant));
+    }
     // A descendant's misspelled prop fails here. A bare unknown key on `@set` names an
     // instance descendant (FB-17) and fails in storage instead (tests/ocd_feedback.rs).
     let e = error("@set a ph.opacty=4");
@@ -63,14 +72,14 @@ fn duplicate_ids_point_at_the_second_use() {
     assert_eq!((e.line, e.column), (3, 9));
     assert_eq!(e.message, "Duplicate ID `a` (first used on line 2)");
     // An explicit ID may collide with an earlier generated one.
-    let generated = super::compile("page#p\n  frame 1x1\n").unwrap().auto_ids[0]
+    let generated = compile("page#p\n  frame 1x1\n").unwrap().auto_ids[0]
         .1
         .clone();
     let e = error(&format!("page#p\n  frame 1x1\n  frame#{generated} 1x1\n"));
     assert_eq!((e.line, e.column), (3, 9));
     // A generated ID never takes one written earlier.
     let source = format!("page#p\n  frame#{generated} 1x1\n  frame 1x1\n");
-    assert_ne!(super::compile(&source).unwrap().auto_ids[0].1, generated);
+    assert_ne!(compile(&source).unwrap().auto_ids[0].1, generated);
 }
 
 #[test]

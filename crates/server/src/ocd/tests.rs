@@ -1,5 +1,5 @@
 //! The published sample against its checked-in golden operations, plus directive output.
-use super::compile;
+use super::{Compiled, OcdError};
 use serde_json::{json, Value};
 
 const GUIDE: &str = include_str!("../../skills/ocd.md");
@@ -10,6 +10,11 @@ pub fn sample(marker: &str) -> &'static str {
     let (_, after) = GUIDE.split_once(&format!("<!-- {marker} -->")).unwrap();
     let (_, after) = after.split_once("```ocd\n").unwrap();
     after.split_once("```").unwrap().0
+}
+
+/// Compiles `source`, or its primary error: the first one.
+pub fn compile(source: &str) -> Result<Compiled, OcdError> {
+    super::compile(source).map_err(|mut failed| failed.issues.errors.remove(0))
 }
 
 pub fn ops(source: &str) -> Vec<Value> {

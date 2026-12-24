@@ -41,7 +41,8 @@ pub fn suggest_among<'a>(
         .map(|(_, key)| key)
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+/// Insertions, deletions and substitutions between two strings.
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.chars().enumerate() {

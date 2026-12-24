@@ -303,7 +303,7 @@ Configure a Streamable HTTP server URL, for example the following client-neutral
 {"type":"http","url":"http://127.0.0.1:3847/mcp"}
 ```
 
-Clients initialize the MCP session, send `notifications/initialized`, retain the returned `Mcp-Session-Id`, and use `tools/list` / `tools/call`. The SDK transport supports JSON and SSE results; SSE starts with an empty priming event which is not a JSONRPC result. Concurrent JSONRPC requests must use distinct IDs. The server advertises its tools with explicit schemas and validates those schemas at runtime. The tool count grows between releases, so `tests/tool_names` and `docker/smoke.mjs` check `tools/list` by name, never by count. Every published `inputSchema` is a plain top-level `"type":"object"` with no top-level `oneOf`/`anyOf`/`allOf`/`not`: MCP requires the object type and the Anthropic API rejects top-level combinators, so one such schema makes clients like Claude Code drop the whole tool list (`tests/tool_schemas.rs` guards this). A schema rejection is `INVALID_REQUEST` naming the first failing field as a path in the message and in `error.field` (`idempotencyKey`, `operations[3].kind`), with `opIndex` for a batch operation; this also covers the operations read from an `apply_batch_file` JSON file, so a bad operation in the file is not mistaken for bad call arguments. When no variant of a strict multi-form schema matches (`apply_batch` operations or source, `render_frame` modes, `import_asset` sources, operation kinds), the report comes from the variant of the operation `op` the caller named, then the variant that accepts the most of the fields sent, then the one that failed deepest; variants that tie list the accepted operation kinds, types, field sets (`send one of operations, source`) or conflicting fields (`send only one of base64, path`); a field no tied form accepts is reported as unknown on its own. A field every tied form needs is named as the field (`projectId`). Key names are echoed at most 64 characters long, values never; an empty key or one containing `.`, `[`, `]`, `"` or a control character is quoted (`["a.b"]`), with control characters escaped (`\n`, `\u0085`). `import_assets` item rejections use the request path (`items[1].mediaType`). A request-level rejection with no single failing field (neither `operations` nor `source`) omits `error.field`; clients then rely on the message. Domain failures are tool results with `isError:true` and `structuredContent.error`; protocol failures remain MCP JSONRPC errors.
+Clients initialize the MCP session, send `notifications/initialized`, retain the returned `Mcp-Session-Id`, and use `tools/list` / `tools/call`. The SDK transport supports JSON and SSE results; SSE starts with an empty priming event which is not a JSONRPC result. Concurrent JSONRPC requests must use distinct IDs. The server advertises its tools with explicit schemas and validates those schemas at runtime. The tool count grows between releases, so `tests/tool_names` and `docker/smoke.mjs` check `tools/list` by name, never by count. Every published `inputSchema` is a plain top-level `"type":"object"` with no top-level `oneOf`/`anyOf`/`allOf`/`not`: MCP requires the object type and the Anthropic API rejects top-level combinators, so one such schema makes clients like Claude Code drop the whole tool list (`tests/tool_schemas.rs` guards this). A schema rejection is `INVALID_REQUEST` naming the first failing field as a path in the message and in `error.field` (`idempotencyKey`, `operations[3].kind`), with `opIndex` for a batch operation (a batch lists its further failures too, see "Several failures of one batch" below); this also covers the operations read from an `apply_batch_file` JSON file, so a bad operation in the file is not mistaken for bad call arguments. When no variant of a strict multi-form schema matches (`apply_batch` operations or source, `render_frame` modes, `import_asset` sources, operation kinds), the report comes from the variant of the operation `op` the caller named, then the variant that accepts the most of the fields sent, then the one that failed deepest; variants that tie list the accepted operation kinds, types, field sets (`send one of operations, source`) or conflicting fields (`send only one of base64, path`); a field no tied form accepts is reported as unknown on its own. A field every tied form needs is named as the field (`projectId`). Key names are echoed at most 64 characters long, values never; an empty key or one containing `.`, `[`, `]`, `"` or a control character is quoted (`["a.b"]`), with control characters escaped (`\n`, `\u0085`). `import_assets` item rejections use the request path (`items[1].mediaType`). A request-level rejection with no single failing field (neither `operations` nor `source`) omits `error.field`; clients then rely on the message. Domain failures are tool results with `isError:true` and `structuredContent.error`; protocol failures remain MCP JSONRPC errors.
 
 Protocol 2026-07-28 is also supported (`server/discover` lists every version rmcp knows). It has no `initialize` and no session: each POST carries the `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` headers (plus `Mcp-Name` with the tool name or resource URI for `tools/call` and `resources/read`) and `params._meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. That revision requires SEP-2549 cache hints on list and read results, and clients such as Claude Code reject the whole catalog without them. `tools/list`, `resources/list`, `resources/templates/list` (always empty) and `resources/read` therefore return `ttlMs: 300000` and `cacheScope: "private"` (`src/cache_hints.rs`): the catalog is fixed for the process lifetime and the server answers one local user, so a client may reuse it for five minutes. The hints are sent on every protocol version, because older revisions accept extra result fields; rmcp still strips `resultType` for them (`tests/protocol_2026.rs`).
 
@@ -649,6 +649,59 @@ wrong kind. Value errors keep their existing `field` (for example `opacity`,
 `layout.wrap`, `fontId`) and gain only `nodeId`/`nodeKind`. All fields are
 additive; `code`, `message`, `retryable`, `opIndex` and `currentRevision` keep
 their meaning.
+
+A reference to something that does not exist names it, says when it can be created and offers
+the closest ID (also as `suggestion`), else up to 10 of what exists, closest first: a token of
+the type the property takes, a style of the kind it takes, a font or a component master.
+
+```json
+{"code":"VALIDATION_FAILED","message":"Token `inkk` does not exist (create it before its first use); did you mean `ink`?",
+ "retryable":false,"opIndex":3,"field":"tokenId","nodeId":"card","nodeKind":"frame","suggestion":"ink"}
+```
+
+A root frame's `width` or `height` of a kind it refuses says what root frames take, not what
+other nodes do.
+
+### Several failures of one batch: `otherErrors`
+
+A rejected `apply_batch` or `apply_batch_file` (dry runs too, the same on both engines) also
+tells the failures that the first one does not cause, so a caller can fix them in one attempt.
+The first error is the one it always was, unchanged. The others are in `error.otherErrors`,
+in source order, then operation order:
+
+```json
+{"error":{"code":"SOURCE_PARSE_FAILED","message":"`fillx44` is no size: WxH takes two numbers; write w=fill h=44",
+ "retryable":false,"field":"source","line":4,"column":10,"suggestion":"w=fill h=44",
+ "otherErrors":[
+  {"code":"SOURCE_PARSE_FAILED","message":"Unknown key `jsutify`","field":"source","line":2,"column":43,"suggestion":"justify","alsoLines":[7]},
+  {"code":"VALIDATION_FAILED","message":"Token `inkk` does not exist (create it before its first use); did you mean `ink`?",
+   "field":"tokenId","nodeId":"time","line":6,"column":5,"opIndex":2,"suggestion":"ink"}]}}
+```
+
+- Entries have the fields the error would have on its own, without `retryable`, and
+  `allowedKeys` only for the first error of each `nodeKind`. The same mistake again adds its
+  place to `alsoLines` (`alsoOpIndexes` for JSON operations). At most 7 others are listed;
+  `moreErrors:true` says that there are more.
+- **Source** (`ocd/issues.rs`): every line is read. Within a line, each wrong attribute
+  counts; after a word that fits nowhere (`gap = 8`, an unquoted text) the rest of the line is
+  not judged. Wrong indentation or nesting is told once, and what depends on a line's place is
+  then left out. Lines under a wrong one are checked on their own. After a string or JSON value
+  without an end, lines are read again from the first that surely is a statement.
+- **Schema** (`schemas/batch.rs`): one failure per JSON operation (a renamed field is both
+  unknown and missing), one per other request field, and the errors of a `source` sent along.
+- **Design** (`node-memory/src/ops/others.rs`): the operations run once more on a copy of the
+  project, each failing one skipped. A later failure is told only when it reads nothing a
+  skipped operation writes: its node, the ancestors, sibling counts, tokens, styles, themes and
+  masters it uses. A reference to what neither the project nor any operation has is told once,
+  even inside a skipped part of the tree.
+- When a source has syntax errors, the design is only asked for such missing references, on
+  the lines that compile, and an ID that stands in a wrong line is not called missing.
+- Not collected: failures of the whole batch after its last operation (links, flows, notes,
+  slots, animation triggers, component cycles, limits), which describe a state the batch does
+  not reach; the design's answer to operations of the wrong shape; `REVISION_CONFLICT`, key
+  reuse and file errors.
+
+Nothing is written when any error exists, and the idempotency key stays unused.
 
 Unknown resource URIs return MCP resource-not-found (`-32002`) for protocol
 2025-11-25; rmcp maps this to invalid params (`-32602`) for 2026-07-28 and newer.

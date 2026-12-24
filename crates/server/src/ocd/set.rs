@@ -7,7 +7,7 @@
 //! reaches through a nested instance), and `stroke=color[,width]`. `key=null` removes a prop or field, so nulls always go into the
 //! merge patch. A statement with both writes a replacing update for object values, then a
 //! merging one.
-use super::error::Result;
+use super::error::{Class, Result};
 use super::keys::{effective_key, layout_field};
 use super::lexer::Token;
 use super::parser::{DirectiveStmt, Part};
@@ -18,7 +18,8 @@ use serde_json::{json, Map, Value};
 
 pub fn update(d: &DirectiveStmt) -> Result<Vec<Value>> {
     if d.parts.is_empty() {
-        return Err(d.name.error("@set needs at least one attribute"));
+        let error = d.name.error("@set needs at least one attribute");
+        return Err(error.class(Class::Lacking));
     }
     let id = value::id(&d.positional[0])?;
     let (mut whole, mut patch) = (Vec::new(), Map::new());
