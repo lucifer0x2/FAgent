@@ -128,7 +128,10 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and follows open projects. The UI thread never waits for I/O.
 - `tab`, `board`: one project without GPU or window types. The loader computes frames on the UI
   thread for at most 8 ms per redraw (4 ms while the board moves), reusing every frame whose
-  content digest is unchanged. The
+  content digest is unchanged. New frames and their images enter the model together, at most every
+  100 ms while more are on their way, and the board is drawn whole when they do. In between the
+  model is exactly what the board shows, so a pan can add strips to it. A reload, or a connection
+  that comes back, asks again for images that failed, without computing anything. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
   `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
@@ -142,11 +145,15 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   frame names and the selection outline stay exactly on the board. An egui callback
   (`render/picture`) paints the texture, because its place is known only after the pass has moved
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
-  at different camera positions do.
+  at different camera positions do. The texture follows the device's size limit; what a larger
+  canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
+- **A lost GPU** (driver restart, unplugged) is replaced through the path that makes it at launch,
+  at most once a second. Tabs, scenes and cameras stay; images, covers and egui's textures are sent
+  again. After eight tries within a minute the app saves its tabs, closes and says why.
 
 On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
-takes 9–13 ms at p95 including the GPU, against 15–20 ms before, and none was over 16.7 ms, against
-up to 42 % of the frames at 100 % zoom. Not better than before: zooming (about 15 % of the frames
+takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
+against up to 42 % of the frames at 100 % zoom. Not better than before: zooming (about 15 % of the frames
 over 16.7 ms), and panning while a board loads, which draws the whole board every 100 ms. These are offscreen numbers;
 frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
 
