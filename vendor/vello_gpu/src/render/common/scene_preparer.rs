@@ -93,6 +93,7 @@ impl ScenePreparer {
             TextureRegion,
         ) -> Result<GpuEncodedPaint, RenderError>,
     ) -> Result<Schedule, RenderError> {
+        scene.assert_flushed();
         self.prepare_paints(&scene.encoded_paints, image_cache, encode_external_texture)?;
         self.schedule(
             scene,
