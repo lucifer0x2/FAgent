@@ -147,15 +147,61 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
+- **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
+  that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
+  `direct` drawing instead (`crates/paint-vello/src/direct.rs`). A clip cuts each part that reaches
+  its edge, a computed blurred rect stands in for the blur filter, and a clip whose edge is out of
+  view is no work. A layer stays where the difference would show: parts that overlap at the edge of
+  a clip, group opacity, shadows over 30 % opaque or on a box with uneven corners. The result is
+  not byte-identical, so it is on only while the level of detail is; `Off` draws every layer.
+  Exports, covers and the web viewer never use it.
+- **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
+  parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
+  without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
+  4K) and is released with the board's texture.
+- Layer textures may grow to 8192 px. Vello draws nothing at all when a layer is larger than its
+  limit, and at the default of 4096 px a filtered shadow emptied a 4K board from about 800 % on.
 - **A lost GPU** (driver restart, unplugged) is replaced through the path that makes it at launch,
   at most once a second. Tabs, scenes and cameras stay; images, covers and egui's textures are sent
   again. After eight tries within a minute the app saves its tabs, closes and says why.
 
 On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
 takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
-against up to 42 % of the frames at 100 % zoom. Not better than before: zooming (about 15 % of the frames
-over 16.7 ms), and panning while a board loads, which draws the whole board every 100 ms. These are offscreen numbers;
+against up to 42 % of the frames at 100 % zoom. Not better than before: panning while a board loads,
+which draws the whole board every 100 ms. These are offscreen numbers;
 frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
+
+**Zooming** draws the whole view in every frame. Before layers were left out and the depth texture
+was added, a frame at 100 % took 92 render passes: 30 million pixels into the board for the 7
+million in view, half of them card shadows under opaque frames, 24 million into layers, 24 million
+of layer clears and 9 million of blur. Now it takes 2. GPU time of the board in ms, p50 / p95, all
+variants interleaved in one process (60 screens, 2026-12-25), scaled to one GPU clock because the
+GPU slows down when it has less to do:
+
+| Zoom | Before | Depth only | Fewer clip layers only | Computed shadows only | All |
+| --- | --- | --- | --- | --- | --- |
+| 6 % | 1.8 / 3.3 | 1.0 / 2.0 | 1.4 / 2.0 | 1.7 / 3.1 | 0.6 / 1.9 |
+| 16 % | 2.7 / 4.7 | 1.8 / 2.3 | 2.1 / 2.6 | 2.7 / 4.7 | 1.0 / 1.2 |
+| 50 % | 6.8 / 12.5 | 6.1 / 9.5 | 4.6 / 5.6 | 4.4 / 5.6 | 0.9 / 1.1 |
+| 100 % | 6.7 / 10.4 | 6.5 / 8.9 | 5.5 / 6.9 | 4.8 / 6.2 | 1.0 / 1.1 |
+
+The parts need each other: what is in a layer cannot be hidden by depth. Whole frames of
+`pan_bench`, old and new build in turn, medians of the p50 / p95 of 3 or 4 runs in ms, on a machine
+with other work (load average 7 to 23):
+
+| Pinching at | 10 screens | 60 screens | 240 screens |
+| --- | --- | --- | --- |
+| fit | 14.0 / 19.7 → 8.9 / 12.6 | 16.8 / 19.6 → 17.1 / 19.7 | 13.4 / 17.0 → 13.9 / 16.9 |
+| 16 % | 15.6 / 17.4 → 14.2 / 16.3 | 22.3 / 31.2 → 21.4 / 24.2 | 25.5 / 31.8 → 17.5 / 21.4 |
+| 50 % | 15.7 / 16.5 → 11.3 / 15.9 | 21.0 / 28.9 → 13.6 / 15.2 | 25.6 / 30.4 → 11.0 / 13.8 |
+| 100 % | 14.3 / 20.5 → 10.2 / 13.6 | 25.1 / 31.4 → 8.4 / 11.7 | 20.5 / 22.1 → 10.4 / 15.7 |
+
+At fit and at 16 % the CPU decides: glyph outlines and strips. The bench's cards have soft shadows.
+The `paint_bench` board gains less, because its card shadows are fully opaque and keep their filter:
+leaving out layers saved 14 to 34 % of the GPU time at 10, 16, 30, 100 and 200 %, and nothing at fit
+and at 50 % (one run, not scaled to one clock). The process takes about 155 MB less, as most views need no
+layer textures. Against the layers the render tests find at most 4/255, and no pixel further than
+8/255 at the six zooms they try from 27 % to 330 %; against `vello_cpu` it is as close as before.
 
 ## Checks
 
