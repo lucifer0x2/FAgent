@@ -12,9 +12,9 @@ mod import;
 /// A mutation for an MCP client: the full result feeds the commit event and the prerender,
 /// then a long list of changed IDs is summarized (`changed`).
 pub async fn mutate_for_client(state: &AppState, name: &str, args: Value) -> Result<Value> {
-    let (mut result, targets) = run(state, name, args).await?;
-    if let Some(targets) = targets {
-        targets.summarize(state, &mut result).await;
+    let (mut result, summary) = run(state, name, args).await?;
+    if let Some(summary) = summary {
+        summary.apply(&mut result);
     }
     Ok(result)
 }
@@ -23,20 +23,20 @@ pub async fn mutate(state: &AppState, name: &str, args: Value) -> Result<Value> 
     Ok(run(state, name, args).await?.0)
 }
 
-/// The full result, and what a batch targets.
+/// The full result, and how to shorten a batch's for a client.
 pub async fn run(
     state: &AppState,
     name: &str,
     args: Value,
-) -> Result<(Value, Option<changed::Targets>)> {
+) -> Result<(Value, Option<changed::Summary>)> {
     // A commit that only touches notes changes no rendered pixel: skip its prerender.
     let mut notes_only = fagent_storage::is_note_batch(&args["operations"]);
-    let mut targets = None;
+    let mut summary = None;
     let result = match name {
         "apply_batch" | "apply_batch_file" => {
             let batch = batches::run(state, name, args).await?;
             notes_only = batch.notes_only;
-            targets = Some(batch.targets);
+            summary = Some(batch.summary);
             batch.result
         }
         "import_asset" => import::run(state, args).await?,
@@ -80,5 +80,5 @@ pub async fn run(
             }
         }
     }
-    Ok((result, targets))
+    Ok((result, summary))
 }
