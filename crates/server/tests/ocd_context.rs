@@ -1,5 +1,5 @@
 //! `get_design_context` `nodeFormat:"ocd"` over MCP: one `source` that a batch accepts, its
-//! pages and cursors. What each line and comment says is pinned against the object form in
+//! pages and cursors; and the smaller forms of `get_outline` and `find_nodes`. What each line and comment says is pinned against the object form in
 //! `src/reads/tree_ocd/tests.rs`.
 #[allow(dead_code)]
 mod support;
@@ -149,7 +149,7 @@ async fn pages_end_at_the_budget_or_an_explicit_limit_and_join_to_one_source() {
 }
 
 #[tokio::test]
-async fn the_cursor_binds_the_format_and_only_design_context_takes_it() {
+async fn the_cursor_binds_the_format_and_a_subtree_does_not_take_it() {
     let s = Server::start().await;
     let p = project(&s, "cursor", DESIGN).await;
     let args = json!({"projectId":p,"frameId":"card","nodeFormat":"ocd","limit":2});
@@ -167,12 +167,45 @@ async fn the_cursor_binds_the_format_and_only_design_context_takes_it() {
         (&error["code"], &error["field"]),
         (&json!("INVALID_CURSOR"), &json!("nodeFormat"))
     );
-    for (tool, scope) in [("get_subtree", "nodeId"), ("get_outline", "frameId")] {
-        let args = json!({"projectId":p,scope:"card","nodeFormat":"ocd"});
-        assert_eq!(
-            s.call(tool, args).await["error"]["code"],
-            "INVALID_REQUEST",
-            "{tool}"
-        );
-    }
+    let args = json!({"projectId":p,"nodeId":"card","nodeFormat":"ocd"});
+    let error = s.call("get_subtree", args).await["error"].clone();
+    assert_eq!(error["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn an_outline_reads_as_lines_from_the_whole_project_down() {
+    let s = Server::start().await;
+    let p = project(&s, "outline", DESIGN).await;
+    let args = json!({"projectId":p,"nodeFormat":"ocd","properties":["width"]});
+    let page = s.call("get_outline", args).await;
+    assert_eq!(page["nodeFormat"], "ocd-v1", "{page}");
+    assert_eq!(
+        page["source"],
+        "page#library\n  frame#input w=336\n    text#ph w=hug\npage#home\n  frame#card w=400\n    text#title w=fill\n    use#email input ph=\"Email\" // childCount=1\n  frame#other w=100\n"
+    );
+    let args = json!({"projectId":p,"nodeId":"home","depth":1,"nodeFormat":"ocd"});
+    let page = s.call("get_outline", args).await;
+    let text = "page#home\n  frame#card // omittedChildren=2\n  frame#other\n";
+    assert_eq!(page["source"], text, "{page}");
+}
+
+#[tokio::test]
+async fn find_nodes_can_share_the_ancestors_of_a_page() {
+    let s = Server::start().await;
+    let p = project(&s, "find", DESIGN).await;
+    let args = json!({"projectId":p,"kinds":["text"],"paths":"shared"});
+    let page = s.call("find_nodes", args).await;
+    assert_eq!(page["matchedOn"], json!(["kind"]), "{page}");
+    assert_eq!(
+        page["ancestors"],
+        json!({"library":{"kind":"page"},"input":{"kind":"frame","parentId":"library"},
+            "home":{"kind":"page"},"card":{"kind":"frame","parentId":"home"}})
+    );
+    assert_eq!(page["matches"][1]["parentId"], "card");
+    assert!(page["matches"][1].get("path").is_none());
+    let bad = json!({"projectId":p,"kinds":["text"],"paths":"none"});
+    assert_eq!(
+        s.call("find_nodes", bad).await["error"]["code"],
+        "INVALID_REQUEST"
+    );
 }

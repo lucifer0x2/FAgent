@@ -176,3 +176,82 @@ fn untrusted_invalid_snapshots_keep_legacy_expand_only_behavior() {
         );
     }
 }
+
+/// A shared-path page gives back every match of the ordinary one, `path` and `matchedOn`
+/// included, from its own `ancestors` alone.
+#[test]
+fn shared_paths_rebuild_every_match_from_the_map_of_their_page() {
+    let snapshot = support::fixture(3);
+    let scoped = ScopedSnapshot::validate(&snapshot).unwrap();
+    for scope in [
+        json!({}),
+        json!({"nodeId":"page2"}),
+        json!({"frameId":"frame0"}),
+        json!({"nodeId":"placed"}),
+        json!({"nodeId":"placed/nested/master-text"}),
+    ] {
+        for criterion in [
+            json!({"textContains":"needle","instances":"expand"}),
+            json!({"nameContains":"needle","textContains":"NEEDLE","kinds":["text"]}),
+            json!({"kinds":["instance","text","group"],"properties":["name"]}),
+            json!({"ids":["deep-text","placed","placed/nested/master-text"]}),
+            json!({"nameContains":"absent"}),
+        ] {
+            let mut args = json!({ "projectId": snapshot.project_id });
+            for part in [&scope, &criterion] {
+                args.as_object_mut()
+                    .unwrap()
+                    .extend(part.as_object().unwrap().clone());
+            }
+            args["limit"] = json!(200);
+            let plain = equivalent(&scoped, args.clone());
+            args["paths"] = json!("shared");
+            let whole = equivalent(&scoped, args.clone());
+            for field in ["totalMatches", "scannedNodes", "criteria", "scope"] {
+                assert_eq!(whole[field], plain[field]);
+            }
+            let bytes = |v: &Value| serde_json::to_vec(v).unwrap().len();
+            if plain["totalMatches"].as_u64() > Some(3) {
+                assert!(bytes(&whole) < bytes(&plain));
+            }
+            for budget in [1300, 2000, 65536] {
+                args["budget"] = json!(budget);
+                args.as_object_mut().unwrap().remove("cursor");
+                let mut found = Vec::new();
+                loop {
+                    let page = equivalent(&scoped, args.clone());
+                    assert!(page.get("error").is_none(), "{page}");
+                    assert!(bytes(&page) <= budget, "{page}");
+                    let matches = page["matches"].as_array().unwrap();
+                    found.extend(matches.iter().map(|m| with_path(m, &page)));
+                    if page["nextCursor"].is_null() {
+                        break;
+                    }
+                    assert!(!matches.is_empty());
+                    args["cursor"] = page["nextCursor"].clone();
+                }
+                assert_eq!(json!(found), plain["matches"], "{args}");
+            }
+        }
+    }
+}
+
+/// The ordinary form of a match, as a reader rebuilds it.
+fn with_path(found: &Value, page: &Value) -> Value {
+    let mut path = Vec::new();
+    // The scope root itself has no ancestors in its scope.
+    let mut next = (found["id"] != page["scope"]).then_some(&found["parentId"]);
+    while let Some(ancestor) = next.and_then(|id| page["ancestors"].get(id.as_str()?)) {
+        let id = next.unwrap();
+        path.push(json!({"id":id,"kind":ancestor["kind"],"name":ancestor["name"]}));
+        next = ancestor.get("parentId");
+    }
+    if found["pathTruncated"] == true {
+        path.truncate(8);
+    }
+    path.reverse();
+    let mut found = found.clone();
+    found["path"] = json!(path);
+    found["matchedOn"] = page["matchedOn"].clone();
+    found
+}

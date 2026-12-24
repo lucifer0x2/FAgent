@@ -1,8 +1,8 @@
 //! Authored outline/subtree output borrows the persistent tree. Only instance
 //! child counts require an output-specific expansion; ordinary nodes are not copied.
-use super::{index::TreeIndex, instances, pagination, ReadRequest};
+use super::{index::TreeIndex, instances, pagination, tree_ocd::Outline, NodeFormat, ReadRequest};
 use crate::error::{ApiError, Result};
-use fagent_storage::{read_scope::ScopedSnapshot, NodeKind};
+use fagent_storage::{read_scope::ScopedSnapshot, Node, NodeKind};
 use serde_json::{json, Value};
 
 pub(super) fn read(
@@ -26,6 +26,20 @@ pub(super) fn read(
         return Err(ApiError::invalid("Scope node does not exist"));
     }
     let ordered = index.preorder(root);
+    let s = scoped.snapshot();
+    let response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"nodes":[],"limits":{"depth":req.depth,"nodes":req.limit.unwrap_or(200),"bytes":req.budget.unwrap_or(65536)}});
+    if name == "get_outline" && matches!(req.node_format, Some(NodeFormat::Ocd)) {
+        let outline = Outline {
+            req: &req,
+            index: &index,
+            ordered,
+            virtual_nodes: |node: &Node| {
+                let expanded = scoped.expand_instance(&node.id)?;
+                Ok(instances::virtual_nodes(node, &TreeIndex::new(&expanded)).len())
+            },
+        };
+        return outline.respond(response, offset, &scope);
+    }
     let mut entries = Vec::new();
     for (node, depth) in ordered
         .iter()
@@ -56,8 +70,6 @@ pub(super) fn read(
         }
         entries.push(("nodes".into(), value));
     }
-    let s = scoped.snapshot();
-    let response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"nodes":[],"limits":{"depth":req.depth,"nodes":req.limit.unwrap_or(200),"bytes":req.budget.unwrap_or(65536)}});
     pagination::page(
         response,
         entries,

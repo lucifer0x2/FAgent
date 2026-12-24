@@ -850,6 +850,11 @@ a page; `limit` counts lines (the page and `@in` lines above a node belong to it
 default here. Every page nests on its own: a node whose parent has no line above on that page
 goes under `@in <parentId>`.
 
+`get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
+the keys of `properties`, and an instance's component and overrides on each line. Its comments
+are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
+frame is a `frame` unless `properties` has `component`. Pages work as above.
+
 The source is data, not a script to run, but the joined pages compile: in an empty project
 with the same fonts and assets they create the same nodes, tokens and styles, when the frame
 and its masters sit on pages, no `use` stands before its master in the tree, and its links
@@ -952,6 +957,7 @@ reads: outline, subtree and context keep their schemas and responses.
 | `parentId` | One node ID; matches its direct children only (not deeper descendants). `parentId:<pageId>` with `kinds:["frame"]` lists the page's root frames. An unknown ID matches nothing. |
 | `properties` | ≤20 authored prop keys to attach to every match, same column filter as `get_subtree`; omitted means no `props`. |
 | `instances` | `reference` (default) or `expand`, as in `get_design_context`. `reference` searches authored nodes: an instance matches as itself and the virtual nodes inside it (IDs with `/`) are skipped. They are still searched when the request addresses them: a `nodeId` scope on the instance or inside it, `ids` (a virtual ID resolves), or `parentId`. `expand` searches every instance's virtual subtree. Part of cursor identity. |
+| `paths` | `shared` replaces the `path` of every match by one `ancestors` map per page, `{"<id>": {kind, name?, parentId?}}`, and `matchedOn` by one list for the page. Follow `parentId` from the match: the map holds at least its 8 nearest ancestors, or all up to the scope root (which has no `parentId` there) unless `pathTruncated`. Omitted, each match has its own `path`. |
 | `limit`, `budget`, `cursor`, `revision` | 1–200 matches per page (default 50), 1,024–65,536 bytes (default 65,536), and the usual cursor/revision. No `depth`, `theme` or `viewport`. |
 
 At least one of `kinds`, `nameContains`, `textContains`, `ids`, `parentId` is required, otherwise
@@ -996,8 +1002,8 @@ truncated, nextCursor, limits {nodes, bytes}
   only matches are inside instances, not that nothing matched.
 - Read cursors (`find_nodes`, `get_outline`, `get_subtree`, `get_design_context` and the
   `list_*` tools): a cursor binds the project, the revision, the tool and every query
-  field except `properties`, `budget`, `limit` and `revision`, which change neither the
-  entry list nor its order, so a later page may change them and still continues the
+  field except `properties`, `paths`, `waitMs`, `budget`, `limit` and `revision`, which change
+  neither the entry list nor its order, so a later page may change them and still continues the
   same read. Changing a bound field returns `INVALID_CURSOR` with that field named in
   the message and `error.field` (`kinds`, `nodeId`, `tool`, …); a commit since the
   first page returns `INVALID_CURSOR` naming both revisions, with `currentRevision`

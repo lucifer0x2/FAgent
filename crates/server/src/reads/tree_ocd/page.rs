@@ -1,22 +1,22 @@
 //! Pages of a source. Statements keep their order across pages, and each page nests on its
 //! own: a node whose parent has no line above on the page goes under `@in <parentId>`, so the
 //! pages also read as one source.
-use super::{Line, Writer};
+use super::{Entries, Line};
 use crate::error::Result;
 use crate::reads::{pagination, too_large};
 use serde_json::{json, Value};
 
 /// As `pagination::page`: every entry is consumed once and the bytes of the whole response
 /// stay within `budget`. Without `limit` the budget alone ends a page.
-pub(in crate::reads) fn page(
+pub(super) fn page(
     mut response: Value,
-    writer: &Writer,
+    entries: &dyn Entries,
     offset: usize,
     limit: Option<usize>,
     budget: usize,
     scope: &str,
 ) -> Result<Value> {
-    if offset > writer.items.len() {
+    if offset > entries.len() {
         return Err(pagination::invalid());
     }
     response["truncated"] = json!(false);
@@ -30,7 +30,7 @@ pub(in crate::reads) fn page(
     let mut open: Vec<String> = Vec::new();
     let (mut added, mut next) = (0, offset);
     while limit.is_none_or(|limit| next - offset < limit) {
-        let Some(entry) = writer.entry(next)? else {
+        let Some(entry) = entries.entry(next)? else {
             break;
         };
         let (text, nested) = match &entry.line {
@@ -47,10 +47,7 @@ pub(in crate::reads) fn page(
         }
         if base + added + grow + pagination::cursor(scope, next + 1).len() - 3 > budget {
             if next == offset {
-                let id = entry
-                    .line
-                    .as_ref()
-                    .and_then(|l| l.place.as_ref()?.id.clone());
+                let id = entry.line.as_ref().and_then(|line| line.id.clone());
                 let (field, value) = match entry.item {
                     Some((field, item)) => (field, item),
                     None => ("source".to_owned(), json!({"id":id,"line":text})),
@@ -74,7 +71,7 @@ pub(in crate::reads) fn page(
         next += 1;
     }
     response["source"] = json!(source);
-    if next < writer.items.len() {
+    if next < entries.len() {
         response["truncated"] = json!(true);
         response["nextCursor"] = json!(pagination::cursor(scope, next));
     }
@@ -83,16 +80,16 @@ pub(in crate::reads) fn page(
 
 /// `line` with its indentation under the open lines, and what is open after it.
 fn place(line: &Line, open: &[String]) -> (String, Vec<String>) {
-    let Some(place) = &line.place else {
-        return (format!("{}\n", line.text), Vec::new());
-    };
     let mut text = String::new();
-    let mut nested = match open.iter().position(|id| *id == place.parent) {
-        Some(at) => open[..=at].to_vec(),
-        None => {
-            text = format!("{}\n", place.open);
-            vec![place.parent.clone()]
-        }
+    let mut nested = match &line.parent {
+        None => Vec::new(),
+        Some(parent) => match open.iter().position(|id| *id == parent.id) {
+            Some(at) => open[..=at].to_vec(),
+            None => {
+                text = format!("{}\n", parent.open);
+                vec![parent.id.clone()]
+            }
+        },
     };
     for (i, part) in line.text.lines().enumerate() {
         let depth = nested.len() + usize::from(i > 0);
@@ -100,6 +97,6 @@ fn place(line: &Line, open: &[String]) -> (String, Vec<String>) {
         text.push_str(part);
         text.push('\n');
     }
-    nested.extend(place.id.clone());
+    nested.extend(line.id.clone());
     (text, nested)
 }

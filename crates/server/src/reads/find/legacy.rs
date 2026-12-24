@@ -138,15 +138,19 @@ pub(super) fn read(s: &Snapshot, req: ReadRequest) -> Result<Value> {
     let budget = req.budget.unwrap_or(65536);
     let mut response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"criteria":echo(&req),"scannedNodes":scanned.len(),"totalMatches":entries.len(),"nodes":[],"limits":{"nodes":limit,"bytes":budget}});
     super::skipped(&mut response, skipped);
-    let mut page = pagination::page(
-        response,
-        entries,
-        offset,
-        limit,
-        budget - RENAME_BYTES,
-        &scope,
-    )
-    .map_err(super::super::too_large::as_matches)?;
+    let budget = budget - RENAME_BYTES;
+    let page = if req.paths == Some(super::Paths::Shared) {
+        super::share(&mut response, &req);
+        let mut matches = super::page::Matches::new(offset, limit, budget);
+        matches.shared = true;
+        for (_, value) in entries {
+            matches.push(|| value)?;
+        }
+        matches.finish(response, &scope)
+    } else {
+        pagination::page(response, entries, offset, limit, budget, &scope)
+    };
+    let mut page = page.map_err(super::super::too_large::as_matches)?;
     let matches = page.as_object_mut().and_then(|o| o.remove("nodes"));
     page["matches"] = matches.unwrap_or_else(|| json!([]));
     Ok(page)
@@ -165,7 +169,7 @@ fn entry(
     let cut = chain.len().saturating_sub(PATH_MAX);
     let path: Vec<_> = chain[cut..]
         .iter()
-        .map(|n| json!({"id":n.id,"kind":n.kind,"name":n.props["name"]}))
+        .map(|n| super::step(n, root, req))
         .collect();
     let mut value = json!({"id":node.id,"kind":node.kind,"name":node.props["name"],"parentId":node.parent_id,"depth":depth,"path":path,"matchedOn":matched_on});
     if cut > 0 {

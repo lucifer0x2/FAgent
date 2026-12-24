@@ -9,6 +9,7 @@
 //! place in the tree.
 mod facts;
 mod items;
+mod outline;
 mod page;
 mod resolve;
 #[cfg(test)]
@@ -59,6 +60,13 @@ pub(super) struct Writer<'a> {
     items: Vec<items::Item<'a>>,
 }
 
+/// The entries of a read, by offset.
+trait Entries {
+    fn len(&self) -> usize;
+    /// `None` past the end.
+    fn entry(&self, offset: usize) -> Result<Option<Entry>>;
+}
+
 /// One entry: a statement of the source, an item of a response array, or both when the
 /// statement is only a comment that points at the item.
 struct Entry {
@@ -69,16 +77,17 @@ struct Entry {
 struct Line {
     /// The statement and its comment. Further lines are comments about its virtual children.
     text: String,
-    /// Where it nests; `None` for tokens and styles.
-    place: Option<Place>,
+    /// The node that later lines may nest under; `None` for tokens, styles and a line that is
+    /// only a comment.
+    id: Option<String>,
+    /// `None` at the root of the source.
+    parent: Option<Parent>,
 }
 
-struct Place {
-    parent: String,
-    /// The line that opens `parent` when no line above on this page does.
+struct Parent {
+    id: String,
+    /// The line that opens it when no line above on this page does.
     open: String,
-    /// The node's ID; `None` when the line is only a comment, so nothing nests under it.
-    id: Option<String>,
 }
 
 impl<'a> Writer<'a> {
@@ -116,14 +125,16 @@ impl<'a> Writer<'a> {
         let Some(line) = entry.line else {
             return Ok(entry.item);
         };
-        let open = line.place.map_or(String::new(), |place| place.open);
+        let open = line.parent.map_or(String::new(), |parent| parent.open);
         let item = entry.item.map_or(Value::Null, |(_, item)| item);
         Ok(Some(("source".into(), json!([open, line.text, item]))))
     }
 }
 
-/// Turns the start of a design context into this form: `source` instead of the arrays it
-/// replaces, and no echo of request fields.
+pub(super) use outline::Outline;
+
+/// Turns the start of a response into this form: `source` instead of the arrays it replaces,
+/// and no echo of request fields.
 pub(super) fn declare(response: &mut Value) {
     if let Some(fields) = response.as_object_mut() {
         fields.remove("nodes");
@@ -133,6 +144,11 @@ pub(super) fn declare(response: &mut Value) {
     }
     response["nodeFormat"] = json!(FORMAT);
     response["source"] = json!("");
+}
+
+/// The comment in place of a node that no line can say.
+fn elsewhere(id: &str) -> String {
+    format!("// {id} is in nodes: OCD cannot say it")
 }
 
 /// Whether an entry of a JSON context keeps its own array here.

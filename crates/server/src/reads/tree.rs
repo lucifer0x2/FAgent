@@ -6,7 +6,7 @@ use crate::error::{ApiError, Result};
 use crate::node_rows;
 use fagent_storage::{
     read_scope::{ReadScope, ScopedSnapshot},
-    NodeKind, SharedSnapshot,
+    Node, NodeKind, SharedSnapshot,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -157,6 +157,15 @@ pub(super) fn read_scoped(
         ));
     }
     let mut response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"nodes":[],"limits":{"depth":req.depth,"nodes":req.limit.unwrap_or(200),"bytes":req.budget.unwrap_or(65536)}});
+    if name == "get_outline" && matches!(req.node_format, Some(NodeFormat::Ocd)) {
+        let outline = tree_ocd::Outline {
+            req: &req,
+            index,
+            ordered,
+            virtual_nodes: |node: &Node| Ok(instances::virtual_nodes(node, &expanded_index).len()),
+        };
+        return outline.respond(response, offset, &scope);
+    }
     if rows {
         response["nodeFormat"] = json!(node_rows::FORMAT);
         response["nodeColumns"] = json!(node_rows::COLUMNS);

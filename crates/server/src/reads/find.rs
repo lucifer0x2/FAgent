@@ -11,9 +11,18 @@ use crate::error::{ApiError, Result};
 use criteria::Criteria;
 use fagent_storage::{
     read_scope::{ReadScope, ScopedSnapshot},
-    NodeKind, SharedSnapshot,
+    Node, NodeKind, SharedSnapshot,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+
+/// How matches say where they are; absent, each one has its own `path`.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Paths {
+    /// One `ancestors` map per page, followed through `parentId`.
+    Shared,
+}
 
 const RENAME_BYTES: usize = "matches".len() - "nodes".len();
 
@@ -53,6 +62,7 @@ fn read_scoped(scoped: &ScopedSnapshot<'_>, req: ReadRequest) -> Result<(Value, 
     let limit = req.limit.unwrap_or(50);
     let budget = req.budget.unwrap_or(65536);
     let mut matches = page::Matches::new(offset, limit, budget - RENAME_BYTES);
+    matches.shared = req.paths == Some(Paths::Shared);
     let mut work = Work::default();
     let in_instance = root.is_some_and(|id| {
         id.contains('/')
@@ -96,6 +106,9 @@ fn read_scoped(scoped: &ScopedSnapshot<'_>, req: ReadRequest) -> Result<(Value, 
     }
     let mut response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"criteria":entry::echo(&req),"scannedNodes":work.visited,"totalMatches":matches.total,"nodes":[],"limits":{"nodes":limit,"bytes":budget}});
     skipped(&mut response, work.skipped_instance_matches);
+    if matches.shared {
+        share(&mut response, &req);
+    }
     let mut response = matches
         .finish(response, &scope)
         .map_err(super::too_large::as_matches)?;
@@ -121,6 +134,31 @@ fn skipped(response: &mut Value, count: usize) {
     if count > 0 {
         response["skippedInstanceMatches"] = json!(count);
     }
+}
+
+/// One ancestor of a match's path. A shared path also links it to its own parent, up to the
+/// scope root.
+fn step(node: &Node, root: Option<&str>, req: &ReadRequest) -> Value {
+    let mut step = json!({"id":node.id,"kind":node.kind,"name":node.props["name"]});
+    if req.paths == Some(Paths::Shared) && root != Some(&node.id) && node.parent_id.is_some() {
+        step["parentId"] = json!(node.parent_id);
+    }
+    step
+}
+
+/// The parts of a shared-path response that every match has in common. Criteria are ANDed, so
+/// each match satisfies all of them.
+fn share(response: &mut Value, req: &ReadRequest) {
+    let requested = [
+        ("name", req.name_contains.is_some()),
+        ("text", req.text_contains.is_some()),
+        ("kind", req.kinds.is_some()),
+        ("id", req.ids.is_some()),
+        ("parent", req.parent_id.is_some()),
+    ];
+    let requested = requested.iter().filter(|(_, on)| *on);
+    response["matchedOn"] = requested.map(|(name, _)| *name).collect();
+    response["ancestors"] = json!({});
 }
 
 fn visit(
