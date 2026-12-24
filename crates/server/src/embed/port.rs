@@ -134,8 +134,9 @@ async fn viewer_response(address: SocketAddr) -> Option<Vec<u8>> {
     }
 }
 
-/// A current server names itself; an older one is recognized by its `readOnly` flag.
-pub(crate) fn fagent_info(viewer: &Value) -> Option<FagentInfo> {
+/// The server behind a `GET /api/v1/viewer` body, or `None` when it is not a FAgent one. A
+/// current server names itself; an older one is recognized by its `readOnly` flag.
+pub fn fagent_info(viewer: &Value) -> Option<FagentInfo> {
     if let Some(server) = viewer.get("server") {
         return (server["name"] == SERVER_NAME).then(|| FagentInfo {
             version: server["version"].as_str().map(str::to_owned),

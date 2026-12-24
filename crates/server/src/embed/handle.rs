@@ -103,10 +103,19 @@ impl ServerHandle {
     ///    open) and waits briefly for the connections to close;
     /// 3. aborts the accept loop if connections are still open.
     ///
+    /// Then it closes the MCP sessions, which otherwise keep the `AppState` and its storage
+    /// until their idle timeout.
+    ///
     /// The port is closed when this returns. An error is the listener's own (an accept error or
     /// a panic). Render jobs are stopped separately (`AppState::stop_jobs`). `fagent-server`
     /// does not use this: on Ctrl-C it begins shutdown and exits after the grace period.
     pub async fn stop(mut self) -> io::Result<Stopped> {
+        let stopped = self.end().await;
+        self.state.close_mcp_sessions().await;
+        stopped
+    }
+
+    async fn end(&mut self) -> io::Result<Stopped> {
         self.state.begin_shutdown();
         if let Ok(served) = tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
             return drained(served);

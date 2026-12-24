@@ -17,11 +17,8 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use rmcp::transport::streamable_http_server::{
-    session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
-};
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::{json, Value};
-use std::sync::Arc;
 
 pub fn router(state: AppState) -> Router {
     let mcp_state = state.clone();
@@ -32,7 +29,7 @@ pub fn router(state: AppState) -> Router {
         .with_cancellation_token(state.mcp_token());
     let service = StreamableHttpService::new(
         move || Ok(Mcp(mcp_state.clone())),
-        Arc::new(LocalSessionManager::default()),
+        state.mcp_sessions.clone(),
         config,
     );
     viewer_routes(&state)
