@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 /// Returns the ID of the first.
 pub fn seed(storage: &Storage, screens: usize) -> String {
     let project = storage.create_project("storefront", "Storefront").unwrap();
-    storage.create_project("brand-kit", "Thương hiệu").unwrap();
+    storage.create_project("brand-kit", "Café kit").unwrap();
     let (width, height) = (64u32, 64u32);
     let mut image = Vec::new();
     let mut encoder = png::Encoder::new(&mut image, width, height);
@@ -54,7 +54,7 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
             json!({"name":name,"width":width,"height":720,"fill":"#f5f7fa",
                 "layout":{"mode":"column","padding":32,"gap":20}}),
         ));
-        let heading = format!("Xin chào, storefront {}", screen + 1);
+        let heading = format!("Crème brûlée, screen {}", screen + 1);
         operations.push(text(&format!("{id}-title"), &id, &heading, 28, "#1267d6"));
         for card in 0..3 {
             operations.push(node(

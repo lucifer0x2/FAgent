@@ -166,6 +166,7 @@ PR #5 (not rerun since). Method and the backend and viewer benchmarks:
 | MCP tools, HTTP API, jobs, SSE, public viewer | [docs/SERVER.md](docs/SERVER.md) |
 | Viewer ↔ HTTP API contract and data types | [docs/CONTRACT.md](docs/CONTRACT.md) |
 | Browser viewer, Vello engine, All pages, motion preview | [docs/VIEWER.md](docs/VIEWER.md) |
+| Native desktop app (macOS, in development) | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | Tokens, aliases and themes | [docs/RESOLUTION.md](docs/RESOLUTION.md) |
 | Components and instances | [docs/COMPONENTS.md](docs/COMPONENTS.md) |
 | Fonts | [docs/FONTS.md](docs/FONTS.md) |
