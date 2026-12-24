@@ -79,7 +79,7 @@ impl Encoder<'_> {
         let n = &self.nodes[i];
         let mut how = self.shadows();
         let mut held = Held::Nothing;
-        let cut = self.cut.filter(|_| self.is_cut(i));
+        let cut = self.cut.filter(|&clip| self.reaches(i, clip));
         if let Some(clip) = cut {
             let layered = !shadow::are_direct(n, c, alpha, false, how);
             // A clip without round corners cuts them by ending the area they are drawn in.
@@ -120,7 +120,7 @@ impl Encoder<'_> {
         layered: bool,
         area: impl FnOnce(&mut Self) -> Rect,
     ) -> Held {
-        let Some(clip) = self.cut.filter(|_| self.is_cut(i)) else {
+        let Some(clip) = self.cut.filter(|&clip| self.reaches(i, clip)) else {
             return Held::Nothing;
         };
         let area = area(self);
@@ -151,8 +151,11 @@ impl Encoder<'_> {
         }
     }
 
-    fn is_cut(&self, i: usize) -> bool {
-        self.prepared.clips(self.nodes).is_cut(i)
+    /// Whether node `i` paints anything in the pixels of the edge of `clip`, or outside.
+    fn reaches(&self, i: usize, clip: usize) -> bool {
+        let extent = self.prepared.extents[i];
+        let extent = image::placeholder_box(&self.nodes[i]).map_or(extent, |p| extent.union(p));
+        self.seen.cuts(extent, Shape::of(&self.nodes[clip]))
     }
 
     fn own_extent(&mut self, n: &SceneNode) -> Rect {
