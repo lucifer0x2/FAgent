@@ -25,7 +25,7 @@ pub enum Row {
     /// Values one after the other.
     Change {
         label: String,
-        steps: Vec<String>,
+        steps: Vec<Shown>,
         note: String,
     },
     /// Text over several lines, under its label when it has one.
@@ -256,11 +256,7 @@ impl Reader<'_> {
         if let (Some(x), Some(y)) = (at("x"), at("y")) {
             self.props.remove("x");
             self.props.remove("y");
-            let notes: Vec<_> = [x.note, y.note].into_iter().flatten().collect();
-            let position = Shown {
-                text: format!("{}, {} px", x.text, y.text),
-                note: (!notes.is_empty()).then(|| notes.join("\n")),
-            };
+            let position = Shown::list(&[x, y], " px");
             return self.rows.push(Row::value("Position", position));
         }
         self.row("x", "X", |v| values.number(v, " px"));
@@ -303,7 +299,7 @@ impl Reader<'_> {
             let sides = [side("x")?, side("y")?, side("width")?, side("height")?];
             Some(Shown {
                 note: Some(format!("x, y, width, height: {}", sides.join(", "))),
-                text: sides.join(", "),
+                ..sides.join(", ").into()
             })
         });
         self.section("Image")
@@ -375,12 +371,12 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
         Some(sides) => {
             let sides: Option<Vec<_>> = sides.iter().map(|side| values.paint(side)).collect();
             let sides = sides?;
-            let names: Vec<_> = sides.iter().map(|side| side.text.as_str()).collect();
+            let swatch = sides.first()?.swatch.clone();
+            let shown: Vec<_> = sides.into_iter().map(|side| side.shown).collect();
             Paint {
-                swatch: sides.first()?.swatch.clone(),
-                text: names.join(", "),
+                swatch,
+                shown: Shown::list(&shown, ""),
                 opacity: None,
-                note: None,
             }
         }
         None => values.paint(color)?,
@@ -407,7 +403,7 @@ fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Opti
         None => Some("0".into()),
     };
     if layer.contains_key("x") || layer.contains_key("y") {
-        let offset = format!("{}, {} px", side("x")?.text, side("y")?.text);
+        let offset = Shown::list(&[side("x")?, side("y")?], " px");
         rows.push(Row::value("Offset", offset));
     }
     for (key, label) in [("blur", "Blur"), ("spread", "Spread")] {

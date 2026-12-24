@@ -94,7 +94,9 @@ pub fn width(painter: &Painter, text: &str, style: &Type) -> f32 {
 }
 
 pub fn icon(painter: &Painter, center: Pos2, icon: Icon, size: f32, color: Color32) {
-    let galley = painter.layout_no_wrap(icon.glyph().into(), fonts::icons(size), color);
+    // Whole sizes keep the glyph in the middle of its line.
+    let font = fonts::icons((size * icon.share()).round());
+    let galley = painter.layout_no_wrap(icon.glyph().into(), font, color);
     painter.galley(center - galley.size() / 2.0, galley, color);
 }
 
@@ -158,8 +160,14 @@ pub fn hit(
     name: &str,
 ) -> Response {
     let id: Id = ui.scope_id().with(("hit", salt));
+    hit_as(ui, rect, id, Sense::click(), role, name)
+}
+
+/// [`hit`] with its own ID and sense: one of many rows takes clicks without a stop for the Tab
+/// key.
+pub fn hit_as(ui: &Ui, rect: Rect, id: Id, sense: Sense, role: Role, name: &str) -> Response {
     let enabled = ui.is_enabled();
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, sense);
     response.widget_info(|| WidgetInfo::labeled(role, enabled, name));
     if response.has_focus() {
         let ring = Stroke::new(2.0, theme::ACCENT.gamma_multiply(0.6));
