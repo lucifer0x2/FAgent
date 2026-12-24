@@ -37,6 +37,7 @@ mod tree_resources;
 mod tree_work;
 mod viewports;
 use crate::{error::Result, state::AppState};
+use fagent_storage::SharedSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -164,6 +165,23 @@ pub(crate) async fn snapshot_at<T>(
         }
     }
     past(state, project, revision).await.map(At::Past)
+}
+
+/// The read capability of exactly `revision` for a render: the reader view when it is the
+/// latest one, else the snapshot storage rebuilds within its window (Task 39). Both give
+/// the same job identity, so a past render reuses the job made when it was current.
+pub(crate) async fn shared_at(
+    state: &AppState,
+    project: &str,
+    revision: u64,
+) -> Result<SharedSnapshot> {
+    let id = project.to_owned();
+    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
+    let at = snapshot_at(state, project, revision, latest, |s| s.snapshot.revision);
+    Ok(match at.await? {
+        At::Latest(shared) => shared,
+        At::Past(snapshot) => SharedSnapshot::past(snapshot),
+    })
 }
 
 /// The full snapshot at `revision`, rebuilt by storage, or the error naming the usable

@@ -477,23 +477,31 @@ Scene is opt-in (`src/render_response.rs`): the MCP response is the job record w
 
 Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted only with `jobId`; on the enqueue form, or out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. The project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; the context read itself still never waits. The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
 
-## Inspecting a render job: `inspect_layout`
+## Inspecting a scene: `inspect_layout`
+
+`inspect_layout` takes one of two argument shapes; as for `render_frame`, the published
+schema is their flat union and a call that mixes them returns `INVALID_REQUEST`.
 
 ```json
+{"projectId":"p_example","revision":7,"frameId":"home","viewport":{"width":390,"height":844}}
 {"projectId":"p_example","jobId":"j_…","sceneKey":"…","fields":["bounds"],"limit":100}
 ```
 
+The first shape is one call instead of a render, a poll and a read (see "A frame in one
+call"). The second reads an existing job at once and answers with node objects.
+
 | Field | Meaning |
 | --- | --- |
-| `projectId`, `jobId`, `sceneKey` | Required; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `jobId`, `sceneKey` | The second shape; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `revision`, `frameId`, `viewport` | The first shape, with optional `theme`, `state` (as in `render_frame`) and `waitMs` (0–10,000, default 10,000). |
 | `nodeIds` | Optional, ≤200 IDs; only those scene nodes are returned (unknown IDs are ignored). |
 | `fields` | 1–2 of `bounds`, `lines`; default both. Order and duplicates do not matter. Every node always has `id`. |
 | `limit` | 1–200 nodes per page, default 200. |
-| `budget` | 1,024–65,536 bytes of `structuredContent` per page. **Omitted means no byte cap**, which is the v1 behaviour. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
-| `cursor` | `nextCursor` of the previous page; repeat `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
+| `budget` | 1,024–65,536 bytes of `structuredContent` per page. With a job, **omitted means no byte cap**, which is the v1 behaviour; with a frame it means 65,536. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
+| `cursor` | `nextCursor` of the previous page; repeat the scene arguments and `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
 | `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items, counted together: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
 
-Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
+Response with a job: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
 scene order; following `nextCursor` returns every selected node exactly once.
 A `visible:false` node (or a descendant of one, below the scene root) takes no layout space:
@@ -501,10 +509,10 @@ it is reported with `hidden: true`, zero-size `bounds` at its parent's origin an
 `get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
 fails with `EMPTY_BOUNDS`.
 
-- A call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
+- A job call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
   `truncated:true` and drop the rest; it now also returns `nextCursor`.
-- The cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
+- With a job, the cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
   returns `INVALID_CURSOR`. `fields`, `limit` and `budget` shape each page, not the node
   list, so a later page may change them (before FB-38 they were bound too). It does not bind a
   revision: the job's scene is immutable, so commits after the render do not invalidate it.
@@ -512,6 +520,47 @@ fails with `EMPTY_BOUNDS`.
   must restart from a new render.
 - `diagnostics` is repeated on every page. `fields:["bounds"]` drops the text line lists;
   on the stacks sample it is ~25% smaller per viewport (`TASK07-REPORT.md`, 07B).
+
+### A frame in one call
+
+With `revision`, `frameId` and `viewport` the call takes any job that already holds this
+scene (a render at any scale, a commit's prerender, a past render), else makes one in the
+requested queue tier, waits up to `waitMs` and returns the first page as rows:
+
+```json
+{"schemaVersion":2,"projectId":"p_example","revision":7,"jobId":"job_…","sceneKey":"…","status":"ready",
+ "provenance":{"frameId":"home","viewport":{"width":390.0,"height":844.0},"theme":"default","state":"default"},
+ "imageUrl":"http://127.0.0.1:3847/api/v1/jobs/job_…/image",
+ "effectiveTheme":"default",
+ "nodeColumns":["id","x","y","width","height","lines","extra"],
+ "lineColumns":["text","x","y","width","inkX","inkY","inkWidth","inkHeight"],
+ "nodes":[["home",0,0,390,844],
+          ["title",16,24,120.5,28,[["Hello",0,21.375,50.203,0.5,-14.25,49,15]]],
+          ["hint",16,60,0,0,[],{"hidden":true}]],
+ "diagnostics":[],"truncated":false}
+```
+
+- It says what the job form says, each thing once. A line's `x` and `y` (its baseline) are
+  relative to the node and `ink…`, the measured glyph extent, to that `x` and `y` (the
+  `inkBounds` of the job form). `extra` holds `hidden: true` and an `effectiveTheme` other
+  than the frame's, which stands once at the top. A row ends where nothing follows: no `extra`, no lines.
+- Overflow items leave out `sourceSceneKey` and `scope`, the summary also `provenance`, and a
+  `message` stands only on the first item it applies to. Codes, severities, counts, totals,
+  `diagnosticsPage` and the diagnostics share of `budget` are those of the job form.
+- Numbers are rounded to 0.001 px. Boxes lie on a 1/64 px (0.0156) grid, so a rounded value
+  still names one grid position, and the distance between two edges added up from rows is off
+  by at most 0.002 px: an overflow of one grid step, and so one of a pixel, neither disappears
+  nor appears. Diagnostics are computed from the exact values.
+- `status:"pending"` (no `nodes`): the wait ended first. The same call goes on waiting for the
+  same job, and `jobId` with `sceneKey` also work in the job form and in `render_frame`.
+- `status:"failed"` (no `nodes`) has the job's `error`; the next call tries again.
+- A scene whose PNG could not be painted is `ready` with `imageError` instead of `imageUrl`,
+  and with the `readiness` entries that are not ready. It is not computed again.
+- `revision` is exact: the latest one or one within the rewind window, whatever is committed
+  meanwhile. The cursor binds the arguments, not the job, so the next page is also right after
+  a commit or once the job was evicted (its scene is then computed again).
+
+A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
 
 ## Exporting node images: `export_nodes`
 
