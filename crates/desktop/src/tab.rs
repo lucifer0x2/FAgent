@@ -2,7 +2,7 @@
 //! was hidden or another tab was in front (page, camera, selection). No GPU types here.
 use crate::{
     backend::Live,
-    board::{fit_frame_board, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    board::{fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
     layers::Layers,
     session::SavedTab,
 };
@@ -16,6 +16,9 @@ mod steering;
 
 use steering::Steering;
 pub use steering::LABEL_ROOM;
+
+/// Packing frames into free space, as the web viewer does, is off for now (owner's decision).
+const ARRANGE: Arrange = Arrange::Rows;
 
 /// Where a node is drawn on the board, scene px.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,7 +168,7 @@ impl Tab {
     /// Puts the page's frames on the board at their shown sizes.
     fn place(&mut self) {
         let frames = self.page().map_or(&[][..], |page| &page.frames);
-        self.board = fit_frame_board(frames, |frame| self.loader.height(frame));
+        self.board = fit_frame_board(frames, ARRANGE, |frame| self.loader.height(frame));
         self.model.set_layout(self.board.frames.clone());
         self.content += 1;
     }

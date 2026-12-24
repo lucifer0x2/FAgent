@@ -294,6 +294,7 @@ const SHOTS: &[&str] = &[
     "inspector-paint",
     "inspector-hidden",
     "layers",
+    "frames",
     "projects-menu",
     "settings",
     "settings-postgres",
@@ -429,6 +430,14 @@ fn main() {
         window.click(150.0, 105.0);
         window.save(path("projects-menu"));
         window.click(150.0, 105.0);
+    }
+    if wanted("frames") {
+        // Frames of several sizes, in rows.
+        let page = window.core.tabs[tab].page().map(|page| page.id.clone());
+        window.core.tabs[tab].show_page("home");
+        window.until("the page loads", loaded);
+        window.save(path("frames"));
+        window.core.tabs[tab].show_page(&page.unwrap());
     }
     settings_page(&mut window, &settings, &wanted, &path);
 
