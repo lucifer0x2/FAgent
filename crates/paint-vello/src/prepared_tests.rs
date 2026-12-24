@@ -2,8 +2,8 @@
 //! colors and paths equal what the encoder would build, and drawing through one
 //! `Prepared` many times is byte-identical to a fresh encode at every scale.
 use crate::color;
-use crate::encode::{MISSING_FONT_INK, MISSING_IMAGE_INK, PLACEHOLDER_BACKGROUND};
 use crate::geometry;
+use crate::image::{MISSING_FONT_INK, MISSING_IMAGE_INK, PLACEHOLDER_BACKGROUND};
 use crate::tests::{node, scene};
 use crate::{
     encode, encode_prepared, pixmap_source, EncodeOptions, PaintScene, Prepared, Resources, Shadows,

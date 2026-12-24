@@ -5,7 +5,7 @@ use crate::color;
 use crate::painter::{GlyphRun, Painter};
 use crate::resources::Font;
 use fagent_layout::SceneNode;
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::kurbo::{Affine, Rect, Vec2};
 use vello_common::peniko::Color;
 
 /// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed.
@@ -69,6 +69,24 @@ pub(crate) fn paint<P: Painter>(
     }
     p.set_transform(camera);
     drawn
+}
+
+/// Everything [`paint`] covers, scene px.
+pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
+    let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
+    let lines = n.lines.iter().filter_map(|l| {
+        let origin = Vec2::new(bx + f64::from(l.x), by + f64::from(l.y));
+        let ink = font.ink(&l.text, n.font_size, n.letter_spacing);
+        let rule = n.decoration.as_ref().map(|d| {
+            // `paint` rounds the offset by half a px at most.
+            let y = f64::from(d.offset) - 1.0;
+            Rect::new(0.0, y, f64::from(l.width), y + f64::from(d.thickness) + 2.0)
+        });
+        let both = ink.into_iter().chain(rule).reduce(|a, b| a.union(b))?;
+        Some(both + origin)
+    });
+    let none = Rect::from_origin_size((bx, by), (0.0, 0.0));
+    lines.reduce(|a, b| a.union(b)).unwrap_or(none)
 }
 
 /// Level-of-detail stand-in for text too small to read: one bar per line over the

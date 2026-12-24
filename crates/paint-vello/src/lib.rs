@@ -5,6 +5,7 @@ mod card;
 mod color;
 mod cull;
 mod dash;
+mod direct;
 mod encode;
 #[cfg(feature = "export")]
 pub mod export;
@@ -12,6 +13,7 @@ mod geometry;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod groups;
+mod image;
 mod lod;
 mod painter;
 mod prepared;
@@ -36,6 +38,8 @@ pub use shadow::Shadows;
 pub use vello_common;
 #[cfg(all(test, feature = "cpu"))]
 mod dash_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod direct_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]
