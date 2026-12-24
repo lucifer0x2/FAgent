@@ -53,9 +53,11 @@ pub fn operation_errors(operations: &[Value]) -> Vec<crate::ApiError> {
 }
 /// The errors of a batch tool's other fields, one per field.
 pub fn field_errors(tool: &str, args: &Value) -> Vec<crate::ApiError> {
-    let tool = catalog().0.iter().find(|t| t.name == tool);
-    let schema = tool.map(|t| Value::Object((*t.input_schema).clone()));
-    batch::field_errors(&schema.unwrap_or_default(), args)
+    let schema = match tool {
+        "apply_batch_file" => batch::file(),
+        _ => batch::inline(),
+    };
+    batch::field_errors(&schema, args)
 }
 pub fn tools() -> Vec<Tool> {
     catalog().0.clone()
@@ -78,7 +80,8 @@ pub fn object(properties: Value, required: &[&str]) -> Value {
 }
 /// A schema as `tools/list` shows it when its IDs, cursors and theme name are only ever copied
 /// from an earlier result: without the length and pattern that matter to a caller choosing an ID. The
-/// strict form stays what `validate` enforces, and its error names the field.
+/// strict form stays what `validate` enforces, and its error names the field and the rule. The
+/// connect text says once which characters an ID has.
 fn copied(mut schema: Value) -> Value {
     let any = json!({"type":"string"});
     for key in [
@@ -280,5 +283,67 @@ mod tests {
         shown["properties"]["nodeIds"] = strict["properties"]["nodeIds"].clone();
         shown["properties"]["theme"] = strict["properties"]["theme"].clone();
         assert_eq!(shown, strict);
+    }
+
+    /// A published schema that takes any string for an ID says nothing about its characters:
+    /// the connect text does, and so does the error of a value the strict form rejects.
+    #[test]
+    fn what_a_published_schema_leaves_out_is_told_on_connect_and_by_the_error() {
+        assert!(crate::instructions::CONNECT.contains("IDs (A-Za-z0-9_-)"));
+        let any = json!({"type":"string"});
+        let mut loose = 0;
+        for tool in tools() {
+            let strict = &catalog().1[tool.name.as_ref()];
+            let forms = strict["oneOf"].as_array();
+            let forms = forms.map_or(std::slice::from_ref(strict), Vec::as_slice);
+            for (name, shown) in tool.input_schema["properties"].as_object().unwrap() {
+                let rule = forms
+                    .iter()
+                    .find_map(|f| f["properties"].get(name))
+                    .unwrap();
+                let (at, shown, inner) = match shown.get("items") {
+                    Some(items) => (format!("{name}[0]"), items, &rule["items"]),
+                    None => (name.clone(), shown, rule),
+                };
+                if *shown != any || *inner == any {
+                    continue;
+                }
+                loose += 1;
+                let (bad, reason) = match inner["pattern"].as_str() {
+                    Some(pattern) => ("a b".to_owned(), format!("must match {pattern}")),
+                    None => {
+                        let max = &inner["maxLength"];
+                        (
+                            "x".repeat(2000),
+                            format!("must have at most {max} characters"),
+                        )
+                    }
+                };
+                let sent = if at == *name {
+                    json!(bad)
+                } else {
+                    json!([bad])
+                };
+                let error = validation::validate_field(rule, &sent, name).unwrap_err();
+                assert_eq!(error.0.field, Some(at), "{}", tool.name);
+                assert!(error.0.message.ends_with(&reason), "{}", error.0.message);
+            }
+        }
+        assert!(loose > 10, "{loose} loosened fields");
+        // The whole call is checked in the strict form.
+        let args = json!({"projectId":"p","jobId":"j","sceneKey":"k","nodeIds":["a","a b"]});
+        let error = validate("inspect_layout", &args).unwrap_err();
+        assert_eq!(error.0.field.as_deref(), Some("nodeIds[1]"));
+    }
+
+    #[test]
+    fn every_bad_field_of_a_batch_is_told_though_its_published_schema_takes_it() {
+        let args =
+            json!({"projectId":"a b","idempotencyKey":"k","pageIds":["p","p 2"],"preview":1});
+        for tool in ["apply_batch", "apply_batch_file"] {
+            let errors = field_errors(tool, &args);
+            let fields: Vec<_> = errors.iter().filter_map(|e| e.0.field.as_deref()).collect();
+            assert_eq!(fields, ["pageIds[1]", "preview", "projectId"], "{tool}");
+        }
     }
 }

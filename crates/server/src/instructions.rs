@@ -23,8 +23,8 @@ before copying trees. One text node per paragraph or label, with its real copy; 
 size and line height, its own or from a text style. A wrong key fails with allowedKeys and a \
 suggestion.
 
-Commits: choose node IDs yourself and one idempotencyKey per batch. Send the batch directly: an \
-invalid one commits nothing and leaves its key unused, so fix all it reports (otherErrors too) \
+Commits: choose node IDs (A-Za-z0-9_-) yourself and one idempotencyKey per batch. Send the \
+batch directly: an invalid one commits nothing and leaves its key unused, so fix all it reports (otherErrors too) \
 and call again. After a lost response resend the same body and key. After success use \
 committedRevision and the result; do not read back what you wrote. dryRun:true lists what a \
 destructive or uncertain edit would change, without committing. Send expectedRevision from the \
