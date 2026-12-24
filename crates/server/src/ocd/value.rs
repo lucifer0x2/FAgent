@@ -111,8 +111,17 @@ fn id_path(text: &str) -> bool {
     })
 }
 
-/// A resource or node ID: letters, digits, `_` and `-`.
+/// The longest ID a project takes.
+const MAX_ID: usize = 128;
+
+/// A resource or node ID: up to [`MAX_ID`] letters, digits, `_` and `-`. Every line under a
+/// node repeats its ID, so one that is too long is refused before the first of them.
 pub fn id(token: &Token) -> Result<String> {
+    if token.text.len() > MAX_ID {
+        let start: String = token.text.chars().take(20).collect();
+        let message = format!("The ID starting with `{start}` is too long; use up to {MAX_ID} letters, digits, _ and -");
+        return Err(token.error(message));
+    }
     let valid = !token.text.is_empty()
         && token
             .text

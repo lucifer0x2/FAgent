@@ -151,6 +151,46 @@ fn nodes_added_to_a_master_under_in_are_its_descendants() {
     assert_eq!(ops(page)[1]["props"]["overrides"]["a"]["text"], "1");
 }
 
+/// What a move or a copy brings to a master of the source is not known here, so storage checks
+/// the targets.
+#[test]
+fn a_master_that_a_node_joined_takes_any_target() {
+    let master = "page#p\n  comp#m 10x10\n    frame#box 5x5\n";
+    for joined in [
+        "@move b m",
+        "@move b box",
+        "@dup b copy- m",
+        "@dup box copy-",
+    ] {
+        let source =
+            format!("{master}{joined}\n@in m\n  rect#a 1x1\n@in p\n  use#u m b.fill=#fff\n");
+        let last = ops(&source).pop().unwrap();
+        let overrides = json!({"b":{"fill":"#fff"}});
+        assert_eq!(last["props"]["overrides"], overrides, "{joined}");
+    }
+    // Elsewhere it changes nothing.
+    let e = error(&format!(
+        "{master}@move b p\n@in p\n  use#u m b.fill=#fff\n"
+    ));
+    assert_eq!((e.line, e.column), (6, 11), "{}", e.message);
+}
+
+/// Every line under a node repeats its ID, so one that is too long is not kept at all.
+#[test]
+fn an_id_longer_than_a_project_takes_is_refused_where_it_stands() {
+    let (longest, long) = ("a".repeat(128), "a".repeat(100_000));
+    assert_eq!(ops(&format!("page#{longest}\n"))[0]["id"], longest);
+    let children = "    rect 1x1\n".repeat(400);
+    for source in [
+        format!("page#p\n  comp#{long} 1x1\n{children}"),
+        format!("page#p\n@in {long}\n{children}"),
+    ] {
+        let e = error(&source);
+        assert!(e.message.contains("is too long"), "{}", e.message);
+        assert!(e.message.len() < 200);
+    }
+}
+
 /// FB-12, FB-30: sizing and layout keys override a descendant; layout keys patch the root.
 #[test]
 fn use_overrides_sizes_and_layout() {
