@@ -2,7 +2,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{own_title_bar, place_buttons, set_hidden};
+pub use macos::{own_title_bar, place_buttons, set_hidden, start_hidden};
 
 #[cfg(not(target_os = "macos"))]
 use winit::window::{Window, WindowAttributes};
@@ -19,3 +19,5 @@ pub fn own_title_bar(attributes: WindowAttributes) -> WindowAttributes {
 
 #[cfg(not(target_os = "macos"))]
 pub fn place_buttons(_window: &Window, _left: f64, _height: f64) {}
+#[cfg(not(target_os = "macos"))]
+pub fn start_hidden<T>(_builder: &mut winit::event_loop::EventLoopBuilder<T>) {}

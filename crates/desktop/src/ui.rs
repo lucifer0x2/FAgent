@@ -8,7 +8,7 @@ use crate::{
     backend::Command,
     lod::Preset,
     service::{ApplyError, Status},
-    settings::Settings,
+    settings::{Draft, Settings},
     source::{ProjectRef, SourceError},
     tab::Tab,
 };
@@ -48,6 +48,11 @@ pub enum Action {
     Close(usize),
     Reload(usize),
     Send(Command),
+    /// Run and save what the settings page holds; `login` changes launch at login.
+    Apply {
+        draft: Box<Draft>,
+        login: Option<bool>,
+    },
     Settings(Section),
     CopyMcpUrl,
     /// Text for the system clipboard.
