@@ -35,10 +35,10 @@ async fn resources_are_advertised_embedded_and_read_only_with_tool_compatibility
     let info = decode(&initialize);
     assert!(info["result"]["capabilities"]["resources"].is_object());
     assert!(info["result"]["capabilities"]["tools"].is_object());
-    assert!(info["result"]["instructions"]
-        .as_str()
-        .unwrap()
-        .contains("NO_REFLOW_INFORMATION"));
+    let instructions = info["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("NO_REFLOW_INFORMATION"));
+    // What a client that cuts the connect text keeps (Task 60).
+    assert!(instructions.chars().count() <= 4_096);
     let resources = s.rpc("resources/list", json!({})).await;
     let listed = resources["resources"].as_array().unwrap();
     assert_eq!(listed.len(), 5);

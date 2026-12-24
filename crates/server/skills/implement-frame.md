@@ -2,15 +2,13 @@
 
 ## Design context memory
 
-Before reading or inspecting the design, follow the project design memory checklist
-in `skill://fagent/author-frame.md`: read the selected project's
-`<configured-data-root>/<project-slug>/AGENTS.md` (default
-`~/.fagent/<project>/AGENTS.md`) only through authorized client filesystem access,
-and prefer it over session-private design memory for design intent, subject to user
-and higher-priority directives. It governs design context only, not the code, build,
-test or repository work implementing it. MCP has no project-memory read/write tool:
-explain unavailable access and never claim a read, initialization or save that did
-not happen. Do not create another project or access arbitrary paths.
+Before reading the design, read the project's `AGENTS.md` beside `inboxDir` (default
+`~/.fagent/<project slug>/AGENTS.md`) if you have authorized filesystem access, and
+prefer it over session-private memory for design intent, below user and
+higher-priority directives. It governs design context only, not the code, build, test
+or repository work implementing it. The server has no memory tool: without access say
+so, and never claim a read or save that did not happen. Do not create another project
+or read arbitrary paths. Rules for writing it: `skill://fagent/author-frame.md`.
 
 ## Element addresses copied from the viewer
 
@@ -124,7 +122,9 @@ dimensions in each layout, and check both sides of each threshold. Node
   (the whole scene inline). Wait for a pending job with `render_frame {jobId, waitMs}`
   (up to 10000), not a tight poll; it returns once the job is ready or failed. Use a
   second viewport to check declared stacks; their presence alone does not promise
-  the design fits every width.
+  the design fits every width. `get_design_context` `viewports` (up to four) compares
+  bounds across sizes in one read: while `computed.status` is pending, wait on its job
+  IDs the same way, then repeat the read.
 - Check horizontal overflow and content wrapping. Ask about required behavior
   when the authored rules cannot express it.
 - Declared motion is `props.animations`; `get_design_context` summarizes tracks
@@ -161,8 +161,8 @@ dimensions in each layout, and check both sides of each threshold. Node
   initial route of that flow). `navigate` → the route built from frame `to`;
   `overlay` → a modal or popover built from frame `to`; `back` → history back;
   `close` → close the enclosing overlay. Use `in` to choose route or overlay.
-- Route paths, transitions, guards, motion beyond `animations` and real data are not in the
-  design and require user requirements. Request `statesMode:"resolved"` for declared
+- Route paths, transitions, guards, overlay placement, motion beyond `animations` and real
+  data are not in the design and require user requirements. Request `statesMode:"resolved"` for declared
   `props.states` variants; map hover/pressed/focus/disabled to CSS :hover/:active/
   :focus-visible/[disabled]. Never invent undeclared variants. `render_frame state`
   previews all declaring nodes at once; layout and children retain resting geometry.

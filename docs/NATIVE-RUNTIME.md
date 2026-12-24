@@ -16,7 +16,7 @@ The dedicated root is `~/Library/Application Support/FAgent`:
 | `runtime/releases/<revision>/` | Native server/layout/Node, matching image web/WASM/worker/fonts and copied macOS Chromium |
 | `runtime/scripts/` | Small launchd wrappers and signal forwarding |
 | `postgres/` | Isolated PostgreSQL cluster; does not use Homebrew's existing data directory |
-| `data/` | Server `--data-root`: with PostgreSQL only `<slug>/inbox/` directories for asset path imports and `apply_batch_file` (MCP reports each as `inboxDir`; agents create them) |
+| `data/` | Server `--data-root`: with PostgreSQL only `<slug>/inbox/` directories for asset path imports and `apply_batch_file` (created with each project; MCP reports each as `inboxDir`) |
 | `run/` | Private PostgreSQL Unix socket directory |
 | `config/native.conf`, `config/pgpass` | Private libpq/admin/backup configuration |
 | `config/server.env` | Private app database credentials and listener configuration |

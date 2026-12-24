@@ -3,11 +3,16 @@
 //! about a compiled operation (the published schema, the batch byte cap, storage errors with
 //! `opIndex`) gain the `line` and `column` of the statement that produced it and keep their
 //! own code and fields; a storage error on a JSON operation gets its `opIndex` within
-//! `operations`. A successful result lists generated node IDs as `autoIds`.
+//! `operations`. A successful result lists up to `MAX_AUTO_IDS` generated node IDs as
+//! `autoIds`, or only their number.
 use super::{compile, Compiled, OcdError, MAX_OPERATIONS};
 use crate::error::ApiError;
 use fagent_storage::{suggest_prop, BatchRequest, MAX_BATCH_BYTES};
 use serde_json::{json, Map, Value};
+
+/// The most generated IDs a result lists. A caller edits few of the nodes it left unnamed, so
+/// above this the map costs more to read than finding those nodes again.
+const MAX_AUTO_IDS: usize = 20;
 
 /// Statement positions of the compiled operations, by operation index, the node each one
 /// creates or updates, and the node IDs the compiler generated, by line.
@@ -81,9 +86,14 @@ impl Positions {
             None => error,
         }
     }
-    /// Adds `autoIds` (`{"<line>": "<id>"}`) to a batch result when the source generated any.
+    /// Adds `autoIds` (`{"<line>": "<id>"}`) to a batch result when the source generated any,
+    /// or `autoIdCount` above `MAX_AUTO_IDS`.
     pub fn report(&self, result: &mut Value) {
         if self.auto_ids.is_empty() || !result.is_object() {
+            return;
+        }
+        if self.auto_ids.len() > MAX_AUTO_IDS {
+            result["autoIdCount"] = json!(self.auto_ids.len());
             return;
         }
         let ids: Map<String, Value> = self

@@ -25,7 +25,7 @@ needs the Node worker runtime (worker/, renderer/dist, layout-step) in the works
 made with FAGENT_RENDER_BACKEND=vello does not package it, and starting it with chromium fails.
 DATABASE_PROVIDER defaults to sqlite. Use postgresql with DATABASE_URL to enable PostgreSQL.
 PostgreSQL needs a data root too (--data-root, FAGENT_DATA_ROOT or ~/.fagent): it reads
-import_asset and apply_batch_file inputs from <data-root>/<slug>/inbox and creates nothing there.
+import_asset and apply_batch_file inputs from <data-root>/<slug>/inbox, created with each project.
 Optional PostgreSQL limits: DATABASE_POOL_SIZE (1-32, default 4) and, in milliseconds,
 DATABASE_CONNECT_TIMEOUT_MS (3000), DATABASE_STATEMENT_TIMEOUT_MS (15000),
 DATABASE_LOCK_TIMEOUT_MS (3000), DATABASE_OPERATION_TIMEOUT_MS (30000).
