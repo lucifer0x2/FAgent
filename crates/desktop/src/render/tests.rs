@@ -8,7 +8,6 @@ use crate::{
 use egui::{pos2, vec2, Rect};
 use serde_json::json;
 
-const POINTS: [f32; 2] = [420.0, 300.0];
 const SCALE: f32 = 2.0;
 const SIZE: [u32; 2] = [840, 600];
 /// The canvas starts under a bar.
@@ -74,16 +73,21 @@ struct Window<'a> {
     gpu: &'a Gpu,
     painter: Painter,
     target: wgpu::Texture,
+    size: [u32; 2],
     context: egui::Context,
 }
 
 impl<'a> Window<'a> {
     fn open(gpu: &'a Gpu) -> Self {
+        Self::sized(gpu, SIZE)
+    }
+
+    fn sized(gpu: &'a Gpu, size: [u32; 2]) -> Self {
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("window"),
             size: wgpu::Extent3d {
-                width: SIZE[0],
-                height: SIZE[1],
+                width: size[0],
+                height: size[1],
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -97,6 +101,7 @@ impl<'a> Window<'a> {
             gpu,
             painter: Painter::new(gpu, FORMAT),
             target,
+            size,
             context: egui::Context::default(),
         }
     }
@@ -112,7 +117,7 @@ impl<'a> Window<'a> {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
-            size: (SIZE[0], SIZE[1] - (TOP * SCALE) as u32),
+            size: (self.size[0], self.size[1] - (TOP * SCALE) as u32),
             pixels_per_point: SCALE.into(),
             collapse_below_px: 20.0,
         };
@@ -121,30 +126,31 @@ impl<'a> Window<'a> {
 
     /// What the window shows, as RGBA rows.
     fn pixels(&mut self) -> Vec<u8> {
+        let points = self.size.map(|side| side as f32 / SCALE);
         let mut input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), POINTS.into())),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), points.into())),
             ..Default::default()
         };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         viewport.native_pixels_per_point = Some(SCALE);
         let output = self.context.run_ui(input, |ui| {
-            let canvas = Rect::from_min_size(pos2(0.0, TOP), vec2(POINTS[0], POINTS[1] - TOP));
+            let canvas = Rect::from_min_size(pos2(0.0, TOP), vec2(points[0], points[1] - TOP));
             ui.painter().rect_filled(canvas, 0.0, egui::Color32::WHITE);
             ui.painter().add(board_picture(canvas));
         });
         let jobs = self.context.tessellate(output.shapes, SCALE);
         self.painter.textures(self.gpu, &output.textures_delta);
         let view = self.target.create_view(&Default::default());
-        self.painter.paint(self.gpu, &view, SIZE, &jobs, SCALE);
+        self.painter.paint(self.gpu, &view, self.size, &jobs, SCALE);
         self.painter.free_textures(output.textures_delta);
         self.read()
     }
 
     fn read(&self) -> Vec<u8> {
-        let row = (SIZE[0] * 4).next_multiple_of(256);
+        let row = (self.size[0] * 4).next_multiple_of(256);
         let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pixels"),
-            size: u64::from(row * SIZE[1]),
+            size: u64::from(row * self.size[1]),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -167,7 +173,7 @@ impl<'a> Window<'a> {
         self.gpu.device.poll(wait).unwrap();
         let mapped = buffer.slice(..).get_mapped_range().unwrap();
         let rows = mapped.chunks_exact(row as usize);
-        rows.flat_map(|line| &line[..SIZE[0] as usize * 4])
+        rows.flat_map(|line| &line[..self.size[0] as usize * 4])
             .copied()
             .collect()
     }
@@ -345,4 +351,71 @@ fn a_pan_while_frames_change_never_mixes_two_revisions() {
     }
     let draws = window.painter.draws();
     assert!(draws.patches > start.patches, "{draws:?}");
+}
+
+/// `pixels` of a window `width` wide, from `left` on.
+fn columns(pixels: &[u8], width: u32, left: u32) -> Vec<u8> {
+    let (row, skip) = (width as usize * 4, left as usize * 4);
+    let rows = pixels.chunks_exact(row);
+    rows.flat_map(|line| &line[skip..]).copied().collect()
+}
+
+#[test]
+fn a_window_over_several_screens_shows_the_board_to_its_edge() {
+    let Some(gpu) = gpu() else { return };
+    let side = gpu.device.limits().max_texture_dimension_2d;
+    let width = side.min(9000);
+    if width <= SIZE[0] {
+        return;
+    }
+    // One frame wider than the window, in stripes that are all different.
+    let look = json!({"width":6000,"height":300,"layout":{"mode":"free"}});
+    let mut nodes = vec![
+        node("home", None, "page", json!({})),
+        node("wide", Some("home"), "frame", look),
+    ];
+    nodes.extend((0..60).map(|index| {
+        let fill = format!("#{:02x}40{:02x}", index * 4, 255 - index * 4);
+        let look = json!({"x":index * 100,"width":80,"height":300,"fill":fill});
+        node(&format!("s{index}"), Some("wide"), "rectangle", look)
+    }));
+    let mut tab = fixture::tab(nodes.into());
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    tab.camera.y = -tab.board().frames[0].y;
+    let mut window = Window::sized(&gpu, [width, 200]);
+    window.draw(&mut tab);
+    let left = width - SIZE[0];
+    let edge = columns(&window.pixels(), width, left);
+    let mut near = Window::sized(&gpu, [SIZE[0], 200]);
+    tab.pan(-f64::from(left) / f64::from(SCALE), 0.0);
+    near.draw(&mut tab);
+    let near = near.pixels();
+    let (count, most) = difference(&edge, &near);
+    assert!(most <= 2, "{count} pixels, {most} of 255");
+    let colors: std::collections::HashSet<_> = near.chunks(4).collect();
+    assert!(colors.len() > 4, "there is something to see");
+}
+
+#[test]
+fn what_a_texture_cannot_hold_stays_empty() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(false);
+    tab.set_pixels_per_point(SCALE.into());
+    let full = Window::first_look(&gpu, &mut tab);
+    let mut window = Window::open(&gpu);
+    window.painter.board.max_side = 400;
+    for pan in [0.0, -30.0, 30.0] {
+        tab.pan(pan, 0.0);
+        window.draw(&mut tab);
+    }
+    let mut expected = full;
+    for (index, pixel) in expected.chunks_mut(4).enumerate() {
+        let (x, y) = (index as u32 % SIZE[0], index as u32 / SIZE[0]);
+        if y >= (TOP * SCALE) as u32 && (x >= 400 || y >= (TOP * SCALE) as u32 + 400) {
+            pixel.fill(255);
+        }
+    }
+    let (count, most) = difference(&window.pixels(), &expected);
+    assert!(most <= 2, "{count} pixels, {most} of 255");
 }
