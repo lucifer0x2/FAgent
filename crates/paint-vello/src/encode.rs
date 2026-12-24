@@ -163,6 +163,10 @@ pub fn encode_nodes<P: Painter>(
     if options.lod_scale.is_nan() || options.lod_scale <= 0.0 {
         options.lod_scale = device_scale;
     }
+    let plan = options.direct.then(|| {
+        let band = Band::of(&options, device_scale);
+        prepared.plans.get(nodes, prepared, resources, band)
+    });
     let mut e = Encoder {
         nodes,
         prepared,
@@ -172,10 +176,7 @@ pub fn encode_nodes<P: Painter>(
         device_scale,
         stats: EncodeStats::default(),
         seen: Seen::new(options.viewport, camera, device_scale),
-        plan: options.direct.then(|| {
-            let band = Band::of(&options, device_scale);
-            prepared.plans.get(nodes, prepared, band)
-        }),
+        plan,
         cut: Vec::new(),
     };
     p.set_transform(camera);

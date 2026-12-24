@@ -86,15 +86,7 @@ impl Encoder<'_> {
     pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
         let n = &self.nodes[i];
         let inset = n.shadow.iter().any(|s| s.inset);
-        let missing = match n.kind.as_str() {
-            "image" => !n
-                .asset_id
-                .as_ref()
-                .is_some_and(|a| self.resources.has_image(a)),
-            _ => false,
-        };
-        // A placeholder is several parts, which nobody could foresee.
-        let layered = missing || inset && self.has_filter(i);
+        let layered = inset && self.has_filter(i);
         self.cut(p, i, layered, |e| e.own_extent(n))
     }
 
