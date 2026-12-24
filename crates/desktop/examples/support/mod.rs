@@ -53,15 +53,17 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
     ]);
     for screen in 0..screens {
         let id = format!("screen-{screen}");
-        let (width, name) = match screen % 3 {
-            0 => (390, format!("Phone {}", screen / 3 + 1)),
-            _ => (960, format!("Desktop {}", screen - screen / 3)),
+        let (width, height, name) = match screen % 3 {
+            0 => (390, 720, format!("Phone {}", screen / 3 + 1)),
+            // Every other one is a long page.
+            1 => (960, 1500, format!("Desktop {}", screen - screen / 3)),
+            _ => (960, 720, format!("Desktop {}", screen - screen / 3)),
         };
         operations.push(node(
             &id,
             "frame",
             Some("home"),
-            json!({"name":name,"width":width,"height":720,"fill":"#f5f7fa",
+            json!({"name":name,"width":width,"height":height,"fill":"#f5f7fa",
                 "layout":{"mode":"column","padding":32,"gap":20}}),
         ));
         let heading = format!("Crème brûlée, screen {}", screen + 1);

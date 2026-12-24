@@ -1,6 +1,6 @@
-//! Where a page's frames sit on the board: the port of `fitFrameBoard` in
-//! `web/src/scene/frameLayout.ts` (with `skyline.ts`), so both viewers show the same board.
-//! `layout_fixture.json` holds boards computed by the web code.
+//! Where a page's frames sit on the board. `Arrange::Packed` is the port of `fitFrameBoard` in
+//! `web/src/scene/frameLayout.ts` (with `skyline.ts`); `layout_fixture.json` holds boards computed
+//! by the web code.
 use super::FrameSpec;
 use fagent_engine_wasm::Placement;
 
@@ -12,6 +12,15 @@ const LABEL_SCREEN: f64 = 28.0;
 /// Bounded target-width search, log-spaced between the widest frame and one long row.
 const CANDIDATES: i32 = 40;
 const EPS: f64 = 1e-6;
+
+/// How frames fill the board; both keep the authored order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrange {
+    /// Rows from left to right, one below the other.
+    Rows,
+    /// Each frame at the highest free spot, as in the web viewer.
+    Packed,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Board {
@@ -40,9 +49,13 @@ impl Board {
 
 /// Stable authored order, real dimensions, a label band above each frame, and an envelope that
 /// reads well at Fit. `height` gives a frame's shown height (a hug frame's computed one).
-pub fn fit_frame_board(frames: &[FrameSpec], height: impl Fn(&FrameSpec) -> f64) -> Board {
+pub fn fit_frame_board(
+    frames: &[FrameSpec],
+    arrange: Arrange,
+    height: impl Fn(&FrameSpec) -> f64,
+) -> Board {
     let sizes: Vec<(f64, f64)> = frames.iter().map(|f| (f.width, height(f))).collect();
-    let packed = fit(&sizes);
+    let packed = fit(&sizes, arrange);
     Board {
         frames: frames
             .iter()
@@ -68,9 +81,9 @@ struct Packed {
     height: f64,
 }
 
-fn fit(sizes: &[(f64, f64)]) -> Packed {
+fn fit(sizes: &[(f64, f64)], arrange: Arrange) -> Packed {
     let mut label = FRAME_LABEL;
-    let mut packed = pack(sizes, label);
+    let mut packed = pack(sizes, arrange, label);
     if sizes.is_empty() {
         return packed;
     }
@@ -84,12 +97,12 @@ fn fit(sizes: &[(f64, f64)]) -> Packed {
         }
         // Monotonic clearance: the board grows with its labels, so this settles quickly.
         label = desired * 1.1;
-        packed = pack(sizes, label);
+        packed = pack(sizes, arrange, label);
     }
     packed
 }
 
-fn pack(sizes: &[(f64, f64)], label: f64) -> Packed {
+fn pack(sizes: &[(f64, f64)], arrange: Arrange, label: f64) -> Packed {
     if sizes.is_empty() {
         return Packed::default();
     }
@@ -108,7 +121,10 @@ fn pack(sizes: &[(f64, f64)], label: f64) -> Packed {
     let mut best = Packed::default();
     let mut score = f64::INFINITY;
     for limit in limits {
-        let packed = skyline(sizes, label, limit);
+        let packed = match arrange {
+            Arrange::Rows => rows(sizes, label, limit),
+            Arrange::Packed => skyline(sizes, label, limit),
+        };
         // The score is at least width / ratio, and wider limits pack wider: none can win now.
         if packed.width / ratio > score {
             break;
@@ -124,6 +140,25 @@ fn pack(sizes: &[(f64, f64)], label: f64) -> Packed {
         }
     }
     best
+}
+
+/// Fills rows of `limit` width, each as high as its highest frame; the frames of a row share
+/// their top edge.
+fn rows(sizes: &[(f64, f64)], label: f64, limit: f64) -> Packed {
+    let mut packed = Packed::default();
+    let (mut x, mut top, mut highest) = (0.0, label, 0f64);
+    for &(width, height) in sizes {
+        if x > 0.0 && x + width > limit + EPS {
+            top += highest + FRAME_GAP + label;
+            (x, highest) = (0.0, 0.0);
+        }
+        packed.places.push((x, top));
+        packed.width = packed.width.max(x + width);
+        packed.height = packed.height.max(top + height);
+        highest = highest.max(height);
+        x += width + FRAME_GAP;
+    }
+    packed
 }
 
 /// One step of the skyline: the next free top over `[x, end)`, the gap below included.
@@ -224,13 +259,13 @@ mod tests {
     }
 
     #[test]
-    fn boards_equal_the_web_viewer() {
+    fn packed_boards_equal_the_web_viewer() {
         let cases: BTreeMap<String, Case> =
             serde_json::from_str(include_str!("layout_fixture.json")).unwrap();
         assert_eq!(cases.len(), 5);
         let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * b.abs().max(1.0);
         for (name, case) in cases {
-            let packed = fit(&case.sizes);
+            let packed = fit(&case.sizes, Arrange::Packed);
             assert!(near(packed.width, case.width), "{name} width");
             assert!(near(packed.height, case.height), "{name} height");
             assert_eq!(packed.places.len(), case.at.len(), "{name}");
@@ -238,5 +273,35 @@ mod tests {
                 assert!(near(a.0, b.0) && near(a.1, b.1), "{name} {i}: {a:?} {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn rows_fill_in_the_authored_order() {
+        // Short frames beside high ones: packing would put later ones below the first.
+        let sizes: Vec<(f64, f64)> = (0..14)
+            .map(|i| match i % 3 {
+                0 => (390.0, 300.0),
+                1 => (1440.0, 900.0),
+                _ => (768.0, 1024.0 + 100.0 * f64::from(i)),
+            })
+            .collect();
+        let board = fit(&sizes, Arrange::Rows);
+        let (mut row, mut end) = (board.places[0].1, 0.0);
+        let mut wraps = 0;
+        for (i, (&(x, y), &(width, height))) in board.places.iter().zip(&sizes).enumerate() {
+            if y == row {
+                let left = if i == 0 { 0.0 } else { end + FRAME_GAP };
+                assert_eq!(x, left, "{i} follows the one before it");
+            } else {
+                assert_eq!(x, 0.0, "{i} starts a row");
+                let above = (0..i).map(|j| board.places[j].1 + sizes[j].1);
+                assert!(y > above.fold(0.0, f64::max) + FRAME_GAP, "{i} clears it");
+                wraps += 1;
+            }
+            (row, end) = (y, x + width);
+            assert!(end <= board.width && y + height <= board.height);
+        }
+        assert!(wraps > 0, "one row of 14 frames does not read at Fit");
+        assert_ne!(board.places, fit(&sizes, Arrange::Packed).places);
     }
 }
