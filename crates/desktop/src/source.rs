@@ -57,6 +57,41 @@ pub struct ProjectRef {
     pub revision: u64,
 }
 
+/// One node of a project as an image file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Export {
+    pub project: String,
+    pub node: String,
+    /// The latest revision; a source answers `REVISION_UNAVAILABLE` for any other.
+    pub revision: u64,
+    pub format: ExportFormat,
+    /// The suggested file name, with its extension.
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Svg,
+}
+
+impl ExportFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Svg => "SVG",
+        }
+    }
+
+    /// The file extension, which is also the server's name of the format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+        }
+    }
+}
+
 /// A snapshot read that named the validator it already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapshotRead {
@@ -95,6 +130,9 @@ pub trait Source: Send + Sync {
 
     /// The bytes of an asset. The caller checks them against the manifest hash.
     fn asset<'a>(&'a self, project: &'a str, asset: &'a str) -> BoxFuture<'a, Result<Vec<u8>>>;
+
+    /// The bytes of a node's image file, computed by the source's own export backend.
+    fn export<'a>(&'a self, export: &'a Export) -> BoxFuture<'a, Result<Vec<u8>>>;
 
     /// Changes after `revision`, replayed and then live. Ends when the source is replaced (the
     /// follower continues on the new one from its last revision) and after `LiveDisabled` or

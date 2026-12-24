@@ -8,7 +8,7 @@ use crate::{
         Status, Target,
     },
     settings::{Draft, Settings},
-    source::{ProjectRef, Source, SourceError},
+    source::{Export, ProjectRef, Source, SourceError},
 };
 use fagent_paint_core::{decode_image, DecodedImage, RenderOptions};
 use fagent_server::embed::SqliteProbe;
@@ -20,6 +20,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+mod export;
 mod watch;
 
 pub use watch::Live;
@@ -45,6 +46,11 @@ pub enum Command {
         resource: Resource,
         /// An image's media type.
         media: Option<String>,
+    },
+    /// Saves a node's image file at the path the user chose.
+    Export {
+        export: Export,
+        path: PathBuf,
     },
     TestPort(u16),
     TestDatabase(Box<Draft>),
@@ -84,6 +90,11 @@ pub enum Message {
         project: String,
         resource: Resource,
         image: Option<DecodedImage>,
+    },
+    /// An export ended: the file it wrote, or why there is none.
+    Exported {
+        export: Export,
+        result: Result<PathBuf, String>,
     },
     Tested(Test),
     /// The listener is closed and the storage released; the process may exit.
@@ -184,6 +195,9 @@ impl Worker {
                     resource,
                     media,
                 } => self.fetch(project, resource, media),
+                Command::Export { export, path } => {
+                    export::start(self.source.clone(), export, path, self.notify.clone());
+                }
                 Command::TestPort(port) => self.test_port(port),
                 Command::TestDatabase(draft) => self.test_database(*draft),
                 Command::TestExternal(draft) => self.test_external(*draft),

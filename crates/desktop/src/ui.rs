@@ -30,6 +30,7 @@ mod theme;
 mod topbar;
 mod widgets;
 
+pub use crate::source::{Export, ExportFormat};
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -61,23 +62,6 @@ pub enum Pick {
     DataFolder(PathBuf),
     /// Where to save an exported node.
     Export(Export),
-}
-
-/// One node of a project as an image file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Export {
-    pub project: String,
-    pub node: String,
-    pub revision: u64,
-    pub format: ExportFormat,
-    /// The suggested file name, with its extension.
-    pub file_name: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Png,
-    Svg,
 }
 
 /// The tab bar is also the window's title bar.
@@ -118,6 +102,8 @@ pub struct UiState {
     pub tool: Tool,
     /// The inspector card is put away.
     pub inspector_hidden: bool,
+    /// The export that is running; one at a time.
+    pub exporting: Option<Export>,
 }
 
 pub struct Shell<'a> {
