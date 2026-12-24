@@ -64,14 +64,18 @@ impl Project {
     }
 
     pub fn apply(&self, operations: Value) {
-        let revision = self.snapshot().revision;
+        if let Err(e) = self.try_apply(operations) {
+            panic!("{e:?}");
+        }
+    }
+
+    pub fn try_apply(&self, operations: Value) -> fagent_storage::Result<()> {
+        let revision = self.storage.project_meta(&self.id)?.revision;
         let request = json!({"projectId":self.id,"expectedRevision":revision,
             "idempotencyKey":format!("batch-{revision}"),"operations":operations});
         let request: BatchRequest = serde_json::from_value(request).unwrap();
         let project = self.storage.open_project(&self.id).unwrap();
-        if let Err(e) = project.apply_batch(request) {
-            panic!("{e:?}");
-        }
+        project.apply_batch(request).map(drop)
     }
 
     pub fn snapshot(&self) -> Snapshot {

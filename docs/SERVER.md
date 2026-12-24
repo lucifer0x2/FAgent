@@ -475,7 +475,7 @@ boundaries are specified in [Components and instances](COMPONENTS.md).
 
 Scene is opt-in (`src/render_response.rs`): the MCP response is the job record without `scene`, the computed node/line/font/asset tree that is tens to hundreds of KB for a real frame. It keeps `jobId`, `status`, `projectId`, `revision`, `frameId`, `sceneKey`, and once the job has left `pending`, `provenance`, `diagnostics`, `readiness`, `imageUrl`/`image` (PNG dimensions) or `error`. Its size grows with fonts, assets and diagnostics, not with node count (a 300-node frame: about 3.6 KB for the whole `tools/call` result, against 88 KB with the scene; `tests/render_response.rs`). Read bounds and text lines with `inspect_layout` for that `sceneKey`, which pages and selects fields. Alternatively, pass `includeScene: true` (boolean, accepted in both modes, default `false`) to receive the full record exactly as before. `includeScene` is the only field added to the published schema. The job table, `get_design_context` and `inspect_layout` are unaffected, and the HTTP `/api/v1/jobs/:id` route that the viewer reads still returns the full record.
 
-Bounded wait: `waitMs` (integer 0–10,000, default 0) is accepted in both modes; out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. On the enqueue form the call makes or reuses the job and then waits for it like a poll, so a render usually takes one call; if its record is evicted meanwhile, the job is made again while time is left. In a poll, the project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; the context read itself still never waits. The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
+Bounded wait: `waitMs` (integer 0–10,000, default 0) is accepted in both modes; out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. On the enqueue form the call makes or reuses the job and then waits for it like a poll, so a render usually takes one call; if its record is evicted meanwhile, the job is made again while time is left. In a poll, the project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; with `viewports` that read also takes a `waitMs` of its own (see its multi-viewport section below). The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
 
 ## Inspecting a scene: `inspect_layout`
 
@@ -870,9 +870,11 @@ first. Without `waitMs` (or with 0) it then answers at once; with `waitMs` (inte
 10,000, only with `viewports`) it waits until every job has left `pending`, under one
 deadline for all of them, so a cold read has its bounds in one call. At the deadline, or
 when the server shuts down, it answers with the jobs as they are. A viewport the full queue
-rejected is tried again once the ones before it are done. The wait holds no lock or read
-transaction, the answer keeps the revision the read started at, and `waitMs` is not part of
-the cursor. In addition to the existing context fields:
+rejected is tried again once the ones before it are done, and a job evicted meanwhile is made
+again and waited for in the time left. The wait holds no lock or read transaction, the answer
+keeps the revision the read started at, and `waitMs` is not part of the cursor. A read that
+node memory cannot serve is repeated on the database inside the call, at the same revision
+and under the same deadline. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
@@ -1002,7 +1004,7 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | Fact | In the OCD form |
 | --- | --- |
 | `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
-| `sortKey` | The order of siblings. It is no input of any tool; `get_outline` has the raw key. |
+| `sortKey` | The order of siblings, except that a master comes before what uses it: a line that is not last among the siblings above it has `index=<its place among them>`, which the compiler takes too. The order of the pages is not said; `get_outline` has it, and the raw key, which is no input of any tool. |
 | `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
 | Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
 | The page above a root frame | A `page#id` line with its props, which no other form has; any other parent is `@in <parentId>`. |
@@ -1010,13 +1012,13 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | Token `resolvedValue` | The literal on the line. When that is not the value (an alias, or a read under another theme): `// =<value>`, plus `<theme>=<value>` for each other theme in force in the read where it differs. |
 | Style `resolvedValue` | The style's line with its tokens' values. |
 | `effectiveTheme` | The nearest `theme=` above, else the read's `theme`; `// theme=<name>` where that rule gives another one (a parent outside the page or scope, a slot's master). |
-| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. Two are left to the reader: a `visible=false` node resolves to opacity 0, and `family=` with weight and style names an item of `fonts`. |
+| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. `null` there means unset. Two are left to the reader: a node with `visible=false` and no `responsive=` on its line resolves to opacity 0, and `family=` with weight (400) and style (normal) names an item of `fonts`. Where a `properties` filter hides what decides them, the comment has the value. |
 | `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
 | `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
 | Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
 | `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
 | `omittedChildren` | `// omittedChildren=<n>`. |
-| `components` | Each needed master once, complete, before what uses it; not repeated when its tree is part of the scope or of another master. |
+| `components` | Each needed master once, complete whatever `depth` and `properties` ask, before what uses it, else in project order. One that the read lists in the frame, or that is inside another master, is defined there. |
 | `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
 | `notes`, `assets`, `fonts` | Unchanged arrays, absent when empty. |
 | `diagnostics`, `navigation`, `animated`, `computed`, `reflow` | Unchanged. |
@@ -1032,19 +1034,26 @@ also be a filtered one, and an instance always names its component and overrides
 nodes of `instances: "expand"` have IDs with `/`, which a batch rejects. The byte budget ends
 a page; `limit` counts lines (the page and `@in` lines above a node belong to it) and has no
 default here. Every page nests on its own: a node whose parent has no line above on that page
-goes under `@in <parentId>`.
+goes under `@in <parentId>`, and the compiler counts it to the master around that parent when
+the pages are joined.
 
 `get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
 the keys of `properties`, and an instance's component and overrides on each line. Its comments
 are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
 frame is a `frame` unless `properties` has `component`. Pages work as above.
 
-The source is data, not a script to run, but the joined pages compile: in an empty project
-with the same fonts and assets they create the same nodes, tokens and styles, when the frame
-and its masters sit on pages, no `use` stands before its master in the tree, and its links
-stay inside. Notes are not part of it. Tests: `src/ocd/print/tests.rs` (every catalog key,
-random values), `src/reads/tree_ocd/tests.rs` (against the object form and storage) and
-`tests/ocd_context.rs`.
+The source is data, not a script to run, but the pages joined as they are, `@in` lines
+included, compile: in an empty project with the same fonts and assets they create the same
+nodes, tokens and styles in the same order, when the read has no `depth`, `properties` or
+expanded instances and nothing in the arrays instead of a line, the frame and its masters sit
+on pages, no `use` has to stand before its master (a master placed after its use in the frame,
+or one that needs a master inside the frame or inside another one), and its links stay inside.
+Notes are not part of it. A page compiles alone too, but it goes on where the one before
+ended: it names tokens, parents and masters of earlier pages. A batch takes 500 operations, so
+read a larger frame with a `limit` of 450 and apply its pages in order, each as a batch.
+Tests: `src/ocd/print/tests.rs` (every catalog key, random values),
+`src/reads/tree_ocd/tests.rs` (against the object form), `tests_copy.rs` (against storage) and
+`tests_random.rs` (random projects) beside it, and `tests/ocd_context.rs`.
 
 ### Component definitions in design context
 

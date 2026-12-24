@@ -132,6 +132,25 @@ fn use_keys_must_be_instance_props_or_master_descendants() {
     );
 }
 
+/// A page of a long source goes on under `@in`: what it adds to a master of the same source is
+/// a descendant like any other, of each master around it.
+#[test]
+fn nodes_added_to_a_master_under_in_are_its_descendants() {
+    let source = "page#p\n  comp#card 10x10\n    comp#head 5x5\n      text#a \"x\"\n\
+        @in head\n  frame#box 1x1\n@in box\n  text#b \"x\"\n\
+        @in p\n  use#u card b=\"1\" box.fill=#fff a=\"2\"\n  use#v head b=\"3\"\n";
+    let last = ops(source).pop().unwrap();
+    assert_eq!(last["props"]["overrides"], json!({"b":{"text":"3"}}));
+    let e = error(&format!("{source}  use#w head c=\"4\"\n"));
+    assert_eq!((e.line, e.column), (12, 14), "{}", e.message);
+    // `@in` another node leaves the master above it.
+    let e = error("page#p\n  comp#m 1x1\n    text#a \"x\"\n    @in q\n      text#b \"x\"\n  use#u m b=\"y\"\n");
+    assert_eq!((e.line, e.column), (6, 11), "{}", e.message);
+    // Only the first part of the master is here, so storage checks the target.
+    let page = "@in head\n  text#b \"x\"\n@in p\n  use#v head a=\"1\"\n";
+    assert_eq!(ops(page)[1]["props"]["overrides"]["a"]["text"], "1");
+}
+
 /// FB-12, FB-30: sizing and layout keys override a descendant; layout keys patch the root.
 #[test]
 fn use_overrides_sizes_and_layout() {

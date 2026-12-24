@@ -64,6 +64,14 @@ impl<'a> TreeIndex<'a> {
         self.children.get(id).map_or(0, Vec::len)
     }
 
+    /// The children of `id` in order.
+    pub fn children(&self, id: &str) -> Vec<&'a Node> {
+        if let Some(scoped) = self.scoped {
+            return scoped.ordered_children(id).collect();
+        }
+        self.children.get(id).cloned().unwrap_or_default()
+    }
+
     /// Preorder `(node, depth)` from one root, or from every top-level node; a root has depth 0.
     pub fn preorder(&self, root: Option<&str>) -> Vec<(&'a Node, usize)> {
         let starts = match root {
