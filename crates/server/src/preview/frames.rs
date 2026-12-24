@@ -10,8 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 /// Root frames of `after` that `ids` (a commit's `changedIds`) changed, most telling first:
 /// screens holding a changed node, screens showing one by reference, component masters, each
-/// group in document order. `before` is the revision the batch was applied to; without it a
-/// frame that only lost nodes is not found.
+/// group in document order. An ID may name a node, a token and a style at once, so
+/// comparing with `before`, the exact revision under `after`, tells which of them changed.
+/// Without it every one of them counts, and a frame that only lost nodes is not found.
 pub(super) fn changed(
     before: Option<&SharedSnapshot>,
     after: &SharedSnapshot,
@@ -24,11 +25,12 @@ pub(super) fn changed(
         seen: HashSet::new(),
         frames: HashMap::new(),
         queue: Vec::new(),
+        built_on: None,
     };
     let (values, old_values) = (Values::of(after), before.map(Values::of));
     for id in ids {
         let (was, is) = (old.as_ref().and_then(|old| old.node(id)), walk.now.node(id));
-        if !only_renumbered(was, is, &walk.now) {
+        if !looks_the_same(was, is, &walk.now) {
             if let (Some(old), Some(_)) = (&old, was) {
                 walk.climb(Tree::Before(old), id, true);
             }
@@ -60,15 +62,17 @@ pub(super) fn changed(
     Ok(walk.ordered())
 }
 
-/// A page's child whose only change is its number: a frame was added or moved next to it.
-fn only_renumbered(was: Option<&Node>, is: Option<&Node>, now: &ScopedSnapshot<'_>) -> bool {
+/// A node that is as it was, so its ID is that of something else that changed, or a page's
+/// child whose only change is its number: a frame was added or moved next to it.
+fn looks_the_same(was: Option<&Node>, is: Option<&Node>, now: &ScopedSnapshot<'_>) -> bool {
     let (Some(was), Some(is)) = (was, is) else {
         return false;
     };
+    let on_page = || parent(now, is).is_some_and(|parent| parent.kind == NodeKind::Page);
     was.parent_id == is.parent_id
         && was.kind == is.kind
         && was.props == is.props
-        && parent(now, is).is_some_and(|parent| parent.kind == NodeKind::Page)
+        && (was.sort_key == is.sort_key || on_page())
 }
 
 /// Token and style values by ID, to tell a changed value from one written again.
@@ -105,6 +109,8 @@ struct Walk<'a> {
     frames: HashMap<String, bool>,
     /// `component:`, `style:` and `token:` keys whose users are still to be found.
     queue: Vec<String>,
+    /// For each token, the tokens and styles built on it; made when the first token is followed.
+    built_on: Option<HashMap<String, Vec<String>>>,
 }
 
 impl Walk<'_> {
@@ -136,15 +142,9 @@ impl Walk<'_> {
             self.climb(Tree::After, user, false);
         }
         if key.starts_with("token:") {
-            let tokens = after.snapshot.tokens.iter();
-            let tokens = tokens.map(|t| ("token", &t.id, &t.value));
-            let styles = after.snapshot.styles.iter();
-            let styles = styles.map(|s| ("style", &s.id, &s.value));
-            for (kind, id, value) in tokens.chain(styles) {
-                if references_of(value).contains(key) {
-                    self.queue.push(format!("{kind}:{id}"));
-                }
-            }
+            let built_on = self.built_on.get_or_insert_with(|| built_on(after));
+            // Taken out: a key is followed once.
+            self.queue.extend(built_on.remove(key).unwrap_or_default());
         }
     }
 
@@ -166,6 +166,20 @@ impl Walk<'_> {
         }
         groups.concat()
     }
+}
+
+/// The tokens and styles that refer to each token, by key.
+fn built_on(shared: &SharedSnapshot) -> HashMap<String, Vec<String>> {
+    let (tokens, styles) = (&shared.snapshot.tokens, &shared.snapshot.styles);
+    let tokens = tokens.iter().map(|t| ("token", &t.id, &t.value));
+    let styles = styles.iter().map(|s| ("style", &s.id, &s.value));
+    let mut users: HashMap<String, Vec<String>> = HashMap::new();
+    for (kind, id, value) in tokens.chain(styles) {
+        for key in references_of(value) {
+            users.entry(key).or_default().push(format!("{kind}:{id}"));
+        }
+    }
+    users
 }
 
 fn sorted<'a>(nodes: impl Iterator<Item = &'a Node>) -> Vec<&'a Node> {
