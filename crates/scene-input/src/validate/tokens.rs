@@ -1,4 +1,4 @@
-use super::{token_graph::validate_token_graph, values::*, Candidate, Lookup};
+use super::{missing, token_graph::validate_token_graph, values::*, Candidate, Lookup};
 use crate::{error::*, model::Token};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -105,12 +105,8 @@ pub(super) fn check_token<'a>(
     let branches = branches(token)?;
     for (_, value) in &branches {
         if let Some(target_id) = alias(value)? {
-            let target = lookup.token(target_id).ok_or_else(|| {
-                StorageError::validation(
-                    "token.aliasId",
-                    "Alias target does not exist; forward references are not supported",
-                )
-            })?;
+            let target = (lookup.token(target_id))
+                .ok_or_else(|| missing::alias(lookup, target_id, &token.token_type))?;
             if target.token_type != token.token_type {
                 return Err(StorageError::validation(
                     "token.aliasId",

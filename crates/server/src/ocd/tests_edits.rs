@@ -1,7 +1,7 @@
 //! Note directives (`@note … author=`, `@reply`, `@note-set`, `@resolve`, `@note-del`),
 //! `@order`, `@dup`, and override targets on `use` (typos fail with a suggestion).
-use super::tests::ops;
-use super::{compile, OcdError};
+use super::tests::{compile, ops};
+use super::OcdError;
 use serde_json::json;
 
 fn error(source: &str) -> OcdError {

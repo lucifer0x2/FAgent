@@ -24,11 +24,9 @@ impl Resolver<'_> {
                 for (k, v) in o {
                     match k.as_str() {
                         "fontId" => {
-                            if self.lookup.font(v.as_str().unwrap_or("")).is_none() {
-                                return Err(StorageError::validation(
-                                    "fontId",
-                                    "Referenced font does not exist",
-                                ));
+                            let id = v.as_str().unwrap_or("");
+                            if self.lookup.font(id).is_none() {
+                                return Err(super::missing::font(self.lookup, id));
                             }
                         }
                         "fill" => {

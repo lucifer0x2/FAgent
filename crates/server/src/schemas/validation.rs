@@ -20,6 +20,11 @@ pub fn validate_element(schema: &Value, value: &Value, list: &str, index: usize)
     check(schema, value, &mut path).map_err(Failure::into_error)
 }
 
+/// Validates the request field `name` on its own.
+pub fn validate_field(schema: &Value, value: &Value, name: &str) -> Result<()> {
+    check(schema, value, &mut vec![Step::key(name)]).map_err(Failure::into_error)
+}
+
 type Checked = std::result::Result<(), Failure>;
 
 fn check(schema: &Value, value: &Value, path: &mut Vec<Step>) -> Checked {

@@ -14,7 +14,7 @@ mod validation;
 mod view;
 mod writes;
 
-use crate::ops::{Delta, Rejection, Txn};
+use crate::ops::{others, Delta, Rejection, Txn};
 use crate::store::{Interned, Resources, Store};
 use crate::Limits;
 pub use dump::IndexDump;
@@ -159,8 +159,12 @@ impl ProjectState {
         match checked {
             Ok(delta) => Ok((next, delta, names)),
             Err(rejection) => {
-                // `Txn` only borrowed the clone: nothing else can hold its keys.
+                // `Txn` only borrowed the clone: nothing else can hold its keys. The second
+                // run for the other failures interns under the same marks, on its own clone.
                 drop(next);
+                let max_nodes = self.limits.max_nodes;
+                let others = others(&self.store, ops, rejection.error(), max_nodes);
+                let rejection = rejection.with(others);
                 let stayed = names.discard(true);
                 if let Some(bytes) = bytes.filter(|_| stayed > 0) {
                     bytes.fetch_add(stayed, Ordering::Relaxed);

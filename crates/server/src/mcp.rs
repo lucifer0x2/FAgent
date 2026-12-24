@@ -2,6 +2,7 @@ use crate::{
     cache_hints::Cached,
     domain,
     error::{ApiError, Result},
+    failures,
     jobs::SceneRequest,
     projects, reads, schemas,
     state::AppState,
@@ -68,7 +69,12 @@ impl ServerHandler for Mcp {
     }
 }
 async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
-    schemas::validate(name, &args)?;
+    if let Err(error) = schemas::validate(name, &args) {
+        return Err(match name {
+            "apply_batch" | "apply_batch_file" => failures::of_arguments(name, &args, error),
+            _ => error,
+        });
+    }
     match name {
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
