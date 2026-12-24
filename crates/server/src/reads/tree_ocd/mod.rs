@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, HashMap};
 const FORMAT: &str = "ocd-v1";
 /// Declared in `computed`, so only a read with measurements pays for it.
 const BOUNDS: &str =
-    "x,y,width,height per viewport, split by ; and written once when all are equal";
+    "x,y,width,height per viewport, split by ;. bounds and lines are written once when equal in all";
 
 /// What one read prints from.
 pub(super) struct Source<'a> {

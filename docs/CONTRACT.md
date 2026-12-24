@@ -303,8 +303,8 @@ and byte-budget filters never reduce this comparison. False returns the existing
 for the successful measured comparison. No breakpoint semantics are inferred.
 
 While pending, poll the jobs or pass `waitMs`, and repeat the same read from page one
-until ready before consuming continuations. Complete node bounds are indivisible pagination items; the normal
-64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
+until ready before consuming continuations. Complete node bounds are indivisible
+pagination items; the normal 64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
 `CONTEXT_ITEM_TOO_LARGE` errors apply, including to fixed metadata, except that
 measured overflow advisories (`TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items and their per-job
 `TEXT_OVERFLOW_SUMMARY`) never cause it on their own: they get at most a quarter

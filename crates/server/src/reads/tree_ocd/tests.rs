@@ -71,7 +71,12 @@ fn computed(s: &Snapshot) -> Computed {
             json!([])
         };
         bounds.insert(node.id.clone(), vec![first, second]);
-        lines.insert(node.id.clone(), vec![line, Value::Null]);
+        let second = if i % 2 == 0 {
+            line.clone()
+        } else {
+            Value::Null
+        };
+        lines.insert(node.id.clone(), vec![line, second]);
     }
     let viewport = |width| json!({"viewport":{"width":width,"height":800},"status":"ready"});
     Computed {
