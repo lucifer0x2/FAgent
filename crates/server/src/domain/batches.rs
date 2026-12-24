@@ -1,5 +1,6 @@
 //! File and inline mutation requests converge before candidate validation/commit.
 //! A staged `.ocd` file becomes inline `source`; any other staged file is JSON operations.
+use super::changed::Targets;
 use super::*;
 use crate::failures;
 use fagent_storage::{BatchFile, BatchFileRequest, BatchRequest};
@@ -29,7 +30,14 @@ async fn explain(
     rejected.report(found)
 }
 
-pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<(Value, bool)> {
+/// A batch as storage answered it, with what else its caller needs of the request.
+pub(super) struct Batch {
+    pub result: Value,
+    pub notes_only: bool,
+    pub targets: Targets,
+}
+
+pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<Batch> {
     // The public schema checked this boolean; remove it before decoding the legacy
     // BatchRequest so Rust callers can keep constructing that struct unchanged.
     let dry_run = args.as_object_mut().unwrap().remove("dryRun") == Some(json!(true));
@@ -85,6 +93,7 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         }
     };
     let notes_only = fagent_storage::is_note_batch(&args["operations"]);
+    let targets = Targets::of(&args["operations"]);
     // Only a strict batch is rejected for later commits; its operations name the conflict keys.
     let requested = (args["strict"] == json!(true)).then(|| args["operations"].clone());
     if let Some(pages) = &page_ids {
@@ -120,7 +129,11 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         result["editGuard"] = json!({"projectId":project,"expectedRevision":revision,
             "pageIds":pages,"strict":strict});
         report(&mut result);
-        return Ok((result, notes_only));
+        return Ok(Batch {
+            result,
+            notes_only,
+            targets,
+        });
     }
     let request: BatchRequest = serde_json::from_value(args)?;
     let (project, expected) = (
@@ -140,5 +153,9 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
     let mut result =
         conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
     report(&mut result);
-    Ok((result, notes_only))
+    Ok(Batch {
+        result,
+        notes_only,
+        targets,
+    })
 }

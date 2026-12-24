@@ -88,7 +88,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
             projects::update(state, serde_json::from_value(args)?).await?
         )),
         "apply_batch" | "apply_batch_file" | "import_asset" | "import_assets" => {
-            domain::mutate(state, name, args).await
+            domain::mutate_for_client(state, name, args).await
         }
         "get_edit_context" => {
             let project = args["projectId"].as_str().unwrap().to_owned();
