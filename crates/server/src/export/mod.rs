@@ -3,12 +3,14 @@
 //! on its own, so one bad node never fails the others.
 mod download;
 mod http;
+mod preview;
 mod source;
 mod target;
 use crate::{error::Result, jobs::MAX_WAIT_MS, state::AppState};
 pub(crate) use download::file;
 use fagent_storage::check_export_settings;
 pub(crate) use http::create;
+pub(crate) use preview::call;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;

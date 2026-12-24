@@ -27,6 +27,11 @@ pub(crate) async fn create(
     if object.contains_key("projectId") {
         return Err(ApiError::invalid("projectId belongs in the URL"));
     }
+    if object.contains_key("preview") {
+        return Err(ApiError::invalid(
+            "preview is only for the MCP tool; download the exported files",
+        ));
+    }
     object.insert("projectId".into(), json!(project));
     schemas::validate("export_nodes", &args)?;
     Ok(Json(viewer_origin::exports(
