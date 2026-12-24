@@ -7,7 +7,7 @@ use crate::{
 };
 use egui::{
     emath::GuiRounding, pos2, vec2, Align, Color32, CursorIcon, Pos2, Rect, Response, Role, Sense,
-    Stroke, Ui,
+    Stroke, StrokeKind, Ui,
 };
 
 mod states;
@@ -225,7 +225,8 @@ impl Label<'_> {
     }
 }
 
-/// The outline of the selected node, a little off its box.
+/// The outline of the selected node, a little off its box. It is square whatever the node's
+/// corners are (owner's decision, 2026-12-24).
 fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
     let Some(selected) = tab.selection() else {
         return;
@@ -242,12 +243,10 @@ fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
     let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
     let gap = if is_frame { FRAME_GAP } else { NODE_GAP };
     // A box of a few points must not disappear in its outline.
-    let middle = gap.min(rect.width().max(rect.height()) * 0.1) + OUTLINE / 2.0;
-    let radii = scaled(&shape, tab.camera.zoom).map(|radius| radius + middle);
-    let points = rounded(rect.expand(middle), radii);
+    let gap = gap.min(rect.width().max(rect.height()) * 0.1);
     let stroke = Stroke::new(OUTLINE, theme::ACCENT);
     ui.painter_at(canvas)
-        .add(egui::Shape::closed_line(points, stroke));
+        .rect_stroke(rect.expand(gap), 0.0, stroke, StrokeKind::Outside);
 }
 
 fn scaled(shape: &Shape, zoom: f64) -> [f32; 4] {
