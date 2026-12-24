@@ -5,7 +5,7 @@
 use super::{id, object, text, viewport};
 use serde_json::{json, Map, Value};
 
-pub const DESCRIPTION: &str = "Render a frame of an exact revision to an HTTP PNG: the exact pixels the design has at that viewport, so also what an implementation is compared against. Enqueue with projectId, revision, frameId and viewport (theme, state and scale optional), or poll with projectId and jobId; arguments mixing the two are rejected. waitMs (default 0, only accepted with jobId) returns as soon as the job leaves pending, or its state when the wait expires: use it instead of a tight polling loop. The response has status, sceneKey, imageUrl/image, provenance, diagnostics and readiness, not the computed scene (every node, line, font and asset; tens to hundreds of KB): read bounds and text lines with inspect_layout, or pass includeScene:true for all of it. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
+pub const DESCRIPTION: &str = "Render a frame of an exact revision to an HTTP PNG: the exact pixels the design has at that viewport, so also what an implementation is compared against. Enqueue with projectId, revision, frameId and viewport (theme, state and scale optional), or poll with projectId and jobId; arguments mixing the two are rejected. waitMs (default 0) returns as soon as the job leaves pending, or its state when the wait expires: use it instead of a tight polling loop. The response has status, sceneKey, imageUrl/image, provenance, diagnostics and readiness, not the computed scene (every node, line, font and asset; tens to hundreds of KB): read bounds and text lines with inspect_layout, or pass includeScene:true for all of it. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
 const ENQUEUE_REQUIRED: [&str; 4] = ["projectId", "revision", "frameId", "viewport"];
 const POLL_REQUIRED: [&str; 2] = ["projectId", "jobId"];
 
@@ -20,7 +20,7 @@ fn include_scene() -> Value {
     json!({"type":"boolean"})
 }
 fn enqueue() -> Map<String, Value> {
-    let properties = json!({"projectId":id(),"revision":{"type":"integer","minimum":0},"frameId":id(),"viewport":viewport(),"theme":text(64),"state":state(),"scale":{"type":"number","exclusiveMinimum":0,"maximum":4},"includeScene":include_scene()});
+    let properties = json!({"projectId":id(),"revision":{"type":"integer","minimum":0},"frameId":id(),"viewport":viewport(),"theme":text(64),"state":state(),"scale":{"type":"number","exclusiveMinimum":0,"maximum":4},"waitMs":wait_ms(),"includeScene":include_scene()});
     properties.as_object().unwrap().clone()
 }
 fn poll() -> Map<String, Value> {
@@ -88,6 +88,7 @@ mod tests {
             json!({"projectId":"p","jobId":"j","waitMs":10_000}),
             json!({"projectId":"p","jobId":"j","includeScene":true}),
             json!({"projectId":"p","revision":1,"frameId":"f","viewport":viewport,"includeScene":false}),
+            json!({"projectId":"p","revision":1,"frameId":"f","viewport":viewport,"waitMs":10_000}),
         ] {
             assert_eq!(check(accepted.clone()), Ok(()), "{accepted}");
         }
@@ -106,7 +107,7 @@ mod tests {
         ];
         for extra in [
             json!({"jobId":"j"}),
-            json!({"waitMs":1}),
+            json!({"waitMs":10_001}),
             json!({"extra":1}),
         ] {
             let mut args = enqueue.clone();
