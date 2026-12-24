@@ -2,12 +2,28 @@
 //! was hidden or another tab was in front (page, camera, selection). No GPU types here.
 use crate::{
     backend::Live,
-    board::{fit_frame_board, Area, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    board::{fit_frame_board, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
     session::SavedTab,
 };
 use fagent_engine_wasm::{Model, NodeBounds};
 use fagent_paint_vello::Image;
 use std::{sync::Arc, time::Instant};
+
+#[cfg(test)]
+pub(crate) mod fixture;
+mod steering;
+
+use steering::Steering;
+pub use steering::LABEL_ROOM;
+
+/// Where a node is drawn on the board, scene px.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    /// `[x, y, width, height]`.
+    pub rect: [f64; 4],
+    /// Corner radii, clockwise from the top left.
+    pub radii: [f64; 4],
+}
 
 pub struct Tab {
     pub project: String,
@@ -21,12 +37,11 @@ pub struct Tab {
     page: String,
     board: Board,
     pub camera: Camera,
-    /// The camera was set by the user, a session or the first Fit.
+    /// The camera shows this page: set by a session or the first Fit.
     pub placed: bool,
     /// The selected node; may be a virtual instance child.
     selection: Option<String>,
-    /// The node the camera should move to, until the board has done it.
-    focus: Option<String>,
+    steering: Steering,
     pub live: Live,
     /// The engine refused the snapshot.
     pub error: Option<String>,
@@ -50,7 +65,7 @@ impl Tab {
             camera: Camera::default(),
             placed: false,
             selection: None,
-            focus: None,
+            steering: Steering::default(),
             live: Live::On,
             error: None,
             content: 0,
@@ -156,6 +171,7 @@ impl Tab {
         }
         self.page = page.to_owned();
         self.placed = false;
+        self.steering.stop();
         self.selection = None;
         self.load_page();
     }
@@ -205,30 +221,6 @@ impl Tab {
         self.loader.error(frame)
     }
 
-    /// Shows the whole page in `area` of the canvas.
-    pub fn fit(&mut self, area: Area) {
-        let extent = [0.0, 0.0, self.board.width, self.board.height];
-        self.camera = Camera::fit(extent, area);
-        self.placed = true;
-    }
-
-    /// Shows one frame of the page.
-    pub fn fit_frame(&mut self, frame: &str, area: Area) {
-        if let Some(at) = self.board.frames.iter().find(|at| at.id == frame) {
-            self.camera = Camera::fit([at.x, at.y, at.width, at.height], area);
-            self.placed = true;
-        }
-    }
-
-    /// Asks the board to move the camera to a node at its next pass.
-    pub fn focus(&mut self, node: String) {
-        self.focus = Some(node);
-    }
-
-    pub fn take_focus(&mut self) -> Option<String> {
-        self.focus.take()
-    }
-
     pub fn select(&mut self, node: Option<String>) {
         self.selection = node;
     }
@@ -242,15 +234,16 @@ impl Tab {
             .model
             .hit_test(x, y, revision)
             .map(|node| node.id)
-            .or_else(|| {
-                let inside = |from: f64, side: f64, at: f64| at >= from && at <= from + side;
-                self.board
-                    .frames
-                    .iter()
-                    .rev()
-                    .find(|at| inside(at.x, at.width, x) && inside(at.y, at.height, y))
-                    .map(|at| at.id.clone())
-            });
+            .or_else(|| self.frame_at(px, py).map(str::to_owned));
+    }
+
+    /// The root frame at a canvas point.
+    pub fn frame_at(&self, px: f64, py: f64) -> Option<&str> {
+        let (x, y) = self.camera.scene(px, py);
+        let inside = |from: f64, side: f64, at: f64| at >= from && at <= from + side;
+        let mut frames = self.board.frames.iter().rev();
+        let hit = frames.find(|at| inside(at.x, at.width, x) && inside(at.y, at.height, y))?;
+        Some(&hit.id)
     }
 
     /// Computed geometry of the selected node, frame-local, once its frame is shown.
@@ -259,20 +252,38 @@ impl Tab {
         self.model.bounds("", None, &[selected]).pop()
     }
 
-    /// The selected node's box on the board, scene px.
-    pub fn selected_box(&self) -> Option<[f64; 4]> {
-        let bounds = self.selected_bounds()?;
-        let at = self
-            .board
-            .frames
-            .iter()
-            .find(|at| at.id == bounds.frame_id)?;
-        Some([
-            at.x + f64::from(bounds.x),
-            at.y + f64::from(bounds.y),
-            f64::from(bounds.width),
-            f64::from(bounds.height),
-        ])
+    /// Where a node of the page is drawn; `None` when its frame is not computed or draws
+    /// nothing for it. `node` may be a virtual instance child.
+    pub fn shape(&self, node: &str) -> Option<Shape> {
+        self.model.placed().find_map(|frame| {
+            let node = frame.node(node).filter(|node| !node.hidden)?;
+            let (bounds, at) = (&node.bounds, &frame.placement);
+            let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
+            let most = width.min(height) / 2.0;
+            Some(Shape {
+                rect: [
+                    at.x + f64::from(bounds.x),
+                    at.y + f64::from(bounds.y),
+                    width,
+                    height,
+                ],
+                radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
+            })
+        })
+    }
+
+    /// Where a root frame is on the board, computed or not.
+    pub fn frame_shape(&self, frame: &str) -> Option<Shape> {
+        if let Some(shape) = self.shape(frame) {
+            return Some(shape);
+        }
+        let at = self.board.frames.iter().find(|at| at.id == frame)?;
+        let radius = self.document()?.node(frame)?.props.get("radius");
+        let radius = radius.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        Some(Shape {
+            rect: [at.x, at.y, at.width, at.height],
+            radii: [radius.min(at.width.min(at.height) / 2.0); 4],
+        })
     }
 
     /// The page frame that holds the selection.

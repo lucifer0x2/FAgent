@@ -1,16 +1,33 @@
-//! Board drawing for any Vello backend: per placed frame the viewer backdrop (white
-//! box with the same soft drop shadow the Canvas2D board draws), then the scene through
-//! the shared encoder with culling and zoom-dependent level of detail (Task 29 P0).
+//! Board drawing for any Vello backend: per placed frame the viewer's [`Backdrop`], then the
+//! scene through the shared encoder with culling and zoom-dependent level of detail (Task 29
+//! P0).
+use crate::frame::Frame;
 use crate::model::Model;
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect, Shape, Vec2};
 use fagent_paint_vello::vello_common::peniko::Color;
-use fagent_paint_vello::{encode_prepared, EncodeOptions, Painter, Shadows, StandIn};
+use fagent_paint_vello::{
+    card, encode_prepared, CardShadow, EncodeOptions, Painter, Shadows, StandIn,
+};
 use serde::Serialize;
 
 /// Node collapse is off at and above this device scale, so 100%-ish zooms stay exact.
 pub const LOD_GATE_SCALE: f64 = 0.5;
 /// Bands below the gate over which the collapse threshold ramps up to its full value.
 pub const LOD_RAMP_BANDS: i32 = 4;
+
+/// What the viewer draws under each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Nothing: exact scene captures (parity), which compare against a transparent Canvas2D
+    /// reference.
+    None,
+    /// The web viewer's: a white box with the same soft drop shadow the Canvas2D board draws.
+    #[default]
+    Sheet,
+    /// The desktop app's: soft shadows in the frame's own rounded shape, and white only where
+    /// the frame's fill does not cover it.
+    Card,
+}
 
 /// Camera and level-of-detail policy for one frame of output, in device px.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,9 +43,7 @@ pub struct View {
     /// Below this device scale shadows use Vello's analytic blurred rect instead of
     /// the filter layer (P0: indistinguishable when small, ~2–14 ms cheaper per board).
     pub analytic_shadows_below: f64,
-    /// The viewer's white frame box with its drop shadow; off for exact scene captures
-    /// (parity), which compare against a transparent Canvas2D reference.
-    pub backdrop: bool,
+    pub backdrop: Backdrop,
     /// Node level of detail (`set_lod`): subtrees below this many device px are drawn
     /// as stand-ins at device scales under [`LOD_GATE_SCALE`], and clips that cannot cut
     /// are skipped at every scale; 0 = off (the default; export and parity keep it 0).
@@ -50,7 +65,7 @@ impl Default for View {
             height: 1.0,
             greek_below_px: 4.0,
             analytic_shadows_below: 0.5,
-            backdrop: true,
+            backdrop: Backdrop::Sheet,
             collapse_below_px: 0.0,
             stand_in: StandIn::Coverage,
             elide_clips_always: false,
@@ -141,13 +156,62 @@ const BACKDROP_SHADOW: Color = Color::from_rgba8(29, 36, 51, 31); // #1d2433 at 
 const BACKDROP_BLUR_SIGMA: f64 = 10.0; // Konva shadowBlur 20
 const BACKDROP_OFFSET_Y: f64 = 5.0;
 
+/// [`Backdrop::Card`], far shadow first; the same proportions as a 390 px wide phone screen of
+/// the shell's design has at 64%.
+const CARD_SHADOWS: [CardShadow; 2] = [
+    CardShadow {
+        color: Color::from_rgba8(0x13, 0x2f, 0x3c, 0x13),
+        y: 17.14,
+        sigma: 14.29,
+    },
+    CardShadow {
+        color: Color::from_rgba8(0x17, 0x2c, 0x41, 0x11),
+        y: 2.86,
+        sigma: 4.29,
+    },
+];
+
+/// Draws `frame`'s sheet or card with the frame's own transform.
+fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
+    // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
+    let shown = |sigma: f64| !view.lod_on() || sigma * view.scale >= 0.5;
+    match (view.backdrop, frame.node(frame.id())) {
+        (Backdrop::Card, Some(root)) => {
+            let shadows = CARD_SHADOWS.into_iter().filter(|s| shown(s.sigma));
+            card(p, root, shadows);
+        }
+        _ => {
+            let sheet = Rect::new(0.0, 0.0, frame.placement.width, frame.placement.height);
+            if shown(BACKDROP_BLUR_SIGMA) {
+                let source = sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y);
+                let reach = 3.0 * BACKDROP_BLUR_SIGMA + 1.0;
+                p.set_paint(BACKDROP_SHADOW.into());
+                p.fill_blurred_rounded_rect_in(
+                    &source.inflate(reach, reach).to_path(0.1),
+                    &source,
+                    0.0,
+                    BACKDROP_BLUR_SIGMA as f32,
+                    false,
+                );
+            }
+            p.set_paint(Color::WHITE.into());
+            p.fill_rect(&sheet);
+        }
+    }
+}
+
 /// Records every placed frame of `model` into `p`.
 pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
     let camera = view.camera();
     let device = view.device();
     let options = view.options();
-    // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
-    let backdrop_shadow = !view.lod_on() || BACKDROP_BLUR_SIGMA * view.scale >= 0.5;
+    let reach = match view.backdrop {
+        Backdrop::Card => CARD_SHADOWS
+            .iter()
+            .map(CardShadow::reach)
+            .fold(0.0, f64::max),
+        Backdrop::None | Backdrop::Sheet => 3.0 * BACKDROP_BLUR_SIGMA + 1.0,
+    };
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
         ..DrawStats::default()
@@ -156,11 +220,10 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
     for frame in frames {
         let place = &frame.placement;
         let at = camera * Affine::translate((place.x, place.y));
-        let backdrop = Rect::new(0.0, 0.0, place.width, place.height);
-        let reach = 3.0 * BACKDROP_BLUR_SIGMA + 1.0;
-        let mut extent = backdrop
+        let sheet = Rect::new(0.0, 0.0, place.width, place.height);
+        let mut extent = sheet
             .inflate(reach, reach)
-            .union(backdrop + Vec2::new(0.0, BACKDROP_OFFSET_Y));
+            .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
         if let Some(scene) = frame.prepared.extent() {
             extent = extent.union(scene);
         }
@@ -174,21 +237,9 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
             continue;
         }
         stats.frames += 1;
-        if view.backdrop {
+        if view.backdrop != Backdrop::None {
             p.set_transform(at);
-            if backdrop_shadow {
-                let source = backdrop + Vec2::new(0.0, BACKDROP_OFFSET_Y);
-                p.set_paint(BACKDROP_SHADOW.into());
-                p.fill_blurred_rounded_rect_in(
-                    &source.inflate(reach, reach).to_path(0.1),
-                    &source,
-                    0.0,
-                    BACKDROP_BLUR_SIGMA as f32,
-                    false,
-                );
-            }
-            p.set_paint(Color::WHITE.into());
-            p.fill_rect(&backdrop);
+            backdrop(p, frame, view);
         }
         let s = encode_prepared(p, &frame.scene, &frame.prepared, paint, at, options);
         stats.visited += s.visited;

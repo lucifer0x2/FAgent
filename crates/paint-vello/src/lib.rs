@@ -1,6 +1,7 @@
 //! scene-3 recorded for Vello (Task 29 P0, Task 34 export). One encoder serves both
 //! `vello_cpu` (export, parity reference, no-GPU fallback) and `vello_gpu`
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
+mod card;
 mod color;
 mod cull;
 mod dash;
@@ -19,6 +20,7 @@ pub mod shadow;
 mod stroke;
 mod text;
 
+pub use card::{card, CardShadow};
 pub use encode::{
     encode, encode_nodes, encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared,
     Provenance, Viewport,
