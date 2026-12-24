@@ -713,8 +713,8 @@ present independently of job readiness. No result certifies other viewport sizes
 absence of overflow or breakpoint behavior.
 
 While pending, repeat the identical context request **without cursor** until ready, with
-`waitMs` or after polling the returned job IDs (`render_frame` with `waitMs`, or HTTP). Start pagination at
-that point. Node bounds travel with each node as one indivisible page item, even
+`waitMs` or after polling the returned job IDs (`render_frame` with `waitMs`, or HTTP).
+Start pagination at that point. Node bounds travel with each node as one indivisible page item, even
 when property filters omit all authored geometry. All pages include `truncated`
 and `nextCursor`; continuation binds revision, theme and the ordered viewports,
 along with the other query parameters except `properties`, `budget` and `limit` (see
@@ -830,7 +830,7 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. Two are left to the reader: a `visible=false` node resolves to opacity 0, and `family=` with weight and style names an item of `fonts`. |
 | `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
 | `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
-| Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines={json}`. |
+| Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
 | `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
 | `omittedChildren` | `// omittedChildren=<n>`. |
 | `components` | Each needed master once, complete, before what uses it; not repeated when its tree is part of the scope or of another master. |
@@ -840,8 +840,9 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | `limits`, a null `viewport` | Left out: they repeat the request. |
 
 What no line can say stays in its JSON form in `nodes`, `tokens` or `styles` on the same
-page, and a comment in the tree marks its place: a token with a theme called `name` or
-`type`, a text style that sets only `fill`, a stored node no write would leave.
+page: a token with a theme called `name` or `type`, a text style that sets only `fill`, a
+stored node no write would leave (a comment marks its place in the tree). The arrays appear
+only then.
 
 Options work as in the other forms. `compact` is implied. With `properties` a missing key may
 also be a filtered one, and an instance always names its component and overrides. Virtual

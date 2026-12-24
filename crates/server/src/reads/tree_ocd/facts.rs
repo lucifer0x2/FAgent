@@ -157,10 +157,7 @@ impl Writer<'_> {
         if bounds.iter().all(Value::is_null) {
             return None;
         }
-        let mut texts: Vec<_> = bounds.iter().map(bound).collect();
-        if texts.iter().all(|text| *text == texts[0]) {
-            texts.truncate(1);
-        }
+        let texts: Vec<_> = once_if_equal(bounds).iter().map(bound).collect();
         Some(format!("bounds={}", texts.join(";")))
     }
 
@@ -214,7 +211,10 @@ impl Writer<'_> {
                     .iter()
                     .any(|l| l.as_array().is_some_and(|l| !l.is_empty()))
             });
-            facts.extend(lines.map(|lines| format!("lines={}", text_escape::json(&json!(lines)))));
+            facts.extend(lines.map(|lines| {
+                let lines = json!(once_if_equal(lines));
+                format!("lines={}", text_escape::json(&lines))
+            }));
             if !facts.is_empty() {
                 text.push_str(&format!("\n// {} {}", child.id, facts.join(" ")));
             }
@@ -271,6 +271,14 @@ pub(super) fn commented(mut line: String, facts: Vec<String>) -> String {
         line.push_str(&facts.join(" "));
     }
     line
+}
+
+/// Values of the viewports in order; one alone stands for all of them.
+fn once_if_equal(values: &[Value]) -> &[Value] {
+    match values.iter().all(|value| *value == values[0]) {
+        true => &values[..values.len().min(1)],
+        false => values,
+    }
 }
 
 fn bound(bounds: &Value) -> String {

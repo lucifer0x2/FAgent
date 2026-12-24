@@ -199,7 +199,13 @@ impl Read {
         let facts = facts(rest);
         let value = json!({
             "bounds": facts.get("bounds").map(|text| bounds(text, viewports)),
-            "lines": facts.get("lines").map(|text| scalar(text)),
+            "lines": facts.get("lines").map(|text| {
+                let mut lines = scalar(text).as_array().unwrap().clone();
+                if lines.len() == 1 {
+                    lines.resize(viewports, lines[0].clone());
+                }
+                lines
+            }),
         });
         assert!(self.virtual_children.insert(id.into(), value).is_none());
     }
