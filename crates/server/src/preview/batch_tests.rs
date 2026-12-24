@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    super::{renders::Renders, turn, File},
+    *,
+};
 use crate::{state::Config, RenderBackend};
 use fagent_storage::Store;
 
@@ -48,13 +51,18 @@ impl Design {
     }
 }
 
+/// The deadline of a call made now.
+fn soon() -> Instant {
+    Instant::now() + Duration::from_millis(MAX_WAIT_MS)
+}
+
 /// Storage that cannot give the committed revision back (here one it never had) ends the
 /// picture, not the result: `preview` names the revision and the reason.
 #[tokio::test]
 async fn a_revision_that_cannot_be_read_is_an_error_in_the_preview_alone() {
     let d = Design::new().await;
     let done = json!({"projectId":d.project,"committedRevision":9,"changedIds":["a"]});
-    let (about, png) = look(&d.state, None, &done, 256).await;
+    let (about, png) = look(&d.state, None, &done, 256, soon()).await;
     assert_eq!(about["revision"], 9);
     assert_eq!(about["error"]["code"], "REVISION_UNAVAILABLE", "{about}");
     assert!(png.is_none() && about.get("nodeIds").is_none());
@@ -70,7 +78,7 @@ async fn frames_are_those_the_commit_changed_not_an_earlier_one_of_somebody_else
         .await;
     let done = d.commit(json!([{"op":"delete_subtree","id":"x"}])).await;
     for before in [Some(seen), None] {
-        let (about, png) = look(&d.state, before, &done, 256).await;
+        let (about, png) = look(&d.state, before, &done, 256, soon()).await;
         assert_eq!(about["nodeIds"], json!(["b"]), "{about}");
         assert!(about.get("incomplete").is_none(), "{about}");
         assert!(png.is_some());
@@ -90,9 +98,50 @@ async fn a_commit_without_a_readable_predecessor_says_what_it_does_not_know() {
     let db = rusqlite::Connection::open(d.root.path().join("looks/db.sql")).unwrap();
     db.execute("UPDATE commits SET before_json = NULL", [])
         .unwrap();
-    let (about, png) = look(&d.state, None, &done, 256).await;
+    let (about, png) = look(&d.state, None, &done, 256, soon()).await;
     assert_eq!(about["nodeIds"], json!(["b"]), "{about}");
     let incomplete = about["incomplete"].as_str().unwrap();
     assert!(incomplete.contains("Revision 1 "), "{incomplete}");
     assert!(png.is_some());
+}
+
+/// Others are drawing for longer than the call may wait: the commit's result comes back in
+/// time, with the frames it could not show as pending, and the next call shows them.
+#[tokio::test]
+async fn a_commit_is_not_held_back_by_the_previews_of_others() {
+    let d = Design::new().await;
+    let done = d
+        .commit(json!([{"op":"update_node","id":"a","props":{"fill":"#ff0000"}},{"op":"update_node","id":"b","props":{"fill":"#ff0000"}}]))
+        .await;
+    let (about, png) = look(&d.state, None, &done, 256, soon()).await;
+    assert_eq!(about["nodeIds"], json!(["a", "b"]), "both are rendered now");
+    assert!(png.is_some());
+
+    let others = turn().await;
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(1500);
+    let (about, png) = look(&d.state, None, &done, 256, deadline).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(
+        about,
+        json!({"revision":2,"nodeIds":[],"pending":["a","b"]})
+    );
+    assert!(png.is_none());
+
+    drop(others);
+    let (about, _) = look(&d.state, None, &done, 256, soon()).await;
+    assert_eq!(about["nodeIds"], json!(["a", "b"]));
+    assert!(about.get("pending").is_none());
+}
+
+/// A waiting call holds no image, so other jobs can take the place of its record meanwhile.
+#[tokio::test]
+async fn a_frame_whose_record_went_while_the_call_waited_is_pending() {
+    let d = Design::new().await;
+    let size = json!({"scale":1,"width":40,"height":30});
+    let ready = Fate::Ready("job_gone".into(), File::of(&size).unwrap());
+    let mut renders = Renders(vec![("a".into(), ready)]);
+    assert!(renders.picture(&d.state, 256, soon()).await.is_none());
+    assert!(matches!(renders.0[0].1, Fate::Pending(_)));
 }
