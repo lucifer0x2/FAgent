@@ -283,3 +283,28 @@ fn new_content_a_new_size_and_a_new_window_are_drawn_whole() {
     window.draw(&mut other);
     assert_eq!(window.pixels(), Window::first_look(&gpu, &mut other));
 }
+
+/// A project closed and opened again, or the same one on another server: its counters start
+/// over and may match those of the pixels that are still there.
+#[test]
+fn a_tab_never_shows_the_pixels_of_another_one_with_its_project() {
+    let Some(gpu) = gpu() else { return };
+    let filled = |fill: &str| {
+        let mut tab = fixture::tab(json!([
+            node("home", None, "page", json!({})),
+            node(
+                "one",
+                Some("home"),
+                "frame",
+                json!({"width":300,"height":200,"fill":fill}),
+            ),
+        ]));
+        fixture::load(&mut tab);
+        tab
+    };
+    let mut window = Window::open(&gpu);
+    window.draw(&mut filled("#ff0000"));
+    let mut again = filled("#0000ff");
+    window.draw(&mut again);
+    assert_eq!(window.pixels(), Window::first_look(&gpu, &mut again));
+}
