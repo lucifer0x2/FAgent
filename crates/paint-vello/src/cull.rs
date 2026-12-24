@@ -102,6 +102,14 @@ pub(crate) struct Shape {
 }
 
 impl Shape {
+    #[cfg(test)]
+    pub fn sharp(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            radius: 0.0,
+        }
+    }
+
     pub fn bounds(&self) -> Rect {
         self.bounds
     }

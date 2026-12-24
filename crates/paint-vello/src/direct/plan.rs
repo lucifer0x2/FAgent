@@ -1,17 +1,21 @@
 //! What a scene can do without layers at one band of scales, found by walking it as the encoder
 //! does.
-use super::edge::{self, is_empty, Part};
-use super::{blur, ink, Band};
+use super::edge::{self, is_empty, Edge, Part};
+use super::{blur, ink, is_missing, Band};
 use crate::cull::Shape;
 use crate::encode::overlaps;
 use crate::prepared::Prepared;
-use crate::{color, geometry, lod, shadow, stroke};
+use crate::resources::Resources;
+use crate::{color, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::{Paint, SceneNode};
 use vello_common::kurbo::Rect;
 
 /// How far a pixel may be from the layered drawing in all, in 255ths: the project's pixel
 /// comparisons count those that are further.
 const MOST: f64 = 8.0;
+
+/// The side of a device pixel, with a quarter for the renderer's own tolerance.
+const PIXEL: f64 = 1.25;
 
 /// Deeper nodes are not painted.
 const MAX_DEPTH: usize = 128;
@@ -25,7 +29,12 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub fn new(nodes: &[SceneNode], prepared: &Prepared, band: Band) -> Self {
+    pub fn new(
+        nodes: &[SceneNode],
+        prepared: &Prepared,
+        resources: &mut Resources,
+        band: Band,
+    ) -> Self {
         let errors = blur::choose(
             nodes,
             |i| lod::paints(&nodes[i]),
@@ -35,13 +44,15 @@ impl Plan {
         let mut walk = Walk {
             nodes,
             prepared,
+            resources,
             band,
+            pixel: PIXEL / band.scale,
+            around: Vec::new(),
             errors: &errors,
             layers: vec![false; nodes.len()],
+            overlap: Vec::new(),
         };
-        for &root in &prepared.roots {
-            walk.node(root, 0);
-        }
+        walk.roots();
         Self {
             layers: walk.layers,
             computed: errors.iter().map(Option::is_some).collect(),
@@ -64,13 +75,56 @@ impl Plan {
 struct Walk<'a> {
     nodes: &'a [SceneNode],
     prepared: &'a Prepared,
+    resources: &'a mut Resources,
     band: Band,
     /// [`blur::choose`].
     errors: &'a [Option<f64>],
+    /// In scene px.
+    pixel: f64,
+    /// The clips that the walk is in.
+    around: Vec<Shape>,
+    /// What keeps its layer. Also asked for, so that a walk can be repeated.
     layers: Vec<bool>,
+    /// Clips that need a layer because of others they overlap.
+    overlap: Vec<usize>,
 }
 
 impl Walk<'_> {
+    fn roots(&mut self) {
+        /// Each walk settles the clips it finds. More than two are rare.
+        const WALKS: usize = 8;
+        let prepared = self.prepared;
+        for _ in 0..WALKS {
+            let mut parts = Vec::new();
+            for &root in &prepared.roots {
+                parts.extend(self.node(root, 0));
+            }
+            self.settle(&parts);
+            if self.overlap.is_empty() {
+                return;
+            }
+            for clip in self.overlap.drain(..) {
+                self.layers[clip] = true;
+            }
+        }
+        self.layers.fill(true);
+    }
+
+    /// How far `parts`, which nothing around them cuts one by one, are off. Clips that overlap
+    /// are each fine on their own; if they are not together, they get their layers.
+    fn settle(&mut self, parts: &[Part]) -> f64 {
+        let (error, clips) = edge::overlapping(parts, self.pixel, MOST);
+        self.overlap.extend(clips);
+        error
+    }
+
+    /// `parts` in a layer of their own, drawn with `alpha`.
+    fn layer(&mut self, parts: &[Part], alpha: f64) -> Option<Part> {
+        let error = self.settle(parts);
+        let layer = whole(parts, alpha)?;
+        Some(Part { error, ..layer })
+    }
+
     /// What node `i` draws into the layer around it, in order.
     fn node(&mut self, i: usize, depth: usize) -> Vec<Part> {
         let (nodes, prepared) = (self.nodes, self.prepared);
@@ -82,7 +136,7 @@ impl Walk<'_> {
         if f64::from(lod.longest(i)) * self.band.lod_scale < self.band.collapse {
             let [x0, y0, x1, y1] = lod.rect(i).map(f64::from);
             let alpha = f64::from(lod.premul(i)[3]);
-            return vec![Part::solid(Rect::new(x0, y0, x1, y1), alpha)];
+            return vec![Part::filled(Rect::new(x0, y0, x1, y1), 0.0, alpha)];
         }
         let mut parts = Vec::new();
         self.shadows(i, false, &mut parts);
@@ -92,18 +146,44 @@ impl Walk<'_> {
         self.strokes(i, &mut parts);
         let fill = prepared.cached(i, n).get().fill;
         if n.opacity < 1.0 && overlaps(nodes, prepared, i, fill) {
-            return whole(&parts, f64::from(n.opacity)).into_iter().collect();
+            return self
+                .layer(&parts, f64::from(n.opacity))
+                .into_iter()
+                .collect();
         }
         parts
     }
 
-    fn own(&self, i: usize, parts: &mut Vec<Part>) {
+    /// What text node `n` covers. Outlines are only measured where it matters: the walk also comes
+    /// by texts that are not drawn.
+    fn text(&mut self, n: &SceneNode) -> Rect {
+        let ink = ink(n);
+        let size = f64::from(n.font_size);
+        let room = ink.inflate(size, size);
+        let font = n.font_id.as_ref();
+        match font.and_then(|id| self.resources.fonts.get_mut(id)) {
+            Some(font) if !self.around.iter().all(|clip| clip.holds(room)) => {
+                ink.union(text::extent(n, font))
+            }
+            _ => ink,
+        }
+    }
+
+    fn own(&mut self, i: usize, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
+        let missing = is_missing(n, self.resources);
+        let label = image::placeholder_box(n).filter(|_| missing);
+        let label = label.map(|area| Part::solid(area, 1.0));
         if n.kind == "text" {
-            parts.push(Part::solid(ink(n), 1.0));
+            if missing {
+                parts.extend(label);
+                return;
+            }
+            let all = Part::solid(self.text(n), 1.0);
+            parts.push(all);
             if n.decoration.is_some() {
-                parts.push(Part::solid(ink(n), 1.0));
+                parts.push(all);
             }
             return;
         }
@@ -122,11 +202,20 @@ impl Walk<'_> {
             let alpha = f64::from(alpha);
             let solid = matches!(n.fill, Paint::Solid(_));
             let alpha = if solid || alpha >= 1.0 { alpha } else { 0.999 };
-            parts.push(Part::solid(bounds, alpha));
+            let corners = geometry::corners(n);
+            let radius = corners.iter().flatten().fold(0.0, |m, &v| v.max(m));
+            let radius = radius.min(bounds.width() / 2.0).min(bounds.height() / 2.0);
+            let fill = Part::filled(bounds, radius, alpha);
+            parts.push(if solid || alpha >= 1.0 {
+                fill
+            } else {
+                fill.uneven()
+            });
         }
         if n.kind == "image" {
             // It may let its fill through, or the placeholder may.
-            parts.push(Part::solid(bounds, 0.999));
+            parts.push(Part::solid(bounds, 0.999).uneven());
+            parts.extend(label);
         }
     }
 
@@ -142,11 +231,14 @@ impl Walk<'_> {
             })
             .collect();
         match self.errors[i] {
-            // The filter's layers are cut as one.
-            None => parts.extend(whole(&own, 1.0)),
+            // Those of a filter are cut as one, in a layer.
+            None => parts.extend(whole(&own, 1.0).map(|all| Part {
+                steps: own.iter().map(|part| part.steps).sum::<f64>() + 0.5,
+                ..all
+            })),
             Some(error) => {
                 if let Some(first) = own.first_mut() {
-                    first.error = error;
+                    first.blur = error;
                 }
                 parts.extend(own);
             }
@@ -172,6 +264,12 @@ impl Walk<'_> {
         if kids.is_empty() {
             return;
         }
+        let n = &self.nodes[i];
+        let shape = Shape::of(n);
+        let clips = n.clip && !(self.band.elides && prepared.lod.clip_free(i));
+        if clips {
+            self.around.push(shape);
+        }
         let mut inner = Vec::new();
         match prepared.groups.top(i, kids.len()) {
             Some(top) => self.groups(kids, top, depth, &mut inner),
@@ -181,18 +279,27 @@ impl Walk<'_> {
                 }
             }
         }
-        let n = &self.nodes[i];
-        if !n.clip {
+        if !clips {
             parts.extend(inner);
             return;
         }
-        let bounds = geometry::rect(&n.bounds);
-        let free = self.band.elides && prepared.lod.clip_free(i);
-        if !free && self.shows(&Shape::of(n), &inner) {
+        self.around.pop();
+        let edge = if self.layers[i] {
+            None
+        } else {
+            self.without_layer(&shape, &inner)
+        };
+        let Some(edge) = edge else {
             self.layers[i] = true;
-            inner = whole(&inner, 1.0).into_iter().collect();
-        }
-        parts.extend(inner.into_iter().filter_map(|part| part.within(bounds)));
+            let layer = self.layer(&inner, 1.0);
+            parts.extend(layer.map(|layer| Part {
+                area: layer.area.intersect(shape.bounds()),
+                ..layer
+            }));
+            return;
+        };
+        parts.extend(inner.into_iter().filter_map(|part| part.cut(&shape, i)));
+        parts.extend(edge::marks(&shape, i, &edge));
     }
 
     fn groups(
@@ -205,7 +312,7 @@ impl Walk<'_> {
         let groups = &self.prepared.groups;
         for g in range {
             if f64::from(groups.longest(g)) * self.band.lod_scale < self.band.collapse {
-                parts.push(Part::solid(groups.rect(g), groups.alpha(g)));
+                parts.push(Part::filled(groups.rect(g), 0.0, groups.alpha(g)));
                 continue;
             }
             let span = groups.span(g);
@@ -219,26 +326,18 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether it may show that `parts` are drawn without the layer that `shape` cuts.
-    fn shows(&self, shape: &Shape, parts: &[Part]) -> bool {
-        // A quarter for the renderer's own tolerance.
-        let pixel = 1.25 / self.band.scale;
-        let rounding = edge::ROUNDING * edge::translucent(parts) as f64;
-        rounding > MOST || edge::error(shape, parts, pixel) > MOST
+    /// The edge of `shape` when it cuts `parts` one by one; `None` when that may show.
+    fn without_layer(&self, shape: &Shape, parts: &[Part]) -> Option<Edge> {
+        let edge = edge::error(shape, parts, self.pixel);
+        let fits = edge.total <= MOST && edge::anywhere(parts, self.pixel) <= MOST;
+        fits.then_some(edge)
     }
 }
 
-/// `parts` in a layer of their own, drawn with `alpha`.
+/// `parts` as one, drawn with `alpha`.
 fn whole(parts: &[Part], alpha: f64) -> Option<Part> {
-    let area = parts
-        .iter()
-        .map(|part| part.area)
-        .reduce(|a, b| a.union(b))?;
-    let error = parts.iter().map(|part| part.error).sum::<f64>();
+    let areas = parts.iter().map(|part| part.area);
+    let area = areas.reduce(|a, b| a.union(b))?;
     // Its edges, at least, let something through.
-    let alpha = alpha.min(0.999);
-    (!is_empty(area)).then_some(Part {
-        error: error.min(blur::MOST),
-        ..Part::solid(area, alpha)
-    })
+    (!is_empty(area)).then_some(Part::solid(area, alpha.min(0.999)))
 }

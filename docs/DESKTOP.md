@@ -149,18 +149,30 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
-  `direct` drawing instead (`crates/paint-vello/src/direct.rs`). A clip cuts each part that reaches
-  its edge, a computed blurred rect stands in for the blur filter, and a clip whose edge is out of
-  view is no work. A layer stays where the difference would show: parts that overlap at the edge of
-  a clip, group opacity, shadows over 30 % opaque or on a box with uneven corners. The result is
-  not byte-identical, so it is on only while the level of detail is; `Off` draws every layer.
-  Exports, covers and the web viewer never use it.
+  `direct` drawing instead (`crates/paint-vello/src/direct.rs`): a clip cuts each part that reaches
+  its edge, and a computed blurred rect stands in for the blur filter. The result is not
+  byte-identical, so it is on only while the level of detail is; `Off` draws every layer. Exports,
+  covers and the web viewer never use it.
+- **Where a layer stays.** A `Plan` per zoom band (a factor of √2) decides for the whole scene, not
+  for what is in view: a strip that a pan brings in has to look as it would in the whole. It bounds
+  how far any pixel can be from the layered drawing and keeps the layer above 8 of 255. At the edge
+  of a clip that is what all parts sharing a device pixel can differ by, whatever their colors; to
+  it come the error of computed blurs (4 at most, neighbors included), a rounding step per part, and
+  what clips further in are off by. So a layer stays where a fill and a strong shadow, an image over
+  its own fill, or a card with its photo end at or cross the same edge. A blur keeps its filter when
+  it is narrow, strong, or on uneven corners. Plans take 1 to 3 ms per band for a view of 20 to 240
+  frames, once. Placeholders of missing fonts and images count, so there is another plan once those
+  have arrived.
 - **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
   parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
   without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
   4K) and is released with the board's texture.
-- Layer textures may grow to 8192 px. Vello draws nothing at all when a layer is larger than its
-  limit, and at the default of 4096 px a filtered shadow emptied a 4K board from about 800 % on.
+- **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
+  limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
+  to 256 px, and a blur too wide even for that is computed. A draw that fails for another reason is
+  not taken for the board; the next frame tries again. Layer textures of more than 128 MiB are freed
+  after 30 frames that did not need them, and hiding the window frees all that scenes made the
+  renderer allocate. Images stay.
 - **Strips on several threads**: Vello turns every path into sparse strips on the CPU, which is most
   of the work of a whole redraw. Five threads (`render/threads`; fewer on machines with less than
   six cores) do it together with the UI thread, through a fork of `vello_gpu`
@@ -211,8 +223,10 @@ At fit and at 16 % the CPU decides: glyph outlines and strips. The bench's cards
 The `paint_bench` board gains less, because its card shadows are fully opaque and keep their filter:
 leaving out layers saved 14 to 34 % of the GPU time at 10, 16, 30, 100 and 200 %, and nothing at fit
 and at 50 % (one run, not scaled to one clock). The process takes about 155 MB less, as most views need no
-layer textures. Against the layers the render tests find at most 4/255, and no pixel further than
-8/255 at the six zooms they try from 27 % to 330 %; against `vello_cpu` it is as close as before.
+layer textures. Against the layers the render tests find at most 4/255 at the six zooms they try
+from 27 % to 330 %; against `vello_cpu` it is as close as before. Random designs from 3 to 800 % zoom
+are compared by `direct_random_tests.rs`, whole and in strips; `SEEDS=0..20000 SHOW=1` tries more of
+them than the test does by itself.
 
 ## Checks
 
@@ -223,6 +237,7 @@ cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"  
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
+FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
 ```
 

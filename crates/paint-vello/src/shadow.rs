@@ -91,15 +91,18 @@ pub(crate) fn is_even(r: Radii) -> bool {
 /// `s`, a shadow of `n`, as [`crate::direct`] sees it.
 pub(crate) fn part(n: &SceneNode, s: &Shadow, alpha: f64) -> Part {
     let whole = Part::solid(area(n, s), alpha);
-    if s.inset || std_dev(s) <= 0.0 {
+    if std_dev(s) <= 0.0 {
         return whole;
+    }
+    if s.inset {
+        return whole.uneven();
     }
     let spread = f64::from(s.spread);
     let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
     Part {
         core: moved.inflate(spread, spread),
         sigma: std_dev(s),
-        ..whole
+        ..whole.uneven()
     }
 }
 
