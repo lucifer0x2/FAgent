@@ -17,6 +17,7 @@ fn ready(export: bool) -> Entry {
             meta: json!({}),
             bytes: vec![2],
         }],
+        overflow: Vec::new(),
         warnings: None,
     }
 }
