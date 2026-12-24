@@ -3,6 +3,9 @@
 **Status:** ready to assign. Not started. User requested on 2026-11-09 all four
 server-side items below.
 
+**Moved (2026-12-24):** the size cap of 22b, for exports, and all of 22c are now in
+[Task 60](60-mcp-session-tokens.md).
+
 ## Why
 
 Six design sessions of a downstream project (lead, U09a, U09b, U10, U10-fix1, U-m1fix;
