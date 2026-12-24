@@ -23,6 +23,7 @@ fn catalog() -> &'static (Vec<Tool>, HashMap<String, Value>) {
                     "inspect_layout" => inspect::validation(),
                     "export_nodes" => export::schema(),
                     "apply_batch" => batch::inline_validation(),
+                    "apply_batch_file" => batch::file(),
                     "import_asset" => import::validation(),
                     _ => Value::Object((*t.input_schema).clone()),
                 };
@@ -75,12 +76,14 @@ pub fn object(properties: Value, required: &[&str]) -> Value {
 fn copied(mut schema: Value) -> Value {
     let any = json!({"type":"string"});
     for key in ["projectId", "frameId", "jobId", "sceneKey", "cursor"] {
-        if let Some(field) = schema["properties"].get_mut(key) {
+        if let Some(field) = schema.pointer_mut(&format!("/properties/{key}")) {
             *field = any.clone();
         }
     }
-    if let Some(items) = schema.pointer_mut("/properties/nodeIds/items") {
-        *items = any;
+    for list in ["nodeIds", "pageIds"] {
+        if let Some(items) = schema.pointer_mut(&format!("/properties/{list}/items")) {
+            *items = any.clone();
+        }
     }
     schema
 }
@@ -194,12 +197,12 @@ fn build() -> Vec<Tool> {
     add(
         "apply_batch",
         batch::INLINE_DESCRIPTION.into(),
-        batch::inline(),
+        copied(batch::inline()),
     );
     add(
         "apply_batch_file",
         batch::FILE_DESCRIPTION.into(),
-        batch::file(),
+        copied(batch::file()),
     );
     add(
         "import_asset",
@@ -234,4 +237,21 @@ fn viewport() -> Value {
         json!({"width":{"type":"number","exclusiveMinimum":0,"maximum":100000},"height":{"type":"number","exclusiveMinimum":0,"maximum":100000}}),
         &["width", "height"],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copied_schema_differs_from_the_strict_one_only_in_the_ids() {
+        let strict = export::schema();
+        let mut shown = copied(strict.clone());
+        let any = json!({"type":"string"});
+        assert_eq!(shown["properties"]["projectId"], any);
+        assert_eq!(shown["properties"]["nodeIds"]["items"], any);
+        shown["properties"]["projectId"] = strict["properties"]["projectId"].clone();
+        shown["properties"]["nodeIds"] = strict["properties"]["nodeIds"].clone();
+        assert_eq!(shown, strict);
+    }
 }
