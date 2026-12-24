@@ -85,6 +85,7 @@ mod tests {
             png: None,
             requested,
             files: Vec::new(),
+            overflow: Vec::new(),
             warnings: None,
         }
     }

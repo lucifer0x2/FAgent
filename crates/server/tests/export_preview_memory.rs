@@ -1,8 +1,9 @@
-//! Peak memory of the `export_nodes` preview over the largest PNGs the exporter allows: eight
-//! nodes of 64,000,000 pixels, then a noisy image whose first PNG passes the 2 MiB limit. The
-//! exports run first, so the peak is the preview's own, for one call and for four at once. It is
-//! the heap of the whole process, so it includes the answer on its way out and this client's
-//! copies of it.
+//! Peak memory of a preview. For `export_nodes` over the largest PNGs the exporter allows: eight
+//! nodes of 64,000,000 pixels, then a noisy image whose first PNG passes the 2 MiB limit. For a
+//! batch: up to 16 replays at once of one that changed eight noisy screens. What is shown is
+//! rendered first, so the peak is the preview's own. Last, four new batches at once, whose peak
+//! includes the renders. It is the heap of the whole process, so it includes the answers on
+//! their way out and this client's copies of them.
 //!
 //! cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture
 #[allow(dead_code)]
@@ -87,10 +88,20 @@ async fn measure(s: &Server, project: &str, nodes: Value, scale: u32, calls: usi
         .sum();
 
     args["preview"] = json!(2048);
+    print!(
+        "{} files, {:.1} MiB of PNG: ",
+        done["exports"].as_array().unwrap().len(),
+        bytes as f64 / MIB,
+    );
+    previews(s, "export_nodes", &args, calls).await
+}
+
+/// The preview of `calls` equal calls at once, whose pictures are rendered already.
+async fn previews(s: &Server, tool: &str, args: &Value, calls: usize) -> Value {
     settle().await;
     let held = start_peak();
     let started = Instant::now();
-    let all = (0..calls).map(|_| s.result("export_nodes", args.clone()));
+    let all = (0..calls).map(|_| s.result(tool, args.clone()));
     let results = futures_util::future::join_all(all).await;
     let elapsed = started.elapsed();
     let peak = (PEAK.load(Relaxed) - held) as f64 / MIB;
@@ -101,9 +112,7 @@ async fn measure(s: &Server, project: &str, nodes: Value, scale: u32, calls: usi
         .unwrap();
     let about = result["structuredContent"]["preview"].clone();
     println!(
-        "{calls} call(s), {} files, {:.1} MiB of PNG -> {about}, {} B; peak heap +{peak:.1} MiB in {elapsed:.2?}",
-        done["exports"].as_array().unwrap().len(),
-        bytes as f64 / MIB,
+        "{calls} call(s) -> {about}, {} B; peak heap +{peak:.1} MiB in {elapsed:.2?}",
         png.len(),
     );
     assert!(png.len() <= 2 * 1024 * 1024);
@@ -170,4 +179,46 @@ async fn a_preview_of_the_largest_exports_stays_within_a_few_sheets() {
         let about = measure(&s, &project, json!(["photo"]), 1, calls).await;
         assert!(about["width"].as_u64().unwrap() < 2048, "{about}");
     }
+
+    // Eight screens of 1700×1700 noise, about 8 MiB of PNG each, all changed by one batch.
+    let mut screens = Vec::new();
+    for i in 0..8 {
+        let (frame, image) = (format!("shot{i}"), format!("shot{i}-noise"));
+        screens.push(json!({"op":"create_node","id":frame,"kind":"frame","parentId":"page","props":{"width":1700,"height":1700,"layout":{"mode":"free"}}}));
+        screens.push(json!({"op":"create_node","id":image,"kind":"image","parentId":frame,"props":{"x":0,"y":0,"width":1700,"height":1700,"assetId":id}}));
+    }
+    let batch = json!({"projectId":project,"expectedRevision":3,"idempotencyKey":"shots","operations":screens,"preview":2048});
+    let shown = loop {
+        let done = s.call("apply_batch", batch.clone()).await;
+        assert_eq!(done["committedRevision"], 4, "{done}");
+        if done["preview"].get("pending").is_none() {
+            break done["preview"].clone();
+        }
+    };
+    assert_eq!(shown["nodeIds"].as_array().unwrap().len(), 8, "{shown}");
+    for calls in [1, 4, 16] {
+        let about = previews(&s, "apply_batch", &batch, calls).await;
+        assert_eq!(about, shown);
+    }
+
+    // Four writers change two screens each. The records of the new renders stay, so the peak
+    // counts from what is held afterwards.
+    settle().await;
+    start_peak();
+    let all = (0..4).map(|n| {
+        let paint = |i: usize| json!({"op":"update_node","id":format!("shot{i}"),"props":{"fill":"#ff0000"}});
+        let operations = [paint(n * 2), paint(n * 2 + 1)];
+        let args = json!({"projectId":project,"idempotencyKey":format!("paint{n}"),"operations":operations,"preview":2048});
+        s.call("apply_batch", args)
+    });
+    let results = futures_util::future::join_all(all).await;
+    let peak = PEAK.load(Relaxed);
+    for done in &results {
+        let shown = done["preview"]["nodeIds"].as_array().unwrap().len();
+        assert_eq!(shown, 2, "{done}");
+    }
+    settle().await;
+    let peak = (peak - HELD.load(Relaxed)) as f64 / MIB;
+    println!("4 new batches: peak heap +{peak:.1} MiB over what stays");
+    assert!(peak < 2.0 * LIMIT_MIB, "peak heap grew by {peak:.1} MiB");
 }

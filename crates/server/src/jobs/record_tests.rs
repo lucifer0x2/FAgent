@@ -12,11 +12,12 @@ fn ready(export: bool) -> Entry {
         scene: "scene".into(),
         value,
         requested: true,
-        png: Some(vec![1]),
+        png: Some(vec![1].into()),
         files: vec![crate::jobs::export::StoredFile {
             meta: json!({}),
             bytes: vec![2],
         }],
+        overflow: Vec::new(),
         warnings: None,
     }
 }
