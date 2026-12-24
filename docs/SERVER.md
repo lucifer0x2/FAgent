@@ -376,8 +376,8 @@ key with the same content replays, with changed operations it returns
 The recommended loop is: write the file, call the tool, and on an error fix the reported line
 and call again. A dry run is not part of it: it runs the same validation as the commit, and an
 invalid batch commits nothing and leaves its idempotency key unused on both engines.
-`dryRun:true` is for seeing which IDs a destructive or uncertain edit would change; its
-`diagnostics` is always empty. Storage-level `read_batch_file_operations` stays
+`dryRun:true` is for seeing which IDs a destructive or uncertain edit would change (above 20,
+its `collateralIds` name what the edit does not); its `diagnostics` is always empty. Storage-level `read_batch_file_operations` stays
 JSON-only. Both engines read the same inbox: SQLite under its data root, PostgreSQL under
 `--data-root` / `FAGENT_DATA_ROOT` (`Storage::with_inbox_root`), with identical request
 checks, containment, cap and parsing; only a `Storage` built without an inbox root returns

@@ -96,7 +96,7 @@ stored operation stays the operation and idempotent replay is unchanged.
   instances keep `componentId` and `overrides`.
 - The result (and the dry run and a replay) carries `idMap`
   `{"<opIndex>": {"<originalId>": "<newId>"}}`, omitted when no operation copied anything.
-  `changedIds` lists the copies and renumbered siblings. With OCD `source` the keys index the
+  `changedIds` lists the copies and renumbered siblings (above 20 IDs, `collateralIds` the latter). With OCD `source` the keys index the
   compiled operations (source first, then JSON `operations`), not source lines; find a
   `@dup` by its source id in the inner map, or give each `@dup` its own prefix.
 - Errors (`opIndex` set): a virtual `id` or `parentId` is `INSTANCE_CHILD_READONLY`; a
@@ -200,6 +200,19 @@ Versioned backup/export/import/restore are public **storage APIs**, documented i
 deletes noted nodes adds the optional `deletedNoteIds` (sorted, omitted when empty; notes
 recreated later in the same batch are excluded), and one with `duplicate_subtree` adds
 `idMap` (see [Duplicating a subtree](#duplicating-a-subtree-duplicate_subtree)).
+Over MCP, an `apply_batch` or `apply_batch_file` result with more than 20 changed IDs has
+`changedCount` instead of `changedIds`, plus `collateralIds`: the changed nodes that no
+operation targets (by its `id`) or creates, such as what a deleted node held, renumbered
+siblings, and nodes whose links went with their target. A node named only as a `parentId`
+counts as collateral when it changes. Up to 20 are listed; when there are more,
+`collateralCount` is their number and the list starts with the nodes that stay, before what
+went with a deleted one. No `collateralIds` beside a `changedCount` means that nothing else
+changed. The names differ from `changedIds` so that nobody takes a part for the whole. Dry runs
+and replays answer the same; at 20 IDs or fewer, and for imports, the result is unchanged
+(`src/domain/changed.rs`, `tests/batch_results.rs`). Only the MCP response is cut: commit
+events, `get_changes`, history, stored replays, the HTTP API and prerendering keep every ID.
+`deletedNoteIds` stays complete, so removed notes are not repeated as collateral.
+
 `import_asset` adds `asset` (the stored metadata) and still repeats the commit
 fields under `result`, the earlier nested shape, so existing clients keep working.
 Read `committedRevision` at the top level for the next `expectedRevision`
