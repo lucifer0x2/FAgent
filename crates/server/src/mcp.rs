@@ -89,7 +89,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
             if let Some(found) = listed["projects"].as_array_mut() {
-                projects::with_inbox_dirs(state, found);
+                projects::with_inbox_dirs(state, found).await?;
             }
             Ok(listed)
         }

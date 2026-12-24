@@ -155,6 +155,32 @@ pub(crate) fn create(root: &Path, slug: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `<root>/<slug>/inbox` is a directory or [`create`] could make it one, judged by the
+/// same walk without making anything: a symlink or another file in its place is refused, and
+/// so is a directory this process may not write where a level is absent.
+#[cfg(unix)]
+pub(crate) fn available(root: &Path, slug: &str) -> bool {
+    let purpose = Purpose::Batch;
+    let Ok(mut directory) = open_root(root, purpose) else {
+        return false;
+    };
+    for name in [slug, "inbox"] {
+        directory = match child(&directory, std::ffi::OsStr::new(name), true, purpose) {
+            Ok(next) => next,
+            Err(error) if error.code == purpose.missing().code => return writable(&directory),
+            Err(_) => return false,
+        };
+    }
+    true
+}
+
+#[cfg(unix)]
+fn writable(directory: &File) -> bool {
+    let mode = libc::W_OK | libc::X_OK;
+    // SAFETY: the directory fd is live, and the path is a NUL terminated literal.
+    unsafe { libc::faccessat(directory.as_raw_fd(), c".".as_ptr(), mode, 0) == 0 }
+}
+
 #[cfg(unix)]
 fn open_root(root: &Path, purpose: Purpose) -> Result<File> {
     let name = CString::new(root.as_os_str().as_bytes()).map_err(|_| purpose.rejected())?;
@@ -217,6 +243,11 @@ pub(crate) fn create(_: &Path, _: &str) -> Result<()> {
         "UNSUPPORTED_PLATFORM",
         "Secure project inboxes require Unix",
     ))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn available(_: &Path, _: &str) -> bool {
+    false
 }
 
 #[cfg(not(unix))]
