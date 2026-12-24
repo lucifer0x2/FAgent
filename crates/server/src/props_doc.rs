@@ -1,96 +1,96 @@
-//! `skill://fagent/props.md`, rendered from the storage validator's property table so
-//! the published keys are exactly the keys a commit accepts.
+//! The property resources, rendered from the storage validator's tables so the published keys
+//! are exactly the keys a commit accepts. `props.md` holds the properties most designs use;
+//! instances, animations and states have their own resource, read only when a design needs one.
+//! Every key has its row in exactly one of them: a key no other resource claims is in
+//! `props.md`.
 mod animations;
 mod instances;
+mod states;
 
-use fagent_storage::{allowed_props, NODE_KINDS, PROPS};
+use fagent_storage::PROPS;
 use std::{fmt::Write, sync::OnceLock};
 
-pub(crate) const URI: &str = "skill://fagent/props.md";
-pub(crate) const NAME: &str = "FAgent node properties by kind";
+const URI: &str = "skill://fagent/props.md";
+const NAME: &str = "FAgent node properties by kind";
 
-pub(crate) fn text() -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    TEXT.get_or_init(render)
+/// URI, name and text of each property resource, in `resources/list` order.
+pub(crate) fn resources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    static TEXTS: OnceLock<[String; 4]> = OnceLock::new();
+    let texts = TEXTS.get_or_init(|| {
+        [
+            render(),
+            instances::render(),
+            animations::render(),
+            states::render(),
+        ]
+    });
+    [
+        (URI, NAME),
+        (instances::URI, instances::NAME),
+        (animations::URI, animations::NAME),
+        (states::URI, states::NAME),
+    ]
+    .into_iter()
+    .zip(texts)
+    .map(|((uri, name), text)| (uri, name, text.as_str()))
 }
 
-/// The doc line listing a kind's keys; tests compare it with validation errors.
-pub(crate) fn kind_line(kind: &str, keys: &[&str]) -> String {
+fn code_list(keys: &[&str]) -> String {
     let keys: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
-    format!("- `{kind}`: {}", keys.join(", "))
+    keys.join(", ")
+}
+
+/// The table rows of the catalog keys `wanted` picks, in catalog order.
+fn key_table(out: &mut String, wanted: impl Fn(&str) -> bool) {
+    out.push_str("| Key | Kinds | Value |\n| --- | --- | --- |\n");
+    for spec in PROPS.iter().filter(|spec| wanted(spec.key)) {
+        writeln!(
+            out,
+            "| `{}` | {} | {}{} |",
+            spec.key,
+            spec.scope.label(),
+            if spec.required { "required; " } else { "" },
+            spec.value.replace('|', "\\|"),
+        )
+        .unwrap();
+    }
+}
+
+/// Whether another resource holds the key's row.
+fn elsewhere(key: &str) -> bool {
+    [instances::KEYS, animations::KEYS, states::KEYS]
+        .concat()
+        .contains(&key)
 }
 
 fn render() -> String {
     let mut out = String::from(
         "# FAgent node properties\n\n\
-         Generated from the validator's property table: these are the only keys `create_node` and \
-         `update_node` accept in `props`. Any other key, or a key on the wrong kind, fails with \
-         `VALIDATION_FAILED`, `field: \"props.<key>\"`, `nodeId`, `nodeKind`, `allowedKeys` for that \
-         kind and, when one is close, `suggestion`. `update_node` sets its keys on the node's props; with `merge:true` they are a JSON merge patch (objects merge, `null` deletes).\n\n\
-         ## Keys by kind\n\n",
+         The only keys `props` accepts, generated from the validator. A wrong key or kind fails \
+         with `field: \"props.<key>\"`, that kind's `allowedKeys` and often a `suggestion`.\n\n",
     );
-    for kind in &NODE_KINDS {
-        writeln!(out, "{}", kind_line(kind.as_str(), &allowed_props(kind))).unwrap();
-    }
-    out.push_str(
-        "\n## Keys\n\n\
-         | Key | Kinds | Required | Value | Not this |\n\
-         | --- | --- | --- | --- | --- |\n",
-    );
-    for spec in PROPS {
-        let aliases: Vec<String> = spec.aliases.iter().map(|a| format!("`{a}`")).collect();
-        writeln!(
-            out,
-            "| `{}` | {} | {} | {} | {} |",
-            spec.key,
-            spec.scope.label(),
-            if spec.required { "yes" } else { "no" },
-            spec.value.replace('|', "\\|"),
-            aliases.join(", ")
-        )
-        .unwrap();
-    }
+    write!(
+        out,
+        "In other resources: {} and every key an `instance` node takes in {}; `animations` in {}; \
+         `states` in {}.\n\n\
+         ## Keys\n\n\
+         Kinds are the node kinds that accept the key; `all` is every kind but `instance`.\n\n",
+        code_list(instances::KEYS),
+        instances::URI,
+        animations::URI,
+        states::URI
+    )
+    .unwrap();
+    key_table(&mut out, |key| !elsewhere(key));
     out.push_str(
         "\n## Notes\n\n\
-         - \"Required\" keys may come from a text style through `styleId` instead of being authored.\n\
-         - Text color is `fill`; a container's background is `fill`; corner rounding is `radius`.\n\
-         - `update_node` replaces the whole `layout` object (unless `merge:true`): resend `mode` with the other layout keys.\n\
-         - `links` targets are root frame IDs checked at the end of the batch; `flowStart` goes on \
-         a root frame. `get_design_context` summarizes both as `navigation`.\n\
-         - Text wrap collapses ASCII spaces/tabs and preserves LF; NBSP and narrow NBSP remain nonbreaking. Leading/trailing paragraph spaces (also in `text` overrides) are dropped (`TEXT_SPACE_COLLAPSED`); indent with parent padding or gap. Long ordinary words break at graphemes. `textWrap:nowrap` preserves LF and can overflow fixed boxes.\n\
-         - Text widths use ceil 1/64px; line y is the alphabetic baseline with font metrics and half-leading. Source text is preserved; lines contain transformed display text.\n\
-         - Map letterSpacing to CSS px, textAlign to text-align, textTransform to text-transform on authored text, maxLines to line-clamp (ellipsis) or max-height+overflow:hidden (clip); decoration is continuous (skip-ink:none). Glyph diagnostics prove cmap mappings, not shaping.\n\
-         - Paint maps to CSS: `radius` arrays to `border-radius` (overlapping radii scale together), linear/radial `fill` to `linear-gradient`/`radial-gradient` (premultiplied alpha), `shadow` to `box-shadow`. SVG export keeps radii and gradients and omits shadow/stroke (`SVG_SHADOW_NOT_EXPORTED`/`SVG_STROKE_NOT_EXPORTED`).\n\
+         - Text color and a container's background are `fill`; corner rounding is `radius`.\n\
+         - `update_node` replaces a whole value such as `layout`; with `merge:true` props are a JSON merge patch (objects merge, `null` deletes).\n\
+         - Text wrapping collapses ASCII spaces and tabs and keeps LF and (narrow) NBSP; leading and trailing spaces of a paragraph are dropped, so indent with parent padding or gap. Long words break at graphemes. `nowrap` can overflow a fixed box.\n\
          - Not supported: blur, conic gradients, gradient or shadow on text, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
     );
-    out.push_str(&animations::section());
-    out.push_str(&instances::section());
-    out.push_str("\n## Interaction states\n\n`states` declares hover, pressed, focus and disabled as flat objects of fill, opacity, radius, stroke and shadow (box kinds), with the same token/style references as resting props. No state inherits another or changes children. `update_node` replaces the entire states object; {} clears it. State strokes paint after layout, even inside ones: resting borders reserve space. A state shadow or stroke replaces all resting layers; [] clears them. No font weight. Read statesMode:resolved and map declared variants to CSS pseudo-classes. Hover animations need one explicit keyframe; there is no `to` property or implicit states.hover target.\n");
     out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_kind_line_and_key_is_published() {
-        let doc = text();
-        for kind in &NODE_KINDS {
-            assert!(doc.contains(&kind_line(kind.as_str(), &allowed_props(kind))));
-        }
-        for spec in PROPS {
-            assert!(doc.contains(&format!("| `{}` |", spec.key)), "{}", spec.key);
-        }
-    }
-
-    #[test]
-    fn instance_and_override_key_lists_match_the_validator() {
-        use fagent_storage::instances::{INSTANCE_KEYS, OVERRIDE_KEYS};
-        let doc = text();
-        assert!(doc.contains(&kind_line("instance", INSTANCE_KEYS)));
-        let keys: Vec<String> = OVERRIDE_KEYS.iter().map(|k| format!("`{k}`")).collect();
-        let line = format!("partial props object accepting {}", keys.join(", "));
-        assert!(doc.contains(&line), "{line}");
-    }
-}
+mod tests;

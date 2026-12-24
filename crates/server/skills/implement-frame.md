@@ -32,8 +32,8 @@ This address does not grant access to any remote system or filesystem path.
 ## Implement the frame
 
 1. Choose the frame: `find_nodes` with `kinds:["frame"]`, a `nameContains` or a
-   `textContains` when you know what to look for; `get_outline` when you need the
-   structure (`depth:1` on a page lists its root frames; `find_nodes {parentId:<page>,
+   `textContains` when you know what to look for (accents must match: "Cafe" misses
+   "Café"); `get_outline` when you need structure (`depth:1` on a page lists its root frames; `find_nodes {parentId:<page>,
    kinds:["frame"]}` does the same). Then read `get_design_context` for that frame
    without `depth`: a depth leaves deeper nodes out (cut nodes carry `omittedChildren`).
    Follow every `nextCursor` using identical parameters; one page is not the whole design.
@@ -75,8 +75,11 @@ This address does not grant access to any remote system or filesystem path.
 | `stroke` `align:"outside"` or `"center"` | Paint only (`outline`/`box-shadow` spread); does not move children |
 | `stroke` `dash:[on, off]` | `border-style: dashed`, or SVG `stroke-dasharray` for exact lengths |
 | `radius` 1–4 values | `border-radius` shorthand [top-left, top-right, bottom-right, bottom-left] |
-| `fill` `{type:"linear"\|"radial"}` | `linear-gradient(<angle>deg, …)` / `radial-gradient(… at x% y%, …)`, stops `[position, color]` → `color position%` |
+| `fill` `{type:"linear"\|"radial"}` | `linear-gradient(<angle>deg, …)` / `radial-gradient(… at x% y%, …)`, stops `[position, color]` → `color position%` (premultiplied alpha, as CSS) |
 | `shadow` layers | `box-shadow`, first layer on top; `inset:true` → `inset` |
+| `letterSpacing`, `textAlign`, `textTransform` | The CSS properties of those names (letter spacing in px), on the authored text |
+| `textDecoration` | `text-decoration` with `text-decoration-skip-ink:none` |
+| `maxLines` | `textOverflow:"ellipsis"` → `line-clamp`; `clip` → `max-height` with `overflow:hidden` |
 
 A free child's x/y counts from its parent's outer edge; CSS absolute offsets count from
 the padding box, so subtract the parent's inside `border-left`/`border-top`.
@@ -114,7 +117,10 @@ dimensions in each layout, and check both sides of each threshold. Node
   or source are missing, report the limitation instead of inventing copy.
 - Text node y is its box position, not a browser baseline. Line positions are
   rendering output for that font/runtime/viewport, not a CSS contract: do not copy
-  line y values into CSS or nudge text by eye for an unloaded/different font.
+  line y values into CSS or nudge text by eye for an unloaded/different font. A line's
+  y is its alphabetic baseline (half-leading included), its width is rounded up to
+  1/64 px and its text is the transformed display text. Glyph diagnostics prove that the
+  font maps the characters, not how they are shaped.
 - Render at the same revision, viewport, theme and state; compare `render_frame`
   pixels with `inspect_layout` bounds/text lines for that scene key. The
   `render_frame` response omits the computed scene to stay small; read it through
@@ -169,18 +175,6 @@ dimensions in each layout, and check both sides of each threshold. Node
   Named token themes may be requested. Hover motion uses one explicit keyframe
   authored on the animated node.
 
-## Finding nodes
-
-- `find_nodes` ANDs `kinds`, `nameContains`, `textContains`, `ids` and `parentId`
-  (direct children of that node only); at least one is required. Matching is a case-insensitive substring without accent folding
-  ("Cafe" misses "Café"); search with the design's accents.
-- `totalMatches: 0` (`matches: []`) means no match, not an error.
-  `truncated: true` with `nextCursor` means more pages.
-- `find_nodes` skips nodes inside instances unless `instances:"expand"`
-  (`skippedInstanceMatches` counts them); `ids`/`parentId` still reach them.
-- Position ("the card on the right") is not searchable. Narrow candidates by name,
-  text or kind, then compare bounds from `get_design_context` `viewports` or
-  `inspect_layout` `nodeIds`.
 
 ## Notes
 

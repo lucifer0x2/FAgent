@@ -3,7 +3,7 @@ use rmcp::{model::*, ErrorData};
 #[path = "capabilities.rs"]
 mod capabilities;
 
-const SKILLS: [(&str, &str, &str); 3] = [
+const SKILLS: [(&str, &str, &str); 4] = [
     (
         "skill://fagent/implement-frame.md",
         "Implement an FAgent frame",
@@ -19,13 +19,16 @@ const SKILLS: [(&str, &str, &str); 3] = [
         "OCD source for apply_batch",
         include_str!("../skills/ocd.md"),
     ),
+    (
+        "skill://fagent/json-operations.md",
+        "JSON operations for apply_batch",
+        include_str!("../skills/json-operations.md"),
+    ),
 ];
 
-/// Static skills plus the property reference generated from the validator's table.
+/// Static skills plus the property resources generated from the validator's tables.
 fn skills() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    SKILLS
-        .into_iter()
-        .chain([(props_doc::URI, props_doc::NAME, props_doc::text())])
+    SKILLS.into_iter().chain(props_doc::resources())
 }
 
 pub(crate) fn list() -> ListResourcesResult {

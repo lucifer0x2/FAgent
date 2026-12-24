@@ -529,21 +529,35 @@ fails with `EMPTY_BOUNDS`.
 
 ## MCP skill resources and context diagnostics
 
+The connect text (`src/instructions.rs`) holds the rules every session needs and names each
+resource. It stays within 4,096 characters, because some clients cut it there; details go to
+a resource or a tool description. A document read early is sent again on every later model
+call, so each has a size cap in `tests/discovery_workflow.rs`, and an agent reads the one for
+its case instead of all of them.
+
 The initialization capabilities advertise both tools and resources. `resources/list`
-returns three embedded Markdown documents (`text/markdown`) and one JSON capability
+returns eight Markdown documents (`text/markdown`) and one JSON capability
 document, available without project creation or filesystem access through `resources/read`:
 
 - `skill://fagent/implement-frame.md`: context-to-code checklist, stack/sizing
   mapping, text baseline cautions, and when to state assumptions or ask the user.
 - `skill://fagent/author-frame.md`: stack-first `apply_batch` authoring,
   fill/hug/min/max choices, and verification at two viewports.
-- `skill://fagent/props.md`: every authored `props` key by node kind, with
-  value ranges, required keys and common wrong names. It is rendered at startup
-  (`src/props_doc.rs`) from the storage validator's property table
-  (`crates/scene-input/src/props_catalog.rs`), so it cannot drift from validation.
-- `fagent://capabilities` (`application/json`): accepted keys/kinds generated from
-  that same catalog, with explicit Canvas/PNG, HTML preview and SVG consumer facts.
-  Cache by `catalogFingerprint`, `sceneVersion` and `rendererVersion`; this resource
+- `skill://fagent/ocd.md`: the OCD line syntax of `source`.
+- `skill://fagent/json-operations.md`: tested examples for JSON `operations`.
+- `skill://fagent/props.md`: every authored `props` key with the node kinds that accept it,
+  value ranges and required keys, except those of the next three. All four are rendered at
+  startup (`src/props_doc.rs`) from the storage validator's tables
+  (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
+  has its row in exactly one. Common wrong names come back as the error's `suggestion`.
+- `skill://fagent/instances.md`: component masters, instances, overrides and slots.
+- `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
+- `skill://fagent/states.md`: hover, pressed, focus and disabled variants.
+- `fagent://capabilities` (`application/json`): accepted keys by kind generated from
+  that same catalog. Every consumer (`consumers`: Canvas/PNG, HTML preview, SVG) supports
+  every key (`default`) except those in `exceptions` (`capabilityVersion` 2; version 1
+  listed three facts for every key). Cache by `catalogFingerprint`, `sceneVersion` and
+  `rendererVersion`; this resource
   describes static support, while font/asset readiness and glyph coverage require
   job evidence. Resource list/read responses carry private cache hints.
 

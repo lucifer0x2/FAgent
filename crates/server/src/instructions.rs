@@ -4,16 +4,18 @@
 /// Clients cut this text (one keeps 4,096 characters), so it stays within that and the rules an
 /// agent needs in every session come first. Details belong in a skill or a tool description.
 pub const CONNECT: &str = "FAgent: versioned design tools over a local design store. Every read \
-is one consistent revision. This is the overview; read the resource your task needs with \
-resources/read:
-- skill://fagent/author-frame.md: author or edit a design
-- skill://fagent/ocd.md: OCD, the line syntax for batches
-- skill://fagent/props.md: node properties and their values
-- skill://fagent/implement-frame.md: turn a design into code; viewer links
-- fagent://capabilities: what PNG, preview and SVG support
+is one consistent revision. This is the overview; read the resource of your task with \
+resources/read, and the others only when their case comes up:
+- skill://fagent/author-frame.md, skill://fagent/ocd.md (batch syntax): author or edit a design
+- skill://fagent/implement-frame.md: design to code; viewer links
+- skill://fagent/props.md: every property and its values
+- skill://fagent/instances.md: masters, instances, overrides, slots
+- skill://fagent/animations.md, skill://fagent/states.md: motion; hover, pressed, focus, disabled
+- skill://fagent/json-operations.md: JSON instead of OCD
+- fagent://capabilities: what PNG, preview or SVG cannot show
 
-Authoring: write with apply_batch (atomic), not with a JS, shell or HTTP client of your own. \
-Prefer its source input (OCD) to JSON operations. Read get_outline or the scoped context before \
+Authoring: write with apply_batch (atomic), not with a JS, shell or HTTP client of your own; \
+prefer its source input (OCD). Read get_outline or the scoped context before \
 editing. Create a page, a frame, then descendants. Default to row/column stacks; keep free for \
 overlays and decoration. Reuse tokens, styles and component masters (kind instance, componentId) \
 before copying trees. One text node per paragraph or label, with its real copy; it needs a font, \
