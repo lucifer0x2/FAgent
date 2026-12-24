@@ -298,3 +298,11 @@ Append-only. Rules for entries:
 
 - Assigned: research only (no product code) on which visual effects FAgent lacks and which advanced effects are worth adding. Output: `docs/research/visual-effects-gap.md` on `docs/visual-effects-research`, one PR. Task files are proposed in the report, not created.
 - Result: [visual effects gap report](../research/visual-effects-gap.md). Top basics: layer blend modes (S–M), layer blur (M), backdrop blur as Task 40 phase 1 (M–L), conic gradient via the `gradient_sweep` feature (S), text paint — gradient fill, shadow, stroke (M). Advanced: liquid glass (Task 40 phases 2–3, L), gradient alpha masks via a `DestIn` layer (M), noise/grain (M). Task files 54–59 proposed in the report, not created. Every code and crate reference was checked by a separate pass; no experiment was run (untested workarounds are marked as such).
+
+### MCP token use compared with another design MCP — 2026-12-24
+
+- Assignment (user): explain why a design session through our MCP used more tokens than one through another design tool. Analysis only, no product code changed; one run per tool, so small differences may be noise.
+- Result: the gap comes from the design round. Causes, largest first: long skill documents read in full, no vector path or icon node (the agent built an icon font by hand), more model calls, larger tool schemas. The design-to-code round used slightly fewer new tokens than the other tool; its higher total is context carried over.
+- Found: the client cut the server instructions at about 4 KB of 11.5 KB, so the inbox, asset import and design-to-code guidance never reached the agent. `create_project` returned an `inboxDir` that did not exist, and `export_nodes` returns only URLs, which costs an extra call per review.
+- Assignment (user): put the proposed fixes in one task file and push it to `main`.
+- Result and stop: [Task 60](../../tasks/60-mcp-session-tokens.md) with four phases: connect text, inbox and batch results; inline export preview; smaller documents; vector icons. It takes over the open parts of Task 22 (22b for exports, 22c). Phase 4 waits for scope approval. Nothing implemented yet.
