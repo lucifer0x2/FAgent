@@ -59,6 +59,7 @@ libm = [
     "vello_common/libm",
     "glifo?/libm",
 ]
+multithreading = ["std"]
 probe = ["vello_common/probe"]
 std = [
     "vello_common/std",
@@ -88,11 +89,6 @@ wgpu_external_texture = ["vello_gpu_shaders?/wgpu_external_texture"]
 [lib]
 name = "vello_gpu"
 path = "src/lib.rs"
-
-[[example]]
-name = "render_to_file"
-path = "examples/render_to_file.rs"
-required-features = ["wgpu"]
 
 [dependencies.bytemuck]
 version = "1.25.0"
@@ -162,20 +158,6 @@ features = [
     "wgsl",
 ]
 optional = true
-default-features = false
-
-[dev-dependencies.png]
-version = "0.18.1"
-
-[dev-dependencies.pollster]
-version = "0.4.0"
-
-[dev-dependencies.roxmltree]
-version = "0.20.0"
-
-[dev-dependencies.vello_common]
-version = "0.4.0"
-features = ["pico_svg"]
 default-features = false
 
 [lints.clippy]

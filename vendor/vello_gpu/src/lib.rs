@@ -106,12 +106,17 @@
 )]
 
 extern crate alloc;
+#[cfg(feature = "multithreading")]
+extern crate std;
 
 pub(crate) mod blend;
 pub(crate) mod copy;
 pub(crate) mod filter;
 mod gradient_cache;
 mod paint;
+#[cfg(feature = "multithreading")]
+mod parallel;
+mod path_run;
 mod rect;
 mod render;
 mod resources;
@@ -124,6 +129,7 @@ mod text;
 pub(crate) mod draw;
 pub mod util;
 
+pub use path_run::{PathRun, PathSize};
 pub use render::{ClearSettings, Config, GpuStrip, RenderSize, TargetInit};
 #[cfg(feature = "webgl")]
 pub use render::{

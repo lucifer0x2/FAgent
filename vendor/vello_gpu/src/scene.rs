@@ -5,8 +5,12 @@
 
 #[cfg(feature = "text")]
 use crate::Resources;
+#[cfg(feature = "multithreading")]
+use crate::parallel::{PathRunPlace, Recording};
+use crate::path_run::{PathRun, place_path};
 #[cfg(feature = "text")]
 use crate::text::GlyphRunBuilder;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -18,7 +22,7 @@ use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::filter_effects::Filter;
 use vello_common::geometry::{RectU16, SizeU16};
-use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke, Vec2};
 use vello_common::mask::Mask;
 use vello_common::multi_atlas::AtlasConfig;
 use vello_common::paint::{Paint, PaintType, PremulColor, Tint};
@@ -51,6 +55,8 @@ pub(crate) enum RecordedDraw {
 pub(crate) struct RecordedPath {
     /// Range selecting the path's strips from scene strip storage.
     pub(crate) strips: Range<usize>,
+    /// The [`strip_bbox`] of those strips.
+    pub(crate) bbox: Option<RectU16>,
     /// Paint applied to the path.
     pub(crate) paint: Paint,
 }
@@ -65,11 +71,15 @@ pub(crate) struct RecordedRect {
 }
 
 impl RecordedDraw {
-    fn new_path(strips: Range<usize>, paint: Paint) -> Self {
-        Self::Path(RecordedPath { strips, paint })
+    pub(crate) fn new_path(strips: Range<usize>, bbox: Option<RectU16>, paint: Paint) -> Self {
+        Self::Path(RecordedPath {
+            strips,
+            bbox,
+            paint,
+        })
     }
 
-    fn new_rect(rect: Rect, paint: Paint) -> Self {
+    pub(crate) fn new_rect(rect: Rect, paint: Paint) -> Self {
         Self::Rect(RecordedRect { rect, paint })
     }
 }
@@ -79,14 +89,9 @@ impl Drawable for RecordedDraw {
         clippy::cast_possible_truncation,
         reason = "recorded fast rectangles are clipped to the u16 viewport"
     )]
-    fn bbox(&self, strips: &[Strip]) -> Option<RectU16> {
+    fn bbox(&self, _strips: &[Strip]) -> Option<RectU16> {
         match self {
-            // TODO: The bbox trait should take a reference to _all_ strips, and then we select
-            // the correct strips here. Otherwise, callers of this method always have to make sure
-            // to slice the strips correctly themselves.
-            // TODO: We also should just compute the bbox during strip generation instead of
-            // recomputing it here.
-            Self::Path(_) => strip_bbox(strips),
+            Self::Path(path) => path.bbox,
             Self::Rect(rect) => {
                 let rect = rect.rect;
 
@@ -264,6 +269,9 @@ pub struct Scene {
     pub(crate) recorder: CommandRecorder<RecordedDraw>,
     /// SIMD level used for strip generation.
     level: Level,
+    /// Commands whose strips other threads generate, see [`Self::set_strip_threads`].
+    #[cfg(feature = "multithreading")]
+    pub(crate) parallel: Option<Recording>,
 }
 
 impl Scene {
@@ -290,7 +298,64 @@ impl Scene {
             filter: None,
             recorder: CommandRecorder::new(width, height),
             level,
+            #[cfg(feature = "multithreading")]
+            parallel: None,
         }
+    }
+
+    /// Generates the strips of large scenes on `threads` threads besides the one that records.
+    ///
+    /// The threads run `started` once, and stay until the scene is dropped or this is called
+    /// again. With 0 of them, which is the default, everything happens on the recording thread.
+    /// What is drawn is the same in either case, but with threads a scene needs [`Self::flush`]
+    /// before it is rendered.
+    #[cfg(feature = "multithreading")]
+    pub fn set_strip_threads(
+        &mut self,
+        threads: usize,
+        started: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.flush();
+        assert!(!self.recorder.has_layers(), "layers are still open");
+        self.parallel = Recording::new(threads, self.level, Arc::new(started));
+    }
+
+    /// Completes the scene after its last command.
+    ///
+    /// Without threads ([`Self::set_strip_threads`]) there is nothing to do.
+    pub fn flush(&mut self) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.finish(self.strip_storage.get_mut(), &mut self.recorder);
+        }
+    }
+
+    /// How many threads generate strips besides the one that records.
+    #[cfg(feature = "multithreading")]
+    pub fn strip_threads(&self) -> usize {
+        self.parallel.as_ref().map_or(0, Recording::threads)
+    }
+
+    /// Panics if the scene lacks something that was drawn, see [`Self::flush`].
+    pub(crate) fn assert_flushed(&self) {
+        #[cfg(feature = "multithreading")]
+        assert!(
+            self.parallel.as_ref().is_none_or(Recording::is_finished),
+            "a scene with strip threads needs `Scene::flush` before it is rendered"
+        );
+    }
+
+    /// Everything the renderer reads of a flushed scene: the recorded commands with their paints,
+    /// then the strips and their alphas. For tests, which compare scenes by it.
+    #[doc(hidden)]
+    pub fn recorded(&self) -> (alloc::string::String, Vec<Strip>, Vec<u8>) {
+        self.assert_flushed();
+        let storage = self.strip_storage.borrow();
+        (
+            alloc::format!("{:#?}\n{:#?}", self.recorder, self.encoded_paints),
+            storage.strips.clone(),
+            storage.alphas.clone(),
+        )
     }
 
     fn active_rect(&self) -> Rect {
@@ -377,6 +442,49 @@ impl Scene {
         });
     }
 
+    /// Fill the paths of `run` one after the other. Each has the transform
+    /// `transform * translate(origin + offset) * scale_non_uniform(scale.x, scale.y)`, with its own
+    /// offset in the run. The transform of the scene does not count, and stays what it is.
+    ///
+    /// Other threads place the paths as well as generating their strips, if there are some.
+    pub fn fill_path_run(
+        &mut self,
+        run: &Arc<dyn PathRun>,
+        transform: Affine,
+        origin: Vec2,
+        scale: Vec2,
+    ) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel
+            && let PaintType::Solid(color) = &self.render_state.paint
+            && self.render_state.blend_mode == BlendMode::default()
+            && self.filter.is_none()
+        {
+            parallel.fill_path_run(
+                run,
+                PathRunPlace {
+                    root: self.root_transforms.root_transform(),
+                    transform,
+                    origin,
+                    scale,
+                },
+                self.render_state.fill_rule,
+                self.aliasing_threshold,
+                Paint::Solid(PremulColor::from_alpha_color(*color)),
+                &self.viewport_state,
+            );
+            return;
+        }
+
+        let previous = self.transforms().scene_transform();
+        for index in 0..run.count() {
+            let (path, offset) = run.path(index);
+            self.set_transform(place_path(transform, origin + offset, scale));
+            self.fill_path(path);
+        }
+        self.set_transform(previous);
+    }
+
     /// Build strips for a filled path with the given properties and record the draw.
     fn fill_path_with(
         &mut self,
@@ -386,6 +494,19 @@ impl Scene {
         paint: Paint,
         aliasing_threshold: Option<u8>,
     ) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.fill_path(
+                path,
+                fill_rule,
+                transform,
+                aliasing_threshold,
+                paint,
+                &self.viewport_state,
+            );
+            return;
+        }
+
         self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
             strip_generator.generate_filled_path(
                 path,
@@ -410,6 +531,7 @@ impl Scene {
             transform,
             self.aliasing_threshold,
         );
+        self.clip_changed();
     }
 
     /// Push a rectangular clip path.
@@ -418,6 +540,7 @@ impl Scene {
 
         if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold) {
             self.viewport_state.push_clip_rect(&rect);
+            self.clip_changed();
         } else {
             self.push_clip_path(&rect.to_path(DEFAULT_TOLERANCE));
         }
@@ -429,6 +552,15 @@ impl Scene {
     /// pushed clips before finishing the rendering operation.
     pub fn pop_clip(&mut self) {
         self.viewport_state.pop_clip();
+        self.clip_changed();
+    }
+
+    /// Has to follow every change of the active clip.
+    fn clip_changed(&mut self) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.clip_changed();
+        }
     }
 
     /// Stroke a path with the current paint and stroke settings.
@@ -459,6 +591,19 @@ impl Scene {
         aliasing_threshold: Option<u8>,
     ) {
         let stroke = self.render_state.stroke.clone();
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.stroke_path(
+                path,
+                stroke,
+                transform,
+                aliasing_threshold,
+                paint,
+                &self.viewport_state,
+            );
+            return;
+        }
+
         self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
             strip_generator.generate_stroked_path(
                 path,
@@ -498,8 +643,7 @@ impl Scene {
             };
 
             if let Some(bounds) = ctx.fast_rect_bounds(rect) {
-                ctx.recorder
-                    .push_draw(RecordedDraw::new_rect(bounds, paint), &[]);
+                ctx.record_rect(bounds, paint);
 
                 return;
             }
@@ -508,13 +652,7 @@ impl Scene {
             if let Some(transformed_rect) =
                 into_fast_path_rect(*rect, &transform, ctx.aliasing_threshold)
             {
-                ctx.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
-                    strip_generator.generate_filled_rect_fast(
-                        &transformed_rect,
-                        strip_storage,
-                        clip_path,
-                    );
-                });
+                ctx.record_strip_rect(&transformed_rect, paint);
             } else {
                 // TODO: Use a temporary storage for rect paths, like in `vello_cpu`.
                 ctx.fill_path_with(
@@ -525,6 +663,31 @@ impl Scene {
                     ctx.aliasing_threshold,
                 );
             }
+        });
+    }
+
+    /// Record a rectangle that is drawn without strips.
+    fn record_rect(&mut self, bounds: Rect, paint: Paint) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.draw_rect(bounds, paint);
+            return;
+        }
+
+        self.recorder
+            .push_draw(RecordedDraw::new_rect(bounds, paint), &[]);
+    }
+
+    /// Build strips for a rectangle in viewport coordinates and record the draw.
+    fn record_strip_rect(&mut self, rect: &Rect, paint: Paint) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.fill_rect(*rect, paint, &self.viewport_state);
+            return;
+        }
+
+        self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
+            strip_generator.generate_filled_rect_fast(rect, strip_storage, clip_path);
         });
     }
 
@@ -546,9 +709,10 @@ impl Scene {
             return;
         }
 
-        let draw = RecordedDraw::new_path(strips.clone(), paint);
         let strip_storage = self.strip_storage.borrow();
-        self.recorder.push_draw(draw, &strip_storage.strips[strips]);
+        let bbox = strip_bbox(&strip_storage.strips[strips.clone()]);
+        self.recorder
+            .push_draw(RecordedDraw::new_path(strips, bbox, paint), &[]);
     }
 
     fn fast_rect_bounds(&self, rect: &Rect) -> Option<Rect> {
@@ -603,8 +767,7 @@ impl Scene {
             let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
 
             if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect) {
-                ctx.recorder
-                    .push_draw(RecordedDraw::new_rect(bounds, paint), &[]);
+                ctx.record_rect(bounds, paint);
                 return;
             }
 
@@ -612,13 +775,7 @@ impl Scene {
             if let Some(transformed_rect) =
                 into_fast_path_rect(inflated_rect, &path_transform, ctx.aliasing_threshold)
             {
-                ctx.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
-                    strip_generator.generate_filled_rect_fast(
-                        &transformed_rect,
-                        strip_storage,
-                        clip_path,
-                    );
-                });
+                ctx.record_strip_rect(&transformed_rect, paint);
             } else {
                 ctx.fill_path_with(
                     &inflated_rect.to_path(DEFAULT_TOLERANCE),
@@ -765,6 +922,20 @@ impl Scene {
         self.root_transforms.push_root(relative_root_transform);
         if let Some(filter_plan) = &filter_data {
             self.viewport_state.push_root_viewport(filter_plan);
+            self.clip_changed();
+        }
+
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.push_layer(
+                clip_path.map(|path| (path, layer_transform, self.render_state.fill_rule)),
+                self.aliasing_threshold,
+                blend_mode,
+                opacity.unwrap_or(1.0),
+                filter_data,
+                &self.viewport_state,
+            );
+            return;
         }
 
         let clip_path = clip_path.map(|path| {
@@ -836,8 +1007,16 @@ impl Scene {
 
     /// Pop the last pushed layer.
     pub fn pop_layer(&mut self) {
-        if self.recorder.pop_layer() == PoppedLayer::Filter {
+        #[cfg(feature = "multithreading")]
+        let popped = match &mut self.parallel {
+            Some(parallel) => parallel.pop_layer(),
+            None => self.recorder.pop_layer(),
+        };
+        #[cfg(not(feature = "multithreading"))]
+        let popped = self.recorder.pop_layer();
+        if popped == PoppedLayer::Filter {
             self.viewport_state.pop_root_viewport();
+            self.clip_changed();
         }
         self.root_transforms.pop_root();
     }
@@ -969,6 +1148,10 @@ impl Scene {
 
     /// Reset scene to default values.
     pub fn reset(&mut self) {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            parallel.reset();
+        }
         self.viewport_state.reset(self.width, self.height);
         {
             let mut ss = self.strip_storage.borrow_mut();
@@ -985,7 +1168,16 @@ impl Scene {
 
     /// Reset the scene and free the memory it grew for earlier contents.
     pub fn reset_and_shrink(&mut self) {
+        #[cfg(feature = "multithreading")]
+        let mut parallel = self.parallel.take();
         *self = Self::new_with(self.width, self.height, self.level);
+        #[cfg(feature = "multithreading")]
+        {
+            if let Some(parallel) = &mut parallel {
+                parallel.shrink();
+            }
+            self.parallel = parallel;
+        }
     }
 
     /// Get the width of the render context.
@@ -1082,20 +1274,12 @@ fn assert_paint_supported(paint: &PaintType, tint: Option<Tint>) {
 #[cfg(test)]
 mod tests {
     use super::{RecordedDraw, Scene};
-    #[cfg(all(feature = "text", feature = "full_image_support"))]
-    use crate::resources::Resources;
-    #[cfg(all(feature = "text", feature = "full_image_support"))]
-    use alloc::sync::Arc;
-    #[cfg(all(feature = "text", feature = "full_image_support"))]
-    use glifo::Glyph;
     use vello_common::TextureId;
     use vello_common::geometry::RectU16;
     use vello_common::kurbo::{BezPath, Rect};
     use vello_common::paint::{Image, ImageSource, Paint, PremulColor, TextureRegion};
     use vello_common::peniko::ImageSampler;
     use vello_common::peniko::color::palette::css::BLUE;
-    #[cfg(all(feature = "text", feature = "full_image_support"))]
-    use vello_common::peniko::{Blob, FontData};
     use vello_common::record::Drawable;
 
     #[test]
@@ -1177,43 +1361,5 @@ mod tests {
         assert!(scene.strip_storage.borrow().strips.is_empty());
         assert!(scene.recorder.draws.is_empty());
         assert!(scene.recorder.nodes.is_empty());
-    }
-
-    #[cfg(all(feature = "text", feature = "full_image_support"))]
-    #[test]
-    fn glyph_atlas_resources_are_lazy() {
-        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
-
-        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
-        let glyphs = [Glyph {
-            id: 1,
-            x: 0.0,
-            y: 0.0,
-        }];
-
-        let mut scene = Scene::new(200, 200);
-        let mut resources = Resources::new(vello_common::multi_atlas::AtlasConfig::default());
-        let mut triangle = BezPath::new();
-        triangle.move_to((10.0, 10.0));
-        triangle.line_to((90.0, 50.0));
-        triangle.line_to((10.0, 90.0));
-        triangle.close_path();
-
-        scene.fill_rect(&Rect::new(10.0, 10.0, 50.0, 50.0));
-        scene.fill_path(&triangle);
-        scene
-            .glyph_run(&mut resources, &font)
-            .fill_glyphs(glyphs.into_iter())
-            .unwrap();
-
-        assert!(resources.glyph_resources.is_none());
-
-        scene
-            .glyph_run(&mut resources, &font)
-            .atlas_cache(true)
-            .fill_glyphs(glyphs.into_iter())
-            .unwrap();
-
-        assert!(resources.glyph_resources.is_some());
     }
 }
