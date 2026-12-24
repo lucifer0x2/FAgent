@@ -195,6 +195,9 @@ Manual on macOS (record in `docs/DESKTOP.md`): C0 → C1 → C5 → C2 by hand, 
 - No All pages view for now; a page shows all its frames, in rows in the authored order: packing them into free space is off for now.
 - Lists stop at their ends: no rubber-banding.
 - UI text in the web viewer's font (the system font on macOS), not the design's Lato.
+- Tabs keep their width and scroll sideways, also with a vertical scroll; a press on a control of the tab bar never moves the window.
+- Panning the board must not stutter; Shift turns a scroll as soon as it is pressed or released.
+- Icons are Material Symbols Rounded, filled; a click on a property in Inspect copies its value.
 - Layers open one level at a time. Selecting on the board opens the layers card to the node; clicking a layer moves the view there.
 - The selection outline is a plain rectangle on the node's edge, as in the web viewer.
 

@@ -65,6 +65,18 @@ title bar.
 - **Trackpad scrolling** follows the fingers step by step: `scroll` rearranges the events, because
   egui 0.37 drops the first and last steps of a gesture and pays steps out late after a rest, and
   a list that scrolled is laid out again in the same frame. Mouse wheels keep egui's smoothing.
+  Shift turns a scroll at its next step; momentum keeps the direction the fingers left with.
+- **Panning** draws only what comes into view, see "How it is built"; nothing is stretched or soft.
+- **Tabs** keep their width and scroll sideways when they do not fit, with any scroll over the
+  strip. The tab in front comes into view when it changes, and after a close the next tab's × is
+  under the pointer. Only the bar's free space moves (drag) or zooms (double click) the window:
+  `platform::keep_presses` stops AppKit from dragging it by the top 32 points.
+- **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
+  stop and the arrow keys walk them. A token or style shows its name and copies its value: colors
+  as `#RRGGBB` or `#RRGGBBAA`, gradients as text.
+- **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
+  24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
+  feature.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
@@ -106,13 +118,28 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
 - `service`: opens, restarts and switches configurations; `backend`: the tokio thread that owns it
   and follows open projects. The UI thread never waits for I/O.
 - `tab`, `board`: one project without GPU or window types. The loader computes frames on the UI
-  thread for at most 8 ms per redraw, reusing every frame whose content digest is unchanged. The
+  thread for at most 8 ms per redraw (4 ms while the board moves), reusing every frame whose
+  content digest is unchanged. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
   `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
   the winit window. `layers` holds the open rows of the layers card, `covers` and `recent` what the
   library shows, `login` the login item. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
   (Task 52); a test compares the constants.
+- `render/sheet`, `render/board`: the board's texture is a little larger than the canvas and its
+  edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
+  of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
+  detail or content draws the whole view. The camera keeps to whole pixels while it only moves, so
+  frame names and the selection outline stay exactly on the board. An egui callback
+  (`render/picture`) paints the texture, because its place is known only after the pass has moved
+  the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
+  at different camera positions do.
+
+On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
+takes 9–13 ms at p95 including the GPU, against 15–20 ms before, and none was over 16.7 ms, against
+up to 42 % of the frames at 100 % zoom. Not better than before: zooming (about 15 % of the frames
+over 16.7 ms), and panning while a board loads, which draws the whole board every 100 ms. These are offscreen numbers;
+frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
 
 ## Checks
 
@@ -121,6 +148,8 @@ cargo test -p fagent-desktop                                        # headless: 
 scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignored   # C4, disposable database
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
+cargo run --release -p fagent-desktop --example pan_bench                           # panning a large board
+cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
 ```
 
 Results on macOS (Apple M5, Metal, 2026-12-24): all pass. The release app is 52 MB, uses about
