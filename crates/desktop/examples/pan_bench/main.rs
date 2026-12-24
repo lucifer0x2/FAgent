@@ -8,7 +8,7 @@
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
 //! prints the time between presented frames; the window has to stay in sight. With `--threads` it
-//! only zooms, with each of these numbers of strip threads in turns.
+//! compares these numbers of strip threads, in turns within one process.
 mod bench;
 mod project;
 mod window;
@@ -117,35 +117,50 @@ fn on_screen(costs: &[Cost]) -> Vec<f64> {
         .collect()
 }
 
-/// Zoom steps drawn with each number of strip threads in turns, so that whatever else the machine
+/// One zoom step around where the camera is.
+fn pinch(bench: &mut Bench, step: usize, target: &wgpu::TextureView) -> Cost {
+    let factor = if step.is_multiple_of(2) {
+        1.004
+    } else {
+        1.0 / 1.004
+    };
+    bench.timed(vec![pointer(), egui::Event::Zoom(factor)], target)
+}
+
+/// Pans and zooms with each number of strip threads in turns, so that whatever else the machine
 /// does hits all of them alike.
 fn compare_threads(args: &Args, bench: &mut Bench, target: &wgpu::TextureView) {
     const TURNS: usize = 8;
-    let steps = (args.seconds / TICK) as usize / TURNS;
+    // After the first ones, in which new threads make their buffers.
+    const FIRST: usize = 2;
+    let steps = FIRST + (args.seconds / TICK) as usize / TURNS;
     for zoom in &args.zooms {
-        bench.start(zoom, target);
-        let mut costs = Vec::new();
-        for turn in 0..TURNS {
-            for at in 0..args.threads.len() {
-                let threads = args.threads[(at + turn) % args.threads.len()];
-                bench.painter.set_strip_threads(threads);
-                // The first step with new threads makes their buffers.
-                for step in 0..steps + 2 {
-                    let factor = if step % 2 == 0 { 1.004 } else { 1.0 / 1.004 };
-                    let cost = bench.timed(vec![pointer(), egui::Event::Zoom(factor)], target);
-                    if step > 1 {
-                        costs.push((threads, cost));
+        for panning in [true, false] {
+            bench.start(zoom, target);
+            let mut costs = Vec::new();
+            for turn in 0..TURNS {
+                for at in 0..args.threads.len() {
+                    let threads = args.threads[(at + turn) % args.threads.len()];
+                    bench.painter.set_strip_threads(threads);
+                    let mut hand = Hand::default();
+                    for step in 0..steps {
+                        let cost = if panning {
+                            bench.step(&mut hand, target)
+                        } else {
+                            pinch(bench, step, target)
+                        };
+                        if step >= FIRST {
+                            costs.push((threads, cost));
+                        }
                     }
                 }
             }
-        }
-        for threads in &args.threads {
-            let costs: Vec<Cost> = costs
-                .iter()
-                .filter(|(of, _)| of == threads)
-                .map(|(_, cost): &(usize, Cost)| *cost)
-                .collect();
-            report(&format!("{zoom}, {threads} threads"), &costs);
+            for threads in &args.threads {
+                let costs = costs.iter().filter(|(of, _)| of == threads);
+                let costs: Vec<Cost> = costs.map(|(_, cost)| *cost).collect();
+                let motion = if panning { "pan" } else { "pinch" };
+                report(&format!("{motion} {zoom}, {threads} thr."), &costs);
+            }
         }
     }
     println!("load average {}", load_average());
@@ -202,10 +217,7 @@ fn offscreen(args: &Args, dir: &Path) {
     for zoom in &args.zooms {
         bench.start(zoom, &target);
         let costs: Vec<Cost> = (0..60)
-            .map(|step| {
-                let factor = if step % 2 == 0 { 1.004 } else { 1.0 / 1.004 };
-                bench.timed(vec![pointer(), egui::Event::Zoom(factor)], &target)
-            })
+            .map(|step| pinch(&mut bench, step, &target))
             .collect();
         report(&format!("pinching at {zoom}"), &costs);
     }
