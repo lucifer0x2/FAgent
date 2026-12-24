@@ -3,13 +3,17 @@ use super::tests_decode::{all, read};
 use super::tests_fixture::{design, node, Project};
 use crate::ocd::compile;
 use crate::reads::{index::TreeIndex, pagination, scoped_tree_fixture, viewports::Computed};
-use crate::reads::{tree, tree_legacy, ReadRequest};
+use crate::reads::{tree, tree_authored, tree_legacy, ReadRequest};
 use fagent_storage::{read_scope::ScopedSnapshot, Snapshot, PROPS};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every page of a read from the scoped and the full reader, which must agree byte for byte.
 fn pages(s: &Snapshot, args: &Value) -> Vec<Value> {
+    tool_pages(s, "get_design_context", args)
+}
+
+fn tool_pages(s: &Snapshot, tool: &str, args: &Value) -> Vec<Value> {
     let (mut args, mut out) = (args.clone(), Vec::new());
     args["projectId"] = json!(s.project_id);
     let budget = args["budget"].as_u64().unwrap_or(65_536) as usize;
@@ -17,12 +21,16 @@ fn pages(s: &Snapshot, args: &Value) -> Vec<Value> {
         let one = |scoped: bool| {
             let req: ReadRequest = serde_json::from_value(args.clone()).unwrap();
             let computed = req.viewports.is_some().then(|| computed(s));
-            let tool = "get_design_context";
             let (scope, offset) = pagination::scope(s, tool, &req).unwrap();
             let page = match scoped {
                 true => {
                     let scoped = ScopedSnapshot::validate(s).unwrap();
-                    tree::read_scoped(&scoped, tool, req, scope, offset, computed)
+                    // As `tree::read_shared` routes them.
+                    let id = args["nodeId"].as_str().unwrap_or_default();
+                    match tool == "get_outline" && !id.contains('/') {
+                        true => tree_authored::read(&scoped, tool, req, scope, offset),
+                        false => tree::read_scoped(&scoped, tool, req, scope, offset, computed),
+                    }
                 }
                 false => tree_legacy::read(s, tool, req, scope, offset, computed),
             };
@@ -442,4 +450,67 @@ fn a_line_larger_than_the_budget_is_an_error_that_names_the_node() {
         .as_str()
         .unwrap()
         .contains("pass properties"));
+}
+
+/// `get_outline` lines hold the entries of the object form, in the same order.
+#[test]
+fn an_outline_as_lines_says_what_the_object_form_says() {
+    let project = design();
+    let s = project.snapshot();
+    let mut deep = Vec::new();
+    let mut parent = "main".to_owned();
+    for i in 0..12 {
+        let id = format!("deep-{i}");
+        // Names that look like lines, indentation or comments, and the same name everywhere.
+        let name = "x\n      page#main \"y\" // childCount=9";
+        deep.push(node(&id, "group", &parent, json!({ "name": name })));
+        parent = id;
+    }
+    project.apply(json!(deep));
+    let s = [s, project.snapshot()];
+    for s in &s {
+        for scope in [
+            json!({}),
+            json!({"nodeId":"home"}),
+            json!({"nodeId":"tile"}),
+            json!({"frameId":"panel"}),
+            json!({"nodeId":"go/button-icon"}),
+        ] {
+            for extra in [
+                json!({}),
+                json!({"depth":1}),
+                json!({"depth":0}),
+                json!({"limit":3}),
+                json!({"budget":1200}),
+                json!({"properties":["text","width","layout","component"]}),
+            ] {
+                let mut args = scope.clone();
+                args.as_object_mut()
+                    .unwrap()
+                    .extend(extra.as_object().unwrap().clone());
+                let mut lines = args.clone();
+                lines["nodeFormat"] = json!("ocd");
+                let lines = tool_pages(s, "get_outline", &lines);
+                args.as_object_mut().unwrap().remove("limit");
+                args.as_object_mut().unwrap().remove("budget");
+                let objects = all(&tool_pages(s, "get_outline", &args), "nodes");
+                let actual = read(&lines).nodes;
+                assert_eq!(actual.len(), objects.len(), "{args}");
+                for (line, object) in actual.iter().zip(&objects) {
+                    let props = line["props"].as_object().unwrap();
+                    for key in ["id", "parentId", "kind", "childCount", "omittedChildren"] {
+                        assert_eq!(line[key], object[key], "{key} {args} {line}");
+                    }
+                    for key in ["name", "componentId", "overrides"] {
+                        let value = props.get(key).unwrap_or(&Value::Null);
+                        assert_eq!(*value, object[key], "{key} {args}");
+                    }
+                    for (key, value) in object["props"].as_object().into_iter().flatten() {
+                        assert_eq!(props[key], *value, "{key} {args}");
+                    }
+                }
+                assert!(lines[0].get("nodes").is_none() && lines[0].get("limits").is_none());
+            }
+        }
+    }
 }

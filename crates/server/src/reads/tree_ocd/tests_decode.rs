@@ -81,7 +81,9 @@ fn bounds(text: &str, viewports: usize) -> Value {
 
 /// Reads every page; `theme` is the theme of the read.
 pub fn read(pages: &[Value]) -> Read {
-    let theme = pages[0]["theme"].as_str().unwrap();
+    // An outline has no theme and resolves nothing.
+    let outline = pages[0].get("theme").is_none();
+    let theme = pages[0]["theme"].as_str().unwrap_or("default");
     let viewports = pages[0]["computed"]["viewports"]
         .as_array()
         .map_or(0, Vec::len);
@@ -114,7 +116,7 @@ pub fn read(pages: &[Value]) -> Read {
             }
             let parent = open.last().map(|(id, _)| id.clone());
             let (id, kind, props) = node(statement);
-            if kind == "page" {
+            if kind == "page" && !outline {
                 out.pages.push(id.clone());
                 open.push((id, theme.into()));
                 continue;
@@ -123,8 +125,10 @@ pub fn read(pages: &[Value]) -> Read {
             let theme = named.or(own).unwrap_or(outer);
             let mut value =
                 json!({"id":id,"parentId":parent,"kind":kind,"props":props,"effectiveTheme":theme});
-            if let Some(count) = facts.get("omittedChildren") {
-                value["omittedChildren"] = scalar(count);
+            for count in ["omittedChildren", "childCount"] {
+                if let Some(text) = facts.get(count) {
+                    value[count] = scalar(text);
+                }
             }
             if let Some(states) = facts.get("resolvedStates") {
                 value["resolvedStates"] = scalar(states);
@@ -135,18 +139,24 @@ pub fn read(pages: &[Value]) -> Read {
                     None => json!(vec![Value::Null; viewports]),
                 };
             }
-            let known = [
-                "theme",
-                "omittedChildren",
-                "resolvedStates",
-                "bounds",
-                "resolved",
-            ];
+            let known: &[&str] = match outline {
+                true => &["omittedChildren", "childCount"],
+                false => &[
+                    "theme",
+                    "omittedChildren",
+                    "resolvedStates",
+                    "bounds",
+                    "resolved",
+                ],
+            };
             assert!(facts.keys().all(|k| known.contains(&k.as_str())), "{line}");
             value["resolvedProps"] = facts.get("resolved").map_or(json!({}), |r| scalar(r));
             out.nodes.push(value);
             open.push((id, theme));
         }
+    }
+    if outline {
+        return out;
     }
     let nodes = std::mem::take(&mut out.nodes);
     let fonts: Vec<Value> = all(pages, "fonts");

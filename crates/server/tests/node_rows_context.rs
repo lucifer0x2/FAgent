@@ -180,9 +180,8 @@ async fn node_rows_is_discoverable_only_on_design_context() {
         .unwrap()
         .iter()
         .filter(|tool| {
-            tool["inputSchema"]["properties"]
-                .get("nodeFormat")
-                .is_some()
+            let formats = tool["inputSchema"]["properties"]["nodeFormat"]["enum"].as_array();
+            formats.is_some_and(|formats| formats.contains(&json!("rows")))
         })
         .collect();
     assert_eq!(tools.len(), 1);

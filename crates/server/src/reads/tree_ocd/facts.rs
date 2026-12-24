@@ -2,7 +2,7 @@
 //! the JSON forms put beside `props` and the statement itself does not show.
 use super::items::{Item, Placed};
 use super::resolve::{effective, unexplained};
-use super::{Entry, Line, Place, Writer};
+use super::{Entries, Entry, Line, Parent, Writer};
 use crate::error::Result;
 use crate::ocd::print;
 use crate::reads::{compact, instances, states};
@@ -10,8 +10,12 @@ use crate::text_escape;
 use fagent_storage::{Node, NodeKind, Token};
 use serde_json::{json, Map, Value};
 
-impl Writer<'_> {
-    pub(super) fn entry(&self, offset: usize) -> Result<Option<Entry>> {
+impl Entries for Writer<'_> {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn entry(&self, offset: usize) -> Result<Option<Entry>> {
         let entry = match self.items.get(offset) {
             None => return Ok(None),
             Some(Item::Field(field, item)) => item_only(field, item.clone()),
@@ -35,7 +39,9 @@ impl Writer<'_> {
         };
         Ok(Some(entry))
     }
+}
 
+impl Writer<'_> {
     /// What a token is worth when its line does not say it, because a branch is an alias or
     /// the read's theme is not the first value: `=<value>` at the read's theme, and
     /// `<theme>=<value>` where another theme in use gives a different one.
@@ -74,17 +80,19 @@ impl Writer<'_> {
         facts.extend(self.resolved(placed, &shown));
         let (text, item) = match print::node(node, &shown, parent) {
             Some(line) => (commented(line, facts), None),
-            None => {
-                let text = format!("// {} is in nodes: OCD cannot say it", node.id);
-                (text, Some(("nodes".to_owned(), self.json(placed))))
-            }
+            None => (
+                super::elsewhere(&node.id),
+                Some(("nodes".to_owned(), self.json(placed))),
+            ),
         };
-        let place = node.parent_id.as_ref().map(|id| Place {
-            parent: id.clone(),
-            open: self.open(id, placed.page),
+        let mut line = Line {
+            text,
             id: item.is_none().then(|| node.id.clone()),
-        });
-        let mut line = Line { text, place };
+            parent: node.parent_id.as_ref().map(|id| Parent {
+                id: id.clone(),
+                open: self.open(id, placed.page),
+            }),
+        };
         if !placed.definition && source.req.instances.as_deref() != Some("expand") {
             self.virtual_children(node, &mut line.text);
         }
@@ -236,7 +244,8 @@ impl Writer<'_> {
 fn statement(line: String, facts: Vec<String>) -> Entry {
     let line = Line {
         text: commented(line, facts),
-        place: None,
+        id: None,
+        parent: None,
     };
     Entry {
         line: Some(line),
@@ -256,7 +265,7 @@ fn with_resolved(mut item: Value, resolved: Value) -> Value {
     item
 }
 
-fn commented(mut line: String, facts: Vec<String>) -> String {
+pub(super) fn commented(mut line: String, facts: Vec<String>) -> String {
     if !facts.is_empty() {
         line.push_str(" // ");
         line.push_str(&facts.join(" "));

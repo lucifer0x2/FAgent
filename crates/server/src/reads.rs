@@ -65,6 +65,9 @@ pub(super) struct ReadRequest {
     text_contains: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
+    // Shapes each match, never the list of matches, so a cursor does not bind it.
+    #[serde(default, skip_serializing)]
+    paths: Option<find::Paths>,
     // get_design_context only; false is normalized to absent so the default scope hash holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compact: Option<bool>,
@@ -188,13 +191,14 @@ async fn past(state: &AppState, project: &str, revision: u64) -> Result<fagent_s
 
 fn request(name: &str, args: Value) -> Result<ReadRequest> {
     let mut req: ReadRequest = serde_json::from_value(args)?;
-    if req.node_format.is_some() && name != "get_design_context" {
+    let ocd = matches!(req.node_format, Some(NodeFormat::Ocd));
+    if req.node_format.is_some() && name != "get_design_context" && !(ocd && name == "get_outline")
+    {
         return Err(crate::ApiError::invalid(
-            "nodeFormat requires get_design_context",
+            "nodeFormat requires get_design_context, or get_outline for ocd",
         ));
     }
     // OCD never repeats what the source already shows, so it has no other form than compact.
-    let ocd = matches!(req.node_format, Some(NodeFormat::Ocd));
     req.compact = req.compact.filter(|on| *on).or(ocd.then_some(true));
     req.notes = req.notes.filter(|f| *f != notes::Filter::Open);
     req.instances = req.instances.filter(|mode| mode != "reference");
