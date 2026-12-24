@@ -48,9 +48,15 @@ pub fn cards(board: Rect, inspector_open: bool) -> Cards {
         pos2(pages.right(), board.top()),
         pos2(right, board.bottom()),
     );
+    // In the middle of the window, unless a narrow one would put it under a side card.
+    let middle = board.center().x - CONTROLS.x / 2.0;
+    let from = free.left() + GAP;
     let controls = Rect::from_min_size(
         pos2(
-            (free.center().x - CONTROLS.x / 2.0).round(),
+            middle
+                .min(free.right() - GAP - CONTROLS.x)
+                .max(from)
+                .round(),
             board.bottom() - CONTROLS_BOTTOM - CONTROLS.y,
         ),
         CONTROLS,
@@ -80,8 +86,7 @@ mod tests {
         assert_eq!(cards.pages, at(18.0, 20.0, 260.0, 238.0));
         assert_eq!(cards.layers, at(18.0, 274.0, 260.0, 512.0));
         assert_eq!(cards.inspector, Some(at(1142.0, 20.0, 280.0, 766.0)));
-        assert_eq!(cards.controls.size(), CONTROLS);
-        assert_eq!(cards.controls.top(), 723.0 + TOP_BAR);
+        assert_eq!(cards.controls, at(539.0, 723.0, 362.0, 48.0));
     }
 
     #[test]

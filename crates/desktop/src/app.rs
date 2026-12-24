@@ -23,6 +23,8 @@ use winit::{
 };
 
 const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
+/// The title bar buttons' distance from the window's edge (macOS).
+const BUTTONS_LEFT: f64 = 20.0;
 
 pub enum UserEvent {
     Backend(Box<Message>),
@@ -107,7 +109,7 @@ impl App {
             .with_min_inner_size(LogicalSize::new(980.0, 600.0))
             .with_visible(false);
         let window = event_loop
-            .create_window(attributes)
+            .create_window(platform::own_title_bar(attributes))
             .map_err(|error| error.to_string())?;
         let window = Arc::new(window);
         let instance = render::instance();
@@ -131,6 +133,7 @@ impl App {
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
+        platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
         window.set_visible(true);
         self.graphics = Some(Graphics {
             painter: Painter::new(&gpu, config.format),
@@ -277,6 +280,10 @@ impl App {
             painter,
             renderer,
         } = graphics;
+        self.core.ui.fullscreen = win.window.fullscreen().is_some();
+        if !self.core.ui.fullscreen {
+            platform::place_buttons(&win.window, BUTTONS_LEFT, ui::TITLE_BAR);
+        }
         let more = self.core.load();
         let input = win.egui.take_egui_input(&win.window);
         let board = painter.board();
@@ -306,7 +313,20 @@ impl App {
         let acted = !actions.is_empty();
         for action in actions {
             match action {
-                Action::Window(action) => window_action(&win.window, action),
+                Action::Window(action) => {
+                    window_action(&win.window, action);
+                    if action == WindowAction::Drag {
+                        // The system keeps the button's release for itself.
+                        let at = self.context.input(|input| input.pointer.interact_pos());
+                        let release = egui::Event::PointerButton {
+                            pos: at.unwrap_or_default(),
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        win.egui.egui_input_mut().events.push(release);
+                    }
+                }
                 Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
                 action => self.core.act(action, Some(painter)),
             }

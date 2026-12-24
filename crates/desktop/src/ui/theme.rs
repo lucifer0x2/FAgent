@@ -34,6 +34,9 @@ pub const ACCENT_SOFT: Color32 = rgb(0xeaf1ff);
 pub const OFF: Color32 = rgb(0xc1c7d1);
 pub const OK: Color32 = rgb(0x23b778);
 pub const OK_SOFT: Color32 = rgb(0xd8f6e9);
+/// A lost connection that is being retried.
+pub const WARN: Color32 = rgb(0xe0982d);
+pub const WARN_SOFT: Color32 = rgb(0xfdf0da);
 pub const DANGER: Color32 = rgb(0xc93a3a);
 pub const DANGER_SOFT: Color32 = rgb(0xfdecec);
 

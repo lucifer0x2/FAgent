@@ -2,8 +2,20 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::set_hidden;
+pub use macos::{own_title_bar, place_buttons, set_hidden};
+
+#[cfg(not(target_os = "macos"))]
+use winit::window::{Window, WindowAttributes};
 
 /// No dock/taskbar change outside macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn set_hidden(_hidden: bool) {}
+
+/// Elsewhere the system's title bar stays above the tab bar.
+#[cfg(not(target_os = "macos"))]
+pub fn own_title_bar(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn place_buttons(_window: &Window, _left: f64, _height: f64) {}
