@@ -5,7 +5,7 @@
 //! - `covers`, `recent`: what the project library shows besides the list;
 //! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it;
-//! - `app`, `tray`, `platform`, `instance`: the window and its life on the desktop.
+//! - `app`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
 pub mod app;
 pub mod backend;
 pub mod board;
@@ -20,6 +20,7 @@ pub mod paths;
 mod platform;
 pub mod recent;
 pub mod render;
+mod scroll;
 pub mod secrets;
 pub mod service;
 pub mod session;

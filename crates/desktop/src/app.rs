@@ -7,6 +7,7 @@ use crate::{
     core::Core,
     platform,
     render::{self, Gpu, Painter},
+    scroll::Trackpad,
     tray::Tray,
     ui::{self, Action, Pick, Section, WindowAction},
 };
@@ -73,6 +74,7 @@ pub struct App {
     launch: Launch,
     hidden: bool,
     modifiers: ModifiersState,
+    trackpad: Trackpad,
     /// When egui asked for a later repaint.
     repaint_at: Option<Instant>,
     /// Why the app could not start; `main` reports it.
@@ -106,6 +108,7 @@ pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Resu
         launch,
         hidden: false,
         modifiers: ModifiersState::default(),
+        trackpad: Trackpad::default(),
         repaint_at: None,
         failure: None,
     };
@@ -312,7 +315,9 @@ impl App {
             platform::place_buttons(&win.window, BUTTONS_LEFT, ui::TITLE_BAR);
         }
         let more = self.core.load();
-        let input = win.egui.take_egui_input(&win.window);
+        let mut input = win.egui.take_egui_input(&win.window);
+        let now = input.time.unwrap_or_default();
+        self.trackpad.arrange(&mut input.events, now);
         let board = painter.board();
         let mut actions = Vec::new();
         let mut canvas = None;
