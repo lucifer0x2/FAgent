@@ -12,8 +12,8 @@ use super::{id, object, text};
 use fagent_storage::MAX_IMPORT_ITEMS;
 use serde_json::{json, Map, Value};
 
-pub const DESCRIPTION: &str = "Import one asset (max 24 MiB; base64 10 MiB) from one of: path (inboxDir file; preferred, keeps bytes out of context), base64, public https url, or sourceProjectId + assetId|fontId to copy (no mediaType; a font keeps its registration). Images record width/height (max 40 Mpx). Returns asset + commit fields.";
-pub const MANY_DESCRIPTION: &str = "Import 1–50 assets (64 MiB total) as one atomic revision. Each item: one import_asset source except url (path preferred), with mediaType/font. A bad item fails all, naming items[i]. Returns items [{asset,font?}] + commit fields.";
+pub const DESCRIPTION: &str = "Import one asset (max 24 MiB; base64 10 MiB) from one of: path (inboxDir file; preferred: no bytes in context), base64, public https url, or sourceProjectId + assetId|fontId to copy (no mediaType; a font keeps its registration). Images record width/height (max 40 Mpx). Returns asset + commit fields.";
+pub const MANY_DESCRIPTION: &str = "Import 1–50 assets (64 MiB total) as one revision. Each item: an import_asset source but url, with mediaType/font. A bad item fails all, naming items[i]. Returns items [{asset,font?}] + commit fields.";
 const REQUIRED: [&str; 3] = ["projectId", "expectedRevision", "idempotencyKey"];
 
 fn common() -> Map<String, Value> {

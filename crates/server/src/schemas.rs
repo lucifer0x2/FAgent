@@ -1,4 +1,4 @@
-use rmcp::model::Tool;
+use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::OnceLock};
 mod batch;
@@ -81,6 +81,11 @@ fn build() -> Vec<Tool> {
             schema.as_object().unwrap().clone(),
         ));
     };
+    add(
+        "read_guide",
+        "A server resource's text, if you cannot call resources/read.".into(),
+        object(json!({"uri":{"type":"string"}}), &["uri"]),
+    );
     add(
         "list_projects",
         "List at most 100 projects, sorted by slug; cursor is the last slug. inboxDir, when present, is the absolute project inbox for file inputs; create it if absent.".into(),
@@ -207,6 +212,8 @@ fn build() -> Vec<Tool> {
     add("export_nodes", export::DESCRIPTION.into(), export::schema());
     add("inspect_layout","Frame-local pixel bounds and exact text lines of an existing job's scene key: measured ground truth for checking an implementation at that job's viewport (another viewport needs another render). No layout explanation or diff in v1. Nodes in scene order, up to limit (default/max 200) per page; budget (bytes) is uncapped unless given. fields picks bounds and/or lines (default both); [\"bounds\"] is much smaller. truncated:true always has nextCursor: repeat the same nodeIds with cursor for the rest. The cursor binds the job; later commits keep it valid. diagnosticsOffset/Limit page overflow items. A visible:false node has hidden:true and zero bounds at its parent's origin.".into(),object(json!({"projectId":id(),"jobId":id(),"sceneKey":text(128),"nodeIds":{"type":"array","maxItems":200,"items":node_id()},"fields":{"type":"array","minItems":1,"maxItems":2,"items":{"enum":["bounds","lines"]}},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"diagnosticsOffset":{"type":"integer","minimum":0},"diagnosticsLimit":count(500)}),&["projectId","jobId","sceneKey"]));
     crate::viewer_auth::admin::tools(&mut add);
+    let guide = tools.iter_mut().find(|t| t.name == "read_guide").unwrap();
+    guide.annotations = Some(ToolAnnotations::new().read_only(true).idempotent(true));
     tools
 }
 fn viewport() -> Value {

@@ -76,6 +76,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         });
     }
     match name {
+        "read_guide" => crate::resources::guide(args["uri"].as_str().unwrap_or_default()),
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
             if let Some(found) = listed["projects"].as_array_mut() {
