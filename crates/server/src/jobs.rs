@@ -27,6 +27,7 @@ use crate::{
     state::Config,
 };
 pub use export::{ExportSetting, ExportSpec};
+pub(crate) use export_store::ExportFile;
 pub use export_store::ExportRetention;
 use fagent_storage::{Snapshot, Storage};
 use queue::{Priority, Queue};
