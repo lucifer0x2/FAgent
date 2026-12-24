@@ -1,22 +1,23 @@
 //! The tab bar on top: the library, the open projects, how current the one in front is, and
-//! the settings. On macOS it is the window's title bar too, so its free space drags the window.
+//! the settings. On macOS it is the window's title bar too, so its free space drags the window
+//! (`press`). `strip` holds the open projects.
 use super::{
     icons::Icon,
     layout, theme,
-    widgets::{bar, bold, brand, hit, icon, icon_button, label, project_badge, regular, width},
-    Action, Section, Shell, WindowAction,
+    widgets::{bar, bold, brand, hit, icon, icon_button, label, regular, width},
+    Action, Section, Shell,
 };
 use crate::{backend::Live, tab::Tab};
 use egui::{pos2, vec2, Align, Color32, Rect, Role, Sense, Stroke, Ui};
+use press::{pressed, title_bar};
+
+mod press;
+mod strip;
 
 /// Left of the FAgent mark: the window's three buttons on macOS.
 const LEAD: f32 = 96.0;
 const LEAD_WITHOUT_BUTTONS: f32 = 20.0;
 const PILL: f32 = 40.0;
-const TAB: f32 = 196.0;
-/// Below this width tabs scroll instead of shrinking.
-const TAB_MIN: f32 = 104.0;
-const TAB_GAP: f32 = 9.0;
 
 pub(super) fn show(ui: &mut Ui, shell: &Shell<'_>, actions: &mut Vec<Action>) {
     egui::Panel::top("tabs")
@@ -32,24 +33,10 @@ pub(super) fn show(ui: &mut Ui, shell: &Shell<'_>, actions: &mut Vec<Action>) {
             let buttons = cfg!(target_os = "macos") && !shell.state.fullscreen;
             let left = rect.left() + if buttons { LEAD } else { LEAD_WITHOUT_BUTTONS };
             let left = home(ui, rect, left, shell, actions);
-            let strip = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
-            tabs(ui, strip, shell, actions);
+            // The whole height above the bar's line.
+            let strip = Rect::from_min_max(pos2(left, rect.top()), pos2(right, bottom.y));
+            strip::show(ui, strip, shell, actions);
         });
-}
-
-/// Free space of the bar moves the window; a double click zooms it. Elsewhere the system draws
-/// its own title bar.
-fn title_bar(ui: &Ui, rect: Rect, actions: &mut Vec<Action>) {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
-    let id = ui.scope_id().with("title-bar");
-    let response = ui.interact(rect, id, Sense::click_and_drag());
-    if response.double_clicked() {
-        actions.push(Action::Window(WindowAction::Zoom));
-    } else if response.drag_started_by(egui::PointerButton::Primary) {
-        actions.push(Action::Window(WindowAction::Drag));
-    }
 }
 
 /// The FAgent mark and "Projects". Returns where the tabs start.
@@ -84,94 +71,10 @@ fn home(ui: &mut Ui, rect: Rect, left: f32, shell: &Shell<'_>, actions: &mut Vec
     );
     let text = Rect::from_min_max(pill.min + vec2(35.0, 0.0), pill.max);
     label(painter, text, Align::Min, "Projects", &bold(14.0, color));
-    if response.clicked() {
+    if pressed(ui, &response) {
         actions.push(Action::Select(None));
     }
     pill.right() + 12.0
-}
-
-/// The open projects, and `+` for another one.
-fn tabs(ui: &mut Ui, strip: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) {
-    if shell.tabs.is_empty() {
-        return;
-    }
-    let count = shell.tabs.len() as f32;
-    // Divider and `+` stay visible after the last tab.
-    let tail = 58.0;
-    let room = (strip.width() - tail).max(TAB_MIN);
-    let side = ((room + TAB_GAP) / count - TAB_GAP).clamp(TAB_MIN, TAB);
-    let total = count * (side + TAB_GAP) - TAB_GAP;
-    let shown = Rect::from_min_size(strip.min, vec2(total.min(room), strip.height()));
-    let front = shell.active.filter(|_| shell.state.settings.is_none());
-
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("tabs").max_rect(shown));
-    child.set_clip_rect(shown.intersect(ui.clip_rect()));
-    egui::ScrollArea::horizontal()
-        .id_salt("tab-strip")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(&mut child, |ui| {
-            let (area, _) = ui.allocate_exact_size(vec2(total, strip.height()), Sense::hover());
-            for (index, tab) in shell.tabs.iter().enumerate() {
-                let left = area.left() + index as f32 * (side + TAB_GAP);
-                let pill = Rect::from_min_size(pos2(left, area.top() + 9.0), vec2(side, PILL));
-                let active = front == Some(index);
-                if active && ui.data(|data| data.get_temp(ui.scope_id())) != Some(index) {
-                    ui.scroll_to_rect(pill, None);
-                    ui.data_mut(|data| data.insert_temp(ui.scope_id(), index));
-                }
-                project(ui, pill, tab, index, active, actions);
-            }
-        });
-
-    let after = shown.right() + TAB_GAP;
-    bar(ui.painter(), pos2(after, strip.top() + 19.0), 20.0);
-    let add = Rect::from_min_size(pos2(after + 11.0, strip.top() + 13.0), vec2(32.0, 32.0));
-    if icon_button(ui, add, Icon::Add, 18.0, "Open another project").clicked() {
-        actions.push(Action::Select(None));
-    }
-}
-
-fn project(
-    ui: &mut Ui,
-    pill: Rect,
-    tab: &Tab,
-    index: usize,
-    front: bool,
-    actions: &mut Vec<Action>,
-) {
-    let response = hit(ui, pill, ("tab", &tab.project), Role::Tab, tab.name());
-    response.widget_info(|| egui::WidgetInfo::selected(Role::Tab, true, front, tab.name()));
-    let painter = ui.painter();
-    if front || response.hovered() {
-        painter.rect_filled(pill, 10.0, theme::TAB);
-    }
-    let badge = Rect::from_min_size(pill.min + vec2(11.0, 10.0), vec2(20.0, 20.0));
-    project_badge(painter, badge, &tab.project);
-    let text = Rect::from_min_max(
-        pill.min + vec2(41.0, 0.0),
-        pos2(pill.right() - 36.0, pill.bottom()),
-    );
-    let style = if front {
-        bold(14.0, theme::INK)
-    } else {
-        regular(14.0, theme::MUTED)
-    };
-    label(painter, text, Align::Min, tab.name(), &style);
-    let close =
-        Rect::from_center_size(pos2(pill.right() - 21.0, pill.center().y), vec2(24.0, 24.0));
-    let name = format!("Close {}", tab.name());
-    let closing = hit(ui, close, ("close", &tab.project), Role::Button, &name);
-    if closing.hovered() {
-        let shade = theme::INK.gamma_multiply(0.08);
-        ui.painter().rect_filled(close, 7.0, shade);
-    }
-    let color = if front { theme::MUTED } else { theme::FAINT };
-    icon(ui.painter(), close.center(), Icon::Close, 14.0, color);
-    if closing.on_hover_text("Close tab").clicked() || response.middle_clicked() {
-        actions.push(Action::Close(index));
-    } else if response.clicked() {
-        actions.push(Action::Select(Some(index)));
-    }
 }
 
 /// "Read only", how current the tab in front is, and the settings button. Returns the left end.
@@ -184,12 +87,15 @@ fn state(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) 
         let response = hit(ui, gear, "settings", Role::Button, "Settings");
         let center = gear.center();
         icon(ui.painter(), center, Icon::Settings, 22.0, theme::ACCENT);
-        if response.clicked() {
+        if pressed(ui, &response) {
             // The gear closes what it opened.
             actions.push(Action::Select(shell.active));
         }
-    } else if icon_button(ui, gear, Icon::Settings, 22.0, "Settings").clicked() {
-        actions.push(Action::Settings(Section::Connection));
+    } else {
+        let response = icon_button(ui, gear, Icon::Settings, 22.0, "Settings");
+        if pressed(ui, &response) {
+            actions.push(Action::Settings(Section::Connection));
+        }
     }
     let mut right = rect.right() - 86.0;
     bar(ui.painter(), pos2(right, top + 19.0), 20.0);
@@ -287,7 +193,7 @@ fn live(
             if response.hovered() {
                 painter.rect_filled(area, 8.0, Color32::from_black_alpha(8));
             }
-            if response.clicked() {
+            if pressed(ui, &response) {
                 actions.push(Action::Reload(index));
             }
             response
@@ -296,3 +202,6 @@ fn live(
     }
     center.x - 27.0
 }
+
+#[cfg(test)]
+mod tests;
