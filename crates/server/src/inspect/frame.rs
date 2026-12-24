@@ -6,11 +6,10 @@ use crate::{
     error::{ApiError, Result},
     jobs::{SceneRequest, MAX_WAIT_MS},
     reads,
+    settle::settle,
     state::AppState,
 };
 use serde_json::{json, Value};
-use std::time::Duration;
-use tokio::time::Instant;
 
 /// Rows, stated in `schemaVersion`; the object form of the job mode is 1.
 const VERSION: u32 = 2;
@@ -25,7 +24,9 @@ pub(super) async fn inspect(state: &AppState, req: Request) -> Result<Value> {
     // is right after a commit, and after the job was evicted and made again.
     let identity = json!(["inspect_layout.frame", req.project_id, scene, req.node_ids]);
     let (scope, offset) = pagination::scope_of(&identity, req.cursor.as_deref())?;
-    let job = ready(state, &req, scene).await?;
+    let shared = reads::shared_at(state, &req.project_id, scene.revision).await?;
+    let enqueue = || state.jobs.scene_shared(&shared, scene.clone());
+    let job = settle(state, req.wait_ms.unwrap_or(MAX_WAIT_MS), enqueue).await?;
 
     let mut response = json!({"schemaVersion":VERSION,"projectId":job["projectId"],"revision":job["revision"],"jobId":job["jobId"],"sceneKey":job["sceneKey"],"status":job["status"]});
     if job["status"] != "ready" {
@@ -92,26 +93,6 @@ fn request(req: &Request) -> Result<SceneRequest> {
         state: or_default(&req.state),
         scale: 1.0,
     })
-}
-
-/// The job of `scene` once it left `pending`, or as it is when the wait ends. A record evicted
-/// between its completion and this read is made again while there is time.
-async fn ready(state: &AppState, req: &Request, scene: SceneRequest) -> Result<Value> {
-    let wait = Duration::from_millis(req.wait_ms.unwrap_or(MAX_WAIT_MS).min(MAX_WAIT_MS));
-    let deadline = Instant::now() + wait;
-    loop {
-        let shared = reads::shared_at(state, &req.project_id, scene.revision).await?;
-        let job = state.jobs.scene_shared(&shared, scene.clone()).await?;
-        if job["status"] != "pending" {
-            return Ok(job);
-        }
-        let id = job["jobId"].as_str().unwrap_or_default();
-        let left = deadline.saturating_duration_since(Instant::now());
-        match state.jobs.wait(id, left, state.shutting_down()).await {
-            Err(e) if e.0.code == "JOB_NOT_FOUND" && Instant::now() < deadline => continue,
-            job => return job,
-        }
-    }
 }
 
 /// What the scene was computed from, without what the response states next to it.

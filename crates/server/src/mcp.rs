@@ -4,6 +4,7 @@ use crate::{
     error::{ApiError, Result},
     jobs::SceneRequest,
     projects, reads, schemas,
+    settle::settle,
     state::AppState,
 };
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler};
@@ -142,6 +143,7 @@ pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     }
     let object = args.as_object_mut().unwrap();
     object.remove("projectId");
+    let wait = object.remove("waitMs").and_then(|ms| ms.as_u64());
     let viewport = object
         .remove("viewport")
         .ok_or_else(|| ApiError::invalid("viewport is required"))?;
@@ -149,5 +151,6 @@ pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     object.insert("height".into(), viewport["height"].clone());
     let request: SceneRequest = serde_json::from_value(args)?;
     let shared = reads::shared_at(state, &project, request.revision).await?;
-    state.jobs.enqueue_shared(&shared, request).await
+    let enqueue = || state.jobs.enqueue_shared(&shared, request.clone());
+    settle(state, wait.unwrap_or(0), enqueue).await
 }
