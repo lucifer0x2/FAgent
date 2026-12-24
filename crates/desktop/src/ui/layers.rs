@@ -27,6 +27,8 @@ const MAX_STEPS: usize = 8;
 const CHEVRON: f32 = 14.0;
 const GLYPH: f32 = 17.0;
 const GAP: f32 = 6.0;
+/// The names, a size below the rest of the shell: the tree is dense.
+const TEXT: f32 = 13.0;
 
 /// What the pointer did to a row.
 enum Pressed {
@@ -50,7 +52,7 @@ pub(super) fn show(ui: &mut egui::Ui, card: Rect, tab: &mut Tab) {
     };
     if page.frames.is_empty() {
         let line = Rect::from_min_size(body.min + vec2(16.0, 7.0), vec2(228.0, LIST.row));
-        let style = regular(14.0, theme::FAINT);
+        let style = regular(TEXT, theme::FAINT);
         let text = "This page has no frames.";
         widgets::label(ui.painter(), line, Align::Min, text, &style);
         return;
@@ -212,8 +214,8 @@ fn row(ui: &mut egui::Ui, card: Rect, rect: Rect, index: usize, tab: &Tab) -> Op
     let center = pos2(left + GLYPH / 2.0, rect.center().y);
     widgets::icon(&painter, center, icon(node), GLYPH, shade(glyph));
     let style = match selected {
-        true => bold(14.0, shade(ink)),
-        false => regular(14.0, shade(ink)),
+        true => bold(TEXT, shade(ink)),
+        false => regular(TEXT, shade(ink)),
     };
     let text = Rect::from_min_max(
         pos2(left + GLYPH + GAP, rect.top()),
