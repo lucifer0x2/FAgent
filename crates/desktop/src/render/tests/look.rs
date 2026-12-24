@@ -188,7 +188,7 @@ fn the_board_looks_as_its_layers_do() {
             exact.draw(&mut tab);
             let (exact, now) = (exact.pixels(), Window::first_look(&gpu, &mut tab));
             let cpu = on_the_cpu(&mut tab.model, tab.camera);
-            let change = apart(&exact, &now);
+            let change = apart(canvas(&exact), canvas(&now));
             let [before, after] = [&exact, &now].map(|look| apart(canvas(look), &cpu));
             println!(
                 "{name} at {zoom}: {} pixels, {} of 255 at most, {:.4} % by more than 8; \
@@ -276,4 +276,202 @@ fn a_strong_shadow_far_zoomed_in_does_not_empty_the_board() {
     assert_eq!(at(3000, 1000), [255; 4], "the card");
     let shadow = at(200, 1000);
     assert!(shadow[0] < 200 && shadow[1] < 60, "{shadow:?}");
+}
+
+/// Sixty-four fills too faint to show one by one, over the edge of the frame that clips them.
+#[test]
+fn a_pan_inside_a_clip_keeps_what_many_faint_fills_add_up_to() {
+    let Some(gpu) = gpu() else { return };
+    let mut nodes = vec![
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":900,"height":900,"clip":true,
+            "fill":"#646464","layout":{"mode":"free"}}),
+        ),
+    ];
+    nodes.extend((0..64).map(|i| {
+        let look = json!({"x":-20,"y":-20,"width":940,"height":940,"fill":"#00000001"});
+        node(&format!("f{i}"), Some("one"), "rectangle", look)
+    }));
+    let mut tab = fixture::tab(nodes.into());
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    tab.camera = Camera {
+        zoom: 1.0,
+        x: 60.0,
+        y: -100.0,
+    };
+    let mut window = Window::open(&gpu);
+    window.draw(&mut tab);
+    // The left edge stays in view, but not in what comes in on the right.
+    tab.pan(-40.0, 0.0);
+    window.draw(&mut tab);
+    let (count, most) = difference(&window.pixels(), &Window::first_look(&gpu, &mut tab));
+    println!("faint fills panned: {count} pixels, {most} of 255");
+    assert!(most <= 2, "{count} pixels, {most} of 255");
+}
+
+/// Its filter needs more than a layer texture may have.
+#[test]
+fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
+    let Some(gpu) = gpu() else { return };
+    let look = json!({"x":40,"y":40,"width":900,"height":500,"fill":"#ffffff",
+        "shadow":[{"x":0,"y":6,"blur":64,"color":"#1d2433"}]});
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":1000,"height":600,"fill":"#ff0000",
+            "layout":{"mode":"free"}})
+        ),
+        node("card", Some("one"), "frame", look),
+    ]));
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    tab.camera = Camera {
+        zoom: 8.0,
+        x: -200.0,
+        y: -200.0,
+    };
+    let size = [3840, 1200];
+    let mut window = Window::sized(&gpu, size);
+    window.draw(&mut tab);
+    let red = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 200 && p[1] < 60).count();
+    let first = window.pixels();
+    println!("wide blur: {} red pixels", red(&first));
+    tab.pan(-40.0, 0.0);
+    window.draw(&mut tab);
+    let mut again = Window::sized(&gpu, size);
+    again.draw(&mut tab);
+    let (count, most) = difference(&window.pixels(), &again.pixels());
+    println!("wide blur panned: {count} pixels, {most} of 255");
+    let at = |x: u32, y: u32| first[((y * size[0] + x) * 4) as usize..][..4].to_vec();
+    assert_eq!(at(3000, 1000), [255; 4], "the card");
+    assert!(at(230, 900)[1] < 60, "its shadow {:?}", at(230, 900));
+    assert!(most <= 5, "{count} pixels, {most} of 255");
+}
+
+/// A card with a photo and a shadow so strong that only the filter may draw it.
+fn photo(gpu: &Gpu, window: &mut Window<'_>) -> (Tab, fagent_paint_vello::vello_common::TextureId) {
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":1000,"height":600,"fill":"#ff0000",
+            "layout":{"mode":"free"}})
+        ),
+        node(
+            "card",
+            Some("one"),
+            "frame",
+            json!({"x":40,"y":40,"width":900,"height":500,
+            "fill":"#ffffff","layout":{"mode":"free"},
+            "shadow":[{"x":0,"y":6,"blur":50,"color":"#1d2433"}]})
+        ),
+        node(
+            "image",
+            Some("card"),
+            "image",
+            json!({"x":10,"y":10,"assetId":"photo",
+            "width":400,"height":300,"fit":"fill"})
+        ),
+    ]));
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::step(&mut tab);
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: vec![20, 120, 220, 255],
+        reversed: [false; 2],
+    };
+    let mut id = None;
+    for resource in tab.take_requests() {
+        let (source, texture) = window.painter.upload(gpu, &image);
+        tab.image(resource, Some(source));
+        id = Some(texture);
+    }
+    fixture::load(&mut tab);
+    (tab, id.expect("the photo was asked for"))
+}
+
+const BLUE: [u8; 4] = [20, 120, 220, 255];
+
+fn has(pixels: &[u8], color: [u8; 4]) -> bool {
+    pixels.chunks(4).any(|pixel| pixel == color)
+}
+
+#[test]
+fn large_layers_are_let_go_and_images_are_not() {
+    let Some(gpu) = gpu() else { return };
+    let size = [3840, 1200];
+    let mut window = Window::sized(&gpu, size);
+    let (mut tab, _) = photo(&gpu, &mut window);
+    let close = Camera {
+        zoom: 8.0,
+        x: -200.0,
+        y: -200.0,
+    };
+    let far = Camera {
+        zoom: 0.5,
+        x: 10.0,
+        y: 10.0,
+    };
+    tab.camera = close;
+    window.draw(&mut tab);
+    let grown = window.painter.board.vello.layer_bytes();
+    println!("{} MB of layers at 800 %", grown >> 20);
+    assert!(grown > 128 << 20);
+    // Zooming on, or resting: they go after a while, not at once.
+    for step in 0..40 {
+        tab.camera = Camera {
+            zoom: far.zoom + 0.001 * f64::from(step),
+            ..far
+        };
+        window.draw(&mut tab);
+        assert!(step > 5 || window.painter.board.vello.layer_bytes() == grown);
+    }
+    let kept = window.painter.board.vello.layer_bytes();
+    println!("{} MB after 40 frames at 50 %", kept >> 20);
+    assert!(kept <= 128 << 20);
+    tab.camera = far;
+    window.draw(&mut tab);
+    let shown = window.pixels();
+    assert!(has(&shown, BLUE), "the photo");
+
+    window.painter.release_board(&gpu);
+    assert_eq!(window.painter.board.vello.layer_bytes(), 0);
+    window.draw(&mut tab);
+    assert!(window.pixels() == shown, "the same after hiding");
+}
+
+#[test]
+fn a_failed_draw_is_not_taken_for_the_board() {
+    let Some(gpu) = gpu() else { return };
+    let mut window = Window::open(&gpu);
+    let (mut tab, texture) = photo(&gpu, &mut window);
+    tab.camera = Camera {
+        zoom: 0.5,
+        x: 10.0,
+        y: 10.0,
+    };
+    window.draw(&mut tab);
+    assert!(has(&window.pixels(), BLUE));
+    // What the scene refers to is gone.
+    window.painter.release_image(texture);
+    let before = window.painter.draws();
+    tab.camera.zoom = 0.6;
+    for frame in 1..4 {
+        window.draw(&mut tab);
+        let draws = window.painter.draws();
+        assert_eq!(draws.whole, before.whole + frame, "it tries again");
+        assert_eq!(draws.patches, before.patches, "and adds nothing to it");
+        tab.pan(-30.0, 0.0);
+    }
 }

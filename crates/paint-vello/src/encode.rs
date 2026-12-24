@@ -1,7 +1,7 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
 //! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
-use crate::direct::Seen;
+use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
 use crate::lod::{self, StandIn};
 use crate::painter::Painter;
@@ -12,6 +12,7 @@ use crate::shadow::{self, Shadows};
 use crate::{cull, image, stroke, text};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
+use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Color;
 
@@ -76,6 +77,9 @@ pub struct EncodeOptions {
     /// Use fewer layers than the scene describes, where that looks the same
     /// ([`crate::direct`]). Not byte-identical: exports, parity and the web viewer keep it off.
     pub direct: bool,
+    /// Standard deviation in device px beyond which a blur is always computed: its filter would
+    /// need larger layers than the renderer can have. 0 is no limit.
+    pub widest_blur: f64,
 }
 
 impl EncodeOptions {
@@ -168,7 +172,11 @@ pub fn encode_nodes<P: Painter>(
         device_scale,
         stats: EncodeStats::default(),
         seen: Seen::new(options.viewport, camera, device_scale),
-        cut: None,
+        plan: options.direct.then(|| {
+            let band = Band::of(&options, device_scale);
+            prepared.plans.get(nodes, prepared, band)
+        }),
+        cut: Vec::new(),
     };
     p.set_transform(camera);
     for &i in &prepared.roots {
@@ -186,8 +194,11 @@ struct Encoder<'a> {
     device_scale: f64,
     stats: EncodeStats,
     seen: Seen,
-    /// The clipping node whose shape cuts each part on its own ([`crate::direct::Cut::Parts`]).
-    cut: Option<usize>,
+    /// With [`EncodeOptions::direct`].
+    plan: Option<Arc<Plan>>,
+    /// The clipping nodes around the current one that have no layer, outermost first: their
+    /// shapes cut each part on its own.
+    cut: Vec<usize>,
 }
 
 impl Encoder<'_> {
@@ -229,12 +240,17 @@ impl Encoder<'_> {
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
         // Group opacity needs an isolated layer only when parts can overlap.
-        if a < 1.0 && self.overlaps(i, c.fill) {
+        if a < 1.0 && overlaps(nodes, self.prepared, i, c.fill) {
+            // The clips around it cut it as one.
+            let held = self.cut(p, i, true, |e| e.extent(i));
+            let around = std::mem::take(&mut self.cut);
             self.stats.layers += 1;
             self.stats.opacity_layers += 1;
             p.push_opacity_layer(a);
             self.contents(p, i, c, 1.0, depth);
             p.pop_layer();
+            self.cut = around;
+            held.end(p);
         } else {
             self.contents(p, i, c, a, depth);
         }
@@ -282,10 +298,7 @@ impl Encoder<'_> {
                 && f64::from(groups.longest(g)) * self.options.lod_scale < collapse
             {
                 self.stats.collapsed += 1;
-                let held = match self.cut {
-                    Some(clip) => self.cut_area(p, clip, false, groups.rect(g)),
-                    None => Held::Nothing,
-                };
+                let held = self.cut_area(p, false, groups.rect(g));
                 groups.draw(p, g, alpha);
                 held.end(p);
                 continue;
@@ -299,26 +312,6 @@ impl Encoder<'_> {
                 self.groups(p, kids, span.range(), alpha, depth);
             }
         }
-    }
-
-    /// Whether node `i` (cached solid fill `fill`) paints two or more units that can
-    /// overlap. Stops at the second visible child, so a wide parent is not scanned whole.
-    fn overlaps(&self, i: usize, fill: Option<Color>) -> bool {
-        let n = &self.nodes[i];
-        let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
-        let units = usize::from(own)
-            + usize::from(n.kind == "text" && n.lines.len() > 1)
-            + usize::from(n.decoration.is_some())
-            + stroke::painted(n)
-            + n.shadow.len();
-        units >= 2
-            || units
-                + self.prepared.children[i]
-                    .iter()
-                    .filter(|&&c| !self.nodes[c].hidden)
-                    .take(2 - units)
-                    .count()
-                >= 2
     }
 
     fn contents<P: Painter>(
@@ -339,8 +332,8 @@ impl Encoder<'_> {
             || color::visible(&n.fill, c.fill)
             || n.shadow.iter().any(|s| s.inset);
         let held = match paints {
-            true => self.cut_own(p, i, c, alpha),
-            false => Held::Nothing,
+            true => self.cut_own(p, i),
+            false => Held::default(),
         };
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
@@ -378,7 +371,7 @@ impl Encoder<'_> {
             },
             _ => {}
         }
-        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows());
+        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows(i));
         held.end(p);
         if !prepared.children[i].is_empty() {
             if n.clip {
@@ -399,4 +392,29 @@ impl Encoder<'_> {
         self.stats.placeholders += 1;
         image::placeholder(p, n, alpha);
     }
+}
+
+/// Whether node `i` (cached solid fill `fill`) paints two or more units that can overlap. Stops
+/// at the second visible child, so a wide parent is not scanned whole.
+pub(crate) fn overlaps(
+    nodes: &[SceneNode],
+    prepared: &Prepared,
+    i: usize,
+    fill: Option<Color>,
+) -> bool {
+    let n = &nodes[i];
+    let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
+    let units = usize::from(own)
+        + usize::from(n.kind == "text" && n.lines.len() > 1)
+        + usize::from(n.decoration.is_some())
+        + stroke::painted(n)
+        + n.shadow.len();
+    units >= 2
+        || units
+            + prepared.children[i]
+                .iter()
+                .filter(|&&c| !nodes[c].hidden)
+                .take(2 - units)
+                .count()
+            >= 2
 }

@@ -35,6 +35,8 @@ pub(crate) struct ScenePreparer {
     pub(crate) schedule_storage: ScheduleStorage,
     pub(crate) scratch_buffers: ScratchBuffers,
     pub(crate) layers_config: LayersConfig,
+    /// The size of layer textures that the last scene needed. Those there are may be larger.
+    pub(crate) required_texture_size: SizeU16,
 }
 
 impl ScenePreparer {
@@ -60,6 +62,7 @@ impl ScenePreparer {
             schedule_storage: ScheduleStorage::default(),
             scratch_buffers: ScratchBuffers::default(),
             layers_config: settings.memory_settings.layers_config,
+            required_texture_size: settings.memory_settings.layers_config.min_texture_size,
         };
 
         (scene_preparer, resources)
@@ -168,6 +171,7 @@ impl ScenePreparer {
         let required_texture_size = self
             .layers_config
             .required_intermediate_texture_size(&scene.recorder)?;
+        self.required_texture_size = required_texture_size;
         // We currently only grow and never shrink textures, so max it with whatever
         // we had in the previous run.
         let texture_size = current_texture_size.max(required_texture_size);
