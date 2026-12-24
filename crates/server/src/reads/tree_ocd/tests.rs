@@ -50,7 +50,7 @@ fn computed(s: &Snapshot) -> Computed {
         let mut first = json!({"x":i,"y":0.5,"width":100.015625,"height":20});
         let second = match i % 4 {
             0 => first.clone(),
-            1 => json!({"x":i,"y":3,"width":80,"height":40}),
+            1 => json!({"x":i,"y":3,"width":80,"height":4.25}),
             _ => Value::Null,
         };
         if i % 3 == 0 {

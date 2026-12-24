@@ -78,6 +78,10 @@ pub(super) struct ReadRequest {
     instances: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     states_mode: Option<String>,
+    // get_design_context with viewports only. Never part of a cursor: it changes when a page
+    // answers, not what it holds.
+    #[serde(default, skip_serializing)]
+    wait_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
