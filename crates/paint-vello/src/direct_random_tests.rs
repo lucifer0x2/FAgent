@@ -1,0 +1,367 @@
+//! Random designs, drawn directly and with their layers, on `vello_cpu`. `SEEDS=1000..9000`
+//! tries more of them than the test does by itself, `SHOW=1` names the ones that are far apart.
+use crate::direct_tests::assert_close;
+use crate::lod_tests::Rng;
+use crate::tests::{node, scene};
+use crate::{encode_prepared, pixmap_source};
+use crate::{EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, Shadows};
+use serde_json::{json, Value};
+use vello_common::kurbo::{Affine, Rect};
+use vello_common::peniko::ImageAlphaType;
+use vello_cpu::{Pixmap, RenderContext};
+
+const SIZE: (u16, u16) = (260, 200);
+const FILLS: [&str; 8] = [
+    "#ffffff", "#000000", "#17324d", "#e8a15e", "#f4f6fa", "#2456d6", "#d62456", "#101418",
+];
+
+pub(crate) fn resources() -> Resources {
+    let font = json!({"id": "noto", "family": "FAgent Noto Sans", "weight": 400,
+        "style": "normal", "url": "/resources/noto.ttf",
+        "hash": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"});
+    let bytes = include_bytes!("../../../renderer/fonts/NotoSans.ttf");
+    let mut resources = Resources::new();
+    let font = serde_json::from_value(font).unwrap();
+    resources.add_font(&font, bytes).unwrap();
+    let opaque = vec![255; 8 * 8 * 4];
+    let half: Vec<u8> = (0..64).flat_map(|i| [i, i, 120, 120 + i]).collect();
+    resources.add_image("white", pixmap_source(opaque, 8, 8).unwrap());
+    resources.add_image("half", pixmap_source(half, 8, 8).unwrap());
+    resources
+}
+
+struct Design<'a> {
+    rng: &'a mut Rng,
+    nodes: Vec<Value>,
+    /// The side of a device pixel.
+    pixel: f64,
+    /// Drawn last.
+    faint: Vec<Value>,
+}
+
+impl Design<'_> {
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.rng.next() as usize % from.len()]
+    }
+
+    fn color(&mut self) -> String {
+        let alpha = self.pick(&["", "", "", "", "ff", "80", "33", "0d", "01"]);
+        format!("{}{alpha}", self.pick(&FILLS))
+    }
+
+    /// From where to where a child goes along one side of its parent, as designs place them: over
+    /// all of it, from one edge, a little inside, over the edge, or anywhere.
+    fn span(&mut self, side: f64) -> (f64, f64) {
+        let part = self.rng.range(0.2, 0.8) * side;
+        let pixel = self.pixel;
+        let near = self.pick(&[
+            0.0,
+            0.0,
+            0.3 * pixel,
+            0.8 * pixel,
+            1.2 * pixel,
+            1.0,
+            5.0,
+            16.0,
+        ]);
+        match self.rng.next() % 8 {
+            0 | 1 => (0.0, side),
+            2 => (near, part),
+            3 => (side - part - near, part),
+            4 => (near, (side - 2.0 * near).max(1.0)),
+            5 => (-self.rng.range(0.0, 0.5) * side, part),
+            6 => (side - self.rng.range(0.1, 0.9) * part, part),
+            _ => (self.rng.range(-0.1, 0.7) * side, part),
+        }
+    }
+
+    fn shadows(&mut self) -> Value {
+        let count = self.pick(&[1, 1, 1, 2, 2, 8]);
+        let shadows: Vec<Value> = (0..count)
+            .map(|_| {
+                let alpha = self.pick(&["0d", "1f", "26", "40", "4d", "80", "ff"]);
+                json!({"x": self.pick(&[0, 0, 0, 3, -6]), "y": self.pick(&[0, 1, 4, 8, 20]),
+                    "blur": self.pick(&[0, 1, 2, 4, 12, 24, 60]),
+                    "spread": self.pick(&[0, 0, 0, 1, 4, -3]),
+                    "inset": self.rng.chance(0.25), "color": format!("{}{alpha}", self.pick(&FILLS))})
+            })
+            .collect();
+        json!(shadows)
+    }
+
+    fn stroke(&mut self) -> Value {
+        let color = self.color();
+        let width = self.pick(&[1, 1, 2, 5]);
+        let align = self.pick(&["inside", "inside", "center", "outside"]);
+        let mut stroke = json!({"color": [color, color, color, color], "width": [width, width, width, width],
+            "align": align});
+        match self.rng.next() % 6 {
+            0 => stroke["color"][0] = json!("#22c55e"),
+            1 => stroke["width"] = json!([0, 0, width, 0]),
+            2 => stroke["dash"] = json!([6, 3]),
+            _ => {}
+        }
+        stroke
+    }
+
+    fn add(&mut self, parent: Option<(usize, [f64; 4])>, depth: usize) {
+        let (x, y, w, h) = match parent {
+            None => (
+                0.0,
+                0.0,
+                self.rng.range(120.0, 500.0),
+                self.rng.range(100.0, 400.0),
+            ),
+            Some((_, [px, py, pw, ph])) => {
+                let ((x, w), (y, h)) = (self.span(pw), self.span(ph));
+                // Layouts leave parts of a pixel here and there.
+                let off = if self.rng.chance(0.2) {
+                    self.rng.range(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (px + x + off, py + y + off, w, h)
+            }
+        };
+        let kind = match self.rng.next() % 10 {
+            _ if depth == 0 => "frame",
+            0 | 1 => "text",
+            2 => "image",
+            3 | 4 => "rectangle",
+            _ => "frame",
+        };
+        let fill = match self.rng.next() % 6 {
+            0 => json!("transparent"),
+            1 => json!({"type": "linear", "angle": 30,
+                "stops": [[0, self.color()], [1, self.color()]]}),
+            _ => json!(self.color()),
+        };
+        let radius = match self.rng.next() % 8 {
+            0 => json!(8),
+            1 => json!(16),
+            2 => json!(400),
+            3 => json!([20, 20, 0, 0]),
+            _ => json!(0),
+        };
+        let mut look = json!({"fill": fill, "radius": radius, "clip": self.rng.chance(0.65)});
+        if self.rng.chance(0.15) {
+            look["opacity"] = json!(self.pick(&[0.1, 0.5, 0.9]));
+        }
+        if self.rng.chance(0.3) {
+            look["shadow"] = self.shadows();
+        }
+        if self.rng.chance(0.3) {
+            look["stroke"] = self.stroke();
+        }
+        match kind {
+            "image" => {
+                look["assetId"] = json!(self.pick(&["white", "white", "half", "missing"]));
+                look["fit"] = json!(self.pick(&["cover", "contain", "fill"]));
+            }
+            "text" => {
+                let size = self.pick(&[9.0, 14.0, 24.0, 60.0]);
+                look = json!({"fill": self.color(), "fontId": "noto", "fontSize": size,
+                    "lineHeight": size * 1.3, "lines": [
+                        {"text": "Words over", "x": 0, "y": size, "width": size * 5.4},
+                        {"text": "the edge", "x": 0, "y": size * 2.3, "width": size * 4.2}]});
+                if self.rng.chance(0.3) {
+                    look["decoration"] = json!({"line": "underline", "offset": 2, "thickness": 2});
+                }
+            }
+            _ => {}
+        }
+        let id = self.nodes.len();
+        let name = parent.map(|(parent, _)| format!("n{parent}"));
+        let bounds = [x, y, w, h].map(|v| v as f32);
+        let new = node(&format!("n{id}"), name.as_deref(), kind, bounds, look);
+        self.nodes.push(new);
+        // Many of one, too faint to show alone.
+        if parent.is_some() && kind == "rectangle" && self.rng.chance(0.08) {
+            let mut faint = self.nodes[id].clone();
+            faint["fill"] = json!(format!(
+                "{}{}",
+                self.pick(&FILLS),
+                self.pick(&["01", "02", "05"])
+            ));
+            faint["shadow"] = json!([]);
+            for copy in 0..self.pick(&[6, 12, 40]) {
+                faint["id"] = json!(format!("n{id}-{copy}"));
+                self.faint.push(faint.clone());
+            }
+        }
+        if kind == "frame" && depth < 5 {
+            for _ in 0..self.pick(&[1, 2, 2, 3, 4]) {
+                if self.nodes.len() < 40 {
+                    self.add(Some((id, [x, y, w, h])), depth + 1);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn design(rng: &mut Rng, scale: f64) -> Vec<Value> {
+    let mut design = Design {
+        rng,
+        nodes: Vec::new(),
+        pixel: 1.0 / scale,
+        faint: Vec::new(),
+    };
+    design.add(None, 0);
+    design.nodes.extend(design.faint);
+    design.nodes
+}
+
+/// The level of detail of the desktop's board at `scale` (`View::lod`).
+pub(crate) fn as_the_board(scale: f64) -> EncodeOptions {
+    let band = (2.0 * scale.log2()).floor();
+    let ramp = 0.5_f64.powf((4.0 - (-2.0 - band).max(1.0)).max(0.0));
+    EncodeOptions {
+        shadows: if scale < 0.5 {
+            Shadows::Analytic
+        } else {
+            Shadows::Filter
+        },
+        greek_below_px: 4.0,
+        collapse_below_px: if scale < 0.5 { 41.0 * ramp } else { 0.0 },
+        lod_scale: if scale < 0.5 {
+            2.0_f64.powf(band / 2.0)
+        } else {
+            0.0
+        },
+        elide_clips: true,
+        ..EncodeOptions::default()
+    }
+}
+
+struct Look<'a> {
+    scene: &'a PaintScene,
+    prepared: &'a Prepared,
+    camera: Affine,
+    options: EncodeOptions,
+}
+
+impl Look<'_> {
+    /// The part of the view `at`, a rect of whole cells of 4 px.
+    fn draw(
+        &self,
+        direct: bool,
+        at: [u16; 4],
+        resources: &mut Resources,
+    ) -> (EncodeStats, Vec<u8>) {
+        let [x, y, w, h] = at;
+        let options = EncodeOptions {
+            viewport: Some(Rect::new(0.0, 0.0, w.into(), h.into())),
+            direct,
+            ..self.options
+        };
+        let camera = Affine::translate((-f64::from(x), -f64::from(y))) * self.camera;
+        let mut context = RenderContext::new(w, h);
+        let (scene, prepared) = (self.scene, self.prepared);
+        let stats = encode_prepared(&mut context, scene, prepared, resources, camera, options);
+        context.flush();
+        let mut pixmap = Pixmap::new(w, h);
+        context.render(&mut pixmap, &mut vello_cpu::Resources::new());
+        (stats, pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied))
+    }
+}
+
+/// By how much the furthest channel of each pixel differs.
+fn apart(a: &[u8], b: &[u8]) -> impl Iterator<Item = u8> {
+    let pixels = a.chunks(4).zip(b.chunks(4));
+    let far = pixels.map(|(a, b)| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+    far.collect::<Vec<_>>().into_iter()
+}
+
+fn seeds() -> Vec<u64> {
+    let Ok(range) = std::env::var("SEEDS") else {
+        // The last ones were off once.
+        return (0..150).chain([5250, 15615]).collect();
+    };
+    let (from, to) = range.split_once("..").expect("SEEDS=from..to");
+    (from.parse().unwrap()..to.parse().unwrap()).collect()
+}
+
+/// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
+#[test]
+fn random_designs_look_the_same_whole_and_in_parts() {
+    let mut resources = resources();
+    let show = std::env::var_os("SHOW").is_some();
+    let (mut far, mut worst, mut strips) = (0, 0, 0);
+    let (mut before, mut after) = (0, 0);
+    let seeds = seeds();
+    for &seed in &seeds {
+        let mut rng = Rng::new(50_000 + seed);
+        let scale = 0.06 * (16.0_f64 / 0.06).powf(rng.range(0.0, 1.0));
+        let nodes = design(&mut rng, scale);
+        let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
+        let mut all = vec![node(
+            "ground",
+            None,
+            "rectangle",
+            [-9000.0, -9000.0, 19000.0, 19000.0],
+            json!({"fill": "#b8c4d0"}),
+        )];
+        all.extend(nodes);
+        let scene = scene(all, 400.0, 300.0);
+        let prepared = Prepared::new(&scene);
+        // A corner of one of the nodes near the middle.
+        let side = |rng: &mut Rng, at: &str, size: &str| {
+            let end = if rng.chance(0.5) {
+                bounds[size].as_f64().unwrap()
+            } else {
+                0.0
+            };
+            bounds[at].as_f64().unwrap() + end
+        };
+        let corner = (side(&mut rng, "x", "width"), side(&mut rng, "y", "height"));
+        let middle = (rng.range(60.0, 200.0), rng.range(40.0, 160.0));
+        let camera = Affine::translate((middle.0 - corner.0 * scale, middle.1 - corner.1 * scale))
+            * Affine::scale(scale);
+        let look = Look {
+            scene: &scene,
+            prepared: &prepared,
+            camera,
+            options: as_the_board(scale),
+        };
+        let whole = [0, 0, SIZE.0, SIZE.1];
+        let (layered, exact) = look.draw(false, whole, &mut resources);
+        let (direct, now) = look.draw(true, whole, &mut resources);
+        before += layered.layers;
+        after += direct.layers;
+        let most = apart(&exact, &now).max().unwrap();
+        let over = apart(&exact, &now).filter(|far| *far > 8).count();
+        // A strip as it comes into view.
+        let strip = match seed % 2 {
+            0 => [64 + 4 * (seed % 30) as u16, 0, 64, SIZE.1],
+            _ => [0, 32 + 4 * (seed % 20) as u16, SIZE.0, 64],
+        };
+        let part = |pixels: &[u8]| -> Vec<u8> {
+            let [x, y, w, h] = strip.map(usize::from);
+            let rows = pixels.chunks(usize::from(SIZE.0) * 4).skip(y).take(h);
+            rows.flat_map(|row| row[x * 4..(x + w) * 4].to_vec())
+                .collect()
+        };
+        let (_, alone) = look.draw(true, strip, &mut resources);
+        let (_, alone_before) = look.draw(false, strip, &mut resources);
+        // What strips of the layered drawing are off by: filters blur on a coarse grid.
+        let allowed = apart(&part(&exact), &alone_before).max().unwrap();
+        let panned = apart(&part(&now), &alone).max().unwrap();
+        if show && (over > 0 || panned > allowed.max(1)) {
+            println!(
+                "seed {seed}, scale {scale:.3}: {most} of 255, {over} over 8, strip {panned} \
+                 (before {allowed}); layers {} -> {}",
+                layered.layers, direct.layers
+            );
+        }
+        far += over;
+        worst = worst.max(most);
+        strips = strips.max(panned.saturating_sub(allowed.max(1)));
+    }
+    println!(
+        "{} designs: {worst} of 255 at most, {far} pixels over 8, strips {strips} further than \
+         before; layers {before} -> {after}",
+        seeds.len()
+    );
+    assert_close(far, worst);
+    assert!(strips <= 1, "{strips}");
+}

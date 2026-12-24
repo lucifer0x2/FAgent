@@ -16,6 +16,8 @@ pub use board::{BoardView, Draws};
 pub use gpu::{instance, Gpu};
 pub(crate) use picture::board as board_picture;
 
+pub(crate) use vello_target::WIDEST_BLUR;
+
 use board::BoardPainter;
 use picture::Picture;
 use vello_target::VelloTarget;

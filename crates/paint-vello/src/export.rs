@@ -34,6 +34,7 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     stand_in: crate::StandIn::Coverage,
     elide_clips: false,
     direct: false,
+    widest_blur: 0.0,
 };
 
 /// A strict export already encoded as PNG: [`Raster`] without the pixels.

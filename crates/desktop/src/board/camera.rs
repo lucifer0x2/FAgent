@@ -151,6 +151,7 @@ impl Camera {
             collapse_below_px,
             backdrop: Backdrop::Card,
             direct: true,
+            widest_blur: crate::render::WIDEST_BLUR,
             ..View::default()
         }
     }

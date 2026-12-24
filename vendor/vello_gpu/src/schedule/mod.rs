@@ -236,7 +236,7 @@ impl IntermediateTextureAllocations {
     }
 
     /// Return the total number of physical textures represented by these allocations.
-    fn texture_count(self) -> usize {
+    pub(crate) fn texture_count(self) -> usize {
         self.layer_pages.into_iter().sum::<usize>() + usize::from(self.scratch)
     }
 }

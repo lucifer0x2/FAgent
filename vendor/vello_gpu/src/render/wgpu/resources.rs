@@ -532,6 +532,38 @@ impl GpuResources {
         }
     }
 
+    /// Drops the layer textures; those made next have at least `size`.
+    pub(crate) fn release_layer_textures(
+        &mut self,
+        device: &Device,
+        programs: &Programs,
+        size: SizeU16,
+    ) {
+        self.layer_textures = core::array::from_fn(|_| Vec::new());
+        self.scratch_texture = None;
+        self.clear_layer_bind_group_caches();
+        // These two hold the scratch texture.
+        self.filter_original_bind_group = create_filter_original_texture_bind_group(
+            device,
+            &programs.filter.input_bind_group_layouts[1],
+            &self.placeholder_external_texture_view,
+        );
+        self.scratch_copy_bind_group = Programs::create_copy_bind_group(
+            device,
+            &programs.copy.bind_group_layout,
+            &self.placeholder_external_texture_view,
+        );
+        if self.texture_size != size {
+            self.layer_config_buffer = Self::create_config_buffer(
+                device,
+                u32::from(size.width()),
+                u32::from(size.height()),
+                self.resource_texture_dimension_2d,
+            );
+            self.texture_size = size;
+        }
+    }
+
     fn clear_layer_bind_group_caches(&mut self) {
         self.strip_layer_bind_groups.clear();
         self.blend_layer_bind_groups.clear();

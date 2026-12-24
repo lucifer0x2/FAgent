@@ -41,6 +41,8 @@ pub use vello_common;
 #[cfg(all(test, feature = "cpu"))]
 mod dash_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod direct_random_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod direct_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;

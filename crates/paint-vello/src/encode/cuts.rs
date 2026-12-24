@@ -1,8 +1,8 @@
-//! Clips while encoding: a layer around the children, or cuts of single parts where
-//! [`crate::direct`] allows it.
+//! Clips while encoding: a layer around the children, or cuts of single parts where the
+//! [`crate::direct::Plan`] allows it.
 use super::Encoder;
 use crate::cull::Shape;
-use crate::direct::{self, Cut};
+use crate::direct;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::{geometry, image, shadow, stroke, text};
@@ -10,21 +10,17 @@ use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
 
 /// What cuts a part until it is painted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 #[must_use = "it has to end"]
-pub(super) enum Held {
-    Nothing,
-    Clip,
-    Layer,
+pub(super) struct Held {
+    clips: usize,
+    layers: usize,
 }
 
 impl Held {
     pub fn end<P: Painter>(self, p: &mut P) {
-        match self {
-            Self::Nothing => {}
-            Self::Clip => p.pop_clip(),
-            Self::Layer => p.pop_layer(),
-        }
+        (0..self.clips).for_each(|_| p.pop_clip());
+        (0..self.layers).for_each(|_| p.pop_layer());
     }
 }
 
@@ -38,35 +34,30 @@ impl Encoder<'_> {
         alpha: f32,
         depth: usize,
     ) {
-        let (nodes, prepared) = (self.nodes, self.prepared);
-        let n = &nodes[i];
+        let n = &self.nodes[i];
         // A clip that cannot cut anything is skipped when the caller allows it.
-        let elided = self.options.elide_clips && prepared.lod.clip_free(i);
-        if !elided && (n.bounds.width <= 0.0 || n.bounds.height <= 0.0) {
+        if self.options.elide_clips && self.prepared.lod.clip_free(i) {
+            self.children(p, i, alpha, depth);
             return;
         }
-        let (mut around, mut cut) = (Held::Nothing, Cut::Layer);
-        if self.options.direct {
-            let clips = prepared.clips(nodes);
-            // What this clip leaves of them may still cross the one around it, all in one piece.
-            let kept = |_: &mut Self| clips.kept(i, n);
-            around = self.cut(p, i, true, kept);
-            cut = clips.of(i, n, &self.seen);
+        if n.bounds.width <= 0.0 || n.bounds.height <= 0.0 {
+            return;
         }
-        if elided {
-            cut = Cut::Nothing;
+        if self.plan.as_ref().is_some_and(|plan| !plan.keeps_layer(i)) {
+            self.cut.push(i);
+            self.children(p, i, alpha, depth);
+            self.cut.pop();
+            return;
         }
-        let outer = std::mem::replace(&mut self.cut, (cut == Cut::Parts).then_some(i));
-        if cut == Cut::Layer {
-            self.stats.layers += 1;
-            p.push_clip_layer(c.path());
-        }
+        // What the layer leaves is one part for the clips around it.
+        let held = self.cut(p, i, true, |e| e.kept(i));
+        let around = std::mem::take(&mut self.cut);
+        self.stats.layers += 1;
+        p.push_clip_layer(c.path());
         self.children(p, i, alpha, depth);
-        if cut == Cut::Layer {
-            p.pop_layer();
-        }
-        self.cut = outer;
-        around.end(p);
+        p.pop_layer();
+        self.cut = around;
+        held.end(p);
     }
 
     pub(super) fn outer_shadows<P: Painter>(
@@ -77,31 +68,33 @@ impl Encoder<'_> {
         alpha: f32,
     ) {
         let n = &self.nodes[i];
-        let mut how = self.shadows();
-        let mut held = Held::Nothing;
-        let cut = self.cut.filter(|&clip| self.reaches(i, clip));
-        if let Some(clip) = cut {
-            let layered = !shadow::are_direct(n, c, alpha, false, how);
-            // A clip without round corners cuts them by ending the area they are drawn in.
-            how.within = Shape::of(&self.nodes[clip]).as_rect().filter(|_| !layered);
-            if how.within.is_none() {
-                held = self.cut(p, i, layered, |_| shadow::extent(n));
-            }
+        let mut how = self.shadows(i);
+        let layered = self.has_filter(i);
+        // A single clip without round corners cuts them by ending the area they are drawn in.
+        if let (&[clip], false) = (self.cut.as_slice(), layered) {
+            how.within = Shape::of(&self.nodes[clip]).as_rect();
         }
+        let held = match how.within {
+            Some(_) => Held::default(),
+            None => self.cut(p, i, layered, |_| shadow::extent(n)),
+        };
         self.stats.layers += shadow::paint(p, n, c, alpha, false, how);
         held.end(p);
     }
 
-    /// Cuts what `n`, node `i`, paints under its children, without its outer shadows.
-    pub(super) fn cut_own<P: Painter>(
-        &mut self,
-        p: &mut P,
-        i: usize,
-        c: Cached<'_>,
-        alpha: f32,
-    ) -> Held {
+    /// Cuts what node `i` paints under its children, without its outer shadows.
+    pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
         let n = &self.nodes[i];
-        let layered = !shadow::are_direct(n, c, alpha, true, self.shadows());
+        let inset = n.shadow.iter().any(|s| s.inset);
+        let missing = match n.kind.as_str() {
+            "image" => !n
+                .asset_id
+                .as_ref()
+                .is_some_and(|a| self.resources.has_image(a)),
+            _ => false,
+        };
+        // A placeholder is several parts, which nobody could foresee.
+        let layered = missing || inset && self.has_filter(i);
         self.cut(p, i, layered, |e| e.own_extent(n))
     }
 
@@ -111,8 +104,8 @@ impl Encoder<'_> {
         self.cut(p, i, layered, |_| stroke::extent(n))
     }
 
-    /// Cuts what node `i` paints next, over `area`, if the clip around it cuts any of that:
-    /// with a layer when it brings its own, which a clip would cut twice.
+    /// Cuts what node `i` paints next, over `area`, by the clips around it that cut any of it:
+    /// with layers when it brings its own, which a clip would cut twice.
     pub(super) fn cut<P: Painter>(
         &mut self,
         p: &mut P,
@@ -120,42 +113,62 @@ impl Encoder<'_> {
         layered: bool,
         area: impl FnOnce(&mut Self) -> Rect,
     ) -> Held {
-        let Some(clip) = self.cut.filter(|&clip| self.reaches(i, clip)) else {
-            return Held::Nothing;
-        };
+        let extent = |e: &Self| e.extent(i);
+        if self.cut.is_empty() || !self.is_cut(layered, extent(self)) {
+            return Held::default();
+        }
         let area = area(self);
-        self.cut_area(p, clip, layered, area)
+        self.cut_area(p, layered, area)
     }
 
-    /// [`Encoder::cut`] of something over `area` by node `clip`.
-    pub(super) fn cut_area<P: Painter>(
-        &mut self,
-        p: &mut P,
-        clip: usize,
-        layered: bool,
-        area: Rect,
-    ) -> Held {
-        let n = &self.nodes[clip];
-        if !self.seen.cuts(area, Shape::of(n)) {
-            return Held::Nothing;
+    /// [`Encoder::cut`] of something over `area`.
+    pub(super) fn cut_area<P: Painter>(&mut self, p: &mut P, layered: bool, area: Rect) -> Held {
+        let mut held = Held::default();
+        for &clip in &self.cut {
+            let n = &self.nodes[clip];
+            if !self.cuts(layered, area, n) {
+                continue;
+            }
+            let shape = self.prepared.cached(clip, n);
+            if layered {
+                held.layers += 1;
+                self.stats.layers += 1;
+                p.push_clip_layer(shape.get().path());
+            } else {
+                held.clips += 1;
+                self.stats.cuts += 1;
+                p.push_clip_path(shape.get().path());
+            }
         }
-        let shape = self.prepared.cached(clip, n);
-        if layered {
-            self.stats.layers += 1;
-            p.push_clip_layer(shape.get().path());
-            Held::Layer
-        } else {
-            self.stats.cuts += 1;
-            p.push_clip_path(shape.get().path());
-            Held::Clip
+        held
+    }
+
+    fn is_cut(&self, layered: bool, area: Rect) -> bool {
+        let mut around = self.cut.iter();
+        around.any(|&clip| self.cuts(layered, area, &self.nodes[clip]))
+    }
+
+    /// Whether a layer is needed does not depend on what is in view.
+    fn cuts(&self, layered: bool, area: Rect, clip: &SceneNode) -> bool {
+        match layered {
+            true => self.seen.reaches(area, Shape::of(clip)),
+            false => self.seen.cuts(area, Shape::of(clip)),
         }
     }
 
-    /// Whether node `i` paints anything in the pixels of the edge of `clip`, or outside.
-    fn reaches(&self, i: usize, clip: usize) -> bool {
+    /// Everything node `i` and what is in it may paint.
+    pub(super) fn extent(&self, i: usize) -> Rect {
         let extent = self.prepared.extents[i];
-        let extent = image::placeholder_box(&self.nodes[i]).map_or(extent, |p| extent.union(p));
-        self.seen.cuts(extent, Shape::of(&self.nodes[clip]))
+        image::placeholder_box(&self.nodes[i]).map_or(extent, |p| extent.union(p))
+    }
+
+    /// What clipping node `i` leaves of its children.
+    fn kept(&self, i: usize) -> Rect {
+        let kids = self.prepared.children[i].iter();
+        let kids = kids.filter(|&&k| !self.nodes[k].hidden);
+        let reach = kids.map(|&k| self.extent(k)).reduce(|a, b| a.union(b));
+        let bounds = geometry::rect(&self.nodes[i].bounds);
+        reach.map_or(Rect::ZERO, |reach| reach.intersect(bounds))
     }
 
     fn own_extent(&mut self, n: &SceneNode) -> Rect {
@@ -173,11 +186,22 @@ impl Encoder<'_> {
         }
     }
 
-    pub(super) fn shadows(&self) -> shadow::How {
+    /// Whether the plan leaves the shadows of node `i` to the filter.
+    fn has_filter(&self, i: usize) -> bool {
+        let plan = self.plan.as_ref();
+        plan.is_some_and(|plan| !plan.computes_shadows(i))
+    }
+
+    pub(super) fn shadows(&self, i: usize) -> shadow::How {
+        let plan = self.plan.as_ref();
         shadow::How {
             shadows: self.options.shadows,
-            direct: self.options.direct,
-            faint: false,
+            direct: plan.is_some(),
+            computed: plan.is_some_and(|plan| plan.computes_shadows(i)),
+            widest: (
+                self.options.widest_blur,
+                direct::band_scale(self.device_scale),
+            ),
             within: None,
         }
     }

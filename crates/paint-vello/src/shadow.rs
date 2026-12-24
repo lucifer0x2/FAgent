@@ -4,6 +4,7 @@
 //! blur filter layer over the exact shape (any per-corner radii). A direct draw
 //! ([`crate::direct`]) also computes, with the filter's falloff, what the filter would blur.
 use crate::color;
+use crate::direct::Part;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
 use crate::prepared::Cached;
@@ -11,7 +12,7 @@ use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{BezPath, Rect, Shape, Vec2};
-use vello_common::peniko::{Color, Fill};
+use vello_common::peniko::Fill;
 
 /// Paints `n`'s outer or `inset` shadows; returns the number of layers pushed.
 pub(crate) fn paint<P: Painter>(
@@ -36,10 +37,6 @@ pub(crate) fn paint<P: Painter>(
             continue;
         };
         p.set_paint(c.into());
-        let how = How {
-            faint: is_faint(c),
-            ..how
-        };
         layers += if inset {
             inner(p, s, padding, padding_r, how)
         } else {
@@ -53,20 +50,26 @@ pub(crate) fn paint<P: Painter>(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct How {
     pub shadows: Shadows,
-    /// [`crate::EncodeOptions::direct`]: no layers where the blur can be computed.
+    /// [`crate::EncodeOptions::direct`]: no layers but those of the filter.
     pub direct: bool,
-    /// [`is_faint`], of the shadow being painted.
-    pub faint: bool,
+    /// [`crate::direct`] found that these can be computed.
+    pub computed: bool,
+    /// [`crate::EncodeOptions::widest_blur`], and the scale it is compared at.
+    pub widest: (f64, f64),
     /// Outer shadows end at this rect, in scene px.
     pub within: Option<Rect>,
 }
 
 impl How {
-    /// The standard deviation to ask Vello for, when it computes this blur without a filter.
-    fn computed(self, r: Radii, sigma: f64) -> Option<f64> {
-        if analytic(self.shadows, r) {
+    /// The standard deviation to ask Vello for, when it computes the blur of `s` without a filter.
+    fn computed(self, r: Radii, s: &Shadow) -> Option<f64> {
+        let sigma = std_dev(s);
+        let (widest, scale) = self.widest;
+        if sigma <= 0.0 {
+            None
+        } else if analytic(self.shadows, r) {
             Some(sigma)
-        } else if self.direct && self.faint && analytic(Shadows::Analytic, r) {
+        } else if (self.computed && is_even(r)) || is_too_wide(s, scale, widest) {
             // Vello 0.4 blurs a rounded rect by `std_dev / √2`.
             Some(sigma * std::f64::consts::SQRT_2)
         } else {
@@ -75,36 +78,29 @@ impl How {
     }
 }
 
-/// Whether a computed blur of this color looks like the filter's. The formula is furthest from the
-/// Gaussian on long boxes with a wide blur and on round ends: an opaque shadow is off by 22/255
-/// there, and by 36/255 where the blur is under a device pixel, so one of 30% by 7 and 11.
-fn is_faint(color: Color) -> bool {
-    color::alpha(color) <= 0.302
+/// Whether the filter for `s` would need a larger layer than there can be.
+pub(crate) fn is_too_wide(s: &Shadow, scale: f64, widest: f64) -> bool {
+    widest > 0.0 && std_dev(s) * scale > widest
 }
 
-/// Whether [`paint`] pushes no layer for `n`'s outer or `inset` shadows.
-pub(crate) fn are_direct(
-    n: &SceneNode,
-    cached: Cached<'_>,
-    alpha: f32,
-    inset: bool,
-    how: How,
-) -> bool {
-    let radius = match stroke::inside_edges(n) {
-        Some(edges) if inset => edges.inner_r,
-        _ => geometry::corners(n),
-    };
-    let mut shadows = n.shadow.iter().zip(cached.shadows);
-    shadows.all(|(s, c)| {
-        let Some(c) = color::solid_color(*c, alpha).filter(|_| s.inset == inset) else {
-            return true;
-        };
-        let how = How {
-            faint: is_faint(c),
-            ..how
-        };
-        std_dev(s) <= 0.0 || how.computed(radius, std_dev(s)).is_some()
-    })
+/// Whether every corner has the same radius, as Vello needs to compute a blur.
+pub(crate) fn is_even(r: Radii) -> bool {
+    analytic(Shadows::Analytic, r)
+}
+
+/// `s`, a shadow of `n`, as [`crate::direct`] sees it.
+pub(crate) fn part(n: &SceneNode, s: &Shadow, alpha: f64) -> Part {
+    let whole = Part::solid(area(n, s), alpha);
+    if s.inset || std_dev(s) <= 0.0 {
+        return whole;
+    }
+    let spread = f64::from(s.spread);
+    let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
+    Part {
+        core: moved.inflate(spread, spread),
+        sigma: std_dev(s),
+        ..whole
+    }
 }
 
 /// Where `s`, a shadow of `n`, is drawn.
@@ -175,7 +171,7 @@ fn outer<P: Painter>(
     // CSS never paints an outer shadow under its own box. Skipping the cut is
     // invisible when the box fill is opaque, and saves a layer.
     let cut = !color::opaque(&n.fill, cached.fill);
-    let computed = how.computed(r, sigma);
+    let computed = how.computed(r, s);
     let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {
         let mut keep = reach.union(bounds).inflate(1.0, 1.0).to_path(0.1);
@@ -238,7 +234,7 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how
     }
     let r = geometry::reduced(source, padding_r.map(|c| c.map(|v| (v - spread).max(0.0))));
     let sigma = std_dev(s);
-    if let Some(sigma) = how.computed(r, sigma).filter(|_| sigma > 0.0) {
+    if let Some(sigma) = how.computed(r, s) {
         let radius = geometry::single_radius(r);
         p.fill_blurred_rounded_rect_in(&box_path, &source, radius, sigma as f32, true);
         return 0;

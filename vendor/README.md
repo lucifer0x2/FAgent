@@ -12,15 +12,17 @@ outlines into sparse strips took most of that time, all of it on the UI thread. 
 this on several threads, `vello_gpu` cannot (0.5.0 neither). See "Zoom band" in
 [docs/DESKTOP.md](../docs/DESKTOP.md).
 
-**What is different.** All of it is for native callers that turn on the feature `multithreading`;
-without the feature, as in the web viewer, scenes are recorded the way upstream does.
+**What is different.** Nearly all of it is for native callers that turn on the feature
+`multithreading`; without the feature, as in the web viewer, scenes are recorded the way upstream
+does.
 
 | Where | What |
 | --- | --- |
 | `src/parallel/` | New. Batches of commands, the threads that generate their strips, and the join in recording order, with tests. |
 | `src/path_run.rs` | New. `PathRun`: paths that are drawn together (a line of text), placed by whichever thread generates them. |
 | `src/scene.rs` | Hands commands to `parallel` if there are threads. New: `set_strip_threads`, `strip_threads`, `flush`, `fill_path_run`, `recorded` (for tests). A recorded path knows its bounds, which upstream computes later. |
-| `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. |
+| `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. Remembers the layer size a scene needed. |
+| `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). |
 | `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
 
 Everything that is upstream's keeps upstream's formatting and lints; `cargo fmt` and `cargo clippy` of

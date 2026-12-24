@@ -122,6 +122,8 @@ pub struct Renderer {
     resources: GpuResources,
     /// Encodes scenes and schedules their rendering.
     scene_preparer: ScenePreparer,
+    /// How many intermediate textures the last scene drew into.
+    layer_textures_used: usize,
     /// Format of the render target that the pipelines are created for.
     #[cfg_attr(
         not(feature = "probe"),
@@ -187,6 +189,7 @@ impl Renderer {
             programs,
             resources: gpu_resources,
             scene_preparer,
+            layer_textures_used: 0,
             target_format: render_target_config.format,
             #[cfg(feature = "text")]
             atlas_clear_scratch: Vec::new(),
@@ -239,6 +242,29 @@ impl Renderer {
         {
             self.atlas_clear_scratch = Vec::new();
         }
+    }
+
+    /// The memory of the intermediate textures for layers, in bytes: what the renderer holds, and
+    /// what the last scene needed of it.
+    ///
+    /// Textures only grow, all of them to the largest layer so far.
+    pub fn layer_memory(&self) -> (u64, u64) {
+        let count = self.current_allocations().texture_count() as u64;
+        let bytes = |size: SizeU16| u64::from(size.width()) * u64::from(size.height()) * 4;
+        (
+            count * bytes(self.resources.texture_size),
+            self.layer_textures_used as u64 * bytes(self.scene_preparer.required_texture_size),
+        )
+    }
+
+    /// Frees the intermediate textures for layers. The next scene makes those it needs.
+    ///
+    /// Must not be called between recording a scene and submitting its commands.
+    pub fn release_layer_textures(&mut self) {
+        let size = self.scene_preparer.layers_config.min_texture_size;
+        self.resources
+            .release_layer_textures(&self.device, &self.programs, size);
+        self.layer_textures_used = 0;
     }
 
     /// Render `scene` into `target`, recording the GPU commands into `encoder`.
@@ -421,6 +447,10 @@ impl Renderer {
             current_allocations,
             |id, image, region| texture_bindings.encode_paint(id, image, region, view.texture()),
         )?;
+        self.layer_textures_used = schedule
+            .intermediate_texture_requirements()
+            .allocations
+            .texture_count();
         self.resources
             .prepare_intermediate_textures(&self.device, &self.programs, &schedule);
         // TODO: For the time being, we upload the entire alpha buffer as one big chunk. As a future

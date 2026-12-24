@@ -3,7 +3,7 @@
 use super::{
     picture::Picture,
     sheet::{Patch, Sheet},
-    vello_target::VelloTarget,
+    vello_target::{Failure, VelloTarget},
     Gpu,
 };
 use crate::{board::Camera, tab::Tab};
@@ -80,6 +80,8 @@ pub struct BoardPainter {
     pub max_side: u32,
     shown: Option<Shown>,
     pub draws: Draws,
+    /// The last one that was reported, until a view is drawn whole again.
+    failure: Option<Failure>,
 }
 
 impl BoardPainter {
@@ -89,6 +91,7 @@ impl BoardPainter {
             max_side: Sheet::largest_view(device.limits().max_texture_dimension_2d),
             shown: None,
             draws: Draws::default(),
+            failure: None,
         }
     }
 
@@ -96,6 +99,9 @@ impl BoardPainter {
     pub fn release(&mut self, gpu: &Gpu, picture: &mut Picture) {
         self.shown = None;
         self.vello.release();
+        if !gpu.is_lost() {
+            self.vello.shrink();
+        }
         self.resize(gpu, picture, (1, 1));
     }
 
@@ -113,6 +119,7 @@ impl BoardPainter {
             view.size.1.min(self.max_side),
         );
         let view = BoardView { size, ..view };
+        self.vello.trim();
         if let Some(mut shown) = self.shown.take() {
             // A patch of other content would not fit what is there.
             let same = (shown.tab, shown.content) == (tab.id(), tab.content);
@@ -121,12 +128,14 @@ impl BoardPainter {
                     x: (-dx, size.0 as i32 - dx),
                     y: (-dy, size.1 as i32 - dy),
                 };
-                if let Some(patches) = shown.sheet.show(window) {
-                    for patch in patches {
+                let drawn = shown.sheet.show(window).is_some_and(|patches| {
+                    patches.into_iter().all(|patch| {
                         let at = shown.sheet.at(patch.x.0, patch.y.0);
-                        self.render(gpu, tab, &shown.first, patch, Some(at));
                         self.draws.patches += 1;
-                    }
+                        self.render(gpu, tab, &shown.first, patch, Some(at))
+                    })
+                });
+                if drawn {
                     picture.place(&gpu.queue, shown.sheet.at(-dx, -dy), view.at, size);
                     self.shown = Some(shown);
                     return;
@@ -135,10 +144,14 @@ impl BoardPainter {
         }
         let sheet = Sheet::new(size);
         self.resize(gpu, picture, sheet.size());
-        self.render(gpu, tab, &view, Sheet::first(size), None);
+        let drawn = self.render(gpu, tab, &view, Sheet::first(size), None);
         self.draws.whole += 1;
         picture.place(&gpu.queue, (0, 0), view.at, size);
-        self.shown = Some(Shown {
+        if drawn {
+            self.failure = None;
+        }
+        // A picture that is not complete is not kept: the next frame tries again.
+        self.shown = drawn.then_some(Shown {
             tab: tab.id(),
             content: tab.content,
             first: view,
@@ -147,7 +160,7 @@ impl BoardPainter {
     }
 
     /// Draws `patch` of the board as `first` sees it, over what the texture has `at` that point;
-    /// without one the texture is cleared first.
+    /// without one the texture is cleared first. False when some of it is missing.
     fn render(
         &mut self,
         gpu: &Gpu,
@@ -155,7 +168,7 @@ impl BoardPainter {
         first: &BoardView,
         patch: Patch,
         at: Option<(i32, i32)>,
-    ) {
+    ) -> bool {
         let whole = first.device();
         let view = View {
             tx: whole.tx - f64::from(patch.x.0),
@@ -167,9 +180,21 @@ impl BoardPainter {
         let drawn = self
             .vello
             .render(&gpu.device, &gpu.queue, &mut tab.model, &view, at);
-        if let Err(error) = drawn {
-            // It is not tried again: the same scene would fail in every frame.
-            eprintln!("board: {error}");
+        let Err(failure) = drawn else {
+            return true;
+        };
+        // The layers of a part are smaller.
+        if let (Failure::TooLarge, Some(halves)) = (&failure, patch.halves()) {
+            let (left, top) = at.unwrap_or_default();
+            return halves.into_iter().all(|half| {
+                let at = (left + half.x.0 - patch.x.0, top + half.y.0 - patch.y.0);
+                self.render(gpu, tab, first, half, Some(at))
+            });
         }
+        if self.failure.as_ref() != Some(&failure) {
+            eprintln!("board: {failure:?}");
+        }
+        self.failure = Some(failure);
+        false
     }
 }
