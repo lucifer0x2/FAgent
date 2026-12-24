@@ -1,9 +1,10 @@
 //! Scrolling as the fingers make it. egui 0.37 drops the first step of a trackpad gesture and the
 //! steps that share a frame with its end, and once the fingers have rested for a second it pays
 //! further steps out over later frames. It also keeps the keys of a whole gesture, so letting go
-//! of Shift would not turn it. This puts the events in an order egui applies whole and at once.
+//! of Shift would not turn it, and zooms by all of a frame's steps when Cmd is down at its end.
+//! This puts the events in an order egui applies whole and at once, and makes the zoom itself.
 //! Mouse wheels keep egui's smoothing: their steps are large.
-use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, Vec2};
+use egui::{Event, InputOptions, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, Vec2};
 
 /// Seconds without a step after which egui may have ended the gesture by itself: it waits a
 /// second for fingers and 150 ms for momentum.
@@ -31,6 +32,14 @@ fn during(held: Modifiers, now: Modifiers) -> Modifiers {
         alt: now.alt,
         ..held | now
     }
+}
+
+/// What a step zooms by with these keys, as egui has it; `None` when it scrolls.
+fn zoom(keys: Modifiers, step: Vec2) -> Option<Event> {
+    let egui = InputOptions::default();
+    let factor = (egui.scroll_zoom_speed * (step.x + step.y)).exp();
+    keys.matches_any(egui.zoom_modifier)
+        .then_some(Event::Zoom(factor))
 }
 
 impl Trackpad {
@@ -69,28 +78,35 @@ impl Trackpad {
             }
             self.touching |= phase == TouchPhase::Start;
             let modifiers = self.modifiers;
-            let mut step = |phase, delta| {
-                out.push(Event::MouseWheel {
-                    unit,
-                    delta,
-                    phase,
-                    source,
-                    modifiers,
-                });
+            let zoom = zoom(modifiers, delta);
+            let step = |phase, delta| Event::MouseWheel {
+                unit,
+                delta,
+                phase,
+                source,
+                modifiers,
             };
-            // Only a start makes egui forget keys.
-            if phase == TouchPhase::Start || moves && (paused || modifiers != held) {
-                step(TouchPhase::Start, Vec2::ZERO);
-                // It would undo the steps of this frame; the new start ends the old gesture too.
-                self.end = None;
+            if let Some(zoom) = zoom {
+                // egui would zoom by the frame's scrolling too. It never hears of these steps.
+                out.extend(moves.then_some(zoom));
+            } else {
+                // Only a start makes egui forget keys.
+                if phase == TouchPhase::Start || moves && (paused || modifiers != held) {
+                    out.push(step(TouchPhase::Start, Vec2::ZERO));
+                    // It would undo the steps of this frame; the new start ends the old gesture
+                    // too.
+                    self.end = None;
+                }
+                if moves {
+                    out.push(step(TouchPhase::Move, delta));
+                    moved = true;
+                }
             }
             if moves {
-                step(TouchPhase::Move, delta);
                 self.last = Some(now);
-                moved = true;
             }
             if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
-                step(phase, Vec2::ZERO);
+                out.push(step(phase, Vec2::ZERO));
                 (self.touching, self.last) = (false, None);
                 if moved {
                     self.end = out.pop();
@@ -301,6 +317,69 @@ mod tests {
         assert_eq!(list.painted, 7.0, "the next gesture scrolls");
     }
 
+    fn step(phase: TouchPhase, y: f32, modifiers: Modifiers) -> Event {
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, y),
+            phase,
+            source: Fingers,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn the_command_key_zooms_only_with_the_steps_after_it() {
+        const CMD: Modifiers = Modifiers::COMMAND;
+        let zoomed = |y: f32| (y / 200.0).exp();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        // Pressed while the fingers move, all in one frame.
+        let mut list = List::new(true);
+        list.frame_of(vec![
+            step(Start, 0.0, Modifiers::NONE),
+            step(Move, -20.0, Modifiers::NONE),
+            step(Move, -2.0, CMD),
+        ]);
+        assert_eq!(list.pan, vec2(0.0, -20.0));
+        assert!(near(list.zoom, zoomed(-2.0)), "{}", list.zoom);
+        assert_eq!(list.painted, 20.0);
+        // One gesture ends as a zoom and the next one pans, in one frame again.
+        list.zoom = 1.0;
+        list.frame_of(vec![
+            step(Move, -3.0, CMD),
+            step(End, 0.0, CMD),
+            step(Start, -7.0, Modifiers::NONE),
+        ]);
+        assert_eq!(list.pan, vec2(0.0, -7.0));
+        assert!(near(list.zoom, zoomed(-3.0)), "{}", list.zoom);
+        // The other way round, with an end that has to wait for the next frame.
+        list.zoom = 1.0;
+        list.frame_of(vec![
+            step(Move, -5.0, Modifiers::NONE),
+            step(End, 0.0, Modifiers::NONE),
+            step(Start, -4.0, CMD),
+        ]);
+        assert_eq!(list.pan, vec2(0.0, -5.0));
+        assert!(near(list.zoom, zoomed(-4.0)), "{}", list.zoom);
+        list.frame_of(vec![step(Move, -6.0, Modifiers::NONE)]);
+        assert_eq!(list.pan, Vec2::ZERO, "it goes on as a zoom");
+        assert!(near(list.zoom, zoomed(-10.0)), "{}", list.zoom);
+        list.rest(0.5);
+        assert_eq!(list.painted, 32.0, "nothing is paid out later");
+        assert!(near(list.zoom, zoomed(-10.0)));
+    }
+
+    #[test]
+    fn a_zoom_is_as_large_as_egui_makes_it() {
+        let zoom = |arranged| {
+            let mut list = List::new(arranged);
+            list.frame_of(vec![step(Start, 0.0, Modifiers::COMMAND)]);
+            list.frame_of(vec![step(Move, -31.0, Modifiers::COMMAND | SHIFT)]);
+            list.zoom
+        };
+        assert!((zoom(true) - zoom(false)).abs() < 1e-6);
+        assert!(zoom(true) < 0.9);
+    }
+
     #[test]
     fn a_gesture_turns_with_the_shift_key_at_its_next_step() {
         let mut list = List::new(true);
@@ -310,14 +389,10 @@ mod tests {
         assert_eq!(list.pan, vec2(0.0, -11.0), "let go");
         list.frame_with(&[(Move, Fingers, 12.0)], SHIFT);
         assert_eq!(list.pan, vec2(-12.0, 0.0), "pressed again");
-        let step = |y: f32, modifiers| Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: vec2(0.0, y),
-            phase: Move,
-            source: Fingers,
-            modifiers,
-        };
-        list.frame_of(vec![step(-13.0, SHIFT), step(-14.0, Modifiers::NONE)]);
+        list.frame_of(vec![
+            step(Move, -13.0, SHIFT),
+            step(Move, -14.0, Modifiers::NONE),
+        ]);
         assert_eq!(list.pan, vec2(-13.0, -14.0), "both in one frame");
     }
 
