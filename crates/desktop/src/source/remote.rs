@@ -4,7 +4,7 @@
 //! error message.
 use super::{
     sse::{Event, Parser},
-    Change, ProjectRef, Result, SnapshotRead, Source, SourceError,
+    Change, Export, ProjectRef, Result, SnapshotRead, Source, SourceError,
 };
 use fagent_server::embed::fagent_info;
 use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
@@ -16,6 +16,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+mod export;
 
 const COOKIE: &str = "__Host-fagent_viewer";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -414,6 +416,10 @@ impl Source for RemoteSource {
                 .await
         }
         .boxed()
+    }
+
+    fn export<'a>(&'a self, export: &'a Export) -> BoxFuture<'a, Result<Vec<u8>>> {
+        self.inner.export(export).boxed()
     }
 
     fn follow(&self, project: &str, revision: u64) -> BoxStream<'static, Change> {

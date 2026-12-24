@@ -4,14 +4,19 @@
 use crate::{
     error::Result,
     events::{project_events, ProjectEvent, Start},
-    snapshot_http,
+    export, schemas, snapshot_http,
     workspace_events::{classify, Signal},
     ApiError, AppState,
 };
 use axum::body::Bytes;
 use fagent_storage::ProjectMeta;
 use futures_util::{Stream, StreamExt};
-use tokio::sync::broadcast::error::RecvError;
+use serde_json::json;
+use std::time::Duration;
+use tokio::{sync::broadcast::error::RecvError, time::Instant};
+
+/// Bound on one [`LocalViewer::export`], the time the web viewer gives an export.
+const EXPORT_WAIT: Duration = Duration::from_secs(60);
 
 /// The answer to a snapshot read that named an `ETag` it already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +87,42 @@ impl LocalViewer {
             .project(project.to_owned(), move |p| p.read_asset(&asset))
             .await?;
         Ok((meta.media_type, bytes))
+    }
+
+    /// One node as a `png` (at 1x) or `svg` file, computed at `revision`, which must be the
+    /// latest: the schema, checks and jobs of `POST /api/v1/projects/{project}/exports`.
+    pub async fn export(
+        &self,
+        project: &str,
+        node: &str,
+        revision: u64,
+        format: &str,
+    ) -> Result<Bytes> {
+        let request = json!({"projectId":project,"nodeIds":[node],"revision":revision,
+            "settings":[{"format":format}],"waitMs":0});
+        schemas::validate("export_nodes", &request)?;
+        let mut answer = export::export_nodes(&self.state, request).await?;
+        let mut job = answer["exports"][0].take();
+        let id = job["jobId"].as_str().unwrap_or_default().to_owned();
+        let deadline = Instant::now() + EXPORT_WAIT;
+        while job["status"] == "pending" {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(ApiError::new("JOB_TIMEOUT", "The export takes too long"));
+            }
+            // A stopping runner fails its jobs, so this needs no signal of its own.
+            job = (self.state.jobs)
+                .wait(&id, left, std::future::pending())
+                .await?;
+        }
+        if job["status"] != "ready" {
+            let text = |key: &str| job["error"][key].as_str();
+            return Err(ApiError::new(
+                text("code").unwrap_or("EXPORT_FAILED"),
+                text("message").unwrap_or("The export failed"),
+            ));
+        }
+        Ok(self.state.jobs.file(&id, 0).await?.bytes)
     }
 
     /// Changes of `project` (ID or slug) after `revision`: committed ones first, from the

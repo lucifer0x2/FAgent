@@ -9,7 +9,7 @@ use fagent_desktop::{
     secrets::MemorySecrets,
     service::ApplyError,
     settings::{Mode, Settings},
-    ui::{Action, Problem},
+    ui::{self, Action, Export, ExportFormat, Pick, Problem},
 };
 use std::{
     path::Path,
@@ -20,6 +20,7 @@ use support::{free_port, service, started, Mcp};
 
 struct App {
     core: Core,
+    context: egui::Context,
     messages: mpsc::Receiver<Message>,
 }
 
@@ -35,8 +36,11 @@ impl App {
         let secrets = Arc::new(MemorySecrets::default());
         let backend = Backend::spawn(service, secrets, config.into(), notify).unwrap();
         let settings = settings.unwrap_or_else(|| Settings::load(config).unwrap());
+        let context = egui::Context::default();
+        ui::install(&context);
         Self {
             core: Core::new(backend, config.into(), settings),
+            context,
             messages,
         }
     }
@@ -50,6 +54,33 @@ impl App {
             }
             self.core.load();
         }
+    }
+
+    /// Clicks at a point of a 1440 × 900 window and returns what the shell asks for.
+    fn click(&mut self, x: f32, y: f32) -> Vec<Action> {
+        let pos = egui::pos2(x, y);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut actions = Vec::new();
+        for event in [egui::Event::PointerMoved(pos), press(true), press(false)] {
+            let size = egui::vec2(1440.0, 900.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events: vec![event],
+                ..Default::default()
+            };
+            let output = self.context.run_ui(input, |ui| {
+                let board = egui::TextureId::default();
+                self.core.build(ui, board, "none", &mut actions);
+            });
+            // Nothing is drawn here.
+            output.drop_without_applying_deltas();
+        }
+        actions
     }
 
     fn open_first(&mut self) {
@@ -145,5 +176,82 @@ fn the_mcp_switch_keeps_tabs_and_reports_a_port_that_is_taken() {
     app.core.act(Action::Retry, None);
     assert!(app.core.projects().is_none());
     app.until("the list is read again", |core| core.projects().is_some());
+    app.core.quit();
+}
+
+#[test]
+fn an_export_is_saved_where_the_user_chose_and_a_failure_is_said() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let mut settings = on(root.path()).unwrap();
+    settings.mcp.enabled = true;
+    settings.mcp.port = free_port();
+    let mut app = App::launch(config.path(), Some(settings), Vec::new());
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    let url = app.core.status.mcp_url().unwrap();
+    let mcp = agent.block_on(Mcp::at(&url));
+    let project = agent.block_on(mcp.project("mine"));
+    app.open_first();
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Card.png");
+    // The inspector's buttons, at their place in the design.
+    app.core.tabs[0].select(Some("frame".into()));
+    let link = app.click(1200.0, 239.0);
+    let [Action::Copy(link)] = link.as_slice() else {
+        panic!("a link is copied")
+    };
+    let origin = url.trim_end_matches("/mcp");
+    assert_eq!(
+        *link,
+        format!("{origin}/?project={project}&page=page&frame=frame&node=frame")
+    );
+    let [Action::Pick(Pick::Export(export))] = &app.click(1300.0, 239.0)[..] else {
+        panic!("a path is asked for")
+    };
+    let export = export.clone();
+    assert_eq!(
+        (export.format, export.file_name.as_str()),
+        (ExportFormat::Png, "Card.png")
+    );
+    app.core.picked(Pick::Export(export.clone()), None);
+    assert!(app.core.ui.exporting.is_none(), "the dialog was cancelled");
+
+    // An agent commits while the dialog is open: the file shows what the board shows.
+    let edited = agent.block_on(mcp.edit(&project, "#ff0000"));
+    app.until("the edit is shown", |core| {
+        core.tabs[0].document().unwrap().revision == edited
+    });
+    let mut pick = |export: &Export, path: &Path| {
+        let pick = Pick::Export(export.clone());
+        app.core.picked(pick, Some(path.to_path_buf()));
+        assert!(app.core.ui.exporting.is_some());
+        app.until("the export ends", |core| core.ui.exporting.is_none());
+        app.core.ui.notices.pop().unwrap()
+    };
+    assert_eq!(
+        pick(&export, &path),
+        format!("PNG saved to {}", path.display())
+    );
+    let decoder = png::Decoder::new(std::io::Cursor::new(std::fs::read(&path).unwrap()));
+    let mut image = decoder.read_info().unwrap();
+    assert_eq!((image.info().width, image.info().height), (320, 200));
+    let mut pixels = vec![0; image.output_buffer_size().unwrap()];
+    image.next_frame(&mut pixels).unwrap();
+    assert_eq!(pixels[..3], [255, 0, 0], "the latest revision");
+
+    let gone = Export {
+        node: "gone".into(),
+        ..export.clone()
+    };
+    let notice = pick(&gone, &folder.path().join("gone.png"));
+    assert_eq!(
+        notice,
+        "PNG export failed: Node does not exist at this revision"
+    );
+    let notice = pick(&export, &folder.path().join("missing").join("Card.png"));
+    assert!(notice.starts_with("PNG export failed: The file could not be written"));
+    let files = std::fs::read_dir(folder.path()).unwrap().count();
+    assert_eq!(files, 1, "a failure leaves nothing behind");
     app.core.quit();
 }

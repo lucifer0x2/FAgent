@@ -1,5 +1,6 @@
 //! The authored project as the panels read it: pages, their root frames and every node's
 //! read-only properties, parsed once per snapshot off the UI thread.
+use super::registry::{Font, Registry, Style, Token};
 use fagent_server::ApiError;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -16,6 +17,7 @@ pub struct Document {
     nodes: HashMap<String, Node>,
     /// Asset id → media type, for the images a scene names.
     media: HashMap<String, String>,
+    registry: Registry,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +87,12 @@ struct Wire {
     nodes: Vec<Node>,
     #[serde(default)]
     assets: Vec<WireAsset>,
+    #[serde(default)]
+    tokens: Vec<Token>,
+    #[serde(default)]
+    styles: Vec<Style>,
+    #[serde(default)]
+    fonts: Vec<Font>,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +135,7 @@ impl Document {
                 .into_iter()
                 .map(|asset| (asset.id, asset.media_type))
                 .collect(),
+            registry: Registry::new(wire.tokens, wire.styles, wire.fonts),
             nodes: wire
                 .nodes
                 .into_iter()
@@ -141,6 +150,11 @@ impl Document {
 
     pub fn media_type(&self, asset: &str) -> Option<&str> {
         self.media.get(asset).map(String::as_str)
+    }
+
+    /// The tokens, styles and fonts that properties refer to.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
     }
 
     /// The node behind `id`. A virtual instance child (`card/title`) answers the master's node

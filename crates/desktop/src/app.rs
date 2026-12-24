@@ -356,7 +356,11 @@ fn ask(window: &Window, proxy: &EventLoopProxy<UserEvent>, pick: Pick) {
             std::thread::spawn(move || send(pick, pollster::block_on(answer)));
         }
         Pick::Export(export) => {
-            let answer = dialog.set_file_name(&export.file_name).save_file();
+            let format = export.format;
+            let answer = dialog
+                .add_filter(format.name(), &[format.extension()])
+                .set_file_name(&export.file_name)
+                .save_file();
             std::thread::spawn(move || send(pick, pollster::block_on(answer)));
         }
     }

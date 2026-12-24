@@ -156,7 +156,8 @@ fn phone_app() -> Vec<Value> {
             "frame",
             Some("app"),
             json!({"name":name,"width":390,"height":844,"radius":32,"clip":true,"fill":fill,
-                "layout":{"mode":"free"}}),
+                "layout":{"mode":"free"},"animations":[{"name":"fade-in","duration":300,
+                    "easing":"ease-out","keyframes":[{"opacity":0},{"opacity":1}]}]}),
         ));
         let part = |suffix: &str| format!("{id}-{suffix}");
         operations.push(node(
@@ -214,7 +215,9 @@ fn phone_app() -> Vec<Value> {
             "group",
             Some(id),
             json!({"name":"Main button","x":32,"y":740,"width":326,"height":60,"radius":30,
-                "fill":"#1f6f5c","layout":{"mode":"free"}}),
+                "fill":{"type":"linear","angle":90,"stops":[[0,"#1f6f5c"],[1,"#17324d"]]},
+                "stroke":{"color":"#ffffff66","width":2,"align":"inside"},
+                "shadow":[{"y":8,"blur":20,"color":"#17324d33"}],"layout":{"mode":"free"}}),
         ));
         operations.push(label(
             &part("buy-label"),
