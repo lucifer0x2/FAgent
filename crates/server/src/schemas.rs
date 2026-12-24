@@ -70,12 +70,19 @@ fn text(max: u64) -> Value {
 pub fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
-/// A schema as `tools/list` shows it when its IDs and cursors are only ever copied from an
-/// earlier result: without the length and pattern that matter to a caller choosing an ID. The
+/// A schema as `tools/list` shows it when its IDs, cursors and theme name are only ever copied
+/// from an earlier result: without the length and pattern that matter to a caller choosing an ID. The
 /// strict form stays what `validate` enforces, and its error names the field.
 fn copied(mut schema: Value) -> Value {
     let any = json!({"type":"string"});
-    for key in ["projectId", "frameId", "jobId", "sceneKey", "cursor"] {
+    for key in [
+        "projectId",
+        "frameId",
+        "jobId",
+        "sceneKey",
+        "cursor",
+        "theme",
+    ] {
         if let Some(field) = schema.pointer_mut(&format!("/properties/{key}")) {
             *field = any.clone();
         }
@@ -252,6 +259,7 @@ mod tests {
         assert_eq!(shown["properties"]["nodeIds"]["items"], any);
         shown["properties"]["projectId"] = strict["properties"]["projectId"].clone();
         shown["properties"]["nodeIds"] = strict["properties"]["nodeIds"].clone();
+        shown["properties"]["theme"] = strict["properties"]["theme"].clone();
         assert_eq!(shown, strict);
     }
 }

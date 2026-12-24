@@ -21,6 +21,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 /// What each side keeps when a preview PNG passes [`MAX_BYTES`].
 const STEP: f64 = 0.75;
+/// Behind the pictures. Some clients show transparency as white, where the edge of a white
+/// screen disappears; a mid gray separates light and dark screens alike and is no design.
+const BACKGROUND: [u8; 3] = [128, 128, 128];
 /// One preview is drawn at a time, so concurrent calls do not add up their sheets.
 static LANE: Semaphore = Semaphore::const_new(1);
 
@@ -73,7 +76,11 @@ pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
             .await?
             .1;
     }
-    let (sent, _) = blocking(sheet, |sheet| encode(sheet)).await?;
+    let finish = |sheet: &mut Sheet| {
+        sheet.over(BACKGROUND);
+        encode(sheet)
+    };
+    let (sent, _) = blocking(sheet, finish).await?;
     let (width, height) = sent.size;
     let scale = (plan.scale * sent.factor * 1e6).round() / 1e6;
     let about =

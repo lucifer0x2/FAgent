@@ -174,3 +174,21 @@ fn a_shrunk_sheet_keeps_colors_and_the_byte_cap_stops_the_encoder() {
         pixels(&flat)
     );
 }
+
+#[test]
+fn a_color_behind_the_sheet_shows_only_through_what_is_transparent() {
+    let shades = rgba(3, 1, |x, _| {
+        [[200, 40, 0, 255], [255, 255, 255, 128], [9, 9, 9, 0]][x as usize]
+    });
+    let mut sheet = Sheet::new(4, 1);
+    sheet.draw_png(&shades, cell(0, 0, 3, 1)).unwrap();
+    sheet.over([128, 128, 128]);
+    let gray = [128, 128, 128, 255];
+    assert_eq!(
+        pixels(&sheet),
+        [[200, 40, 0, 255], [192, 192, 192, 255], gray, gray]
+    );
+    // Nothing is transparent any more, so another color changes nothing.
+    sheet.over([255, 0, 0]);
+    assert_eq!(pixels(&sheet)[3], gray);
+}

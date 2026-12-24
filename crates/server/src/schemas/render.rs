@@ -5,7 +5,7 @@
 use super::{id, object, text, viewport};
 use serde_json::{json, Map, Value};
 
-pub const DESCRIPTION: &str = "Render a frame of an exact revision to an HTTP PNG: the exact pixels at that viewport, also what an implementation is compared against. Enqueue with projectId, revision, frameId and viewport (theme, state, scale optional), or poll with projectId and jobId, never both. waitMs (default 0) returns once the job leaves pending, or its state when the wait expires: no tight polling. The response has status, sceneKey, imageUrl/image, provenance, diagnostics and readiness, not the computed scene (all nodes, lines, fonts, assets; up to hundreds of KB): read bounds and text lines with inspect_layout, or pass includeScene:true for all of it. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
+pub const DESCRIPTION: &str = "Render a frame at an exact revision to an HTTP PNG: its exact pixels at that viewport, also the reference for an implementation. Enqueue with projectId, revision, frameId and viewport (theme, state, scale optional), or poll with projectId and jobId, never both. waitMs (default 0) returns once the job leaves pending, or its state when the wait expires: no tight polling. Returns status, sceneKey, imageUrl/image, provenance, diagnostics and readiness, not the computed scene (all nodes, lines, fonts, assets; up to hundreds of KB): read bounds and text lines with inspect_layout, or pass includeScene:true. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
 const ENQUEUE_REQUIRED: [&str; 4] = ["projectId", "revision", "frameId", "viewport"];
 const POLL_REQUIRED: [&str; 2] = ["projectId", "jobId"];
 
