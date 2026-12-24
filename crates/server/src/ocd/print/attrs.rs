@@ -55,7 +55,7 @@ pub fn attributes(props: &Map<String, Value>, prefix: &str) -> Vec<String> {
 }
 
 fn plain(props: &Map<String, Value>, key: &str) -> Option<String> {
-    let text = props.get(key).filter(|v| v.is_number())?.to_string();
+    let text = scalar(props.get(key).filter(|v| v.is_number())?);
     is_plain_number(&text).then_some(text)
 }
 

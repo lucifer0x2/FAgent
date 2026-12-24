@@ -139,8 +139,8 @@ dimensions in each layout, and check both sides of each threshold. Node
   `fields:["bounds"]` is smallest). Wait for a pending job with
   `render_frame {jobId, waitMs}` (up to 10000), not a tight poll. Use a second viewport
   to check declared stacks; their presence alone does not promise the design fits every
-  width. `get_design_context` `viewports` (up to four) compares bounds across sizes in
-  one read: while `computed.status` is pending, wait on its job IDs, then repeat it.
+  width. `get_design_context` with `viewports` (up to four) and `waitMs` returns the
+  bounds at those sizes in one read; repeat it while `computed.status` is pending.
 - Check horizontal overflow and content wrapping. Ask about required behavior
   when the authored rules cannot express it.
 - Declared motion is `props.animations`; `get_design_context` summarizes tracks

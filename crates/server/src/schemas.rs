@@ -125,6 +125,7 @@ fn build() -> Vec<Tool> {
         }
         if name == "get_design_context" {
             properties["viewports"] = json!({"type":"array","minItems":1,"maxItems":4,"items":viewport()});
+            properties["waitMs"] = wait_ms();
             properties["compact"] = json!({"type":"boolean"});
             properties["nodeFormat"] = json!({"type":"string","enum":["rows","ocd"],"description":"Omit for node objects. ocd: smallest, best for implementing a frame: tree, masters, tokens and styles as OCD text in source (always compact; no node limit unless limit is given; syntax in implement-frame.md). rows: nodes as arrays in nodeColumns order; merge a trailing extra object into the node, keeping nulls. Repeat it on every cursor page."});
             properties["notes"] = json!({"enum":["open","all","none"]});
@@ -134,7 +135,7 @@ fn build() -> Vec<Tool> {
             description.push_str(" animated lists animation refs and triggers (triggerNodeId) across the frame; if animatedTruncated, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
             description.push_str(" notes lists the intent notes on the frame, its descendants and ancestors: open (default), all (adds resolved:true ones) or none; absent when none.");
             description.push_str(" compact:true shrinks node objects and rows: resolvedProps keep only keys whose resolved value differs from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, closed over style and alias/theme references (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
-            description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) enqueue cached render jobs without waiting. Repeat the same read when computed.status is pending; ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. Pending/failed comparisons return reflow:null.");
+            description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) render at each size: ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. waitMs waits for all of them together (default 0: not at all); repeat the read while computed.status is pending. Pending/failed comparisons return reflow:null.");
         }
         add(name, description, object(properties, &required));
     }
@@ -202,6 +203,9 @@ fn build() -> Vec<Tool> {
     add("inspect_layout","Frame-local pixel bounds and exact text lines of an existing job's scene key: measured ground truth for checking an implementation at that job's viewport (another viewport needs another render). No layout explanation or diff in v1. Nodes in scene order, up to limit (default/max 200) per page; budget (bytes) is uncapped unless given. fields picks bounds and/or lines (default both); [\"bounds\"] is much smaller. truncated:true always has nextCursor: repeat the same nodeIds with cursor for the rest. The cursor binds the job; later commits keep it valid. diagnosticsOffset/Limit page overflow items. A visible:false node has hidden:true and zero bounds at its parent's origin.".into(),object(json!({"projectId":id(),"jobId":id(),"sceneKey":text(128),"nodeIds":{"type":"array","maxItems":200,"items":node_id()},"fields":{"type":"array","minItems":1,"maxItems":2,"items":{"enum":["bounds","lines"]}},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"diagnosticsOffset":{"type":"integer","minimum":0},"diagnosticsLimit":count(500)}),&["projectId","jobId","sceneKey"]));
     crate::viewer_auth::admin::tools(&mut add);
     tools
+}
+fn wait_ms() -> Value {
+    json!({"type":"integer","minimum":0,"maximum":crate::jobs::MAX_WAIT_MS})
 }
 fn viewport() -> Value {
     object(

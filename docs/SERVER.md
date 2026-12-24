@@ -682,8 +682,14 @@ both retains the old behavior. No layout or breakpoint authoring schema changes.
 ```
 
 This read enqueues the existing immutable `SceneRequest` jobs at scale 1 and
-default interaction state, or reads their process-local cache. It does not wait
-for worker/Chromium completion. In addition to the existing context fields:
+default interaction state, or reads their process-local cache. All jobs are enqueued
+first. Without `waitMs` (or with 0) it then answers at once; with `waitMs` (integer up to
+10,000, only with `viewports`) it waits until every job has left `pending`, under one
+deadline for all of them, so a cold read has its bounds in one call. At the deadline, or
+when the server shuts down, it answers with the jobs as they are. A viewport the full queue
+rejected is tried again once the ones before it are done. The wait holds no lock or read
+transaction, the answer keeps the revision the read started at, and `waitMs` is not part of
+the cursor. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
@@ -706,8 +712,8 @@ Pending/failure never becomes false; an authored all-free diagnostic may still b
 present independently of job readiness. No result certifies other viewport sizes,
 absence of overflow or breakpoint behavior.
 
-While pending, poll the returned job IDs using `render_frame` (with `waitMs`) or HTTP, then repeat
-the identical context request **without cursor** until ready. Start pagination at
+While pending, repeat the identical context request **without cursor** until ready, with
+`waitMs` or after polling the returned job IDs (`render_frame` with `waitMs`, or HTTP). Start pagination at
 that point. Node bounds travel with each node as one indivisible page item, even
 when property filters omit all authored geometry. All pages include `truncated`
 and `nextCursor`; continuation binds revision, theme and the ordered viewports,
@@ -731,7 +737,7 @@ There is no second layout engine or bounds-only worker path. Cache hits reuse
 the exact render/inspect scene key. The existing 45-second **active-job** deadline,
 30-second worker operation/resource deadlines, one-active/eight-queued limit and
 32 retained records still apply; queue waiting is outside the active deadline.
-The context read itself never polls or holds a read transaction across that wait.
+The context read holds no read transaction across that wait.
 Measured local examples and exact commands are in `TASK03-REPORT.md`.
 
 ## Compact context: `compact:true`

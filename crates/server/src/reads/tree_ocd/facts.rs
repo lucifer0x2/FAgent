@@ -268,7 +268,7 @@ fn bound(bounds: &Value) -> String {
     if bounds.is_null() {
         return "null".into();
     }
-    let edges = ["x", "y", "width", "height"].map(|key| bounds[key].to_string());
+    let edges = ["x", "y", "width", "height"].map(|key| print::scalar(&bounds[key]));
     let hidden = if bounds["hidden"] == true {
         ",hidden"
     } else {

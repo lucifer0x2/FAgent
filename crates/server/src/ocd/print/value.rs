@@ -20,6 +20,11 @@ pub fn scalar(value: &Value) -> String {
     }
     match value {
         Value::String(text) if is_bare(text) => text.clone(),
+        Value::Number(number) => match number.as_f64() {
+            // `24.0` reads better as `24`, which is how the compiler writes it.
+            Some(whole) if whole.fract() == 0.0 && whole.abs() < 1e15 => format!("{whole:.0}"),
+            _ => number.to_string(),
+        },
         _ => text_escape::json(value),
     }
 }
