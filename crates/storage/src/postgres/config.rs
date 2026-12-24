@@ -65,3 +65,24 @@ impl PostgresConfig {
         Ok(config)
     }
 }
+
+/// Whether `redacted` names the same connection as `url` and holds no password, both as the
+/// driver reads them. It is for a host that saves connection URLs where no password may be:
+/// the driver is no strict URL parser (a login goes on to the first `@`, over any `/`, `?` or
+/// `#`), so only its own reading tells. An error means that the driver cannot read `url`; it
+/// never echoes it.
+pub fn is_redacted_postgres_url(url: &str, redacted: &str) -> Result<bool> {
+    let full: tokio_postgres::Config = url.parse().map_err(|_| {
+        crate::StorageError::validation("postgres", "Invalid database configuration")
+    })?;
+    let Ok(mut rest) = redacted.parse::<tokio_postgres::Config>() else {
+        return Ok(false);
+    };
+    if rest.get_password().is_some() {
+        return Ok(false);
+    }
+    if let Some(password) = full.get_password() {
+        rest.password(password);
+    }
+    Ok(rest == full)
+}

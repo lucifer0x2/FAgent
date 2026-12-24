@@ -8,7 +8,7 @@ use crate::{
     login::Login,
     recent::{self, Recent},
     render::{BoardView, Gpu, Painter},
-    service::{ApplyError, Status},
+    service::{Applied, ApplyError, Status},
     session::Session,
     settings::{Draft, Mode, Settings},
     source::{Export, ProjectRef, SourceError},
@@ -117,17 +117,15 @@ impl Core {
         match message {
             Message::Applied {
                 result,
-                switched,
                 status,
                 saved,
             } => {
                 self.status = status;
                 // The backend starts over on its new source, if it has one.
                 self.stop_cover();
-                if switched {
+                if result == Ok(Applied::Switched) {
                     self.close_all(gpu.map(|(_, painter)| painter));
                     self.ui.covers.clear();
-                    self.running = true;
                     self.projects = None;
                 }
                 match result {
@@ -201,18 +199,11 @@ impl Core {
         }
     }
 
-    fn applied(&mut self, saved: Option<Result<Box<Settings>, String>>) {
+    fn applied(&mut self, saved: Option<Box<Settings>>) {
         self.running = true;
         self.problem = None;
-        match saved {
-            Some(Ok(settings)) => self.saved(*settings),
-            Some(Err(error)) => {
-                self.applying = None;
-                if let Some(form) = &mut self.ui.settings {
-                    form.failed(error, Vec::new());
-                }
-            }
-            None => {}
+        if let Some(settings) = saved {
+            self.saved(*settings);
         }
         self.restore();
     }
@@ -225,11 +216,7 @@ impl Core {
             return;
         };
         if now != detail {
-            self.settings.detail = now;
-            if let Err(error) = self.settings.save(&self.config_dir) {
-                let notice = format!("Settings could not be saved: {error}");
-                self.ui.notices.push(notice);
-            }
+            self.set_detail(now);
         }
         match (login.map(|on| self.login.set(on)), &mut self.ui.settings) {
             // The settings run; only the login item is left to try again.
@@ -240,7 +227,12 @@ impl Core {
     }
 
     fn failed(&mut self, problem: Problem) {
-        self.applying = None;
+        let detail = self.settings.detail;
+        let sent = self.applying.take();
+        if sent.is_some_and(|sent| sent.detail != detail) {
+            // The backend may have put back the file from before this was chosen.
+            self.set_detail(detail);
+        }
         let text = match &problem {
             Problem::Apply(error) => error.to_string(),
             Problem::Rejected(message) => message.clone(),
@@ -434,6 +426,11 @@ impl Core {
     }
 
     fn apply(&mut self, settings: Settings) {
+        // An Apply of the settings page may still be on its way, with its login switch.
+        self.applying.get_or_insert(Applying {
+            login: None,
+            detail: settings.detail,
+        });
         let draft = Draft::new(settings);
         self.backend.send(Command::Apply(Box::new(draft)));
     }

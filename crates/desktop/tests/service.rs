@@ -9,6 +9,10 @@ use fagent_desktop::{
 use fagent_server::embed::{PortStatus, SqliteProbe};
 use fagent_storage::Store;
 use futures_util::StreamExt;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use support::{free_port, local, next, service, started, Mcp};
 
 /// C0 → C1 → C0 → C5: every MCP change keeps the one storage and its node memory.
@@ -189,4 +193,71 @@ async fn the_database_test_reads_without_creating_anything() {
     assert_eq!(report, DatabaseReport::Sqlite(expected));
     let report = test_database(&database, None).await;
     assert_eq!(report, DatabaseReport::Sqlite(SqliteProbe::Locked));
+}
+
+/// The port is handed over, not closed and opened again: nothing can take it in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_database_keeps_the_mcp_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let mut service = started(&dir.path().join("first"), Some(port)).await;
+    Mcp::connect(&service).await.project("theirs").await;
+    let stop = Arc::new(AtomicBool::new(false));
+    let thief = std::thread::spawn({
+        let stop = stop.clone();
+        move || loop {
+            if let Ok(taken) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                return Some(taken);
+            }
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+        }
+    });
+    let second = dir.path().join("second");
+    let applied = service.apply(local(&second, Some(port))).await;
+    stop.store(true, Ordering::Relaxed);
+    assert!(thief.join().unwrap().is_none(), "the port was free");
+    assert_eq!(applied, Ok(Applied::Switched));
+    let origin = format!("http://127.0.0.1:{port}");
+    assert_eq!(service.status().listener, Some(origin));
+    // The listener serves the new database.
+    let mcp = Mcp::connect(&service).await;
+    mcp.project("ours").await;
+    let projects = service.source().unwrap().projects().await.unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].slug, "ours");
+    // And the port closes with it.
+    service.close().await;
+    assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_own_server_is_no_external_one() {
+    let root = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let mut service = started(root.path(), Some(port)).await;
+    let before = service.status();
+    for host in ["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]"] {
+        let own = Target::External {
+            url: format!("http://{host}:{port}"),
+            password: None,
+        };
+        let error = service.apply(own).await.unwrap_err();
+        assert!(
+            matches!(error, ApplyError::External(_)),
+            "{host}: {error:?}"
+        );
+        assert_eq!(service.status(), before, "{host}");
+        assert!(service.source().unwrap().projects().await.is_ok());
+    }
+    // The same port of this machine once MCP is off is anybody's.
+    service.apply(local(root.path(), None)).await.unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let _other = started(other.path(), Some(port)).await;
+    let theirs = Target::External {
+        url: format!("http://localhost:{port}"),
+        password: None,
+    };
+    assert_eq!(service.apply(theirs).await, Ok(Applied::Switched));
 }
