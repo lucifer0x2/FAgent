@@ -104,6 +104,7 @@ impl App {
                 }
             }
             Message::Image { .. } => panic!("the fixture has no images"),
+            Message::Exported { .. } => panic!("nothing is exported"),
             Message::Rejected(message) => panic!("{message}"),
             Message::Tested(test) => self.tested.push(test),
             Message::Stopped => {}

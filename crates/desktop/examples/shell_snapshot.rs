@@ -205,6 +205,9 @@ const SHOTS: &[&str] = &[
     "board",
     "selection",
     "zoom-menu",
+    "inspector-text",
+    "inspector-paint",
+    "inspector-hidden",
     "layers",
     "projects-menu",
     "settings",
@@ -270,6 +273,16 @@ fn main() {
         window.click(714.0, 100.0);
         window.core.tabs[tab].select(Some("details".into()));
     }
+    for (name, node) in [
+        ("inspector-text", "details-title"),
+        ("inspector-paint", "details-buy"),
+    ] {
+        window.core.tabs[tab].select(Some(node.into()));
+        window.save_if(wanted(name), path(name));
+    }
+    window.core.ui.inspector_hidden = true;
+    window.save_if(wanted("inspector-hidden"), path("inspector-hidden"));
+    window.core.ui.inspector_hidden = false;
     // A node four levels down: the layers card opens to it, and only to it.
     window.core.tabs[tab].select(Some("details-metric-1-value".into()));
     window.core.tabs[tab].focus("details-metric-1-value".into());
