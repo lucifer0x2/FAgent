@@ -20,6 +20,9 @@ pub struct VelloTarget {
     scene: vello_gpu::Scene,
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
+    /// As large as the texture. Lets the renderer draw opaque parts first, front to back, so what
+    /// they hide is not computed.
+    pub(super) depth: Option<wgpu::TextureView>,
     next_texture: u64,
 }
 
@@ -30,10 +33,16 @@ pub struct VelloTarget {
 /// batch them from the first frame. See `docs/DESKTOP.md` "Zoom band".
 const LAYER_TEXTURE_MIN: u16 = 2048;
 
+/// And their maximum. A scene with a larger layer is not drawn at all, and a filter's is larger
+/// than the view by what it blurs: at 800% a common shadow over a 4K window needs 4,736 px, more
+/// than the default of 4096.
+const LAYER_TEXTURE_MAX: u16 = 8192;
+
 impl VelloTarget {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut memory = vello_gpu::MemorySettings::default();
         memory.layers_config.min_texture_size = vello_gpu::SizeU16::new(LAYER_TEXTURE_MIN);
+        memory.layers_config.max_texture_size = vello_gpu::SizeU16::new(LAYER_TEXTURE_MAX);
         let (renderer, resources) = vello_gpu::Renderer::new_with(
             device,
             queue,
@@ -51,6 +60,7 @@ impl VelloTarget {
             scene: vello_gpu::Scene::new(1, 1),
             texture: None,
             view: None,
+            depth: None,
             next_texture: 1,
         }
     }
@@ -132,6 +142,13 @@ impl VelloTarget {
             view_formats: &[],
         });
         self.view = Some(texture.create_view(&Default::default()));
+        self.depth = Some(
+            self.renderer
+                .create_depth_texture_view(&vello_gpu::RenderSize {
+                    width: width as u16,
+                    height: height as u16,
+                }),
+        );
         self.texture = Some(texture);
         true
     }
@@ -139,6 +156,7 @@ impl VelloTarget {
     /// Releases the target texture (hidden window); the renderer and images stay.
     pub fn release(&mut self) {
         self.view = None;
+        self.depth = None;
         self.texture = None;
     }
 
@@ -193,9 +211,14 @@ impl VelloTarget {
         options: vello_gpu::RenderOptions<'_>,
     ) -> Result<(), String> {
         let view = self.view.as_ref().ok_or("no render target")?;
+        // Clearing all of it costs more than it saves for a part of the target.
+        let whole = matches!(
+            options.target_init,
+            vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Viewport { .. })
+        );
         let target = vello_gpu::RenderTarget {
             view,
-            depth_view: None,
+            depth_view: self.depth.as_ref().filter(|_| whole),
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         self.renderer

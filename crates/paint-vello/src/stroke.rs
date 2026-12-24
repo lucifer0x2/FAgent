@@ -135,6 +135,20 @@ pub(crate) fn paint<P: Painter>(
         .sum()
 }
 
+/// Everything `n`'s strokes may cover.
+pub(crate) fn extent(n: &SceneNode) -> Rect {
+    let bounds = geometry::rect(&n.bounds);
+    let rings = n.strokes().filter_map(|s| outer(n, s.width, &s.align));
+    rings.fold(bounds, |a, b| a.union(b))
+}
+
+/// Whether [`paint`] draws `s` as one ring, without a layer.
+pub(crate) fn is_ring(s: &SceneStroke) -> bool {
+    let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
+    let first = painted.next();
+    s.uniform_dash().is_none() && painted.all(|i| Some(&s.color[i]) == first.map(|f| &s.color[f]))
+}
+
 /// One stroke; `colors` are its 4 parsed side colors.
 fn paint_one<P: Painter>(
     p: &mut P,

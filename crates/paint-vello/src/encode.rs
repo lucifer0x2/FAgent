@@ -1,19 +1,22 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
 //! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
+use crate::direct::Seen;
 use crate::geometry;
 use crate::lod::{self, StandIn};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
-use crate::resources::{Image, Resources};
+use crate::resources::Resources;
 use crate::shadow::{self, Shadows};
-use crate::{cull, stroke, text};
+use crate::{cull, image, stroke, text};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
-use vello_common::kurbo::{Affine, BezPath, Rect};
-use vello_common::paint::{self, PaintType};
-use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
+use vello_common::kurbo::{Affine, Rect};
+use vello_common::peniko::Color;
+
+mod cuts;
+use cuts::Held;
 
 /// The parts of a scene-3 document the painter reads; other fields are ignored.
 #[derive(Clone, Debug, Deserialize)]
@@ -70,6 +73,16 @@ pub struct EncodeOptions {
     /// its clip shape. Not guaranteed byte-identical (antialiasing at touching edges,
     /// layer compositing rounding), so the viewer gates it like collapsing.
     pub elide_clips: bool,
+    /// Use fewer layers than the scene describes, where that looks the same
+    /// ([`crate::direct`]). Not byte-identical: exports, parity and the web viewer keep it off.
+    pub direct: bool,
+}
+
+impl EncodeOptions {
+    /// Whether the text `n` is drawn as bars.
+    fn is_greek(&self, n: &SceneNode, device_scale: f64) -> bool {
+        f64::from(n.font_size) * device_scale < self.greek_below_px
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -85,6 +98,8 @@ pub struct EncodeStats {
     /// and blur filters, inset shadow clips and blurs, dash clips and per-side stroke
     /// wedge clips.
     pub layers: usize,
+    /// Clips that cut single parts instead of a layer (`direct`).
+    pub cuts: usize,
     /// Of `layers`, the isolated group-opacity layers.
     pub opacity_layers: usize,
     pub placeholders: usize,
@@ -98,11 +113,6 @@ pub struct EncodeStats {
 }
 
 const MAX_DEPTH: usize = 128;
-
-/// Placeholder colors: `#ffe4e6` behind a missing image, `#9f1239` / `#be123c` ink.
-pub(crate) const PLACEHOLDER_BACKGROUND: Color = Color::from_rgba8(0xff, 0xe4, 0xe6, 0xff);
-pub(crate) const MISSING_IMAGE_INK: Color = Color::from_rgba8(0x9f, 0x12, 0x39, 0xff);
-pub(crate) const MISSING_FONT_INK: Color = Color::from_rgba8(0xbe, 0x12, 0x3c, 0xff);
 
 /// Records `scene` into `p`; `camera` maps scene px to device px.
 pub fn encode<P: Painter>(
@@ -157,6 +167,8 @@ pub fn encode_nodes<P: Painter>(
         options,
         device_scale,
         stats: EncodeStats::default(),
+        seen: Seen::new(options.viewport, camera, device_scale),
+        cut: None,
     };
     p.set_transform(camera);
     for &i in &prepared.roots {
@@ -173,6 +185,9 @@ struct Encoder<'a> {
     options: EncodeOptions,
     device_scale: f64,
     stats: EncodeStats,
+    seen: Seen,
+    /// The clipping node whose shape cuts each part on its own ([`crate::direct::Cut::Parts`]).
+    cut: Option<usize>,
 }
 
 impl Encoder<'_> {
@@ -203,7 +218,10 @@ impl Encoder<'_> {
                 StandIn::Coverage => lod.color(i),
                 StandIn::OwnFill => lod::own_fill(self.prepared, i, n),
             };
+            let [x0, y0, x1, y1] = lod.rect(i).map(f64::from);
+            let held = self.cut(p, i, false, |_| Rect::new(x0, y0, x1, y1));
             lod.draw(p, i, color, alpha);
+            held.end(p);
             return;
         }
         self.stats.nodes += 1;
@@ -264,7 +282,12 @@ impl Encoder<'_> {
                 && f64::from(groups.longest(g)) * self.options.lod_scale < collapse
             {
                 self.stats.collapsed += 1;
+                let held = match self.cut {
+                    Some(clip) => self.cut_area(p, clip, false, groups.rect(g)),
+                    None => Held::Nothing,
+                };
                 groups.draw(p, g, alpha);
+                held.end(p);
                 continue;
             }
             let span = groups.span(g);
@@ -308,7 +331,17 @@ impl Encoder<'_> {
     ) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        self.stats.layers += shadow::paint(p, n, c, alpha, false, self.options.shadows);
+        if n.shadow.iter().any(|s| !s.inset) {
+            self.outer_shadows(p, i, c, alpha);
+        }
+        // A container without a look of its own has nothing to cut here.
+        let paints = matches!(n.kind.as_str(), "text" | "image")
+            || color::visible(&n.fill, c.fill)
+            || n.shadow.iter().any(|s| s.inset);
+        let held = match paints {
+            true => self.cut_own(p, i, c, alpha),
+            false => Held::Nothing,
+        };
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
             if let Some((paint, at)) = color::fill(&n.fill, c.fill, c.stops, b, alpha) {
@@ -324,9 +357,7 @@ impl Encoder<'_> {
                 .as_ref()
                 .and_then(|f| self.resources.fonts.get_mut(f))
             {
-                Some(_)
-                    if f64::from(n.font_size) * self.device_scale < self.options.greek_below_px =>
-                {
+                Some(_) if self.options.is_greek(n, self.device_scale) => {
                     self.stats.greeked += text::greek(p, n, c.fill, alpha);
                 }
                 Some(font) => {
@@ -340,155 +371,32 @@ impl Encoder<'_> {
                 .and_then(|a| self.resources.images.get(a))
             {
                 Some(image) => {
-                    self.stats.layers += usize::from(draw_image(p, n, c.path(), image, alpha));
+                    let direct = self.options.direct;
+                    self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);
                 }
                 None => self.placeholder(p, n, alpha),
             },
             _ => {}
         }
-        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.options.shadows);
-        let kids = &prepared.children[i];
-        if !kids.is_empty() {
-            let b = &n.bounds;
-            // A clip that cannot cut anything is skipped when the caller allows it.
-            let elided = n.clip && self.options.elide_clips && prepared.lod.clip_free(i);
-            if !n.clip || elided {
+        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows());
+        held.end(p);
+        if !prepared.children[i].is_empty() {
+            if n.clip {
+                self.clipped_children(p, i, c, alpha, depth);
+            } else {
                 self.children(p, i, alpha, depth);
-            } else if b.width > 0.0 && b.height > 0.0 {
-                self.stats.layers += 1;
-                p.push_clip_layer(c.path());
-                self.children(p, i, alpha, depth);
-                p.pop_layer();
             }
         }
         // Deliberately after descendants, outside this node's own clip.
-        self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
+        if n.strokes().next().is_some() {
+            let held = self.cut_strokes(p, i);
+            self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
+            held.end(p);
+        }
     }
 
-    /// "MISSING FONT/IMAGE" in a 3x5 bitmap alphabet, as the other painters draw it.
     fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, alpha: f32) {
         self.stats.placeholders += 1;
-        let image = n.kind == "image";
-        let b = geometry::rect(&n.bounds);
-        if image {
-            if let Some(c) = color::solid_color(Some(PLACEHOLDER_BACKGROUND), alpha) {
-                p.set_paint(c.into());
-                p.fill_rect(&b);
-            }
-        }
-        let (label, ink) = if image {
-            (MISSING_IMAGE, MISSING_IMAGE_INK)
-        } else {
-            (MISSING_FONT, MISSING_FONT_INK)
-        };
-        let Some(c) = color::solid_color(Some(ink), alpha) else {
-            return;
-        };
-        p.set_paint(c.into());
-        for (i, ch) in label.chars().enumerate() {
-            for (y, row) in bits(ch).iter().enumerate() {
-                for x in 0..3 {
-                    if row & (1 << (2 - x)) != 0 {
-                        let x0 = b.x0 + 4.0 + i as f64 * 8.0 + f64::from(x) * 2.0;
-                        let y0 = b.y0 + 4.0 + y as f64 * 2.0;
-                        p.fill_rect(&Rect::new(x0, y0, x0 + 2.0, y0 + 2.0));
-                    }
-                }
-            }
-        }
+        image::placeholder(p, n, alpha);
     }
-}
-
-const MISSING_IMAGE: &str = "MISSING IMAGE";
-const MISSING_FONT: &str = "MISSING FONT";
-
-/// Scene-px box of the placeholder label a text or image node draws when its font or
-/// image is missing (2 px cells, 8 px per character, from 4 px inside the top left).
-pub(crate) fn placeholder_box(n: &SceneNode) -> Option<Rect> {
-    let label = match n.kind.as_str() {
-        "image" => MISSING_IMAGE,
-        "text" => MISSING_FONT,
-        _ => return None,
-    };
-    let b = geometry::rect(&n.bounds);
-    let chars = label.chars().count() as f64;
-    Some(Rect::new(
-        b.x0 + 4.0,
-        b.y0 + 4.0,
-        b.x0 + 8.0 * chars + 2.0,
-        b.y0 + 14.0,
-    ))
-}
-
-fn bits(c: char) -> [u8; 5] {
-    match c {
-        'M' => [5, 7, 7, 5, 5],
-        'I' => [7, 2, 2, 2, 7],
-        'S' => [7, 4, 7, 1, 7],
-        'N' => [5, 7, 7, 7, 5],
-        'G' => [7, 4, 5, 5, 7],
-        'F' => [7, 4, 6, 4, 4],
-        'O' => [7, 5, 5, 5, 7],
-        'T' => [7, 2, 2, 2, 2],
-        'A' => [2, 5, 7, 5, 5],
-        'E' => [7, 4, 6, 4, 7],
-        _ => [0; 5],
-    }
-}
-
-/// `fit`/`fill` stretch, `contain` letterboxes, `cover` crops; always centered and
-/// clipped to the node's rounded box. `crop` selects a normalized source rect first.
-/// Returns whether it drew (and so pushed its clip layer).
-fn draw_image<P: Painter>(
-    p: &mut P,
-    n: &SceneNode,
-    path: &BezPath,
-    image: &Image,
-    alpha: f32,
-) -> bool {
-    let b = geometry::rect(&n.bounds);
-    let [cx, cy, cw, ch] = n
-        .crop
-        .as_ref()
-        .map_or([0.0, 0.0, 1.0, 1.0], |c| [c.x, c.y, c.width, c.height])
-        .map(f64::from);
-    let (iw, ih) = (f64::from(image.width), f64::from(image.height));
-    let (sw, sh) = (iw * cw, ih * ch);
-    if sw <= 0.0 || sh <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
-        return false;
-    }
-    let (w, h) = match n.fit.as_str() {
-        "cover" | "contain" => {
-            let (fx, fy) = (b.width() / sw, b.height() / sh);
-            let r = if n.fit == "cover" {
-                fx.max(fy)
-            } else {
-                fx.min(fy)
-            };
-            (sw * r, sh * r)
-        }
-        _ => (b.width(), b.height()),
-    };
-    let x = b.x0 + (b.width() - w) / 2.0;
-    let y = b.y0 + (b.height() - h) / 2.0;
-    let brush = paint::Image {
-        image: image.source.clone(),
-        sampler: ImageSampler {
-            x_extend: Extend::Pad,
-            y_extend: Extend::Pad,
-            quality: ImageQuality::Medium,
-            alpha,
-        },
-    };
-    p.push_clip_layer(path);
-    p.set_paint(PaintType::Image(brush));
-    p.set_paint_transform(
-        Affine::translate((x, y))
-            * Affine::scale_non_uniform(w / sw, h / sh)
-            * Affine::translate((-iw * cx, -ih * cy)),
-    );
-    p.fill_rect(&Rect::new(x, y, x + w, y + h));
-    p.reset_paint_transform();
-    p.pop_layer();
-    true
 }

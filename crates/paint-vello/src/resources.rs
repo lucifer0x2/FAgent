@@ -3,7 +3,7 @@
 use fagent_text::{DrawMemory, PathSink, ScalerFont};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use vello_common::kurbo::BezPath;
+use vello_common::kurbo::{BezPath, Rect, Shape};
 use vello_common::paint::ImageSource;
 use vello_common::peniko::{Blob, FontData};
 
@@ -20,6 +20,8 @@ pub(crate) struct Font {
     /// Font-unit outlines (y up) by (glyph, size bits): optical size varies outlines.
     outlines: HashMap<(u32, u32), Option<Arc<BezPath>>>,
     runs: HashMap<(String, u32, u32), Arc<[Glyph]>>,
+    /// What the outlines of a run cover, y down from its origin ([`Font::ink`]).
+    inks: HashMap<(String, u32, u32), Rect>,
     /// Decoded SFNT for backend glyph pipelines, and instance coordinates by size bits.
     pub(crate) data: FontData,
     coords: HashMap<u32, Arc<[i16]>>,
@@ -54,6 +56,7 @@ impl Resources {
                 font,
                 outlines: HashMap::new(),
                 runs: HashMap::new(),
+                inks: HashMap::new(),
                 coords: HashMap::new(),
             },
         );
@@ -95,6 +98,25 @@ impl Font {
             .collect();
         self.runs.insert(key, glyphs.clone());
         Some(glyphs)
+    }
+
+    /// The box of a line's glyph outlines in CSS px from its origin; `None` without any.
+    pub(crate) fn ink(&mut self, text: &str, size: f32, spacing: f32) -> Option<Rect> {
+        let key = (text.to_owned(), size.to_bits(), spacing.to_bits());
+        if let Some(ink) = self.inks.get(&key) {
+            return Some(*ink);
+        }
+        let scale = self.scale(size)?;
+        let run = self.run(text, size, spacing)?;
+        let boxes = run.iter().filter_map(|g| {
+            let b = self.outline(g.id, size)?.bounding_box();
+            let (x, y) = (f64::from(g.x), f64::from(g.y));
+            let (y0, y1) = (y - b.y1 * scale, y - b.y0 * scale);
+            Some(Rect::new(x + b.x0 * scale, y0, x + b.x1 * scale, y1))
+        });
+        let ink = boxes.reduce(|a, b| a.union(b))?;
+        self.inks.insert(key, ink);
+        Some(ink)
     }
 
     /// Normalized variation coordinates of the instance used at `size` (optical size).

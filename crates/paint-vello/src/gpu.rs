@@ -60,6 +60,12 @@ impl Painter for GpuPainter<'_> {
     fn push_clip_layer(&mut self, path: &BezPath) {
         self.scene.push_clip_layer(path);
     }
+    fn push_clip_path(&mut self, path: &BezPath) {
+        self.scene.push_clip_path(path);
+    }
+    fn pop_clip(&mut self) {
+        self.scene.pop_clip();
+    }
     fn push_opacity_layer(&mut self, opacity: f32) {
         self.scene.push_opacity_layer(opacity);
     }

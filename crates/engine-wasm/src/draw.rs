@@ -53,6 +53,9 @@ pub struct View {
     /// Experiment only (bench): skip clips that cannot cut with LOD off too, export
     /// views included. Not byte-identical, so the viewer ties elision to LOD being on.
     pub elide_clips_always: bool,
+    /// Draw with fewer layers while LOD is on ([`EncodeOptions::direct`]): the desktop board,
+    /// on a native GPU. The web viewer, exports and parity keep it off.
+    pub direct: bool,
 }
 
 impl Default for View {
@@ -69,6 +72,7 @@ impl Default for View {
             collapse_below_px: 0.0,
             stand_in: StandIn::Coverage,
             elide_clips_always: false,
+            direct: false,
         }
     }
 }
@@ -131,6 +135,7 @@ impl View {
             lod_scale,
             stand_in: self.stand_in,
             elide_clips: self.lod_on() || self.elide_clips_always,
+            direct: self.direct && self.lod_on(),
         }
     }
 }
@@ -285,10 +290,11 @@ mod tests {
                 let off = View {
                     scale,
                     collapse_below_px: px,
+                    direct: true,
                     ..View::default()
                 }
                 .options();
-                assert!(!off.elide_clips, "{scale} {px}");
+                assert!(!off.elide_clips && !off.direct, "{scale} {px}");
                 assert_eq!(off.collapse_below_px, 0.0, "{scale} {px}");
             }
             let on = View {
@@ -297,7 +303,7 @@ mod tests {
                 ..View::default()
             }
             .options();
-            assert!(on.elide_clips, "{scale}");
+            assert!(on.elide_clips && !on.direct, "{scale}: only when asked for");
             // Collapse keeps its gate.
             assert_eq!(
                 on.collapse_below_px > 0.0,
