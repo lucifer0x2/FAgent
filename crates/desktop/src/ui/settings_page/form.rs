@@ -5,6 +5,7 @@ use crate::{
     login,
     paths::{self, abbreviate, expand},
     settings::{Draft, Engine, Mode, Settings},
+    source::parse_origin,
 };
 use std::path::{Path, PathBuf};
 
@@ -205,6 +206,10 @@ impl SettingsForm {
         settings.detail = saved.detail;
         settings.mcp.port = self.port().unwrap_or(saved.mcp.port);
         settings.external_url = settings.external_url.trim().to_owned();
+        let left = settings.mode == Mode::Local && !settings.external_url.is_empty();
+        if left && parse_origin(&settings.external_url).is_err() {
+            settings.external_url = saved.external_url.clone();
+        }
         settings.data_root = match self.data_root() {
             Err(error) if settings.mode == Mode::Local => return Err(error),
             root => root.unwrap_or_else(|_| saved.data_root.clone()),

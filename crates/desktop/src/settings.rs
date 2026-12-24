@@ -7,9 +7,12 @@ use crate::{
     service::{DatabaseTarget, PostgresTarget, Target},
     source::parse_origin,
 };
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, path::PathBuf, time::Duration};
+
+mod postgres_url;
+
+pub use postgres_url::{postgres_host, redact_postgres};
 
 pub const FILE: &str = "desktop.json";
 pub const DEFAULT_PORT: u16 = 3847;
@@ -121,11 +124,25 @@ pub struct Draft {
 impl Settings {
     /// The saved settings, or the defaults on first run.
     pub fn load(dir: &Path) -> io::Result<Self> {
-        Ok(files::read(&dir.join(FILE))?.unwrap_or_default())
+        let settings: Option<Self> = files::read(&dir.join(FILE))?;
+        // Somebody may have edited the file: a password in it must not reach the others.
+        Ok(settings.map(Self::without_secrets).unwrap_or_default())
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
-        files::write(&dir.join(FILE), self)
+        files::write(&dir.join(FILE), &self.clone().without_secrets())
+    }
+
+    /// The same with every address that could hold a password cut or dropped, whichever mode
+    /// is in use.
+    fn without_secrets(mut self) -> Self {
+        if parse_origin(&self.external_url).is_err() {
+            self.external_url.clear();
+        }
+        self.postgres.url = redact_postgres(&self.postgres.url)
+            .map(|(url, _)| url)
+            .unwrap_or_default();
+        self
     }
 
     /// The data root in effect.
@@ -134,47 +151,6 @@ impl Settings {
             .clone()
             .or_else(paths::default_data_root)
             .ok_or_else(|| "Choose a data root: no home directory was found".into())
-    }
-}
-
-/// `url` without its password, and whether it had one. Only the URL form is accepted: a
-/// `key=value` string cannot be checked for a password reliably.
-pub fn redact_postgres(url: &str) -> Result<(String, bool), String> {
-    let mut parsed = Url::parse(url.trim())
-        .ok()
-        .filter(|url| matches!(url.scheme(), "postgresql" | "postgres"))
-        .ok_or("Enter a URL such as postgresql://user:password@host/database")?;
-    let secret_key = |key: &str| key.eq_ignore_ascii_case("password") || key == "sslpassword";
-    let in_query = parsed.query_pairs().any(|(key, _)| secret_key(&key));
-    if in_query {
-        let kept: Vec<(String, String)> = parsed
-            .query_pairs()
-            .filter(|(key, _)| !secret_key(key))
-            .map(|(key, value)| (key.into(), value.into()))
-            .collect();
-        parsed.set_query(None);
-        if !kept.is_empty() {
-            parsed.query_pairs_mut().extend_pairs(kept);
-        }
-    }
-    let secret = in_query || parsed.password().is_some();
-    if parsed.password().is_some() {
-        parsed
-            .set_password(None)
-            .map_err(|()| "The URL needs a host")?;
-    }
-    Ok((parsed.into(), secret))
-}
-
-/// `host[:port]` of a PostgreSQL URL for display; never credentials.
-pub fn postgres_host(url: &str) -> String {
-    let Ok(parsed) = Url::parse(url) else {
-        return "?".into();
-    };
-    match (parsed.host_str(), parsed.port()) {
-        (Some(host), Some(port)) => format!("{host}:{port}"),
-        (Some(host), None) => host.into(),
-        (None, _) => "local socket".into(),
     }
 }
 
@@ -286,6 +262,7 @@ impl Draft {
                 secrets.set(&key, &password)?;
             }
         }
+        self.settings = self.settings.without_secrets();
         self.settings
             .save(dir)
             .map_err(|error| format!("Settings could not be saved: {error}"))?;
