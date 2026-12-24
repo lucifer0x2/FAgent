@@ -40,12 +40,12 @@ The active log is `docs/agents/LOG.md`; rejected technologies are listed in `doc
 - When `LOG.md` passes ~300 lines: delete closed entries. If a closed entry records a technology or approach that was tried and dropped, first add one line for it to `docs/REJECTED-APPROACHES.md`. Closed task files and reports may be deleted the same way.
 - Memory outside the repo (the Claude Code memory folder, `~/.codex/memories`, global CLAUDE.md/AGENTS.md files) stores only pointers or facts needed across sessions; never copy the repo log there.
 
-## Current status — 2026-11-30
+## Current status — 2026-12-24
 
-- FAgent is a standalone project; technical identifiers use the `fagent` prefix (no compatibility with old names). Git history was restarted on 2026-11-17 as an English-only repository on `main`. No FAgent deployment or runtime yet.
+- FAgent is a standalone project; technical identifiers use the `fagent` prefix (no compatibility with old names). Git history restarted 2026-11-17, English only. No FAgent deployment or runtime yet.
 - Codebase: scene-3/web-4, MCP-first, storage SQLite by default or PostgreSQL (`DATABASE_PROVIDER`/`DATABASE_URL`). `NodeMemory` serves every latest read and batch (validation per load, diff-only batches, no snapshot cache; Task 41, `docs/TASK41-REPORT.md`); deep checks: `docs/FAGENT-BASE-VERIFICATION.md`.
-- Main direction: GPU viewer through Vello (`vello_gpu`: WebGPU first, WebGL2 fallback; `vello_cpu` for export/fallback). See `docs/VELLO-GPU-RENDERER-RESEARCH.md`, tasks 29–34. Task 30: Worker engine; Vello is the default, `?renderer=canvas2d`/`?scene=server` keep Canvas2D (`docs/VIEWER.md` "Vello engine"). Task 34: phases 1–3 done, phase 4 partly done (build-time `FAGENT_RENDER_BACKEND` picks the export backend). Tasks 36/37 partly done and Task 42 done. Tasks 43 and 44 merged; Task 45 in review. Task 52 (LOD) phases 0–3 merged (PRs #24, #25); next: user approval of LOD defaults. Then: 36/37 rest, 31/35/33. Feedback 46 rest (39, 54–59): PR #29, not merged. Open: `test:e2e`/`test:zoom` harnesses broken; Safari 26/iOS not measured; Layers ~90 ms task not re-measured.
-- Task 47: phases 0–1 on `feat/native-desktop` (PR #27, `docs/DESKTOP.md`), `main` merged in.
+- Main direction: GPU viewer through Vello (`vello_gpu`: WebGPU first, WebGL2 fallback; `vello_cpu` for export/fallback). See `docs/VELLO-GPU-RENDERER-RESEARCH.md`, tasks 29–34. Task 30: Worker engine; Vello is the default, `?renderer=canvas2d`/`?scene=server` keep Canvas2D (`docs/VIEWER.md` "Vello engine"). Task 34: phases 1–3 done, phase 4 partly done (build-time `FAGENT_RENDER_BACKEND` picks the export backend). Tasks 36/37 partly done and Task 42 done. Tasks 43 and 44 merged; 45 in review. Task 52 (LOD) merged; next: user approval of LOD defaults. Then: 36/37 rest, 31/35/33. Feedback 46 rest (39, 54–59) merged (PR #29). Open: `test:e2e`/`test:zoom` harnesses broken; Safari 26/iOS not measured; Layers ~90 ms task not re-measured.
+- Task 47 (desktop): phases 0–4 in PR #27; open: phase 5, zoom options A–C.
 - Machine-specific notes (other services, databases and credentials on the maintainer's machine) live in the untracked `CLAUDE.local.md`; read it at session start when it exists. Never connect to or write into services or databases you did not start; tests use temporary data roots and databases. Do not write the real `~/.fagent`.
 - Do not reset/checkout/stash or discard other people's changes; push only when the user asks.
 - On a new request: read this section, the open entries in `docs/agents/LOG.md`, README/ACCEPTANCE and `git status`.
@@ -64,6 +64,7 @@ The active log is `docs/agents/LOG.md`; rejected technologies are listed in `doc
 | `docs/SERVER.md` | Changing or calling the backend: MCP, HTTP API, jobs, SSE. |
 | `docs/CONTRACT.md` | Integrating modules (viewer ↔ HTTP API, data types). |
 | `docs/VIEWER.md` | Changing the `web/` viewer or the shared renderer. |
+| `docs/DESKTOP.md` | Changing `crates/desktop`. |
 | `docs/RESOLUTION.md` | Touching tokens, aliases, themes or the M3 resolver. |
 | `docs/BACKUP.md` | Touching migrations or M4 export/import/restore bundles. |
 | `docs/NATIVE-RUNTIME.md`, `docs/NATIVE-BACKUP.md` | Operating native macOS, PostgreSQL 2703, launchd, backup and recovery. |

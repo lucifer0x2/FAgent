@@ -46,17 +46,12 @@ Append-only. Rules for entries:
 - Non-English test strings and fixtures were replaced with English (accented Latin where a test needs diacritics); non-English Chromium-measured corpus entries were removed rather than translated.
 - New rules in `AGENTS.md`: English-only content and a blocking "Public repository" rule. `scripts/check-public-content.sh` (run by `.githooks/pre-commit`) blocks local absolute paths, real tailnet hosts, secrets, non-example emails and the names in the untracked `.private-patterns`.
 - Open-source scrub: client project names, IDs, slugs and snapshot hashes, real backup names, a real tailnet host and the migration scripts for the previous product were removed; machine notes moved to the untracked `CLAUDE.local.md`. Limitation IDs that pointed to the previous product's feedback list were replaced with plain descriptions.
-- The README screenshots and motion GIF were removed because the demo frame's footer showed the previous product name. Open: the user will add new screenshots to `README.md`.
+- The README screenshots and motion GIF were removed because the demo frame's footer showed the previous product name.
 
 ### Task 40 — Liquid glass shader — 2026-11-18
 
 - Packaged [Task 40](../../tasks/40-liquid-glass-shader.md) (backlog) at the user's request: backdrop blur and a glass material (refraction, chroma, specular) through a custom WGSL pass plus a `vello_cpu` reference, because Vello 0.4 only executes Flood, GaussianBlur, Offset and DropShadow filters.
 - Open: not assigned; phase 0 spike decides segmented rendering vs prefix re-encode and the WebGL2 path.
-
-### README redesign and screenshots — 2026-11-18
-
-- README restructured after well-known open-source READMEs: hero GIF, tagline, quick links, gallery, one-line highlights, short quick start, agent connection, performance summary. Reference sections moved verbatim to `docs/GETTING-STARTED.md`, `docs/ARCHITECTURE.md` and `docs/PERFORMANCE.md` with relative links fixed.
-- Closes the open screenshot item above: `docs/assets/readme/` holds `viewer-frame.png`, `all-pages-board.png`, `viewer-inspector.png`, `motion-preview.gif` and `motion-orbit.gif`, captured from a demo project authored through MCP.
 
 ### Task 41 — Node-memory engine — 2026-11-18
 
@@ -212,12 +207,6 @@ Append-only. Rules for entries:
 - Item 4 (partial): engine wasm built with fat LTO + one codegen unit (`compute` −3.5%, `.wasm` −12.5% raw, draw unchanged); `wasm-opt`, allocator and `FxHash` not tried. `test:engine` stops at the Canvas2D smoke step with both builds.
 - Verified: `parity.mjs --gpu` report and all 308 PNG digests identical to `ce4dd2e`; `fagent-server` tests fail the same 42 tests as on `ce4dd2e`. PR #21; CodeRabbit round 1 addressed.
 
-### Task 52 packaged (zoom-dependent node LOD) — 2026-11-30
-
-- User request: package the large-board lag fix as a task and push it. Packaged [Task 52](../../tasks/52-zoom-band-node-lod.md) from the 2026-11-28 measurements and traversal simulation: collapse subtrees below a zoom-band threshold into stand-ins, group flat children in paint order, skip clips that cannot cut, off outside the viewer.
-- Decisions: the user chose node LOD before the Task 31 tile cache; event coalescing and camera-independent path caches already exist, so the task targets fewer paths and layers, not cached command lists; no collapse at device scale ≥ 0.5; the threshold is the user's call from side-by-side images (phase 2).
-- Open: not assigned.
-
 ### Task 52 (zoom-dependent node LOD) — 2026-11-30
 
 - Assignment: implement [Task 52](../../tasks/52-zoom-band-node-lod.md) on `perf/zoom-node-lod` from `main` (`96367eb`); user decisions A–C (collapse rule and stand-ins, dynamic threshold with presets, 60 Hz draw cap) are in the task's "Decisions (user, 2026-11-30)". This run: baseline and phase 0 (measurement gate) only.
@@ -307,3 +296,11 @@ Append-only. Rules for entries:
 - Open: phase 4 (LOD in `View`, native LOD threshold, own fixture instead of `#[path]` reuse of `paint_bench`) waits for Task 52 PR 1; rewording the `vello_gpu` line in `docs/REJECTED-APPROACHES.md` needs the user's approval. Stop point: branch pushed, no PR.
 - First manual run (user): egui UI text was tofu (egui 0.37 has no default fonts; now bundled Noto Sans) and zoom stuttered in a 5–45% band (`vello_gpu` 512 px layer textures; now a 2048 px minimum). The remaining encode cost in that band is engine-side and waits for phase 4; the browser renderer uses the same 512 px default. Details in [`docs/DESKTOP.md`](../DESKTOP.md).
 - Zoom smoothness research (2026-11-30): four external reports checked against the code; options A–F, web applicability and the suggested order are in [`docs/research/native-zoom-options.md`](../research/native-zoom-options.md). Owner rejected soft-while-moving options. Next: owner picks the spike combination (recommended A + B + C) and whether to start C + D + E for the web.
+
+### Task 47 phases 2–4 — 2026-12-24
+
+- Assignment (user): continue the native desktop app, PR #27. `main` merged in first (five conflicts); the failing Rust tests are the same 45 as on `main` (missing Chromium worker runtime, plus known ones).
+- Result: `crates/desktop` (`fagent-desktop`): local and external data sources behind one trait, connection service, tabs, Vello board with Task 52 level of detail, inspector, settings, locked-root flow, session, single instance, tray. `fagent_server::embed::LocalViewer` over typed events; SSE output unchanged. How to run, checks and results: [`docs/DESKTOP.md`](../DESKTOP.md).
+- Found and fixed: a stopped listener left its MCP sessions running, and each held the `AppState` and the SQLite lock until its idle timeout; `ServerHandle::stop` now closes them.
+- Verified: desktop tests, the PostgreSQL tests on a temporary PostgreSQL cluster, clippy `-D warnings`, web unit tests, `test:engine`, `test:engine-board`, a scripted run of the real window on macOS.
+- Open: owner's choice of zoom options A–C, phase 5 measurements, manual checks (tray clicks, Cmd+Q, Telex, keychain), launch at login; Linux/Windows not built. Stop point: committed locally, not pushed.

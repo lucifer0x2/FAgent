@@ -13,6 +13,9 @@ agent (MCP) / browser ──► fagent-server  HTTP API · MCP · SSE · serves 
                                                (renderer/ Canvas2D) → PNG
 browser viewer (web/) ──► engine-wasm in a Worker: scene-wasm → fagent-paint-vello →
                           vello_gpu WebGPU → WebGL2 → vello_cpu → Canvas2D fallback
+fagent-desktop ───────► egui + engine-wasm (native) → fagent-paint-vello → vello_gpu Metal/Vulkan/DX12
+                          ├─ local:    fagent-server's library in process (one storage; MCP optional)
+                          └─ external: HTTP API · SSE of another fagent-server
 ```
 
 | Crate | Role |
@@ -27,6 +30,7 @@ browser viewer (web/) ──► engine-wasm in a Worker: scene-wasm → fagent-p
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
 | `crates/scene-wasm` | Snapshot → resolved scene in the browser |
 | `crates/engine-wasm` | Viewer engine Worker: scene-wasm compute + paint-vello + `vello_gpu`/`vello_cpu` |
+| `crates/desktop` (`fagent-desktop`) | Native viewer app: tabs, settings, tray, local or external data source ([DESKTOP.md](DESKTOP.md)) |
 
 The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` and
 `fagent-paint-vello`; the former tiny-skia painter (`crates/render`) was removed. Details:

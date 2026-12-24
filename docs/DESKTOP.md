@@ -1,9 +1,116 @@
 # Native desktop app (Task 47)
 
-Status: phase 0 (technology decision and spike) done; the app itself (`crates/desktop`,
-binary `fagent-desktop`) is not built yet. The full design, cases C0–C5 and acceptance
-criteria are in [`tasks/47-native-desktop-app.md`](../tasks/47-native-desktop-app.md).
-Modes, settings, security notes and build/run instructions are added here in phase 5.
+`fagent-desktop` (`crates/desktop`) is the FAgent viewer as a native app, with an optional MCP
+server in the same process. Status (2026-12-24): phases 0–4 are built and checked on macOS;
+phase 5 (memory comparison with the browser viewer) and the items under "Not done yet" are
+open. Design, cases C0–C5 and acceptance criteria:
+[`tasks/47-native-desktop-app.md`](../tasks/47-native-desktop-app.md).
+
+## Run
+
+```sh
+cargo build --release -p fagent-desktop
+target/release/fagent-desktop
+```
+
+It takes no options; everything is in its settings window. Two environment variables:
+
+- `FAGENT_DATA_ROOT`: the default SQLite data root (else `~/.fagent`, as `fagent-server`).
+- `FAGENT_DESKTOP_CONFIG_DIR`: another directory for settings and session. Passwords are then
+  kept in memory only, never in the system keychain. Tests and measurements set both.
+
+## Modes
+
+| Case | Settings | What runs |
+| --- | --- | --- |
+| C0 first run | Local, SQLite, MCP off | One in-process `Storage`; no TCP port is open |
+| C1 agents on this machine | Local, MCP on | The same `Storage` behind `127.0.0.1:<port>` (API and `/mcp`) |
+| C2 another server | External server | HTTP and SSE to its URL; no storage and no port here |
+| C4 PostgreSQL | Local, PostgreSQL | As C0/C1 over your database |
+| C5 port taken | Local, another port | As C1 |
+
+- **One process per SQLite root.** The app and `fagent-server` share `~/.fagent`, and SQLite's
+  `.instance.lock` lets one of them open it. If a server has the root, the app says so and offers
+  to connect to it; while the app has it, `fagent-server` fails with `DATA_ROOT_LOCKED`. The
+  app's own MCP switch replaces running `fagent-server` on that root.
+- **Changing MCP or its port** restarts the server part over the same storage: tabs stay open and
+  continue from their last revision. **Changing the database or mode** closes the tabs, after a
+  confirmation. A change that fails leaves what runs as it is.
+- **PostgreSQL is yours to manage.** Apply opens it as `fagent-server` does (it creates the
+  runtime schema when missing); only "Test connection" is read-only. Commits made by other
+  servers on the same database appear when a tab reloads, not live.
+- **External** servers answer only loopback hosts, so reach another machine through a port
+  forward to a `127.0.0.1` URL or through its public viewer (with its password). Without live
+  updates the bottom bar offers Reload.
+
+## Window, tabs and tray
+
+One tab per project, each with its own engine model, page, camera and selection. Drag or scroll
+to pan, pinch or Cmd/Ctrl + scroll to zoom, click to select, double-click to zoom to a frame.
+Cmd/Ctrl + W closes the tab (or hides the window), Cmd/Ctrl + comma opens settings.
+
+Closing the window hides it: the process, the MCP port and every tab stay. Changes that arrive
+meanwhile are computed when the window is shown again, only for the frames that changed. Quit is
+in the tray menu and the app menu; it stops the port, releases the storage and saves the open
+tabs for the next launch. A second launch brings the running window to the front.
+
+## Files and passwords
+
+| Where | What |
+| --- | --- |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `instance.lock`, `focus.sock`; JSON files are readable by the user only |
+| System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
+
+The settings file holds the PostgreSQL URL without its password. A stored password is used only
+for the exact URL or origin it was saved with. A viewer password is sent only over HTTPS or to
+this machine. Plain HTTP to a host outside private networks shows a warning.
+
+## How it is built
+
+- `source`: the `Source` trait. `LocalSource` calls `fagent_server::embed::LocalViewer` (no HTTP,
+  one `NodeMemory` for MCP and viewer); `RemoteSource` speaks the documented HTTP API and SSE.
+- `service`: opens, restarts and switches configurations; `backend`: the tokio thread that owns it
+  and follows open projects. The UI thread never waits for I/O.
+- `tab`, `board`: one project without GPU or window types. The loader computes frames on the UI
+  thread for at most 8 ms per redraw, reusing every frame whose content digest is unchanged. The
+  board layout is a port of `web/src/scene/frameLayout.ts`, checked against boards computed by it.
+- `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
+  the winit window. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
+  (Task 52); a test compares the constants.
+
+## Checks
+
+```sh
+cargo test -p fagent-desktop                                        # headless: sources, service, tabs, state
+scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignored   # C4, disposable database
+cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
+cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
+```
+
+Results on macOS (Apple M5, Metal, 2026-12-24): all pass. The release app is 52 MB, uses about
+104 MB resident at first run (C0) and opened no TCP socket (`lsof`). `window_check` with 224
+synthetic screens (small ones, about a dozen nodes each) used about 148 MB with the window open and
+hidden, and computed each frame once across hide and show. These are single runs, not the
+phase 5 comparison.
+
+## Not done yet
+
+- **Zoom smoothness**: options A–C of [native zoom options](research/native-zoom-options.md) wait
+  for the owner. The board is encoded on the UI thread, as in the spike.
+- **Phase 5**: memory for C0/C1/C2 with 1 and 5 tabs against `fagent-server` with the browser
+  viewer on one fixture, and whether a typed shared snapshot is worth it. The snapshot is parsed
+  twice today (document and engine).
+- **By hand on macOS**: tray menu clicks, Cmd+Q and logout saving the session, Vietnamese Telex in
+  the settings fields, a real keychain entry.
+- **Settings**: launch at login and a folder picker (the data root is typed).
+- **Viewer**: an All pages board, layers panel, notes, interaction states, motion, exports; a font
+  fallback chain for CJK and emoji and a monospace face.
+- **No `vello_cpu` fallback**: egui needs a GPU device as well, so without an adapter the app
+  reports the error and exits.
+- **Linux and Windows** were not built. The tray needs `libappindicator` or the `ksni` feature on
+  Linux, and a second launch on Windows cannot raise the first window yet.
+- `docs/REJECTED-APPROACHES.md` says `vello_gpu` "runs only in the browser viewer"; rewording it
+  for the native window needs the owner's approval.
 
 ## Toolkit decision
 
@@ -214,9 +321,9 @@ for a window, not for export (see above).
 | `objc2` / `objc2-app-kit` (macOS only) | =0.6.5 / =0.3.2 | MIT / Zlib OR Apache-2.0 OR MIT | Activation policy |
 | `png`, `sha2`, `serde`, `serde_json` | workspace pins | MIT OR Apache-2.0 | Evidence images, fixture |
 
-Planned for phase 3, not added yet: `keyring` 4.2.0 (MIT OR Apache-2.0) for the OS
-keychain; single instance through a lock in the config dir (for example `fs4` 1.1.0,
-MIT OR Apache-2.0) or a platform crate.
+Added by the app: `keyring` =4.2.0 (MIT OR Apache-2.0; OS keychain), and `reqwest`,
+`async-stream`, `futures-util` and `tokio`, which `fagent-server` already uses. Single instance
+needs no crate: `File::try_lock` and a Unix socket from the standard library.
 
 Cost of egui in the tree: `epaint` brings its own text stack (`harfrust` 0.12,
 `skrifa` 0.44, `vello_cpu` 0.2 for glyph rasterizing) beside ours (`harfrust` 0.15,
@@ -224,35 +331,7 @@ Cost of egui in the tree: `epaint` brings its own text stack (`harfrust` 0.12,
 egui 0.37 bundles no font by default; the spike gives it the repository's Noto Sans
 (see "UI text"), never a system font.
 
-### Open items for phases 2–4
-
-- `docs/REJECTED-APPROACHES.md`: its `vello_gpu` entry says it "runs only in the browser
-  viewer"; rewording it for the native window needs the user's approval (not changed).
-- Phase 3: tray menu actions (status line, Copy MCP URL, MCP toggle, Settings), check that Cmd+Q
-  and logout save the session (the spike saves it in `exiting`; not exercised), single instance, keychain, launch at login, the locked-root
-  flow; one embedded copy of the UI font (the spike holds two, see Numbers); hit test and
-  inspector on the existing `Model` API; `vello_cpu` fallback when no adapter is found.
-- Phase 3: UI font fallback chain (CJK, emoji) from bundled fonts and a real monospace
-  face for code-point and log text (the spike maps "monospace" to Noto Sans).
-- Phase 3: decide the hidden-window memory policy from phase 5 numbers (the spike only
-  releases the surface and the board target).
-- Phase 4 (after Task 52 PR 1 is on `main`): rebase; LOD fields in `View`; port the
-  screen-based LOD threshold from `web/src/engine/lodSetting.ts`; any `engine-wasm`
-  change for a native host boundary; re-run the parity gate with LOD on.
-- Phase 4: the zoom band's remaining cost is engine encode (glyph outlines and nodes in
-  view, "Zoom band" cause 2): re-run `--zoom-sweep` with Task 52 LOD and decide on the
-  glyph atlas (`GpuText::Atlas`) for the window, with its parity cost.
-- Phase 4 / browser viewer: `crates/engine-wasm/src/web/webgpu.rs` builds its
-  `vello_gpu::Renderer` with `Renderer::new` (512 px layer textures), so the browser's
-  WebGPU path likely has the same warm-up band; not measured in the browser. A larger
-  `LayersConfig::min_texture_size` there belongs to the engine owner (outside this
-  spike's scope), measured on the browser board first.
-- Phase 5: memory of 2048 px layer pages while hidden (the spike keeps the renderer).
-- Later port: tray on Linux needs `libappindicator` (GTK) or the `ksni` feature; check
-  the spike for Linux and Windows once those targets are available.
-- Manual checks still owed on macOS (see the next section).
-
-### Manual checks (macOS)
+### Manual checks of the spike (macOS)
 
 1. Unlock the screen, then run `target/release/desktop-shell` with
    `FAGENT_DESKTOP_CONFIG_DIR` set to a temporary directory and wait for the window.
