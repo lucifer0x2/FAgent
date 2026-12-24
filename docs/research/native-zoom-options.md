@@ -27,8 +27,9 @@ merged into `main`.
   `Send` but not `Sync` (`OnceCell`), and `draw` takes `&mut Model`.
 
 Corrections to earlier notes: Metal frame latency 2 (the default) beats 1 (p95 49–55 vs 72–80 ms,
-R2, one run each), so keep 2. `vello_gpu`'s depth buffer works on the root surface only, so it
-does not apply to the spike's offscreen board texture.
+R2, one run each), so keep 2. `vello_gpu`'s depth buffer works on the root surface only, which
+does include the board's offscreen texture: every target passed to `Renderer::render` is a root
+(corrected and used since 2026-12-25, `docs/DESKTOP.md` "How it is built").
 
 ## Options for the native spike
 
@@ -48,7 +49,7 @@ cheaply.
 |---|---|---|
 | **D** | Browser layer pages at 1024 or 2048 px (`crates/engine-wasm/src/web/webgpu.rs`) | Hours. Large GPU win in the band at first reach; check memory on WebGL2 and mobile. Narrows native's lead. |
 | **E** | Spatial groups for non-overlapping siblings (Task 52 follow-up) | Days, mostly helps Fit; shared engine, so both hosts gain. |
-| **F** | Non-isolated clips (`push_clip_path` / `push_clip_rect`) | Low confidence: the band is CPU-bound and this moves work to encode; antialiased fringe pixels change; needs a `Painter` change. |
+| **F** | Non-isolated clips (`push_clip_path` / `push_clip_rect`) | Low confidence: the band is CPU-bound and this moves work to encode; antialiased fringe pixels change; needs a `Painter` change. Built for the desktop board on 2026-12-25 where the fringe stays the same, with less encode work than the layers cost: `docs/DESKTOP.md` "How it is built". |
 
 ## Ruled out
 
