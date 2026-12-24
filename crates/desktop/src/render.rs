@@ -34,7 +34,7 @@ impl Painter {
         egui.callback_resources.insert(picture);
         Self {
             egui,
-            board: BoardPainter::new(vello),
+            board: BoardPainter::new(&gpu.device, vello),
         }
     }
 
