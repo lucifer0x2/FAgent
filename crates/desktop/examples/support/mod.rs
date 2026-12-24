@@ -3,19 +3,19 @@ use fagent_storage::{BatchRequest, ImportAssetRequest, Storage};
 use serde_json::{json, Value};
 
 /// Six projects. `storefront` has a phone app of three detailed screens on its first page, a
-/// page of `screens` instance screens with an image, and a components page; the others are one
-/// or two plain screens. Returns the ID of `storefront`.
+/// page of `screens` instance screens with an image, and a components page; three are two plain
+/// screens and two have an empty page. Returns the ID of `storefront`.
 pub fn seed(storage: &Storage, screens: usize) -> String {
     let project = storage.create_project("storefront", "Storefront").unwrap();
     for (slug, name, fill) in [
         ("brand-kit", "Café kit", "#f3d9b1"),
         ("field-notes", "Field notes", "#dbe8d3"),
-        ("harbor", "Harbor", "#c9dcec"),
         ("night-train", "Night train", "#2b2745"),
-        ("tide-clock", "Tide clock", "#0f4c5c"),
     ] {
         small(storage, slug, name, fill);
     }
+    empty(storage, "harbor", "Harbor");
+    empty(storage, "tide-clock", "Tide clock");
     let (width, height) = (64u32, 64u32);
     let mut image = Vec::new();
     let mut encoder = png::Encoder::new(&mut image, width, height);
@@ -132,6 +132,17 @@ fn small(storage: &Storage, slug: &str, name: &str, fill: &str) {
     }
     let request: BatchRequest = serde_json::from_value(json!({
         "projectId":project.id(),"idempotencyKey":"seed","operations":operations
+    }))
+    .unwrap();
+    project.apply_batch(request).unwrap();
+}
+
+/// A project with a page and nothing on it.
+pub fn empty(storage: &Storage, slug: &str, name: &str) {
+    let project = storage.create_project(slug, name).unwrap();
+    let request: BatchRequest = serde_json::from_value(json!({
+        "projectId":project.id(),"idempotencyKey":"seed",
+        "operations":[node("main", "page", None, json!({"name":"Main"}))]
     }))
     .unwrap();
     project.apply_batch(request).unwrap();

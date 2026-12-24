@@ -40,18 +40,19 @@ pub const DANGER_SOFT: Color32 = rgb(0xfdecec);
 /// Corner radius of a floating card.
 pub const CARD_RADIUS: u8 = 16;
 
-/// The two shadows under a floating card, far one first.
+/// The two shadows under a floating card, far one first. The design's blurs are 30 and 4;
+/// egui's linear blur ends sooner than a Gaussian one, so it takes about 1.45 times as much.
 pub fn card_shadows() -> [Shadow; 2] {
     [
         Shadow {
             offset: [0, 10],
-            blur: 30,
+            blur: 44,
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0x22, 0x2d, 0x3e, 0x13),
         },
         Shadow {
             offset: [0, 2],
-            blur: 4,
+            blur: 6,
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0x1c, 0x26, 0x32, 0x0b),
         },

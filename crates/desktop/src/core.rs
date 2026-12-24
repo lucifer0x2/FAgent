@@ -3,6 +3,7 @@
 //! drive the same code.
 use crate::{
     backend::{Backend, Command, Live, Message},
+    recent::{self, Recent},
     render::{BoardView, Gpu, Painter},
     service::{ApplyError, Status},
     session::Session,
@@ -31,6 +32,7 @@ pub struct Core {
     running: bool,
     problem: Option<Problem>,
     projects: Option<Result<Vec<ProjectRef>, SourceError>>,
+    recent: Recent,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub ui: UiState,
@@ -50,6 +52,7 @@ impl Core {
         let session = Session::load(&config_dir);
         backend.send(Command::Start(Box::new(Draft::new(settings.clone()))));
         Self {
+            recent: Recent::load(&config_dir),
             config_dir,
             backend,
             status: Status::default(),
@@ -91,8 +94,11 @@ impl Core {
                 saved,
             } => {
                 self.status = status;
+                // The backend starts over on its new source, if it has one.
+                self.stop_cover();
                 if switched {
                     self.close_all(gpu.map(|(_, painter)| painter));
+                    self.ui.covers.clear();
                     self.running = true;
                     self.projects = None;
                 }
@@ -102,7 +108,20 @@ impl Core {
                 }
             }
             Message::Rejected(message) => self.failed(Problem::Rejected(message)),
-            Message::Projects(projects) => self.projects = Some(projects),
+            Message::Projects(projects) => {
+                if let Ok(projects) = &projects {
+                    self.ui.covers.listed(projects);
+                }
+                self.projects = Some(projects);
+            }
+            Message::Cover {
+                project,
+                cover,
+                last,
+            } => {
+                let now = Instant::now();
+                self.ui.covers.receive(&project, cover, last, now);
+            }
             Message::Snapshot {
                 project,
                 document,
@@ -223,6 +242,12 @@ impl Core {
     }
 
     pub fn open(&mut self, project: ProjectRef) {
+        let connection = Session::connection(&self.settings);
+        self.recent
+            .opened(&connection, &project.project_id, recent::now());
+        if let Err(error) = self.recent.save(&self.config_dir) {
+            eprintln!("recent projects: {error}");
+        }
         let index = self.position(&project.project_id).unwrap_or_else(|| {
             self.backend.send(Command::Open(project.project_id.clone()));
             self.tabs.push(Tab::new(project.project_id, project.name));
@@ -374,6 +399,7 @@ impl Core {
             tabs: &mut self.tabs,
             active: self.active,
             projects: self.projects.as_ref(),
+            opened: self.recent.on(&Session::connection(&self.settings)),
             status: &self.status,
             running: self.running,
             problem: self.problem.as_ref(),
@@ -382,7 +408,30 @@ impl Core {
             renderer,
             board,
         };
-        ui::build(ui, shell, actions)
+        let context = ui.ctx().clone();
+        let canvas = ui::build(ui, shell, actions);
+        self.make_covers(&context);
+        canvas
+    }
+
+    /// Has the covers made that the library shows, one at a time while it is in front.
+    fn make_covers(&mut self, context: &egui::Context) {
+        if self.active.is_some() || self.ui.settings.is_some() {
+            self.stop_cover();
+            return;
+        }
+        let now = Instant::now();
+        if let Some(request) = self.ui.covers.next(now) {
+            self.backend.send(Command::Cover(request));
+        } else if let Some(wait) = self.ui.covers.wait(now) {
+            context.request_repaint_after(wait);
+        }
+    }
+
+    fn stop_cover(&mut self) {
+        if self.ui.covers.stop() {
+            self.backend.send(Command::StopCover);
+        }
     }
 
     /// Draws the tab in front into the board texture. Returns true when it was put off.

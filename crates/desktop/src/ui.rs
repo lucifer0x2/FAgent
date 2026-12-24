@@ -6,6 +6,8 @@
 //! and the cards' rectangles in `layout`.
 use crate::{
     backend::Command,
+    covers::Covers,
+    recent::Opened,
     service::{ApplyError, Status},
     settings::Settings,
     source::{ProjectRef, SourceError},
@@ -14,6 +16,7 @@ use crate::{
 use egui::{Rect, TextureId};
 use std::path::PathBuf;
 
+mod backdrop;
 mod canvas;
 mod controls;
 mod fonts;
@@ -30,6 +33,7 @@ mod theme;
 mod topbar;
 mod widgets;
 
+pub use library::Order;
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -110,7 +114,10 @@ pub enum Tool {
 /// Shell state that no tab owns.
 #[derive(Default)]
 pub struct UiState {
+    /// What the library is filtered by.
     pub search: String,
+    pub order: Order,
+    pub covers: Covers,
     /// The settings page is in front while this is set.
     pub settings: Option<SettingsForm>,
     /// One-line messages shown until dismissed.
@@ -124,6 +131,8 @@ pub struct Shell<'a> {
     pub tabs: &'a mut [Tab],
     pub active: Option<usize>,
     pub projects: Option<&'a Result<Vec<ProjectRef>, SourceError>>,
+    /// When the projects of this connection were last opened here.
+    pub opened: &'a Opened,
     pub status: &'a Status,
     pub running: bool,
     pub problem: Option<&'a Problem>,
