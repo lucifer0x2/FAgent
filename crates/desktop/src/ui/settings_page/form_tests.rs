@@ -1,0 +1,197 @@
+use super::*;
+use crate::{lod::Preset, login::State};
+
+const HOME: &str = "/srv/people/someone";
+
+fn form(settings: &Settings) -> SettingsForm {
+    SettingsForm::with_folders(
+        settings,
+        State::Off,
+        Section::Connection,
+        Some(HOME.into()),
+        Some(Path::new(HOME).join(".fagent")),
+    )
+}
+
+fn root(text: &str, saved: &Settings) -> Result<Option<PathBuf>, String> {
+    let mut form = form(saved);
+    form.data_root = text.into();
+    form.draft(saved).map(|draft| draft.settings.data_root)
+}
+
+#[test]
+fn the_data_folder_reads_and_shows_the_home_directory_as_a_tilde() {
+    let saved = Settings::default();
+    assert_eq!(form(&saved).data_root, "~/.fagent");
+    // The default stays unsaved however it is written, and so does an empty field.
+    for text in [
+        "~/.fagent",
+        " ~/.fagent/ ",
+        "/srv/people/someone/.fagent",
+        "",
+    ] {
+        assert_eq!(root(text, &saved), Ok(None), "{text:?}");
+    }
+    assert_eq!(
+        root("~/designs", &saved),
+        Ok(Some("/srv/people/someone/designs".into()))
+    );
+    assert_eq!(
+        root("/srv/designs", &saved),
+        Ok(Some("/srv/designs".into()))
+    );
+    for text in ["designs", "~other/designs"] {
+        assert!(root(text, &saved).is_err(), "{text:?}");
+    }
+
+    let custom = Settings {
+        data_root: Some("/srv/people/someone/designs".into()),
+        ..Settings::default()
+    };
+    let mut form = form(&custom);
+    assert_eq!(form.data_root, "~/designs");
+    assert_eq!(form.draft(&custom).unwrap().settings, custom);
+    form.choose_folder(Path::new("/srv/people/someone/other"));
+    assert_eq!(form.data_root, "~/other");
+    assert_eq!(form.folder(), Path::new("/srv/people/someone/other"));
+    // What is half typed is no place to start a dialog from.
+    form.data_root = "oth".into();
+    assert_eq!(form.folder(), Path::new("/srv/people/someone/.fagent"));
+}
+
+#[test]
+fn an_unchanged_form_is_the_saved_settings_with_the_boards_level_of_detail() {
+    let saved = Settings::default();
+    let form = form(&saved);
+    // Changed in the zoom menu after the page opened.
+    let other = Preset::ALL.into_iter().find(|p| *p != saved.detail);
+    let now = Settings {
+        detail: other.unwrap(),
+        ..saved
+    };
+    let draft = form.draft(&now).unwrap();
+    assert_eq!(draft.settings, now);
+    assert!(draft.postgres_url.is_none() && draft.viewer_password.is_none());
+}
+
+#[test]
+fn only_fields_on_the_page_can_stop_an_apply() {
+    let saved = Settings::default();
+    let mut form = form(&saved);
+    form.port = "70000".into();
+    form.limits[0] = "many".into();
+    assert!(form.draft(&saved).err().unwrap().contains("port"));
+    // The database test does not need the port, and SQLite no limits.
+    assert_eq!(form.connection(&saved).unwrap().settings, saved);
+    form.settings.engine = Engine::Postgresql;
+    let error = form.connection(&saved).err().unwrap();
+    assert_eq!(error, "Connections must be a number from 1 to 32");
+    form.limits[0] = "8".into();
+    form.limits[2] = "9000".into();
+    let postgres = form.connection(&saved).unwrap().settings.postgres;
+    assert_eq!(
+        (postgres.pool_size, postgres.statement_timeout_ms),
+        (8, 9000)
+    );
+    form.data_root = "relative".into();
+    form.settings.mode = Mode::External;
+    form.settings.external_url = " https://viewer.example.com ".into();
+    let draft = form.draft(&saved).unwrap().settings;
+    assert_eq!(draft.external_url, "https://viewer.example.com");
+    assert_eq!((draft.mcp, draft.data_root), (saved.mcp, None));
+}
+
+#[test]
+fn typed_secrets_are_sent_only_when_they_apply() {
+    let mut saved = Settings {
+        engine: Engine::Postgresql,
+        ..Settings::default()
+    };
+    saved.postgres.url = "postgresql://design@db/fagent".into();
+    let mut form = form(&saved);
+    // The saved URL without its password is not a new one: the stored password stays in use.
+    assert!(form.draft(&saved).unwrap().postgres_url.is_none());
+    let typed = "postgresql://design:typed@db/fagent";
+    form.postgres_url = format!(" {typed} ");
+    form.viewer_password = "typed".into();
+    let draft = form.draft(&saved).unwrap();
+    assert_eq!(draft.postgres_url.as_deref(), Some(typed));
+    assert!(draft.viewer_password.is_none(), "for another mode");
+    form.settings.mode = Mode::External;
+    let draft = form.draft(&saved).unwrap();
+    assert_eq!(draft.viewer_password.as_deref(), Some("typed"));
+    assert!(draft.postgres_url.is_none(), "for another mode");
+}
+
+#[test]
+fn closing_tabs_needs_a_second_press_on_the_same_change() {
+    let saved = Settings::default();
+    let mut form = form(&saved);
+    let quiet = form.note(&saved, 2);
+    assert!(quiet.starts_with("Closing the window keeps FAgent running"));
+    form.settings.mode = Mode::External;
+    form.settings.external_url = "http://127.0.0.1:4000".into();
+    assert_eq!(
+        form.note(&saved, 2),
+        "Switching servers will close both project tabs after confirmation."
+    );
+    assert_eq!(form.note(&saved, 0), quiet, "nothing to close");
+
+    assert!(form.submit(&saved, 2).is_none());
+    assert_eq!(
+        form.note(&saved, 2),
+        "Switching servers will close 2 project tabs."
+    );
+    // Another server than the one asked about: the question starts again.
+    form.settings.external_url = "http://127.0.0.1:5000".into();
+    form.note(&saved, 2);
+    assert!(!form.is_confirming());
+    assert!(form.submit(&saved, 1).is_none());
+    assert_eq!(
+        form.note(&saved, 1),
+        "Switching servers will close 1 project tab."
+    );
+    form.keep_tabs();
+    assert!(!form.is_confirming());
+
+    assert!(form.submit(&saved, 3).is_none());
+    let sent = form.submit(&saved, 3).expect("the second press sends it");
+    assert_eq!(sent.draft.settings.external_url, "http://127.0.0.1:5000");
+    assert!(form.is_applying());
+    form.failed("No answer".into(), Vec::new());
+    assert!(!form.is_applying() && !form.is_confirming());
+
+    form.settings = saved.clone();
+    form.data_root = "/srv/designs".into();
+    assert_eq!(
+        form.note(&saved, 3),
+        "Changing the database will close all 3 project tabs after confirmation."
+    );
+}
+
+#[test]
+fn a_change_that_keeps_the_tabs_is_sent_at_once_with_the_login_switch() {
+    let saved = Settings::default();
+    let mut form = form(&saved);
+    form.settings.mcp.enabled = true;
+    let sent = form.submit(&saved, 2).unwrap();
+    assert!(sent.draft.settings.mcp.enabled);
+    assert_eq!(sent.login, None, "unchanged");
+    form.failed(String::new(), Vec::new());
+    form.launch_at_login = true;
+    assert_eq!(form.submit(&saved, 2).unwrap().login, Some(true));
+}
+
+#[test]
+fn an_answer_for_a_port_that_was_edited_is_dropped() {
+    let mut form = form(&Settings::default());
+    let answer = || Test::Port {
+        ok: false,
+        text: "Port 3847 is in use by FAgent 0.1.0".into(),
+    };
+    form.tested(answer());
+    assert_eq!(form.port_test, Tested::No);
+    form.port_test = Tested::Running;
+    form.tested(answer());
+    assert!(form.port_test.held_by_fagent());
+}

@@ -109,7 +109,7 @@ impl Default for PostgresSettings {
 
 /// Settings plus the secrets typed into the settings screen. The secrets are not `Debug` and
 /// are never serialized.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Draft {
     pub settings: Settings,
     /// A full PostgreSQL URL as typed; `None` keeps the stored one.
@@ -216,6 +216,31 @@ impl Draft {
             database,
             mcp: settings.mcp.enabled.then_some(settings.mcp.port),
         })
+    }
+
+    /// Applying this over `running` opens another database or server, which closes every tab.
+    /// The rules of [`crate::service::Service::apply`], known before it runs.
+    pub fn switches(&self, running: &Settings) -> bool {
+        let next = &self.settings;
+        if running.mode != next.mode {
+            return true;
+        }
+        let same_root = || {
+            let real = |root: PathBuf| root.canonicalize().unwrap_or(root);
+            running.root().map(real) == next.root().map(real)
+        };
+        match (next.mode, next.engine) {
+            (Mode::External, _) => {
+                let origin = |url: &str| parse_origin(url).ok().map(|url| url.origin());
+                self.viewer_password.is_some()
+                    || origin(&running.external_url) != origin(&next.external_url)
+            }
+            (Mode::Local, engine) if engine != running.engine => true,
+            (Mode::Local, Engine::Sqlite) => !same_root(),
+            (Mode::Local, Engine::Postgresql) => {
+                self.postgres_url.is_some() || running.postgres != next.postgres || !same_root()
+            }
+        }
     }
 
     fn postgres(&self, secrets: &dyn SecretStore) -> Result<PostgresTarget, String> {

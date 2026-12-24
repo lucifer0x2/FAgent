@@ -3,6 +3,8 @@
 //! drive the same code.
 use crate::{
     backend::{Backend, Command, Live, Message},
+    lod,
+    login::Login,
     render::{BoardView, Gpu, Painter},
     service::{ApplyError, Status},
     session::Session,
@@ -42,6 +44,16 @@ pub struct Core {
     clipboard: Option<String>,
     /// The window's inner size, for the next launch.
     pub window: Option<[f64; 2]>,
+    login: Login,
+    /// What the settings page's Apply still does once its settings run and are saved.
+    applying: Option<Applying>,
+}
+
+struct Applying {
+    /// Launch at login, when it changes.
+    login: Option<bool>,
+    /// The level of detail that was sent; the board may change it meanwhile.
+    detail: lod::Preset,
 }
 
 impl Core {
@@ -64,7 +76,15 @@ impl Core {
             settings,
             images: HashMap::new(),
             clipboard: None,
+            login: Login::unavailable("Not available in this run"),
+            applying: None,
         }
+    }
+
+    /// Lets the settings page change `login`. Without it the switch is disabled, so a test or
+    /// an isolated run never touches the user's login items.
+    pub fn with_login(self, login: Login) -> Self {
+        Self { login, ..self }
     }
 
     /// The project list as last read; `None` until the first answer.
@@ -150,13 +170,11 @@ impl Core {
         self.running = true;
         self.problem = None;
         match saved {
-            Some(Ok(settings)) => {
-                self.settings = *settings;
-                self.ui.settings = None;
-            }
+            Some(Ok(settings)) => self.saved(*settings),
             Some(Err(error)) => {
+                self.applying = None;
                 if let Some(form) = &mut self.ui.settings {
-                    form.failed(error);
+                    form.failed(error, Vec::new());
                 }
             }
             None => {}
@@ -164,13 +182,42 @@ impl Core {
         self.restore();
     }
 
+    fn saved(&mut self, settings: Settings) {
+        let now = self.settings.detail;
+        self.settings = settings;
+        let Some(Applying { login, detail }) = self.applying.take() else {
+            self.ui.settings = None;
+            return;
+        };
+        if now != detail {
+            self.settings.detail = now;
+            if let Err(error) = self.settings.save(&self.config_dir) {
+                let notice = format!("Settings could not be saved: {error}");
+                self.ui.notices.push(notice);
+            }
+        }
+        match (login.map(|on| self.login.set(on)), &mut self.ui.settings) {
+            // The settings run; only the login item is left to try again.
+            (Some(Err(error)), Some(form)) => form.failed(error, Vec::new()),
+            (Some(Err(error)), None) => self.ui.notices.push(error),
+            _ => self.ui.settings = None,
+        }
+    }
+
     fn failed(&mut self, problem: Problem) {
+        self.applying = None;
         let text = match &problem {
             Problem::Apply(error) => error.to_string(),
             Problem::Rejected(message) => message.clone(),
         };
         match &mut self.ui.settings {
-            Some(form) if form.is_applying() => form.failed(text),
+            Some(form) if form.is_applying() => {
+                let servers = match &problem {
+                    Problem::Apply(ApplyError::Locked { servers, .. }) => servers.clone(),
+                    _ => Vec::new(),
+                };
+                form.failed(text, servers);
+            }
             // At launch the project list explains what blocks it, unless something runs.
             _ if self.running => self.ui.notices.push(text),
             _ => {}
@@ -265,8 +312,14 @@ impl Core {
 
     pub fn act(&mut self, action: Action, painter: Option<&mut Painter>) {
         match action {
-            Action::Open(project) => self.open(project),
-            Action::Select(index) => self.active = index,
+            Action::Open(project) => {
+                self.ui.settings = None;
+                self.open(project);
+            }
+            Action::Select(index) => {
+                self.ui.settings = None;
+                self.active = index;
+            }
             Action::Close(index) => self.close(index, painter),
             Action::Reload(index) => {
                 if let Some(tab) = self.tabs.get_mut(index) {
@@ -275,7 +328,18 @@ impl Core {
                 }
             }
             Action::Send(command) => self.backend.send(command),
+            // The gear asks for the first section, and leaves the page it opened.
+            Action::Settings(Section::Connection) if self.ui.settings.is_some() => {
+                self.ui.settings = None;
+            }
             Action::Settings(section) => self.show_settings(section),
+            Action::Apply { draft, login } => {
+                self.applying = Some(Applying {
+                    login,
+                    detail: draft.settings.detail,
+                });
+                self.backend.send(Command::Apply(draft));
+            }
             Action::CopyMcpUrl => self.clipboard = self.status.mcp_url(),
             Action::Copy(text) => self.clipboard = Some(text),
             Action::ConnectTo(port) => {
@@ -297,11 +361,15 @@ impl Core {
 
     /// The path chosen for [`Action::Pick`], or `None` when the dialog was cancelled.
     pub fn picked(&mut self, pick: Pick, path: Option<PathBuf>) {
-        let Some(_path) = path else {
+        let Some(path) = path else {
             return;
         };
         match pick {
-            Pick::DataFolder(_) => {}
+            Pick::DataFolder(_) => {
+                if let Some(form) = &mut self.ui.settings {
+                    form.choose_folder(&path);
+                }
+            }
             Pick::Export(_) => {}
         }
     }
@@ -309,7 +377,10 @@ impl Core {
     pub fn show_settings(&mut self, section: Section) {
         match &mut self.ui.settings {
             Some(form) => form.focus(section),
-            None => self.ui.settings = Some(SettingsForm::new(&self.settings, section)),
+            None => {
+                let form = SettingsForm::new(&self.settings, self.login.state(), section);
+                self.ui.settings = Some(form);
+            }
         }
     }
 

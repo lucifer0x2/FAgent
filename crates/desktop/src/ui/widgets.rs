@@ -2,10 +2,11 @@
 //! through [`hit`], which gives it an accessible name, keyboard focus and a hand cursor.
 use super::{fonts, icons::Icon, theme};
 use egui::{
+    epaint::RectShape,
     pos2,
     text::{LayoutJob, TextWrapping},
-    vec2, Align, Color32, CornerRadius, FontId, Id, Painter, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, TextFormat, Ui, WidgetInfo,
+    vec2, Align, Color32, CornerRadius, FontId, Galley, Id, Painter, Pos2, Rect, Response, Role,
+    Sense, Shape, Stroke, StrokeKind, TextFormat, Ui, WidgetInfo,
 };
 
 /// Size, weight and color of one line of text.
@@ -61,10 +62,24 @@ pub fn label(painter: &Painter, rect: Rect, align: Align, text: &str, style: &Ty
         Align::Center => rect.center().x - galley.size().x / 2.0,
         Align::Max => rect.right() - galley.size().x,
     };
-    let at = pos2(x, rect.center().y - galley.size().y / 2.0);
+    let at = pos2(x, line_top(rect, &galley));
     let drawn = Rect::from_min_size(at, galley.size());
     painter.galley(at, galley, style.color);
     drawn
+}
+
+/// The top of `galley` centered in `rect`, with its baseline where the design's renderer has it:
+/// as in a browser, a font's ascent and descent and the space above them are whole points.
+pub fn line_top(rect: Rect, galley: &Galley) -> f32 {
+    let first = galley.rows.first();
+    let Some((row, glyph)) = first.and_then(|row| Some((row, row.glyphs.first()?))) else {
+        return rect.center().y - galley.size().y / 2.0;
+    };
+    let ascent = glyph.font_ascent.round();
+    let descent = (glyph.font_height - glyph.font_ascent).round();
+    let more_rows = galley.size().y - row.size.y;
+    let above = ((rect.height() - more_rows - ascent - descent) / 2.0).floor();
+    rect.top() + above + ascent - glyph.pos.y
 }
 
 /// The width `text` takes on one line.
@@ -80,17 +95,21 @@ pub fn icon(painter: &Painter, center: Pos2, icon: Icon, size: f32, color: Color
 
 /// The surface of a floating card, with its shadows and hairline.
 pub fn card(painter: &Painter, rect: Rect) {
+    painter.add(card_shape(rect));
+}
+
+/// The surface alone, for a card whose height is known only after its content.
+pub fn card_shape(rect: Rect) -> Shape {
     let radius = CornerRadius::same(theme::CARD_RADIUS);
-    for shadow in theme::card_shadows() {
-        painter.add(shadow.as_shape(rect, radius));
-    }
-    painter.rect(
+    let surface = RectShape::new(
         rect,
         radius,
         theme::CARD,
         theme::card_outline(),
         StrokeKind::Outside,
     );
+    let shadows = theme::card_shadows().map(|shadow| shadow.as_shape(rect, radius).into());
+    Shape::Vec(shadows.into_iter().chain([surface.into()]).collect())
 }
 
 /// A floating card over the board: draws the surface, keeps the pointer and the wheel from
@@ -247,8 +266,11 @@ pub fn switch(ui: &mut Ui, at: Pos2, on: &mut bool, name: &str) -> bool {
     let track = theme::OFF.lerp_to_gamma(theme::ACCENT, t);
     ui.painter().rect_filled(rect, 11.0, track);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+    let thumb = Rect::from_center_size(pos2(x, rect.center().y), vec2(16.0, 16.0));
     ui.painter()
-        .circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
+        .add(theme::thumb_shadow().as_shape(thumb, CornerRadius::same(8)));
+    ui.painter()
+        .circle_filled(thumb.center(), 8.0, Color32::WHITE);
     clicked
 }
 
@@ -273,9 +295,9 @@ pub fn segmented(
         let front = index == selected;
         response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, front, *option));
         if front {
-            let shadow = theme::card_shadows()[1];
-            ui.painter().add(shadow.as_shape(segment, 7));
-            ui.painter().rect_filled(segment, 7.0, theme::CARD);
+            let shadow = theme::segment_shadow();
+            ui.painter().add(shadow.as_shape(segment, 8));
+            ui.painter().rect_filled(segment, 8.0, theme::CARD);
         }
         let color = if front { theme::ACCENT } else { theme::MUTED };
         label(
@@ -310,11 +332,12 @@ pub fn text_field(
     options: Field<'_>,
 ) -> Response {
     let painter = ui.painter().clone();
-    let radius = 9.0;
+    let radius = 8.0;
     painter.rect_filled(rect, radius, theme::CARD);
+    // 12 points inside the border, and half a point up as in [`label`].
     let inner = Rect::from_min_max(
-        rect.min + vec2(12.0, 0.0),
-        rect.max - vec2(12.0 + options.right, 0.0),
+        rect.min + vec2(13.0, 0.0),
+        rect.max - vec2(13.0 + options.right, 1.0),
     );
     let edit = egui::TextEdit::singleline(text)
         .id_salt(("field", name))

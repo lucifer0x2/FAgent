@@ -1,6 +1,6 @@
 //! The app shell drawn offscreen: the same state, UI and renderer as the window, on synthetic
 //! projects in a temporary data root, saved as PNG files to look at. It opens no window, no
-//! tray and no port.
+//! tray and no server.
 //!
 //! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [name…]`
 mod support;
@@ -8,6 +8,7 @@ mod support;
 use fagent_desktop::{
     backend::{Backend, Message, Notify},
     core::Core,
+    login::{Login, State, System},
     render::{instance, Gpu, Painter},
     secrets::MemorySecrets,
     service::Service,
@@ -25,13 +26,21 @@ const POINTS: [f32; 2] = [1440.0, 900.0];
 const SCALE: f32 = 2.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// The smallest window the app allows.
+const SMALL: [f32; 2] = [980.0, 600.0];
+
 struct Window {
+    points: [f32; 2],
     core: Core,
     messages: mpsc::Receiver<Message>,
     context: egui::Context,
     gpu: Gpu,
     painter: Painter,
     target: wgpu::Texture,
+    /// Input for the next frame.
+    events: Vec<egui::Event>,
+    /// What a screen reader gets from the last frame.
+    tree: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Window {
@@ -47,28 +56,30 @@ impl Window {
         let gpu = Gpu::new(instance(), None).expect("a GPU");
         let context = egui::Context::default();
         ui::install(&context);
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("snapshot"),
-            size: wgpu::Extent3d {
-                width: (POINTS[0] * SCALE) as u32,
-                height: (POINTS[1] * SCALE) as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        context.enable_accesskit();
+        let target = target(&gpu, POINTS);
+        // A folder of its own: the switch works here and starts nothing.
+        let login = Login::new(
+            System::Xdg,
+            &config.join("autostart"),
+            Path::new("/fagent-desktop"),
+        );
         Self {
-            core: Core::new(backend, config.to_path_buf(), settings),
+            points: POINTS,
+            core: Core::new(backend, config.to_path_buf(), settings).with_login(login),
             messages,
             context,
             painter: Painter::new(&gpu, FORMAT),
             gpu,
             target,
+            events: Vec::new(),
+            tree: None,
         }
+    }
+
+    fn resize(&mut self, points: [f32; 2]) {
+        self.points = points;
+        self.target = target(&self.gpu, points);
     }
 
     /// One turn of the window's loop: messages, one egui pass, the board, the shell.
@@ -79,7 +90,11 @@ impl Window {
         }
         self.core.load();
         let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, POINTS.into())),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                self.points.into(),
+            )),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -106,6 +121,51 @@ impl Window {
         for action in actions {
             self.core.act(action, Some(&mut self.painter));
         }
+        self.tree = output.platform_output.accesskit_update;
+    }
+
+    /// Presses and releases the primary button at a point of the window.
+    fn click(&mut self, x: f32, y: f32) {
+        let pos = egui::pos2(x, y);
+        self.events.push(egui::Event::PointerMoved(pos));
+        self.frame();
+        for pressed in [true, false] {
+            self.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.frame();
+        }
+        self.events.push(egui::Event::PointerGone);
+        self.frame();
+    }
+
+    /// Clicks the control with this accessible name.
+    fn press(&mut self, name: &str) {
+        self.frame();
+        self.frame();
+        let tree = self.tree.as_ref().expect("an accessibility tree");
+        let named = tree.nodes.iter().map(|(_, node)| node);
+        let found = named
+            .filter(|node| node.label() == Some(name))
+            .find_map(|node| node.bounds());
+        let at = found.unwrap_or_else(|| panic!("no control named {name:?}"));
+        self.click(
+            ((at.x0 + at.x1) / 2.0) as f32,
+            ((at.y0 + at.y1) / 2.0) as f32,
+        );
+    }
+
+    /// Opens the settings page on `settings` instead of the running ones.
+    fn form(&mut self, settings: &Settings) {
+        let form = SettingsForm::new(settings, State::Off, Section::Connection);
+        self.core.ui.settings = Some(form);
+    }
+
+    fn scroll_to(&mut self, section: Section) {
+        self.core.show_settings(section);
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Core) -> bool) {
@@ -176,8 +236,25 @@ impl Window {
     }
 }
 
+fn target(gpu: &Gpu, [width, height]: [f32; 2]) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("snapshot"),
+        size: wgpu::Extent3d {
+            width: (width * SCALE) as u32,
+            height: (height * SCALE) as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
 /// What `main` can draw; name some after the directory to draw only those.
-const SHOTS: [&str; 9] = [
+const SHOTS: [&str; 15] = [
     "library",
     "first-launch",
     "board",
@@ -186,6 +263,12 @@ const SHOTS: [&str; 9] = [
     "settings",
     "settings-postgres",
     "settings-external",
+    "settings-mcp-off",
+    "settings-port-taken",
+    "settings-confirm",
+    "settings-failed",
+    "settings-small",
+    "settings-login-off",
     "locked",
 ];
 
@@ -221,6 +304,18 @@ fn main() {
         window.save(path("first-launch"));
         window.core.quit();
     }
+    if wanted("settings-mcp-off") {
+        let none = Settings {
+            data_root: Some(dir.path().join("none")),
+            ..Settings::default()
+        };
+        let mut window = Window::open(&dir.path().join("off"), none);
+        window.until("the database opens", listed);
+        // Shows the default folder; nothing opens it.
+        window.form(&Settings::default());
+        window.save(path("settings-mcp-off"));
+        window.core.quit();
+    }
 
     let mut window = Window::open(&config, settings.clone());
     window.until("the database opens", listed);
@@ -243,42 +338,93 @@ fn main() {
     window.core.tabs[tab].select(Some("details-metric-1-value".into()));
     window.core.tabs[tab].focus("details-metric-1-value".into());
     window.save_if(wanted("layers"), path("layers"));
-    window.core.show_settings(Section::Connection);
-    window.save_if(wanted("settings"), path("settings"));
-    window.core.ui.settings = None;
-    for (name, settings) in [
-        (
-            "settings-postgres",
-            Settings {
-                engine: Engine::Postgresql,
-                ..settings.clone()
-            },
-        ),
-        (
-            "settings-external",
-            Settings {
-                mode: Mode::External,
-                external_url: "https://viewer.example.com".into(),
-                ..settings.clone()
-            },
-        ),
-    ] {
-        let form = SettingsForm::new(&settings, Section::Connection);
-        window.core.ui.settings = Some(form);
-        window.save_if(wanted(name), path(name));
-        window.core.ui.settings = None;
-    }
+    settings_page(&mut window, &settings, &wanted, &path);
 
-    if wanted("locked") {
+    if wanted("locked") || wanted("settings-failed") {
         // A second app on the same root meets the lock of the first.
         let mut blocked = Window::open(&dir.path().join("other"), settings);
         blocked.until("the lock is reported", |core| {
             !core.is_local() && core.is_blocked()
         });
-        blocked.save(path("locked"));
+        blocked.save_if(wanted("locked"), path("locked"));
+        blocked.core.show_settings(Section::Database);
+        blocked.press("Apply changes");
+        blocked.until("the lock is reported again", |core| {
+            let form = core.ui.settings.as_ref();
+            form.is_some_and(|form| !form.is_applying())
+        });
+        blocked.save_if(wanted("settings-failed"), path("settings-failed"));
         blocked.core.quit();
     }
     window.core.quit();
+}
+
+/// The settings page over the open tabs of `window`, in the states a user can bring it to.
+fn settings_page(
+    window: &mut Window,
+    settings: &Settings,
+    wanted: &dyn Fn(&str) -> bool,
+    path: &dyn Fn(&str) -> PathBuf,
+) {
+    // A port that is taken, by this process.
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut served = settings.clone();
+    served.mcp.enabled = true;
+    let mut taken = served.clone();
+    taken.mcp.port = held.local_addr().unwrap().port();
+    let postgres = Settings {
+        engine: Engine::Postgresql,
+        ..settings.clone()
+    };
+    let mut external = Settings {
+        mode: Mode::External,
+        external_url: "https://viewer.example.com".into(),
+        ..settings.clone()
+    };
+
+    if wanted("settings") {
+        // As if its MCP server ran: this example opens no port.
+        let running = window.core.status.clone();
+        window.core.status.listener = Some(format!("http://127.0.0.1:{}", served.mcp.port));
+        window.form(&served);
+        window.save(path("settings"));
+        window.core.status = running;
+    }
+    if wanted("settings-postgres") {
+        window.form(&postgres);
+        window.press("Limits");
+        window.scroll_to(Section::Database);
+        window.save(path("settings-postgres"));
+    }
+    if wanted("settings-external") {
+        window.form(&external);
+        window.save(path("settings-external"));
+    }
+    if wanted("settings-port-taken") {
+        window.form(&taken);
+        window.press("Test port");
+        window.save(path("settings-port-taken"));
+    }
+    if wanted("settings-confirm") {
+        external.external_url = "http://viewer.example.com".into();
+        window.form(&external);
+        window.press("Apply changes");
+        window.save(path("settings-confirm"));
+    }
+    if wanted("settings-small") {
+        window.resize(SMALL);
+        window.form(&postgres);
+        window.scroll_to(Section::Database);
+        window.save(path("settings-small"));
+        window.resize(POINTS);
+    }
+    if wanted("settings-login-off") {
+        let login = State::Unavailable("Not supported on this system yet".into());
+        let form = SettingsForm::new(settings, login, Section::Connection);
+        window.core.ui.settings = Some(form);
+        window.save(path("settings-login-off"));
+    }
+    window.core.ui.settings = None;
 }
 
 /// The database is open and its projects are read.

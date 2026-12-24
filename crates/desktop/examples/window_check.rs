@@ -6,7 +6,7 @@
 mod support;
 
 use fagent_desktop::{
-    app::{self, AppCommand, UserEvent},
+    app::{self, AppCommand, Launch, UserEvent},
     backend::{Backend, Notify},
     board::Camera,
     core::Core,
@@ -23,7 +23,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winit::event_loop::EventLoop;
 
 fn main() {
     let screens = std::env::args().nth(1).map_or(9, |n| n.parse().unwrap());
@@ -58,7 +57,7 @@ fn main() {
     };
     session.save(&config).unwrap();
 
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().unwrap();
+    let event_loop = app::event_loop(Launch::Window).unwrap();
     let proxy = event_loop.create_proxy();
     let script = event_loop.create_proxy();
     let notify: Notify = Arc::new(move |message| {
@@ -90,7 +89,7 @@ fn main() {
         let _ = script.send_event(UserEvent::Command(AppCommand::Quit));
         ok
     });
-    let core = app::run(event_loop, core).unwrap();
+    let core = app::run(event_loop, core, Launch::Window).unwrap();
     assert!(steps.join().unwrap(), "the port closed while the app ran");
 
     let tab = &core.tabs[0];
