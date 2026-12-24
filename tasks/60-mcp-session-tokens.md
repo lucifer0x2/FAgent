@@ -1,6 +1,6 @@
 # Task 60 — Fewer tokens per MCP design session
 
-**Status:** Ready to assign (phases 1–3). Phase 4 needs the user's scope approval first. Not started.
+**Status:** Phases 1–3 and a second round done on 2026-12-25 (PR #27, see "Results"). Open: phase 4 (needs the user's scope approval), the benchmark with 3–5 real runs, and the phase 2 check in Claude Code.
 **Replaces:** items 22b (only the size cap, for exports) and 22c of [Task 22](22-design-token-efficiency.md).
 **Order:** phases 1 → 2 → 3 → 4, one PR per phase. Phases 1 and 3 edit the same texts, so never run them at once.
 **Owned scope:** `crates/server` (`instructions.rs`, `projects.rs`, `export/`, `mcp.rs`, `schemas/`, `ocd/apply.rs`, `props_doc*`, `capabilities.rs`, `resources.rs`, `skills/`), `crates/storage/src/backend/handle/inbox.rs`, tests, `docs/SERVER.md`, `docs/NATIVE-RUNTIME.md`. Phase 4 lists its own scope once approved.
@@ -119,3 +119,46 @@ separate a real gain from noise.
 
 Out of scope: the `apply_batch` schema (6.5 KB), the size of `get_design_context` and `get_subtree`
 results, `render_frame` previews and node crops, client-side session habits.
+
+## Results — 2026-12-25
+
+| | Before | Now |
+| --- | --- | --- |
+| Connect text | 11,545 characters | under 4,096, pinned |
+| `author-frame.md` + `ocd.md` + `props.md` | | −49 % |
+| `capabilities` | 13,807 B | 6,440 B |
+| Discovery workflow | 104,970 B | about 86,900 B, cap 87,048 |
+| `tools/list` | 32,407 B | 32,160 B, with one more tool |
+
+Phase 2, AC 4: Codex CLI as a real client read a random number out of the preview in the same call.
+Claude Code is not checked.
+
+**Second round.** Five studies of recorded sessions and one adversarial review looked for what still
+costs tokens after phases 1–3. A model call re-reads 100–140 K tokens of context, so a call saved is
+worth more than text saved. Built:
+
+- `nodeFormat:"ocd"` for `get_design_context` and `get_outline`: −71 % on three contexts. Tests
+  rebuild the object form from the text.
+- One call where there were several: `waitMs` while viewports resolve and when a render is enqueued,
+  `inspect_layout` of a whole frame, `preview` on `apply_batch` and `apply_batch_file`.
+- A preview says which text it shows cut off. A failed batch tells up to 8 independent errors.
+- Lists that grow with the design: `changedCount` and `collateralIds` above 20 changed nodes, shared
+  ancestors in `find_nodes`, viewport text lines that are equal said once.
+- `read_guide` returns the resources to agents whose client cannot read them.
+
+Not built: predictable generated IDs (they can collide and they invite guessing), TOON or YAML
+results (smaller than JSON, larger than OCD, and one more syntax to learn).
+
+**Measured** by replaying one scripted session, three screens and then HTML from them, against the
+server before and after. Tokens of images, HTML and thinking are estimates.
+
+| | Before | Now |
+| --- | --- | --- |
+| Model calls | 21 | 18 |
+| New input tokens | 113 K | 55 K |
+| All tokens, re-reads included | 1.51 M | 0.75 M |
+| Weighted by price | 397 K | 247 K |
+| Checking three screens | 5 rounds, 20 tool calls | 2 rounds, 7 tool calls |
+
+A script always makes the best next call, so real sessions will save less. The 3–5 real runs per
+tool above are still to do.
