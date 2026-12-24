@@ -188,6 +188,14 @@ Manual on macOS (record in `docs/DESKTOP.md`): C0 → C1 → C5 → C2 by hand, 
 - Turning MCP on or off, changing its port, or switching to/from External mode restarts `AppState`.
 - PostgreSQL is managed by the user: Apply opens it like `fagent-server`; no cross-process live updates.
 
+## Shell design (user, 2026-12-24)
+
+- The shell follows the owner's design; it replaces the first look of phase 3.
+- Floating cards have a fixed size in proportion to the window; what overflows scrolls inside the card.
+- No All pages view for now; a page shows all its frames.
+- Layers open one level at a time. Selecting on the board opens the layers card to the node; clicking a layer moves the view there.
+- The selection outline is a plain rectangle on the node's edge, as in the web viewer.
+
 ## Open questions (do not block phases 0–3)
 
 - Two tabs on the same project (for example two pages side by side): wanted later?
