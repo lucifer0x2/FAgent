@@ -280,3 +280,76 @@ fn no_file_holds_a_password_that_was_typed_into_an_address() {
     assert_eq!(edited.postgres.url, "postgres://design@db/x");
     assert_eq!(edited.external_url, "");
 }
+
+/// Reads like a keychain and refuses every change.
+struct Denied(MemorySecrets);
+
+impl SecretStore for Denied {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        self.0.get(key)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("Denied".into())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("Denied".into())
+    }
+}
+
+#[test]
+fn settings_and_their_secret_are_saved_together_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let denied = Denied(MemorySecrets::default());
+    let refused = |draft: Draft| draft.commit(dir.path(), &denied).unwrap_err();
+    // Before the first save there is no file, and there is none after it failed.
+    assert_eq!(refused(postgres_draft()), "Denied, so nothing was changed");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let file = dir.path().join(FILE);
+    let before = r#"{"mcp": {"port": 4000}, "later": 1}"#;
+    std::fs::write(&file, before).unwrap();
+    let no_password = Draft {
+        postgres_url: Some(REDACTED.into()),
+        ..postgres_draft()
+    };
+    let external = Draft {
+        viewer_password: Some("open sesame".into()),
+        ..Draft::new(Settings {
+            mode: Mode::External,
+            external_url: "https://viewer.example".into(),
+            ..Settings::default()
+        })
+    };
+    for draft in [postgres_draft(), no_password, external] {
+        assert_eq!(refused(draft), "Denied, so nothing was changed");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+    // Without a typed secret the store is not asked.
+    let plain = Draft::new(Settings::default());
+    assert!(plain.commit(dir.path(), &denied).is_ok());
+}
+
+/// The library keeps its covers and what was opened by this name.
+#[test]
+fn a_typed_database_has_its_own_name_before_it_is_saved() {
+    use crate::session::Session;
+    let running = Settings {
+        engine: Engine::Postgresql,
+        postgres: PostgresSettings {
+            url: "postgresql://design@one.example/fagent".into(),
+            ..PostgresSettings::default()
+        },
+        ..Settings::default()
+    };
+    let draft = Draft {
+        postgres_url: Some("postgresql://design:hunter2@two.example/fagent".into()),
+        ..Draft::new(running.clone())
+    };
+    let saved = draft.saved().unwrap();
+    assert_eq!(saved.postgres.url, "postgresql://design@two.example/fagent");
+    let name = Session::connection(&saved);
+    assert_ne!(name, Session::connection(&running));
+    let dir = tempfile::tempdir().unwrap();
+    let committed = draft.commit(dir.path(), &MemorySecrets::default()).unwrap();
+    assert_eq!(name, Session::connection(&committed));
+}

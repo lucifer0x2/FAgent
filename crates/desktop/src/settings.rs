@@ -8,7 +8,7 @@ use crate::{
     source::parse_origin,
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path, path::PathBuf, time::Duration};
+use std::{fs, io, path::Path, path::PathBuf, time::Duration};
 
 mod postgres_url;
 
@@ -110,8 +110,8 @@ impl Default for PostgresSettings {
     }
 }
 
-/// Settings plus the secrets typed into the settings screen. The secrets are not `Debug` and
-/// are never serialized.
+/// Settings plus the secrets typed into the settings screen; only the one of the mode in use
+/// counts. The secrets are not `Debug` and are never serialized.
 #[derive(Clone, Default, PartialEq)]
 pub struct Draft {
     pub settings: Settings,
@@ -242,31 +242,71 @@ impl Draft {
         })
     }
 
-    /// Stores the typed secrets, then the settings without them. Returns what was saved.
-    pub fn commit(mut self, dir: &Path, secrets: &dyn SecretStore) -> Result<Settings, String> {
-        if let Some(url) = self.postgres_url.take() {
-            let (redacted, secret) = redact_postgres(&url)?;
-            if secret {
-                secrets.set(secrets::POSTGRES_URL, url.trim())?;
-            } else {
-                secrets.delete(secrets::POSTGRES_URL)?;
-            }
-            self.settings.postgres.url = redacted;
+    /// What the settings are once this runs: they name the typed database or server, without
+    /// a password.
+    pub fn saved(&self) -> Result<Settings, String> {
+        let mut settings = self.settings.clone();
+        if let (Mode::Local, Some(url)) = (settings.mode, &self.postgres_url) {
+            settings.postgres.url = redact_postgres(url)?.0;
         }
-        if let Some(password) = self.viewer_password.take() {
-            let origin = parse_origin(&self.settings.external_url).map_err(|e| e.message)?;
-            let key = secrets::viewer_password(&origin.origin().ascii_serialization());
-            if password.is_empty() {
-                secrets.delete(&key)?;
-            } else {
-                secrets.set(&key, &password)?;
-            }
-        }
-        self.settings = self.settings.without_secrets();
-        self.settings
-            .save(dir)
-            .map_err(|error| format!("Settings could not be saved: {error}"))?;
-        Ok(self.settings)
+        Ok(settings.without_secrets())
+    }
+
+    /// The key of the secret typed for this mode, and its value; `None` removes the stored one.
+    fn secret(&self) -> Result<Option<(String, Option<String>)>, String> {
+        Ok(
+            match (
+                self.settings.mode,
+                &self.postgres_url,
+                &self.viewer_password,
+            ) {
+                (Mode::Local, Some(url), _) => {
+                    let (_, secret) = redact_postgres(url)?;
+                    let full = secret.then(|| url.trim().to_owned());
+                    Some((secrets::POSTGRES_URL.into(), full))
+                }
+                (Mode::External, _, Some(password)) => {
+                    let origin =
+                        parse_origin(&self.settings.external_url).map_err(|e| e.message)?;
+                    let key = secrets::viewer_password(&origin.origin().ascii_serialization());
+                    let password = Some(password.clone()).filter(|password| !password.is_empty());
+                    Some((key, password))
+                }
+                _ => None,
+            },
+        )
+    }
+
+    /// Saves the settings and the typed secret: both, or neither with the reason. Returns what
+    /// was saved.
+    pub fn commit(self, dir: &Path, secrets: &dyn SecretStore) -> Result<Settings, String> {
+        let (settings, secret) = (self.saved()?, self.secret()?);
+        let file = dir.join(FILE);
+        let unwritten =
+            |error| format!("The settings could not be saved, so nothing was changed: {error}");
+        let before = files::read_bytes(&file).map_err(unwritten)?;
+        settings.save(dir).map_err(unwritten)?;
+        // Last, because the user may be asked for it and refuse: the file is put back without
+        // asking anybody.
+        let stored = match secret {
+            Some((key, Some(value))) => secrets.set(&key, &value),
+            Some((key, None)) => secrets.delete(&key),
+            None => Ok(()),
+        };
+        let Err(error) = stored else {
+            return Ok(settings);
+        };
+        let back = match before {
+            Some(bytes) => files::write_bytes(&file, &bytes),
+            None => fs::remove_file(&file),
+        };
+        Err(match back {
+            Ok(()) => format!("{error}, so nothing was changed"),
+            Err(back) => format!(
+                "{error}. The old connection runs on, but the next launch uses the new one: \
+                 {FILE} could not be put back ({back})"
+            ),
+        })
     }
 }
 

@@ -7,7 +7,7 @@ use fagent_desktop::{
     backend::{Backend, Command, Live, Message, Notify, Test},
     board::{Area, Camera},
     secrets::MemorySecrets,
-    service::Status,
+    service::{Applied, Status},
     session::{SavedTab, Session},
     settings::{Draft, Settings},
     source::ProjectRef,
@@ -65,17 +65,15 @@ impl App {
         match message {
             Message::Applied {
                 result,
-                switched,
                 status,
                 saved,
             } => {
-                result.unwrap();
                 self.status = status;
-                if switched {
+                if result.unwrap() == Applied::Switched {
                     self.tabs.clear();
                 }
                 if let Some(saved) = saved {
-                    self.settings = *saved.unwrap();
+                    self.settings = *saved;
                 }
             }
             Message::Projects(projects) => self.projects = projects.unwrap(),
