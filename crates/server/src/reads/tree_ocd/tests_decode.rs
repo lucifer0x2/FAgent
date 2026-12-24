@@ -11,11 +11,17 @@ pub struct Read {
     pub nodes: Vec<Value>,
     pub tokens: BTreeMap<String, Value>,
     pub styles: BTreeMap<String, Value>,
+    /// Tokens and styles without a line, by ID, from the arrays beside the source.
+    elsewhere: BTreeMap<(&'static str, String), Value>,
+    /// The theme of the read.
+    theme: String,
     /// `// =value theme=value` of each token; the key of the first is empty.
     values: BTreeMap<String, BTreeMap<String, Value>>,
     /// `bounds` and `lines` of virtual children by ID.
     pub virtual_children: BTreeMap<String, Value>,
     pub pages: Vec<String>,
+    /// The printed children of each node, in the order their lines and `index=` give.
+    pub children: BTreeMap<String, Vec<String>>,
 }
 
 /// Splits a line at the `//` that starts its comment: outside strings, after a space.
@@ -87,7 +93,16 @@ pub fn read(pages: &[Value]) -> Read {
     let viewports = pages[0]["computed"]["viewports"]
         .as_array()
         .map_or(0, Vec::len);
-    let mut out = Read::default();
+    let mut out = Read {
+        theme: theme.to_owned(),
+        ..Read::default()
+    };
+    for field in ["tokens", "styles"] {
+        for item in all(pages, field) {
+            let id = item["id"].as_str().unwrap().to_owned();
+            out.elsewhere.insert((field, id), item);
+        }
+    }
     for page in pages {
         assert_eq!(page["nodeFormat"], "ocd-v1");
         // Nothing is open at the start of a page: each one nests on its own.
@@ -115,11 +130,16 @@ pub fn read(pages: &[Value]) -> Read {
                 continue;
             }
             let parent = open.last().map(|(id, _)| id.clone());
-            let (id, kind, props) = node(statement);
+            let (id, kind, props, index) = node(statement);
             if kind == "page" && !outline {
                 out.pages.push(id.clone());
+                assert_eq!(index, None);
                 open.push((id, theme.into()));
                 continue;
+            }
+            if let Some(parent) = &parent {
+                let siblings = out.children.entry(parent.clone()).or_default();
+                siblings.insert(index.unwrap_or(siblings.len()), id.clone());
             }
             let own = props["theme"].as_str().map(str::to_owned);
             let theme = named.or(own).unwrap_or(outer);
@@ -172,9 +192,9 @@ pub fn all(pages: &[Value], field: &str) -> Vec<Value> {
     lists.flatten().cloned().collect()
 }
 
-/// ID, kind and authored props of one node line. Under `@in` the compiler adds no default, so
+/// ID, kind, authored props and `index=` of one node line. Under `@in` the compiler adds no default, so
 /// these are the props as written.
-fn node(statement: &str) -> (String, String, Value) {
+fn node(statement: &str) -> (String, String, Value, Option<usize>) {
     let (head, rest) = statement.split_once(' ').unwrap_or((statement, ""));
     let (word, id) = head.split_once('#').unwrap();
     let source = match word {
@@ -189,6 +209,7 @@ fn node(statement: &str) -> (String, String, Value) {
         id.into(),
         op["kind"].as_str().unwrap().into(),
         op["props"].clone(),
+        op["index"].as_u64().map(|at| at as usize),
     )
 }
 
@@ -226,22 +247,35 @@ impl Read {
         }
     }
 
-    /// A token's literal at `theme`: from its comment when it has one, else from its line.
+    /// A token's literal at `theme`: from its comment when it has one, else from its line. A
+    /// token in its JSON form has its value at the theme of the read, else that of its branch.
     pub fn token(&self, id: &str, theme: &str) -> Value {
-        let values = &self.values[id];
-        if let Some(value) = values.get(theme).or(values.get("")) {
+        let elsewhere = self.elsewhere.get(&("tokens", id.to_owned()));
+        if let Some(value) = elsewhere.filter(|_| theme == self.theme) {
+            return value["resolvedValue"].clone();
+        }
+        let values = self.values.get(id);
+        if let Some(value) = values.and_then(|v| v.get(theme).or(v.get(""))) {
             return value.clone();
         }
-        let value = &self.tokens[id]["value"];
+        let value = &elsewhere.unwrap_or_else(|| &self.tokens[id])["value"];
         let branch = match value.get("default") {
             Some(default) => value["themes"].get(theme).unwrap_or(default),
             None => value,
         };
+        if let Some(target) = branch["aliasId"].as_str().filter(|_| elsewhere.is_some()) {
+            return self.token(target, theme);
+        }
         assert!(
             !branch.is_object(),
             "{id} at {theme} is an alias without a value"
         );
         branch.clone()
+    }
+
+    fn style(&self, id: &str) -> &Value {
+        let elsewhere = self.elsewhere.get(&("styles", id.to_owned()));
+        elsewhere.unwrap_or_else(|| &self.styles[id])
     }
 
     fn resolve(&self, mut node: Value, fonts: &[Value]) -> Value {
@@ -252,7 +286,7 @@ impl Read {
         let theme = node["effectiveTheme"].as_str().unwrap();
         let mut props = Map::new();
         if let Some(id) = node["props"]["styleId"].as_str() {
-            let style = &self.styles[id];
+            let style = self.style(id);
             match style["kind"] == "fill" {
                 true => _ = props.insert("fill".into(), style["value"].clone()),
                 false => props.extend(style["value"].as_object().unwrap().clone()),
@@ -275,10 +309,14 @@ impl Read {
             let face = fonts
                 .iter()
                 .find(|f| f["family"] == *family && f["weight"] == weight && f["style"] == style);
-            let face = face.unwrap()["id"].clone();
-            props.insert("fontId".into(), face);
+            // A filter may have hidden the weight; the comment then names the face.
+            if let Some(face) = face {
+                props.insert("fontId".into(), face["id"].clone());
+            }
         }
+        // `null`: unset, whatever the line gives.
         props.extend(node["resolvedProps"].as_object().unwrap().clone());
+        props.retain(|_, value| !value.is_null());
         node["resolvedProps"] = Value::Object(props);
         node
     }
@@ -288,7 +326,7 @@ impl Read {
             return self.token(id, theme);
         }
         if let Some(id) = value["styleId"].as_str() {
-            return self.literal(&self.styles[id]["value"], theme);
+            return self.literal(&self.style(id)["value"], theme);
         }
         match value {
             Value::Object(o) => {

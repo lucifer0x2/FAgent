@@ -78,7 +78,8 @@ impl Writer<'_> {
             facts.extend(self.bounds(&node.id));
         }
         facts.extend(self.resolved(placed, &shown));
-        let (text, item) = match print::node(node, &shown, parent) {
+        let line = print::node(node, &shown, parent, placed.index);
+        let (text, item) = match line {
             Some(line) => (commented(line, facts), None),
             None => (
                 super::elsewhere(&node.id),
@@ -110,7 +111,7 @@ impl Writer<'_> {
             .req
             .properties
             .as_ref()
-            .filter(|_| !placed.definition)
+            .filter(|_| !placed.complete)
         {
             let instance = placed.node.kind == NodeKind::Instance;
             shown.retain(|key, _| {
@@ -142,7 +143,7 @@ impl Writer<'_> {
             if let Some(keys) = &self.source.req.properties {
                 shown.retain(|key, _| keys.contains(key));
             }
-            print::node(page, &shown, None)
+            print::node(page, &shown, None, None)
         });
         let theme = self.theme_at(Some(parent));
         let facts = (theme != self.source.theme).then(|| format!("theme={theme}"));
@@ -177,7 +178,7 @@ impl Writer<'_> {
                 .req
                 .properties
                 .as_ref()
-                .filter(|_| !placed.definition)
+                .filter(|_| !placed.complete)
             {
                 props.retain(|key, _| keys.contains(key));
             }
