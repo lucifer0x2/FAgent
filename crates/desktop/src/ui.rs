@@ -14,7 +14,7 @@ use crate::{
     source::{ProjectRef, SourceError},
     tab::Tab,
 };
-use egui::{Rect, TextureId};
+use egui::Rect;
 use std::path::PathBuf;
 
 mod backdrop;
@@ -140,7 +140,6 @@ pub struct Shell<'a> {
     pub state: &'a mut UiState,
     /// For example `Metal Apple M5`.
     pub renderer: &'a str,
-    pub board: TextureId,
 }
 
 /// Runs `add`, and once more when a list in it scrolled: egui moves a list after painting it, so

@@ -3,6 +3,7 @@
 //! drive the same code.
 use crate::{
     backend::{Backend, Command, Live, Message},
+    board::Camera,
     lod::Preset,
     login::Login,
     recent::{self, Recent},
@@ -24,6 +25,8 @@ use std::{
 /// Time one frame may spend computing scenes, so the window stays responsive while a board
 /// loads.
 const LOAD_BUDGET: Duration = Duration::from_millis(8);
+/// The same while the board moves: a late frame shows there.
+const MOVING_LOAD_BUDGET: Duration = Duration::from_millis(4);
 
 pub struct Core {
     config_dir: PathBuf,
@@ -40,6 +43,9 @@ pub struct Core {
     pub ui: UiState,
     /// The saved session until the first connection is up.
     session: Option<Session>,
+    /// The camera of the last frame, and whether it moved there.
+    looked: Option<Camera>,
+    moving: bool,
     /// GPU images by project, released with the tab.
     images: HashMap<String, Vec<ImageId>>,
     /// Text for the system clipboard.
@@ -77,6 +83,8 @@ impl Core {
             window: session.window,
             session: Some(session),
             settings,
+            looked: None,
+            moving: false,
             images: HashMap::new(),
             clipboard: None,
             login: Login::unavailable("Not available in this run"),
@@ -472,7 +480,12 @@ impl Core {
             return false;
         };
         if tab.has_work() {
-            tab.run(Instant::now() + LOAD_BUDGET);
+            let budget = if self.moving {
+                MOVING_LOAD_BUDGET
+            } else {
+                LOAD_BUDGET
+            };
+            tab.run(Instant::now() + budget);
         }
         for resource in tab.take_requests() {
             let media = tab
@@ -492,7 +505,6 @@ impl Core {
     pub fn build(
         &mut self,
         ui: &mut egui::Ui,
-        board: egui::TextureId,
         renderer: &str,
         actions: &mut Vec<Action>,
     ) -> Option<egui::Rect> {
@@ -507,7 +519,6 @@ impl Core {
             settings: &self.settings,
             state: &mut self.ui,
             renderer,
-            board,
         };
         let context = ui.ctx().clone();
         let canvas = ui::build(ui, shell, actions);
@@ -547,10 +558,17 @@ impl Core {
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return false;
         };
-        let device = |side: f32| (f64::from(side) * pixels_per_point).round().max(1.0) as u32;
+        self.moving = self.looked.replace(tab.camera) != Some(tab.camera);
+        // Whole pixels, from edge to edge: the picture is painted texel by texel.
+        let device = |at: f32| (f64::from(at) * pixels_per_point).round() as i32;
+        let side = |from: f32, to: f32| (device(to) - device(from)).max(1) as u32;
         let view = BoardView {
             camera: tab.camera,
-            size: (device(canvas.width()), device(canvas.height())),
+            at: (device(canvas.left()), device(canvas.top())),
+            size: (
+                side(canvas.left(), canvas.right()),
+                side(canvas.top(), canvas.bottom()),
+            ),
             pixels_per_point,
             collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
         };

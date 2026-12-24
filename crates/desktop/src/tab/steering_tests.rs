@@ -227,3 +227,37 @@ fn the_user_and_a_new_target_take_over_at_once() {
     tab.steer(LATER, AREA);
     assert!((tab.camera.zoom - zoom * 1.25 * 1.25).abs() < 1e-9);
 }
+
+#[test]
+fn a_camera_that_only_moves_stays_on_whole_pixels() {
+    let mut tab = loaded();
+    tab.set_pixels_per_point(1.5);
+    let from = tab.camera;
+    let whole = |tab: &Tab| {
+        let near = |at: f64, from: f64| {
+            let pixels = (at - from) * 1.5;
+            (pixels - pixels.round()).abs() < 1e-6
+        };
+        near(tab.camera.x, from.x) && near(tab.camera.y, from.y)
+    };
+    // Steps shorter than a pixel add up.
+    for step in 1..=100_u8 {
+        tab.pan(0.21, -0.1);
+        assert!(whole(&tab));
+        let moved = f64::from(step) * 0.21;
+        assert!((tab.camera.x - from.x - moved).abs() <= 0.5 / 1.5 + 1e-9);
+    }
+    assert!((tab.camera.y - from.y + 10.0).abs() <= 0.5 / 1.5 + 1e-9);
+
+    // To a node that is clear at this zoom.
+    tab.focus("button".into());
+    let button = tab.shape("button").unwrap().rect;
+    for time in 0..=40 {
+        tab.steer(f64::from(time) / 100.0, AREA);
+        assert_eq!(tab.camera.zoom, from.zoom);
+        assert!(whole(&tab));
+    }
+    assert!(!tab.is_moving());
+    let (x, y) = center(&tab, button);
+    assert!((x - MIDDLE.0).abs() <= 0.5 && (y - MIDDLE.1).abs() <= 0.5);
+}
