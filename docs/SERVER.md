@@ -610,7 +610,9 @@ is unchanged. The picture never touches the commit, which is done before it is s
   present when there are more and counts them all.
 - The call waits up to 10 seconds after the commit for all frames together and, while others are
   drawing their previews, for its turn. `pending` names the frames that have no picture by then:
-  ask `export_nodes` for them with `preview`, or repeat the call.
+  ask `export_nodes` for them with `preview` and this `revision`. It shows the latest revision
+  only, so after another commit it answers `REVISION_UNAVAILABLE` instead of a later picture. To
+  see this one, repeat the batch call with the same `idempotencyKey`: the replay commits nothing.
 - `failed` has one error per frame that could not be drawn. The others are shown.
 - A replay (`replayed: true`) shows the revision it repeats, not the latest one, as long as that
   revision is within the rewind window; past it `preview` is `{revision, error}`.
