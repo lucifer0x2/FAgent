@@ -200,3 +200,18 @@ fn a_failure_this_tab_did_not_ask_for_is_not_its_own() {
     tab.image(photo, None);
     assert_eq!(ids(&asked(&mut tab)), ["logo", "photo"]);
 }
+
+#[test]
+fn a_new_gpu_gets_the_images_again_and_nothing_is_computed() {
+    let mut tab = without_photo();
+    tab.forget_images();
+    assert!(!tab.model.has_image("logo"), "its texture is gone");
+    let requests = asked(&mut tab);
+    assert_eq!(ids(&requests), ["logo"], "the photo failed before");
+    for request in requests {
+        tab.image(request, picture());
+    }
+    load(&mut tab);
+    assert!(tab.model.has_image("logo"));
+    assert_eq!((shown(&tab), tab.computes), (3, 3));
+}

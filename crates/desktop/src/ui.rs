@@ -17,7 +17,7 @@ use crate::{
 use egui::Rect;
 use std::path::PathBuf;
 
-mod backdrop;
+pub(crate) mod backdrop;
 mod canvas;
 mod controls;
 mod fonts;
@@ -140,6 +140,14 @@ pub struct Shell<'a> {
     pub state: &'a mut UiState,
     /// For example `Metal Apple M5`.
     pub renderer: &'a str,
+}
+
+/// For a new GPU: egui sends its textures once, and the last one had them. The library's covers
+/// are its own (`Covers::clear`).
+pub fn resend_textures(context: &egui::Context) {
+    // The app has no font providers. Setting none again is egui's way to a new font atlas.
+    context.set_font_providers(Vec::new());
+    backdrop::forget(context);
 }
 
 /// Runs `add`, and once more when a list in it scrolled: egui moves a list after painting it, so

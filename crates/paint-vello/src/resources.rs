@@ -63,6 +63,11 @@ impl Resources {
         self.images.insert(id.into(), image);
     }
 
+    /// Forgets every image, when the backend that holds them is gone.
+    pub fn clear_images(&mut self) {
+        self.images.clear();
+    }
+
     pub fn has_font(&self, id: &str) -> bool {
         self.fonts.contains_key(id)
     }

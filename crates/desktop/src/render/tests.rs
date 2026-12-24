@@ -7,6 +7,7 @@ use crate::{
 };
 use egui::{pos2, vec2, Rect};
 use serde_json::json;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const SCALE: f32 = 2.0;
 const SIZE: [u32; 2] = [840, 600];
@@ -75,6 +76,8 @@ struct Window<'a> {
     target: wgpu::Texture,
     size: [u32; 2],
     context: egui::Context,
+    /// With text and the dots over the board, which egui keeps in textures of its own.
+    shell: bool,
 }
 
 impl<'a> Window<'a> {
@@ -97,12 +100,15 @@ impl<'a> Window<'a> {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
+        let context = egui::Context::default();
+        crate::ui::install(&context);
         Self {
             gpu,
             painter: Painter::new(gpu, FORMAT),
             target,
             size,
-            context: egui::Context::default(),
+            context,
+            shell: false,
         }
     }
 
@@ -137,6 +143,10 @@ impl<'a> Window<'a> {
             let canvas = Rect::from_min_size(pos2(0.0, TOP), vec2(points[0], points[1] - TOP));
             ui.painter().rect_filled(canvas, 0.0, egui::Color32::WHITE);
             ui.painter().add(board_picture(canvas));
+            if self.shell {
+                crate::ui::backdrop::dots(ui, canvas);
+                ui.label("The shell");
+            }
         });
         let jobs = self.context.tessellate(output.shapes, SCALE);
         self.painter.textures(self.gpu, &output.textures_delta);
@@ -468,4 +478,66 @@ fn an_image_too_wide_for_a_texture_is_drawn_without_an_error() {
         (at(200), at(600)),
         (&[255, 0, 0, 255][..], &[0, 0, 255, 255][..])
     );
+}
+
+#[test]
+fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
+    let Some(gpu) = gpu() else { return };
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: vec![20, 120, 220, 255],
+        reversed: [false; 2],
+    };
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":300,"height":240})
+        ),
+        node(
+            "image",
+            Some("one"),
+            "image",
+            json!({"assetId":"photo","width":200,"height":200}),
+        ),
+    ]));
+    let mut look = |window: &mut Window<'_>| {
+        tab.forget_images();
+        while tab.has_work() {
+            fixture::step(&mut tab);
+            for resource in tab.take_requests() {
+                let (source, _) = window.painter.upload(window.gpu, &image);
+                tab.image(resource, Some(source));
+            }
+        }
+        window.shell = true;
+        window.draw(&mut tab);
+        window.pixels()
+    };
+    let mut window = Window::open(&gpu);
+    let before = look(&mut window);
+    assert!(!gpu.is_lost());
+    let bug = catch_unwind(AssertUnwindSafe(|| gpu.draw(|| panic!("a bug"))));
+    assert!(bug.is_err(), "other panics go on");
+    gpu.device.destroy();
+    assert!(
+        gpu.draw(|| look(&mut window)).is_none(),
+        "this one does not"
+    );
+    assert!(gpu.is_lost());
+    // Until the next frame the app may still do these.
+    let (_, id) = window.painter.upload(&gpu, &image);
+    window.painter.release_image(id);
+    window.painter.release_board(&gpu);
+
+    let again = Gpu::new(instance(), None).unwrap();
+    let context = window.context;
+    // What the shell keeps in egui, the fonts among it, was sent to the lost one.
+    crate::ui::resend_textures(&context);
+    let mut window = Window::open(&again);
+    window.context = context;
+    assert_eq!(look(&mut window), before);
 }

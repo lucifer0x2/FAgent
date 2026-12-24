@@ -337,6 +337,16 @@ impl Core {
         self.active = None;
     }
 
+    /// The GPU is a new one: images and covers are fetched again, scenes are kept.
+    pub fn gpu_replaced(&mut self) {
+        self.images.clear();
+        for tab in &mut self.tabs {
+            tab.forget_images();
+        }
+        self.stop_cover();
+        self.ui.covers.clear();
+    }
+
     fn release(&mut self, project: &str, painter: Option<&mut Painter>) {
         let images = self.images.remove(project).unwrap_or_default();
         if let Some(painter) = painter {
