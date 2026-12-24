@@ -8,10 +8,10 @@ use crate::{
     platform,
     render::{self, Gpu, Painter},
     tray::Tray,
-    ui::{self, Section},
+    ui::{self, Action, Pick, Section, WindowAction},
 };
 use egui_winit::accesskit_winit;
-use std::{sync::Arc, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use tray_icon::menu::MenuEvent;
 use winit::{
     application::ApplicationHandler,
@@ -19,16 +19,18 @@ use winit::{
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState},
-    window::{Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
-const DEFAULT_SIZE: [f64; 2] = [1280.0, 800.0];
+const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
 
 pub enum UserEvent {
     Backend(Box<Message>),
     Menu(MenuEvent),
     AccessKit(accesskit_winit::Event),
     Command(AppCommand),
+    /// A system dialog closed.
+    Picked(Pick, Option<PathBuf>),
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -102,7 +104,7 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title("FAgent")
             .with_inner_size(LogicalSize::new(width, height))
-            .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            .with_min_inner_size(LogicalSize::new(980.0, 600.0))
             .with_visible(false);
         let window = event_loop
             .create_window(attributes)
@@ -303,7 +305,11 @@ impl App {
 
         let acted = !actions.is_empty();
         for action in actions {
-            self.core.act(action, Some(painter));
+            match action {
+                Action::Window(action) => window_action(&win.window, action),
+                Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
+                action => self.core.act(action, Some(painter)),
+            }
         }
         let delay = output
             .viewport_output
@@ -317,6 +323,42 @@ impl App {
             self.repaint_at = Instant::now().checked_add(delay);
         }
         self.copy();
+    }
+}
+
+fn window_action(window: &Window, action: WindowAction) {
+    match action {
+        WindowAction::Drag => {
+            if let Err(error) = window.drag_window() {
+                eprintln!("window: {error}");
+            }
+        }
+        WindowAction::Zoom => window.set_maximized(!window.is_maximized()),
+        WindowAction::Fullscreen => window.set_fullscreen(match window.fullscreen() {
+            Some(_) => None,
+            None => Some(Fullscreen::Borderless(None)),
+        }),
+    }
+}
+
+/// Opens a system dialog. It is started here, as macOS wants it, and awaited on its own
+/// thread, so the event loop is never entered twice.
+fn ask(window: &Window, proxy: &EventLoopProxy<UserEvent>, pick: Pick) {
+    let dialog = rfd::AsyncFileDialog::new().set_parent(window);
+    let proxy = proxy.clone();
+    let send = move |pick, file: Option<rfd::FileHandle>| {
+        let path = file.map(|file| file.path().to_owned());
+        let _ = proxy.send_event(UserEvent::Picked(pick, path));
+    };
+    match &pick {
+        Pick::DataFolder(from) => {
+            let answer = dialog.set_directory(from).pick_folder();
+            std::thread::spawn(move || send(pick, pollster::block_on(answer)));
+        }
+        Pick::Export(export) => {
+            let answer = dialog.set_file_name(&export.file_name).save_file();
+            std::thread::spawn(move || send(pick, pollster::block_on(answer)));
+        }
     }
 }
 
@@ -374,6 +416,10 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Backend(message) => self.receive(*message),
             UserEvent::Command(command) => self.command(event_loop, command),
+            UserEvent::Picked(pick, path) => {
+                self.core.picked(pick, path);
+                self.request_redraw();
+            }
             UserEvent::Menu(event) => {
                 if let Some(command) = self.tray.as_ref().and_then(|tray| tray.command(&event)) {
                     self.command(event_loop, command);

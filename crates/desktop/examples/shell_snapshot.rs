@@ -2,7 +2,7 @@
 //! projects in a temporary data root, saved as PNG files to look at. It opens no window, no
 //! tray and no port.
 //!
-//! `cargo run -p fagent-desktop --example shell_snapshot -- <directory>`
+//! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [name…]`
 mod support;
 
 use fagent_desktop::{
@@ -11,8 +11,8 @@ use fagent_desktop::{
     render::{instance, Gpu, Painter},
     secrets::MemorySecrets,
     service::Service,
-    settings::Settings,
-    ui::{self, Section},
+    settings::{Engine, Mode, Settings},
+    ui::{self, Section, SettingsForm},
 };
 use fagent_storage::Store;
 use std::{
@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const POINTS: [f32; 2] = [1280.0, 800.0];
+const POINTS: [f32; 2] = [1440.0, 900.0];
 const SCALE: f32 = 2.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -32,7 +32,6 @@ struct Window {
     gpu: Gpu,
     painter: Painter,
     target: wgpu::Texture,
-    events: Vec<egui::Event>,
 }
 
 impl Window {
@@ -69,12 +68,11 @@ impl Window {
             painter: Painter::new(&gpu, FORMAT),
             gpu,
             target,
-            events: Vec::new(),
         }
     }
 
     /// One turn of the window's loop: messages, one egui pass, the board, the shell.
-    fn frame(&mut self, theme: egui::Theme) {
+    fn frame(&mut self) {
         while let Ok(message) = self.messages.try_recv() {
             self.core
                 .receive(message, Some((&self.gpu, &mut self.painter)));
@@ -82,8 +80,6 @@ impl Window {
         self.core.load();
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, POINTS.into())),
-            system_theme: Some(theme),
-            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -116,29 +112,21 @@ impl Window {
         let started = Instant::now();
         while !done(&self.core) {
             assert!(started.elapsed() < Duration::from_secs(30), "{what}");
-            self.frame(egui::Theme::Light);
+            self.frame();
             std::thread::sleep(Duration::from_millis(5));
         }
     }
 
-    fn click(&mut self, at: egui::Pos2) {
-        self.events.push(egui::Event::PointerMoved(at));
-        self.frame(egui::Theme::Light);
-        for pressed in [true, false] {
-            self.events.push(egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            self.frame(egui::Theme::Light);
+    fn save_if(&mut self, wanted: bool, path: PathBuf) {
+        if wanted {
+            self.save(path);
         }
     }
 
-    fn save(&mut self, path: PathBuf, theme: egui::Theme) {
-        // Layouts settle, and hover animations end, within a few passes.
-        for _ in 0..12 {
-            self.frame(theme);
+    fn save(&mut self, path: PathBuf) {
+        // Layouts settle, and camera moves and other animations end, within a second.
+        for _ in 0..50 {
+            self.frame();
             std::thread::sleep(Duration::from_millis(20));
         }
         let (width, height) = (self.target.width(), self.target.height());
@@ -188,9 +176,32 @@ impl Window {
     }
 }
 
+/// What `main` can draw; name some after the directory to draw only those.
+const SHOTS: [&str; 9] = [
+    "library",
+    "first-launch",
+    "board",
+    "selection",
+    "layers",
+    "settings",
+    "settings-postgres",
+    "settings-external",
+    "locked",
+];
+
 fn main() {
-    let out = std::env::args_os().nth(1).map(PathBuf::from);
-    let out = out.expect("usage: shell_snapshot <directory>");
+    let mut args = std::env::args_os().skip(1);
+    let out = PathBuf::from(
+        args.next()
+            .expect("usage: shell_snapshot <directory> [name…]"),
+    );
+    let names: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
+    assert!(
+        names.iter().all(|name| SHOTS.contains(&name.as_str())),
+        "the names are {SHOTS:?}"
+    );
+    let wanted = |name: &str| names.is_empty() || names.iter().any(|n| n == name);
+    let path = |name: &str| out.join(format!("{name}.png"));
     std::fs::create_dir_all(&out).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (config, root) = (dir.path().join("config"), dir.path().join("data"));
@@ -200,42 +211,84 @@ fn main() {
         ..Settings::default()
     };
 
-    let mut window = Window::open(&config, settings.clone());
-    window.until("the database opens", Core::is_local);
-    window.save(out.join("projects.png"), egui::Theme::Light);
-    // The second row of the list, then its board.
-    window.click(egui::pos2(640.0, 210.0));
-    window.until("the first page loads", loaded);
-    window.core.tabs[0].show_page("home");
-    window.until("the board loads", loaded);
-    window.save(out.join("board.png"), egui::Theme::Light);
-    let tab = &window.core.tabs[0];
-    println!(
-        "frames {} computes {} draws {}",
-        tab.board().frames.len(),
-        tab.computes,
-        window.painter.draws
-    );
-    window.core.tabs[0].fit_frame("screen-1", (800.0, 700.0));
-    window.click(egui::pos2(600.0, 330.0));
-    println!("selected {:?}", window.core.tabs[0].selection());
-    window.save(out.join("selection.png"), egui::Theme::Light);
-    window.core.show_settings(Section::Connection);
-    window.save(out.join("settings.png"), egui::Theme::Dark);
+    if wanted("first-launch") {
+        let empty = Settings {
+            data_root: Some(dir.path().join("empty")),
+            ..Settings::default()
+        };
+        let mut window = Window::open(&dir.path().join("first"), empty);
+        window.until("the database opens", listed);
+        window.save(path("first-launch"));
+        window.core.quit();
+    }
 
-    // A second app on the same root meets the lock of the first.
-    let mut blocked = Window::open(&dir.path().join("other"), settings);
-    blocked.until("the lock is reported", |core| {
-        !core.is_local() && core.is_blocked()
-    });
-    blocked.save(out.join("locked.png"), egui::Theme::Light);
-    blocked.core.quit();
+    let mut window = Window::open(&config, settings.clone());
+    window.until("the database opens", listed);
+    window.save_if(wanted("library"), path("library"));
+    let project = |window: &Window, slug: &str| {
+        let projects = window.core.projects().unwrap().as_ref().unwrap();
+        let project = projects.iter().find(|project| project.slug == slug);
+        project.unwrap().clone()
+    };
+    for slug in ["field-notes", "storefront"] {
+        let project = project(&window, slug);
+        window.core.open(project);
+    }
+    window.until("the board loads", loaded);
+    window.save_if(wanted("board"), path("board"));
+    let tab = window.core.active.unwrap();
+    window.core.tabs[tab].select(Some("details".into()));
+    window.save_if(wanted("selection"), path("selection"));
+    // A node four levels down: the layers card opens to it, and only to it.
+    window.core.tabs[tab].select(Some("details-metric-1-value".into()));
+    window.core.tabs[tab].focus("details-metric-1-value".into());
+    window.save_if(wanted("layers"), path("layers"));
+    window.core.show_settings(Section::Connection);
+    window.save_if(wanted("settings"), path("settings"));
+    window.core.ui.settings = None;
+    for (name, settings) in [
+        (
+            "settings-postgres",
+            Settings {
+                engine: Engine::Postgresql,
+                ..settings.clone()
+            },
+        ),
+        (
+            "settings-external",
+            Settings {
+                mode: Mode::External,
+                external_url: "https://viewer.example.com".into(),
+                ..settings.clone()
+            },
+        ),
+    ] {
+        let form = SettingsForm::new(&settings, Section::Connection);
+        window.core.ui.settings = Some(form);
+        window.save_if(wanted(name), path(name));
+        window.core.ui.settings = None;
+    }
+
+    if wanted("locked") {
+        // A second app on the same root meets the lock of the first.
+        let mut blocked = Window::open(&dir.path().join("other"), settings);
+        blocked.until("the lock is reported", |core| {
+            !core.is_local() && core.is_blocked()
+        });
+        blocked.save(path("locked"));
+        blocked.core.quit();
+    }
     window.core.quit();
 }
 
-/// The first tab shows its whole page.
+/// The database is open and its projects are read.
+fn listed(core: &Core) -> bool {
+    core.is_local() && core.projects().is_some()
+}
+
+/// The tab in front shows its whole page.
 fn loaded(core: &Core) -> bool {
-    core.tabs
-        .first()
+    core.active
+        .and_then(|index| core.tabs.get(index))
         .is_some_and(|tab| tab.document().is_some() && !tab.has_work() && tab.remaining() == 0)
 }
