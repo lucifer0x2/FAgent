@@ -43,16 +43,23 @@ async fn postgres_summarizes_a_large_batch_and_its_replay() {
         server.call("apply_batch", args)
     };
     let rects: String = (0..30).map(|i| format!("    rect#r{i:02} 1x1\n")).collect();
-    let made = send("make", format!("page#p\n  frame#f 9x9\n{rects}"), false).await;
-    assert_eq!(made["changedCount"], 32, "{made}");
+    let made = format!("page#p\n  frame#f 9x9\n{rects}  group#z\n");
+    let made = send("make", made, false).await;
+    assert_eq!(made["changedCount"], 33, "{made}");
     assert!(made.get("collateralIds").is_none());
-    let dry = send("drop", "@del f".into(), true).await;
-    let done = send("drop", "@del f".into(), false).await;
-    let again = send("drop", "@del f".into(), false).await;
+    // The frame goes, and a token takes the ID of one of its nodes.
+    let drop = "@del f\n@token r07 #000\n";
+    let dry = send("drop", drop.into(), true).await;
+    let done = send("drop", drop.into(), false).await;
+    // What happens to the project later does not change the answer.
+    let later = send("later", "@del z".into(), false).await;
+    assert_eq!(later["committedRevision"], 3, "{later}");
+    let again = send("drop", drop.into(), false).await;
     assert_eq!(again["replayed"], true, "{again}");
+    let listed: Vec<String> = (0..20).map(|i| format!("r{i:02}")).collect();
     for result in [&dry, &done, &again] {
         assert_eq!(result["changedCount"], 31, "{result}");
-        assert_eq!(result["collateralIds"].as_array().unwrap().len(), 20);
+        assert_eq!(result["collateralIds"], json!(listed), "{result}");
         assert_eq!(result["collateralCount"], 30);
     }
     let changes = json!({"projectId":project,"sinceRevision":1});

@@ -1,6 +1,6 @@
 //! File and inline mutation requests converge before candidate validation/commit.
 //! A staged `.ocd` file becomes inline `source`; any other staged file is JSON operations.
-use super::changed::Targets;
+use super::changed::Summary;
 use super::*;
 use crate::failures;
 use fagent_storage::{BatchFile, BatchFileRequest, BatchRequest};
@@ -37,7 +37,7 @@ async fn explain(
 pub(super) struct Batch {
     pub result: Value,
     pub notes_only: bool,
-    pub targets: Targets,
+    pub summary: Summary,
 }
 
 pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<Batch> {
@@ -96,7 +96,6 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         }
     };
     let notes_only = fagent_storage::is_note_batch(&args["operations"]);
-    let targets = Targets::of(&args["operations"]);
     // Only a strict batch is rejected for later commits; its operations name the conflict keys.
     let requested = (args["strict"] == json!(true)).then(|| args["operations"].clone());
     if let Some(pages) = &page_ids {
@@ -133,9 +132,9 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
             "pageIds":pages,"strict":strict});
         report(&mut result);
         return Ok(Batch {
+            summary: Summary::take(&mut result),
             result,
             notes_only,
-            targets,
         });
     }
     let request: BatchRequest = serde_json::from_value(args)?;
@@ -157,8 +156,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
     report(&mut result);
     Ok(Batch {
+        summary: Summary::take(&mut result),
         result,
         notes_only,
-        targets,
     })
 }
