@@ -74,22 +74,6 @@ impl Window {
         }
     }
 
-    /// A click at a point of the window.
-    fn click(&mut self, x: f32, y: f32) {
-        let pos = egui::pos2(x, y);
-        self.events.push(egui::Event::PointerMoved(pos));
-        self.frame();
-        for pressed in [true, false] {
-            self.events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            self.frame();
-        }
-    }
-
     /// One turn of the window's loop: messages, one egui pass, the board, the shell.
     fn frame(&mut self) {
         while let Ok(message) = self.messages.try_recv() {
@@ -126,6 +110,24 @@ impl Window {
         for action in actions {
             self.core.act(action, Some(&mut self.painter));
         }
+    }
+
+    /// Presses and releases the primary button at a point of the window.
+    fn click(&mut self, x: f32, y: f32) {
+        let pos = egui::pos2(x, y);
+        self.events.push(egui::Event::PointerMoved(pos));
+        self.frame();
+        for pressed in [true, false] {
+            self.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.frame();
+        }
+        self.events.push(egui::Event::PointerGone);
+        self.frame();
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Core) -> bool) {
@@ -197,11 +199,12 @@ impl Window {
 }
 
 /// What `main` can draw; name some after the directory to draw only those.
-const SHOTS: [&str; 10] = [
+const SHOTS: &[&str] = &[
     "library",
     "first-launch",
     "board",
     "selection",
+    "zoom-menu",
     "layers",
     "projects-menu",
     "settings",
@@ -260,6 +263,13 @@ fn main() {
     let tab = window.core.active.unwrap();
     window.core.tabs[tab].select(Some("details".into()));
     window.save_if(wanted("selection"), path("selection"));
+    if wanted("zoom-menu") {
+        // The zoom percentage in the pill under the board, then away from the menu.
+        window.click(714.0, 805.0);
+        window.save(path("zoom-menu"));
+        window.click(714.0, 100.0);
+        window.core.tabs[tab].select(Some("details".into()));
+    }
     // A node four levels down: the layers card opens to it, and only to it.
     window.core.tabs[tab].select(Some("details-metric-1-value".into()));
     window.core.tabs[tab].focus("details-metric-1-value".into());

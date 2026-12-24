@@ -178,7 +178,8 @@ impl Frame {
         &self.summary.frame_id
     }
 
-    fn node(&self, id: &str) -> Option<&SceneNode> {
+    /// A computed node by ID; virtual instance children have IDs such as `card/title`.
+    pub fn node(&self, id: &str) -> Option<&SceneNode> {
         self.index.get(id).map(|&i| &self.scene.nodes[i])
     }
 

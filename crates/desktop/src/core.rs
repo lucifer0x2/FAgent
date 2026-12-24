@@ -3,6 +3,7 @@
 //! drive the same code.
 use crate::{
     backend::{Backend, Command, Live, Message},
+    lod::Preset,
     render::{BoardView, Gpu, Painter},
     service::{ApplyError, Status},
     session::Session,
@@ -284,6 +285,7 @@ impl Core {
                 settings.external_url = format!("http://127.0.0.1:{port}");
                 self.apply(settings);
             }
+            Action::Detail(preset) => self.set_detail(preset),
             Action::Retry => {
                 let draft = Draft::new(self.settings.clone());
                 self.projects = None;
@@ -316,6 +318,15 @@ impl Core {
     fn apply(&mut self, settings: Settings) {
         let draft = Draft::new(settings);
         self.backend.send(Command::Apply(Box::new(draft)));
+    }
+
+    /// A setting of the viewer alone: nothing that runs has to change for it.
+    fn set_detail(&mut self, detail: Preset) {
+        self.settings.detail = detail;
+        if let Err(error) = self.settings.save(&self.config_dir) {
+            let notice = format!("Settings could not be saved: {error}");
+            self.ui.notices.push(notice);
+        }
     }
 
     /// The tray's "Turn MCP on/off".

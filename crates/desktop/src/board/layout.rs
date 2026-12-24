@@ -20,6 +20,24 @@ pub struct Board {
     pub height: f64,
 }
 
+impl Board {
+    /// Scene px above every frame that no other frame reaches into.
+    pub fn headroom(&self) -> f64 {
+        // The first frame sits at the top, under nothing but its label band.
+        self.frames.first().map_or(0.0, |first| first.y) + FRAME_GAP
+    }
+
+    /// The box around all frames, without the first row's label band.
+    pub fn extent(&self) -> [f64; 4] {
+        let top = self
+            .frames
+            .iter()
+            .map(|at| at.y)
+            .fold(self.height, f64::min);
+        [0.0, top, self.width, self.height - top]
+    }
+}
+
 /// Stable authored order, real dimensions, a label band above each frame, and an envelope that
 /// reads well at Fit. `height` gives a frame's shown height (a hug frame's computed one).
 pub fn fit_frame_board(frames: &[FrameSpec], height: impl Fn(&FrameSpec) -> f64) -> Board {

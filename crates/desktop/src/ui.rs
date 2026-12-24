@@ -6,6 +6,7 @@
 //! and the cards' rectangles in `layout`.
 use crate::{
     backend::Command,
+    lod::Preset,
     service::{ApplyError, Status},
     settings::Settings,
     source::{ProjectRef, SourceError},
@@ -14,6 +15,7 @@ use crate::{
 use egui::{Rect, TextureId};
 use std::path::PathBuf;
 
+mod backdrop;
 mod canvas;
 mod controls;
 mod fonts;
@@ -51,6 +53,8 @@ pub enum Action {
     Copy(String),
     /// Switch to External mode with the FAgent server on this loopback port.
     ConnectTo(u16),
+    /// How far the board simplifies small content; saved at once.
+    Detail(Preset),
     /// Run the saved settings again.
     Retry,
     /// Ask for a path in a system dialog; the answer comes to [`crate::core::Core::picked`].
