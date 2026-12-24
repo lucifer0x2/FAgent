@@ -131,6 +131,17 @@ impl Window {
         self.button(from + by, false);
     }
 
+    /// One step of two fingers on a trackpad.
+    fn pull(&mut self, y: f32) {
+        self.pass(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+
     fn tab(&self) -> &Tab {
         &self.tabs[0]
     }
@@ -200,6 +211,24 @@ fn a_name_does_not_stop_a_drag() {
     window.drag(window.name(), vec2(30.0, 0.0));
     assert!((window.tab().camera.x - before.x - 30.0).abs() < 0.01);
     assert_eq!(window.tab().selection(), None);
+}
+
+#[test]
+fn a_scroll_moves_the_board_only_when_no_card_is_under_the_pointer() {
+    let mut window = Window::open();
+    let start = window.tab().camera;
+    // Pages, layers and the inspector have less than a card of content here: they leave the
+    // scroll unused.
+    for at in [pos2(140.0, 180.0), pos2(140.0, 600.0), pos2(1290.0, 400.0)] {
+        window.pass(vec![Event::PointerMoved(at)]);
+        window.pull(-40.0);
+        window.settle();
+        assert_eq!(window.tab().camera, start, "{at:?}");
+    }
+    window.pass(vec![Event::PointerMoved(pos2(720.0, 200.0))]);
+    window.pull(-40.0);
+    window.settle();
+    assert!((window.tab().camera.y - start.y + 40.0).abs() < 0.01);
 }
 
 #[test]

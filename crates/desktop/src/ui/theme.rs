@@ -97,6 +97,9 @@ pub fn install(context: &Context) {
         style.spacing.interact_size.y = 32.0;
         // Bars appear while the pointer is over the list, on top of its content.
         style.spacing.scroll = egui::style::ScrollStyle::floating();
+        // Lists stop at their ends. egui would pull them up to a third of the card further, and
+        // hold them there while fingers rest on the trackpad.
+        style.spacing.scroll.kinetic.rubber_band = false;
         for (text, font) in [
             (TextStyle::Body, FontId::proportional(14.0)),
             (TextStyle::Button, super::fonts::bold(14.0)),
