@@ -361,6 +361,17 @@ mod tests {
             text.map(|(_, at)| at.y)
         }
 
+        /// One step of two fingers on a trackpad.
+        fn pull(&mut self, y: f32) {
+            self.pass(vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, y),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+
         fn click(&mut self, x: f32, y: f32) {
             let pos = pos2(x, y);
             self.pass(vec![Event::PointerMoved(pos)]);
@@ -407,6 +418,29 @@ mod tests {
         assert_eq!(window.rows(), 4, "a click on the name opens nothing");
         window.click(CARD.left() + 234.0, CARD.top() + 27.0);
         assert_eq!(window.rows(), 3, "the header closes all layers");
+    }
+
+    #[test]
+    fn the_list_stops_at_its_ends_while_fingers_pull_on() {
+        let mut window = Window::open(200);
+        window.pass(vec![Event::PointerMoved(CARD.center())]);
+        let first = window.at("f0").unwrap();
+        for _ in 0..20 {
+            window.pull(60.0);
+            assert_eq!(window.at("f0"), Some(first));
+        }
+        window.pull(-20_000.0);
+        window.settle();
+        let last = window.at("f199").unwrap();
+        assert!(CARD.bottom() - last < 40.0, "{last}");
+        for _ in 0..20 {
+            window.pull(-60.0);
+            assert_eq!(window.at("f199"), Some(last));
+        }
+        window.settle();
+        window.pull(20.0);
+        window.settle();
+        assert_eq!(window.at("f199"), Some(last + 20.0));
     }
 
     #[test]
