@@ -18,7 +18,7 @@ fn enqueue() -> Map<String, Value> {
     properties.as_object().unwrap().clone()
 }
 fn poll() -> Map<String, Value> {
-    let wait = json!({"type":"integer","minimum":0,"maximum":crate::jobs::MAX_WAIT_MS});
+    let wait = super::wait_ms();
     let properties =
         json!({"projectId":id(),"jobId":id(),"waitMs":wait,"includeScene":include_scene()});
     properties.as_object().unwrap().clone()

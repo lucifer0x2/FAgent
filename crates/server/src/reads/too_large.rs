@@ -61,7 +61,7 @@ pub(super) fn item(
         ("nodes", _) if response.get("sceneKey").is_some() => {
             hints.push("request fields:[\"bounds\"] to drop text lines".to_owned())
         }
-        ("nodes", _) => hints.push("pass properties to keep fewer keys per node".to_owned()),
+        ("nodes" | "source", _) => hints.push("pass properties to keep fewer keys per node".to_owned()),
         ("components", Some(id)) => hints.push(format!(
             "read that master with get_subtree {{nodeId:\"{id}\"}}, or pass instances:\"expand\" to page its nodes one by one"
         )),

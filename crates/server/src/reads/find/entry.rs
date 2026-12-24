@@ -21,7 +21,7 @@ pub(super) fn entry(
     let cut = chain.len().saturating_sub(PATH_MAX);
     let path: Vec<_> = chain[cut..]
         .iter()
-        .map(|n| json!({"id":n.id,"kind":n.kind,"name":n.props["name"]}))
+        .map(|n| super::step(n, root, req))
         .collect();
     let mut value = json!({"id":node.id,"kind":node.kind,"name":node.props["name"],"parentId":node.parent_id,"depth":depth,"path":path,"matchedOn":matched_on});
     if cut > 0 {
@@ -37,7 +37,7 @@ pub(super) fn entry(
         }
         value["props"] = props;
     }
-    super::super::text_escape::annotate(&mut value);
+    crate::text_escape::annotate(&mut value);
     value
 }
 

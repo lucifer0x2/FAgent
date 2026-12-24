@@ -116,7 +116,10 @@ impl Referenced {
     }
 
     fn keeps(&self, field: &str, item: &Value) -> bool {
-        let id = item["id"].as_str().unwrap_or_default();
+        self.keeps_id(field, item["id"].as_str().unwrap_or_default())
+    }
+
+    pub fn keeps_id(&self, field: &str, id: &str) -> bool {
         match field {
             "tokens" => self.tokens.contains(id),
             "styles" => self.styles.contains(id),

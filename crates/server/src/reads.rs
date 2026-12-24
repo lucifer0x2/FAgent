@@ -23,7 +23,6 @@ mod states;
 #[cfg(test)]
 mod stored_corruption_tests;
 pub(crate) mod targets;
-mod text_escape;
 mod too_large;
 #[cfg(test)]
 mod traversal_tests;
@@ -32,6 +31,7 @@ mod tree_authored;
 mod tree_legacy;
 mod tree_navigation;
 mod tree_nodes;
+mod tree_ocd;
 mod tree_resources;
 #[cfg(test)]
 mod tree_work;
@@ -65,6 +65,9 @@ pub(super) struct ReadRequest {
     text_contains: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
+    // Shapes each match, never the list of matches, so a cursor does not bind it.
+    #[serde(default, skip_serializing)]
+    paths: Option<find::Paths>,
     // get_design_context only; false is normalized to absent so the default scope hash holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compact: Option<bool>,
@@ -78,12 +81,17 @@ pub(super) struct ReadRequest {
     instances: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     states_mode: Option<String>,
+    // get_design_context with viewports only. Never part of a cursor: it changes when a page
+    // answers, not what it holds.
+    #[serde(default, skip_serializing)]
+    wait_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 enum NodeFormat {
     Rows,
+    Ocd,
 }
 
 pub async fn read(state: &AppState, name: &str, args: Value) -> Result<Value> {
@@ -183,12 +191,15 @@ async fn past(state: &AppState, project: &str, revision: u64) -> Result<fagent_s
 
 fn request(name: &str, args: Value) -> Result<ReadRequest> {
     let mut req: ReadRequest = serde_json::from_value(args)?;
-    if req.node_format.is_some() && name != "get_design_context" {
+    let ocd = matches!(req.node_format, Some(NodeFormat::Ocd));
+    if req.node_format.is_some() && name != "get_design_context" && !(ocd && name == "get_outline")
+    {
         return Err(crate::ApiError::invalid(
-            "nodeFormat requires get_design_context",
+            "nodeFormat requires get_design_context, or get_outline for ocd",
         ));
     }
-    req.compact = req.compact.filter(|on| *on);
+    // OCD never repeats what the source already shows, so it has no other form than compact.
+    req.compact = req.compact.filter(|on| *on).or(ocd.then_some(true));
     req.notes = req.notes.filter(|f| *f != notes::Filter::Open);
     req.instances = req.instances.filter(|mode| mode != "reference");
     req.states_mode = req.states_mode.filter(|mode| mode != "none");

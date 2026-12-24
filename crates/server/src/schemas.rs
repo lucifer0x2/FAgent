@@ -99,51 +99,54 @@ fn build() -> Vec<Tool> {
     let tree = json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"depth":{"type":"integer","minimum":0,"maximum":8},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"properties":{"type":"array","maxItems":50,"items":text(64)},"viewport":viewport(),"theme":text(64),"cursor":text(1024),"revision":{"type":"integer","minimum":0}});
     const TEXT_ESCAPED: &str = "Icon glyphs add textEscaped.";
     // Each read says what it is for, so a caller can tell the three scopes apart without trying them.
-    const CAPS: &str = " depth (0–8) keeps nodes at most that many levels below the scope root, which is level 0 (project scope: pages are 0, their root frames 1); a node whose children were cut carries omittedChildren. Omitted depth reads the whole scope. One consistent revision, at most 200 nodes and 64 KiB per page; truncation is explicit.";
+    const CAPS: &str = " depth (0–8) keeps nodes at most that many levels below the scope root (level 0); a node whose children were cut carries omittedChildren. Omit it for the whole scope. One consistent revision, at most 200 nodes and 64 KiB per page; truncation is explicit.";
     for (name, required, purpose) in [
         (
             "get_outline",
             vec!["projectId"],
-            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here to find the page or frame ID for a scoped read; depth:1 lists every page with its root frames. properties adds props with only those authored keys. Instances: componentId, childCount and slot children.",
+            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here for the page or frame ID of a scoped read; depth:1 lists every page (level 0) with its root frames. properties adds props with only those authored keys. Instances: componentId, childCount and slot children. nodeFormat:ocd: the same as indented OCD lines in source, far smaller.",
         ),
         (
             "get_subtree",
             vec!["projectId", "nodeId"],
-            "Authored props of one node and its descendants. Token and style references stay as authored, unresolved.",
+            "Authored props of one node and its descendants, token and style references unresolved.",
         ),
         (
             "get_design_context",
             vec!["projectId", "frameId"],
-            "What implementing one frame needs: its subtree with authored props next to resolvedProps for the requested theme, plus the token and style values behind them. Write code against the authored reference and your own named token for it, so a design theme change stays one change in code; resolvedProps only say what that reference evaluates to today. When the frame has links or flowStart, the first page adds navigation {flowStart, out, in}.",
+            "What implementing one frame needs: its subtree with authored props next to resolvedProps for the requested theme, plus the token and style values behind them. Write code against the authored reference and your own named token for it, so a theme change stays one change in code; resolvedProps are only its value today. When the frame has links or flowStart, the first page adds navigation {flowStart, out, in}.",
         ),
     ] {
         let mut properties = tree.clone();
         let mut description = format!("{purpose}{CAPS}");
-        if name != "get_outline" {
+        if name == "get_outline" {
+            properties["nodeFormat"] = json!({"enum":["ocd"]});
+        } else {
             description.push(' ');
             description.push_str(TEXT_ESCAPED);
         }
         if name == "get_design_context" {
             properties["viewports"] = json!({"type":"array","minItems":1,"maxItems":4,"items":viewport()});
+            properties["waitMs"] = wait_ms();
             properties["compact"] = json!({"type":"boolean"});
-            properties["nodeFormat"] = json!({"type":"string","enum":["rows"],"description":"Encode the top-level nodes array as rows-v1. Read the ordered nodeColumns once per page: id, parentId, sortKey, kind, props and an optional trailing extra object. Merge extra fields into the node object, keeping null values. Omit nodeFormat for node objects. Repeat the format on every cursor page. Compatible with compact:true."});
+            properties["nodeFormat"] = json!({"type":"string","enum":["rows","ocd"],"description":"Omit for node objects. ocd: smallest, best for implementing a frame: tree, masters, tokens and styles as OCD text in source (always compact; no node limit unless limit is given; syntax in implement-frame.md). rows: nodes as arrays in nodeColumns order; merge a trailing extra object into the node, keeping nulls. Repeat it on every cursor page."});
             properties["notes"] = json!({"enum":["open","all","none"]});
             properties["instances"] = json!({"enum":["reference","expand"]});
             properties["statesMode"] = json!({"enum":["none","resolved"]});
             description.push_str(" statesMode:resolved adds resolvedStates with only visual overrides differing from default; none (default) omits it.");
-            description.push_str(" animated lists animation refs and triggers across the frame, including explicit triggerNodeId. If animatedTruncated is true, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
+            description.push_str(" animated lists animation refs and triggers (triggerNodeId) across the frame; if animatedTruncated, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
             description.push_str(" notes lists the intent notes on the frame, its descendants and ancestors: open (default), all (adds resolved:true ones) or none; absent when none.");
-            description.push_str(" compact:true (default false) shrinks the read: resolvedProps keep only keys whose resolved value differs from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, closed over style and alias/theme references (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
-            description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) enqueue cached render jobs without waiting. Repeat the same read when computed.status is pending; ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. Pending/failed comparisons return reflow:null.");
+            description.push_str(" compact:true shrinks objects and rows: resolvedProps keep only keys that differ from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, also through styles, aliases and themes (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
+            description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) render at each size: ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. waitMs waits for all of them together (default 0); repeat the read while computed.status is pending. Pending/failed comparisons return reflow:null.");
         }
         add(name, description, object(properties, &required));
     }
     let kinds = json!({"enum":["page","frame","group","rectangle","text","image","instance"]});
     add(
         "find_nodes",
-        format!("Find nodes in one call when you know a name, visible text, kind or ID; use get_outline when you need structure. Criteria are ANDed (kinds is OR within the list) and at least one is required. Matching is case-insensitive substring via lowercase, without accent folding or Unicode normalization; textContains only matches text nodes' props.text; parentId matches the direct children of that node, so parentId:<pageId> with kinds:[\"frame\"] lists a page's root frames. Scope is the project, or one nodeId or frameId subtree. Returns preorder matches with id, kind, name, parentId, depth and the ancestor path (up to 8 nearest, pathTruncated when cut), plus textPreview and the requested authored properties. instances:reference (default) skips virtual nodes inside instances (IDs with /) unless nodeId is on or inside the instance or ids/parentId names them; expand searches them. totalMatches and scannedNodes cover the whole scope before paging, in that mode: totalMatches 0 means nothing matched, not an error; skippedInstanceMatches (only when >0) counts matches reference skipped: repeat with instances:expand to list them. truncated with nextCursor means more pages. Position (left/right) is not searchable: read bounds with get_design_context viewports or inspect_layout nodeIds. One revision, up to 200 matches and 64 KiB per page. {TEXT_ESCAPED}"),
+        format!("Find nodes in one call by name, visible text, kind or ID; use get_outline for structure. Criteria are ANDed (kinds is OR within the list) and at least one is required. Matching is a case-insensitive substring, without accent folding or Unicode normalization; textContains only matches text nodes' props.text; parentId matches the direct children of that node, so parentId:<pageId> with kinds:[\"frame\"] lists a page's root frames. Scope is the project, or one nodeId or frameId subtree. Returns preorder matches with id, kind, name, parentId, depth and the ancestor path (up to 8 nearest, pathTruncated when cut; paths:shared: one ancestors map per page instead, linked by parentId), plus textPreview and the requested authored properties. instances:reference (default) skips virtual nodes inside instances (IDs with /) unless nodeId is on or inside the instance or ids/parentId names them; expand searches them. totalMatches and scannedNodes cover the whole scope in that mode, before paging: totalMatches 0 means nothing matched, not an error; skippedInstanceMatches (only when >0) counts what reference skipped: repeat with instances:expand to list it. Position (left/right) is not searchable: read bounds with get_design_context viewports or inspect_layout nodeIds. One revision, up to 200 matches and 64 KiB per page, nextCursor for more. {TEXT_ESCAPED}"),
         object(
-            json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"kinds":{"type":"array","minItems":1,"maxItems":7,"items":kinds},"nameContains":text(128),"textContains":text(256),"ids":{"type":"array","minItems":1,"maxItems":200,"items":node_id()},"parentId":node_id(),"properties":{"type":"array","maxItems":20,"items":text(64)},"instances":{"enum":["reference","expand"]},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"revision":{"type":"integer","minimum":0}}),
+            json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"kinds":{"type":"array","minItems":1,"maxItems":7,"items":kinds},"nameContains":text(128),"textContains":text(256),"ids":{"type":"array","minItems":1,"maxItems":200,"items":node_id()},"parentId":node_id(),"paths":{"enum":["shared"]},"properties":{"type":"array","maxItems":20,"items":text(64)},"instances":{"enum":["reference","expand"]},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"revision":{"type":"integer","minimum":0}}),
             &["projectId"],
         ),
     );
@@ -156,7 +159,7 @@ fn build() -> Vec<Tool> {
     ] {
         add(
             name,
-            format!("{purpose} One revision, at most 100 items; metadata only, never binary bytes."),
+            format!("{purpose} One revision, at most 100 items."),
             object(resource.clone(), &["projectId"]),
         );
     }
@@ -202,6 +205,9 @@ fn build() -> Vec<Tool> {
     add("inspect_layout","Frame-local pixel bounds and exact text lines of an existing job's scene key: measured ground truth for checking an implementation at that job's viewport (another viewport needs another render). No layout explanation or diff in v1. Nodes in scene order, up to limit (default/max 200) per page; budget (bytes) is uncapped unless given. fields picks bounds and/or lines (default both); [\"bounds\"] is much smaller. truncated:true always has nextCursor: repeat the same nodeIds with cursor for the rest. The cursor binds the job; later commits keep it valid. diagnosticsOffset/Limit page overflow items. A visible:false node has hidden:true and zero bounds at its parent's origin.".into(),object(json!({"projectId":id(),"jobId":id(),"sceneKey":text(128),"nodeIds":{"type":"array","maxItems":200,"items":node_id()},"fields":{"type":"array","minItems":1,"maxItems":2,"items":{"enum":["bounds","lines"]}},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"diagnosticsOffset":{"type":"integer","minimum":0},"diagnosticsLimit":count(500)}),&["projectId","jobId","sceneKey"]));
     crate::viewer_auth::admin::tools(&mut add);
     tools
+}
+fn wait_ms() -> Value {
+    json!({"type":"integer","minimum":0,"maximum":crate::jobs::MAX_WAIT_MS})
 }
 fn viewport() -> Value {
     object(
