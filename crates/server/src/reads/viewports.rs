@@ -2,6 +2,7 @@ use super::{index::TreeIndex, ReadRequest};
 use crate::{
     error::{ApiError, Result},
     jobs::SceneRequest,
+    settle::settle_until,
     state::AppState,
 };
 use fagent_storage::{
@@ -48,11 +49,18 @@ fn scope_ids(
         .collect())
 }
 
-/// Enqueue/read the existing bounded jobs. Waits for them only when the request has `waitMs`.
+/// When a read that starts now stops waiting for its viewports; `None` without `waitMs`.
+pub(super) fn deadline(req: &ReadRequest) -> Option<Instant> {
+    let wait = req.wait_ms.filter(|ms| *ms > 0)?;
+    Some(Instant::now() + Duration::from_millis(wait))
+}
+
+/// Enqueue/read the existing bounded jobs, and wait for them until `deadline`.
 pub(super) async fn compute(
     state: &AppState,
     shared: &SharedSnapshot,
     req: &ReadRequest,
+    deadline: Option<Instant>,
 ) -> Result<Option<Computed>> {
     let snapshot = &shared.snapshot;
     let Some(viewports) = &req.viewports else {
@@ -93,7 +101,10 @@ pub(super) async fn compute(
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     let mut pending = false;
     let mut failed = false;
-    for (viewport, job) in viewports.iter().zip(jobs(state, shared, req, frame).await?) {
+    for (viewport, job) in viewports
+        .iter()
+        .zip(jobs(state, shared, req, frame, deadline).await?)
+    {
         let mut item = json!({"viewport":viewport,"jobId":job["jobId"],"sceneKey":job["sceneKey"],"status":job["status"]});
         let text: Vec<_> = job["diagnostics"]
             .as_array()
@@ -163,39 +174,30 @@ pub(super) async fn compute(
     }))
 }
 
-/// The job of each viewport, all enqueued before any is waited for. With `waitMs` one deadline
-/// covers them together; a job still pending then is returned as it is.
+/// The job of each viewport, all enqueued before any is waited for. One `deadline` covers them
+/// together; a job still pending then is returned as it is.
 async fn jobs(
     state: &AppState,
     shared: &SharedSnapshot,
     req: &ReadRequest,
     frame: &str,
+    deadline: Option<Instant>,
 ) -> Result<Vec<Value>> {
     let viewports = req.viewports.as_deref().unwrap_or_default();
     let mut jobs = Vec::new();
     for viewport in viewports {
         jobs.push(enqueue(state, shared, req, frame, viewport).await?);
     }
-    let Some(wait) = req.wait_ms.filter(|ms| *ms > 0) else {
+    let Some(deadline) = deadline else {
         return Ok(jobs);
     };
-    let deadline = Instant::now() + Duration::from_millis(wait);
     for (viewport, job) in viewports.iter().zip(&mut jobs) {
+        let enqueue = || enqueue(state, shared, req, frame, viewport);
         // The jobs waited for so far have left room in the queue.
         if job["error"]["code"] == "QUEUE_FULL" {
-            *job = enqueue(state, shared, req, frame, viewport).await?;
+            *job = enqueue().await?;
         }
-        let Some(id) = job["jobId"].as_str().filter(|_| job["status"] == "pending") else {
-            continue;
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        *job = match state.jobs.wait(id, left, state.shutting_down()).await {
-            Err(e) if e.0.code == "JOB_NOT_FOUND" => {
-                // Evicted meanwhile: the same as repeating the read.
-                enqueue(state, shared, req, frame, viewport).await?
-            }
-            waited => waited?,
-        };
+        *job = settle_until(state, deadline, job.take(), enqueue).await?;
     }
     Ok(jobs)
 }
