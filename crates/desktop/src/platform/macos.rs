@@ -3,7 +3,12 @@
 //! the app draws its tab bar; and the system's font.
 use egui::epaint::text::Blob;
 use memmap2::Mmap;
-use objc2::{rc::Retained, MainThreadMarker};
+use objc2::{
+    ffi,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
+    sel, MainThreadMarker,
+};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSView, NSWindow, NSWindowButton,
 };
@@ -78,6 +83,41 @@ pub fn own_title_bar(attributes: WindowAttributes) -> WindowAttributes {
         .with_fullsize_content_view(true)
 }
 
+/// Leaves every press in the bar to the app. AppKit gives the window server the upper 32 points
+/// of a window as a place to drag it by, except where a view says that a press on it does not
+/// move the window; the server then moves it without asking, also from under a button. winit's
+/// view does not say so, and `setMovable(false)` would keep the system from placing the window as
+/// well. `Window::drag_window` still works. Call it before the window is shown.
+pub fn keep_presses(window: &Window) {
+    if let Some(view) = ns_view(window) {
+        refuse_window_moves(view.class());
+    }
+}
+
+fn refuse_window_moves(class: &AnyClass) {
+    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
+        Bool::NO
+    }
+    let selector = sel!(mouseDownCanMoveWindow);
+    let Some(inherited) = class.instance_method(selector) else {
+        return;
+    };
+    let method: extern "C-unwind" fn(&AnyObject, Sel) -> Bool = no;
+    // SAFETY: `no` has the signature of the method it overrides, whose encoding is passed on.
+    // Adding does nothing if the class has its own answer.
+    unsafe {
+        let method =
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(method);
+        let types = ffi::method_getTypeEncoding(inherited);
+        ffi::class_addMethod(
+            std::ptr::from_ref(class).cast_mut(),
+            selector,
+            method,
+            types,
+        );
+    }
+}
+
 /// Puts the close, minimize and zoom buttons `left` points from the window's edge and in the
 /// middle of a bar `height` points high. AppKit puts them back when it lays the title bar out
 /// (resizing, leaving full screen), so this runs before every frame; it does nothing when they
@@ -124,12 +164,15 @@ pub fn place_buttons(window: &Window, left: f64, height: f64) {
 }
 
 fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
+    ns_view(window)?.window()
+}
+
+fn ns_view(window: &Window) -> Option<&NSView> {
     MainThreadMarker::new()?;
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return None;
     };
     // SAFETY: winit's handle is its live `NSView`, used here on the main thread only.
-    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    view.window()
+    Some(unsafe { handle.ns_view.cast().as_ref() })
 }
