@@ -85,6 +85,16 @@ async fn postgres_creates_projects_without_an_inbox_when_it_cannot_make_one() {
     assert!(linked["projectId"].is_string(), "{linked}");
     assert!(linked.get("inboxDir").is_none(), "{linked}");
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    // Listing it does not tell the client to make the directory behind the link.
+    let listed = |found: serde_json::Value, slug: &str| {
+        let mut projects = found["projects"].as_array().unwrap().iter();
+        projects.find(|p| p["slug"] == slug).unwrap().clone()
+    };
+    let all = json!({"limit":100});
+    let found = server.call("list_projects", all.clone()).await;
+    let project = listed(found, &slug);
+    assert_eq!(project["projectId"], linked["projectId"]);
+    assert!(project.get("inboxDir").is_none(), "{project}");
 
     let (slug, args) = create("file");
     let created = server.call("create_project", args).await;
@@ -108,8 +118,8 @@ async fn postgres_creates_projects_without_an_inbox_when_it_cannot_make_one() {
         root.path().join(&slug).exists(),
         "{readonly}"
     );
-    let listed = server.call("list_projects", json!({"limit":100})).await;
-    assert!(listed.to_string().contains(&slug), "{listed}");
+    let project = listed(server.call("list_projects", all).await, &slug);
+    assert!(project["inboxDir"].is_string(), "{project}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

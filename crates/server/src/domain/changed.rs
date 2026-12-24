@@ -1,114 +1,75 @@
 //! What an MCP client is told a large batch changed. The full `changedIds` stays in the commit
 //! event, the prerender choice, history and stored replays; a client reads most of it only to
-//! find what it did not ask for. Above [`LISTED`] IDs its result therefore has `changedCount`
-//! and `collateralIds`: the changed nodes that no operation targets or creates, such as what
-//! a deleted node held, renumbered siblings and nodes whose links went with their target.
-use crate::state::AppState;
+//! find what it did not ask for. Above `LISTED_CHANGES` IDs its result therefore has
+//! `changedCount` and `collateralIds`: the changed nodes that no operation targets or creates,
+//! such as what a deleted node held, renumbered siblings and nodes whose links went with their
+//! target. Storage finds them when it commits and keeps them with the result, so a replay
+//! answers like the first time whatever became of the project.
+use fagent_storage::Collateral;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 
-/// The most IDs a result lists, of each kind.
-const LISTED: usize = 20;
+/// The `collateral` of a storage result, `None` for a short list and for a result stored
+/// before there was one, which was told in full.
+pub struct Summary(Option<Collateral>);
 
-/// The IDs the operations of a batch write by name.
-pub struct Targets {
-    all: HashSet<String>,
-    /// The ones whose subtree the batch deletes.
-    deleted: HashSet<String>,
-}
-
-impl Targets {
-    /// A `parentId` or a source copied from is read, not written: when such a node changes
-    /// too, that is worth telling.
-    pub fn of(operations: &Value) -> Self {
-        let mut targets = Self {
-            all: HashSet::new(),
-            deleted: HashSet::new(),
-        };
-        for op in operations.as_array().into_iter().flatten() {
-            let id = [&op["id"], &op["token"]["id"], &op["style"]["id"]];
-            let Some(id) = id.into_iter().find_map(Value::as_str) else {
-                continue;
-            };
-            match op["op"].as_str() {
-                Some("duplicate_subtree") => continue,
-                Some("delete_subtree") => drop(targets.deleted.insert(id.to_owned())),
-                _ => {}
-            }
-            targets.all.insert(id.to_owned());
-        }
-        targets
+impl Summary {
+    /// Takes it out of `result`, whose other fields are the public ones.
+    pub fn take(result: &mut Value) -> Self {
+        let stored = result.as_object_mut().and_then(|r| r.remove("collateral"));
+        Self(stored.and_then(|collateral| serde_json::from_value(collateral).ok()))
     }
 
     /// Replaces a long `changedIds` in a batch result, a preview's or a replay's.
-    pub async fn summarize(self, state: &AppState, result: &mut Value) {
-        let Some(changed) = result["changedIds"].as_array() else {
+    pub fn apply(self, result: &mut Value) {
+        let (Some(collateral), Some(result)) = (self.0, result.as_object_mut()) else {
             return;
         };
-        let count = changed.len();
-        if count <= LISTED {
-            return;
+        let changed = result.remove("changedIds");
+        let changed = changed.as_ref().and_then(Value::as_array);
+        result.insert("changedCount".into(), json!(changed.map_or(0, Vec::len)));
+        if collateral.count > collateral.ids.len() {
+            result.insert("collateralCount".into(), json!(collateral.count));
         }
-        let mut collateral = self.collateral(changed, result);
-        let others = collateral.len();
-        if let (true, Some(project)) = (others > LISTED, result["projectId"].as_str()) {
-            collateral = self.staying_first(state, project, collateral).await;
+        if collateral.count > 0 {
+            result.insert("collateralIds".into(), json!(collateral.ids));
         }
-        collateral.truncate(LISTED);
-        let Some(result) = result.as_object_mut() else {
-            return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(mut result: Value) -> Value {
+        let summary = Summary::take(&mut result);
+        assert!(result.get("collateral").is_none());
+        summary.apply(&mut result);
+        result
+    }
+
+    #[test]
+    fn a_result_is_shortened_when_storage_says_so() {
+        let ids: Vec<String> = (0..30).map(|i| format!("n{i}")).collect();
+        let long = json!({"committedRevision":2,"changedIds":ids});
+        let with = |collateral: Value| {
+            let mut result = long.clone();
+            result["collateral"] = collateral;
+            result
         };
-        result.remove("changedIds");
-        result.insert("changedCount".into(), json!(count));
-        if others > 0 {
-            result.insert("collateralIds".into(), json!(collateral));
-        }
-        if others > LISTED {
-            result.insert("collateralCount".into(), json!(others));
-        }
-    }
-
-    fn collateral(&self, changed: &[Value], result: &Value) -> Vec<String> {
-        let copies = result["idMap"].as_object().into_iter().flatten();
-        let copies = copies.filter_map(|(_, map)| map.as_object());
-        let copies = copies.flat_map(|map| map.values());
-        // Notes that went with their node have a list of their own.
-        let notes = result["deletedNoteIds"].as_array().into_iter().flatten();
-        let known: HashSet<&str> = copies.chain(notes).filter_map(Value::as_str).collect();
-        let changed = changed.iter().filter_map(Value::as_str);
-        let collateral = changed.filter(|id| !known.contains(id) && !self.all.contains(*id));
-        collateral.map(str::to_owned).collect()
-    }
-
-    /// A list that will be cut starts with the nodes that stay: a caller expects a deleted
-    /// node to take its content along, not a change elsewhere. A replay is judged by the
-    /// project as it is now. Without a readable project the order stays.
-    async fn staying_first(self, state: &AppState, project: &str, ids: Vec<String>) -> Vec<String> {
-        let (project, unsorted) = (project.to_owned(), ids.clone());
-        let sorted = state.db(move |store| {
-            let shared = store.reader_snapshot(&project)?.shared;
-            let Some(scoped) = shared.trusted_scoped()? else {
-                return Ok(ids);
-            };
-            // Committed, a deleted node is not found; previewed, its ancestor is a target.
-            let goes = |id: &String| {
-                let mut next = Some(id.as_str());
-                // No stored tree is deeper than 128.
-                for _ in 0..=128 {
-                    let Some(id) = next else { return false };
-                    match scoped.node(id) {
-                        Some(node) if !self.deleted.contains(id) => {
-                            next = node.parent_id.as_deref()
-                        }
-                        _ => return true,
-                    }
-                }
-                false
-            };
-            let (gone, mut staying): (Vec<_>, Vec<_>) = ids.into_iter().partition(goes);
-            staying.extend(gone);
-            Ok(staying)
-        });
-        sorted.await.unwrap_or(unsorted)
+        assert_eq!(
+            told(with(json!({"count":25,"ids":["a","b"]}))),
+            json!({"committedRevision":2,"changedCount":30,"collateralCount":25,
+                "collateralIds":["a","b"]})
+        );
+        assert_eq!(
+            told(with(json!({"count":1,"ids":["a"]}))),
+            json!({"committedRevision":2,"changedCount":30,"collateralIds":["a"]})
+        );
+        assert_eq!(
+            told(with(json!({"count":0,"ids":[]}))),
+            json!({"committedRevision":2,"changedCount":30})
+        );
+        // Stored before there was a list: told in full, as the first time.
+        assert_eq!(told(long.clone()), long);
     }
 }

@@ -9,6 +9,7 @@
 //! through [`stage`]; strict page guards run on the engine views ([`guard`]). Writes outside
 //! the engine (asset and font imports, privacy updates, bundle opens, a failed
 //! persist) call [`Memory::evict`]; the next access reloads the project.
+pub(crate) mod collateral;
 pub(crate) mod guard;
 #[cfg(test)]
 mod guard_tests;

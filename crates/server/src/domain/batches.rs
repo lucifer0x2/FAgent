@@ -1,6 +1,6 @@
 //! File and inline mutation requests converge before candidate validation/commit.
 //! A staged `.ocd` file becomes inline `source`; any other staged file is JSON operations.
-use super::changed::Targets;
+use super::changed::Summary;
 use super::*;
 use crate::failures;
 use fagent_storage::{BatchFile, BatchFileRequest, BatchRequest};
@@ -18,10 +18,13 @@ async fn explain(
         if let Some(inline) = args["operations"].as_array_mut() {
             operations.append(inline);
         }
-        operations.truncate(fagent_storage::MAX_BATCH_OPS);
+        // Of a batch that is too long only a part could be previewed, or was compiled: what
+        // that part refers to may be created by the rest.
+        let whole = operations.len() <= fagent_storage::MAX_BATCH_OPS;
         let request = json!({"projectId":args["projectId"],
             "idempotencyKey":args["idempotencyKey"],"operations":operations});
-        if let Ok(request) = serde_json::from_value::<BatchRequest>(request) {
+        let request = serde_json::from_value::<BatchRequest>(request);
+        if let Some(request) = request.ok().filter(|_| whole) {
             let project = request.project_id.clone();
             let preview = move |p: &fagent_storage::ProjectHandle| p.dry_run_batch(request);
             found = state.project(project, preview).await.err();
@@ -34,7 +37,7 @@ async fn explain(
 pub(super) struct Batch {
     pub result: Value,
     pub notes_only: bool,
-    pub targets: Targets,
+    pub summary: Summary,
 }
 
 pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<Batch> {
@@ -93,7 +96,6 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         }
     };
     let notes_only = fagent_storage::is_note_batch(&args["operations"]);
-    let targets = Targets::of(&args["operations"]);
     // Only a strict batch is rejected for later commits; its operations name the conflict keys.
     let requested = (args["strict"] == json!(true)).then(|| args["operations"].clone());
     if let Some(pages) = &page_ids {
@@ -130,9 +132,9 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
             "pageIds":pages,"strict":strict});
         report(&mut result);
         return Ok(Batch {
+            summary: Summary::take(&mut result),
             result,
             notes_only,
-            targets,
         });
     }
     let request: BatchRequest = serde_json::from_value(args)?;
@@ -154,8 +156,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
     report(&mut result);
     Ok(Batch {
+        summary: Summary::take(&mut result),
         result,
         notes_only,
-        targets,
     })
 }

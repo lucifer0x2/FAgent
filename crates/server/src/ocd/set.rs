@@ -117,6 +117,10 @@ fn partial(part: &Part) -> Result<Option<Map<String, Value>>> {
     }
 }
 
+/// Names in a field path; no prop nests as deep. Each makes an object in the one before, and
+/// those are read, written and dropped level by level.
+const MAX_FIELDS: usize = 16;
+
 /// `layout.gap=8`, `stroke.width=2`, `layout.padding=8,16`: one field of an object prop.
 fn field_patch(
     key: &Token,
@@ -126,6 +130,9 @@ fn field_patch(
     raw: &Token,
 ) -> Result<Map<String, Value>> {
     let at = key.slice(prefix.chars().count() + 1, None);
+    if field.split('.').nth(MAX_FIELDS).is_some() {
+        return Err(at.error(format!("No field of `{prop}` is that deep")));
+    }
     let mut value = value::parse(raw)?;
     for name in field.rsplit('.') {
         let valid = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());

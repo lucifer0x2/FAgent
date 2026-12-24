@@ -339,10 +339,9 @@ fn worded_size(text: &str) -> Option<String> {
         let number = s.strip_suffix('%').unwrap_or(s);
         matches!(s, "fill" | "hug") || number.parse::<f64>().is_ok_and(f64::is_finite)
     };
-    text.match_indices('x').find_map(|(at, _)| {
-        let (w, h) = (&text[..at], &text[at + 1..]);
-        (side(w) && side(h)).then(|| format!("w={w} h={h}"))
-    })
+    // No side holds an `x`, so the first one parts them.
+    let (w, h) = text.split_once('x')?;
+    (side(w) && side(h)).then(|| format!("w={w} h={h}"))
 }
 
 fn unexpected(token: &Token) -> OcdError {

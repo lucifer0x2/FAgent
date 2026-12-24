@@ -392,3 +392,61 @@ fn stored_virtual_path_shape_checked() {
         assert_eq!(error.field.as_deref(), Some("virtualPath"), "{node} {path}");
     }
 }
+
+/// A root frame's size is refused where the checks of every node reach it, or else at the
+/// end: a root's own words change the message, never which mistake is told first.
+#[test]
+fn a_root_frame_size_is_told_in_its_own_words_and_in_its_turn() {
+    let numeric = "Root frames require a numeric width";
+    let hug = "Root frames require a numeric height or \"hug\"";
+    let grid = "Only row, column and free layout are supported";
+    let cases = [
+        (json!({"width":"fill","height":100}), "width", numeric),
+        (json!({"width":"50%","height":"fill"}), "width", numeric),
+        (json!({"width":"375px","opacity":2}), "width", numeric),
+        (json!({"width":"hug","height":100}), "width", numeric),
+        (json!({"width":100,"height":"fill"}), "height", hug),
+        (json!({"width":"hug","height":"tall"}), "height", hug),
+        // The size word `hug` passes the shared checks, so any other mistake comes first.
+        (
+            json!({"width":"hug","height":100,"layout":{"mode":"grid"}}),
+            "layout.mode",
+            grid,
+        ),
+        (
+            json!({"width":"hug","height":100,"opacity":2}),
+            "opacity",
+            "Expected a finite number",
+        ),
+        (
+            json!({"width":"hug","layout":{"mode":"row","wrap":true}}),
+            "width",
+            numeric,
+        ),
+        // An error that is not about a size word keeps its message.
+        (
+            json!({"width":0,"height":100,"layout":{"mode":"row","wrap":true}}),
+            "width",
+            "Wrap requires definite positive width",
+        ),
+        (
+            json!({"width":100,"height":"hug","layout":{"mode":"free"}}),
+            "height",
+            "Root height hug requires a row or column layout",
+        ),
+    ];
+    let before = fixture(3, 20);
+    for (props, field, message) in cases {
+        let create = Operation::CreateNode {
+            id: "new".into(),
+            kind: NodeKind::Frame,
+            parent_id: Some("page0".into()),
+            props: props.clone(),
+            index: None,
+        };
+        let error = validate(&before, &[create]).expect_err(&props.to_string());
+        assert_eq!(error.code, "VALIDATION_FAILED", "{props}");
+        assert_eq!(error.field.as_deref(), Some(field), "{props}: {error}");
+        assert!(error.message.starts_with(message), "{props}: {error}");
+    }
+}

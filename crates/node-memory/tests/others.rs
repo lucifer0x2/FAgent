@@ -4,35 +4,16 @@
 mod support;
 
 use fagent_node_memory::Operation;
-use fagent_scene_input::validate::{missing_reference, reference_keys, Candidate};
-use fagent_scene_input::{NodeKind, StorageError, MAX_FAILURES};
+use fagent_scene_input::{NodeKind, MAX_FAILURES};
 use serde_json::json;
-use std::collections::BTreeSet;
-use support::random_ops::Gen;
-use support::scenario::{base, style, token};
+use support::failures::*;
+use support::scenario::{style, token};
 use support::*;
-
-/// The operation index and message of the first failure, then of the others.
-fn failures(prefix: &[Operation], ops: &[Operation]) -> Vec<(Option<usize>, String)> {
-    let mut state = base(prefix);
-    let before = observe(&state);
-    let mut first = state.apply(ops).expect_err("rejected");
-    assert_unchanged(&state, &before);
-    let others = first.node.as_mut().map(|n| std::mem::take(&mut n.others));
-    std::iter::once(first)
-        .chain(others.unwrap_or_default())
-        .map(|e| (e.op_index, e.message))
-        .collect()
-}
 
 /// The operation indexes only.
 fn indexes(ops: &[Operation]) -> Vec<usize> {
     let failures = failures(&[], ops).into_iter();
     failures.map(|(index, _)| index.expect("index")).collect()
-}
-
-fn rect(id: &str, parent: &str, props: serde_json::Value) -> Operation {
-    create(id, NodeKind::Rectangle, parent, props)
 }
 
 #[test]
@@ -148,109 +129,4 @@ fn others_are_bounded() {
         .collect();
     let found = indexes(&ops);
     assert_eq!(found, (0..=MAX_FAILURES).collect::<Vec<_>>());
-}
-
-/// A valid operation in the place of a failed one: the same thing written, plainly.
-fn repaired(op: &Operation) -> Option<Operation> {
-    Some(match op {
-        Operation::CreateNode {
-            id,
-            kind,
-            parent_id,
-            ..
-        } => {
-            let props = match kind {
-                NodeKind::Page | NodeKind::Group | NodeKind::Rectangle => json!({}),
-                NodeKind::Frame => json!({"width": 10, "height": 10}),
-                NodeKind::Text => text("T"),
-                _ => json!({"componentId": "m1"}),
-            };
-            new(id, kind.clone(), parent_id.as_deref(), props)
-        }
-        Operation::UpsertToken { token: t } => token(&t.id, "color", json!("#123")),
-        Operation::UpsertStyle { style: s } => style(&s.id, "fill", json!("#123")),
-        _ => return None,
-    })
-}
-
-/// Applies `ops` to the reference, skipping the ones that fail. Returns each failure, and
-/// each reference an operation writes to something that does not exist.
-fn reference(mut candidate: Candidate, ops: &[Operation]) -> Vec<(usize, StorageError)> {
-    let mut found = Vec::new();
-    for (index, op) in ops.iter().enumerate() {
-        let saved = candidate.clone();
-        if let Err(error) = candidate.apply(op, &mut BTreeSet::new()) {
-            candidate = saved;
-            found.push((index, error));
-        }
-        let keys = match op {
-            Operation::CreateNode { props, .. } => reference_keys(props),
-            Operation::UpdateNode { props, .. } => reference_keys(props),
-            Operation::UpsertToken { token } => reference_keys(&token.value),
-            Operation::UpsertStyle { style } => reference_keys(&style.value),
-            _ => BTreeSet::new(),
-        };
-        let missing = keys.iter().filter_map(|k| missing_reference(&candidate, k));
-        found.extend(missing.map(|e| (index, e)));
-    }
-    found
-}
-
-/// Random batches: a reported failure also fails on the reference, and still does after the
-/// first one is dropped or written validly.
-#[test]
-fn random_others_hold_whatever_becomes_of_the_first_failure() {
-    let (mut told, mut repairs) = (0, 0);
-    for seed in 1..=6 {
-        let mut rng = Rng::new(seed);
-        let mut gen = Gen {
-            rng: &mut rng,
-            counter: 0,
-            extended: true,
-            invalid: true,
-            cases: seed % 2 == 0,
-        };
-        let mut state = load(small());
-        for round in 0..200 {
-            let snapshot = state.to_snapshot();
-            // Two batches in one, so that more than one operation fails.
-            let mut ops = gen.batch(&snapshot);
-            ops.extend(gen.batch(&snapshot));
-            let Err(first) = state.apply(&ops) else {
-                continue;
-            };
-            let (Some(index), Some(node)) = (first.op_index, &first.node) else {
-                continue;
-            };
-            let mut variants = vec![ops.clone()];
-            variants.extend(repaired(&ops[index]).map(|op| {
-                repairs += usize::from(!node.others.is_empty());
-                let mut ops = ops.clone();
-                ops[index] = op;
-                ops
-            }));
-            for (repaired, ops) in variants.into_iter().enumerate() {
-                let expected = reference(Candidate::from_snapshot(&snapshot), &ops);
-                for other in &node.others {
-                    // A second fault of the operation that was just replaced.
-                    if repaired > 0 && other.op_index == Some(index) {
-                        continue;
-                    }
-                    let holds = expected.iter().any(|(at, e)| {
-                        other.op_index == Some(*at)
-                            && other.code == e.code
-                            && other.field == e.field
-                    });
-                    assert!(
-                        holds,
-                        "seed {seed} round {round}: {other} at {:?} after {first} at {index}",
-                        other.op_index
-                    );
-                }
-            }
-            told += node.others.len();
-        }
-    }
-    eprintln!("{told} other failures, {repairs} batches with a repaired first operation");
-    assert!(told > 100 && repairs > 20, "{told} {repairs}");
 }

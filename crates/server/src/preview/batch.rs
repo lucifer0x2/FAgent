@@ -40,12 +40,12 @@ pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Resul
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await
         .ok();
-    let (mut answer, targets) = domain::run(state, name, args).await?;
+    let (mut answer, summary) = domain::run(state, name, args).await?;
     let deadline = Instant::now() + Duration::from_millis(MAX_WAIT_MS);
     // The picture needs every changed ID, so a long list is summarized only after it.
     let (about, png) = look(state, before, &answer, edge as u32, deadline).await;
-    if let Some(targets) = targets {
-        targets.summarize(state, &mut answer).await;
+    if let Some(summary) = summary {
+        summary.apply(&mut answer);
     }
     answer["preview"] = about;
     Ok(result(answer, png))
