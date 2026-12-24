@@ -26,6 +26,18 @@ fn arguments(project: &str, extra: Value) -> Value {
     args
 }
 
+/// The export once no node is pending: a debug build shares one slow native lane between the
+/// tests of this file.
+async fn settled(s: &Server, args: Value) -> Value {
+    loop {
+        let result = s.result("export_nodes", args.clone()).await;
+        let exports = result["structuredContent"]["exports"].as_array();
+        if !exports.is_some_and(|e| e.iter().any(|e| e["status"] == "pending")) {
+            return result;
+        }
+    }
+}
+
 /// The structured result, after checking that the text block repeats it, and the decoded image.
 fn parts(result: &Value) -> (Value, Option<(u32, u32, Vec<u8>)>) {
     assert_eq!(result["isError"], false, "{result}");
@@ -58,7 +70,7 @@ async fn a_preview_adds_one_image_and_leaves_the_exports_unchanged() {
     asked["preview"] = json!(256);
 
     // The first call makes the jobs and previews them at once; the others reuse them.
-    let first = s.result("export_nodes", asked.clone()).await;
+    let first = settled(&s, asked.clone()).await;
     let without = s.result("export_nodes", plain).await;
     let again = s.result("export_nodes", asked).await;
     assert_eq!(first, again);
@@ -99,7 +111,7 @@ async fn the_longest_edge_is_reduced_to_the_preview_and_never_enlarged() {
     let (s, p) = start().await;
     let call = |nodes: Value, settings: Value, preview: u32| {
         let extra = json!({"nodeIds":nodes,"settings":settings,"preview":preview});
-        s.result("export_nodes", arguments(&p, extra))
+        settled(&s, arguments(&p, extra))
     };
     let (value, image) = parts(&call(json!(["frame"]), json!([{"scale":4}]), 256).await);
     assert_eq!(
@@ -126,7 +138,7 @@ async fn failed_and_svg_only_nodes_are_left_out_and_nothing_ready_means_no_image
     assert_eq!(s.batch(&p, 1, marked).await["committedRevision"], 2);
     let call = |nodes: Value| {
         let extra = json!({"nodeIds":nodes,"preview":512});
-        s.result("export_nodes", arguments(&p, extra))
+        settled(&s, arguments(&p, extra))
     };
     let mixed = json!(["page", "inner", "missing", "label", "thin", "box"]);
     let (value, image) = parts(&call(mixed).await);
@@ -156,7 +168,7 @@ async fn a_node_whose_files_were_evicted_is_left_out() {
     let p = s.project().await;
     assert_eq!(s.batch(&p, 0, design()).await["committedRevision"], 1);
     let args = arguments(&p, json!({"nodeIds":["box","inner"],"preview":256}));
-    let (value, image) = parts(&s.result("export_nodes", args).await);
+    let (value, image) = parts(&settled(&s, args).await);
     assert_eq!(value["preview"]["nodeIds"], json!(["inner"]));
     let image = image.unwrap();
     assert_eq!((image.0, image.1), (60, 60));

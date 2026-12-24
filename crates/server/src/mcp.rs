@@ -66,18 +66,18 @@ impl ServerHandler for Mcp {
             .into())
     }
 }
-/// Every tool answers one JSON value; `export_nodes` alone may add an image to it.
+/// Every tool answers one JSON value; the ones with a `preview` option may add an image to it.
 async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolResult> {
-    if name == "export_nodes" {
-        schemas::validate(name, &args)?;
-        return crate::export::call(state, args).await;
+    schemas::validate(name, &args)?;
+    match name {
+        "export_nodes" => crate::export::call(state, args).await,
+        "apply_batch" | "apply_batch_file" => crate::preview::batch::call(state, name, args).await,
+        _ => dispatch(state, name, args)
+            .await
+            .map(CallToolResult::structured),
     }
-    dispatch(state, name, args)
-        .await
-        .map(CallToolResult::structured)
 }
 async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
-    schemas::validate(name, &args)?;
     match name {
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
@@ -90,9 +90,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         "update_project" => Ok(json!(
             projects::update(state, serde_json::from_value(args)?).await?
         )),
-        "apply_batch" | "apply_batch_file" | "import_asset" | "import_assets" => {
-            domain::mutate(state, name, args).await
-        }
+        "import_asset" | "import_assets" => domain::mutate(state, name, args).await,
         "get_edit_context" => {
             let project = args["projectId"].as_str().unwrap().to_owned();
             let pages = serde_json::from_value(args["pageIds"].clone())?;

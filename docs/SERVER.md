@@ -577,6 +577,41 @@ A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
 - `GET /api/v1/jobs/{job}/files/{index}` serves a file with its MIME type and `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`; `FILE_NOT_FOUND` (404) for a wrong index or a render job, `IMAGE_NOT_READY` (409) while pending or failed, `EXPORT_EXPIRED` (410) once the files expired, `JOB_NOT_FOUND` (404) for an unknown job (including any job from before a server restart); both messages say to re-run `export_nodes`. `GET /api/v1/jobs/{job}` returns the export record (`kind:"export"`, `nodeId`, `files`, `expiresAt`, `provenance`, `readiness`; no `scene`, no `imageUrl`).
 - Retention: a ready export's files move to an in-memory export store separate from the 32 retained job records, so render and prerender churn never evicts them (the job record itself may go; its URLs keep working, and a repeat call then makes a new job). Files stay `--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` seconds after the job finishes (default 86400 = 24 hours, from 60 to 604800), within `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` MiB of export files in total (default 512, from 48 to 8192; the flag overrides the variable, an empty variable is unset, any other invalid value stops startup and names the flag or variable): a new export first drops the oldest exports that no longer fit (the newest is always kept; one job holds at most 48 MiB). Expired files also drop their job record, so an identical call never returns a dead URL. Budget eviction can therefore end a URL before its `expiresAt`, and the URL then answers `EXPORT_EXPIRED` (410). Nothing is written to disk and a restart forgets every export (its URLs answer `JOB_NOT_FOUND`); a larger budget is RAM held by the server process. Library callers set `ExportRetention` through `Config::export_files`; a server started with non-default values prints them once. The public viewer admits a file URL by its export's project as before. No filesystem path is returned or accepted.
 
+### Preview of a batch
+
+`apply_batch` and `apply_batch_file` also take `preview` (256–2048, MCP only), so "write, then
+look" is one call. After the commit the result carries one image of the root frames the batch
+changed and a `preview` field; everything else in the result, and a call without the option,
+is unchanged. The picture never touches the commit, which is done before it is started.
+
+```json
+"preview":{"revision":8,"nodeIds":["home","menu"],"width":804,"height":844,"scale":1.0,
+           "pending":["help"],"failed":[{"nodeId":"cart","error":{"code":"RESOURCE_NOT_READY",…}}],
+           "omitted":["button"]}
+```
+
+- `revision` is the committed revision, and the picture shows exactly that one: the frames are
+  `render_frame` jobs of this revision (the commit's prerenders when it made them), not exports
+  of the latest one, so a commit that lands meanwhile changes neither.
+- `nodeIds` are the frames in the picture, left to right, each at its authored size in the
+  `default` theme fallback and state; layout, scale and limits are those of the
+  `export_nodes` preview. `[]` without an image: no frame to show, such as a batch of notes.
+- Changed frames are those that hold a node the batch created, changed, moved away or deleted,
+  then those that show one through a component master, a style or a token whose value changed,
+  then changed masters; each group in document order. A frame that only got another sort key
+  is not one of them.
+- `omitted` names the changed frames left out: those past the first 8, and component masters
+  without a numeric size (look at an instance). It holds at most 20 IDs; `omittedCount` is
+  present when there are more and counts them all.
+- The call waits up to 10 seconds for all frames together. `pending` names the frames that were
+  not ready: ask `export_nodes` for them with `preview`, or repeat the call.
+- `failed` has one error per frame that could not be drawn. The others are shown.
+- A replay (`replayed: true`) shows the revision it repeats, not the latest one, as long as that
+  revision is within the rewind window; past it `preview` is `{revision, error}`.
+- `dryRun: true` commits nothing, so `preview` is `{error}` with `PREVIEW_UNAVAILABLE`. A batch
+  that fails returns its error alone.
+- If drawing the image fails, `preview` has `error` and `nodeIds: []`.
+
 ## MCP skill resources and context diagnostics
 
 The connect text (`src/instructions.rs`) holds the rules every session needs and names each
