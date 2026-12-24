@@ -20,6 +20,7 @@ mod painter;
 mod prepared;
 mod resources;
 pub mod shadow;
+mod shaped;
 mod stroke;
 mod text;
 
@@ -52,6 +53,8 @@ mod lod_edge_tests;
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
+#[cfg(test)]
+mod shaped_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod strokes_tests;
 #[cfg(all(test, feature = "cpu"))]
