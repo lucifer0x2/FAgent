@@ -287,7 +287,7 @@ fn names_move_closer_and_then_hide_as_rows_come_together() {
 #[test]
 fn rounded_points_go_around_the_box_and_touch_every_side() {
     let rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 80.0));
-    let points = rounded(rect, [24.0, 0.0, 400.0, 8.0]);
+    let points = rounded(rect, [24.0, 0.0, 40.0, 8.0]);
     assert_eq!(points[0].round(), pos2(10.0, 44.0));
     assert!(points.contains(&rect.right_top()));
     let plain = rounded(rect, [24.5; 4]);
@@ -300,4 +300,18 @@ fn rounded_points_go_around_the_box_and_touch_every_side() {
         .map(|(a, b)| a.x * b.y - b.x * a.y)
         .sum();
     assert!(sum > 0.0);
+}
+
+#[test]
+fn a_pill_has_no_two_points_in_one_place() {
+    // A side made of two arcs, their radii a little too long for it or just as long.
+    for radius in [30.4, 30.0, 400.0] {
+        let rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 80.0));
+        let points = rounded(rect, [radius; 4]);
+        for (i, at) in points.iter().enumerate() {
+            let next = points[(i + 1) % points.len()];
+            assert!(at.distance(next) > 0.05, "{radius}: {at:?} {next:?}");
+            assert!(rect.expand(0.01).contains(*at), "{radius}: {at:?}");
+        }
+    }
 }

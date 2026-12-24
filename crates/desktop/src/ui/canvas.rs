@@ -263,7 +263,15 @@ fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
         (rect.right_bottom(), vec2(-1.0, -1.0)),
         (rect.left_bottom(), vec2(1.0, -1.0)),
     ];
-    let mut points = Vec::new();
+    // Two corners share a side at most: the box is rounded to pixels, its radii are not.
+    let [a, b, c, d] = radii;
+    let fit = |side: f32, radii: f32| if radii > side { side / radii } else { 1.0 };
+    let share = fit(rect.width(), a + b)
+        .min(fit(rect.width(), c + d))
+        .min(fit(rect.height(), b + c))
+        .min(fit(rect.height(), d + a));
+    let radii = radii.map(|radius| radius * share);
+    let mut points: Vec<Pos2> = Vec::new();
     for (index, ((corner, inward), radius)) in corners.into_iter().zip(radii).enumerate() {
         if radius < 0.25 {
             points.push(corner);
@@ -278,6 +286,11 @@ fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
             let angle = start + FRAC_PI_2 * step as f32 / steps as f32;
             center + radius * egui::Vec2::angled(angle)
         }));
+    }
+    // Where two arcs meet, the line would turn on a point of no length and shoot out.
+    points.dedup_by(|next, last| next.distance(*last) < 0.05);
+    if points.len() > 1 && points[0].distance(points[points.len() - 1]) < 0.05 {
+        points.pop();
     }
     points
 }
