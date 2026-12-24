@@ -162,14 +162,18 @@ change the design; do not merge existing layers without evidence of source and i
 
 ## Check the result
 
-- Render at the authored size and a second, narrower viewport at the committed
-  revision, and at both sides of each breakpoint. Wait with `render_frame {jobId, waitMs}`
-  rather than tight polling. Render jobs never change the design.
-- Look at the image as well as the bounds: horizontal overflow, wrapping, clipping. Text
-  metrics depend on the actual font; never replace missing measurements with guesses.
-- A free frame does not rearrange its children (`NO_REFLOW_INFORMATION`), and a stack
-  somewhere in the tree does not make a frame responsive. Report the widths you checked
-  and any fixed art, overflow or approximation that stays on purpose.
+1. Write with `preview` (such as 1024): the changed screens come back as one image in the
+   same call, so download files only when you need them. Gray: nothing is drawn there.
+   Fix what looks off and the `warnings`; `export_nodes` `preview` shows `pending` frames.
+2. `inspect_layout {revision, frameId, viewport}` reads bounds and text lines: check the
+   authored size, a second, narrower viewport and both sides of each breakpoint for
+   overflow, wrapping and clipping, and look at its `imageUrl` too. Never guess a missing
+   measurement.
+3. `render_frame` gives a state or the exact pixels.
+
+A free frame does not rearrange its children (`NO_REFLOW_INFORMATION`), and a stack
+inside it does not make a frame responsive. Report the widths you checked and any fixed
+art, overflow or approximation kept on purpose.
 
 ## Notes for intent the props cannot carry
 

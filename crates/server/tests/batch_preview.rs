@@ -83,6 +83,9 @@ async fn the_screens_just_written_come_back_as_one_image_of_the_commit() {
     assert_eq!(pixel(&image, 20, 30), RED);
     assert_eq!(pixel(&image, 44 + 20, 30), BLUE);
     assert_eq!(pixel(&image, 88 + 20, 30), GREEN);
+    // Between the screens and below the shorter one: neutral, so a white screen has an edge.
+    assert_eq!(pixel(&image, 42, 30), [128, 128, 128, 255]);
+    assert_eq!(pixel(&image, 88 + 20, 50), [128, 128, 128, 255]);
 
     // One screen edited: only that one, larger previews never enlarge it.
     let (done, image) = apply(&s, &p, 1, paint("box", "#2563eb"), json!({"preview":2048})).await;

@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 
 const RED: [u8; 4] = [239, 68, 68, 255];
 const BLUE: [u8; 4] = [37, 99, 235, 255];
+/// Where nothing is drawn.
+const GRAY: [u8; 4] = [128, 128, 128, 255];
 
 async fn start() -> (Server, String) {
     let s = Server::start().await;
@@ -99,9 +101,9 @@ async fn a_preview_adds_one_image_and_leaves_the_exports_unchanged() {
     let image = image.unwrap();
     assert_eq!((image.0, image.1), (204, 120));
     assert_eq!(pixel(&image, 40, 40), RED);
-    assert_eq!(pixel(&image, 0, 0)[3], 0, "the rounded corner");
-    assert_eq!(pixel(&image, 82, 40)[3], 0, "the gap");
-    assert_eq!(pixel(&image, 40, 100)[3], 0, "below the shorter node");
+    assert_eq!(pixel(&image, 0, 0), GRAY, "the rounded corner");
+    assert_eq!(pixel(&image, 82, 40), GRAY, "the gap");
+    assert_eq!(pixel(&image, 40, 100), GRAY, "below the shorter node");
     assert_eq!(pixel(&image, 84, 0), BLUE);
     assert_eq!(pixel(&image, 203, 119), BLUE);
 }

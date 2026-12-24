@@ -59,6 +59,18 @@ impl Sheet {
         Ok(())
     }
 
+    /// Puts an opaque sRGB color behind everything, so what is transparent looks the same in
+    /// every viewer.
+    pub fn over(&mut self, color: [u8; 3]) {
+        for px in self.rgba.as_chunks_mut::<4>().0 {
+            let rest = 255 - u32::from(px[3]);
+            for (channel, behind) in px.iter_mut().zip(color) {
+                *channel = channel.saturating_add(((u32::from(behind) * rest + 127) / 255) as u8);
+            }
+            px[3] = 255;
+        }
+    }
+
     /// The same picture averaged down to a smaller sheet.
     pub fn shrunk(&self, width: u32, height: u32) -> Result<Self, RenderError> {
         let mut sheet = Self::new(width, height);
