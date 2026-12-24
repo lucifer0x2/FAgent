@@ -49,6 +49,10 @@ impl Mcp {
             .unwrap()
     }
     pub async fn call(&self, name: &str, arguments: Value) -> Value {
+        self.result(name, arguments).await["structuredContent"].clone()
+    }
+    /// The whole tool result, content blocks included.
+    pub async fn result(&self, name: &str, arguments: Value) -> Value {
         let response = self.request(json!({"jsonrpc":"2.0","id":self.sequence.fetch_add(1, Ordering::Relaxed),"method":"tools/call","params":{"name":name,"arguments":arguments}})).await;
         let text = response.text().await.unwrap();
         let raw = text
@@ -58,7 +62,7 @@ impl Mcp {
             .unwrap_or(&text);
         let result: Value = serde_json::from_str(raw).unwrap();
         assert!(result.get("error").is_none(), "{result}");
-        result["result"]["structuredContent"].clone()
+        result["result"].clone()
     }
     pub async fn get(&self, path: &str) -> Value {
         self.client

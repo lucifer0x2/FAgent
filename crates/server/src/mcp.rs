@@ -59,13 +59,21 @@ impl ServerHandler for Mcp {
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let result = dispatch(&self.0, &request.name, args).await;
-        Ok(match result {
-            Ok(value) => CallToolResult::structured(value),
-            Err(error) => CallToolResult::structured_error(error.value()),
-        }
-        .into())
+        let result = answer(&self.0, &request.name, args).await;
+        Ok(result
+            .unwrap_or_else(|error| CallToolResult::structured_error(error.value()))
+            .into())
     }
+}
+/// Every tool answers one JSON value; `export_nodes` alone may add an image to it.
+async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolResult> {
+    if name == "export_nodes" {
+        schemas::validate(name, &args)?;
+        return crate::export::call(state, args).await;
+    }
+    dispatch(state, name, args)
+        .await
+        .map(CallToolResult::structured)
 }
 async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
     schemas::validate(name, &args)?;
@@ -102,7 +110,6 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         "get_changes" => reads::changes::read(state, args).await,
         "render_frame" => crate::render_response::render(state, args).await,
         "inspect_layout" => crate::inspect::inspect(state, args).await,
-        "export_nodes" => crate::export::export_nodes(state, args).await,
         name if crate::viewer_auth::admin::is_tool(name) => {
             crate::viewer_auth::admin::call(state, name, args).await
         }
