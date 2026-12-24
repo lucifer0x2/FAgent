@@ -208,9 +208,12 @@ counts as collateral when it changes. Up to 20 are listed; when there are more,
 `collateralCount` is their number and the list starts with the nodes that stay, before what
 went with a deleted one. No `collateralIds` beside a `changedCount` means that nothing else
 changed. The names differ from `changedIds` so that nobody takes a part for the whole. Dry runs
-and replays answer the same; at 20 IDs or fewer, and for imports, the result is unchanged
-(`src/domain/changed.rs`, `tests/batch_results.rs`). Only the MCP response is cut: commit
-events, `get_changes`, history, stored replays, the HTTP API and prerendering keep every ID.
+and replays answer the same: storage finds the list when it commits and keeps it with the
+result (`BatchResult::collateral`), whatever later commits do. A result stored before there
+was such a list is told in full, as it was. At 20 IDs or fewer, and for imports, the result is
+unchanged (`src/domain/changed.rs`, `tests/batch_results.rs`). Only the MCP response is cut:
+commit events, `get_changes`, history, stored replays, the HTTP API and prerendering keep
+every ID.
 `deletedNoteIds` stays complete, so removed notes are not repeated as collateral.
 
 `import_asset` adds `asset` (the stored metadata) and still repeats the commit

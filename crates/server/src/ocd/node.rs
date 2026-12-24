@@ -15,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 
 /// An open container: the node (or `@in` target) that deeper lines nest under.
 pub struct Open {
+    /// The depth of its line. A line that jumps to the right leaves out the levels between.
+    pub depth: usize,
     pub id: String,
     /// The nearest ID written with `#id` (or the `@in` parent) at or above this node.
     pub anchor: String,
@@ -49,9 +51,10 @@ pub struct Batch {
 pub const UNKNOWN: &str = "-";
 
 impl Open {
-    /// A container nothing is known about.
-    pub fn unknown() -> Self {
+    /// A container at `depth` nothing is known about.
+    pub fn unknown(depth: usize) -> Self {
         Self {
+            depth,
             id: UNKNOWN.into(),
             anchor: UNKNOWN.into(),
             children: 0,
@@ -63,9 +66,10 @@ impl Open {
         }
     }
 
-    /// `@in id`, written at `at`.
-    pub fn within(id: String, at: super::lexer::Token, batch: &Batch) -> Self {
+    /// `@in id` at `depth`, written at `at`.
+    pub fn within(depth: usize, id: String, at: super::lexer::Token, batch: &Batch) -> Self {
         Self {
+            depth,
             anchor: id.clone(),
             children: 0,
             siblings: Siblings::default(),
@@ -113,6 +117,11 @@ impl Batch {
         let descendants = self.masters.get(master).filter(|_| known);
         descendants.map(Vec::as_slice)
     }
+}
+
+/// The deepest a line may be nested under `stack`.
+pub fn depth(stack: &[Open]) -> usize {
+    stack.last().map_or(0, |open| open.depth + 1)
 }
 
 /// Checks that `node` may sit under `parent`.
@@ -251,6 +260,7 @@ pub fn create(
         _ => id.clone(),
     };
     stack.push(Open {
+        depth: depth(stack),
         id: id.clone(),
         anchor,
         children: 0,
@@ -296,7 +306,7 @@ pub fn recover(node: Option<&NodeStmt>, line: usize, stack: &mut Vec<Open>, batc
     if let Some(parent) = stack.last_mut() {
         parent.children += 1;
     }
-    let mut open = Open::unknown();
+    let mut open = Open::unknown(depth(stack));
     if let Some(node) = node {
         open.page = node.kind == Kind::Page;
     }

@@ -2,6 +2,7 @@
 //! property checks run on the batch's working state exactly as `Candidate::apply`
 //! runs them on its maps. Every list keeps the order `Candidate` documents.
 use super::{Key, Store};
+use crate::props::is_master;
 use fagent_scene_input::validate::Lookup;
 use fagent_scene_input::{Asset, Font, Node, Note, Style, Token};
 
@@ -103,5 +104,14 @@ impl Lookup for Store {
 
     fn incoming_links(&self, target: &str) -> Vec<&str> {
         self.ids_of(self.linking(target))
+    }
+
+    /// One pass over the nodes: the default walks the tree through several maps.
+    fn masters(&self) -> Vec<&str> {
+        let masters = self.iter().filter(|(_, slot)| {
+            let node = &slot.node;
+            is_master(&node.kind, &node.props)
+        });
+        self.ids_of(masters.map(|(key, _)| key))
     }
 }

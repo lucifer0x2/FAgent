@@ -82,6 +82,7 @@ fn assert_same_indexes(state: &ProjectState) {
     let pages = |l: &dyn Lookup| ids(l.pages(), |n| &n.id);
     assert_eq!(pages(store), pages(oracle));
     assert_eq!(store.note_count(), oracle.note_count());
+    assert_eq!(store.masters(), oracle.masters());
     assert_eq!(store.named_themes(), oracle.named_themes());
     let mut keys = std::collections::BTreeSet::new();
     for node in oracle.tokens().map(|t| t.id.as_str()).chain(["missing"]) {

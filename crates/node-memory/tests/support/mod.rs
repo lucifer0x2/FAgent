@@ -2,6 +2,7 @@
 //! comparison that never prints whole indexes, and a deterministic PRNG.
 #![allow(dead_code)]
 pub mod batch_oracle;
+pub mod failures;
 pub mod fixture;
 pub mod ops;
 pub mod oracle;

@@ -19,6 +19,9 @@ pub struct DryRunResult {
     /// As `BatchResult::id_map`; omitted when empty.
     #[serde(skip_serializing_if = "IdMap::is_empty")]
     pub id_map: IdMap,
+    /// As `BatchResult::collateral`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collateral: Option<Collateral>,
     pub diagnostics: Vec<Value>,
 }
 

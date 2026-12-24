@@ -14,15 +14,15 @@ fn height_error() -> StorageError {
     StorageError::validation("height", message)
 }
 
-/// A root frame's own answer to a size it never takes, given before the checks other nodes
-/// share: those would offer `fill`, `hug` or a percentage, which a root frame refuses.
-pub(super) fn check_root_words(p: &Map<String, Value>) -> Result<()> {
-    if p.get("width").is_some_and(Value::is_string) {
-        return Err(width_error());
-    }
-    match p.get("height") {
-        Some(height) if height.is_string() && height != "hug" => Err(height_error()),
-        _ => Ok(()),
+/// The error `e` of the size checks a root frame shares with other nodes, in a root frame's
+/// own words when it is about a size word: the shared ones offer `fill`, `hug` or a percentage,
+/// which a root frame refuses. Only the message changes.
+pub(super) fn in_root_words(e: StorageError, p: &Map<String, Value>) -> StorageError {
+    let word = |key: &str| p.get(key).filter(|size| size.is_string());
+    match e.field.as_deref() {
+        Some("width") if word("width").is_some() => width_error(),
+        Some("height") if word("height").is_some_and(|size| size != "hug") => height_error(),
+        _ => e,
     }
 }
 

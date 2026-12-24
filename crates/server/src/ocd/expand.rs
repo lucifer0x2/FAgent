@@ -22,13 +22,7 @@ struct Expansion<'a> {
 }
 
 pub fn operations(lines: Vec<Read>, issues: &mut Issues) -> Compiled {
-    let mut expansion = Expansion {
-        out: Compiled::default(),
-        stack: Vec::new(),
-        batch: Batch::default(),
-        issues,
-        previous: None,
-    };
+    let mut expansion = Expansion::new(issues);
     for line in lines {
         if expansion.issues.more || expansion.full() {
             break;
@@ -65,7 +59,17 @@ fn settle<S, T>(
     }
 }
 
-impl Expansion<'_> {
+impl<'a> Expansion<'a> {
+    fn new(issues: &'a mut Issues) -> Self {
+        Self {
+            out: Compiled::default(),
+            stack: Vec::new(),
+            batch: Batch::default(),
+            issues,
+            previous: None,
+        }
+    }
+
     /// Whether the last line crossed the operation limit.
     fn full(&self) -> bool {
         self.out.operations.len() > MAX_OPERATIONS
@@ -97,9 +101,7 @@ impl Expansion<'_> {
     /// that could not be read (`read` is false) has its error already: the rest of a statement
     /// on a line of its own is one mistake, not a second one in its indentation.
     fn nest(&mut self, depth: usize, (line, column): (usize, usize), read: bool) {
-        if depth > self.stack.len() && !read {
-            self.stack.resize_with(depth, Open::unknown);
-        } else if depth > self.stack.len() {
+        if read && depth > node::depth(&self.stack) {
             let message = match &self.previous {
                 None => "The first line must not be indented".to_owned(),
                 Some(Some(name)) => {
@@ -111,13 +113,18 @@ impl Expansion<'_> {
             };
             let error = OcdError::new(line, column, message).class(Class::Nesting);
             self.issues.add(error, false);
-            self.stack.resize_with(depth, Open::unknown);
         }
         self.close(depth);
+        // Of the levels a line jumps over only its parent's is needed: a source may ask for
+        // a million of them.
+        if depth > node::depth(&self.stack) {
+            self.stack.push(Open::unknown(depth - 1));
+        }
     }
 
     fn close(&mut self, depth: usize) {
-        for open in self.stack.drain(depth..) {
+        let kept = self.stack.partition_point(|open| open.depth < depth);
+        for open in self.stack.drain(kept..) {
             if let Some(at) = open.within.filter(|_| open.children == 0) {
                 // `at` is the name after `@`; point at the `@`.
                 let error = OcdError::new(at.line, at.col - 1, "@in needs indented child nodes");
@@ -153,6 +160,7 @@ impl Expansion<'_> {
     }
 
     fn within(&mut self, mut d: DirectiveStmt, cut: &mut bool) {
+        let depth = node::depth(&self.stack);
         let open = settle(
             &mut d,
             |d| &mut d.parts,
@@ -164,11 +172,11 @@ impl Expansion<'_> {
             },
         );
         self.stack.push(match open {
-            Some((id, at)) => Open::within(id, at, &self.batch),
+            Some((id, at)) => Open::within(depth, id, at, &self.batch),
             // The masters its children belong to are still known.
             None => Open {
                 masters: self.batch.around(&d.positional[0].text),
-                ..Open::unknown()
+                ..Open::unknown(depth)
             },
         });
     }
@@ -230,4 +238,40 @@ fn within(d: &DirectiveStmt) -> Result<(String, Token)> {
         return Err(at.error("@in takes only a parent ID; write its children on indented lines"));
     }
     Ok((value::id(&d.positional[0])?, d.name.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{lexer, parser};
+    use super::*;
+
+    /// A jump to the right opens the parent of its line, not every level between.
+    #[test]
+    fn an_indentation_jump_opens_one_level() {
+        let spaces = "  ".repeat(100_000);
+        let source = format!(
+            "page#p\n{spaces}frame#f 1x1\n{spaces}  rect#a 1x1\n{spaces}?\n    rect#b 1x1\n  @in f\n"
+        );
+        let mut issues = Issues::default();
+        let lines = lexer::lines(&source, &mut issues).into_iter();
+        let read: Vec<_> = lines.map(|line| parser::read(line, &mut issues)).collect();
+        let mut expansion = Expansion::new(&mut issues);
+        let open = read.into_iter().map(|line| {
+            expansion.line(line);
+            let depths = expansion.stack.iter().map(|open| open.depth);
+            depths.collect::<Vec<_>>()
+        });
+        let open: Vec<_> = open.collect();
+        assert_eq!(
+            open,
+            [
+                vec![0],
+                vec![0, 99_999, 100_000],
+                vec![0, 99_999, 100_000, 100_001],
+                vec![0, 99_999, 100_000],
+                vec![0, 1, 2],
+                vec![0, 1],
+            ]
+        );
+    }
 }

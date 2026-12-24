@@ -170,7 +170,8 @@ async fn backend_without_staging_reads_batch_files_from_the_inbox_root() {
 
 /// Creating a project makes its inbox for every engine, over MCP and HTTP. Symlinks below the
 /// root are not followed, and a root that cannot be written still creates the project, whose
-/// response then has no `inboxDir`.
+/// response then has no `inboxDir`. Neither has a listing: no client is told to make a
+/// directory the server refuses.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_project_is_created_without_an_inbox_dir_when_the_directory_cannot_be_made() {
@@ -207,8 +208,24 @@ async fn a_project_is_created_without_an_inbox_dir_when_the_directory_cannot_be_
         let created = server.call("create_project", create(slug)).await;
         assert!(created["projectId"].is_string(), "{created}");
         assert!(created.get("inboxDir").is_none(), "{created}");
+        let listed = server.call("list_projects", json!({})).await;
+        assert_eq!(listed["projects"][0]["slug"], slug);
+        assert!(listed["projects"][0].get("inboxDir").is_none(), "{listed}");
     }
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    // With the link gone the directory may be made, by the client: listing makes nothing.
+    std::fs::remove_file(root.join("inner/inbox")).unwrap();
+    let server = start(root.clone()).await;
+    let args = create("inner");
+    let created = server.call("create_project", args).await;
+    std::fs::remove_dir(root.join("inner/inbox")).unwrap();
+    let listed = server.call("list_projects", json!({})).await;
+    assert_eq!(listed["projects"][0]["inboxDir"], created["inboxDir"]);
+    assert!(created["inboxDir"].is_string() && !root.join("inner/inbox").exists());
+    // A file in its place cannot become a directory either.
+    std::fs::write(root.join("inner/inbox"), "").unwrap();
+    let listed = server.call("list_projects", json!({})).await;
+    assert!(listed["projects"][0].get("inboxDir").is_none(), "{listed}");
 
     // Unwritable for any user: the root is a regular file. Then a read-only directory.
     let file = temp.path().join("file");
@@ -231,6 +248,7 @@ async fn a_project_is_created_without_an_inbox_dir_when_the_directory_cannot_be_
             listed["projects"][0]["projectId"], created["projectId"],
             "{listed}"
         );
+        assert_eq!(listed["projects"][0]["inboxDir"], created["inboxDir"]);
     }
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o755)).unwrap();
 }

@@ -3,12 +3,14 @@
 //! fixed without another read. `NodeErrorContext::missing` holds the reference as a
 //! [`super::reference_keys`] key, for callers that report several failures of one batch.
 use super::{scope::Resolver, Lookup};
-use crate::{edit_distance, error::*, model::NodeKind, suggest_among};
+use crate::{distance_within, error::*, suggest_among};
 
 /// IDs a list shows; the message counts the rest.
 const LISTED: usize = 10;
-/// Characters of a caller-chosen ID a message echoes.
+/// Characters of a caller-chosen ID a message echoes: all of one that could exist.
 const ECHO: usize = 128;
+/// The longest list put in the order of likeness, which compares every ID of it.
+const RANKED: usize = 2000;
 const CREATE: &str = "create it before its first use";
 const IMPORT: &str = "import it first";
 
@@ -36,7 +38,10 @@ impl Named<'_> {
             None if known.is_empty() => format!("the project has no {}", self.choices),
             None => {
                 // The closest first: a long list is cut to the likely ones.
-                known.sort_by_cached_key(|k| (edit_distance(&shown, k), *k));
+                if known.len() <= RANKED && shown.len() == id.len() {
+                    let distance = |k: &str| distance_within(&shown, k, usize::MAX);
+                    known.sort_by_cached_key(|k| (distance(k), *k));
+                }
                 let more = match known.len().saturating_sub(LISTED) {
                     0 => String::new(),
                     rest => format!(" and {rest} more"),
@@ -130,14 +135,6 @@ pub(super) fn component(
         );
         return StorageError::validation(FIELD, &message);
     }
-    let mut masters: Vec<&str> = Vec::new();
-    for page in lookup.pages() {
-        let nodes = lookup.descendants(&page.id).into_iter();
-        masters.extend(nodes.filter(|id| {
-            let node = lookup.node(id);
-            node.is_some_and(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
-        }));
-    }
     Named {
         key: "component",
         kind: "Component",
@@ -145,7 +142,7 @@ pub(super) fn component(
         field: FIELD,
         remedy: CREATE,
     }
-    .missing(id, masters.into_iter())
+    .missing(id, lookup.masters().into_iter())
 }
 
 impl Resolver<'_> {
@@ -154,17 +151,33 @@ impl Resolver<'_> {
     }
 }
 
-/// The error for a `reference_keys` key (`token:ink`, `style:body`, `component:card`,
-/// `font:…`, `asset:…`) that names nothing in `lookup`; `None` for one that exists and for
-/// keys with rules of their own (`link:`, `theme:`, `flow:`).
-pub fn missing_reference(lookup: &dyn Lookup, key: &str) -> Option<StorageError> {
-    let (kind, id) = key.split_once(':')?;
-    match kind {
-        "token" if lookup.token(id).is_none() => Some(token(lookup, id, None)),
-        "style" if lookup.style(id).is_none() => Some(style(lookup, id, None)),
-        "font" if lookup.font(id).is_none() => Some(font(lookup, id)),
-        "asset" if lookup.asset(id).is_none() => Some(asset(id)),
-        "component" if lookup.node(id).is_none() => Some(component(lookup, Some(id), None)),
-        _ => None,
+/// Whether a `reference_keys` key (`token:ink`, `style:body`, `component:card`, `font:…`,
+/// `asset:…`) names nothing in `lookup`. Keys with rules of their own (`link:`, `theme:`,
+/// `flow:`) are never missing.
+pub fn is_missing(lookup: &dyn Lookup, key: &str) -> bool {
+    match key.split_once(':') {
+        Some(("token", id)) => lookup.token(id).is_none(),
+        Some(("style", id)) => lookup.style(id).is_none(),
+        Some(("font", id)) => lookup.font(id).is_none(),
+        Some(("asset", id)) => lookup.asset(id).is_none(),
+        Some(("component", id)) => lookup.node(id).is_none(),
+        _ => false,
     }
 }
+
+/// The error for a key that [`is_missing`], else `None`. It compares the ID with every one the
+/// project has.
+pub fn missing_reference(lookup: &dyn Lookup, key: &str) -> Option<StorageError> {
+    let (kind, id) = key.split_once(':').filter(|_| is_missing(lookup, key))?;
+    Some(match kind {
+        "token" => token(lookup, id, None),
+        "style" => style(lookup, id, None),
+        "font" => font(lookup, id),
+        "asset" => asset(id),
+        _ => component(lookup, Some(id), None),
+    })
+}
+
+#[cfg(test)]
+#[path = "missing_tests.rs"]
+mod tests;

@@ -2,10 +2,10 @@
 //! written, and everything that depends on it. The rules err towards "uncertain": a missed
 //! report costs a caller one more attempt, a false one sends it after a fault that is none.
 use crate::store::{Key, Store};
-use fagent_scene_input::validate::{alias_targets, reference_keys};
+use fagent_scene_input::validate::{alias_targets, is_missing, reference_keys};
 use fagent_scene_input::{Operation, StorageError};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Stands for the parent of the pages in `inside`.
 const PROJECT: &str = "";
@@ -17,13 +17,43 @@ pub(super) struct Uncertain {
     /// Nodes (or `PROJECT`) with an uncertain descendant: their child count and, for a
     /// component, what its instances show.
     inside: HashSet<String>,
-    /// Prefixes of skipped `duplicate_subtree` operations: any ID starting with one.
+    /// Prefixes of `duplicate_subtree` operations that were skipped, or copied something
+    /// uncertain: any ID starting with one.
     prefixes: Vec<String>,
     /// `reference_keys` of skipped tokens and styles, and of everything reported missing.
     references: HashSet<String>,
     notes: HashSet<String>,
     /// A token write was skipped: themes and alias paths may differ.
     tokens: bool,
+    /// What failed deletes and copies have read: such an operation reads its whole subtree.
+    deleted: Walked,
+    copied: Walked,
+}
+
+/// Subtrees that were read whole. No node is read again for one inside or around them, so all
+/// failures of one kind together cost no more than one walk over the project.
+#[derive(Default)]
+struct Walked {
+    roots: HashSet<String>,
+    above: HashSet<String>,
+}
+
+impl Walked {
+    fn inside(&self, store: &Store, id: &str) -> bool {
+        !self.roots.is_empty()
+            && chain(store, id).any(|key| self.roots.contains(&store.node(key).id))
+    }
+
+    fn overlaps(&self, store: &Store, id: &str) -> bool {
+        self.above.contains(id) || self.inside(store, id)
+    }
+
+    fn add(&mut self, store: &Store, id: &str) {
+        self.roots.insert(id.to_owned());
+        let above = chain(store, id).skip(1);
+        self.above
+            .extend(above.map(|key| store.node(key).id.clone()));
+    }
 }
 
 impl Uncertain {
@@ -46,10 +76,27 @@ impl Uncertain {
         self.references.contains(key) || node.is_some_and(|id| self.id(id))
     }
 
-    /// Anything `value` refers to, directly or through styles, aliases and masters.
-    fn references(&self, store: &Store, value: &Value) -> bool {
+    /// Whether `op`, which refers to `direct`, is not worth trying: it can only fail, for
+    /// something told already, or its failure would mean nothing and cost another walk.
+    pub(super) fn hopeless(
+        &self,
+        store: &Store,
+        op: &Operation,
+        direct: &BTreeSet<String>,
+    ) -> bool {
+        let gone = |key: &String| self.reference(key) && is_missing(store, key);
+        direct.iter().any(gone)
+            || match op {
+                Operation::DeleteSubtree { id } => self.deleted.overlaps(store, id),
+                Operation::DuplicateSubtree { id, .. } => self.copied.overlaps(store, id),
+                _ => false,
+            }
+    }
+
+    /// Anything `values` refer to, directly or through styles, aliases and masters.
+    fn references<'v>(&self, store: &Store, values: impl IntoIterator<Item = &'v Value>) -> bool {
         let mut seen = HashSet::new();
-        let mut pending: Vec<String> = reference_keys(value).into_iter().collect();
+        let mut pending: Vec<String> = values.into_iter().flat_map(reference_keys).collect();
         while let Some(key) = pending.pop() {
             // Masters may refer to each other in a rejected batch.
             if !seen.insert(key.clone()) {
@@ -85,7 +132,7 @@ impl Uncertain {
     /// read.
     fn context(&self, store: &Store, id: &str) -> bool {
         self.node(store, id)
-            || chain(store, id).any(|key| self.references(store, &store.node(key).props))
+            || self.references(store, chain(store, id).map(|key| &store.node(key).props))
     }
 
     /// Whether `error`, met by `op` on `store` (as it was before `op`), may be a
@@ -122,10 +169,10 @@ impl Uncertain {
                     || self.notes.contains(id)
                     || index(parent)
                     || parent.is_some_and(|p| self.context(store, p))
-                    || self.references(store, props)
+                    || self.references(store, [props])
             }
             Operation::UpdateNode { id, props, .. } => {
-                self.context(store, id) || self.references(store, props)
+                self.context(store, id) || self.references(store, [props])
             }
             Operation::ReparentNode { id, parent_id, .. } => {
                 index(Some(parent_id))
@@ -162,9 +209,9 @@ impl Uncertain {
             }
             Operation::UpsertToken { token } => {
                 let set = matches!(field, "tokens" | "token.themes" | "token.aliasId");
-                (self.tokens && set) || self.references(store, &token.value)
+                (self.tokens && set) || self.references(store, [&token.value])
             }
-            Operation::UpsertStyle { style } => self.references(store, &style.value),
+            Operation::UpsertStyle { style } => self.references(store, [&style.value]),
             Operation::CreateNote { id, node_id, .. } => {
                 self.notes.contains(id) || self.id(id) || self.anchor(store, node_id)
             }
@@ -200,9 +247,17 @@ impl Uncertain {
         self.references.insert(key);
     }
 
+    /// Marks what `op`, applied on `store`, copied from something uncertain.
+    pub(super) fn applied(&mut self, store: &Store, op: &Operation) {
+        if let Operation::DuplicateSubtree { id, prefix, .. } = op {
+            if self.inside.contains(id) || self.node(store, id) {
+                self.prefixes.push(prefix.clone());
+            }
+        }
+    }
+
     /// Marks what the skipped `op` would have written on `store`.
-    pub(super) fn skip(&mut self, store: &Store, op: &Operation, error: &StorageError) {
-        self.missing(error);
+    pub(super) fn skip(&mut self, store: &Store, op: &Operation) {
         match op {
             Operation::CreateNode { id, parent_id, .. } => {
                 self.nodes.insert(id.clone());
@@ -217,10 +272,18 @@ impl Uncertain {
             }
             Operation::DeleteSubtree { id } => {
                 self.changed(store, id);
-                if let Some(key) = store.key(id) {
-                    let gone = store.subtree_keys(key).into_iter();
-                    self.nodes.extend(gone.map(|k| store.node(k).id.clone()));
+                let mut pending: Vec<Key> = match self.deleted.inside(store, id) {
+                    true => Vec::new(),
+                    false => store.key(id).into_iter().collect(),
+                };
+                while let Some(key) = pending.pop() {
+                    let slot = store.slot(key);
+                    if !self.deleted.roots.contains(&slot.node.id) {
+                        self.nodes.insert(slot.node.id.clone());
+                        pending.extend(slot.children.iter());
+                    }
                 }
+                self.deleted.add(store, id);
             }
             Operation::DuplicateSubtree {
                 id,
@@ -229,6 +292,7 @@ impl Uncertain {
                 ..
             } => {
                 self.prefixes.push(prefix.clone());
+                self.copied.add(store, id);
                 let source = chain(store, id)
                     .nth(1)
                     .map(|key| store.node(key).id.clone());

@@ -63,6 +63,14 @@ impl<'a> Prepared<'a> {
         &self.changed
     }
 
+    /// The nodes among [`Self::changed_ids`]: the ones that exist after the batch, then the
+    /// ones it deleted, each sorted.
+    pub fn changed_nodes(&self) -> (&[String], &[String]) {
+        let staged = self.staged.as_ref().expect("batch is staged");
+        let nodes = &staged.delta().nodes;
+        (&nodes.upserted, &nodes.deleted)
+    }
+
     /// Notes removed with the nodes the batch deleted (`BatchResult::deleted_note_ids`),
     /// sorted; also in `changed_ids`.
     pub fn deleted_note_ids(&self) -> &[String] {

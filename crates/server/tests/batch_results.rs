@@ -130,6 +130,50 @@ async fn a_delete_tells_what_went_with_it() {
     );
 }
 
+/// The answer belongs to the commit: what happens to the project later does not change it.
+#[tokio::test]
+async fn a_replay_answers_like_the_first_time_after_later_commits() {
+    let mut ops = frame(30);
+    ops.as_array_mut().unwrap().extend([
+        json!({"op":"create_node","id":"home","kind":"frame","parentId":"p","props":{"width":9,"height":9}}),
+        json!({"op":"create_node","id":"z","kind":"group","parentId":"home","props":{"links":[{"to":"f"}]}}),
+    ]);
+    let p = Project::with(ops).await;
+    let delete = json!({"operations":[{"op":"delete_subtree","id":"f"}]});
+    let first = p.send("apply_batch", "first", delete.clone()).await;
+    assert_eq!(first["collateralIds"][0], "z", "{first}");
+    // `z` goes too, and a node of the deleted frame is there again.
+    let later = json!({"operations":[{"op":"delete_subtree","id":"z"}, rect("r07", "home")]});
+    let later = p.send("apply_batch", "later", later).await;
+    assert_eq!(later["committedRevision"], 3, "{later}");
+    let mut again = p.send("apply_batch", "first", delete).await;
+    assert_eq!(again["replayed"], true);
+    again["replayed"] = json!(false);
+    assert_eq!(again, first);
+}
+
+/// Tokens and styles have IDs of their own: one named like a node is another thing.
+#[tokio::test]
+async fn a_resource_named_like_a_changed_node_does_not_hide_it() {
+    let mut ops = frame(24);
+    ops.as_array_mut().unwrap().extend([
+        rect("ink", "f"),
+        json!({"op":"create_node","id":"g","kind":"group","parentId":"p","props":{}}),
+        json!({"op":"create_node","id":"body","kind":"group","parentId":"p","props":{}}),
+    ]);
+    let p = Project::with(ops).await;
+    let ops = json!({"operations":[{"op":"delete_subtree","id":"f"},
+        {"op":"reorder_node","id":"g","index":1},
+        {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":"#000"}},
+        {"op":"upsert_style","style":{"id":"body","name":"Body","kind":"fill","value":"#000"}}]});
+    let (fields, all) = p.changed("both", ops).await;
+    // f, its 25 rectangles, g and `body`; `ink` and `body` stand for two things each.
+    assert_eq!(all.len(), 28, "{all:?}");
+    assert_eq!(fields["collateralCount"], 26, "{fields}");
+    assert_eq!(fields["collateralIds"][0], "body", "{fields}");
+    assert_eq!(fields["collateralIds"][1], "ink", "{fields}");
+}
+
 #[tokio::test]
 async fn a_reorder_and_a_copy_tell_the_siblings_they_move() {
     let p = Project::with(frame(25)).await;
