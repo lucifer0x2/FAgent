@@ -599,8 +599,12 @@ is unchanged. The picture never touches the commit, which is done before it is s
   `export_nodes` preview. `[]` without an image: no frame to show, such as a batch of notes.
 - Changed frames are those that hold a node the batch created, changed, moved away or deleted,
   then those that show one through a component master, a style or a token whose value changed,
-  then changed masters; each group in document order. A frame that only got another sort key
-  is not one of them.
+  then changed masters; each group in document order. A frame that only got another sort key,
+  or was written again as it was, is not one of them.
+- They come from comparing the committed revision with the one right under it, so another
+  writer's commit just before is not taken for this batch. If that revision cannot be read any
+  more (outside the rewind window, or before a migration or bundle restore), `incomplete` says
+  what is not known: a frame that only lost nodes is missing, and one listed may look as before.
 - `omitted` names the changed frames left out: those past the first 8, and component masters
   without a numeric size (look at an instance). It holds at most 20 IDs; `omittedCount` is
   present when there are more and counts them all.
