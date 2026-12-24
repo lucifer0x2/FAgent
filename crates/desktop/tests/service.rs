@@ -1,4 +1,5 @@
 //! The deployment cases C0, C1, C2 and C5 and the locked data root, on temporary roots.
+#[allow(dead_code)]
 mod support;
 
 use fagent_desktop::{

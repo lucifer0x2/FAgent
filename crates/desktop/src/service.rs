@@ -4,7 +4,7 @@
 //! [`Service::apply`] moves from one configuration to the next. It builds the new part before
 //! it drops the old one, so a failure leaves the previous configuration running.
 use crate::settings::DEFAULT_PORT;
-use crate::source::{is_loopback, parse_origin};
+use crate::source::parse_origin;
 use crate::source::{LocalSource, RemoteInfo, RemoteSource, Source, SourceError};
 use fagent_server::{
     embed::{
@@ -188,6 +188,23 @@ pub struct Status {
 }
 
 impl Status {
+    /// `Local · SQLite · MCP On 127.0.0.1:3847`, for the tray.
+    pub fn line(&self) -> String {
+        let mut line = self.mode.clone();
+        if let Some(database) = &self.database {
+            line = format!("{line} · {database} · {}", self.mcp());
+        }
+        line
+    }
+
+    /// `MCP Off` or `MCP On 127.0.0.1:<port>`.
+    pub fn mcp(&self) -> String {
+        match &self.listener {
+            Some(origin) => format!("MCP On {}", origin.trim_start_matches("http://")),
+            None => "MCP Off".into(),
+        }
+    }
+
     pub fn mcp_url(&self) -> Option<String> {
         self.listener.as_ref().map(|origin| format!("{origin}/mcp"))
     }
@@ -225,7 +242,17 @@ pub struct Service {
     /// The first `Config` of this process. Building one hashes the running executable, which
     /// does not change, so later ones only take another `base_url`.
     config: Option<Config>,
+    generation: Generation,
     active: Active,
+}
+
+/// Counts what `apply` replaced, also when it then reports an error.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Generation {
+    /// Another database or server.
+    pub connection: u64,
+    /// Another `AppState` or remote session; sources of the old one end.
+    pub source: u64,
 }
 
 impl Service {
@@ -235,6 +262,7 @@ impl Service {
             workspace,
             known_ports: vec![DEFAULT_PORT],
             config: None,
+            generation: Generation::default(),
             active: Active::None,
         }
     }
@@ -258,6 +286,15 @@ impl Service {
             Active::Local(local) => Some(Arc::new(LocalSource::new(local.state.clone()))),
             Active::Remote(remote) => Some(Arc::new(remote.source.clone())),
         }
+    }
+
+    pub fn generation(&self) -> Generation {
+        self.generation
+    }
+
+    fn switched(&mut self) {
+        self.generation.connection += 1;
+        self.generation.source += 1;
     }
 
     pub fn status(&self) -> Status {
@@ -328,6 +365,7 @@ impl Service {
             url,
             password,
         }));
+        self.switched();
         Ok(Applied::Switched)
     }
 
@@ -371,6 +409,7 @@ impl Service {
             listener,
             mcp,
         }));
+        self.switched();
         match failed {
             None => Ok(Applied::Switched),
             Some(error) => Err(error),
@@ -417,6 +456,7 @@ impl Service {
         local.listener = listener;
         local.mcp = mcp;
         self.active = Active::Local(local);
+        self.generation.source += 1;
         Ok(())
     }
 
@@ -513,9 +553,4 @@ fn host(url: &str) -> String {
         },
         Err(_) => "?".into(),
     }
-}
-
-/// Another process on this machine serves `url` (the app then shares its database with it).
-pub fn on_this_machine(url: &str) -> bool {
-    parse_origin(url).is_ok_and(|url| is_loopback(&url))
 }
