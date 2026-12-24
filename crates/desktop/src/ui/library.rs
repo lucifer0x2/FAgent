@@ -190,9 +190,9 @@ fn sort(ui: &mut Ui, rect: Rect, order: &mut Order) {
         widgets::icon(painter, rect.min + vec2(x, 21.0), icon, 18.0, theme::MUTED);
     };
     icon(23.0, Icon::Sort);
-    icon(133.0, Icon::ExpandMore);
+    icon(136.0, Icon::ExpandMore);
     let style = widgets::bold(14.0, theme::INK);
-    let text = place([41.0, 11.0, 82.0, 20.0]);
+    let text = place([41.0, 11.0, 86.0, 20.0]);
     widgets::label(painter, text, Align::Min, order.text(), &style);
 
     let menu = Popup::menu(&response)

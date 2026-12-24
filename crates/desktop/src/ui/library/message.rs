@@ -195,7 +195,7 @@ impl Notice<'_> {
         for row in self.buttons {
             let count = row.len() as f32;
             // Text on a button of a row has the same room.
-            let width = ((400.0 - (count - 1.0) * BUTTON_GAP) / count).min(260.0);
+            let width = ((inner - (count - 1.0) * BUTTON_GAP) / count).min(260.0);
             let whole = count * width + (count - 1.0) * BUTTON_GAP;
             let mut x = middle - whole / 2.0;
             for (text, action) in row {

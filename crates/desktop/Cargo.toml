@@ -47,6 +47,8 @@ winit = "=0.30.13"
 
 # The activation policy (src/platform/macos.rs); the same objc2 major as tray-icon.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The system's UI font, mapped instead of read.
+memmap2 = "=0.9.12"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation"] }
 
