@@ -2,11 +2,13 @@
 //! I/O. The UI thread sends [`Command`]s and gets [`Message`]s; neither ever blocks the other.
 use crate::{
     board::{Document, Resource, ResourceKind},
+    covers::{Cover, Request},
     secrets::SecretStore,
     service::{
         test_database, test_external, test_port, Applied, ApplyError, DatabaseReport, Service,
         Status, Target,
     },
+    session::Session,
     settings::{Draft, Settings},
     source::{ProjectRef, Source, SourceError},
 };
@@ -20,8 +22,10 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+mod covers;
 mod watch;
 
+use covers::Covers;
 pub use watch::Live;
 use watch::Watch;
 
@@ -46,6 +50,9 @@ pub enum Command {
         /// An image's media type.
         media: Option<String>,
     },
+    /// Makes a library cover, instead of the one on its way.
+    Cover(Request),
+    StopCover,
     TestPort(u16),
     TestDatabase(Box<Draft>),
     TestExternal(Box<Draft>),
@@ -85,6 +92,12 @@ pub enum Message {
         resource: Resource,
         image: Option<DecodedImage>,
     },
+    /// A library cover; see [`crate::covers::Covers::receive`].
+    Cover {
+        project: String,
+        cover: Option<Cover>,
+        last: bool,
+    },
     Tested(Test),
     /// The listener is closed and the storage released; the process may exit.
     Stopped,
@@ -120,11 +133,13 @@ impl Backend {
             .enable_all()
             .build()?;
         let worker = Worker {
+            covers: Covers::new(&config_dir),
             service,
             secrets,
             config_dir,
             notify,
             source: None,
+            connection: String::new(),
             watches: HashMap::new(),
             fetches: JoinSet::new(),
             slots: Arc::new(Semaphore::new(FETCHES)),
@@ -162,6 +177,9 @@ struct Worker {
     config_dir: PathBuf,
     notify: Notify,
     source: Option<Arc<dyn Source>>,
+    /// The name of what `source` reads ([`Session::connection`]).
+    connection: String,
+    covers: Covers,
     watches: HashMap<String, Watch>,
     fetches: JoinSet<()>,
     slots: Arc<Semaphore>,
@@ -184,6 +202,13 @@ impl Worker {
                     resource,
                     media,
                 } => self.fetch(project, resource, media),
+                Command::Cover(request) => {
+                    if let Some(source) = self.source.clone() {
+                        let notify = self.notify.clone();
+                        self.covers.make(source, &self.connection, request, notify);
+                    }
+                }
+                Command::StopCover => self.covers.stop(),
                 Command::TestPort(port) => self.test_port(port),
                 Command::TestDatabase(draft) => self.test_database(*draft),
                 Command::TestExternal(draft) => self.test_external(*draft),
@@ -201,15 +226,14 @@ impl Worker {
             Ok(target) => target,
             Err(message) => return (self.notify)(Message::Rejected(message)),
         };
+        let connection = Session::connection(&draft.settings);
         let before = self.service.generation();
         let result = self.service.apply(target).await;
         let after = self.service.generation();
         let switched = before.connection != after.connection;
         if before != after {
+            self.connection = connection;
             self.replace_source(!switched);
-        } else {
-            // "Try again" on a failed list, with nothing else to change.
-            self.list_projects();
         }
         let saved = if save && result.is_ok() {
             let (dir, secrets) = (self.config_dir.clone(), self.secrets.clone());
@@ -228,11 +252,15 @@ impl Worker {
             status: self.service.status(),
             saved,
         });
+        // Only now: `Applied` empties the list of another database or server. With nothing
+        // changed, this is "Try again" on a list that failed.
+        self.list_projects();
     }
 
     /// Ends everything that reads from the current source, except the watches.
     fn detach(&mut self) {
         self.fetches.abort_all();
+        self.covers.stop();
         if let Some(list) = self.list.take() {
             list.abort();
         }
@@ -247,11 +275,12 @@ impl Worker {
             self.fetches.abort_all();
             self.watches.clear();
         }
+        // The old source ends; the library asks for its cover again.
+        self.covers.stop();
         self.source = Some(source.clone());
         for (project, watch) in &mut self.watches {
             watch.follow(project, source.clone(), self.notify.clone());
         }
-        self.list_projects();
     }
 
     /// Reads the project list now and follows it.

@@ -173,6 +173,8 @@ pub struct Button<'a> {
     pub text: &'a str,
     /// An icon left of the text, and its size.
     pub icon: Option<(Icon, f32)>,
+    /// Between the icon and the text.
+    pub gap: f32,
     pub look: Look,
     pub size: f32,
     pub radius: f32,
@@ -185,6 +187,7 @@ impl<'a> Button<'a> {
         Self {
             text,
             icon: None,
+            gap: 5.0,
             look,
             size: 14.0,
             radius: 9.0,
@@ -214,9 +217,8 @@ impl<'a> Button<'a> {
                 painter.rect_stroke(rect, self.radius, border, StrokeKind::Inside);
             }
             let style = bold(self.size, ink);
-            let gap = 5.0;
             let text = width(painter, self.text, &style);
-            let lead = self.icon.map_or(0.0, |(_, size)| size + gap);
+            let lead = self.icon.map_or(0.0, |(_, size)| size + self.gap);
             let left = (rect.center().x - (text + lead) / 2.0).max(rect.left() + 4.0);
             if let Some((name, size)) = self.icon {
                 let center = pos2(left + size / 2.0, rect.center().y);

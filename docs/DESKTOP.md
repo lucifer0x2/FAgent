@@ -58,7 +58,7 @@ tabs for the next launch. A second launch brings the running window to the front
 
 | Where | What |
 | --- | --- |
-| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `instance.lock`, `focus.sock`; JSON files are readable by the user only |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
 
 The settings file holds the PostgreSQL URL without its password. A stored password is used only
