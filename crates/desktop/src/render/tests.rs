@@ -419,3 +419,53 @@ fn what_a_texture_cannot_hold_stays_empty() {
     let (count, most) = difference(&window.pixels(), &expected);
     assert!(most <= 2, "{count} pixels, {most} of 255");
 }
+
+#[test]
+fn an_image_too_wide_for_a_texture_is_drawn_without_an_error() {
+    let Some(gpu) = gpu() else { return };
+    let limit = gpu.device.limits().max_texture_dimension_2d;
+    // Red, then blue.
+    let (width, height) = (limit + limit / 8, 64);
+    let pixel = |index: u32| match index % width < width / 2 {
+        true => [255, 0, 0, 255],
+        false => [0, 0, 255, 255],
+    };
+    let image = DecodedImage {
+        width,
+        height,
+        rgba: (0..width * height).flat_map(pixel).collect(),
+        reversed: [false; 2],
+    };
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "one",
+            Some("home"),
+            "frame",
+            json!({"width":400,"height":240})
+        ),
+        node(
+            "image",
+            Some("one"),
+            "image",
+            json!({"assetId":"photo","width":400,"height":240,"fit":"fill"}),
+        ),
+    ]));
+    fixture::step(&mut tab);
+    tab.camera.y = -tab.board().frames[0].y;
+    let mut window = Window::open(&gpu);
+    let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for resource in tab.take_requests() {
+        let (source, _) = window.painter.upload(&gpu, &image);
+        tab.image(resource, Some(source));
+    }
+    fixture::load(&mut tab);
+    window.draw(&mut tab);
+    let pixels = window.pixels();
+    assert!(pollster::block_on(errors.pop()).is_none());
+    let at = |x: usize| &pixels[(300 * SIZE[0] as usize + x) * 4..][..4];
+    assert_eq!(
+        (at(200), at(600)),
+        (&[255, 0, 0, 255][..], &[0, 0, 255, 255][..])
+    );
+}
