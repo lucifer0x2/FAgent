@@ -23,6 +23,9 @@ const COOKIE: &str = "__Host-fagent_viewer";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bound on one ordinary request, a large snapshot included. Event streams have none.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bound on opening an event stream, a new sign-in and a refusal's text included: the server
+/// answers at once and then keeps the stream open.
+const STREAM_OPEN: Duration = Duration::from_secs(15);
 /// The server sends a heartbeat every 10 s: a stream silent for longer than this is dead.
 const STREAM_SILENCE: Duration = Duration::from_secs(35);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -52,6 +55,8 @@ struct Inner {
     origin: Url,
     password: Option<String>,
     session: Mutex<Option<String>>,
+    /// [`STREAM_OPEN`], shorter in tests.
+    stream_open: Duration,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +133,7 @@ impl RemoteSource {
                 origin,
                 password: password.filter(|password| !password.is_empty()),
                 session: Mutex::new(None),
+                stream_open: STREAM_OPEN,
             }),
         };
         let info = source.inner.identify().await?;
@@ -266,8 +272,15 @@ impl Inner {
         Ok(response.bytes().await.map_err(unreachable)?.into())
     }
 
-    /// Opens an event stream; the outer error is a refusal, the inner one a lost connection.
+    /// Opens an event stream. A server that takes the connection and does not answer is as
+    /// lost as one that is gone.
     async fn stream(&self, url: Url) -> std::result::Result<Response, Lost> {
+        tokio::time::timeout(self.stream_open, self.open(url))
+            .await
+            .unwrap_or(Err(Lost::Retry))
+    }
+
+    async fn open(&self, url: Url) -> std::result::Result<Response, Lost> {
         let request = || {
             self.request(Method::GET, url.clone())
                 .header(header::ACCEPT, "text/event-stream")
@@ -504,6 +517,58 @@ impl Source for RemoteSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    /// A server that answers each request with the next of `answers`, as written, and then
+    /// keeps the connection open and silent.
+    async fn stalling(answers: &'static [&'static str]) -> RemoteSource {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            for index in 0.. {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 4096]).await;
+                let answer = answers[index % answers.len()];
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                open.push(stream);
+            }
+        });
+        RemoteSource {
+            inner: Arc::new(Inner {
+                client: Client::builder().no_proxy().build().unwrap(),
+                origin: parse_origin(&origin).unwrap(),
+                password: Some("typed".into()),
+                session: Mutex::new(None),
+                stream_open: Duration::from_millis(200),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_does_not_open_is_lost_and_tried_again() {
+        const NOTHING: &str = "";
+        const SIGN_IN: &str = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n";
+        const NO_REASON: &str = "HTTP/1.1 403 Forbidden\r\ncontent-length: 99\r\n\r\n{";
+        const STREAM: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+        for stalled in [&[NOTHING][..], &[SIGN_IN, NOTHING], &[NO_REASON]] {
+            let source = stalling(stalled).await;
+            let mut changes = source.follow("p", 1);
+            for _ in 0..2 {
+                let change = tokio::time::timeout(Duration::from_secs(5), changes.next()).await;
+                assert_eq!(change, Ok(Some(Change::Reconnecting)), "{stalled:?}");
+            }
+        }
+        // An open stream may stay silent for longer than opening may take.
+        let source = stalling(&[STREAM]).await;
+        let mut changes = source.follow("p", 1);
+        assert_eq!(changes.next().await, Some(Change::Connected));
+        let quiet = tokio::time::timeout(Duration::from_millis(600), changes.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+    }
 
     #[test]
     fn only_a_bare_http_origin_is_accepted() {
