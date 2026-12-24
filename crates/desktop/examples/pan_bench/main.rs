@@ -1,9 +1,9 @@
-//! How evenly the board pans: the app's own state, shell and renderer on a large synthetic
-//! project, moved by scripted trackpad flicks at several zooms. Everything lives in a temporary
-//! directory.
+//! How evenly the board pans and zooms: the app's own state, shell and renderer on a large
+//! synthetic project, moved by scripted trackpad flicks at several zooms, then drawn anew at each
+//! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--seconds N] [--zoom fit,0.2,0.5,1]`
+//! [--seconds N] [--zoom fit,0.16,1]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
@@ -36,7 +36,9 @@ fn args() -> Args {
         window: false,
         screens: 240,
         seconds: 6.0,
-        zooms: ["fit", "0.2", "0.5", "1"].map(String::from).to_vec(),
+        zooms: ["fit", "0.13", "0.16", "0.2", "0.5", "1"]
+            .map(String::from)
+            .to_vec(),
     };
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
@@ -60,6 +62,9 @@ fn args() -> Args {
 fn spread(samples: impl Iterator<Item = f64>) -> String {
     let mut samples: Vec<f64> = samples.collect();
     samples.sort_by(f64::total_cmp);
+    if samples.is_empty() {
+        return "    -     -     -".into();
+    }
     let at = |q: f64| samples[((samples.len() - 1) as f64 * q).round() as usize];
     format!("{:5.1} {:5.1} {:5.1}", at(0.5), at(0.95), at(1.0))
 }
@@ -75,13 +80,13 @@ fn report(name: &str, costs: &[Cost]) {
     let whole = |c: &Cost| c.ui + c.board + c.paint + c.gpu;
     let late = costs.iter().filter(|c| whole(c) > 1e3 * TICK).count();
     println!(
-        "{name:<16} | {} | {} | {} | {} | {} | {:4.0} %    | {}",
+        "{name:<17} | {} | {} | {} | {} | {} | {:4.0} %    | {}",
         spread(costs.iter().map(|c| c.ui)),
         spread(costs.iter().map(|c| c.board)),
         spread(costs.iter().map(|c| c.paint)),
         spread(costs.iter().map(|c| c.gpu)),
         spread(costs.iter().map(whole)),
-        100.0 * late as f64 / costs.len() as f64,
+        100.0 * late as f64 / costs.len().max(1) as f64,
         spread(on_screen(costs).into_iter()),
     );
 }
@@ -125,7 +130,7 @@ fn offscreen(args: &Args, dir: &Path) {
     let mut bench = Bench::open(dir, args.screens, gpu, FORMAT);
     println!("load average {}", load_average());
     println!(
-        "ms, p50 p95 max  | ui and loading   | board            | paint            \
+        "ms, p50 p95 max   | ui and loading   | board            | paint            \
          | GPU wait         | whole frame      | > 16.7 ms | between frames, 60 Hz"
     );
     while !bench.core.tabs.first().is_some_and(|tab| tab.placed) {
@@ -147,7 +152,18 @@ fn offscreen(args: &Args, dir: &Path) {
             .collect();
         report(&format!("zoom {zoom}"), &costs);
     }
-    // In and out between the whole page and 100%: every step is a new picture.
+    // Around each zoom: every step is a new picture, a little closer or further.
+    for zoom in &args.zooms {
+        bench.start(zoom, &target);
+        let costs: Vec<Cost> = (0..60)
+            .map(|step| {
+                let factor = if step % 2 == 0 { 1.004 } else { 1.0 / 1.004 };
+                bench.timed(vec![pointer(), egui::Event::Zoom(factor)], &target)
+            })
+            .collect();
+        report(&format!("pinching at {zoom}"), &costs);
+    }
+    // In and out between the whole page and 100%.
     bench.start("fit", &target);
     let costs: Vec<Cost> = (0..240)
         .map(|step| {
