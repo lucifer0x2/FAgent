@@ -62,6 +62,10 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
+        let (stroke, extra_strokes) = match &p.stroke {
+            Some(s) if n.kind != "text" => s.scene(),
+            _ => (None, Vec::new()),
+        };
         nodes.push(SceneNode {
             id: n.id.clone(),
             effective_theme: p
@@ -112,11 +116,8 @@ pub(crate) fn build(
             }),
             shadow: p.shadow.clone().unwrap_or_default(),
             crop: p.crop.clone(),
-            stroke: p
-                .stroke
-                .as_ref()
-                .filter(|_| n.kind != "text")
-                .and_then(StrokeInput::scene),
+            stroke,
+            extra_strokes,
             hidden,
         });
     }

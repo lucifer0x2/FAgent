@@ -33,6 +33,9 @@ futures-util = "0.3"
 unicode-properties = "0.1.5"
 # Already built through rmcp; cancels MCP streams at shutdown.
 tokio-util = "0.7"
+# Task 56 URL import: rustls with bundled webpki roots only (no native-tls/OpenSSL, no
+# decompression, HTTP/2, cookies or system proxy).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 brotli = "8"

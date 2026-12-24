@@ -198,3 +198,37 @@ test("client: the listener's overscan ratio reaches the worker, before or after 
   before.start("webgpu", "outlines");
   assert.deepEqual(overscans(early), [{ type: "overscan", ratio: 0.2 }]);
 });
+
+test("client: the collapse threshold goes to the worker when it changes, also before the start", () => {
+  const lods = (worker: FakeWorker) =>
+    worker.posted.filter((m) => (m as { type: string }).type === "lod");
+  const early = new FakeWorker();
+  const before = new EngineClient(() => early as unknown as Worker);
+  before.setLod(32);
+  assert.equal(before.lodPx(), 32);
+  before.start("webgpu", "outlines");
+  assert.deepEqual(lods(early), [{ type: "lod", collapseBelowPx: 32 }], "sent with the start");
+  before.setLod(32);
+  before.setLod(0);
+  assert.deepEqual(lods(early), [
+    { type: "lod", collapseBelowPx: 32 },
+    { type: "lod", collapseBelowPx: 0 },
+  ]);
+  // Unknown until the page computes it: nothing is sent with the start.
+  const plain = new FakeWorker();
+  new EngineClient(() => plain as unknown as Worker).start("webgpu", "outlines");
+  assert.deepEqual(lods(plain), []);
+});
+
+test("client: a draw cap other than 60 goes with each attach", () => {
+  const worker = new FakeWorker();
+  const client = new EngineClient(() => worker as unknown as Worker);
+  client.start("webgpu", "outlines", undefined, 120);
+  client.attach(canvas());
+  assert.deepEqual(worker.posted.at(-1), {
+    type: "attach",
+    backend: "webgpu",
+    textMode: "outlines",
+    maxDrawHz: 120,
+  });
+});

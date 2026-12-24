@@ -64,14 +64,20 @@ impl Project {
         }
         let (result, envelope) = stage::outcome(&prepared, c.request, &history, c.value)?;
         let rows = bench_phase::time("persist.rows", || prepared.rows());
-        let persisted = {
+        let persisted = bench_phase::time("history.before_images", || {
+            past::BeforeImages::from_rows(prepared.before(), &rows).encode()
+        })
+        .and_then(|images| {
             let _phase = bench_phase::Span::new("persist");
-            let key = &c.request.idempotency_key;
-            let (envelope, result) = (&envelope, &result);
-            self.persist_memory(
-                conn, revision, &rows, key, c.hash, envelope, result, metrics,
-            )
-        };
+            let commit = persistence::CommitRow {
+                base: revision,
+                key: &c.request.idempotency_key,
+                request_hash: c.hash,
+                ops: &envelope,
+                before: images.as_deref(),
+            };
+            self.persist_memory(conn, &rows, commit, &result, metrics)
+        });
         if let Err(error) = persisted {
             drop(prepared);
             memory.write_failed(&self.project_id);

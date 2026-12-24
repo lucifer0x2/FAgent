@@ -1,7 +1,8 @@
 //! Operations aimed at the end-of-batch delta rules: instances with overrides (valid and
 //! not), animations with hover triggers, dimension and color tokens with theme
 //! branches and aliases used in sizes, percentages and wrapping rows, theme-scoped
-//! instances, and edits inside masters (props, deletes, nested instances, unmarking).
+//! instances, edits inside masters (props, deletes, nested instances, unmarking), and
+//! slots (marking frames, children of instances naming them).
 //! The scripted batches are in `random_scripted`.
 use super::random_ops::{Gen, Pool};
 use super::text;
@@ -21,7 +22,8 @@ impl Gen<'_> {
             50..=63 => self.sized_node(pool),
             64..=71 => self.scoped(pool),
             72..=87 => self.master_edit(pool),
-            _ => self.wrap_row(pool),
+            88..=93 => self.wrap_row(pool),
+            _ => self.slot(pool),
         }
     }
 
@@ -306,6 +308,65 @@ impl Gen<'_> {
             id,
             props,
             merge: true,
+        }
+    }
+
+    /// Slots (Task 59): a slot frame in a master, marking or unmarking a frame, or a
+    /// child of an instance naming a slot (`sl*`), a missing one or none.
+    fn slot(&mut self, pool: &mut Pool) -> Operation {
+        self.counter += 1;
+        let size = [json!("fill"), json!("50%"), json!("hug"), json!(6)];
+        let width = size[self.rng.below(4)].clone();
+        match self.rng.below(5) {
+            0 => {
+                let id = format!("sl{}", self.counter);
+                let parent = MASTERS[self.rng.below(3)];
+                pool.nodes.push((id.clone(), NodeKind::Frame));
+                Operation::CreateNode {
+                    id,
+                    kind: NodeKind::Frame,
+                    parent_id: Some(parent.into()),
+                    props: json!({"slot": true, "width": width, "height": 6}),
+                    index: None,
+                }
+            }
+            1 => {
+                let mark = [json!(true), Value::Null][self.rng.below(2)].clone();
+                Operation::UpdateNode {
+                    id: self.pick_of(pool, &[NodeKind::Frame]),
+                    props: json!({ "slot": mark }),
+                    merge: true,
+                }
+            }
+            _ => {
+                let slots: Vec<&String> = (pool.nodes.iter())
+                    .filter(|(id, _)| id.starts_with("sl"))
+                    .map(|(id, _)| id)
+                    .collect();
+                let mut props = json!({"width": width, "height": 4});
+                match (slots.is_empty(), self.rng.below(10)) {
+                    (_, 0) => {}
+                    (true, _) | (_, 1) => props["slotId"] = json!("missing"),
+                    _ => props["slotId"] = json!(slots[self.rng.below(slots.len())]),
+                }
+                let (kind, id) = match self.rng.chance(20) {
+                    true => {
+                        props["componentId"] = json!(MASTERS[self.rng.below(3)]);
+                        props.as_object_mut().unwrap().remove("height");
+                        (NodeKind::Instance, format!("sci{}", self.counter))
+                    }
+                    false => (NodeKind::Rectangle, format!("sc{}", self.counter)),
+                };
+                let parent = self.pick_of(pool, &[NodeKind::Instance]);
+                pool.nodes.push((id.clone(), kind.clone()));
+                Operation::CreateNode {
+                    id,
+                    kind,
+                    parent_id: Some(parent),
+                    props,
+                    index: None,
+                }
+            }
         }
     }
 }

@@ -4,7 +4,7 @@
 use super::ProjectState;
 use crate::props::{component_id, link_targets};
 use crate::store::{Key, Store};
-use fagent_scene_input::{Node, Snapshot};
+use fagent_scene_input::{Node, NodeKind, Snapshot};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 struct Builder<'a> {
@@ -123,7 +123,8 @@ impl<'a> Builder<'a> {
 
 impl ProjectState {
     /// A snapshot for scoped reads of node `id` (normally a root frame) and of any
-    /// target inside its subtree: that subtree with its ancestors; masters reached
+    /// target inside its subtree: that subtree with its ancestors (and, inside slot
+    /// content, the outermost enclosing instance's whole subtree); masters reached
     /// through `componentId`, recursively, with their subtrees and ancestors; ancestors
     /// of link targets and of nodes linking into the subtree; notes anchored to any
     /// included node; every token, style, asset and font. Nodes keep project order.
@@ -138,6 +139,14 @@ impl ProjectState {
             scan: Vec::new(),
         };
         builder.subtree(target);
+        // Slot content (Task 59) lays out inside its instance's slots: a target inside it
+        // needs the outermost enclosing instance whole, as the full project has it.
+        let outermost = (self.store.ancestors(target))
+            .filter(|&k| self.store.node(k).kind == NodeKind::Instance)
+            .last();
+        if let Some(instance) = outermost {
+            builder.subtree(instance);
+        }
         builder.masters();
         builder.navigation(target);
         let mut snapshot = self.meta.as_ref().clone();

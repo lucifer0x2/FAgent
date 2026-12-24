@@ -86,6 +86,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
         viewport: (request["cull"].as_bool() != Some(false))
             .then(|| Rect::new(0.0, 0.0, f64::from(w), f64::from(h))),
         greek_below_px: request["greekBelowPx"].as_f64().unwrap_or(0.0),
+        ..EncodeOptions::default()
     };
     let camera = Affine::translate((tx, ty)) * Affine::scale(scale);
     let mut pixmap = Pixmap::new(w, h);
@@ -107,9 +108,10 @@ fn run() -> Result<Value, Box<dyn Error>> {
     let mut writer = png::Encoder::new(fs::File::create(output)?, width, height);
     writer.set_color(png::ColorType::Rgba);
     writer.set_depth(png::BitDepth::Eight);
-    writer
-        .write_header()?
-        .write_image_data(&pixmap.take_rgba8(ImageAlphaType::Alpha))?;
+    let mut writer = writer.write_header()?;
+    writer.write_image_data(&pixmap.take_rgba8(ImageAlphaType::Alpha))?;
+    // `finish` writes the end chunk and reports its error; `Drop` would swallow it.
+    writer.finish()?;
     Ok(json!({
         "ok": true, "width": width, "height": height,
         "stats": {"nodes": stats.nodes, "glyphs": stats.glyphs, "layers": stats.layers,

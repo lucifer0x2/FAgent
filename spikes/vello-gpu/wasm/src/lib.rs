@@ -337,6 +337,7 @@ impl Demo {
                 )
             }),
             greek_below_px: self.greek_below_px,
+            ..EncodeOptions::default()
         };
         let resources = match &mut self.backend {
             Backend::WebGpu(g) => &mut g.resources,

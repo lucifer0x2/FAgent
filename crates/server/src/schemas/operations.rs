@@ -52,7 +52,7 @@ pub fn schema() -> Value {
     let author = text(limits.author as u64);
     add(
         "create_note",
-        json!({"id":id(),"nodeId":id(),"text":note,"author":author}),
+        json!({"id":id(),"nodeId":node_id(),"text":note,"author":author}),
         &["id", "nodeId", "text"],
     );
     add(
@@ -62,7 +62,7 @@ pub fn schema() -> Value {
     );
     add(
         "update_note",
-        json!({"id":id(),"text":note,"resolved":{"type":"boolean"},"nodeId":id()}),
+        json!({"id":id(),"text":note,"resolved":{"type":"boolean"},"nodeId":node_id()}),
         &["id"],
     );
     add("delete_note", json!({"id":id()}), &["id"]);

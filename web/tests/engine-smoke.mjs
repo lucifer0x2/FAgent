@@ -97,6 +97,11 @@ const status = (page) => page.evaluate(() => window.fagentEngine.status());
 const state = (page) => page.evaluate(() => window.fagentEngine.state());
 const selected = (page) => new URL(page.url()).searchParams.get("node") ?? "";
 const host = (page) => page.locator(".canvas-host");
+/**
+ * Canvas2D and Vello screenshots compare canvas pixels: the floating zoom controls differ by
+ * renderer (Vello adds the level-of-detail select), so they are hidden in both.
+ */
+const NO_CHROME = ".canvas-overlay-bottom { visibility: hidden !important; }";
 
 async function drawn(page) {
   for (let i = 0; i < 100; i++) {
@@ -105,6 +110,25 @@ async function drawn(page) {
     await page.waitForTimeout(50);
   }
   throw new Error("engine never drew a frame");
+}
+
+/** The worker's recent renders, as a key that changes with every draw (the list is capped). */
+const renderKey = ({ renders }) => `${renders.length}:${renders.at(-1)?.[0]}`;
+
+/**
+ * Like `drawn`, then waits until no draw is pending: the key is stable across two polls 100 ms
+ * apart. `drawn` can return before the worker drew the last camera of a gesture (capped draws
+ * wait for their budget), and under load that draw lands later.
+ */
+async function settled(page) {
+  let key = renderKey(await drawn(page));
+  for (let i = 0; i < 50; i++) {
+    await page.waitForTimeout(100);
+    const next = renderKey(await drawn(page));
+    if (next === key) return key;
+    key = next;
+  }
+  throw new Error("engine never stopped drawing");
 }
 
 /** Clicks host-relative points; returns the selected node id after each click. */
@@ -135,7 +159,7 @@ await withFixture(async ({ fixture, base }) => {
     const canvas = await open(browser, base, "renderer=canvas2d");
     await canvas.page.getByText("Scene r7", { exact: true }).waitFor();
     await canvas.page.waitForTimeout(300);
-    const canvasShot = await host(canvas.page).screenshot();
+    const canvasShot = await host(canvas.page).screenshot({ style: NO_CHROME });
     const canvasPicks = await clicks(canvas.page, POINTS);
     await clicks(canvas.page, [POINTS[0]]);
     const canvasBounds = await canvas.page.locator(".bounds-grid").innerText();
@@ -153,7 +177,7 @@ await withFixture(async ({ fixture, base }) => {
     assert.equal(first.backend, "webgpu");
     const requests = fixture.requests.slice(before);
     assert.ok(!requests.some((url) => url.includes("/scene?")), "no server scene");
-    const shot = await host(page).screenshot();
+    const shot = await host(page).screenshot({ style: NO_CHROME });
     results.screenshotDiffVsCanvas2d = differing(canvasShot, shot);
     assert.ok(
       results.screenshotDiffVsCanvas2d < 0.01,
@@ -196,17 +220,17 @@ await withFixture(async ({ fixture, base }) => {
     // the same as once the worker draws the new camera.
     await host(page).focus();
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
-    await drawn(page);
+    await settled(page);
     const [dx, dy] = [Math.round(overscan.x * 0.7), Math.round(overscan.y * 0.7)];
     await page.evaluate(() => window.__holdCamera(true));
-    const rendersBefore = (await status(page)).renders.length;
+    const rendersBefore = renderKey(await status(page));
     await page.mouse.move(box.x + 500, box.y + 400);
     await page.mouse.down();
     for (let i = 1; i <= 10; i++)
       await page.mouse.move(box.x + 500 - (dx * i) / 10, box.y + 400 - (dy * i) / 10);
     await page.mouse.up();
     await page.waitForTimeout(100);
-    assert.equal((await status(page)).renders.length, rendersBefore, "the worker did not redraw");
+    assert.equal(renderKey(await status(page)), rendersBefore, "the worker did not redraw");
     const held = await host(page).screenshot();
     await page.evaluate(() => window.__holdCamera(false));
     await page.waitForTimeout(100);

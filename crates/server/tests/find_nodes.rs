@@ -184,8 +184,12 @@ async fn invalid_requests_use_existing_error_codes() {
         .as_str()
         .unwrap()
         .contains("kinds"));
-    // FB-16/FB-48: the error names the readable revision.
-    let stale = json!({"projectId":p,"kinds":["text"],"revision":0});
+    // FB-16/FB-48: revision 0 is readable (Task 39); a later one names the readable range.
+    let empty = json!({"projectId":p,"kinds":["text"],"revision":0});
+    let empty = s.call("find_nodes", empty).await;
+    assert_eq!(empty["revision"], 0, "{empty}");
+    assert_eq!(empty["matches"], json!([]), "{empty}");
+    let stale = json!({"projectId":p,"kinds":["text"],"revision":2});
     let stale = s.call("find_nodes", stale).await;
     assert_eq!(code(stale.clone()), "REVISION_UNAVAILABLE");
     assert_eq!(stale["error"]["currentRevision"], 1, "{stale}");
@@ -193,7 +197,8 @@ async fn invalid_requests_use_existing_error_codes() {
     assert!(stale["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("only the latest revision"));
+        .contains("revisions 0–1 can be read"));
+    assert_eq!(stale["error"]["oldestRevision"], 0, "{stale}");
     let tight = json!({"projectId":p,"ids":["long"],"properties":["text"],"budget":1024});
     let tight = s.call("find_nodes", tight).await;
     assert_eq!(code(tight.clone()), "CONTEXT_ITEM_TOO_LARGE");

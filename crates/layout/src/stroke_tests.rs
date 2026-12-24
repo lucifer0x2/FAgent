@@ -166,3 +166,99 @@ fn inside_stroke_adds_to_per_side_padding() {
     let (parent, child) = (bounds(&s, "box"), bounds(&s, "child"));
     assert_eq!((child.x - parent.x, child.y - parent.y), (49.0, 31.0));
 }
+
+fn node<'a>(scene: &'a Scene, id: &str) -> &'a SceneNode {
+    scene.nodes.iter().find(|n| n.id == id).unwrap()
+}
+
+#[test]
+fn a_stroke_list_reserves_the_per_side_maximum_of_its_inside_widths() {
+    let list = json!([
+        {"color": "#000", "width": [1, 2, 3, 4]},
+        {"color": "#f00", "width": 3},
+        {"color": "#00f", "width": 10, "align": "outside"},
+    ]);
+    let s = scene(column(list, json!("hug")));
+    let (parent, child) = (bounds(&s, "box"), bounds(&s, "child"));
+    // Insets [3, 3, 3, 4]: the widest inside entry per side, the outside one reserves nothing.
+    assert_eq!((child.x - parent.x, child.y - parent.y), (12.0, 11.0));
+    assert_eq!(
+        (parent.width, parent.height),
+        (20.0 + 16.0 + 3.0 + 4.0, 42.0)
+    );
+    let box_node = node(&s, "box");
+    assert_eq!(box_node.stroke.as_ref().unwrap().color[0], "#000");
+    let extras: Vec<_> = box_node.extra_strokes.iter().map(|s| &s.color[0]).collect();
+    assert_eq!(extras, ["#f00", "#00f"]);
+    let wire = serde_json::to_value(&s).unwrap();
+    assert_eq!(wire["nodes"][1]["extraStrokes"][1]["align"], "outside");
+    assert_eq!(box_node.strokes().count(), 3);
+}
+
+#[test]
+fn a_one_entry_list_builds_the_same_scene_node_as_the_object() {
+    let one = json!({"color": "#000", "width": 2, "dash": [4, 2]});
+    let a = scene(column(one.clone(), json!("hug")));
+    let b = scene(column(json!([one]), json!("hug")));
+    for id in ["box", "child"] {
+        let (a, b) = (node(&a, id), node(&b, id));
+        assert_eq!(
+            serde_json::to_string(a).unwrap(),
+            serde_json::to_string(b).unwrap()
+        );
+    }
+    assert!(
+        serde_json::to_value(&a).unwrap()["nodes"][1]
+            .get("extraStrokes")
+            .is_none()
+    );
+}
+
+#[test]
+fn an_object_stroke_serializes_as_before_so_input_hashes_keep() {
+    // The source scene key hashes the serialized input: an object must not become a list.
+    let one = json!({"color": "#000", "width": 2, "align": "outside"});
+    let props: Props = serde_json::from_value(json!({"stroke": one.clone()})).unwrap();
+    assert!(matches!(props.stroke, Some(StrokeProp::One(_))));
+    let input: StrokeInput = serde_json::from_value(one).unwrap();
+    assert_eq!(
+        serde_json::to_string(&props.stroke).unwrap(),
+        serde_json::to_string(&input).unwrap()
+    );
+    let list: Props = serde_json::from_value(json!({"stroke": []})).unwrap();
+    assert!(matches!(list.stroke, Some(StrokeProp::Many(ref v)) if v.is_empty()));
+}
+
+#[test]
+fn zero_width_entries_are_dropped_and_an_empty_list_paints_nothing() {
+    let list = json!([{"color": "#000", "width": 0}, {"color": "#f00", "width": 2},
+                      {"color": "#0f0", "width": [0, 0, 0, 0]}]);
+    let s = scene(column(list, json!(100)));
+    let n = node(&s, "box");
+    assert_eq!(n.stroke.as_ref().unwrap().color[0], "#f00");
+    assert!(n.extra_strokes.is_empty());
+    let none = scene(column(json!([]), json!(100)));
+    let wire = serde_json::to_value(&none).unwrap();
+    assert!(wire["nodes"][1].get("stroke").is_none());
+    assert!(wire["nodes"][1].get("extraStrokes").is_none());
+}
+
+#[test]
+fn rejects_more_than_four_strokes_or_a_bad_entry() {
+    let ok = json!({"color": "#000"});
+    for stroke in [
+        json!([ok, ok, ok, ok, ok]),
+        json!([ok, {"color": "#000", "width": -1}]),
+    ] {
+        let input: LayoutInput = serde_json::from_value(json!({
+            "schemaVersion": 1, "projectId": "p", "revision": 1, "frameId": "f",
+            "viewport": {"width": 10, "height": 10},
+            "nodes": [{"id": "f", "parentId": null, "kind": "frame", "props": {"stroke": stroke}}],
+        }))
+        .unwrap();
+        assert_eq!(
+            compute(&input, &MeasureCache::new()).unwrap_err().code,
+            "LAYOUT_INVALID"
+        );
+    }
+}

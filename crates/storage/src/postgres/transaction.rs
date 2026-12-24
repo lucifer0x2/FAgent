@@ -10,7 +10,7 @@ const REPLAY: &str =
 const WRITE: &str = "WITH deleted AS (DELETE FROM entities e USING UNNEST($2::text[],$3::text[]) AS d(kind,id) WHERE e.project_id=$1 AND e.kind=d.kind AND e.id=d.id), \
 upserted AS (INSERT INTO entities(project_id,kind,id,data) SELECT $1,d.kind,d.id,d.data FROM UNNEST($4::text[],$5::text[],$6::text[]) AS d(kind,id,data) ON CONFLICT(project_id,kind,id) DO UPDATE SET data=excluded.data), \
 revised AS (UPDATE projects SET revision=$7 WHERE project_id=$1), \
-committed AS (INSERT INTO commits(project_id,revision,base_revision,batch_id,operations,changed_ids) VALUES($1,$7,$8,$9,$10,$11)) \
+committed AS (INSERT INTO commits(project_id,revision,base_revision,batch_id,operations,changed_ids,before_rows) VALUES($1,$7,$8,$9,$10,$11,$15)) \
 INSERT INTO idempotency(project_id,key,request_hash,response,import_asset) VALUES($1,$9,$12,$13,$14)";
 
 pub(super) fn request_ids(project: &str, request_project: &str, key: &str) -> Result<()> {
@@ -57,7 +57,8 @@ pub(super) struct Written {
 /// Writes one commit's entity rows, revision, history and replay response in
 /// a single statement inside the caller's transaction. `rows` comes from
 /// `Stored::delta` or `memory_write::written`; its deleted and upserted keys are
-/// disjoint. `base` is the revision the commit is based on.
+/// disjoint. `base` is the revision the commit is based on; `before` holds the
+/// encoded before-images of the written rows (`past::BeforeImages`), if under the cap.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn persist<C: GenericClient>(
     tx: &mut Db<'_, C>,
@@ -69,6 +70,7 @@ pub(super) fn persist<C: GenericClient>(
     operations: &Value,
     result: &BatchResult,
     imported: Option<&Value>,
+    before: Option<&str>,
 ) -> Result<()> {
     let revision = i64::try_from(result.committed_revision)
         .map_err(|_| StorageError::new("STORAGE_FAILED", "Project revision limit reached"))?;
@@ -89,6 +91,7 @@ pub(super) fn persist<C: GenericClient>(
             &hash,
             &serde_json::to_string(result)?,
             &imported.map(serde_json::to_string).transpose()?,
+            &before,
         ],
     )?;
     Ok(())

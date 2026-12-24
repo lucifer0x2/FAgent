@@ -45,6 +45,9 @@ pub(super) fn initialize(client: &mut Client, schema: &DatabaseSchema) -> Result
         ));
     }
     let namespace = row.get(1);
+    // `commits.before_rows` holds stored entity rows as they were (Task 39). Any future
+    // step that rewrites stored entity rows must also set `before_rows` to NULL, or a
+    // rewind would bring back rows in the old format.
     tx.batch_execute("CREATE TABLE IF NOT EXISTS projects (
             project_id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name BYTEA NOT NULL,
             schema_version INTEGER NOT NULL, revision BIGINT NOT NULL CHECK(revision>=0),
@@ -66,7 +69,8 @@ pub(super) fn initialize(client: &mut Client, schema: &DatabaseSchema) -> Result
             key TEXT NOT NULL, request_hash TEXT NOT NULL, response TEXT NOT NULL,
             import_asset TEXT, PRIMARY KEY(project_id,key));
         ALTER TABLE projects ADD COLUMN IF NOT EXISTS privacy_status TEXT NOT NULL DEFAULT 'private'
-            CHECK(privacy_status IN ('private','public'));")
+            CHECK(privacy_status IN ('private','public'));
+        ALTER TABLE commits ADD COLUMN IF NOT EXISTS before_rows TEXT;")
         .map_err(sql)?;
     tx.batch_execute(viewer_auth::SCHEMA).map_err(sql)?;
     tx.commit().map_err(sql)?;

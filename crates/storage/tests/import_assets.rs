@@ -112,8 +112,8 @@ fn one_bad_item_fails_the_whole_call_and_names_it() {
         ),
         (vec![png_item(); MAX_IMPORT_ITEMS + 1], "items"),
         (Vec::new(), "items"),
-        // Seven 10 MiB items: over the 64 MiB total before any item is checked.
-        (vec![big; 7], "items"),
+        // Three 24 MiB items: over the 64 MiB total before any item is checked.
+        (vec![big; 3], "items"),
     ];
     for (items, field) in cases {
         let error = p.import_assets(many(&p, 0, "bad", items)).unwrap_err();

@@ -252,3 +252,32 @@ test("strict drawing needs no font or image for hidden nodes", () => {
     assert.throws(() => draw([shown]), { code: "RESOURCE_NOT_READY" });
   }
 });
+
+// Task 55: Canvas2D draws `stroke` alone; `extraStrokes` are for Vello and the HTML preview.
+test("Canvas2D ignores extraStrokes: the same calls as with stroke alone", () => {
+  const record = () => {
+    const log = [];
+    const target = context();
+    const ctx = new Proxy(target, {
+      get(t, key) {
+        if (!(key in t)) return (...args) => { log.push([key, JSON.stringify(args)]); return { addColorStop() {} }; };
+        const v = t[key];
+        if (typeof v !== "function") return v;
+        return (...args) => { log.push([key, JSON.stringify(args)]); return v.apply(t, args); };
+      },
+      set(t, key, value) { log.push(["=" + String(key), JSON.stringify(value)]); t[key] = value; return true; },
+    });
+    return { ctx, log };
+  };
+  const side = (v) => [v, v, v, v];
+  const stroke = { align: "inside", width: side(2), color: side("#000") };
+  const extra = [{ align: "outside", width: side(4), color: side("#f00"), dash: [4, 2] }];
+  const draw = (extraStrokes) => {
+    const { ctx, log } = record();
+    paintScene(ctx, { nodes: [node("a", 10, { fill: "transparent", stroke, ...(extraStrokes ? { extraStrokes } : {}) })] }, resources());
+    return log;
+  };
+  const plain = draw();
+  assert.ok(plain.length > 0);
+  assert.deepEqual(draw(extra), plain);
+});

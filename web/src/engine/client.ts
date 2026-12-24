@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_DRAW_HZ } from "./drawPacing.ts";
 import { nextBackend } from "./flag.ts";
 import { DEFAULT_OVERSCAN, NO_MARGIN, overscanRatio, type Margin } from "./overscan.ts";
 import type {
@@ -73,6 +74,10 @@ export class EngineClient {
   private overscan = DEFAULT_OVERSCAN;
   /** Debug fault for the first WebGPU attach only (`?engineDebug=1&gpuFault=`). */
   private fault?: GpuFault;
+  /** Camera redraws per second for the worker (`drawPacing.ts`); 0 = every frame. */
+  private maxDrawHz = DEFAULT_MAX_DRAW_HZ;
+  /** Collapse threshold, device px (`lodSetting.ts`); unset until the page computes it. */
+  private lod?: number;
   /** A canvas is attached once (StrictMode runs effects twice). */
   private attached = new WeakSet<HTMLCanvasElement>();
   /** The mounted engine canvas, showing the worker's images. */
@@ -131,11 +136,20 @@ export class EngineClient {
     for (const listener of this.listeners) listener();
   }
 
-  /** Starts the worker once; `backend` is the first backend of this session's chain. */
-  start(backend: Backend, textMode: "outlines" | "atlas", fault?: GpuFault) {
+  /**
+   * Starts the worker once; `backend` is the first backend of this session's chain.
+   * `maxDrawHz`: the draw cap (`maxDrawHz()` in `drawPacing.ts`), sent with each attach.
+   */
+  start(
+    backend: Backend,
+    textMode: "outlines" | "atlas",
+    fault?: GpuFault,
+    maxDrawHz = DEFAULT_MAX_DRAW_HZ,
+  ) {
     if (this.state.phase !== "idle") return;
     this.textMode = textMode;
     this.fault = fault;
+    this.maxDrawHz = maxDrawHz;
     this.update({ phase: "booting", next: backend });
     try {
       const worker = (this.worker = this.createWorker());
@@ -147,6 +161,7 @@ export class EngineClient {
       };
       if (this.overscan !== DEFAULT_OVERSCAN)
         this.post({ type: "overscan", ratio: this.overscan });
+      if (this.lod !== undefined) this.post({ type: "lod", collapseBelowPx: this.lod });
     } catch (cause) {
       this.fail(cause instanceof Error ? cause.message : "Engine worker failed.");
     }
@@ -176,6 +191,7 @@ export class EngineClient {
       backend: this.state.next,
       textMode: this.textMode,
       ...(fault ? { fault } : {}),
+      ...(this.maxDrawHz !== DEFAULT_MAX_DRAW_HZ ? { maxDrawHz: this.maxDrawHz } : {}),
     });
   }
 
@@ -317,6 +333,19 @@ export class EngineClient {
     this.overscan = ratio;
     this.post({ type: "overscan", ratio });
   }
+
+  /**
+   * Collapse threshold, device px (0 = full detail; `lodPx` in `lodSetting.ts`). Sent when it
+   * changes, before or after the worker starts; the worker redraws once.
+   */
+  setLod(collapseBelowPx: number) {
+    if (collapseBelowPx === this.lod) return;
+    this.lod = collapseBelowPx;
+    this.post({ type: "lod", collapseBelowPx });
+  }
+
+  /** The threshold last sent (diagnostics). */
+  lodPx = () => this.lod;
 
   /** Topmost node at board point (`x`, `y`) among frames current at `revision`. */
   hitTest(x: number, y: number, revision: number) {

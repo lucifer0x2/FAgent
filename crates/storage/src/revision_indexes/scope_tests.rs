@@ -71,6 +71,7 @@ fn default_note_limit_on_distinct_128_byte_anchors_fits_the_reservation() {
         .map(|i| Note {
             id: format!("note{i:0>124}"),
             node_id: anchor(i),
+            virtual_path: None,
             text: "Intent".into(),
             author: None,
             resolved: false,

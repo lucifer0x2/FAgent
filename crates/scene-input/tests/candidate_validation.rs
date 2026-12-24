@@ -93,6 +93,7 @@ fn deleting_a_linked_frame_with_notes_prunes_links_and_cascades_notes() {
     before.notes.push(Note {
         id: "note".into(),
         node_id: "child0".into(),
+        virtual_path: None,
         text: "Note".into(),
         author: None,
         resolved: false,
@@ -191,4 +192,203 @@ fn duplicated_pages_frames_and_masters_validate() {
     validate(&before, &[dup("master", "c-", None)]).unwrap();
     let all = [dup("page0", "a-", None), dup("page0", "b-", None)];
     validate(&before, &all).unwrap();
+}
+
+/// Applies `ops` like [`validate`] and returns the validated candidate.
+fn commit(before: &Snapshot, ops: &[Operation]) -> Result<Candidate> {
+    let mut candidate = Candidate::from_snapshot(before);
+    let mut changed = BTreeSet::new();
+    for (index, op) in ops.iter().enumerate() {
+        candidate.apply(op, &mut changed).map_err(|e| e.at(index))?;
+    }
+    candidate.prune_links(&mut changed);
+    candidate.validate()?;
+    Ok(candidate)
+}
+
+fn create_note(id: &str, node: &str) -> Operation {
+    Operation::CreateNote {
+        id: id.into(),
+        node_id: node.into(),
+        text: "Keep this".into(),
+        author: None,
+    }
+}
+
+fn re_anchor(id: &str, node: &str) -> Operation {
+    Operation::UpdateNote {
+        id: id.into(),
+        text: None,
+        resolved: None,
+        node_id: Some(node.into()),
+    }
+}
+
+/// The note as stored: (nodeId, virtualPath).
+fn anchor_of(candidate: &Candidate, id: &str) -> (String, Option<String>) {
+    let note = &candidate.notes[id];
+    (note.node_id.clone(), note.virtual_path.clone())
+}
+
+fn anchor(node: &str, path: Option<&str>) -> (String, Option<String>) {
+    (node.into(), path.map(str::to_owned))
+}
+
+// `instance0` uses `outer`, whose `nested` instance uses `master` (child `label`).
+#[test]
+fn virtual_note_anchors_to_instance() {
+    let before = fixture(1, 0);
+    let after = commit(
+        &before,
+        &[
+            create_note("n1", "instance0/nested"),
+            create_note("n2", "instance0/nested/label"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(anchor_of(&after, "n1"), anchor("instance0", Some("nested")));
+    assert_eq!(
+        anchor_of(&after, "n2"),
+        anchor("instance0", Some("nested/label"))
+    );
+    let json = serde_json::to_value(&after.notes["n2"]).unwrap();
+    assert_eq!(
+        json,
+        json!({"id":"n2","nodeId":"instance0","virtualPath":"nested/label","text":"Keep this"})
+    );
+}
+
+#[test]
+fn update_note_virtual_reanchor_and_clear() {
+    let before = fixture(1, 0);
+    let create = create_note("n1", "text0");
+    let after = commit(
+        &before,
+        &[create.clone(), re_anchor("n1", "instance0/nested")],
+    )
+    .unwrap();
+    assert_eq!(anchor_of(&after, "n1"), anchor("instance0", Some("nested")));
+    let text_only = Operation::UpdateNote {
+        id: "n1".into(),
+        text: Some("Changed".into()),
+        resolved: None,
+        node_id: None,
+    };
+    let ops = [
+        create.clone(),
+        re_anchor("n1", "instance0/nested"),
+        text_only,
+    ];
+    let after = commit(&before, &ops).unwrap();
+    assert_eq!(anchor_of(&after, "n1"), anchor("instance0", Some("nested")));
+    let ops = [
+        create,
+        re_anchor("n1", "instance0/nested"),
+        re_anchor("n1", "instance0"),
+    ];
+    let after = commit(&before, &ops).unwrap();
+    assert_eq!(anchor_of(&after, "n1"), anchor("instance0", None));
+}
+
+#[test]
+fn virtual_note_anchor_errors() {
+    let before = fixture(1, 0);
+    for node in [
+        "missing/label",          // unknown instance
+        "frame0/text0",           // first segment is not an instance
+        "instance0/label",        // not a descendant of `outer`
+        "instance0/outer",        // the master root itself
+        "instance0/nested/other", // unknown segment in the nested master
+        "instance0/text0/label",  // not in the master
+        "nested/label/more",      // `label` is not an instance
+        "instance0/",
+    ] {
+        let error = commit(&before, &[create_note("n1", node)]).err().unwrap();
+        assert_eq!(error.code, "VALIDATION_FAILED", "{node}");
+        assert_eq!(error.field.as_deref(), Some("nodeId"), "{node}");
+        assert_eq!(error.op_index, Some(0), "{node}");
+        assert_eq!(
+            error.message, "Virtual node does not exist in its instance",
+            "{node}"
+        );
+        let ops = [create_note("n1", "text0"), re_anchor("n1", node)];
+        let error = commit(&before, &ops).err().unwrap();
+        assert_eq!(
+            (error.field.as_deref(), error.op_index),
+            (Some("nodeId"), Some(1))
+        );
+    }
+}
+
+#[test]
+fn stale_virtual_path_survives_master_edit() {
+    let before = fixture(1, 0);
+    let after = commit(&before, &[create_note("n1", "instance0/nested")]).unwrap();
+    let mut stored = before.clone();
+    stored.notes = after.notes.values().cloned().collect();
+    // Deleting the master child (and repointing the instance) leaves the path dangling.
+    for edit in [
+        Operation::DeleteSubtree {
+            id: "nested".into(),
+        },
+        update("instance0", json!({"componentId":"master","width":"fill"})),
+    ] {
+        let reply = Operation::ReplyNote {
+            id: "n1".into(),
+            text: "Still here".into(),
+            author: None,
+        };
+        let after = commit(&stored, &[edit.clone(), reply]).unwrap();
+        assert_eq!(
+            anchor_of(&after, "n1"),
+            anchor("instance0", Some("nested")),
+            "{edit:?}"
+        );
+    }
+}
+
+#[test]
+fn instance_delete_cascades_virtual_note() {
+    let before = fixture(1, 0);
+    let ops = [
+        create_note("n1", "instance0/nested/label"),
+        Operation::DeleteSubtree {
+            id: "frame0".into(),
+        },
+    ];
+    let after = commit(&before, &ops).unwrap();
+    assert!(after.notes.is_empty());
+    assert_eq!(after.deleted_note_ids(), vec!["n1".to_owned()]);
+}
+
+#[test]
+fn stored_virtual_path_shape_checked() {
+    let before = fixture(1, 0);
+    let stored = |node: &str, path: &str| {
+        let mut snapshot = before.clone();
+        snapshot.notes.push(Note {
+            id: "n1".into(),
+            node_id: node.into(),
+            virtual_path: Some(path.into()),
+            text: "Keep".into(),
+            author: None,
+            resolved: false,
+            replies: vec![],
+        });
+        Candidate::from_snapshot(&snapshot).validate()
+    };
+    stored("instance0", "nested/label").unwrap();
+    // Shape only: a dangling path still loads.
+    stored("instance0", "gone").unwrap();
+    let nine = ["a"; 9].join("/");
+    for (node, path) in [
+        ("instance0", ""),
+        ("instance0", "nested//label"),
+        ("instance0", "bad id"),
+        ("instance0", nine.as_str()),
+        ("text0", "label"),
+    ] {
+        let error = stored(node, path).unwrap_err();
+        assert_eq!(error.field.as_deref(), Some("virtualPath"), "{node} {path}");
+    }
 }

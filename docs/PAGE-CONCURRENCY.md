@@ -99,7 +99,9 @@ with atomic rollback on failure.
 
 - **Notes.** `create_note`, `reply_note`, `update_note` and `delete_note` are
   scoped when every anchor involved lies on a guarded page: the stored note's
-  current anchor, its anchor after the batch and any requested `nodeId`. A note
+  current anchor, its anchor after the batch and any requested `nodeId` (a
+  virtual `nodeId` such as `card/title` counts as its authored instance's page;
+  its path is resolved against the master at write time). A note
   change records `note:<id>` plus the `page:` key of its old and new anchor, so
   edits, moves, delete/recreate ABA and cascades conflict with stale guards on
   those pages, and with nothing else. Each page closure also lists its notes,

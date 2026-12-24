@@ -57,7 +57,7 @@ fn instances_expand_resolve_and_roundtrip_authored_only() {
         NodeKind::Frame
     );
     let bundle = p.export_bundle().unwrap();
-    assert_eq!(bundle.manifest.database_schema_version, 5);
+    assert_eq!(bundle.manifest.database_schema_version, 6);
     let imported = store
         .import_bundle("copy", &bundle.bytes)
         .unwrap()
@@ -106,10 +106,11 @@ fn instances_override_readonly_inuse_and_atomic_errors() {
             "VALIDATION_FAILED",
             Some("props.overrides.missing"),
         ),
+        // An instance's children must fill a slot of its master (Task 59).
         (
             create("child", NodeKind::Rectangle, Some("one"), json!({})),
             "VALIDATION_FAILED",
-            Some("parentId"),
+            Some("props.slotId"),
         ),
         (
             Operation::UpdateNode {
@@ -202,8 +203,11 @@ fn instances_schema_two_and_three_migrate_without_authored_changes() {
         drop(p);
         drop(store);
         let conn = rusqlite::Connection::open(temp.path().join("fixture/db.sql")).unwrap();
-        conn.execute_batch("ALTER TABLE project_meta DROP COLUMN privacy_status")
-            .unwrap();
+        conn.execute_batch(
+            "ALTER TABLE project_meta DROP COLUMN privacy_status;
+             ALTER TABLE commits DROP COLUMN before_json;",
+        )
+        .unwrap();
         if version == 2 {
             conn.execute_batch("DROP TABLE notes").unwrap();
         }

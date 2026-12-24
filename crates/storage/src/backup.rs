@@ -22,6 +22,15 @@ pub(crate) fn capture(project: &Project, destination: &Path) -> Result<Snapshot>
     // Backup may copy WAL journal-mode metadata from the source. Collapse any
     // target WAL before measuring/serializing the standalone database file.
     target.pragma_update(None, "journal_mode", "DELETE")?;
+    // Restore drops before-images and import drops history, so a bundle carries none:
+    // they never count toward its size limit.
+    if target.execute(
+        "UPDATE commits SET before_json=NULL WHERE before_json IS NOT NULL",
+        [],
+    )? > 0
+    {
+        target.execute_batch("VACUUM")?;
+    }
     if fs::metadata(destination)?.len() > MAX_DB_BYTES {
         return Err(StorageError::new(
             "BUNDLE_LIMIT",

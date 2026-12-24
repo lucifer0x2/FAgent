@@ -195,6 +195,23 @@ fn strict_contract_codes_readiness_and_diagnostics() {
         dashed["nodes"][0]["stroke"]["dash"] = dash;
         cases.push(("SCENE_INVALID", parse(dashed), Some(FONT), Some(&png), 1.0));
     }
+    // Extra strokes need `stroke`, number at most 3 and pass the same stroke check.
+    let extra = json!({"color":["#ff0000","#ff0000","#ff0000","#ff0000"],"width":[2,2,2,2],
+        "align":"outside"});
+    let mut bad = extra.clone();
+    bad["align"] = json!("middle");
+    for (stroke, extras) in [
+        (Value::Null, json!([extra])),
+        (json!(1), json!([extra, extra, extra, extra])),
+        (json!(1), json!([extra, bad])),
+    ] {
+        let mut s = scene();
+        if stroke.is_null() {
+            s["nodes"][0].as_object_mut().unwrap().remove("stroke");
+        }
+        s["nodes"][0]["extraStrokes"] = extras;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");
@@ -310,7 +327,43 @@ fn dashed_stroke_png_is_deterministic_and_differs_from_the_solid_one() {
     assert_eq!(render(Some(json!([]))), render(None));
 }
 
-/// FB-18: hidden (`visible:false`) text and images are never painted, so a strict export
+#[test]
+fn extra_strokes_png_is_deterministic_and_differs_from_one_stroke() {
+    let png = png_bytes();
+    let (font_hash, image_hash) = (sha(FONT), sha(&png));
+    let render = |extra: bool| {
+        let mut r = Resources::default();
+        r.fonts.insert(
+            "noto".into(),
+            ResourceBytes {
+                hash: &font_hash,
+                bytes: FONT,
+            },
+        );
+        r.assets.insert(
+            "img".into(),
+            ResourceBytes {
+                hash: &image_hash,
+                bytes: &png,
+            },
+        );
+        let mut s = scene();
+        if extra {
+            s["nodes"][0]["extraStrokes"] = json!([{"color":["#ff0000","#ff0000","#ff0000",
+                "#ff0000"],"width":[2,2,2,2],"align":"outside","dash":[4,2]}]);
+        }
+        let o = RenderOptions {
+            scale: 2.0,
+            ..Default::default()
+        };
+        sha(&encode_png(&export::render(&parse(s), &r, &o).unwrap()).unwrap())
+    };
+    let two = render(true);
+    assert_eq!(render(true), two);
+    assert_ne!(render(false), two);
+}
+
+/// FB-18: hidden/// FB-18: hidden (`visible:false`) text and images are never painted, so a strict export
 /// needs neither their font nor their image, even when both are absent from the manifest.
 #[test]
 fn hidden_nodes_need_no_font_or_image() {

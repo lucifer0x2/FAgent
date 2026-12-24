@@ -45,3 +45,37 @@ pub(super) fn after(
     tx.commit().map_err(sql)?;
     Ok(commits)
 }
+
+const SIZES: &str = "SELECT revision,octet_length(before_rows) FROM commits WHERE project_id=$1 AND revision<=$2 ORDER BY revision DESC LIMIT $3";
+const IMAGES: &str = "SELECT revision,before_rows FROM commits WHERE project_id=$1 AND revision>$2 AND revision<=$3 ORDER BY revision DESC";
+
+/// The before-images that rewind the latest snapshot at `current` to `revision`, read
+/// in one repeatable-read transaction; see `past::window`.
+pub(super) fn before_images(
+    session: &mut Session,
+    key: &str,
+    revision: u64,
+    current: u64,
+) -> Result<crate::past::Window> {
+    let (mut tx, statements) = session.read_only()?;
+    let mut db = Db::new(&mut tx, statements);
+    let project = projects::lookup(&mut db, key, false)?.meta.project_id;
+    let limit = crate::past::MAX_REWIND_COMMITS as i64;
+    let sizes: Vec<(u64, Option<u64>)> = db
+        .query(SIZES, &[&project, &(current as i64), &limit])?
+        .into_iter()
+        .map(|row| {
+            let size: Option<i32> = row.get(1);
+            (row.get::<_, i64>(0) as u64, size.map(|s| s as u64))
+        })
+        .collect();
+    let window = crate::past::window(current, revision, &sizes, || {
+        let rows = db.query(IMAGES, &[&project, &(revision as i64), &(current as i64)])?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.get::<_, i64>(0) as u64, row.get(1)))
+            .collect())
+    })?;
+    tx.commit().map_err(sql)?;
+    Ok(window)
+}

@@ -30,6 +30,10 @@ impl Resolver<'_> {
         let props = self.resolve_scoped_props(n)?;
         let p = props.as_object().unwrap();
         check_keys(&n.kind, p)?;
+        // Entry shape first: the per-width size checks below read the entries.
+        if let Some(list) = p.get("responsive") {
+            self.check_responsive_node(n, list)?;
+        }
         self.layout_properties(n, p)?;
         for (k, v) in p {
             match k.as_str() {

@@ -74,6 +74,8 @@ export type PageMessage =
       textMode: "outlines" | "atlas";
       /** Debug: applied to a WebGPU surface before its present probe. */
       fault?: GpuFault;
+      /** Camera redraws per second (`drawPacing.ts`); 0 = every frame; default 60. */
+      maxDrawHz?: number;
     }
   | {
       type: "sync";
@@ -96,6 +98,11 @@ export type PageMessage =
   | { type: "camera"; camera: Camera }
   /** Fraction of the viewport drawn beyond each edge (`overscan.ts`); 0 = none (default). */
   | { type: "overscan"; ratio: number }
+  /**
+   * Collapse threshold, device px (`lodSetting.ts`; 0 = full detail). The worker passes it to
+   * `engine.set_lod` (bands, ramp and scale gate are applied there) and redraws once.
+   */
+  | { type: "lod"; collapseBelowPx: number }
   | { type: "hit"; id: number; x: number; y: number; revision: number }
   | {
       type: "bounds";
@@ -145,11 +152,21 @@ export type WorkerMessage =
 export interface RenderStats {
   encodeMs: number;
   submitMs: number;
+  /** Device viewport the draw used, px, and its scale (device px per scene unit). */
+  width: number;
+  height: number;
+  scale: number;
   frames: number;
   culledFrames: number;
+  /** Nodes tested by the walk: hidden, culled, collapsed and drawn ones (Task 52). */
+  visited: number;
   nodes: number;
   glyphs: number;
+  /** Clip, opacity, filter and image clip layers pushed. */
+  layers: number;
   greeked: number;
   culled: number;
+  /** Subtrees drawn as one level-of-detail stand-in rect (Task 52). */
+  collapsed: number;
   analyticShadows: boolean;
 }

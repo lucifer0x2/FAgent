@@ -45,6 +45,9 @@ pub struct RenderOptions<'a> {
     pub scale: f64,
     pub strict: bool,
     pub max_layer_pixels: u64,
+    /// Device pixels the target may hold (`ceil(width × scale) × ceil(height × scale)`).
+    /// 16,000,000 by default; a backend that renders in bands may allow more.
+    pub max_pixels: u64,
     pub cancelled: Option<&'a dyn Fn() -> bool>,
     /// Experimental glyph-mask exponent; 1 is unmodified geometric coverage.
     pub text_coverage_gamma: f32,
@@ -57,6 +60,7 @@ impl Default for RenderOptions<'_> {
             scale: 1.0,
             strict: true,
             max_layer_pixels: 16_000_000,
+            max_pixels: 16_000_000,
             cancelled: None,
             text_coverage_gamma: 1.0,
             snap_glyph_origins: false,

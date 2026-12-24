@@ -57,6 +57,26 @@ pub(super) fn live_updates(cli: Option<bool>) -> Result<bool, &'static str> {
     }
 }
 
+const URL_IMPORT_ENV: &str = "FAGENT_URL_IMPORT";
+const URL_IMPORT_INVALID: &str = "FAGENT_URL_IMPORT must be on or off";
+
+/// `import_asset` `url` defaults to on. The CLI flag overrides the environment; empty is unset.
+pub(super) fn url_import(cli: Option<bool>) -> Result<bool, &'static str> {
+    if let Some(enabled) = cli {
+        return Ok(enabled);
+    }
+    url_import_value(env::var(URL_IMPORT_ENV))
+}
+
+fn url_import_value(value: Result<String, env::VarError>) -> Result<bool, &'static str> {
+    match value {
+        Ok(value) if value.is_empty() => Ok(true),
+        Ok(value) => switch(&value).ok_or(URL_IMPORT_INVALID),
+        Err(env::VarError::NotPresent) => Ok(true),
+        Err(_) => Err(URL_IMPORT_INVALID),
+    }
+}
+
 const OVERSCAN_ENV: &str = "FAGENT_VIEWER_OVERSCAN";
 const OVERSCAN_INVALID: &str =
     "FAGENT_VIEWER_OVERSCAN must be a percent per side from 0 to 50 (for example 10 or 12.5)";
@@ -103,7 +123,28 @@ pub(super) fn bind_host(value: &str) -> Result<Ipv4Addr, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::overscan_ratio;
+    use super::{overscan_ratio, url_import, url_import_value};
+    use std::env::VarError;
+
+    #[test]
+    fn url_import_defaults_on_and_parses_switch_values() {
+        let value = |v: &str| url_import_value(Ok(v.into()));
+        assert_eq!(url_import_value(Err(VarError::NotPresent)), Ok(true));
+        assert_eq!(value(""), Ok(true));
+        for on in ["on", "1", "true"] {
+            assert_eq!(value(on), Ok(true), "{on}");
+        }
+        for off in ["off", "0", "false"] {
+            assert_eq!(value(off), Ok(false), "{off}");
+        }
+        for bad in ["yes", "ON", " on", "2", "loopback"] {
+            assert!(value(bad).is_err(), "{bad}");
+        }
+        assert!(url_import_value(Err(VarError::NotUnicode("x".into()))).is_err());
+        // The flag wins over whatever the environment holds.
+        assert_eq!(url_import(Some(false)), Ok(false));
+        assert_eq!(url_import(Some(true)), Ok(true));
+    }
 
     #[test]
     fn overscan_accepts_percent_from_0_to_50() {

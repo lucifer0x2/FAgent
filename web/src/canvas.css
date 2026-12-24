@@ -84,6 +84,15 @@
   color: #374454;
   font-variant-numeric: tabular-nums;
 }
+/* Level of detail (Vello): a compact select; option notes show in its menu only. */
+.zoom-controls .custom-select {
+  gap: 4px;
+  padding: 4px 6px;
+  color: #374454;
+}
+.zoom-controls .custom-select .select-detail {
+  display: none;
+}
 .control-divider {
   width: 1px;
   height: 16px;

@@ -5,7 +5,7 @@
 use crate::{
     Asset, BatchFile, BatchFileRequest, BatchRequest, BatchResult, Commit, DryRunResult, Font,
     ImportAssetRequest, ImportAssetResult, ImportAssetsRequest, ImportAssetsResult, PrivacyStatus,
-    ProjectMeta, Result, Snapshot, StorageError,
+    ProjectMeta, Result, RevisionSnapshot, Snapshot, StorageError,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -137,6 +137,21 @@ pub trait StorageBackend: Send + Sync {
         project: &str,
     ) -> Result<(Arc<Snapshot>, Option<SnapshotCacheIdentity>)> {
         self.snapshot_with_cache_identity(project)
+    }
+    /// The full snapshot at `revision`, or the range that can be rebuilt. Builtin
+    /// backends rewind the latest snapshot with per-commit before-images within a
+    /// bounded window (`MAX_REWIND_COMMITS`, `MAX_REWIND_BYTES`); this default serves
+    /// the latest revision only.
+    fn revision_snapshot(&self, project: &str, revision: u64) -> Result<RevisionSnapshot> {
+        let (snapshot, _) = self.snapshot_with_cache_identity(project)?;
+        let current = snapshot.revision;
+        Ok(match revision == current {
+            true => RevisionSnapshot::Ready(Arc::unwrap_or_clone(snapshot)),
+            false => RevisionSnapshot::Unavailable {
+                current,
+                oldest: current,
+            },
+        })
     }
     fn apply_batch(&self, project: &str, request: BatchRequest) -> Result<BatchResult>;
     fn dry_run_batch(&self, project: &str, request: BatchRequest) -> Result<DryRunResult>;

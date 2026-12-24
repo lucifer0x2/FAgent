@@ -111,7 +111,13 @@ pub async fn render(
                 .blocking(move || export_svg::file(&fonts.0, &images, &fonts.1, &setting))
                 .await?
         } else {
-            png_file(painter, &scene, setting).await?
+            png_file(
+                painter,
+                &scene,
+                setting,
+                MAX_JOB_BYTES.saturating_sub(total),
+            )
+            .await?
         };
         total += file.bytes.len();
         check_budget(total)?;
@@ -122,18 +128,24 @@ pub async fn render(
 
 fn check_budget(total: usize) -> Result<()> {
     if total > MAX_JOB_BYTES {
-        return Err(ApiError::new(
-            "PIXEL_BUDGET",
-            "Export files exceed 48 MiB for one node; use fewer or smaller settings",
-        ));
+        return Err(budget_error());
     }
     Ok(())
 }
 
+fn budget_error() -> ApiError {
+    ApiError::new(
+        "PIXEL_BUDGET",
+        "Export files exceed 48 MiB for one node; use fewer or smaller settings",
+    )
+}
+
+/// One PNG file; its encoder stops once it passes `remaining`, the bytes left in the job.
 async fn png_file(
     painter: &mut Painter<'_>,
     scene: &Value,
     setting: &ExportSetting,
+    remaining: usize,
 ) -> Result<StoredFile> {
     let viewport = &scene["provenance"]["viewport"];
     let (width, height) = (
@@ -141,7 +153,14 @@ async fn png_file(
         viewport["height"].as_f64().unwrap_or_default(),
     );
     let (scale, render) = setting.scales(width, height)?;
-    let result = painter.paint(scene, render).await?;
+    let limits = painter.export_limits(remaining);
+    let result = painter.paint(scene, render, limits).await.map_err(|e| {
+        if e.0.message == fagent_paint_core::PNG_BYTES_EXCEEDED {
+            budget_error()
+        } else {
+            e
+        }
+    })?;
     let meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
     Ok(StoredFile {
         meta,

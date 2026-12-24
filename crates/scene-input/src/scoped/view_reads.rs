@@ -50,9 +50,12 @@ impl ReadView {
         Ok(selected)
     }
 
+    /// Transitive masters reachable from `selected`, with the slot content of every
+    /// instance reached (Task 59), whose instances name masters too.
     fn masters<'a>(&'a self, selected: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
         let mut closure = selected.clone();
         let mut scanned = BTreeSet::new();
+        let scoped = self.scoped();
         loop {
             let pending: Vec<&str> = closure.difference(&scanned).copied().collect();
             if pending.is_empty() {
@@ -60,6 +63,11 @@ impl ReadView {
             }
             for id in pending {
                 scanned.insert(id);
+                if let Some(node) = self.node(id).filter(|n| n.kind == NodeKind::Instance) {
+                    let content = crate::slots::slot_content(&scoped, &[node]);
+                    let nodes = content.into_iter().filter_map(|id| self.node(id));
+                    closure.extend(nodes.map(|n| n.id.as_str()));
+                }
                 if let Some(master) = self.master(id) {
                     self.descendants(master, &mut closure);
                     self.ancestors(master, &mut closure);

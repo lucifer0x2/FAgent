@@ -38,6 +38,7 @@ async function init({ canvas: target, backend, resources, base, analytic }) {
   }
   // Exact scene captures: no LOD at parity scales, no viewer backdrop.
   engine.set_draw_options(0, analytic ? 1e9 : 0, false);
+  engine.set_lod(0);
   const failed = [];
   for (const font of resources.fonts) {
     try {

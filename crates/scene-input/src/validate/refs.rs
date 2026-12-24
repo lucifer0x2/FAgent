@@ -99,16 +99,13 @@ impl Resolver<'_> {
         out.extend(authored.clone());
         out.remove("styleId");
         for (k, v) in out.iter_mut() {
-            let expected = match k.as_str() {
-                "width" | "height" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight"
-                | "fontSize" | "lineHeight" => Some("dimension"),
-                "x" | "y" | "opacity" | "fontWeight" | "letterSpacing" => Some("number"),
-                _ => None,
-            };
-            if let Some(expected) = expected {
+            if let Some(expected) = expected_kind(k) {
                 if v.is_object() {
                     *v = self.resolve_value(v, expected)?;
                 }
+            }
+            if k == "responsive" {
+                self.resolve_responsive(v)?;
             }
             if k == "stroke" {
                 self.resolve_stroke(v)?;
@@ -136,6 +133,46 @@ impl Resolver<'_> {
             self.select_font_face(&mut out, authored)?;
         }
         Ok(Value::Object(out))
+    }
+
+    /// Token refs inside `responsive` entries resolve like the base keys they replace.
+    /// Malformed entries stay as authored for the shape check to name.
+    fn resolve_responsive(&self, list: &mut Value) -> Result<()> {
+        for (i, entry) in list.as_array_mut().into_iter().flatten().enumerate() {
+            let Some(props) = entry.get_mut("props").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            for (key, value) in props.iter_mut() {
+                // Other keys fail the shape check, which names them.
+                let allowed = crate::responsive::RESPONSIVE_KEYS.contains(&key.as_str());
+                if let Some(expected) = expected_kind(key).filter(|_| allowed && value.is_object())
+                {
+                    *value = self.resolve_value(value, expected).map_err(|mut e| {
+                        e.field = Some(format!("props.responsive[{i}].props.{key}"));
+                        e
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The token type a numeric key's `{tokenId}` must have.
+fn expected_kind(key: &str) -> Option<&'static str> {
+    match key {
+        "width" | "height" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight" | "fontSize"
+        | "lineHeight" => Some("dimension"),
+        "x" | "y" | "opacity" | "fontWeight" | "letterSpacing" => Some("number"),
+        _ => None,
+    }
+}
+
+/// Resolution mirrors `visible:false` as zero opacity; a node with a `responsive` list
+/// waits for the scene input boundary, where an entry may change `visible`.
+pub(super) fn mirror_hidden(props: &mut Value) {
+    if props["visible"] == false && props.get("responsive").is_none() {
+        props["opacity"] = serde_json::json!(0);
     }
 }
 /// Resolve only supported typed refs into primitive renderer properties.
@@ -170,8 +207,8 @@ fn resolve_nodes(snapshot: &Snapshot, theme: &str, expanded: bool) -> Result<Vec
             if expanded {
                 n.props["effectiveTheme"] = Value::String(effective_theme);
             }
-            if expanded && n.props["visible"] == false {
-                n.props["opacity"] = serde_json::json!(0);
+            if expanded {
+                mirror_hidden(&mut n.props);
             }
             Ok(n)
         })

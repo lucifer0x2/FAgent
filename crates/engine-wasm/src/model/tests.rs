@@ -295,6 +295,8 @@ fn each_revision_is_resolved_once_and_never_reused_for_the_next() {
     assert_ne!(next.source_scene_key, a.source_scene_key);
 }
 
+mod lod;
+mod lod_bands;
 mod records;
 
 #[test]

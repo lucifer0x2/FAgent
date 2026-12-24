@@ -15,7 +15,7 @@ mod validation;
 mod wire;
 
 pub use api::{DrawStats, PaintScene, Raster, RenderError, RenderOptions, ResourceReadiness};
-pub use encode::encode_png;
+pub use encode::{encode_png, encode_png_bands, PNG_BYTES_EXCEEDED};
 pub use images::{decode_image, DecodedImage};
 pub use resources::{Prepared, ResourceBytes, Resources};
 pub use svg_resources::inspect_svg_resources;

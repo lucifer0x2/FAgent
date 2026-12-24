@@ -1,7 +1,7 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, Gradient, Paint, Radius, SceneNode, RENDERER_VERSION, SCENE_VERSION,
+    valid_dash, Gradient, Paint, Radius, SceneNode, MAX_STROKES, RENDERER_VERSION, SCENE_VERSION,
 };
 use std::collections::BTreeSet;
 
@@ -67,6 +67,7 @@ pub fn validate(
     let v = &s.provenance.viewport;
     let w = (v.width * o.scale).ceil();
     let h = (v.height * o.scale).ceil();
+    let max = o.max_pixels as f64;
     if !o.scale.is_finite()
         || o.scale <= 0.0
         || o.scale > 4.0
@@ -74,9 +75,9 @@ pub fn validate(
         || !h.is_finite()
         || w < 1.0
         || h < 1.0
-        || w > 16_000_000.0
-        || h > 16_000_000.0
-        || w * h > 16_000_000.0
+        || w > max
+        || h > max
+        || w * h > max
     {
         return Err(RenderError::budget());
     }
@@ -172,7 +173,11 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     if !["fit", "fill", "contain", "cover"].contains(&n.fit.as_str()) {
         return Err(invalid());
     }
-    if let Some(s) = &n.stroke {
+    // Extra strokes paint over `stroke`, so they never come without it.
+    if n.extra_strokes.len() >= MAX_STROKES || (n.stroke.is_none() && !n.extra_strokes.is_empty()) {
+        return Err(invalid());
+    }
+    for s in n.strokes() {
         if !s.width.into_iter().all(positive)
             || !["inside", "center", "outside"].contains(&s.align.as_str())
             || s.dash

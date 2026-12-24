@@ -278,3 +278,68 @@ fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
         "{e:?}"
     );
 }
+
+#[test]
+fn stroke_lists_resolve_per_entry_and_name_the_entry_in_errors() {
+    let (_temp, _store, p) = project();
+    let list = json!([{"color":{"tokenId":"line"},"width":{"tokenId":"hairline"}},
+        {"color":{"styleId":"edge"},"width":2,"align":"outside","dash":[4,2]}]);
+    let ops = vec![
+        rect("a", list.clone()),
+        rect("b", json!([])),
+        create(
+            "c",
+            NodeKind::Rectangle,
+            Some("frame"),
+            json!({"width":40,"height":20,"states":{"focus":{"stroke":list}}}),
+        ),
+    ];
+    p.apply_batch(request(&p, 1, "lists", ops)).unwrap();
+    let s = p.snapshot().unwrap();
+    let authored = &s.nodes.iter().find(|n| n.id == "a").unwrap().props["stroke"];
+    assert_eq!(authored, &list, "the authored list is kept");
+    let resolved = resolved_nodes(&s).unwrap();
+    let props = |id: &str| resolved.iter().find(|n| n.id == id).unwrap().props.clone();
+    let want = json!([{"color":"#D0D5DD","width":2},
+        {"color":"#D0D5DD","width":2,"align":"outside","dash":[4,2]}]);
+    assert_eq!(props("a")["stroke"], want);
+    assert_eq!(props("c")["states"]["focus"]["stroke"], want);
+    let ok = json!({"color":"#000"});
+    for (stroke, field, hint) in [
+        (
+            json!([ok, {"color":"#000","width":-1}]),
+            "stroke[1].width",
+            "",
+        ),
+        (
+            json!([ok, {"width":1}]),
+            "stroke[1].color",
+            "requires color",
+        ),
+        (json!([{"color":{"tokenId":"nope"}}]), "stroke[0].color", ""),
+        (
+            json!([ok, {"color":"#000","width":[1,2],"dash":[4,2]}]),
+            "stroke[1].dash",
+            "one width",
+        ),
+        (json!([ok, ok, ok, ok, ok]), "stroke", "list of up to 4"),
+        (json!([ok, "#000"]), "stroke", "list of up to 4"),
+    ] {
+        let e = reject(&p, rect("bad", stroke.clone()));
+        assert_eq!(e.field.as_deref(), Some(field), "{stroke}: {e:?}");
+        assert!(e.message.contains(hint), "{stroke}: {}", e.message);
+    }
+    let state = json!({"focus":{"stroke":[ok, {"color":"#000","width":-1}]}});
+    let op = create(
+        "bad",
+        NodeKind::Rectangle,
+        Some("frame"),
+        json!({"width":40,"height":20,"states":state}),
+    );
+    let e = reject(&p, op);
+    assert_eq!(
+        e.field.as_deref(),
+        Some("props.states.focus.stroke[1].width"),
+        "{e:?}"
+    );
+}

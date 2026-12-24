@@ -2,7 +2,7 @@ use super::{pins::ProjectPins, SnapshotCacheIdentity, StorageBackend};
 use crate::{
     Asset, BatchFile, BatchFileRequest, BatchRequest, BatchResult, Commit, DryRunResult, Font,
     ImportAssetRequest, ImportAssetResult, ImportAssetsRequest, ImportAssetsResult, PrivacyStatus,
-    ProjectMeta, Result, Snapshot, Store,
+    ProjectMeta, Result, RevisionSnapshot, Snapshot, Store,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -130,6 +130,15 @@ impl StorageBackend for SqliteBackend {
         self.pins
             .read(&self.store, project, identity::snapshot)
             .map(|(_, (snapshot, identity))| (Arc::new(snapshot), identity))
+    }
+
+    fn revision_snapshot(&self, project: &str, revision: u64) -> Result<RevisionSnapshot> {
+        let (current, _) = self.snapshot_with_cache_identity(project)?;
+        crate::past::rebuild(current, revision, |revision, current| {
+            self.pins
+                .open(&self.store, project)?
+                .before_images(revision, current)
+        })
     }
 
     fn apply_batch(&self, project: &str, request: BatchRequest) -> Result<BatchResult> {

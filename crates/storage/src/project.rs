@@ -123,6 +123,30 @@ impl Project {
         tx.commit()?;
         Ok(commits)
     }
+    /// The before-images that rewind `current` to `revision`, read in one transaction;
+    /// see [`crate::past::window`].
+    pub(crate) fn before_images(&self, revision: u64, current: u64) -> Result<past::Window> {
+        let mut conn = self.reader()?;
+        let tx = conn.transaction()?;
+        let sizes = {
+            let mut stmt = tx.prepare("SELECT revision,octet_length(before_json) FROM commits WHERE revision<=?1 ORDER BY revision DESC LIMIT ?2")?;
+            let rows = stmt.query_map(
+                params![current as i64, past::MAX_REWIND_COMMITS as i64],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<i64>>(1)?)),
+            )?;
+            rows.map(|r| r.map(|(rev, size)| (rev, size.map(|s| s as u64))))
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let window = past::window(current, revision, &sizes, || {
+            let mut stmt = tx.prepare("SELECT revision,before_json FROM commits WHERE revision>?1 AND revision<=?2 ORDER BY revision DESC")?;
+            let rows = stmt.query_map(params![revision as i64, current as i64], |r| {
+                Ok((r.get::<_, i64>(0)? as u64, r.get(1)?))
+            })?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })?;
+        tx.commit()?;
+        Ok(window)
+    }
     pub fn checkpoint(&self) -> Result<Checkpoint> {
         self.check_paths()?;
         let conn = self.writer.lock().map_err(|_| poisoned())?;
@@ -172,6 +196,11 @@ fn apply_observed_readiness(s: &mut Snapshot, ready: &[bool]) {
     for (asset, &ready) in s.assets.iter_mut().zip(ready) {
         asset.status = if ready { "ready" } else { "missing" }.into();
     }
+    font_status_from_assets(s);
+}
+
+/// Each asset-backed font's status from its asset; bundled fonts keep their stored status.
+pub(crate) fn font_status_from_assets(s: &mut Snapshot) {
     for font in &mut s.fonts {
         if let Some(asset) = &font.asset_id {
             font.status = s

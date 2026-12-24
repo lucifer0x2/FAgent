@@ -370,6 +370,30 @@ fn count_mismatches_are_parsed_afresh() {
     assert_eq!(bits(c.fill), bits(old_parse("#0af")));
 }
 
+/// A node that gained an extra stroke has a longer color run (4 per stroke): parsed
+/// afresh, drawn like a fresh encode.
+#[test]
+fn an_added_extra_stroke_is_parsed_afresh() {
+    let a = mixed();
+    let prepared = Prepared::new(&a);
+    let mut b = a.clone();
+    let i = b.nodes.iter().position(|n| n.stroke.is_some()).unwrap();
+    let mut extra = b.nodes[i].stroke.clone().unwrap();
+    extra.color = ["#ff0000"; 4].map(String::from);
+    extra.align = "outside".into();
+    b.nodes[i].extra_strokes.push(extra);
+    let lookup = prepared.cached(i, &b.nodes[i]);
+    assert!(matches!(lookup, crate::prepared::Lookup::Miss { .. }));
+    assert_eq!(lookup.get().strokes.len(), 8);
+    let mut r = resources();
+    let options = EncodeOptions::default();
+    let got = raster(&b, 1.0, |ctx, camera| {
+        encode_prepared(ctx, &b, &prepared, &mut r, camera, options);
+    });
+    assert!(got == fresh(&b, 1.0, options));
+    assert!(got != fresh(&a, 1.0, options), "the extra stroke paints");
+}
+
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<Prepared>();

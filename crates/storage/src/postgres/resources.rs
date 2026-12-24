@@ -88,6 +88,12 @@ pub(super) fn import(
         ..Default::default()
     };
     let rows = stored.delta(&candidate)?;
+    let written = rows.kinds.iter().zip(&rows.ids);
+    let removed = rows.removed_kinds.iter().zip(&rows.removed_ids);
+    let keys = written
+        .chain(removed)
+        .map(|(k, id)| (k.as_str(), id.as_str()));
+    let images = crate::past::BeforeImages::from_snapshot(&before, keys).encode()?;
     let operations = crate::scoped::envelope(
         &before,
         &candidate,
@@ -110,6 +116,7 @@ pub(super) fn import(
         &operations,
         &result,
         Some(&manifest),
+        images.as_deref(),
     )?;
     tx.commit().map_err(sql)?;
     Ok(ImportAssetsResult { assets, result })

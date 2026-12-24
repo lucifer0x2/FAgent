@@ -83,6 +83,35 @@ fn merge_patches_layout_stroke_and_one_override_and_null_deletes() {
     assert_eq!(ph, &json!({"fill":{"tokenId":"ink"}}));
 }
 
+/// RFC 7386: a list replaces the stored stroke; an object patch over a stored list replaces
+/// it too (a list is not a record), so it needs its own color.
+#[test]
+fn merge_replaces_a_stroke_list_whole() {
+    let (_root, backend, storage) = setup();
+    let p = storage.create_project("lists", "Lists").unwrap();
+    let id = p.id().to_owned();
+    backend
+        .apply_batch(&id, request(&id, 0, "seed", seed()))
+        .unwrap();
+    let list = json!([{"color":"#000000"},{"color":"#ff0000","width":2,"align":"outside"}]);
+    let patch = ops(json!([{"op":"update_node","id":"input","merge":true,
+        "props":{"stroke":list}}]));
+    backend
+        .apply_batch(&id, request(&id, 1, "list", patch))
+        .unwrap();
+    assert_eq!(props(&storage, &id, "input")["stroke"], list);
+    let patch = ops(json!([{"op":"update_node","id":"input","merge":true,
+        "props":{"stroke":{"width":2}}}]));
+    let e = backend
+        .apply_batch(&id, request(&id, 2, "object", patch))
+        .unwrap_err();
+    assert_eq!(e.code, "VALIDATION_FAILED", "{e:?}");
+    assert!(
+        e.field.as_deref().unwrap().ends_with("stroke.color"),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn without_merge_object_props_replace_and_merge_is_not_serialized() {
     let (_root, backend, storage) = setup();

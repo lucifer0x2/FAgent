@@ -2,7 +2,7 @@ use super::{SnapshotCacheIdentity, StorageBackend};
 use crate::{
     Asset, BatchFile, BatchFileRequest, BatchRequest, BatchResult, Commit, DryRunResult, Font,
     ImportAssetRequest, ImportAssetResult, ImportAssetsRequest, ImportAssetsResult, PrivacyStatus,
-    ProjectMeta, Result, Snapshot, Store,
+    ProjectMeta, Result, RevisionSnapshot, Snapshot, Store,
 };
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
@@ -103,6 +103,11 @@ impl Storage {
         self.backend.database_snapshot(key)
     }
 
+    /// See [`StorageBackend::revision_snapshot`].
+    pub fn revision_snapshot(&self, key: &str, revision: u64) -> Result<RevisionSnapshot> {
+        self.backend.revision_snapshot(key, revision)
+    }
+
     fn handle(&self, project_id: String) -> Arc<ProjectHandle> {
         Arc::new(ProjectHandle {
             storage: self.clone(),
@@ -139,6 +144,11 @@ impl ProjectHandle {
 
     pub fn snapshot(&self) -> Result<Snapshot> {
         self.storage.backend.snapshot(self.id())
+    }
+
+    /// See [`StorageBackend::revision_snapshot`].
+    pub fn revision_snapshot(&self, revision: u64) -> Result<RevisionSnapshot> {
+        self.storage.revision_snapshot(self.id(), revision)
     }
 
     pub fn apply_batch(&self, request: BatchRequest) -> Result<BatchResult> {

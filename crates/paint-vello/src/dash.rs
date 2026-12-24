@@ -16,7 +16,7 @@ const MIN_PERIOD_PX: f64 = 2.0;
 const MAX_PERIODS: f64 = 4096.0;
 
 /// `e` comes from a stroke with one width `w` and one color `c` (parsed, before
-/// `alpha`) on every side.
+/// `alpha`) on every side. Returns the number of layers pushed.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     e: &Edges,
@@ -25,7 +25,7 @@ pub(crate) fn paint<P: Painter>(
     dash: [f32; 2],
     alpha: f32,
     device_scale: f64,
-) {
+) -> usize {
     let [on, off] = dash.map(f64::from);
     let period = on + off;
     let h = w / 2.0;
@@ -42,18 +42,21 @@ pub(crate) fn paint<P: Painter>(
     {
         // The ring has no hole: nothing to run a dash along (and a dash would notch the
         // filled square at its corners).
-        return stroke::ring(p, e, c, alpha);
+        stroke::ring(p, e, c, alpha);
+        return 0;
     }
     if period * device_scale < MIN_PERIOD_PX
         || 2.0 * (mid.width() + mid.height()) / period > MAX_PERIODS
     {
-        return stroke::ring(p, e, c, alpha * (on / period) as f32);
+        stroke::ring(p, e, c, alpha * (on / period) as f32);
+        return 0;
     }
     let centreline = centreline(mid, e, h);
     if on >= centreline.perimeter(1e-3) {
         // One dash covers the whole loop: kurbo would stroke it as a closed path, which
         // leaves a hole at a rounded start corner.
-        return stroke::ring(p, e, c, alpha);
+        stroke::ring(p, e, c, alpha);
+        return 0;
     }
     // Overshoot the ring by 2 device px per side; the clip draws the antialiased edges.
     // Only the dash width depends on the device scale, never where the dashes fall.
@@ -64,12 +67,13 @@ pub(crate) fn paint<P: Painter>(
     let tolerance = (0.1 / device_scale).clamp(1e-3, 0.5);
     let dashes = kurbo::stroke(centreline, &style, &StrokeOpts::default(), tolerance);
     let Some(color) = crate::color::solid_color(c, alpha) else {
-        return;
+        return 0;
     };
     p.push_clip_layer(&stroke::ring_path(e));
     p.set_paint(color.into());
     p.fill_path(&dashes);
     p.pop_layer();
+    1
 }
 
 /// The ring's centreline `mid` with the outer radii less half the width `h`. A centreline

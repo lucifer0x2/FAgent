@@ -208,3 +208,72 @@ fn deletion_reparenting_preserve_order_gaps_and_bundled_font_is_not_orphaned() {
     assert_eq!(restored.snapshot().unwrap().nodes, before.nodes);
     assert!(restored.orphan_asset_keys().unwrap().is_empty());
 }
+
+/// Task 56: an asset of exactly `MAX_ASSET_BYTES` (24 MiB) imports, exports and restores
+/// byte-for-byte; one byte more is rejected (see `assets.rs`).
+#[test]
+fn an_asset_of_exactly_the_cap_round_trips_through_a_bundle() {
+    let (_temp, store, p) = setup();
+    let mut bytes = vec![0; MAX_ASSET_BYTES];
+    bytes[..4].copy_from_slice(&[0, 1, 0, 0]);
+    let mut req = asset_request(&p, 0, "largest");
+    req.media_type = "font/ttf".into();
+    req.bytes = bytes.clone();
+    let imported = p.import_asset(req).unwrap();
+    assert_eq!(imported.asset.byte_size, 24 * 1024 * 1024);
+    let bundle = p.export_bundle().unwrap();
+    let copy = store.import_bundle("copy", &bundle.bytes).unwrap();
+    let (asset, read) = copy.read_asset(&imported.asset.id).unwrap();
+    assert_eq!(asset.byte_size, MAX_ASSET_BYTES as u64);
+    assert!(read == bytes);
+}
+
+/// Slot content (Task 59) is authored rows: export, import and restore keep it, with no
+/// schema bump, and the copy expands it under the same slot.
+#[test]
+fn slot_content_round_trips_through_a_bundle() {
+    let (_temp, store, p) = setup();
+    let mut ops = initial();
+    ops.extend([
+        create(
+            "dlg",
+            NodeKind::Frame,
+            Some("page"),
+            json!({"component":{"name":"Dialog"},"width":200,"layout":{"mode":"column"}}),
+        ),
+        create(
+            "body",
+            NodeKind::Frame,
+            Some("dlg"),
+            json!({"slot":true,"width":"fill","layout":{"mode":"column"}}),
+        ),
+        create(
+            "d",
+            NodeKind::Instance,
+            Some("frame"),
+            json!({"componentId":"dlg"}),
+        ),
+        create(
+            "inside",
+            NodeKind::Rectangle,
+            Some("d"),
+            json!({"slotId":"body","width":"fill","height":10}),
+        ),
+    ]);
+    p.apply_batch(request(&p, 0, "slots", ops)).unwrap();
+    let before = p.snapshot().unwrap();
+    let bundle = p.export_bundle().unwrap();
+    let copy = store.import_bundle("copy", &bundle.bytes).unwrap();
+    let after = copy.snapshot().unwrap();
+    assert_eq!(after.schema_version, SCHEMA_VERSION);
+    assert_eq!(after.nodes, before.nodes);
+    let destination = tempfile::tempdir().unwrap();
+    let restored = Store::open(destination.path())
+        .unwrap()
+        .restore_bundle("recovered", &bundle.bytes)
+        .unwrap();
+    assert_eq!(restored.snapshot().unwrap().nodes, before.nodes);
+    let expanded = instances::expand(&after.nodes).unwrap();
+    let inside = expanded.iter().find(|n| n.id == "inside").unwrap();
+    assert_eq!(inside.parent_id.as_deref(), Some("d/body"));
+}

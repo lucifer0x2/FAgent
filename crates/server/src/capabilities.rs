@@ -37,14 +37,14 @@ fn document() -> Value {
         "sceneVersion":pipeline_version("SCENE_VERSION"),
         "rendererVersion":pipeline_version("RENDERER_VERSION"),
         "keysByKind":keys,"overrideKeys":OVERRIDE_KEYS,"properties":properties,
-        "statusMeaning":{"supported":"Implemented in this consumer, subject to documented value/kind restrictions","metadata":"Preserved for discovery/export or implementation; does not itself paint pixels","resting":"Only the resting/default result; interaction is not played","diagnostic":"Accepted, omitted or approximate in this consumer with an explicit diagnostic","unclassified":"No consumer claim; integration must classify this catalog addition"},
+        "statusMeaning":{"supported":"Implemented here, subject to documented value/kind restrictions","metadata":"Preserved for discovery/export or implementation; paints no pixels","resting":"Only the resting/default result; interaction is not played","diagnostic":"Accepted, omitted or approximate here with an explicit diagnostic","unclassified":"No consumer claim; integration must classify this catalog addition"},
         "runtime":"Static support only. Read job provenance/readiness/diagnostics for loaded resources and glyph coverage. No implicit font fallback or pixel-parity guarantee.",
-        "restrictions":{"stroke":"Per-side CSS shorthand; dash needs one width/color and Vello (Chromium/Canvas2D draw solid); SVG omits stroke (SVG_STROKE_NOT_EXPORTED)","shadow":"Box layers only, at most 8; states replace all layers. SVG omits shadow (SVG_SHADOW_NOT_EXPORTED).","fill":"Solids on text; boxes also take linear/radial gradients with 2..16 ordered solid-color/color-token stops. Fill animation needs a solid resting fill.","radius":"Scalar or CSS 1..4 corner shorthand; overlapping radii scale together.","text":"Plain strings; no mixed-style runs or authored RTL. Chromium export: no ellipsis (TEXT_ELLIPSIS_UNAVAILABLE). SVG keeps measured lines and embedded fonts, not outlines (SVG_TEXT_NOT_OUTLINED).","states":"Flat fill/opacity/radius/stroke/shadow variants only; render_frame previews one requested state on all declaring nodes, SVG export included; preview plays declared interaction."}
+        "restrictions":{"stroke":"Per-side CSS shorthand; dash (one width/color) and extra list entries need Vello (Chromium/Canvas2D: solid, first only); SVG omits stroke (SVG_STROKE_NOT_EXPORTED)","shadow":"Box layers only, at most 8; states replace all layers. SVG omits shadow (SVG_SHADOW_NOT_EXPORTED).","fill":"Solids on text; boxes also take linear/radial gradients with 2..16 ordered solid-color/color-token stops. Fill animation needs a solid resting fill.","radius":"Scalar or CSS 1..4 corner shorthand; overlapping radii scale together.","text":"Plain strings; no mixed-style runs or authored RTL. Chromium export: no ellipsis (TEXT_ELLIPSIS_UNAVAILABLE). SVG keeps measured lines and embedded fonts, not outlines (SVG_TEXT_NOT_OUTLINED).","states":"Flat fill/opacity/radius/stroke/shadow variants only; render_frame previews one requested state on all declaring nodes, SVG export included; preview plays declared interaction."}
     });
-    value["restrictions"]["layout"] = json!("Row/column/free, decimal 0%–100% child dimensions on definite parent axes, up to 8 full, non-nested breakpoints per container; the first inclusive maxWidth match uses the requested frame viewport. Row wrap needs definite positive width and positive minWidth on fill children.");
+    value["restrictions"]["layout"] = json!("Row/column/free, decimal 0%–100% child dimensions on definite parent axes, up to 8 full, non-nested breakpoints per container, 8 responsive patches per node; the first inclusive maxWidth match uses the requested frame viewport. Row wrap needs definite positive width and positive minWidth on fill children.");
     value["restrictions"]["theme"] = json!("Frame/instance scope; nearest scoped ancestor wins over render/export fallback. Scoped names must exist in tokens (UNKNOWN_THEME); default always exists. Instance placement scopes apply; an explicit instance theme replaces the master root's. Scene/context/inspect report effectiveTheme.");
     value["restrictions"]["animations"] = json!("Canvas/PNG/SVG show resting animation props; HTML preview plays declared animations, including ancestor hover via triggerNodeId (a literal authored group/frame ancestor ID in the same root frame, hover tracks only). get_design_context.animated lists explicit triggerNodeId as discovery metadata.");
-    value["restrictions"]["overrides"] = json!("Patches keyed by master descendant ID, or <nestedInstanceId>/<descendantId> through nested instances (keys in overrideKeys): stroke and layout merge per key (breakpoints replace), shadow arrays replace, states merge per state. The master root is no target: its props (paint, size, layout) go on the instance itself (keysByKind.instance). Font keys, x/y and structure remain non-overridable.");
+    value["restrictions"]["overrides"] = json!("Patches keyed by master descendant ID or <nestedInstanceId>/<descendantId> (keys in overrideKeys; merge rules in props.md). The master root is no target: its props go on the instance itself (keysByKind.instance).");
     value["catalogFingerprint"] = json!(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&value).unwrap())
@@ -63,7 +63,7 @@ fn pipeline_version(name: &str) -> &'static str {
 
 fn facts(key: &str) -> Value {
     let (canvas, preview, svg) = match key {
-        "name" | "component" | "exportSettings" | "flowStart" => {
+        "name" | "component" | "slot" | "exportSettings" | "flowStart" => {
             ("metadata", "metadata", "metadata")
         }
         "links" => ("metadata", "supported", "metadata"),
@@ -76,10 +76,9 @@ fn facts(key: &str) -> Value {
         "visible" | "styleId" | "x" | "y" | "width" | "height" | "minWidth" | "maxWidth"
         | "minHeight" | "maxHeight" | "layout" | "fontId" | "fontSize" | "lineHeight" | "fill"
         | "opacity" | "clip" | "radius" | "assetId" | "fit" | "crop" | "componentId"
-        | "overrides" | "letterSpacing" | "textAlign" | "textDecoration" | "textTransform"
-        | "fontFamily" | "textWrap" | "fontWeight" | "fontStyle" | "theme" | "maxLines" => {
-            ("supported", "supported", "supported")
-        }
+        | "overrides" | "slotId" | "responsive" | "letterSpacing" | "textAlign"
+        | "textDecoration" | "textTransform" | "fontFamily" | "textWrap" | "fontWeight"
+        | "fontStyle" | "theme" | "maxLines" => ("supported", "supported", "supported"),
         _ => ("unclassified", "unclassified", "unclassified"),
     };
     json!({"canvasPng":canvas,"preview":preview,"svg":svg})
