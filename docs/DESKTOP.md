@@ -47,6 +47,9 @@ It takes no options; everything is in its settings window. Two environment varia
 
 One tab per project, each with its own engine model, page, camera and selection. Drag or scroll
 to pan, pinch or Cmd/Ctrl + scroll to zoom, click to select, double-click to zoom to a frame.
+The hand tool (H, or while the space bar is held) pans without selecting; V goes back to the
+select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the selection. The zoom
+percentage opens a menu with the zooms and the level of detail, which is saved at once.
 Cmd/Ctrl + W closes the tab (or hides the window), Cmd/Ctrl + comma opens settings.
 
 Closing the window hides it: the process, the MCP port and every tab stay. Changes that arrive

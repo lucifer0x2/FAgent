@@ -399,11 +399,11 @@ mod tests {
         let y = window.at("f1").unwrap();
         window.click(CARD.left() + PADDING + 7.0, y);
         assert_eq!((window.tab.selection(), window.rows()), (None, 4));
-        assert_eq!(window.tab.take_focus(), None);
+        assert_eq!(window.tab.focused(), None);
         let y = window.at("f1-group").unwrap();
         window.click(CARD.center().x, y);
         assert_eq!(window.tab.selection(), Some("f1-group"));
-        assert_eq!(window.tab.take_focus().as_deref(), Some("f1-group"));
+        assert_eq!(window.tab.focused(), Some("f1-group"));
         assert_eq!(window.rows(), 4, "a click on the name opens nothing");
         window.click(CARD.left() + 234.0, CARD.top() + 27.0);
         assert_eq!(window.rows(), 3, "the header closes all layers");
@@ -452,7 +452,7 @@ mod tests {
             window.press(Key::ArrowDown);
         }
         assert_eq!(window.tab.selection(), Some("f12"));
-        assert_eq!(window.tab.take_focus().as_deref(), Some("f12"));
+        assert_eq!(window.tab.focused(), Some("f12"));
         assert!(window.at("f12").unwrap() < CARD.bottom() - 17.0);
     }
 }
