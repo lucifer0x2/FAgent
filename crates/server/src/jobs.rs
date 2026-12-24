@@ -28,6 +28,7 @@ use crate::{
     text_diagnostics::Warnings,
 };
 use admission::Reuse;
+use axum::body::Bytes;
 pub use export::{ExportSetting, ExportSpec};
 pub use export_store::ExportRetention;
 use fagent_storage::{Snapshot, Storage};
@@ -67,7 +68,7 @@ struct Entry {
     /// `Prepared::scene`: jobs with the same value compute the same scene.
     scene: String,
     value: Value,
-    png: Option<Vec<u8>>,
+    png: Option<Bytes>,
     /// A requested render created or reused this job, so a caller may still read it by ID.
     requested: bool,
     /// A finished export's files until `record` publishes them to `Table::exports`.
@@ -199,7 +200,8 @@ impl Jobs {
         let found = || scene.map(|scene| crate::text_diagnostics::warnings(scene, node_id));
         entry.warnings.clone().or_else(found)
     }
-    pub async fn image(&self, id: &str) -> Result<Vec<u8>> {
+    /// The PNG of ready job `id`, sharing the bytes of its record.
+    pub async fn image(&self, id: &str) -> Result<Bytes> {
         let table = self.table.lock().await;
         let e = table
             .entries
