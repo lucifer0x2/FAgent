@@ -3,6 +3,7 @@
 use crate::{
     backend::Live,
     board::{fit_frame_board, Area, Board, Camera, Document, FrameSpec, Loader, Page, Resource},
+    layers::Layers,
     session::SavedTab,
 };
 use fagent_engine_wasm::{Model, NodeBounds};
@@ -25,6 +26,8 @@ pub struct Tab {
     pub placed: bool,
     /// The selected node; may be a virtual instance child.
     selection: Option<String>,
+    /// What the layers card shows of the page.
+    pub layers: Layers,
     /// The node the camera should move to, until the board has done it.
     focus: Option<String>,
     pub live: Live,
@@ -50,6 +53,7 @@ impl Tab {
             camera: Camera::default(),
             placed: false,
             selection: None,
+            layers: Layers::default(),
             focus: None,
             live: Live::On,
             error: None,
@@ -135,6 +139,7 @@ impl Tab {
         let Some(document) = self.document.clone() else {
             return;
         };
+        self.layers.load(document.clone(), &self.page);
         let frames = document
             .page(&self.page)
             .map_or(&[][..], |page| &page.frames);
@@ -231,6 +236,23 @@ impl Tab {
 
     pub fn select(&mut self, node: Option<String>) {
         self.selection = node;
+    }
+
+    /// Opens the layers around a selection that was made outside their card. Returns the row to
+    /// bring into view.
+    pub fn reveal_layer(&mut self) -> Option<usize> {
+        self.layers.follow(self.selection.as_deref())
+    }
+
+    /// Selects the node of a row in the layers card and moves the camera to it. The card, where
+    /// the pointer is, stays as it is.
+    pub fn select_layer(&mut self, row: usize) {
+        let Some(id) = self.layers.rows().get(row).map(|row| row.id.clone()) else {
+            return;
+        };
+        self.layers.keep(Some(&id));
+        self.select(Some(id.clone()));
+        self.focus(id);
     }
 
     /// Selects what is drawn at a canvas point: the topmost node, else the frame there, else
