@@ -261,3 +261,19 @@ fn a_camera_that_only_moves_stays_on_whole_pixels() {
     let (x, y) = center(&tab, button);
     assert!((x - MIDDLE.0).abs() <= 0.5 && (y - MIDDLE.1).abs() <= 0.5);
 }
+
+#[test]
+fn an_axis_without_input_stands_still() {
+    let mut tab = loaded();
+    tab.set_pixels_per_point(2.0);
+    let from = tab.camera;
+    // Half a pixel, shown as a whole one: the other half is owed.
+    tab.pan(0.25, 0.0);
+    for _ in 0..4 {
+        tab.pan(0.0, 3.0);
+        assert_eq!(tab.camera.x, from.x + 0.5);
+    }
+    assert_eq!(tab.camera.y, from.y + 12.0);
+    tab.pan(0.25, 0.0);
+    assert_eq!(tab.camera.x, from.x + 0.5, "the debt was kept");
+}
