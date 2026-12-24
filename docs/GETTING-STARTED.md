@@ -79,8 +79,10 @@ screen transitions or arbitrary layout/font variants.
 
 Read the generated [`props` resource](skill://fagent/props.md) and
 `fagent://capabilities` through MCP `resources/read` before approximating an
-unsupported property. Capabilities distinguish authored keys, Canvas/PNG, HTML preview
-and SVG; cache by fingerprint/version, and inspect runtime job readiness separately.
+unsupported property. Capabilities list what Canvas/PNG, HTML preview or SVG does not
+support; cache by fingerprint/version, and inspect runtime job readiness separately.
+Instances, animations and states have their own resources, read only when a design needs
+them.
 Author one full semantic string per paragraph/label, preserving spaces and intentional
 hard breaks. Read that authored source when implementing; measured line/character positions
 are comparison evidence at one viewport. Intentional lettering, wordmarks and per-letter

@@ -1,5 +1,17 @@
 # Author an FAgent frame
 
+This page and `skill://fagent/ocd.md` (the batch syntax) are enough for most designs.
+Read another resource when its case comes up, not up front:
+
+| Case | Resource |
+| --- | --- |
+| A property or value not given here, before a workaround | `skill://fagent/props.md` |
+| Component masters, instances, overrides, slots | `skill://fagent/instances.md` |
+| Motion | `skill://fagent/animations.md` |
+| Hover, pressed, focus and disabled looks | `skill://fagent/states.md` |
+| JSON `operations` instead of OCD | `skill://fagent/json-operations.md` |
+| What PNG, HTML preview or SVG export cannot show | `fagent://capabilities` |
+
 ## Project design memory
 
 Before reading, inspecting, editing or authoring a design, read the project's
@@ -21,296 +33,147 @@ never code, builds, tests, repository work or other tasks. This is client policy
 server neither checks it nor has a tool for it. Without file access say so and use the
 design context you have; never claim a read, creation or save that did not happen.
 
-## Authoring checklist
+## Write batches
 
-1. Discover `tools/list` and inspect the tool's `inputSchema`; use MCP tools with
-   structured JSON for FAgent design mutations. Do not write/run a JS, shell
-   or HTTP mutation client to replace tools already available. This is client
-   guidance, not enforcement of a client's system prompt or external programs.
-   It does not restrict application code, test fixtures or the authorized design
-   memory filesystem workflow above. Valid repeated operations remain accepted.
-2. Read `get_outline` and the scoped context before editing an existing project.
-   To locate a node you know by name, visible text, kind or ID, use `find_nodes`
-   instead of scanning the outline; each match carries its ancestor `path`.
-   `get_outline` `depth` counts from the scope root (`{nodeId:<page>, depth:1}` is the
-   page and its root frames); `find_nodes {parentId}` lists one node's direct children.
-   For a new project use `create_project`, then create a page and a root frame.
-   If no current read or successful commit supplies the revision, read it before
-   writing. Use `committedRevision` after success; do not add revision-only reads
-   after each successful commit. Read props/capabilities and refresh cached
-   guidance when its fingerprint/pipeline version changes.
-3. Plan containers and sizing before placing nodes. Default to `row`/`column`
-   stacks with explicit padding/gap. Use `free` for intentional overlays or
-   decoration, not as the default for page content.
-   Reuse tokens, styles, component master frames and instances before copying
-   trees. Named `theme` on a frame/instance selects a token scheme in that scope;
-   the nearest scope wins, with render/export theme as the global fallback.
-   Confirm the theme exists on at least one token. Keep scheme differences in
-   tokens and text/style overrides where possible; inspect expanded resolved values.
-4. Submit ordered `apply_batch` operations (1–500 per atomic batch) with caller-chosen IDs,
-   one stable `idempotencyKey` per exact request body and `expectedRevision` from
-   the **actual authored read** the batch is based on. Commits apply in writer
-   order; the last writer wins per top-level props key, and a node's parent and
-   position are one property, so a stale revision still commits. After a lost
-   response replay that body; never change a replay body under the same key.
-5. Check `concurrent` in the result: ≤20 `{nodeId, key, revision}` that commits
-   after your revision wrote and this batch overwrote (`key`: a props key,
-   `placement`, `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
+1. Change designs with the MCP tools, not with a JS, shell or HTTP mutation client of
+   your own. This guides the client; it does not restrict application code, tests, or
+   files in the inbox and the design memory. Repeating a valid operation is fine.
+2. For a new project use `create_project`, then create a page, a root frame and its
+   descendants. Before editing an existing one read `get_outline` and the scoped
+   context; `find_nodes` locates a node you know by name, visible text, kind or ID.
+3. Plan containers and sizes before placing nodes. Reuse tokens, styles, component
+   masters and instances before copying trees. `theme` on a frame or instance selects a
+   token scheme for that scope: the nearest scope wins, the render/export theme is the
+   fallback, and at least one token must declare it. Keep scheme differences in tokens
+   and text/style overrides.
+4. Send 1–500 ordered operations as one atomic batch with your own IDs, a stable
+   `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
+   Send it directly: an invalid batch (missing or deleted node or parent, cycle,
+   component in use, wrong props, virtual child, limit) commits nothing and leaves its
+   key unused. The error names the node, field and current value, so fix that and send
+   it again without rereading. After a lost response replay the exact body; never
+   change a body under a key that committed.
+5. After success the result and `committedRevision` are enough: do not read back what
+   you wrote. `dryRun:true` returns the `changedIds` a destructive or uncertain edit
+   would have, without committing or reserving anything.
+6. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
+   after your revision wrote and this batch overwrote (`key`: a props key, `placement`,
+   `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
    `concurrentUnknown` when that history is gone). If one matters, re-read it
-   (`find_nodes {ids}`, `get_changes {sinceRevision}`) and send a follow-up batch
-   with a **new** key. Only invalid batches fail (missing or deleted node/parent,
-   cycles, components in use, props errors, virtual children, limits); errors name
-   the node, field and current value, so fix the batch rather than re-reading
-   everything. `strict:true` rejects a stale revision with `REVISION_CONFLICT` and
-   `changedSince` with its `conflictKeys` (changed keys this batch also writes):
-   rebuild from a fresh read with a new key; never blindly retry or just raise the
-   revision. `strict` with `pageIds` (every page the batch touches; a note's is its
-   node's) conflicts only with changes to those pages and their dependencies, but
-   cannot write tokens, styles or `flowStart`, delete, reorder or edit pages, delete,
-   reparent or reorder root frames, or add a project's first page or root frame.
+   (`find_nodes {ids}`, `get_changes {sinceRevision}`) and send a follow-up batch with
+   a **new** key.
+7. `strict:true` rejects a stale revision with `REVISION_CONFLICT` and `changedSince`
+   with its `conflictKeys` (changed keys this batch also writes): rebuild from a fresh
+   read with a new key, never just raise the revision. `strict` with `pageIds` (every
+   page the batch touches; a note's is its node's) conflicts only with changes to those
+   pages and their dependencies, but cannot write tokens, styles or `flowStart`,
+   delete, reorder or edit pages, delete, reparent or reorder root frames, or add a
+   project's first page or root frame.
 
-6. Author only the `props` keys that `skill://fagent/props.md` lists for the
-   node's kind (generated from the validator). Text color is `fill`, corner
-   rounding is `radius`. A wrong key returns `VALIDATION_FAILED` with
-   `field: "props.<key>"`, `nodeId`, `nodeKind`, `allowedKeys` and, when close,
-   `suggestion`; fix that key instead of bisecting the batch.
-   Borders are one `stroke` prop (`{"color":"#D0D5DD"}`; per side
-   `{"color":[t,r,b,l],"width":[1,1,2,1]}`, CSS order); never fake a border with
-   stacked or edge rectangles. An `inside` stroke (default) takes stack space like a
-   CSS border; use `align:"outside"` to keep layout unchanged. Text cannot carry one.
+Write large or iterative batches to `<inboxDir>/<name>.ocd` and send them with
+`apply_batch_file`; on an error fix that line in the file and call again, and after a
+lost response keep the file unchanged. Split work over 500 operations or 2 MiB into
+batches with their own keys. Without file access send inline batches; never claim a
+file was written. Import images and fonts from the inbox too, several in one
+`import_assets` call, or copy them from another project.
 
-## Structured JSON examples
+## Layout
 
-Prefer `apply_batch` `source` (OCD, `skill://fagent/ocd.md`): it compiles
-to these same operations. JSON `operations` stay supported; send one of the two.
+Use `row`/`column` stacks with explicit `padding` and `gap`; keep `free` for intentional
+overlays and decoration, not page content. A root frame has a numeric `width` and a
+numeric or `"hug"` `height` (a long page; needs a row/column layout), for example
+`{"width":960,"height":720,"layout":{"mode":"column","padding":24,"gap":16}}`. Content
+sections are groups with `width:"fill"`, `height:"hug"`. Choose widths on purpose: fixed
+for an icon, fill for the flexible area, hug for content.
 
-These are ordered `tools/call` parameter objects for a fresh project whose
-`create_project` response supplied revision 0. Replace `PROJECT_ID` with its ID;
-sample IDs/colors/text are illustrative, not new confirmed design requirements.
-The first batch creates one reusable master, a shared text style, two instances
-and a named scheme; the second instance sets the master root's `fill` on itself and
-overrides the master descendant `label`. The second batch edits text with `update_node`, `id` and
-`props.text`/`fontSize`; there is no `update_text`, `nodeId` or `props.content`.
+Stacks align like CSS flexbox, so centering and right edges need no x/y math. `align`
+(cross axis: start, center, end, stretch) and `justify` (main axis: start, center, end,
+space-between) default to start; `stretch` sizes only children whose cross size is unset:
 
-<!-- structured-authoring-calls -->
-```json
-[
-  {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":0,"idempotencyKey":"author-setup","operations":[
-    {"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}},
-    {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":{"default":"#112233","themes":{"a2":"#553311"}}}},
-    {"op":"upsert_style","style":{"id":"body","name":"Body","kind":"text","value":{"fontId":"font_bundled","fontSize":16,"lineHeight":24}}},
-    {"op":"create_node","id":"card","kind":"frame","parentId":"page","props":{"component":{"name":"Card"},"width":240,"height":80,"layout":{"mode":"column","padding":12}}},
-    {"op":"create_node","id":"label","kind":"text","parentId":"card","props":{"text":"Hello","styleId":"body","width":"fill","height":"hug","fill":{"tokenId":"ink"}}},
-    {"op":"create_node","id":"screen","kind":"frame","parentId":"page","props":{"width":640,"height":480,"layout":{"mode":"column","gap":16}}},
-    {"op":"create_node","id":"first","kind":"instance","parentId":"screen","props":{"componentId":"card"}},
-    {"op":"create_node","id":"second","kind":"instance","parentId":"screen","props":{"componentId":"card","theme":"a2","fill":"#F8FAFC","overrides":{"label":{"text":"Welcome"}}}}
-  ]}},
-  {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":1,"idempotencyKey":"author-edit","operations":[
-    {"op":"update_node","id":"label","props":{"text":"Hello again","fontSize":18}}
-  ]}},
-  {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":2,"idempotencyKey":"author-token","operations":[
-    {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":{"default":"#223344","themes":{"a2":"#664422"}}}}
-  ]}}
-]
-```
-
-Send each batch directly: every commit is fully validated, and an invalid batch
-commits nothing and leaves its key unused, so fix the reported operation or line and
-send it again with the same key. `dryRun:true` returns `baseRevision` and the
-`changedIds` a destructive or uncertain edit would have, with no commit; it reserves
-nothing and is not a step before every batch.
-
-For large or iterative batches, prefer `apply_batch_file` when you have authorized
-access to the selected project's confirmed inbox: write OCD as `<name>.ocd`, apply
-it, and on an error fix the named file line and apply again. Other names hold a
-**pure JSON array**, e.g. `<inboxDir>/ops.json` (`inboxDir` from `list_projects`):
-
-<!-- structured-authoring-file-operations -->
-```json
-[{"op":"update_node","id":"label","props":{"text":"Saved JSON","fontSize":18}}]
-```
-
-Then submit this MCP call (it never evaluates JS or other executable code):
-
-<!-- structured-authoring-file-call -->
-```json
-{"name":"apply_batch_file","arguments":{"projectId":"PROJECT_ID","expectedRevision":3,"idempotencyKey":"author-file","path":"ops.json"}}
-```
-
-After a lost response keep file contents, revision and
-key; replay uses canonical operation contents, not just the path. File calls share
-validation, atomicity and the 500-op limit, add a 2 MiB cap and never auto-chunk:
-split larger input into atomic batches, each with the last successful revision and
-its own key. Without authorized filesystem access use inline batches; never claim
-a file was written.
-
-Import images and fonts the same way (`path` + `mediaType`, no base64), or copy
-another project's via `sourceProjectId` + `fontId`/`assetId`; several at once in
-one `import_assets` call (one revision).
-
-## Stack template
-
-Under an existing page, create a root frame with numeric `width` and a numeric
-or `"hug"` (long page; needs a row/column layout) `height`, for example `{"width":960,"height":720,"layout":{"mode":"column","padding":24,"gap":16}}`.
-Use a child group with `width:"fill",height:"hug"` for a content section, and a
-`row` or `column` layout for its children. Choose widths deliberately: fixed for
-an icon, fill for the flexible content area, hug for content-driven dimensions.
-Text needs a valid font (e.g. `fontId:"font_bundled"`), `fontSize` and
-`lineHeight`, directly or from a valid text style.
-
-Keep UI copy semantic: one text node per paragraph or coherent label with its full
-source string, meaningful spaces and intentional hard breaks; wrapping paragraphs
-use fixed/fill width and hug height. Measured line breaks hold for one viewport;
-never author them as line or character nodes to match a capture.
-Read `skill://fagent/props.md` and `fagent://capabilities` before a workaround.
-Support differs between authored data, Canvas/PNG, HTML preview and SVG; runtime
-readiness and glyph coverage need job evidence. Record unsupported behavior and
-approximations with `create_note`; never invent a property or hide engine errors
-with positioned glyphs.
-
-Character/line layers stay valid for intentional lettering, wordmarks, monograms
-and per-letter motion; preserve grapheme clusters and source copy. A group note
-starting `Intentional lettering:` exempts it from the advisory heuristic;
-`Intentional overflow:` makes measured overflow of deliberately overflowing text
-informational. These are note conventions, not props. Single-character labels are
-valid. Do not merge existing layers without evidence of source and intent.
-`TEXT_FRAGMENTATION_SUSPECTED` and `TEXT_CONTENT_OUTSIDE_BOX` give bounded examples
-from the complete scope before paging/filtering, not a rejection or an order to
-change the design. Leading/trailing ASCII space, tab, form feed and vertical tab of
-a paragraph or `text` override never render (NBSP and other Unicode spaces stay); on
-`TEXT_SPACE_COLLAPSED` indent with the parent's layout padding or gap (in an
-instance: a `layout` override on the parent, or the instance's `layout`).
-Text cut only by an authored `clip:true` ancestor is info `TEXT_CLIPPED_BY_ANCESTOR`;
-small glyph ink overhang is info with `inkOnly:true`; a default frame clip warns.
-Check the same revision, fonts, theme and state at the intended width and a second
-relevant width; compare text lines, ink/advance evidence and pixels. State which
-parts reflow, which are intentional fixed art, and which are approximations.
-
-Stacks align like CSS flexbox, so centering and right edges need no x/y math:
-
-- Centered content: `{"mode":"column","padding":[24,32],"gap":16,"align":"center","justify":"center"}`.
+- Centered: `{"mode":"column","padding":[24,32],"gap":16,"align":"center","justify":"center"}`.
 - Toolbar, label … shortcut row: `{"width":"fill","height":48,"layout":{"mode":"row","padding":[0,12],"gap":8,"align":"center","justify":"space-between"}}`.
 - Menu whose items match the widest: `{"width":"hug","height":"hug","layout":{"mode":"column","padding":4,"align":"stretch"}}`,
   items `{"height":28,"layout":{"mode":"row","padding":[0,8],"align":"center"}}` with **no** `width`.
 
-`padding` is a number or a 1-4 value CSS shorthand list. `align` (cross axis:
-start, center, end, stretch) and `justify` (main axis: start, center, end,
-space-between) default to start and need row or column. `stretch` sizes only
-children whose cross size is unset; numbers, percentages and `hug` keep their size. With
-`space-between`, `gap` is the minimum spacing. Centered content wider than its
-stack overflows both sides (clipped by frames); use start when it may not fit.
-Frames and instances clip children (groups do not): set `clip:false` on the
-parent to show a child's outside stroke, shadow or overhang.
+Pitfalls:
 
-For an authored mobile stack, set a numeric size on the root frame and declare
-the base and narrow layout together.
+- Centered content wider than its stack overflows both sides: use start when it may not
+  fit. With `space-between`, `gap` is the minimum spacing.
+- Do not put fill on an axis where the parent hugs that child: the cycle is rejected.
+  Equal-width items in a hug column take the parent's `align:"stretch"`.
+- Frames and instances clip their children (groups do not): set `clip:false` on the
+  parent to show a child's outside stroke, shadow or overhang.
+- A border is one `stroke` (`{"color":"#D0D5DD"}`; per side
+  `{"color":[t,r,b,l],"width":[1,1,2,1]}`), never stacked or edge rectangles. The default
+  `inside` stroke takes stack space like a CSS border; `align:"outside"` does not.
+  Text cannot carry one.
+- Fade a whole control (disabled button, keycap) with `opacity` on its group or frame,
+  which fades as one image; do not pre-mix colors layer by layer.
+- Mark icons and illustrations that code should use as files with `exportSettings`,
+  e.g. `[{"scale":1},{"scale":2}]`.
 
-```json
-{
-  "mode": "free",
-  "breakpoints": [
-    { "maxWidth": 600, "layout": { "mode": "column", "padding": 16, "gap": 12 } }
-  ]
-}
-```
+## Responsive frames
 
-At 600 px and below, the stack places the same children in their authored order.
-Above 600 px, free layout uses their authored x/y. The first inclusive
-match wins across the requested frame viewport, including for nested containers.
-Each alternate rule supplies its own mode, padding, gap, alignment and wrap as
-needed. Padding and gap accept dimension refs in every rule.
+Declare the base and the narrow layout together:
+`{"mode":"free","breakpoints":[{"maxWidth":600,"layout":{"mode":"column","padding":16,"gap":12}}]}`.
+The first inclusive `maxWidth` match on the requested frame viewport (nested containers
+too) replaces the whole layout, so each rule states its own mode, padding, gap and
+alignment. Stacks place children in authored order, free layout at their x/y. A child's
+`responsive` list patches its size, position or visibility by the same rule:
+`[{"maxWidth":600,"props":{"visible":false}}]`.
 
-A child's own `responsive` list patches its size, position or visibility by the
-same rule: `[{"maxWidth":600,"props":{"visible":false}}]` hides it at 600 px and
-below. Verify with viewport reads on both sides of each breakpoint.
+- `width:"50%"` (0%-100%) needs a definite parent axis: numeric, or a fill/percentage
+  chain to one. It counts from the parent's content box in a stack, its padding box when
+  free. Min/max sizes stay pixels.
+- Fixed siblings plus gaps and padding must fit the narrow viewport; an oversized
+  minimum overflows.
+- Wrapping is opt-in and row-only: `{"mode":"row","wrap":true,"gap":16}` on a definite
+  width, with a positive `minWidth` on each direct fill child and hug heights. Gap also
+  applies between lines, `align`/`justify` per line, and the last fill card may take a
+  whole line. Wrap alone does not make a dashboard with a fixed sidebar mobile. There is
+  no column wrap, `alignSelf` or CSS grid.
 
-Size a child with e.g. `width:"50%"` or `height:"37.5%"` (literal decimals 0%-100%;
-min/max stay pixels) when that parent axis is numeric or a fill/percentage chain
-to one. The basis is the parent's content box in a stack, padding box when free.
+## Text
 
-## Constraints and limitations
+Keep copy semantic: one text node per paragraph or label with its full source string,
+meaningful spaces and intentional hard breaks. Text needs a font (`fontId:"font_bundled"`
+is built in), `fontSize` and `lineHeight`, its own or from a text style. Wrapping
+paragraphs use fixed or fill width and `height:"hug"`. Measured line breaks hold for one
+viewport: never author them as line or character nodes to match a capture. Indent with
+the parent's padding or gap; leading and trailing spaces never render.
 
-- Keep numeric `minWidth` <= `maxWidth` (and heights alike); ensure fixed
-  siblings plus gaps/padding can fit the narrow viewport. A minimum can
-  intentionally cause overflow, so it is not evidence of responsiveness by itself.
-- Use `height:"hug"` for wrapping text and content groups that should grow.
-  Do not put fill on an axis whose parent's hug size depends on that fill child;
-  the engine rejects ambiguous sizing cycles; for equal-width items in a hug
-  column use the parent's `align:"stretch"` instead.
-- Fade a whole control (disabled button, keycap) with `opacity` on its group or
-  frame: like CSS, the group renders as one image and then fades, so overlapping
-  layers inside do not show through. Do not pre-mix colors layer by layer.
-- Prefer named typed tokens and styles for repeated values. Validate referenced
-  records before use.
-- Opt in to wrapping with `layout:{mode:"row",wrap:true,gap:16}`. A wrapping
-  base or alternate rule needs positive numeric width or a positive
-  fill/percentage chain to a definite positive width. Each
-  direct width-fill child needs explicit positive `minWidth` (dimension refs are
-  supported); text fill inside a card column does not need this extra minimum.
-  Use row/card height hug for content-driven rows. Gap applies between rows too;
-  the last fill card may expand across the entire row. Oversized minima overflow.
-- Wrap defaults to false, is row-only and a literal boolean. In a wrapping row
-  `justify` and `align` apply per line. No column wrap, `alignSelf`,
-  `space-around`/`space-evenly` or general CSS/Grid. A fixed sidebar/body minimum still
-  needs deliberate authoring; row wrap alone does not make a dashboard mobile.
-- Mark icons and illustrations that code should use as files with
-  `exportSettings`, e.g. `[{"scale":1},{"scale":2}]` (`Search.png`,
-  `Search@2x.png` from the node name); `[]` clears it. `export_nodes` returns
-  them as transparent PNGs cropped to the node's bounds.
+Character or line layers are for intentional lettering, wordmarks, monograms and
+per-letter motion (a single-character label is fine); keep grapheme clusters and source
+copy. A group note starting `Intentional lettering:` exempts it from
+`TEXT_FRAGMENTATION_SUSPECTED`; `Intentional overflow:` makes its text overflow
+informational. Text diagnostics give bounded examples and are advice, not an order to
+change the design; do not merge existing layers without evidence of source and intent.
 
 ## Links between screens
 
-- Put `links:[{to:"<root frame ID>"}]` on the clickable node (button, row), not on
-  the whole frame unless the entire screen is clickable. One link per `on`.
-- Menus, dialogs and sheets are their own root frames, opened with
-  `action:"overlay"`; `on:"hover"` only opens an overlay. Back buttons use
-  `action:"back"`, dismiss buttons `action:"close"` (no `to`).
+- Put `links:[{to:"<root frame ID>"}]` on the clickable node (button, row), not on the
+  whole frame unless the entire screen is clickable. One link per `on`; targets are
+  checked at the end of the batch.
+- Menus, dialogs and sheets are their own root frames, opened with `action:"overlay"`;
+  `on:"hover"` only opens an overlay. Back buttons use `action:"back"`, dismiss buttons
+  `action:"close"` (no `to`).
 - Mark the first screen of a flow with `flowStart:"Main"` on its root frame.
 - Deleting a target frame removes links to it; their sources are in `changedIds`.
 
-## Animation
-
-- Author props as the resting state (after load). `animations` only says how a
-  node reaches or leaves it: keyframes of `opacity`, `translateX`, `translateY`,
-  `scale`, `rotate` and `fill`; nothing that changes layout. A key missing from
-  the 0 or 1 keyframe takes the authored value, so never repeat it.
-- `duration`/`delay` are milliseconds. A lone keyframe without `offset` is the
-  end (animate *to* it); write `offset:0` to animate *from* it.
-- Each property belongs to one animation per node (translateX/Y count as one);
-  to combine a load fade with a hover change of the same property, animate a
-  wrapping group. When an animation sets both translate axes, set them at the
-  same keyframes. `on:"hover"` takes exactly one keyframe and no iterations.
-  Set `triggerNodeId` on a hover track to use an authored group or frame ancestor
-  in the same root frame. Omit it for self-hover. For example, give the icon
-  inside `card` the `lift` track below and reuse `card` on any other child track
-  that should respond to the same hover region.
-  A `fill` keyframe requires a solid resting fill; on a gradient box animate
-  opacity or transform instead.
-
-```json
-{"name":"enter","duration":400,"easing":"ease-out","keyframes":[{"offset":0,"opacity":0,"translateY":12}]}
-{"name":"lift","on":"hover","triggerNodeId":"card","duration":200,"keyframes":[{"scale":1.02}]}
-{"name":"pulse","duration":800,"iterations":"infinite","direction":"alternate","keyframes":[{"fill":{"tokenId":"color-brand-soft"}}]}
-```
-
 ## Check the result
 
-- The batch result and `committedRevision` confirm the write: do not read back what
-  you just wrote as routine. An all-free frame gives `NO_REFLOW_INFORMATION` in
-  `get_design_context`: it holds for its `authoredSize` only.
-- Render and inspect at the authored size and a second, narrower viewport using
-  the same revision; wait for each job with `render_frame {jobId, waitMs}` rather
-  than tight polling. Render jobs never change the design. Check content bounds,
-  horizontal overflow, wrapping and clipping. Root viewport resizing does not
-  rearrange children of a free frame.
-- Compare images as well as bounds. Text baseline/line metrics depend on the
-  actual font; never replace missing measurements with guessed positions.
-- A stack somewhere in the tree suppresses the all-free diagnostic but does not
-  certify responsive behavior. Record which widths were checked and any fixed
-  sizes or overflows that remain intentional.
+- Render at the authored size and a second, narrower viewport at the committed
+  revision, and at both sides of each breakpoint. Wait with `render_frame {jobId, waitMs}`
+  rather than tight polling. Render jobs never change the design.
+- Look at the image as well as the bounds: horizontal overflow, wrapping, clipping. Text
+  metrics depend on the actual font; never replace missing measurements with guesses.
+- A free frame does not rearrange its children (`NO_REFLOW_INFORMATION`), and a stack
+  somewhere in the tree does not make a frame responsive. Report the widths you checked
+  and any fixed art, overflow or approximation that stays on purpose.
 
 ## Notes for intent the props cannot carry
 
-- Put behavior (sticky, hover, scroll), constraints ("fixed width per spec") and effects the
-  renderer lacks (blur, conic gradient, gradient text) in `create_note` on the node they concern; never as a text node.
-- Notes are revisioned like nodes: `delete_subtree` drops the notes of deleted nodes.
+- Put behavior (sticky, scroll), constraints ("fixed width per spec"), approximations and
+  effects the renderer lacks (blur, conic gradient, gradient text) in `create_note` on the
+  node they concern; never as a text node or an invented property.
+- `delete_subtree` drops the notes of deleted nodes.

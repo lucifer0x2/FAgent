@@ -132,7 +132,7 @@ page#login
 ```
 
 Agents can read the authoring guides as MCP resources (`skill://fagent/author-frame.md`,
-`skill://fagent/ocd.md`, `skill://fagent/props.md`). The full workflow is in
+`skill://fagent/ocd.md`, `skill://fagent/props.md` and more). The full workflow is in
 [Connect an agent](docs/GETTING-STARTED.md#connect-an-agent).
 
 ## Performance at a glance

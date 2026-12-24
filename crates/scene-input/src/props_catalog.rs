@@ -188,7 +188,7 @@ pub const NODE_KINDS: [NodeKind; 7] = [
 mod tests {
     #[test]
     fn overrides_entry_points_to_the_generated_key_list() {
-        // props.md renders OVERRIDE_KEYS in "Components and instances" (checked by the
+        // instances.md renders OVERRIDE_KEYS in "Components and instances" (checked by the
         // server's props_doc tests); repeating them here would cost the doc budget twice.
         let value = super::prop_spec("overrides").unwrap().value;
         assert!(value.contains("Keys: see Components and instances"));

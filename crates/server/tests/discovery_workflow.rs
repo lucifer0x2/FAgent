@@ -1,8 +1,31 @@
-//! Actual compact JSON result bytes (excluding JSON-RPC/SSE) of a repeatable workflow.
+//! Actual compact JSON result bytes (excluding JSON-RPC/SSE) of a repeatable workflow, and the
+//! budget of each document. A document that loads early is read again on every later model call,
+//! so its size is what a session pays most for.
 #[allow(dead_code)]
 mod support;
 use serde_json::{json, Value};
 use support::Server;
+
+/// Every published document with the most bytes its `resources/read` result may take, and
+/// whether the workflow total counts it. The caps are never raised: a new sentence replaces an
+/// old one, or goes to the document of its case.
+const DOCUMENTS: &[(&str, usize, bool)] = &[
+    ("skill://fagent/author-frame.md", 12_000, true),
+    ("skill://fagent/implement-frame.md", 13_700, true),
+    // Capped at 4 KiB of text by the compiler's tests; the total has never counted it.
+    ("skill://fagent/ocd.md", 4_400, false),
+    ("skill://fagent/json-operations.md", 3_700, true),
+    ("skill://fagent/props.md", 9_000, true),
+    ("skill://fagent/instances.md", 4_000, true),
+    ("skill://fagent/animations.md", 4_000, true),
+    ("skill://fagent/states.md", 4_000, true),
+    ("fagent://capabilities", 7_000, true),
+];
+
+/// Bytes of the whole workflow: 87 018 plus 30 B of headroom. It was 104 970 under a cap of
+/// 105 000 until Task 60 split the property reference, listed only the exceptions in
+/// capabilities and removed what several documents repeated.
+const TOTAL_MAX: usize = 87_048;
 
 fn bytes(value: &Value) -> usize {
     serde_json::to_vec(value).unwrap().len()
@@ -14,50 +37,36 @@ async fn measure_discovery_workflow() {
     let p = s.project().await;
     let result = s.batch(&p, 0, "fixture", support::design()).await;
     assert_eq!(result["committedRevision"], 1, "{result}");
-    let mut total = 0;
-    for (step, method, args) in [
-        ("tools", "tools/list", json!({})),
-        ("resources", "resources/list", json!({})),
-        (
-            "author",
-            "resources/read",
-            json!({"uri":"skill://fagent/author-frame.md"}),
-        ),
-        (
-            "implement",
-            "resources/read",
-            json!({"uri":"skill://fagent/implement-frame.md"}),
-        ),
-        (
-            "props",
-            "resources/read",
-            json!({"uri":"skill://fagent/props.md"}),
-        ),
-    ] {
-        let result = s.rpc(method, args).await;
-        let size = bytes(&result);
-        if step == "tools" {
-            println!(
-                "discovery-workflow: tools-array={} B (result wrapper excluded)",
-                bytes(&result["tools"])
-            );
-        }
-        total += size;
-        println!("discovery-workflow: {step}={size} B");
-    }
+    let tools = s.rpc("tools/list", json!({})).await;
+    println!(
+        "discovery-workflow: tools={} B; tools-array={} B (result wrapper excluded)",
+        bytes(&tools),
+        bytes(&tools["tools"])
+    );
     let listed = s.rpc("resources/list", json!({})).await;
-    if listed["resources"]
+    println!("discovery-workflow: resources={} B", bytes(&listed));
+    let mut total = bytes(&tools) + bytes(&listed);
+
+    let mut uris: Vec<&str> = listed["resources"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["uri"] == "fagent://capabilities")
-    {
-        let value = s
-            .rpc("resources/read", json!({"uri":"fagent://capabilities"}))
-            .await;
-        let size = bytes(&value);
-        total += size;
-        println!("discovery-workflow: capabilities={size} B (once; cacheable)");
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    let mut known: Vec<&str> = DOCUMENTS.iter().map(|(uri, _, _)| *uri).collect();
+    uris.sort_unstable();
+    known.sort_unstable();
+    assert_eq!(uris, known, "every listed document has a budget");
+    let mut over = Vec::new();
+    for (uri, max, counted) in DOCUMENTS {
+        let size = bytes(&s.rpc("resources/read", json!({ "uri": uri })).await);
+        println!("discovery-workflow: {uri}={size} B of {max}");
+        if size > *max {
+            over.push(format!("{uri} is {size} B > {max}"));
+        }
+        if *counted {
+            total += size;
+        }
     }
     let context = s
         .call(
@@ -69,9 +78,6 @@ async fn measure_discovery_workflow() {
     let size = bytes(&context);
     total += size;
     println!("discovery-workflow: context={size} B; total={total} B");
-    // 100 000 until import_assets (1.6 KB of tools/list) took the total to about 101.2 KB;
-    // raised to 100 KiB in that change. Task 43 (agent feedback fixes: new instance and
-    // override keys, pixel budget, cursor, note and asset fields) took it to about 103.0 KB;
-    // raised to 105 000 at the user's request. Keep new tools inside it.
-    assert!(total < 105_000, "discovery workflow is {total} B");
+    assert!(over.is_empty(), "{over:?}");
+    assert!(total < TOTAL_MAX, "discovery workflow is {total} B");
 }

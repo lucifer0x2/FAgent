@@ -296,4 +296,4 @@ can reference an ancestor outside that scope. Read such sources by ID at the
 same revision.
 
 Static renders show resting props. The complete animation key table is in
-`skill://fagent/props.md`.
+`skill://fagent/animations.md`.
