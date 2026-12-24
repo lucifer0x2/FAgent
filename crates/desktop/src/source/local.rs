@@ -1,5 +1,5 @@
 //! The in-process source: no HTTP, no SSE, no second copy of the design in storage.
-use super::{Change, ProjectRef, Result, SnapshotRead, Source, SourceError};
+use super::{Change, Export, ProjectRef, Result, SnapshotRead, Source, SourceError};
 use fagent_server::{
     embed::{self, LocalViewer, ProjectChange},
     AppState,
@@ -60,6 +60,18 @@ impl Source for LocalSource {
 
     fn asset<'a>(&'a self, project: &'a str, asset: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
         async move { Ok(self.viewer.asset(project, asset).await?.1) }.boxed()
+    }
+
+    fn export<'a>(&'a self, export: &'a Export) -> BoxFuture<'a, Result<Vec<u8>>> {
+        async move {
+            let format = export.format.extension();
+            let bytes = self
+                .viewer
+                .export(&export.project, &export.node, export.revision, format)
+                .await?;
+            Ok(bytes.into())
+        }
+        .boxed()
     }
 
     fn follow(&self, project: &str, revision: u64) -> BoxStream<'static, Change> {

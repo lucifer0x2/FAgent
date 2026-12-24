@@ -8,7 +8,7 @@ use crate::{
     service::{ApplyError, Status},
     session::Session,
     settings::{Draft, Mode, Settings},
-    source::{ProjectRef, SourceError},
+    source::{Export, ProjectRef, SourceError},
     tab::Tab,
     ui::{self, Action, Pick, Problem, Section, SettingsForm, Shell, UiState},
 };
@@ -142,6 +142,14 @@ impl Core {
                 if let Some(form) = &mut self.ui.settings {
                     form.tested(test);
                 }
+            }
+            Message::Exported { export, result } => {
+                self.ui.exporting = None;
+                let format = export.format.name();
+                self.ui.notices.push(match result {
+                    Ok(path) => format!("{format} saved to {}", path.display()),
+                    Err(message) => format!("{format} export failed: {message}"),
+                });
             }
             Message::Stopped => {}
         }
@@ -299,13 +307,29 @@ impl Core {
 
     /// The path chosen for [`Action::Pick`], or `None` when the dialog was cancelled.
     pub fn picked(&mut self, pick: Pick, path: Option<PathBuf>) {
-        let Some(_path) = path else {
+        let Some(path) = path else {
             return;
         };
         match pick {
             Pick::DataFolder(_) => {}
-            Pick::Export(_) => {}
+            Pick::Export(export) => self.export(export, path),
         }
+    }
+
+    fn export(&mut self, mut export: Export, path: PathBuf) {
+        // A dialog can be opened twice where it does not block the window.
+        if self.ui.exporting.is_some() {
+            let notice = "Another export is still running. Try again when it is done.";
+            return self.ui.notices.push(notice.into());
+        }
+        // The project may have moved on while the dialog was open; only the latest revision
+        // can be exported, and it is what the board shows now.
+        let tab = self.tabs.iter().find(|tab| tab.project == export.project);
+        if let Some(document) = tab.and_then(Tab::document) {
+            export.revision = document.revision;
+        }
+        self.ui.exporting = Some(export.clone());
+        self.backend.send(Command::Export { export, path });
     }
 
     pub fn show_settings(&mut self, section: Section) {
