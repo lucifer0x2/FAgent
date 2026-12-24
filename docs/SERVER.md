@@ -611,7 +611,9 @@ is unchanged. The picture never touches the commit, which is done before it is s
   without a numeric size (look at an instance). It holds at most 20 IDs; `omittedCount` is
   present when there are more and counts them all.
 - The call waits up to 10 seconds after the commit for all frames together and, while others are
-  drawing their previews, for its turn. `pending` names the frames that have no picture by then:
+  reading or drawing for their previews, for its turn: at most two calls at a time hold the
+  revisions they compare. Without a turn to read by then `preview` is `{revision, error}` with
+  `PREVIEW_UNAVAILABLE`. `pending` names the frames that have no picture by then:
   ask `export_nodes` for them with `preview` and this `revision`. It shows the latest revision
   only, so after another commit it answers `REVISION_UNAVAILABLE` instead of a later picture. To
   see this one, repeat the batch call with the same `idempotencyKey`: the replay commits nothing.
@@ -879,8 +881,9 @@ when the server shuts down, it answers with the jobs as they are. A viewport the
 rejected is tried again once the ones before it are done, and a job evicted meanwhile is made
 again and waited for in the time left. The wait holds no lock or read transaction, the answer
 keeps the revision the read started at, and `waitMs` is not part of the cursor. A read that
-node memory cannot serve is repeated on the database inside the call, at the same revision
-and under the same deadline. In addition to the existing context fields:
+node memory cannot serve is repeated on the database inside the call, under the same deadline
+and at the same revision; if commits meanwhile have taken that one out of the rewind window, at
+the latest, which the answer names. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
@@ -1055,8 +1058,8 @@ expanded instances and nothing in the arrays instead of a line, the frame and it
 on pages, no `use` has to stand before its master (a master placed after its use in the frame,
 or one that needs a master inside the frame or inside another one), and its links stay inside.
 Notes are not part of it. A page compiles alone too, but it goes on where the one before
-ended: it names tokens, parents and masters of earlier pages. A batch takes 500 operations, so
-read a larger frame with a `limit` of 450 and apply its pages in order, each as a batch.
+ended: it names tokens, parents and masters of earlier pages. A page has
+at most 200 nodes and a batch takes 500 operations, so apply the pages in order, each as a batch.
 Tests: `src/ocd/print/tests.rs` (every catalog key, random values),
 `src/reads/tree_ocd/tests.rs` (against the object form), `tests_copy.rs` (against storage) and
 `tests_random.rs` (random projects) beside it, and `tests/ocd_context.rs`.

@@ -137,8 +137,8 @@ dimensions in each layout, and check both sides of each threshold. Node
   font maps the characters, not how they are shaped.
 - Render at the same revision, viewport, theme and state; compare `render_frame`
   pixels with `inspect_layout` bounds/text lines for that scene key (paged;
-  `fields:["bounds"]` is smallest). Wait for a pending job with
-  `render_frame {jobId, waitMs}` (up to 10000), not a tight poll. Check declared
+  `fields:["bounds"]` is smallest). Wait for a job with
+  `render_frame {projectId, jobId, waitMs}` (up to 10000), not a tight poll. Check declared
   stacks at a second viewport; they alone do not promise that every width fits.
   `get_design_context` with `viewports` (up to four) and `waitMs` returns the bounds at
   those sizes in one read; repeat it while `computed.status` is pending.
