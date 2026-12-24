@@ -5,7 +5,7 @@ use super::auto_id::Siblings;
 use super::directives;
 use super::error::{OcdError, Result};
 use super::node::{self, Batch, Open};
-use super::parser::{DirectiveStmt, Part, Stmt};
+use super::parser::{DirectiveStmt, Kind, Part, Stmt};
 use super::{value, Compiled, MAX_OPERATIONS};
 
 fn close(open: Open) -> Result<()> {
@@ -81,7 +81,8 @@ pub fn operations(statements: Vec<(usize, Stmt)>) -> Result<Compiled> {
 }
 
 /// A bare `null` removes a prop, which only `@set` does; anywhere else it is a mistake for
-/// leaving the key out or for the text "null".
+/// leaving the key out or for the text "null". A text node's `w=null` and `h=null` keep the
+/// size unset where a default would be written (`node`).
 fn no_null(statement: &Stmt) -> Result<()> {
     let (parts, values) = match statement {
         Stmt::Node(node) => (&node.parts, &[][..]),
@@ -90,7 +91,9 @@ fn no_null(statement: &Stmt) -> Result<()> {
         Stmt::Directive(d) if d.name.text == "token" => (&d.parts, &d.positional[1..]),
         Stmt::Directive(d) => (&d.parts, &[][..]),
     };
+    let text = matches!(statement, Stmt::Node(node) if node.kind == Kind::Text);
     let attrs = parts.iter().filter_map(|part| match part {
+        Part::Attr(key, _) if text && node::is_size(key) => None,
         Part::Attr(_, value) => Some(value),
         _ => None,
     });

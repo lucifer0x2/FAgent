@@ -189,7 +189,7 @@ async fn node_rows_is_discoverable_only_on_design_context() {
     assert_eq!(tools[0]["name"], "get_design_context");
     assert_eq!(
         tools[0]["inputSchema"]["properties"]["nodeFormat"]["enum"],
-        json!(["rows"])
+        json!(["rows", "ocd"])
     );
     let project = fixture(&server, 0).await;
     for (tool, args) in [

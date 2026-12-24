@@ -99,12 +99,12 @@ fn build() -> Vec<Tool> {
     let tree = json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"depth":{"type":"integer","minimum":0,"maximum":8},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"properties":{"type":"array","maxItems":50,"items":text(64)},"viewport":viewport(),"theme":text(64),"cursor":text(1024),"revision":{"type":"integer","minimum":0}});
     const TEXT_ESCAPED: &str = "Icon glyphs add textEscaped.";
     // Each read says what it is for, so a caller can tell the three scopes apart without trying them.
-    const CAPS: &str = " depth (0–8) keeps nodes at most that many levels below the scope root, which is level 0 (project scope: pages are 0, their root frames 1); a node whose children were cut carries omittedChildren. Omitted depth reads the whole scope. One consistent revision, at most 200 nodes and 64 KiB per page; truncation is explicit.";
+    const CAPS: &str = " depth (0–8) keeps nodes at most that many levels below the scope root, which is level 0; a node whose children were cut carries omittedChildren. Omit it to read the whole scope. One consistent revision, at most 200 nodes and 64 KiB per page; truncation is explicit.";
     for (name, required, purpose) in [
         (
             "get_outline",
             vec!["projectId"],
-            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here to find the page or frame ID for a scoped read; depth:1 lists every page with its root frames. properties adds props with only those authored keys. Instances: componentId, childCount and slot children.",
+            "Ordered id/parentId/kind/name/sortKey of the whole project tree. Start here to find the page or frame ID for a scoped read; depth:1 lists every page (level 0) with its root frames. properties adds props with only those authored keys. Instances: componentId, childCount and slot children.",
         ),
         (
             "get_subtree",
@@ -114,7 +114,7 @@ fn build() -> Vec<Tool> {
         (
             "get_design_context",
             vec!["projectId", "frameId"],
-            "What implementing one frame needs: its subtree with authored props next to resolvedProps for the requested theme, plus the token and style values behind them. Write code against the authored reference and your own named token for it, so a design theme change stays one change in code; resolvedProps only say what that reference evaluates to today. When the frame has links or flowStart, the first page adds navigation {flowStart, out, in}.",
+            "What implementing one frame needs: its subtree with authored props next to resolvedProps for the requested theme, plus the token and style values behind them. Write code against the authored reference and your own named token for it, so a theme change stays one change in code; resolvedProps are only its value today. When the frame has links or flowStart, the first page adds navigation {flowStart, out, in}.",
         ),
     ] {
         let mut properties = tree.clone();
@@ -126,14 +126,14 @@ fn build() -> Vec<Tool> {
         if name == "get_design_context" {
             properties["viewports"] = json!({"type":"array","minItems":1,"maxItems":4,"items":viewport()});
             properties["compact"] = json!({"type":"boolean"});
-            properties["nodeFormat"] = json!({"type":"string","enum":["rows"],"description":"Encode the top-level nodes array as rows-v1. Read the ordered nodeColumns once per page: id, parentId, sortKey, kind, props and an optional trailing extra object. Merge extra fields into the node object, keeping null values. Omit nodeFormat for node objects. Repeat the format on every cursor page. Compatible with compact:true."});
+            properties["nodeFormat"] = json!({"type":"string","enum":["rows","ocd"],"description":"Omit for node objects. ocd: smallest, best for implementing a frame: tree, masters, tokens and styles as OCD text in source (always compact; no node limit unless limit is given; syntax in implement-frame.md). rows: nodes as arrays in nodeColumns order; merge a trailing extra object into the node, keeping nulls. Repeat it on every cursor page."});
             properties["notes"] = json!({"enum":["open","all","none"]});
             properties["instances"] = json!({"enum":["reference","expand"]});
             properties["statesMode"] = json!({"enum":["none","resolved"]});
             description.push_str(" statesMode:resolved adds resolvedStates with only visual overrides differing from default; none (default) omits it.");
-            description.push_str(" animated lists animation refs and triggers across the frame, including explicit triggerNodeId. If animatedTruncated is true, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
+            description.push_str(" animated lists animation refs and triggers (triggerNodeId) across the frame; if animatedTruncated, page find_nodes in this frame with properties:[\"animations\"] and the animated node IDs or kinds for complete declarations.");
             description.push_str(" notes lists the intent notes on the frame, its descendants and ancestors: open (default), all (adds resolved:true ones) or none; absent when none.");
-            description.push_str(" compact:true (default false) shrinks the read: resolvedProps keep only keys whose resolved value differs from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, closed over style and alias/theme references (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
+            description.push_str(" compact:true shrinks node objects and rows: resolvedProps keep only keys whose resolved value differs from authored (resolvedPropsMode:\"differing\"; the full value is authored props without styleId overlaid with them), and tokens/styles/assets/fonts are only those the frame references, closed over style and alias/theme references (resources:\"referenced\"). Diagnostics and reflow still cover the whole frame.");
             description.push_str(" Optional viewports (1–4, mutually exclusive with viewport, total 16M pixels) enqueue cached render jobs without waiting. Repeat the same read when computed.status is pending; ready nodes include computedBounds in viewport order and reflow compares all descendants, excluding the root. Pending/failed comparisons return reflow:null.");
         }
         add(name, description, object(properties, &required));

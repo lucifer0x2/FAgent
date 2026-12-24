@@ -5,9 +5,11 @@ use super::auto_id::Siblings;
 use super::defaults::{self, Parent};
 use super::error::Result;
 use super::instance_keys;
+use super::keys::effective_key;
+use super::lexer::Token;
 use super::parser::{Kind, NodeStmt, Part};
 use super::props::{self, Target};
-use super::value;
+use super::value::{self, is_null};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -22,7 +24,7 @@ pub struct Open {
     /// under `use` (its children fill master slots).
     pub parent: Option<Parent>,
     /// The `@in` line: its children name their own IDs, and it must have at least one.
-    pub within: Option<super::lexer::Token>,
+    pub within: Option<Token>,
     pub comp: bool,
     /// A page line: frames directly under it are root frames.
     pub page: bool,
@@ -117,6 +119,12 @@ pub fn create(node: NodeStmt, stack: &mut Vec<Open>, batch: &mut Batch) -> Resul
                     props.entry(key).or_insert(json!(size));
                 }
             }
+            // `w=null`, `h=null`: the size stays unset instead of taking its default.
+            for key in parts.iter().filter_map(null_size) {
+                if props.get(key) == Some(&Value::Null) {
+                    props.remove(key);
+                }
+            }
         }
         Kind::Comp => {
             let name = component_name.unwrap_or_else(|| id.clone());
@@ -152,6 +160,19 @@ pub fn create(node: NodeStmt, stack: &mut Vec<Open>, batch: &mut Batch) -> Resul
         op["index"] = index;
     }
     Ok(op)
+}
+
+/// Whether an attribute writes `width` or `height`.
+pub fn is_size(key: &Token) -> bool {
+    matches!(effective_key(&key.text), Some("width" | "height"))
+}
+
+/// The size an attribute writes as a bare `null`.
+fn null_size(part: &Part) -> Option<&'static str> {
+    match part {
+        Part::Attr(key, raw) if is_size(key) && is_null(raw) => effective_key(&key.text),
+        _ => None,
+    }
 }
 
 /// Splits off `index=` (an operation field, not a prop) and a component's `name=`.

@@ -23,7 +23,6 @@ mod states;
 #[cfg(test)]
 mod stored_corruption_tests;
 pub(crate) mod targets;
-mod text_escape;
 mod too_large;
 #[cfg(test)]
 mod traversal_tests;
@@ -32,6 +31,7 @@ mod tree_authored;
 mod tree_legacy;
 mod tree_navigation;
 mod tree_nodes;
+mod tree_ocd;
 mod tree_resources;
 #[cfg(test)]
 mod tree_work;
@@ -84,6 +84,7 @@ pub(super) struct ReadRequest {
 #[serde(rename_all = "camelCase")]
 enum NodeFormat {
     Rows,
+    Ocd,
 }
 
 pub async fn read(state: &AppState, name: &str, args: Value) -> Result<Value> {
@@ -188,7 +189,9 @@ fn request(name: &str, args: Value) -> Result<ReadRequest> {
             "nodeFormat requires get_design_context",
         ));
     }
-    req.compact = req.compact.filter(|on| *on);
+    // OCD never repeats what the source already shows, so it has no other form than compact.
+    let ocd = matches!(req.node_format, Some(NodeFormat::Ocd));
+    req.compact = req.compact.filter(|on| *on).or(ocd.then_some(true));
     req.notes = req.notes.filter(|f| *f != notes::Filter::Open);
     req.instances = req.instances.filter(|mode| mode != "reference");
     req.states_mode = req.states_mode.filter(|mode| mode != "none");
