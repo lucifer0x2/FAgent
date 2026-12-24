@@ -60,12 +60,17 @@ The shell follows the owner's design of 2026-12-24; colors, type and card sizes 
 title bar.
 
 - **Cards** keep a size that follows the window, never their content: what does not fit scrolls
-  inside the card. The inspector can be put away.
+  inside the card and stops at its ends (egui's rubber-banding is off). The inspector can be put
+  away.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
 - **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
-- **Pages** show all their frames; there is no All pages view (owner's decision, for now).
+- **Pages** show all their frames, in rows in the authored order. The web viewer's packing into
+  free space is off, and there is no All pages view (owner's decisions, for now).
+- **Text** is in the font browsers show for the web viewer's CSS: on macOS the system's San
+  Francisco, with its own spacing and optical sizes, elsewhere the bundled Noto Sans. Designs on
+  the board never use a system font.
 - **Copy link** gives the web viewer's address of a node: on the external server, or on this
   app's own port while MCP is on. The app serves no web viewer, so there the link only names the
   node for an agent.
@@ -99,7 +104,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and follows open projects. The UI thread never waits for I/O.
 - `tab`, `board`: one project without GPU or window types. The loader computes frames on the UI
   thread for at most 8 ms per redraw, reusing every frame whose content digest is unchanged. The
-  board layout is a port of `web/src/scene/frameLayout.ts`, checked against boards computed by it.
+  board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
+  `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
   the winit window. `layers` holds the open rows of the layers card, `covers` and `recent` what the
   library shows, `login` the login item. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
