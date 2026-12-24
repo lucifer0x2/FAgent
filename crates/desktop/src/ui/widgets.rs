@@ -160,8 +160,14 @@ pub fn hit(
     name: &str,
 ) -> Response {
     let id: Id = ui.scope_id().with(("hit", salt));
+    hit_as(ui, rect, id, Sense::click(), role, name)
+}
+
+/// [`hit`] with its own ID and sense: one of many rows takes clicks without a stop for the Tab
+/// key.
+pub fn hit_as(ui: &Ui, rect: Rect, id: Id, sense: Sense, role: Role, name: &str) -> Response {
     let enabled = ui.is_enabled();
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, sense);
     response.widget_info(|| WidgetInfo::labeled(role, enabled, name));
     if response.has_focus() {
         let ring = Stroke::new(2.0, theme::ACCENT.gamma_multiply(0.6));

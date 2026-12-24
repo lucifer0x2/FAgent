@@ -12,10 +12,13 @@ use egui::{pos2, vec2, Align, Color32, Id, Pos2, Rect, Shadow, Stroke, StrokeKin
 use sheet::Sheet;
 use std::{sync::Arc, time::Duration};
 
+mod flow;
 mod head;
 mod link;
 mod motion;
+mod rows;
 mod sheet;
+mod swatch;
 mod value;
 mod view;
 
@@ -229,3 +232,6 @@ fn just_copied(ui: &Ui, control: Id) -> bool {
     }
     left > 0.0
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,18 +1,54 @@
 //! Authored values as one short line. A token or style shows its name; what it stands for is
-//! in the note.
+//! in the note, and is what a click copies.
 use crate::board::Registry;
 use serde_json::Value;
 
-/// A value, and more about it for whoever points at it.
+/// A value as its row says it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     pub text: String,
+    /// The value itself where `text` is a name for it or leaves a part out, such as the alpha.
+    pub value: Option<String>,
+    /// More about it for whoever points at it.
     pub note: Option<String>,
+}
+
+impl Shown {
+    /// What a click on its row copies. A token's or style's name means nothing outside the
+    /// project, so it is the value where that is known.
+    pub fn copied(&self) -> &str {
+        self.value.as_deref().unwrap_or(&self.text)
+    }
+
+    /// All of it in one line: a name with its value.
+    pub fn spelled(&self) -> String {
+        match &self.value {
+            Some(value) if !value.starts_with(&self.text) => format!("{} ({value})", self.text),
+            _ => self.copied().to_owned(),
+        }
+    }
+
+    /// Several values as one, followed by their unit.
+    pub fn list(parts: &[Self], unit: &str) -> Self {
+        let line = |parts: Vec<&str>| parts.join(", ") + unit;
+        let text = line(parts.iter().map(|part| &*part.text).collect());
+        let value = line(parts.iter().map(Self::copied).collect());
+        let mut notes: Vec<_> = parts.iter().filter_map(|part| part.note.clone()).collect();
+        notes.dedup();
+        Self {
+            value: (value != text).then_some(value),
+            text,
+            note: (!notes.is_empty()).then(|| notes.join("\n")),
+        }
+    }
 }
 
 impl From<String> for Shown {
     fn from(text: String) -> Self {
-        Self { text, note: None }
+        Self {
+            text,
+            ..Self::default()
+        }
     }
 }
 
@@ -26,10 +62,9 @@ impl From<&str> for Shown {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paint {
     pub swatch: Option<Swatch>,
-    pub text: String,
+    pub shown: Shown,
     /// The alpha of one color.
     pub opacity: Option<String>,
-    pub note: Option<String>,
 }
 
 pub type Rgba = [u8; 4];
@@ -74,12 +109,7 @@ impl Values<'_> {
         };
         let shown: Option<Vec<_>> = list.iter().map(|value| self.number(value, "")).collect();
         let shown = shown.filter(|shown| !shown.is_empty())?;
-        let notes: Vec<_> = shown.iter().filter_map(|part| part.note.clone()).collect();
-        let parts: Vec<_> = shown.iter().map(|part| part.text.as_str()).collect();
-        Some(Shown {
-            text: parts.join(", ") + " px",
-            note: (!notes.is_empty()).then(|| notes.join("\n")),
-        })
+        Some(Shown::list(&shown, " px"))
     }
 
     fn token(&self, value: &Value, show: impl Fn(&Value) -> Option<String>) -> Option<Shown> {
@@ -90,7 +120,8 @@ impl Values<'_> {
         let literal = self.registry.literal(id, self.theme).and_then(show);
         Some(Shown {
             text: name.to_owned(),
-            note: literal.map(|literal| format!("{name} = {literal}")),
+            note: literal.as_ref().map(|value| format!("{name} = {value}")),
+            value: literal,
         })
     }
 
@@ -106,26 +137,39 @@ impl Values<'_> {
         let color = self.color(value);
         let Some(name) = name else {
             let color = color?;
+            let [r, g, b, a] = color;
             return Some(Paint {
                 swatch: Some(Swatch::Solid(color)),
-                text: hex(color),
+                shown: Shown {
+                    text: hex([r, g, b, 255]),
+                    value: (a < 255).then(|| hex(color)),
+                    note: None,
+                },
                 opacity: Some(alpha(color)),
-                note: None,
             });
         };
         // A style may be a gradient, which it shows under its own name.
         let style = reference(value, "styleId").and_then(|id| self.registry.style(id));
         let gradient = style.and_then(|style| self.gradient(&style.value));
-        let (swatch, meaning) = match (color, gradient) {
-            (Some(color), _) => (Some(Swatch::Solid(color)), Some(hex(color))),
-            (None, Some(gradient)) => (gradient.swatch, gradient.note),
-            (None, None) => (None, None),
+        let (swatch, value, meaning) = match (color, gradient) {
+            (Some(color), _) => {
+                let value = hex(color);
+                (Some(Swatch::Solid(color)), Some(value.clone()), Some(value))
+            }
+            (None, Some(gradient)) => {
+                let Shown { value, note, .. } = gradient.shown;
+                (gradient.swatch, value, note)
+            }
+            (None, None) => (None, None, None),
         };
         Some(Paint {
             swatch,
-            text: name.to_owned(),
+            shown: Shown {
+                text: name.to_owned(),
+                value,
+                note: meaning.map(|meaning| format!("{name} = {meaning}")),
+            },
             opacity: color.map(alpha),
-            note: meaning.map(|meaning| format!("{name} = {meaning}")),
         })
     }
 
@@ -133,21 +177,27 @@ impl Values<'_> {
         let kind = value.get("type")?.as_str()?;
         let stops = value.get("stops")?.as_array()?;
         let mut colors = Vec::with_capacity(stops.len());
-        let mut lines = Vec::with_capacity(stops.len());
+        let (mut values, mut notes) = (Vec::new(), Vec::new());
         for stop in stops {
             let (at, color) = (stop.get(0)?.as_f64()?, stop.get(1)?);
-            let shown = self.paint(color)?;
-            lines.push(format!("{}% {}", decimal(at * 100.0), shown.text));
+            let shown = self.paint(color)?.shown;
+            let place = decimal(at * 100.0);
+            values.push(format!("{place}% {}", shown.copied()));
+            notes.push(format!("{place}% {}", shown.spelled()));
             colors.push((at as f32, self.color(color)?));
         }
         let angle = value.get("angle").and_then(Value::as_f64);
         let turn = angle.map_or(String::new(), |angle| format!(" {}°", decimal(angle)));
-        let kind = words(kind);
+        let text = format!("{} gradient", words(kind));
+        let whole = |stops: Vec<String>| Some(format!("{text}{turn}: {}", stops.join(", ")));
         Some(Paint {
             swatch: Some(Swatch::Gradient(colors)),
-            text: format!("{kind} gradient"),
+            shown: Shown {
+                value: whole(values),
+                note: whole(notes),
+                text,
+            },
             opacity: None,
-            note: Some(format!("{kind} gradient{turn}: {}", lines.join(", "))),
         })
     }
 
@@ -206,8 +256,13 @@ fn parse_hex(text: &str) -> Option<Rgba> {
     Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?])
 }
 
-fn hex([r, g, b, _]: Rgba) -> String {
-    format!("#{r:02X}{g:02X}{b:02X}")
+/// With the alpha only where there is one.
+fn hex([r, g, b, a]: Rgba) -> String {
+    let color = format!("#{r:02X}{g:02X}{b:02X}");
+    match a {
+        255 => color,
+        _ => format!("{color}{a:02X}"),
+    }
 }
 
 fn alpha([.., a]: Rgba) -> String {
@@ -251,11 +306,16 @@ mod tests {
         assert_eq!(size(json!({"other":1})), None, "nothing is guessed");
         let token = values.size(&json!({"tokenId":"t1"})).unwrap();
         assert_eq!(token.text, "space/4");
-        assert_eq!(token.note.unwrap(), "space/4 = 16 px");
+        assert_eq!(token.note.as_deref(), Some("space/4 = 16 px"));
+        assert_eq!(token.copied(), "16 px");
         let gone = values.size(&json!({"tokenId":"gone"})).unwrap();
-        assert_eq!((gone.text.as_str(), gone.note), ("gone", None));
+        assert_eq!((gone.copied(), &gone.note), ("gone", &None));
         let sides = values.pixels(&json!([8, {"tokenId":"t1"}])).unwrap();
-        assert_eq!(sides.text, "8, space/4 px");
+        assert_eq!(
+            (&*sides.text, sides.copied()),
+            ("8, space/4 px", "8, 16 px")
+        );
+        assert_eq!(sides.spelled(), "8, space/4 px (8, 16 px)");
         assert_eq!(values.percent(&json!(0.125)).unwrap().text, "12.5%");
         assert_eq!(decimal(-0.001), "0");
     }
@@ -268,23 +328,27 @@ mod tests {
             theme,
         };
         let paint = values("default").paint(&json!("#fafbf680")).unwrap();
-        assert_eq!(paint.text, "#FAFBF6");
+        assert_eq!(paint.shown.text, "#FAFBF6");
+        assert_eq!(paint.shown.copied(), "#FAFBF680");
         assert_eq!(paint.opacity.unwrap(), "50%");
         assert_eq!(paint.swatch, Some(Swatch::Solid([0xfa, 0xfb, 0xf6, 0x80])));
-        for (theme, note, opacity) in [
-            ("default", "Ink = #111111", "100%"),
-            ("dark", "Ink = #EEEEEE", "50%"),
-        ] {
+        for (theme, value, opacity) in
+            [("default", "#111111", "100%"), ("dark", "#EEEEEE80", "50%")]
+        {
             let paint = values(theme).paint(&json!({"tokenId":"t2"})).unwrap();
-            assert_eq!(paint.text, "Ink");
-            assert_eq!(paint.note.unwrap(), note);
+            assert_eq!((&*paint.shown.text, paint.shown.copied()), ("Ink", value));
+            assert_eq!(paint.shown.note.unwrap(), format!("Ink = {value}"));
             assert_eq!(paint.opacity.unwrap(), opacity);
         }
         let paint = values("default").paint(&json!({"styleId":"s1"})).unwrap();
-        assert_eq!(paint.text, "Sky");
+        assert_eq!(paint.shown.text, "Sky");
         assert_eq!(
-            paint.note.unwrap(),
-            "Sky = Linear gradient: 0% #FFFFFF, 100% Ink"
+            paint.shown.copied(),
+            "Linear gradient: 0% #FFFFFF, 100% #111111"
+        );
+        assert_eq!(
+            paint.shown.note.unwrap(),
+            "Sky = Linear gradient: 0% #FFFFFF, 100% Ink (#111111)"
         );
         let stops = vec![(0.0, [255; 4]), (1.0, [0x11, 0x11, 0x11, 255])];
         assert_eq!(paint.swatch, Some(Swatch::Gradient(stops)));
