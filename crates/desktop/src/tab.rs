@@ -245,6 +245,15 @@ impl Tab {
         }
     }
 
+    /// What failed while the connection was lost is asked for again once it is back.
+    pub fn set_live(&mut self, live: Live) {
+        let back = self.live != Live::On && live == Live::On;
+        self.live = live;
+        if back && self.loader.retry_failed() {
+            self.load_page();
+        }
+    }
+
     pub fn take_requests(&mut self) -> Vec<Resource> {
         self.loader.take_requests()
     }

@@ -5,7 +5,7 @@
 //! model stays what the board shows, so a pan can draw more of it (`render::board`).
 //! What it needs is asked for through [`Loader::take_requests`] and answered by the host.
 use super::FrameSpec;
-use fagent_engine_wasm::Model;
+use fagent_engine_wasm::{AssetRef, Model};
 use fagent_paint_vello::Image;
 use serde::Deserialize;
 use serde_json::json;
@@ -41,7 +41,7 @@ enum State {
 
 enum Step {
     Frame(FrameSpec),
-    /// Computed and staged in the model; its images are still loading.
+    /// In the model, staged or shown already; its images are still loading.
     Staged(FrameSpec),
 }
 
@@ -98,9 +98,12 @@ impl Loader {
         self.errors.clear();
     }
 
-    /// Asks for failed resources again at the next [`Loader::begin`].
-    pub fn retry_failed(&mut self) {
+    /// Asks for failed resources again at the next [`Loader::begin`]. Returns whether there are
+    /// any.
+    pub fn retry_failed(&mut self) -> bool {
+        let before = self.resources.len();
         self.resources.retain(|_, state| *state != State::Failed);
+        self.resources.len() < before
     }
 
     /// Work that `run` can do now or soon (not only waiting for resources).
@@ -152,6 +155,10 @@ impl Loader {
     }
 
     fn arrived(&mut self, resource: Resource, loaded: bool) {
+        // A closed tab of this project may have asked for it.
+        if !loaded && self.resources.get(&resource) != Some(&State::Requested) {
+            return;
+        }
         for (_, needs) in &mut self.waiting {
             needs.retain(|need| *need != resource);
         }
@@ -202,6 +209,14 @@ impl Loader {
         let revision = self.revision;
         let digest = digest(model, revision, &frame);
         if model.reuse(&frame.id, &digest, revision) {
+            // It may be shown without an image that failed to load.
+            let images = model
+                .frame(&frame.id)
+                .map(|shown| &shown.summary.assets[..]);
+            let needs = self.need(manifests(images.unwrap_or_default()));
+            if !needs.is_empty() {
+                self.waiting.push((Step::Staged(frame), needs));
+            }
             return Ok(());
         }
         let message = |error: fagent_storage::StorageError| error.message;
@@ -224,12 +239,7 @@ impl Loader {
         let summary = model
             .compute(revision, &frame.id, frame.width, frame.height, &digest)
             .map_err(message)?;
-        let images = summary
-            .assets
-            .into_iter()
-            .map(|asset| (ResourceKind::Image, asset.id, asset.hash))
-            .collect();
-        let needs = self.need(images);
+        let needs = self.need(manifests(&summary.assets));
         if needs.is_empty() {
             self.ready.push(frame);
         } else {
@@ -266,9 +276,8 @@ impl Loader {
             model.add_image(&id, image);
         }
         for frame in self.ready.drain(..) {
-            if !model.commit(&frame.id) {
-                continue;
-            }
+            // Without a staged scene the frame is there already and got an image.
+            model.commit(&frame.id);
             pass.shown += 1;
             if !frame.hug {
                 continue;
@@ -279,6 +288,11 @@ impl Loader {
             }
         }
     }
+}
+
+fn manifests(images: &[AssetRef]) -> Vec<(ResourceKind, String, String)> {
+    let manifest = |image: &AssetRef| (ResourceKind::Image, image.id.clone(), image.hash.clone());
+    images.iter().map(manifest).collect()
 }
 
 /// The frame's content digest, or an empty one (never reused) when it has none.
