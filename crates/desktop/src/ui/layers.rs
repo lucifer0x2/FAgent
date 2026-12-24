@@ -5,7 +5,7 @@ use super::{
     theme,
     widgets::{self, bold, regular},
 };
-use crate::{board::Node, layers::Row, tab::Tab};
+use crate::{layers::Row, tab::Tab};
 use egui::{
     pos2, vec2, Align, Color32, EventFilter, Id, Key, Modifiers, Painter, Rect, Response, Role,
     Sense, Stroke, StrokeKind, WidgetInfo,
@@ -212,7 +212,13 @@ fn row(ui: &mut egui::Ui, card: Rect, rect: Rect, index: usize, tab: &Tab) -> Op
     }
     let left = left + CHEVRON + GAP;
     let center = pos2(left + GLYPH / 2.0, rect.center().y);
-    widgets::icon(&painter, center, icon(node), GLYPH, shade(glyph));
+    widgets::icon(
+        &painter,
+        center,
+        Icon::of_kind(&node.kind),
+        GLYPH,
+        shade(glyph),
+    );
     let style = match selected {
         true => bold(TEXT, shade(ink)),
         false => regular(TEXT, shade(ink)),
@@ -256,16 +262,6 @@ fn describe(
         let verb = if layer.open { "Close" } else { "Open" };
         disclosure
             .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{verb} {name}")));
-    }
-}
-
-fn icon(node: &Node) -> Icon {
-    match node.kind.as_str() {
-        "frame" | "group" => Icon::Tag,
-        "text" => Icon::Title,
-        // Four parts of one shape, as design tools mark a component.
-        "instance" => Icon::GridView,
-        _ => Icon::CropSquare,
     }
 }
 

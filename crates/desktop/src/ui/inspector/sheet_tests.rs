@@ -53,9 +53,12 @@ fn lines(rows: &[Row]) -> Vec<String> {
         Row::Value { label, value } => format!("{label}={}", value.text),
         Row::Paint { label, paint } => {
             let opacity = paint.opacity.as_deref().unwrap_or("-");
-            format!("{label}={} {opacity}", paint.text)
+            format!("{label}={} {opacity}", paint.shown.text)
         }
-        Row::Change { label, steps, .. } => format!("{label}={}", steps.join(">")),
+        Row::Change { label, steps, .. } => {
+            let steps: Vec<_> = steps.iter().map(|step| &*step.text).collect();
+            format!("{label}={}", steps.join(">"))
+        }
         Row::Block { label, text, .. } => format!("{}={text}", label.as_deref().unwrap_or("")),
     };
     rows.iter().map(line).collect()

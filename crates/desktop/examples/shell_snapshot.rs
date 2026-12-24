@@ -2,7 +2,7 @@
 //! projects in a temporary data root, saved as PNG files to look at. It opens no window, no
 //! tray and no server.
 //!
-//! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [name…]`
+//! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [--1x] [name…]`
 mod support;
 
 use fagent_desktop::{
@@ -20,14 +20,15 @@ use fagent_desktop::{
 use fagent_storage::Store;
 use std::{
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 const POINTS: [f32; 2] = [1440.0, 900.0];
 /// The smallest window.
 const SMALLEST: [f32; 2] = [980.0, 600.0];
-const SCALE: f32 = 2.0;
+/// Pixels per point: 2, or 1 with `--1x`.
+static SCALE: OnceLock<f32> = OnceLock::new();
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// The smallest window the app allows.
@@ -110,7 +111,7 @@ impl Window {
             ..Default::default()
         };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-        viewport.native_pixels_per_point = Some(SCALE);
+        viewport.native_pixels_per_point = Some(scale());
         let renderer = self.gpu.describe();
         let board = self.painter.board();
         let mut actions = Vec::new();
@@ -120,15 +121,15 @@ impl Window {
         });
         if let Some(canvas) = canvas {
             let screen = (self.target.width(), self.target.height());
-            let scale = f64::from(SCALE);
+            let scale = f64::from(scale());
             self.core
                 .draw_board(&self.gpu, &mut self.painter, canvas, scale, screen);
         }
-        let jobs = self.context.tessellate(output.shapes, SCALE);
+        let jobs = self.context.tessellate(output.shapes, scale());
         self.painter.textures(&self.gpu, &output.textures_delta);
         let view = self.target.create_view(&Default::default());
         let size = [self.target.width(), self.target.height()];
-        self.painter.paint(&self.gpu, &view, size, &jobs, SCALE);
+        self.painter.paint(&self.gpu, &view, size, &jobs, scale());
         self.painter.free_textures(output.textures_delta);
         for action in actions {
             self.core.act(action, Some(&mut self.painter));
@@ -154,20 +155,30 @@ impl Window {
         self.frame();
     }
 
-    /// Clicks the control with this accessible name.
+    /// Clicks the control with this accessible name, or the first that starts with it.
     fn press(&mut self, name: &str) {
+        let at = self.find(name);
+        self.click(at.x, at.y);
+    }
+
+    /// Moves the pointer there and leaves it.
+    fn point_at(&mut self, name: &str) {
+        let at = self.find(name);
+        self.events.push(egui::Event::PointerMoved(at));
+    }
+
+    /// The middle of a control.
+    fn find(&mut self, name: &str) -> egui::Pos2 {
         self.frame();
         self.frame();
         let tree = self.tree.as_ref().expect("an accessibility tree");
-        let named = tree.nodes.iter().map(|(_, node)| node);
-        let found = named
-            .filter(|node| node.label() == Some(name))
-            .find_map(|node| node.bounds());
+        let named = |fits: &dyn Fn(&str) -> bool| {
+            let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+            nodes.find_map(|node| node.bounds().filter(|_| node.label().is_some_and(fits)))
+        };
+        let found = named(&|label| label == name).or_else(|| named(&|l| l.starts_with(name)));
         let at = found.unwrap_or_else(|| panic!("no control named {name:?}"));
-        self.click(
-            ((at.x0 + at.x1) / 2.0) as f32,
-            ((at.y0 + at.y1) / 2.0) as f32,
-        );
+        egui::pos2((at.x0 + at.x1) as f32, (at.y0 + at.y1) as f32) / 2.0
     }
 
     /// Opens the settings page on `settings` instead of the running ones.
@@ -264,12 +275,16 @@ impl Window {
     }
 }
 
+fn scale() -> f32 {
+    *SCALE.get_or_init(|| 2.0)
+}
+
 fn target(gpu: &Gpu, [width, height]: [f32; 2]) -> wgpu::Texture {
     gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("snapshot"),
         size: wgpu::Extent3d {
-            width: (width * SCALE) as u32,
-            height: (height * SCALE) as u32,
+            width: (width * scale()) as u32,
+            height: (height * scale()) as u32,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -296,6 +311,8 @@ const SHOTS: &[&str] = &[
     "zoom-menu",
     "inspector-text",
     "inspector-paint",
+    "inspector-names",
+    "inspector-copied",
     "inspector-hidden",
     "layers",
     "frames",
@@ -319,9 +336,13 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let out = PathBuf::from(
         args.next()
-            .expect("usage: shell_snapshot <directory> [name…]"),
+            .expect("usage: shell_snapshot <directory> [--1x] [name…]"),
     );
-    let names: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
+    let mut names: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
+    if let Some(at) = names.iter().position(|name| name == "--1x") {
+        names.remove(at);
+        SCALE.set(1.0).unwrap();
+    }
     assert!(
         names.iter().all(|name| SHOTS.contains(&name.as_str())),
         "the names are {SHOTS:?}"
@@ -372,6 +393,9 @@ fn main() {
         window.core.quit();
     }
 
+    if wanted("inspector-names") || wanted("inspector-copied") {
+        token_names(&dir.path().join("tokens"), &wanted, &path);
+    }
     if wanted("library-long") {
         long_library(&dir.path().join("long"), path("library-long"));
     }
@@ -553,6 +577,41 @@ fn opened_before(root: &Path, settings: &Settings) -> Recent {
         recent.opened(&connection, &project.project_id, now - age);
     }
     recent
+}
+
+/// Token and style names that are longer than their rows: a row pointed at, and one just copied
+/// with the pointer on another.
+fn token_names(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
+    let root = dir.join("data");
+    support::tokens(&Store::open(&root).unwrap().into());
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::open(&dir.join("config"), settings);
+    window.until("the database opens", listed);
+    let project = window.core.projects().unwrap().as_ref().unwrap()[0].clone();
+    window.core.open(project);
+    window.until("the board loads", loaded);
+    let tab = window.core.active.unwrap();
+    // Opens the frame in the layers card, which shows an icon for each kind of node.
+    window.core.tabs[tab].select(Some("swatch".into()));
+    window.frame();
+    window.core.tabs[tab].select(Some("card".into()));
+    for (name, press, over) in [
+        ("inspector-names", None, "Copy Fill"),
+        ("inspector-copied", Some("Copy Fill"), "Copy Stroke"),
+    ] {
+        if !wanted(name) {
+            continue;
+        }
+        if let Some(press) = press {
+            window.press(press);
+        }
+        window.point_at(over);
+        window.save(path(name));
+    }
+    window.core.quit();
 }
 
 /// Many projects without frames in the smallest window, scrolled by a part of a row.
