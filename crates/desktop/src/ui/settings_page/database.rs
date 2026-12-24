@@ -52,7 +52,7 @@ pub fn show(
     let browse = control(take_right(&mut row, SMALL_BUTTON, GAP));
     let mut name = "Data folder";
     if postgres {
-        let schema = Rect::from_min_size(row.min, vec2(row.width() * 0.3, FIELD));
+        let schema = Rect::from_min_size(row.min, vec2(row.width() * 0.34, FIELD));
         row.min.x = schema.right() + GAP;
         let value = &mut form.settings.postgres.schema;
         changed |= field(ui, schema, "Schema", value, Field::default()).changed();

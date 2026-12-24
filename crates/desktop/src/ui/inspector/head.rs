@@ -65,7 +65,7 @@ pub(super) fn show(
         glyph: Icon::Link,
         size: 16.0,
         gap: 5.0,
-        room: 56.0,
+        room: 62.0,
         soft: true,
         busy: false,
     };

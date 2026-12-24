@@ -4,12 +4,7 @@
 //! `form` holds the copy, `connection`, `database` and `startup` are the cards, `footer` has
 //! Cancel and Apply, and `parts` what the cards share.
 use super::{theme, widgets::bold, Action, Shell};
-use egui::{
-    pos2,
-    text::{LayoutJob, LayoutSection},
-    vec2, Align, Galley, Rect, ScrollArea, Sense, Ui,
-};
-use std::sync::Arc;
+use egui::{pos2, text::LayoutJob, vec2, Align, Rect, ScrollArea, Sense, Ui};
 
 mod connection;
 mod database;
@@ -85,7 +80,9 @@ fn cards(
 ) -> f32 {
     use crate::settings::Mode;
     let heading = Rect::from_min_size(at + vec2(0.0, TOP), vec2(width, HEADING));
-    parts::text(ui, heading, title(ui));
+    let style = bold(28.0, theme::INK).spacing(-0.6);
+    let title = LayoutJob::single_section("Settings".into(), style.format());
+    parts::text(ui, heading, ui.painter().layout_job(title));
     if form.scroll == Some(Section::Connection) {
         form.scroll = None;
         let top = Rect::from_min_size(at, vec2(width, 1.0));
@@ -97,21 +94,6 @@ fn cards(
         card = database::show(ui, below(card), width, form, shell, actions);
     }
     startup::show(ui, below(card), width, form).bottom()
-}
-
-/// "Settings" without the font's `tti` ligature, which the design's letter spacing turns off.
-fn title(ui: &Ui) -> Arc<Galley> {
-    let format = bold(28.0, theme::INK).spacing(-0.6).format();
-    let mut job = LayoutJob::single_section("Settings".into(), format.clone());
-    // Glyphs join only within one section.
-    job.sections = [0..3, 3..4, 4..8]
-        .map(|range| LayoutSection {
-            leading_space: 0.0,
-            byte_range: range.start.into()..range.end.into(),
-            format: format.clone(),
-        })
-        .into();
-    ui.painter().layout_job(job)
 }
 
 /// Brings a control into view when the keyboard moves the focus to it.

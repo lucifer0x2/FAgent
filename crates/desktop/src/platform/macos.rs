@@ -1,16 +1,55 @@
 //! macOS: the `Accessory` activation policy while the window is hidden (no Dock icon, the
-//! menu-bar item stays), `Regular` again when it is shown; and the window's own title bar, over
-//! which the app draws its tab bar.
+//! menu-bar item stays), `Regular` again when it is shown; the window's own title bar, over which
+//! the app draws its tab bar; and the system's font.
+use egui::epaint::text::Blob;
+use memmap2::Mmap;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSView, NSWindow, NSWindowButton,
 };
+use std::{fs::File, sync::Arc};
 use winit::{
     event_loop::EventLoopBuilder,
     platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, WindowAttributesExtMacOS},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{Window, WindowAttributes},
 };
+
+/// San Francisco, which browsers show for `-apple-system`: a variable font with weights and
+/// optical sizes. Mapped, not read: it has 8 MB, of which the UI needs a few glyphs.
+pub fn ui_font() -> Option<Blob> {
+    let file = File::open("/System/Library/Fonts/SFNS.ttf").ok()?;
+    // SAFETY: the file is on the sealed, read-only system volume, so nothing changes it.
+    let font = unsafe { Mmap::map(&file) }.ok()?;
+    Some(Arc::new(font))
+}
+
+/// The space between letters that San Francisco asks for at a size, in points: its `trak` table,
+/// which the system and browsers apply and egui does not.
+pub fn ui_tracking(size: f32) -> f32 {
+    // Size and 1/2048 em.
+    const TRACK: [(f32, f32); 12] = [
+        (10.0, 24.0),
+        (11.0, 12.0),
+        (12.0, 0.0),
+        (13.0, -12.0),
+        (14.0, -22.0),
+        (15.0, -32.0),
+        (16.0, -40.0),
+        (17.0, -52.0),
+        (20.0, -46.0),
+        (22.0, -24.0),
+        (24.0, 6.0),
+        (28.0, 28.0),
+    ];
+    let above = TRACK.partition_point(|entry| entry.0 < size);
+    let units = match (above.checked_sub(1).map(|i| TRACK[i]), TRACK.get(above)) {
+        (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (size - a.0) / (b.0 - a.0),
+        (Some(end), None) => end.1,
+        (None, _) => TRACK[0].1,
+    };
+    units / 2048.0 * size
+}
 
 /// Starts without a Dock icon and without taking the focus from the app in front.
 pub fn start_hidden<T>(builder: &mut EventLoopBuilder<T>) {

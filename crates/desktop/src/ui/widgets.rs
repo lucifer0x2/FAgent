@@ -1,8 +1,9 @@
 //! The controls the design repeats, painted at exact rectangles. Every control that reacts goes
 //! through [`hit`], which gives it an accessible name, keyboard focus and a hand cursor.
 use super::{fonts, icons::Icon, theme};
+use crate::platform;
 use egui::{
-    epaint::RectShape,
+    epaint::{text::VariationCoords, RectShape},
     pos2,
     text::{LayoutJob, TextWrapping},
     vec2, Align, Color32, CornerRadius, FontId, Galley, Id, Painter, Pos2, Rect, Response, Role,
@@ -14,6 +15,7 @@ use egui::{
 pub struct Type {
     font: FontId,
     color: Color32,
+    /// Besides what the font asks for at this size.
     spacing: f32,
 }
 
@@ -43,8 +45,11 @@ impl Type {
     }
 
     pub fn format(&self) -> TextFormat {
+        let size = self.font.size;
         TextFormat {
-            extra_letter_spacing: self.spacing,
+            extra_letter_spacing: self.spacing + platform::ui_tracking(size),
+            // The cut of the letters for this size, in fonts that have it.
+            coords: VariationCoords::new([("opsz", size)]),
             ..TextFormat::simple(self.font.clone(), self.color)
         }
     }
