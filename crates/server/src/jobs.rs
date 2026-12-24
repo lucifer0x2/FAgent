@@ -25,9 +25,10 @@ mod wait;
 use crate::{
     error::{ApiError, Result},
     state::Config,
+    text_diagnostics::Warnings,
 };
+use admission::Reuse;
 pub use export::{ExportSetting, ExportSpec};
-pub(crate) use export_store::ExportFile;
 pub use export_store::ExportRetention;
 use fagent_storage::{Snapshot, Storage};
 use queue::{Priority, Queue};
@@ -63,12 +64,16 @@ pub struct SceneRequest {
 }
 struct Entry {
     key: String,
+    /// `Prepared::scene`: jobs with the same value compute the same scene.
+    scene: String,
     value: Value,
     png: Option<Vec<u8>>,
     /// A requested render created or reused this job, so a caller may still read it by ID.
     requested: bool,
     /// A finished export's files until `record` publishes them to `Table::exports`.
     files: Vec<export::StoredFile>,
+    /// Warnings about a finished export's node: its record keeps no scene to find them in.
+    warnings: Option<Warnings>,
 }
 /// Job records and the queue share one lock, so a queued job always has its record.
 #[derive(Default)]
@@ -121,7 +126,7 @@ impl Jobs {
         jobs
     }
     pub async fn enqueue(&self, snapshot: Snapshot, request: SceneRequest) -> Result<Value> {
-        self.enqueue_inner(snapshot, request, true, Priority::Direct, None)
+        self.enqueue_inner(snapshot, request, Reuse::Clean, Priority::Direct, None)
             .await
     }
     /// A requested export of one node, laid out in its root frame (`request`) at scale 1.
@@ -132,30 +137,36 @@ impl Jobs {
         request: SceneRequest,
         spec: ExportSpec,
     ) -> Result<Value> {
-        self.enqueue_inner(snapshot, request, true, Priority::Direct, Some(spec))
-            .await
+        self.enqueue_inner(
+            snapshot,
+            request,
+            Reuse::Clean,
+            Priority::Direct,
+            Some(spec),
+        )
+        .await
     }
     async fn enqueue_inner(
         &self,
         snapshot: Snapshot,
         request: SceneRequest,
-        retry: bool,
+        reuse: Reuse,
         priority: Priority,
         export: Option<ExportSpec>,
     ) -> Result<Value> {
         let prepared = prepared::Prepared::new(&snapshot, request, &self.config, export)?;
-        self.admit_one(prepared, retry, priority).await
+        self.admit_one(prepared, reuse, priority).await
     }
     async fn admit_one(
         &self,
         prepared: prepared::Prepared,
-        retry: bool,
+        reuse: Reuse,
         priority: Priority,
     ) -> Result<Value> {
         let mut guard = self.table.lock().await;
         self.check_running()?;
         guard.expire_exports();
-        let value = guard.admit(prepared, retry, priority)?;
+        let value = guard.admit(prepared, reuse, priority)?;
         drop(guard);
         // Full means a ring is already pending; the loop drains the queue on it.
         let _ = self.doorbell.try_send(());
@@ -178,6 +189,15 @@ impl Jobs {
         table
             .owner(id)
             .ok_or_else(|| ApiError::new("JOB_NOT_FOUND", "Render job is unavailable"))
+    }
+    /// Warnings about what the PNG of ready job `id` shows, node `node_id`; `None` when the
+    /// record is gone.
+    pub(crate) async fn warnings(&self, id: &str, node_id: &str) -> Option<Warnings> {
+        let table = self.table.lock().await;
+        let entry = table.entries.iter().find(|e| e.value["jobId"] == id)?;
+        let scene = entry.value.get("scene");
+        let found = || scene.map(|scene| crate::text_diagnostics::warnings(scene, node_id));
+        entry.warnings.clone().or_else(found)
     }
     pub async fn image(&self, id: &str) -> Result<Vec<u8>> {
         let table = self.table.lock().await;

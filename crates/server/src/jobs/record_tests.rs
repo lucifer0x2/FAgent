@@ -9,6 +9,7 @@ fn ready(export: bool) -> Entry {
     }
     Entry {
         key: "key".into(),
+        scene: "scene".into(),
         value,
         requested: true,
         png: Some(vec![1]),
@@ -16,6 +17,7 @@ fn ready(export: bool) -> Entry {
             meta: json!({}),
             bytes: vec![2],
         }],
+        warnings: None,
     }
 }
 

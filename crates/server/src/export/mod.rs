@@ -13,6 +13,7 @@ pub(crate) use http::create;
 pub(crate) use preview::call;
 use serde::Deserialize;
 use serde_json::{json, Value};
+pub(crate) use source::Source;
 use std::time::Duration;
 use tokio::time::Instant;
 

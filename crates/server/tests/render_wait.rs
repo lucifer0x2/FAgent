@@ -1,4 +1,4 @@
-//! `render_frame {jobId, waitMs}`: bounded wait for a job to leave `pending`. A deterministic
+//! `render_frame` `waitMs`, on a poll or on the enqueue: bounded wait for a job to leave `pending`. A deterministic
 //! protocol process stands in for Chromium so each outcome (ready, failed, still pending) is
 //! controlled; real rendering is exercised in render.rs.
 #[allow(dead_code)] // `start`, `get` and `wait_job` are unused here.
@@ -152,8 +152,63 @@ async fn waiting_holds_no_storage_and_ends_on_shutdown() {
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
+fn frame(p: &str, width: u32) -> Value {
+    json!({"projectId":p,"revision":1,"frameId":"frame","viewport":{"width":width,"height":200}})
+}
+
 #[tokio::test]
-async fn wait_ms_is_bounded_and_only_for_job_polls() {
+async fn an_enqueue_waits_like_a_poll_of_its_job() {
+    let (_dir, s, p) = server("slow", Duration::from_secs(30)).await;
+    let started = Instant::now();
+    let mut args = frame(&p, 320);
+    args["waitMs"] = json!(10_000);
+    let ready = s.call("render_frame", args.clone()).await;
+    let took = started.elapsed();
+    assert_eq!(ready["status"], "ready", "{ready}");
+    assert!(ready["imageUrl"].is_string(), "{ready}");
+    assert!(took >= Duration::from_millis(500), "{took:?}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    // The record a poll returns, and the job an enqueue without a wait reuses.
+    let (polled, _) = poll(&s, &p, ready["jobId"].as_str().unwrap(), Value::Null).await;
+    assert_eq!(polled, ready);
+    assert_eq!(s.call("render_frame", frame(&p, 320)).await, ready);
+    // `includeScene` still shapes the answer.
+    args["includeScene"] = json!(true);
+    assert!(s.call("render_frame", args).await["scene"].is_object());
+}
+
+#[tokio::test]
+async fn an_enqueue_that_times_out_or_does_not_wait_returns_the_pending_job() {
+    let (_dir, s, p) = server("hang", Duration::from_secs(30)).await;
+    let mut args = frame(&p, 320);
+    args["waitMs"] = json!(300);
+    let started = Instant::now();
+    let pending = s.call("render_frame", args.clone()).await;
+    let took = started.elapsed();
+    assert_eq!(pending["status"], "pending", "{pending}");
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    args["waitMs"] = json!(0);
+    let started = Instant::now();
+    let zero = s.call("render_frame", args).await;
+    assert!(started.elapsed() < Duration::from_millis(250));
+    let absent = s.call("render_frame", frame(&p, 320)).await;
+    assert_eq!(zero.to_string(), absent.to_string());
+    assert_eq!(zero, pending, "the same job");
+}
+
+#[tokio::test]
+async fn an_enqueue_reports_the_failure_it_waited_for() {
+    let (_dir, s, p) = server("hang", Duration::from_millis(600)).await;
+    let mut args = frame(&p, 320);
+    args["waitMs"] = json!(10_000);
+    let failed = s.call("render_frame", args).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["error"]["code"], "JOB_TIMEOUT", "{failed}");
+}
+
+#[tokio::test]
+async fn wait_ms_is_bounded_in_both_modes() {
     let (_dir, s, p) = server("hang", Duration::from_secs(30)).await;
     let job = enqueue(&s, &p).await;
     for wait in [
@@ -173,9 +228,11 @@ async fn wait_ms_is_bounded_and_only_for_job_polls() {
             result["error"]["code"], "INVALID_REQUEST",
             "{wait}: {result}"
         );
+        let mut args = frame(&p, 321);
+        args["waitMs"] = wait.clone();
+        let result = s.call("render_frame", args).await;
+        assert_eq!(result["error"]["code"], "INVALID_REQUEST", "{wait}");
     }
-    let enqueue_with_wait = s.call("render_frame",json!({"projectId":p,"revision":1,"frameId":"frame","viewport":{"width":321,"height":200},"waitMs":100})).await;
-    assert_eq!(enqueue_with_wait["error"]["code"], "INVALID_REQUEST");
     // Another project's job is rejected before any waiting.
     let other = s
         .call("create_project", json!({"slug":"other","name":"Other"}))
