@@ -97,6 +97,30 @@ fn overrides_written_again_or_deleted_are_not_judged() {
 
 /// The operation to correct is the last one that wrote the reference where it stands.
 #[test]
+fn a_merge_on_another_target_keeps_the_overrides_of_a_failed_operation() {
+    let bad = || instance("i3", fill("nope"), json!({"opacity": 2}));
+    let merge = |overrides: Value| update("i3", json!({"overrides": overrides}), true);
+    let other = json!({"m1n": {"opacity": 0.5}});
+    assert_eq!(
+        missing(&[], &[bad(), merge(other.clone())]).0,
+        at(0, "token:nope").0
+    );
+    for later in [
+        json!({"m1n": {"opacity": 0.5}, "m1t": {"fill": null}}),
+        Value::Null,
+    ] {
+        let (found, _) = missing(&[], &[bad(), merge(later.clone())]);
+        assert!(
+            !found.contains(&(0, "token:nope".into())),
+            "{later}: {found:?}"
+        );
+    }
+    let whole = update("i3", json!({"overrides": other}), false);
+    let (found, _) = missing(&[], &[bad(), whole]);
+    assert!(!found.contains(&(0, "token:nope".into())), "{found:?}");
+}
+
+#[test]
 fn the_operation_that_wrote_an_override_is_told() {
     let prefix = [instance("i3", json!({}), json!({}))];
     let failed = || rect("r", "f1", json!({"opacity": 2}));

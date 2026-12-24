@@ -19,6 +19,7 @@ use crate::checks;
 use crate::store::Store;
 use fagent_scene_input::validate::{is_missing, missing_reference};
 use fagent_scene_input::{Operation, Result, StorageError, MAX_FAILURES};
+use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 struct Others<'a> {
@@ -137,6 +138,12 @@ fn place(store: &Store, op: &Operation) -> Place {
     place
 }
 
+/// Whether `a` and `b` have no key in common.
+fn apart(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    let (few, many) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    few.keys().all(|key| !many.contains_key(key))
+}
+
 impl<'a> Others<'a> {
     fn full(&self) -> bool {
         self.found.len() >= MAX_FAILURES
@@ -217,12 +224,26 @@ impl<'a> Others<'a> {
     /// Whether no operation after the failed operation `index` can take away the overrides it
     /// writes on `node`: by writing them again, or by deleting something the node is in.
     fn stays(&self, index: usize, node: &str, place: &Place) -> bool {
+        let written = match &self.ops[index] {
+            Operation::CreateNode { props, .. } | Operation::UpdateNode { props, .. } => {
+                props.get("overrides").and_then(Value::as_object)
+            }
+            _ => None,
+        };
         self.ops[index + 1..].iter().all(|op| match op {
             Operation::DeleteSubtree { id } => !place.is_empty() && !place.contains(id),
             Operation::ReparentNode { id, .. } => !place.contains(id),
             Operation::CreateNode { id, .. } => id != node,
-            Operation::UpdateNode { id, props, .. } => {
-                id != node || props.get("overrides").is_none()
+            Operation::UpdateNode { id, props, merge } => {
+                id != node
+                    || match (props.get("overrides"), written) {
+                        (None, _) => true,
+                        // A merge keeps the overrides of the targets it does not name.
+                        (Some(Value::Object(later)), Some(written)) if *merge => {
+                            apart(written, later)
+                        }
+                        _ => false,
+                    }
             }
             _ => true,
         })
