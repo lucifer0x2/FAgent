@@ -26,6 +26,14 @@ const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
 /// The title bar buttons' distance from the window's edge (macOS).
 const BUTTONS_LEFT: f64 = 20.0;
 
+/// How the app starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Launch {
+    Window,
+    /// In the tray only, until it is opened from there or by a second launch.
+    Hidden,
+}
+
 pub enum UserEvent {
     Backend(Box<Message>),
     Menu(MenuEvent),
@@ -62,6 +70,7 @@ pub struct App {
     window: Option<AppWindow>,
     graphics: Option<Graphics>,
     tray: Option<Tray>,
+    launch: Launch,
     hidden: bool,
     modifiers: ModifiersState,
     /// When egui asked for a later repaint.
@@ -70,8 +79,16 @@ pub struct App {
     failure: Option<String>,
 }
 
+pub fn event_loop(launch: Launch) -> Result<EventLoop<UserEvent>, String> {
+    let mut builder = EventLoop::with_user_event();
+    if launch == Launch::Hidden {
+        platform::start_hidden(&mut builder);
+    }
+    builder.build().map_err(|error| error.to_string())
+}
+
 /// Runs the app until it quits; returns its last state.
-pub fn run(event_loop: EventLoop<UserEvent>, core: Core) -> Result<Core, String> {
+pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Result<Core, String> {
     let proxy = event_loop.create_proxy();
     let menu = proxy.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
@@ -86,6 +103,7 @@ pub fn run(event_loop: EventLoop<UserEvent>, core: Core) -> Result<Core, String>
         window: None,
         graphics: None,
         tray: None,
+        launch,
         hidden: false,
         modifiers: ModifiersState::default(),
         repaint_at: None,
@@ -134,7 +152,6 @@ impl App {
         );
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
-        window.set_visible(true);
         self.graphics = Some(Graphics {
             painter: Painter::new(&gpu, config.format),
             renderer: gpu.describe(),
@@ -146,6 +163,16 @@ impl App {
             config,
             egui,
         });
+        match self.launch {
+            Launch::Hidden if self.tray.is_some() => self.hide(),
+            // Without a tray nothing could open the window.
+            Launch::Hidden => self.show(),
+            Launch::Window => {
+                if let Some(win) = &self.window {
+                    win.window.set_visible(true);
+                }
+            }
+        }
         Ok(())
     }
 

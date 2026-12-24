@@ -374,9 +374,9 @@ impl Worker {
             let (ok, text) = match result {
                 Ok(info) => {
                     let version = info.version.as_deref().unwrap_or("(older version)");
-                    let access = if info.read_only { ", read-only" } else { "" };
+                    let access = if info.read_only { " · Read only" } else { "" };
                     let live = if info.live_updates { "on" } else { "off" };
-                    let text = format!("FAgent {version}{access}, live updates {live}");
+                    let text = format!("FAgent {version}{access} · Live updates {live}");
                     (true, text)
                 }
                 Err(message) => (false, message),

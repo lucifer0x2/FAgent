@@ -15,18 +15,15 @@ mod states;
 mod tests;
 
 const LABEL_HEIGHT: f32 = 19.0;
-/// Between a frame's name and the frame; less when the row above is near, but always clear of
-/// the selection outline.
+/// Between a frame's name and the frame; less when the row above is near.
 const LABEL_GAP: (f32, f32) = (7.0, 13.0);
 /// From the frame's left edge to its name.
 const LABEL_TEXT: f32 = 25.0;
 /// The shortest name worth showing.
 const LABEL_MIN_TEXT: f32 = 24.0;
 
-const OUTLINE: f32 = 2.0;
-/// Between a selected frame, or a node inside one, and its outline.
-const FRAME_GAP: f32 = 4.0;
-const NODE_GAP: f32 = 2.0;
+/// The selection outline, as wide as the web viewer's.
+const OUTLINE: f32 = 1.5;
 
 /// `part` of the board as the camera sees it.
 fn area(board: Rect, part: Rect) -> Area {
@@ -225,8 +222,8 @@ impl Label<'_> {
     }
 }
 
-/// The outline of the selected node, a little off its box. It is square whatever the node's
-/// corners are (owner's decision, 2026-12-24).
+/// The outline of the selected node, on the edge of its box as in the web viewer: no gap, and
+/// square whatever the node's corners are (owner's decision, 2026-12-24).
 fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
     let Some(selected) = tab.selection() else {
         return;
@@ -241,12 +238,9 @@ fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
         return;
     };
     let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
-    let gap = if is_frame { FRAME_GAP } else { NODE_GAP };
-    // A box of a few points must not disappear in its outline.
-    let gap = gap.min(rect.width().max(rect.height()) * 0.1);
     let stroke = Stroke::new(OUTLINE, theme::ACCENT);
     ui.painter_at(canvas)
-        .rect_stroke(rect.expand(gap), 0.0, stroke, StrokeKind::Outside);
+        .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
 }
 
 fn scaled(shape: &Shape, zoom: f64) -> [f32; 4] {

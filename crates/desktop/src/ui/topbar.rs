@@ -185,7 +185,8 @@ fn state(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) 
         let center = gear.center();
         icon(ui.painter(), center, Icon::Settings, 22.0, theme::ACCENT);
         if response.clicked() {
-            actions.push(Action::Settings(Section::Connection));
+            // The gear closes what it opened.
+            actions.push(Action::Select(shell.active));
         }
     } else if icon_button(ui, gear, Icon::Settings, 22.0, "Settings").clicked() {
         actions.push(Action::Settings(Section::Connection));

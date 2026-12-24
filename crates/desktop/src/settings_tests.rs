@@ -121,3 +121,52 @@ fn a_broken_file_is_an_error_not_a_silent_reset() {
     let settings = Settings::load(dir.path()).unwrap();
     assert!(settings.mcp.enabled && settings.mcp.port == DEFAULT_PORT);
 }
+
+#[test]
+fn tabs_close_exactly_when_another_database_or_server_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Settings {
+        data_root: Some(dir.path().join("a")),
+        ..Settings::default()
+    };
+    let switches = |running: &Settings, change: &dyn Fn(&mut Draft)| {
+        let mut draft = Draft::new(running.clone());
+        change(&mut draft);
+        draft.switches(running)
+    };
+    // MCP, its port and what belongs to the app only keep the tabs.
+    assert!(!switches(&local, &|draft| {
+        draft.settings.mcp.enabled = true;
+        draft.settings.mcp.port = 4000;
+        draft.settings.restore_session = false;
+    }));
+    let other = dir.path().join("b");
+    assert!(switches(&local, &|draft| draft.settings.data_root =
+        Some(other.clone())));
+    assert!(switches(&local, &|draft| draft.settings.engine = Engine::Postgresql));
+    assert!(switches(&local, &|draft| draft.settings.mode = Mode::External));
+
+    let postgres = Settings {
+        engine: Engine::Postgresql,
+        ..local.clone()
+    };
+    assert!(!switches(&postgres, &|_| {}));
+    assert!(switches(&postgres, &|draft| draft.postgres_url = Some(FULL.into())));
+    assert!(switches(&postgres, &|draft| draft
+        .settings
+        .postgres
+        .pool_size += 1));
+
+    let external = Settings {
+        mode: Mode::External,
+        external_url: "http://127.0.0.1:3847".into(),
+        ..local
+    };
+    // The same origin, written differently.
+    assert!(!switches(&external, &|draft| draft.settings.external_url =
+        "http://127.0.0.1:3847/".into()));
+    assert!(switches(&external, &|draft| draft.settings.external_url =
+        "http://127.0.0.1:4000".into()));
+    assert!(switches(&external, &|draft| draft.viewer_password =
+        Some("typed".into())));
+}

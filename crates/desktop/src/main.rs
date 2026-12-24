@@ -1,38 +1,43 @@
 //! `fagent-desktop`: see `docs/DESKTOP.md`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use fagent_desktop::{
-    app::{self, AppCommand, UserEvent},
+    app::{self, AppCommand, Launch, UserEvent},
     backend::{Backend, Notify},
     core::Core,
     instance::{self, Claim},
+    login::{self, Login},
     paths,
     secrets::{Keychain, MemorySecrets, SecretStore},
     service::Service,
     settings::Settings,
 };
-use std::{error::Error, process::ExitCode, sync::Arc};
-use winit::event_loop::EventLoop;
+use std::{error::Error, ffi::OsString, process::ExitCode, sync::Arc};
 
 const HELP: &str = "fagent-desktop: the FAgent viewer, with an optional MCP server in process
 
-It takes no options; everything is in its settings window (docs/DESKTOP.md).
+  --hidden   Start in the menu bar or tray without a window, as the login item does
+
+Everything else is on its settings page (docs/DESKTOP.md).
 FAGENT_DATA_ROOT sets the default SQLite data root (else ~/.fagent, as fagent-server).
 FAGENT_DESKTOP_CONFIG_DIR keeps settings and session in another directory; passwords are then
 kept in memory only instead of the system keychain.";
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        None => {}
-        Some("--help" | "-h") => {
+    let launch = match parse(std::env::args_os().skip(1)) {
+        Some(Asked::Run(launch)) => launch,
+        Some(Asked::Help) => {
             println!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        Some(_) => {
-            eprintln!("fagent-desktop takes no options; see --help");
+        None => {
+            eprintln!(
+                "fagent-desktop takes only {}; see --help",
+                login::HIDDEN_FLAG
+            );
             return ExitCode::FAILURE;
         }
-    }
-    match run() {
+    };
+    match run(launch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("fagent-desktop: {error}");
@@ -41,9 +46,27 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+enum Asked {
+    Run(Launch),
+    Help,
+}
+
+/// `None` for an option the app does not have.
+fn parse(options: impl Iterator<Item = OsString>) -> Option<Asked> {
+    let mut launch = Launch::Window;
+    for option in options {
+        match option.to_str()? {
+            "--help" | "-h" => return Some(Asked::Help),
+            login::HIDDEN_FLAG => launch = Launch::Hidden,
+            _ => return None,
+        }
+    }
+    Some(Asked::Run(launch))
+}
+
+fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     let config_dir = paths::config_dir()?;
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let event_loop = app::event_loop(launch)?;
     let proxy = event_loop.create_proxy();
     let focus = proxy.clone();
     let claim = instance::claim(&config_dir, move || {
@@ -60,17 +83,43 @@ fn run() -> Result<(), Box<dyn Error>> {
         let file = config_dir.join(fagent_desktop::settings::FILE);
         format!("{} cannot be read: {error}", file.display())
     })?;
-    // An isolated run (tests, measurements) must not touch the user's keychain.
-    let secrets: Arc<dyn SecretStore> = if std::env::var_os(paths::CONFIG_DIR_ENV).is_some() {
+    // An isolated run (tests, measurements) must not touch the user's keychain or login items.
+    let isolated = std::env::var_os(paths::CONFIG_DIR_ENV).is_some();
+    let secrets: Arc<dyn SecretStore> = if isolated {
         Arc::new(MemorySecrets::default())
     } else {
         Arc::new(Keychain)
+    };
+    let login = if isolated {
+        Login::unavailable(format!("Not available with {}", paths::CONFIG_DIR_ENV))
+    } else {
+        Login::system()
     };
     let notify: Notify = Arc::new(move |message| {
         let _ = proxy.send_event(UserEvent::Backend(Box::new(message)));
     });
     let service = Service::new(config_dir.clone());
     let backend = Backend::spawn(service, secrets, config_dir.clone(), notify)?;
-    app::run(event_loop, Core::new(backend, config_dir, settings))?;
+    let core = Core::new(backend, config_dir, settings).with_login(login);
+    app::run(event_loop, core, launch)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_is_the_only_option_and_the_rest_is_an_error() {
+        let parse = |options: &[&str]| parse(options.iter().map(OsString::from));
+        assert!(matches!(parse(&[]), Some(Asked::Run(Launch::Window))));
+        assert!(matches!(
+            parse(&["--hidden"]),
+            Some(Asked::Run(Launch::Hidden))
+        ));
+        assert!(matches!(parse(&["--help"]), Some(Asked::Help)));
+        for unknown in [&["--port"][..], &["--hidden", "extra"], &[""]] {
+            assert!(parse(unknown).is_none(), "{unknown:?}");
+        }
+    }
 }
