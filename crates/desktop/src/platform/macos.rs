@@ -21,6 +21,19 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
+/// Schedules the calling thread like the window's, which waits for it: by default other threads
+/// have less of a claim to the fast cores.
+pub fn with_the_window() {
+    // In libSystem, which every program is linked to.
+    extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+    }
+    const USER_INTERACTIVE: u32 = 0x21;
+    // SAFETY: declared as in <pthread/qos.h>. It only concerns this thread, and an error leaves
+    // everything as it was.
+    unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0) };
+}
+
 /// A template image: the system draws it in the menu bar's color.
 pub fn tray_icon(tray: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
     tray.with_icon_templated(icon)
