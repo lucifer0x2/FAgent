@@ -1,6 +1,6 @@
 //! UI fonts: the system's own font where the platform module has one, as the web viewer's CSS
 //! asks for, else the bundled Noto Sans, which also has what the system's font lacks; and the
-//! icon subset of Material Symbols. Designs on the board never use a system font.
+//! icons, a subset of Material Symbols. Designs on the board never use a system font.
 use crate::platform;
 use egui::{
     epaint::text::{Blob, FontTweak, VariationCoords},
@@ -9,17 +9,7 @@ use egui::{
 use std::sync::Arc;
 
 const NOTO: &[u8] = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
-const ICON_FONTS: [(&str, &[u8]); 2] = [
-    (
-        "Material Symbols",
-        include_bytes!("../../assets/icons/MaterialSymbolsOutlined-shell.ttf"),
-    ),
-    // `search` and `sort`, which the first subset does not have.
-    (
-        "Material Symbols 2",
-        include_bytes!("../../assets/icons/MaterialSymbolsOutlined-library.ttf"),
-    ),
-];
+const SYMBOLS: &[u8] = include_bytes!("../../assets/icons/MaterialSymbolsRounded-filled.ttf");
 
 const BOLD: &str = "bold";
 const ICONS: &str = "icons";
@@ -71,19 +61,21 @@ fn with_text_font(system: Option<Blob>) -> FontDefinitions {
             defs.families.insert(family.clone(), names.clone());
         }
     }
-    for (name, bytes) in ICON_FONTS {
-        defs.font_data
-            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
-    }
-    let icons = ICON_FONTS.map(|(name, _)| name.to_owned()).to_vec();
-    defs.families.insert(FontFamily::Name(ICONS.into()), icons);
+    defs.font_data
+        .insert(ICONS.into(), Arc::new(FontData::from_static(SYMBOLS)));
+    defs.families
+        .insert(FontFamily::Name(ICONS.into()), vec![ICONS.into()]);
     defs
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::icons::Icon;
-    use egui::epaint::text::{Fonts, TextOptions};
+    use egui::{
+        epaint::text::{Fonts, TextOptions},
+        text::LayoutJob,
+        Color32,
+    };
 
     /// The kinds of text the app shows, and every icon.
     #[test]
@@ -106,6 +98,19 @@ mod tests {
                 assert!(fonts.has_glyphs(&super::icons(16.0), &s), "{icon:?}");
             }
         }
+    }
+
+    /// The code points are the same in the outlined style: this tells which one is bundled.
+    #[test]
+    fn icons_are_filled() {
+        let mut fonts = Fonts::new(TextOptions::default(), super::definitions());
+        let text = Icon::Rectangle.glyph().into();
+        let job = LayoutJob::simple_singleline(text, super::icons(32.0), Color32::WHITE);
+        let galley = fonts.with_pixels_per_point(1.0).layout_job(job);
+        let place = galley.rows[0].glyphs[0].uv_rect;
+        assert!(!place.is_nothing());
+        let middle = |axis: usize| usize::from(place.min[axis] + place.max[axis]) / 2;
+        assert_eq!(fonts.image()[(middle(0), middle(1))], Color32::WHITE);
     }
 
     /// Widths AppKit's text layout gives this sentence.

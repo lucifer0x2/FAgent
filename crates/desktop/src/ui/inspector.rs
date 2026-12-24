@@ -91,7 +91,7 @@ fn header(ui: &Ui, card: Rect, hidden: &mut bool) {
         &note,
     );
     let button = Rect::from_center_size(card.min + vec2(253.0, 27.0), vec2(28.0, 28.0));
-    if icon_button(ui, button, Icon::DockToRight, 18.0, "Hide inspector").clicked() {
+    if icon_button(ui, button, Icon::DockToLeft, 18.0, "Hide inspector").clicked() {
         *hidden = true;
     }
     widgets::line(painter, card.min + vec2(0.0, HEADER - 1.0), card.width());
@@ -102,7 +102,7 @@ fn put_away(ui: &Ui, corner: Pos2, hidden: &mut bool) {
     let button = Rect::from_min_size(corner + vec2(-18.0 - 40.0, 20.0), vec2(40.0, 40.0));
     widgets::card(ui.painter(), button);
     let inner = button.shrink(6.0);
-    if icon_button(ui, inner, Icon::DockToRight, 18.0, "Show inspector").clicked() {
+    if icon_button(ui, inner, Icon::DockToLeft, 18.0, "Show inspector").clicked() {
         *hidden = false;
     }
 }
