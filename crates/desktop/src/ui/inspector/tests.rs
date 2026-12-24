@@ -23,6 +23,7 @@ struct Window {
     /// What a screen reader gets: names and places.
     named: Vec<(String, Rect)>,
     time: f64,
+    height: f32,
     /// The last pass asked for another one at once.
     wants_more: bool,
 }
@@ -69,6 +70,7 @@ impl Window {
             texts: Vec::new(),
             named: Vec::new(),
             time: 0.0,
+            height: 1100.0,
             wants_more: false,
         };
         window.pass(0.1, Vec::new());
@@ -79,7 +81,7 @@ impl Window {
     /// One pass, `after` seconds later.
     fn pass(&mut self, after: f64, events: Vec<Event>) {
         self.time += after;
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 1100.0));
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, self.height));
         let input = RawInput {
             screen_rect: Some(screen),
             time: Some(self.time),
@@ -128,6 +130,11 @@ impl Window {
 
     /// Clicks the control whose name starts with `name`; returns what it copied.
     fn click(&mut self, name: &str) -> String {
+        self.press_on(name);
+        self.copied()
+    }
+
+    fn press_on(&mut self, name: &str) {
         let found = self.named.iter().find(|(label, _)| label.starts_with(name));
         let Some((_, rect)) = found else {
             panic!("no {name:?} in {:?}", self.named)
@@ -149,7 +156,6 @@ impl Window {
             );
         }
         self.pass(0.1, vec![Event::PointerGone]);
-        self.copied()
     }
 
     /// The text of the one action so far.
@@ -308,4 +314,53 @@ fn a_long_paint_name_takes_the_room_before_its_swatch() {
     assert!(percent.left() - long.right() < 16.0, "{long} {percent}");
     let short = find("Edge");
     assert_eq!(short.left().round(), fill.left().round() + 128.0);
+}
+
+#[test]
+fn every_tab_keeps_its_own_inspector() {
+    let mut window = Window::open("card");
+    let mut other = fixture::named(
+        "q",
+        "Q",
+        json!([
+            node("home", None, "page", json!({})),
+            node(
+                "tall",
+                Some("home"),
+                "frame",
+                json!({"width":10,"height":10})
+            )
+        ]),
+    );
+    fixture::load(&mut other);
+    other.select(Some("tall".into()));
+
+    window.height = 600.0;
+    window.pass(0.1, vec![Event::PointerMoved(pos2(1300.0, 400.0))]);
+    let place = |window: &Window| {
+        let row = window.named.iter().find(|(name, _)| name == "Copy ID card");
+        row.unwrap().1.top()
+    };
+    let top = place(&window);
+    window.pass(
+        0.1,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -5.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    window.pass(0.1, Vec::new());
+    let scrolled = place(&window);
+    assert_eq!(scrolled, top - 5.0);
+    std::mem::swap(&mut window.tab, &mut other);
+    window.pass(0.1, Vec::new());
+    window.press_on("Hide inspector");
+    std::mem::swap(&mut window.tab, &mut other);
+    window.pass(0.1, Vec::new());
+    window.pass(0.1, Vec::new());
+    assert_eq!(place(&window), scrolled);
+    assert!(other.inspector_hidden && !window.tab.inspector_hidden);
 }

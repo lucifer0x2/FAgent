@@ -119,8 +119,6 @@ pub struct UiState {
     /// One-line messages shown until dismissed.
     pub notices: Vec<String>,
     pub tool: Tool,
-    /// The inspector card is put away.
-    pub inspector_hidden: bool,
     /// The window fills the screen, without title bar buttons.
     pub fullscreen: bool,
     /// The export that is running; one at a time.
@@ -172,7 +170,7 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
             library::show(ui, rect, &mut shell, actions);
             return None;
         };
-        let cards = layout::cards(rect, !shell.state.inspector_hidden);
+        let cards = layout::cards(rect, !shell.tabs[index].inspector_hidden);
         canvas::show(ui, rect, &cards, index, &mut shell, actions);
         pages::show(ui, cards.pages, index, &mut shell, actions);
         layers::show(ui, cards.layers, &mut shell.tabs[index]);

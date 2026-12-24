@@ -455,9 +455,9 @@ fn main() {
         window.core.tabs[tab].select(Some(node.into()));
         window.save_if(wanted(name), path(name));
     }
-    window.core.ui.inspector_hidden = true;
+    window.core.tabs[tab].inspector_hidden = true;
     window.save_if(wanted("inspector-hidden"), path("inspector-hidden"));
-    window.core.ui.inspector_hidden = false;
+    window.core.tabs[tab].inspector_hidden = false;
     // A node four levels down: the layers card opens to it, and only to it.
     window.core.tabs[tab].select(Some("details-metric-1-value".into()));
     window.core.tabs[tab].focus("details-metric-1-value".into());
