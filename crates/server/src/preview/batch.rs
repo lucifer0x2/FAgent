@@ -30,8 +30,8 @@ pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Resul
         let answer = domain::mutate_for_client(state, name, args).await?;
         return Ok(CallToolResult::structured(answer));
     };
-    // What the batch finds, to tell which frames lose nodes. A project that cannot be read
-    // here fails the batch below with its own error.
+    // Usually the revision the batch is applied to, which tells which frames lose nodes. A
+    // project that cannot be read here fails the batch below with its own error.
     let project = args["projectId"].as_str().unwrap_or_default().to_owned();
     let before = state
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
@@ -78,11 +78,14 @@ async fn show(
 ) -> Result<(Value, Option<Vec<u8>>)> {
     let project = done["projectId"].as_str().unwrap_or_default();
     let after = reads::shared_at(state, project, revision).await?;
-    // A replay reads the project long after its commit: take the revision before that one.
-    let before = match before.filter(|b| b.snapshot.revision < revision) {
-        None if revision > 0 => reads::shared_at(state, project, revision - 1).await.ok(),
+    // Only the revision right under the commit differs from it by this batch alone. What was
+    // read before the batch is another one after a concurrent commit, and for a replay.
+    let under = revision.saturating_sub(1);
+    let before = match before.filter(|b| b.snapshot.revision == under) {
+        None => reads::shared_at(state, project, under).await.ok(),
         before => before,
     };
+    let compared = before.is_some();
     let ids: Vec<String> = serde_json::from_value(done["changedIds"].clone()).unwrap_or_default();
     let (after, frames) = tokio::task::spawn_blocking(move || {
         let frames = frames::changed(before.as_ref(), &after, &ids);
@@ -125,6 +128,9 @@ async fn show(
             omitted.truncate(MAX_NAMED);
         }
         about["omitted"] = json!(omitted);
+    }
+    if !compared {
+        about["incomplete"] = json!(format!("Revision {under} cannot be read to compare with: a frame that only lost nodes is missing here, and one listed may look as before"));
     }
     Ok((about, png))
 }
