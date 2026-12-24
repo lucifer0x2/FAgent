@@ -2,6 +2,7 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::direct::Clips;
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::{color, cull, geometry};
@@ -44,6 +45,8 @@ pub struct Prepared {
     pub(crate) lod: StandIns,
     /// Child groups of parents with many children ([`crate::groups`]).
     pub(crate) groups: Groups,
+    /// What clips cut, for [`crate::EncodeOptions::direct`]; built when first asked for.
+    clips: OnceLock<Clips>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -230,7 +233,13 @@ impl Prepared {
                 .collect(),
             lod: StandIns::default(),
             groups: Groups::default(),
+            clips: OnceLock::new(),
         }
+    }
+
+    /// `nodes` is the list this was built from.
+    pub(crate) fn clips(&self, nodes: &[SceneNode]) -> &Clips {
+        self.clips.get_or_init(|| Clips::new(nodes, self))
     }
 
     /// Scene-px extent of everything the scene can paint (culling bounds of its roots).
@@ -309,6 +318,7 @@ impl Prepared {
             + self.paths.capacity() * size_of::<OnceLock<BezPath>>()
             + paths
             + self.lod_heap_bytes()
+            + self.clips.get().map_or(0, Clips::heap_bytes)
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

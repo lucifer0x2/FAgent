@@ -150,6 +150,7 @@ impl Camera {
             height: f64::from(device.1),
             collapse_below_px,
             backdrop: Backdrop::Card,
+            direct: true,
             ..View::default()
         }
     }

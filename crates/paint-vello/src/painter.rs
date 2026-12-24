@@ -44,6 +44,14 @@ pub trait Painter {
         invert: bool,
     );
     fn push_clip_layer(&mut self, path: &BezPath);
+    /// Cuts everything drawn until the matching `pop_clip` by `path`, each part on its own:
+    /// no layer, so parts that overlap blend at the edge. Not around layers.
+    fn push_clip_path(&mut self, path: &BezPath) {
+        self.push_clip_layer(path);
+    }
+    fn pop_clip(&mut self) {
+        self.pop_layer();
+    }
     fn push_opacity_layer(&mut self, opacity: f32);
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
@@ -91,6 +99,12 @@ macro_rules! vello_painter {
             }
             fn push_clip_layer(&mut self, path: &BezPath) {
                 <$ty>::push_clip_layer(self, path);
+            }
+            fn push_clip_path(&mut self, path: &BezPath) {
+                <$ty>::push_clip_path(self, path);
+            }
+            fn pop_clip(&mut self) {
+                <$ty>::pop_clip(self);
             }
             fn push_opacity_layer(&mut self, opacity: f32) {
                 <$ty>::push_opacity_layer(self, opacity);
