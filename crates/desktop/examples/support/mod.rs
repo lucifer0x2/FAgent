@@ -1,5 +1,5 @@
 //! Synthetic projects for the examples.
-use fagent_storage::{BatchRequest, ImportAssetRequest, Storage};
+use fagent_storage::{BatchRequest, ImportAssetRequest, ProjectHandle, Storage};
 use serde_json::{json, Value};
 
 /// Six projects. `storefront` has a phone app of three detailed screens on its first page, a
@@ -16,19 +16,6 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
     }
     empty(storage, "harbor", "Harbor");
     empty(storage, "tide-clock", "Tide clock");
-    let (width, height) = (64u32, 64u32);
-    let mut image = Vec::new();
-    let mut encoder = png::Encoder::new(&mut image, width, height);
-    encoder.set_color(png::ColorType::Rgb);
-    let mut writer = encoder.write_header().unwrap();
-    let pixels: Vec<u8> = (0..width * height)
-        .flat_map(|i| {
-            let (x, y) = (i % width, i / width);
-            [(x * 4) as u8, (y * 4) as u8, 180]
-        })
-        .collect();
-    writer.write_image_data(&pixels).unwrap();
-    writer.finish().unwrap();
     let mut operations = phone_app();
     operations.extend([
         node("components", "page", None, json!({"name":"Components"})),
@@ -78,15 +65,7 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
             ));
         }
     }
-    let import = ImportAssetRequest {
-        project_id: project.id().into(),
-        expected_revision: 0,
-        idempotency_key: "image".into(),
-        media_type: "image/png".into(),
-        bytes: image,
-        font: None,
-    };
-    let asset = project.import_asset(import).unwrap().asset.id;
+    let asset = picture(&project);
     operations.push(node(
         "screen-1-image",
         "image",
@@ -145,6 +124,106 @@ pub fn empty(storage: &Storage, slug: &str, name: &str) {
     let request: BatchRequest = serde_json::from_value(json!({
         "projectId":project.id(),"idempotencyKey":"seed",
         "operations":[node("main", "page", None, json!({"name":"Main"}))]
+    }))
+    .unwrap();
+    project.apply_batch(request).unwrap();
+}
+
+/// Imports a small image and returns its ID.
+fn picture(project: &ProjectHandle) -> String {
+    let (width, height) = (64u32, 64u32);
+    let mut image = Vec::new();
+    let mut encoder = png::Encoder::new(&mut image, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    let pixels: Vec<u8> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            [(x * 4) as u8, (y * 4) as u8, 180]
+        })
+        .collect();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    let import = ImportAssetRequest {
+        project_id: project.id().into(),
+        expected_revision: 0,
+        idempotency_key: "image".into(),
+        media_type: "image/png".into(),
+        bytes: image,
+        font: None,
+    };
+    project.import_asset(import).unwrap().asset.id
+}
+
+/// A project whose names are longer than the inspector's rows, with a node of every kind.
+#[allow(dead_code)] // Only one of the examples draws it.
+pub fn tokens(storage: &Storage) {
+    let project = storage.create_project("tokens", "Token names").unwrap();
+    let asset = picture(&project);
+    let token = |id: &str, name: &str, kind: &str, value: Value| json!({"op":"upsert_token","token":{"id":id,"name":name,"type":kind,"value":value}});
+    let color = |id: &str| json!({"tokenId":id});
+    let operations = [
+        token("paper", "Surface/raised card", "color", json!("#fffaf0")),
+        token(
+            "edge",
+            "Border/hairline on raised surfaces",
+            "color",
+            json!("#17324d66"),
+        ),
+        token("round", "Radius/extra large card", "dimension", json!(28)),
+        token("space", "Space/4", "dimension", json!(16)),
+        json!({"op":"upsert_style","style":{"id":"dusk","name":"Gradient/dusk over the harbor",
+            "kind":"fill","value":{"type":"linear","angle":90,
+                "stops":[[0,"#e9a15f"],[1,color("edge")]]}}}),
+        node("page", "page", None, json!({"name":"Cards"})),
+        node(
+            "master",
+            "frame",
+            Some("page"),
+            json!({"name":"Badge","component":{"name":"Badge"},
+            "width":120,"height":32,"radius":16,"fill":"#1f6f5c"}),
+        ),
+        node(
+            "card",
+            "frame",
+            Some("page"),
+            json!({"name":"Card","width":342,"height":"hug",
+            "radius":color("round"),"clip":true,"fill":color("paper"),
+            "stroke":{"color":color("edge"),"width":2,"align":"inside"},
+            "shadow":[{"y":8,"blur":20,"color":"#17324d33"}],
+            "layout":{"mode":"column","padding":[24, color("space")],"gap":color("space")},
+            "animations":[{"name":"fade-in","duration":300,"easing":"ease-out",
+                "keyframes":[{"opacity":0,"fill":"#ffffff"},{"opacity":1}]}]}),
+        ),
+        node(
+            "swatch",
+            "rectangle",
+            Some("card"),
+            json!({"name":"Swatch","width":294,"height":90,
+            "radius":12,"fill":{"styleId":"dusk"}}),
+        ),
+        text("title", "card", "Every kind of layer", 20, "#17324d"),
+        node(
+            "badge",
+            "instance",
+            Some("card"),
+            json!({"name":"Badge","componentId":"master"}),
+        ),
+        node(
+            "photo",
+            "image",
+            Some("card"),
+            json!({"name":"Photo","assetId":asset,"width":64,"height":64,"radius":8}),
+        ),
+        node(
+            "group",
+            "group",
+            Some("card"),
+            json!({"name":"Group","width":294,"height":20}),
+        ),
+    ];
+    let request: BatchRequest = serde_json::from_value(json!({
+        "projectId":project.id(),"idempotencyKey":"seed","operations":operations
     }))
     .unwrap();
     project.apply_batch(request).unwrap();
