@@ -28,7 +28,7 @@ pub(super) fn operation_errors(items: &[Value]) -> Vec<ApiError> {
     let errors = items.iter().enumerate().filter_map(check);
     errors.take(fagent_storage::MAX_FAILURES + 1).collect()
 }
-/// One error for each field but `operations` whose value the published schema rejects.
+/// One error for each field but `operations` whose value the strict `schema` rejects.
 pub(super) fn field_errors(schema: &Value, args: &Value) -> Vec<ApiError> {
     let fields = schema["properties"].as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| *name != "operations");
