@@ -3,11 +3,12 @@
 use super::{backdrop, controls, icons::Icon, layout::Cards, theme, widgets, Action, Shell};
 use crate::{
     board::{Area, Camera},
+    render::board_picture,
     tab::{Shape, Tab},
 };
 use egui::{
-    emath::GuiRounding, pos2, vec2, Align, Color32, CursorIcon, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, Ui,
+    emath::GuiRounding, pos2, vec2, Align, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui,
 };
 
 mod states;
@@ -54,6 +55,7 @@ pub(super) fn show(
     actions: &mut Vec<Action>,
 ) {
     let tab = &mut shell.tabs[index];
+    tab.set_pixels_per_point(ui.pixels_per_point().into());
     let now = ui.input(|input| input.time);
     let aim = free_area(rect, cards);
     let id = ui.scope_id().with(("board", &tab.project));
@@ -69,8 +71,7 @@ pub(super) fn show(
     tab.steer(now, aim);
 
     backdrop::dots(ui, rect);
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    ui.painter().image(shell.board, rect, uv, Color32::WHITE);
+    ui.painter().add(board_picture(rect));
     frames(ui, rect, tab, hand);
     selection(ui, rect, tab);
     states::notice(ui, free(cards), tab, index, actions);

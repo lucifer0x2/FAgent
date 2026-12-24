@@ -1,0 +1,285 @@
+//! The board as the window shows it, drawn on this machine's GPU. Without one these tests only
+//! say that they did not run.
+use super::*;
+use crate::{
+    board::Camera,
+    tab::fixture::{self, node, FONT},
+};
+use egui::{pos2, vec2, Rect};
+use serde_json::json;
+
+const POINTS: [f32; 2] = [420.0, 300.0];
+const SCALE: f32 = 2.0;
+const SIZE: [u32; 2] = [840, 600];
+/// The canvas starts under a bar.
+const TOP: f32 = 30.0;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn gpu() -> Option<Gpu> {
+    Gpu::new(instance(), None)
+        .inspect_err(|error| eprintln!("skipped, no GPU: {error}"))
+        .ok()
+}
+
+/// Three frames with everything a patch could cut in two: text, round clips, strokes, gradients,
+/// half transparent groups and `shadow` around and inside every card.
+fn board(shadow: bool) -> Tab {
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    for (frame, fill) in [("one", "#ffffff"), ("two", "#f6efe2"), ("three", "#17324d")] {
+        nodes.push(node(
+            frame,
+            Some("home"),
+            "frame",
+            json!({"width":600,"height":800,"radius":32,"clip":true,"fill":fill,
+                "layout":{"mode":"free"}}),
+        ));
+        for card in 0..6 {
+            let id = format!("{frame}-{card}");
+            let (x, y) = (24 + card % 2 * 284, 24 + card / 2 * 256);
+            let opacity = if card == 4 { 0.6 } else { 1.0 };
+            let shadow = if shadow {
+                json!([{"x":3,"y":9,"blur":24,"color":"#13182a33"},
+                    {"x":0,"y":0,"blur":14,"inset":true,"color":"#c2562f55"}])
+            } else {
+                json!([])
+            };
+            nodes.push(node(
+                &id,
+                Some(frame),
+                "frame",
+                json!({"x":x,"y":y,"width":268,"height":232,"radius":20,"clip":card % 3 == 0,
+                    "opacity":opacity,
+                    "fill":{"type":"linear","angle":30,"stops":[[0,"#dbe8ff"],[1,"#fff1c4"]]},
+                    "stroke":{"color":"#35507a","width":3,"align":"inside"},
+                    "shadow":shadow,
+                    "layout":{"mode":"free"}}),
+            ));
+            for (row, size) in [30, 17, 12, 9].into_iter().enumerate() {
+                nodes.push(node(
+                    &format!("{id}-{row}"),
+                    Some(&id),
+                    "text",
+                    json!({"x":18,"y":16 + row * 50,"width":280,"height":44,"fontId":FONT,
+                        "text":"Patches meet in the middle of words","fontSize":size,
+                        "lineHeight":size + 4,"fill":"#1d2433"}),
+                ));
+            }
+        }
+    }
+    fixture::with_text(nodes.into())
+}
+
+/// The canvas as the app draws it, over the same ground.
+struct Window<'a> {
+    gpu: &'a Gpu,
+    painter: Painter,
+    target: wgpu::Texture,
+    context: egui::Context,
+}
+
+impl<'a> Window<'a> {
+    fn open(gpu: &'a Gpu) -> Self {
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("window"),
+            size: wgpu::Extent3d {
+                width: SIZE[0],
+                height: SIZE[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Self {
+            gpu,
+            painter: Painter::new(gpu, FORMAT),
+            target,
+            context: egui::Context::default(),
+        }
+    }
+
+    /// What a window that shows the board for the first time has on screen.
+    fn first_look(gpu: &'a Gpu, tab: &mut Tab) -> Vec<u8> {
+        let mut window = Self::open(gpu);
+        window.draw(tab);
+        window.pixels()
+    }
+
+    fn draw(&mut self, tab: &mut Tab) -> bool {
+        let view = BoardView {
+            camera: tab.camera,
+            at: (0, (TOP * SCALE) as i32),
+            size: (SIZE[0], SIZE[1] - (TOP * SCALE) as u32),
+            pixels_per_point: SCALE.into(),
+            collapse_below_px: 20.0,
+        };
+        self.painter.draw_board(self.gpu, tab, view)
+    }
+
+    /// What the window shows, as RGBA rows.
+    fn pixels(&mut self) -> Vec<u8> {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), POINTS.into())),
+            ..Default::default()
+        };
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.native_pixels_per_point = Some(SCALE);
+        let output = self.context.run_ui(input, |ui| {
+            let canvas = Rect::from_min_size(pos2(0.0, TOP), vec2(POINTS[0], POINTS[1] - TOP));
+            ui.painter().rect_filled(canvas, 0.0, egui::Color32::WHITE);
+            ui.painter().add(board_picture(canvas));
+        });
+        let jobs = self.context.tessellate(output.shapes, SCALE);
+        self.painter.textures(self.gpu, &output.textures_delta);
+        let view = self.target.create_view(&Default::default());
+        self.painter.paint(self.gpu, &view, SIZE, &jobs, SCALE);
+        self.painter.free_textures(output.textures_delta);
+        self.read()
+    }
+
+    fn read(&self) -> Vec<u8> {
+        let row = (SIZE[0] * 4).next_multiple_of(256);
+        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pixels"),
+            size: u64::from(row * SIZE[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            self.target.size(),
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let wait = wgpu::PollType::wait_indefinitely();
+        self.gpu.device.poll(wait).unwrap();
+        let mapped = buffer.slice(..).get_mapped_range().unwrap();
+        let rows = mapped.chunks_exact(row as usize);
+        rows.flat_map(|line| &line[..SIZE[0] as usize * 4])
+            .copied()
+            .collect()
+    }
+}
+
+/// How many pixels differ, and the largest difference of a channel.
+fn difference(a: &[u8], b: &[u8]) -> (usize, u8) {
+    let pixel = |(a, b): (&[u8], &[u8])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    let apart = a.chunks(4).zip(b.chunks(4)).filter_map(pixel);
+    apart.fold((0, 0), |(count, most), apart| {
+        (count + usize::from(apart > 0), most.max(apart))
+    })
+}
+
+/// Draws the board in many places at several zooms, panning between them by `Tab::pan`, and
+/// compares each with a first look at the same place. Returns the largest difference.
+fn walk(gpu: &Gpu, tab: &mut Tab, zooms: &[f64]) -> u8 {
+    let mut window = Window::open(gpu);
+    let mut most = 0;
+    for &zoom in zooms {
+        tab.camera = Camera {
+            zoom,
+            x: 31.3,
+            y: 17.77,
+        };
+        let before = window.painter.draws();
+        window.draw(tab);
+        // Out over the board and its edges and back, in points: whole and broken steps.
+        let out = [
+            (0.0, -3.5),
+            (-1.7, -30.3),
+            (-50.0, -60.0),
+            (-32.2, 2.6),
+            (45.0, -55.0),
+        ];
+        let steps = (0..4).flat_map(|turn| {
+            let way = if turn % 2 == 0 { 1.0 } else { -1.0 };
+            out.map(|(x, y): (f64, f64)| (x * way, y * way))
+        });
+        for (index, (x, y)) in steps.enumerate() {
+            tab.pan(x, y);
+            window.draw(tab);
+            if index % 4 == 3 {
+                let (_, apart) = difference(&window.pixels(), &Window::first_look(gpu, tab));
+                most = most.max(apart);
+            }
+        }
+        let draws = window.painter.draws();
+        assert_eq!(draws.whole, before.whole + 1, "only the new zoom");
+        assert!(draws.patches > before.patches);
+    }
+    most
+}
+
+#[test]
+fn a_panned_board_shows_what_a_first_look_would() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(false);
+    tab.set_pixels_per_point(SCALE.into());
+    // Small text as bars, then as outlines. A few edge pixels round the other way.
+    let most = walk(&gpu, &mut tab, &[0.11, 0.23, 0.5, 1.0, 1.37]);
+    assert!(most <= 2, "{most} of 255");
+}
+
+/// Vello blurs on a coarse grid that starts at each shadow's own edge, or where the drawn area
+/// cuts it. So shadows differ a little between any two places of the camera, with or without
+/// patches; a patch must not add to that.
+#[test]
+fn shadows_of_a_panned_board_are_as_close_as_two_first_looks() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(true);
+    tab.set_pixels_per_point(SCALE.into());
+    let most = walk(&gpu, &mut tab, &[0.23, 0.5, 1.0]);
+    assert!(most <= 5, "{most} of 255");
+}
+
+#[test]
+fn new_content_a_new_size_and_a_new_window_are_drawn_whole() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(false);
+    tab.set_pixels_per_point(SCALE.into());
+    tab.camera.pan(-40.0, -30.0);
+    let mut window = Window::open(&gpu);
+    window.draw(&mut tab);
+    tab.pan(-90.5, -41.0);
+    window.draw(&mut tab);
+    window.draw(&mut tab);
+    assert_eq!(
+        window.painter.draws().whole,
+        1,
+        "the same board is not drawn again"
+    );
+
+    tab.retry();
+    fixture::load(&mut tab);
+    assert!(!window.draw(&mut tab));
+    assert_eq!(
+        window.painter.draws().whole,
+        2,
+        "it may show something else"
+    );
+    assert_eq!(window.pixels(), Window::first_look(&gpu, &mut tab));
+
+    tab.pan(-13.0, 22.0);
+    window.draw(&mut tab);
+    window.painter.release_board(&gpu);
+    window.draw(&mut tab);
+    assert_eq!(window.pixels(), Window::first_look(&gpu, &mut tab));
+
+    let mut other = board(true);
+    other.project = "other".into();
+    other.camera = tab.camera;
+    window.draw(&mut other);
+    assert_eq!(window.pixels(), Window::first_look(&gpu, &mut other));
+}

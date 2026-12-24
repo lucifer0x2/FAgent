@@ -318,11 +318,10 @@ impl App {
         let mut input = win.egui.take_egui_input(&win.window);
         let now = input.time.unwrap_or_default();
         self.trackpad.arrange(&mut input.events, now);
-        let board = painter.board();
         let mut actions = Vec::new();
         let mut canvas = None;
         let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, board, renderer, &mut actions);
+            canvas = self.core.build(ui, renderer, &mut actions);
         });
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
