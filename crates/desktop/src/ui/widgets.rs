@@ -94,7 +94,9 @@ pub fn width(painter: &Painter, text: &str, style: &Type) -> f32 {
 }
 
 pub fn icon(painter: &Painter, center: Pos2, icon: Icon, size: f32, color: Color32) {
-    let galley = painter.layout_no_wrap(icon.glyph().into(), fonts::icons(size), color);
+    // Whole sizes keep the glyph in the middle of its line.
+    let font = fonts::icons((size * icon.share()).round());
+    let galley = painter.layout_no_wrap(icon.glyph().into(), font, color);
     painter.galley(center - galley.size() / 2.0, galley, color);
 }
 
