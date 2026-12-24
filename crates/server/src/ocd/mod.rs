@@ -117,6 +117,8 @@ fn too_long(source: &str) -> OcdError {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cost;
+#[cfg(test)]
 mod tests_edits;
 #[cfg(test)]
 mod tests_errors;
