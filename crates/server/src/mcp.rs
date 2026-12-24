@@ -2,6 +2,7 @@ use crate::{
     cache_hints::Cached,
     domain,
     error::{ApiError, Result},
+    failures,
     jobs::SceneRequest,
     projects, reads, schemas,
     settle::settle,
@@ -68,7 +69,12 @@ impl ServerHandler for Mcp {
 }
 /// Every tool answers one JSON value; the ones with a `preview` option may add an image to it.
 async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolResult> {
-    schemas::validate(name, &args)?;
+    if let Err(error) = schemas::validate(name, &args) {
+        return Err(match name {
+            "apply_batch" | "apply_batch_file" => failures::of_arguments(name, &args, error),
+            _ => error,
+        });
+    }
     match name {
         "export_nodes" => crate::export::call(state, args).await,
         "apply_batch" | "apply_batch_file" => crate::preview::batch::call(state, name, args).await,
@@ -79,6 +85,7 @@ async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolRes
 }
 async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
     match name {
+        "read_guide" => crate::resources::guide(args["uri"].as_str().unwrap_or_default()),
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
             if let Some(found) = listed["projects"].as_array_mut() {

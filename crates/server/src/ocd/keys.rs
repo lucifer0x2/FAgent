@@ -2,7 +2,7 @@
 //! values as strings, and the unknown-key error with the most likely intended key.
 use super::error::OcdError;
 use super::lexer::Token;
-use fagent_storage::{prop_spec, suggest_prop};
+use fagent_storage::{prop_spec, suggest_among, suggest_prop};
 
 const RENAMES: [(&str, &str); 6] = [
     ("w", "width"),
@@ -78,6 +78,10 @@ pub fn unknown(key: &Token) -> OcdError {
         .iter()
         .find(|(from, _)| from.eq_ignore_ascii_case(k))
         .map(|(_, to)| *to);
+    // A misspelled shorthand; the one-letter ones are near anything short.
+    let shorthands = RENAMES.iter().chain(&LAYOUT).map(|(from, _)| *from);
+    let shorthands = shorthands.chain(["size"]).filter(|name| name.len() > 1);
+    let near = suggest_prop(k).or_else(|| suggest_among(k, shorthands));
     key.error(format!("Unknown key `{k}`"))
-        .suggest(alias.or_else(|| suggest_prop(k)))
+        .suggest(alias.or(near))
 }

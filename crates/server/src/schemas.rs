@@ -1,4 +1,4 @@
-use rmcp::model::Tool;
+use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::OnceLock};
 mod batch;
@@ -47,9 +47,15 @@ pub fn validate_import_item(item: &Value, index: usize) -> crate::error::Result<
     let schema = ITEM.get_or_init(import::item_validation);
     validation::validate_element(schema, item, "items", index)
 }
-/// Index of the first `apply_batch` operation that fails the published operation schema.
-pub fn invalid_operation(operations: &[Value]) -> Option<usize> {
-    batch::invalid_operation(operations)
+/// The errors of `apply_batch` operations, one per operation.
+pub fn operation_errors(operations: &[Value]) -> Vec<crate::ApiError> {
+    batch::operation_errors(operations)
+}
+/// The errors of a batch tool's other fields, one per field.
+pub fn field_errors(tool: &str, args: &Value) -> Vec<crate::ApiError> {
+    let tool = catalog().0.iter().find(|t| t.name == tool);
+    let schema = tool.map(|t| Value::Object((*t.input_schema).clone()));
+    batch::field_errors(&schema.unwrap_or_default(), args)
 }
 pub fn tools() -> Vec<Tool> {
     catalog().0.clone()
@@ -103,6 +109,11 @@ fn build() -> Vec<Tool> {
             schema.as_object().unwrap().clone(),
         ));
     };
+    add(
+        "read_guide",
+        "A server resource's text, if you cannot call resources/read.".into(),
+        object(json!({"uri":{"type":"string"}}), &["uri"]),
+    );
     add(
         "list_projects",
         "List at most 100 projects, sorted by slug; cursor is the last slug. inboxDir, when present, is the absolute project inbox for file inputs; create it if absent.".into(),
@@ -240,6 +251,8 @@ fn build() -> Vec<Tool> {
         copied(inspect::published()),
     );
     crate::viewer_auth::admin::tools(&mut add);
+    let guide = tools.iter_mut().find(|t| t.name == "read_guide").unwrap();
+    guide.annotations = Some(ToolAnnotations::new().read_only(true).idempotent(true));
     tools
 }
 fn wait_ms() -> Value {

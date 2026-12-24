@@ -1,4 +1,4 @@
-use super::{scope::Resolver, values::*, Candidate};
+use super::{missing, scope::Resolver, values::*, Candidate};
 use crate::{error::*, model::*};
 use serde_json::{Map, Value};
 impl Resolver<'_> {
@@ -11,12 +11,8 @@ impl Resolver<'_> {
                 ));
             }
             if let Some(t) = o.get("tokenId").and_then(Value::as_str) {
-                let token = self.lookup.token(t).ok_or_else(|| {
-                    StorageError::validation(
-                        "tokenId",
-                        "Referenced token does not exist; forward references are not supported",
-                    )
-                })?;
+                let token = (self.lookup.token(t))
+                    .ok_or_else(|| missing::token(self.lookup, t, Some(expected)))?;
                 if token.token_type != expected {
                     return Err(StorageError::validation(
                         "tokenId",
@@ -27,9 +23,8 @@ impl Resolver<'_> {
             }
             if expected == "color" {
                 if let Some(s) = o.get("styleId").and_then(Value::as_str) {
-                    let style = self.lookup.style(s).ok_or_else(|| {
-                        StorageError::validation("styleId", "Referenced style does not exist")
-                    })?;
+                    let style = (self.lookup.style(s))
+                        .ok_or_else(|| missing::style(self.lookup, s, Some("fill")))?;
                     if style.kind != "fill" {
                         return Err(StorageError::validation(
                             "styleId",
@@ -69,12 +64,12 @@ impl Resolver<'_> {
             .ok_or_else(|| StorageError::validation("props", "Properties must be an object"))?;
         let mut out = Map::new();
         if let Some(style_id) = authored.get("styleId") {
-            let style = self
-                .lookup
-                .style(style_id.as_str().unwrap_or(""))
-                .ok_or_else(|| {
-                    StorageError::validation("styleId", "Referenced style does not exist")
-                })?;
+            let style_id = style_id
+                .as_str()
+                .ok_or_else(|| StorageError::validation("styleId", "styleId takes a style ID"))?;
+            let kind = (node.kind != NodeKind::Text).then_some("fill");
+            let style = (self.lookup.style(style_id))
+                .ok_or_else(|| missing::style(self.lookup, style_id, kind))?;
             match style.kind.as_str() {
                 "text" if node.kind == NodeKind::Text => out.extend(
                     style

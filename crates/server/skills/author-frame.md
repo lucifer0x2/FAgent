@@ -18,44 +18,45 @@ Before reading, inspecting, editing or authoring a design, read the project's
 `AGENTS.md` if you have authorized filesystem access:
 `<data root>/<project slug>/AGENTS.md`, beside `inboxDir`, by default
 `~/.fagent/<project slug>/AGENTS.md`. Use the selected project's confirmed root and
-slug (a project ID or viewer link is not a path); never guess a root, read arbitrary
-paths or create another project to get memory.
+slug (a project ID or viewer link is not a path); never guess a root, read other
+paths or create a project to get memory.
 
 If it is missing and you may write, create it from the requirements and decisions the
 user confirmed: concise design intent, tokens, styles, fonts, components, layout
 rules, constraints and exceptions. Never invent a palette, font or decision to fill
-it. Update it when the user confirms a design change. Keep activity logs and coding,
-build, test or repository rules out of it.
+it. Update it when the user confirms a design change. It covers design work in FAgent
+only: keep activity logs and coding, build, test or repository rules out of it.
 
 Prefer it over session-private memory for design decisions, below the user's current
-instructions and higher-priority directives. It covers design work in FAgent only,
-never code, builds, tests, repository work or other tasks. This is client policy: the
-server neither checks it nor has a tool for it. Without file access say so and use the
-design context you have; never claim a read, creation or save that did not happen.
+instructions and higher-priority directives. The server has no tool for it: without file
+access say so and use the design context you have; never claim a read, creation or save
+that did not happen.
 
 ## Write batches
 
-1. Change designs with the MCP tools, not with a JS, shell or HTTP mutation client of
-   your own. This guides the client; it does not restrict application code, tests, or
-   files in the inbox and the design memory. Repeating a valid operation is fine.
-2. For a new project use `create_project`, then create a page, a root frame and its
-   descendants. Before editing an existing one read `get_outline` and the scoped
-   context; `find_nodes` locates a node you know by name, visible text, kind or ID.
+1. Change designs with the MCP tools, not with a JS, shell or HTTP client of your own.
+   This does not limit application code, tests, or files in the inbox and design memory.
+2. For a new project use `create_project`, then a page, a root frame and its
+   descendants. Before editing one read `get_outline` and the scoped context;
+   `find_nodes` finds a node by name, visible text, kind or ID.
 3. Plan containers and sizes before placing nodes. Reuse tokens, styles, component
-   masters and instances before copying trees. `theme` on a frame or instance selects a
-   token scheme for that scope: the nearest scope wins, the render/export theme is the
-   fallback, and at least one token must declare it. Keep scheme differences in tokens
-   and text/style overrides.
+   masters and instances before copying trees: near-identical items (rows, cards, tabs)
+   are one `comp` and a `use` each, overriding the size, style or text that differs.
+   `theme` on a frame or instance selects a token scheme for that scope: the nearest
+   scope wins, the render/export theme is the fallback, and at least one token must
+   declare it. Keep scheme differences in tokens and text/style overrides.
 4. Send 1–500 ordered operations as one atomic batch with your own IDs, a stable
    `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
-   Send it directly: an invalid batch (missing or deleted node or parent, cycle,
-   component in use, wrong props, virtual child, limit) commits nothing and leaves its
-   key unused. The error names the node, field and current value, so fix that and send
-   it again without rereading. After a lost response replay the exact body; never
-   change a body under a key that committed.
+   Send it directly: an invalid batch commits nothing and leaves its key unused. The
+   error names the node, field and current value; `otherErrors` has the failures it does
+   not cause (`alsoLines`: where one repeats; `moreErrors`: there are more). Fix them
+   all, then resend without rereading. After a lost response replay the exact body;
+   never change a body under a key that committed.
 5. After success the result and `committedRevision` are enough: do not read back what
-   you wrote. `dryRun:true` returns the `changedIds` a destructive or uncertain edit
-   would have, without committing or reserving anything.
+   you wrote. Above 20 changed IDs, `changedCount` and `collateralIds` replace
+   `changedIds`: the latter are changed nodes no operation targets or creates (at most
+   20 of `collateralCount`; none when absent). `dryRun:true` returns the same for a
+   destructive or uncertain edit, without committing or reserving anything.
 6. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
    after your revision wrote and this batch overwrote (`key`: a props key, `placement`,
    `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
@@ -71,11 +72,10 @@ design context you have; never claim a read, creation or save that did not happe
    project's first page or root frame.
 
 Write large or iterative batches to `<inboxDir>/<name>.ocd` and send them with
-`apply_batch_file`; on an error fix that line in the file and call again, and after a
-lost response keep the file unchanged. Split work over 500 operations or 2 MiB into
-batches with their own keys. Without file access send inline batches; never claim a
-file was written. Import images and fonts from the inbox too, several in one
-`import_assets` call, or copy them from another project.
+`apply_batch_file`; on an error fix the lines in the file and call again. Split work
+over 500 operations or 2 MiB into batches with their own keys. Without file access send
+inline batches. Import images and fonts from the inbox too, several per `import_assets`
+call, or copy them from another project.
 
 ## Layout
 
@@ -158,7 +158,7 @@ change the design; do not merge existing layers without evidence of source and i
   `on:"hover"` only opens an overlay. Back buttons use `action:"back"`, dismiss buttons
   `action:"close"` (no `to`).
 - Mark the first screen of a flow with `flowStart:"Main"` on its root frame.
-- Deleting a target frame removes links to it; their sources are in `changedIds`.
+- Deleting a target frame removes links to it; their sources count as changed.
 
 ## Check the result
 
