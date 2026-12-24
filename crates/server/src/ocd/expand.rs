@@ -157,6 +157,15 @@ impl<'a> Expansion<'a> {
         for op in ops.into_iter().flatten() {
             self.emit(op, at);
         }
+        // Moved: under the second ID. Copied: under the third, else beside the first.
+        let to = match d.name.text.as_str() {
+            "move" => d.positional.get(1),
+            "dup" => d.positional.get(2).or(d.positional.first()),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.batch.joined(&to.text);
+        }
     }
 
     fn within(&mut self, mut d: DirectiveStmt, cut: &mut bool) {

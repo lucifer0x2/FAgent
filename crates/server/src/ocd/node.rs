@@ -40,7 +40,8 @@ pub struct Open {
 pub struct Batch {
     pub ids: HashMap<String, usize>,
     masters: HashMap<String, Vec<String>>,
-    /// Masters with a descendant an error kept from being read.
+    /// Masters with a descendant not known here: an error kept it from being read, or it was
+    /// moved or copied there.
     partial: HashSet<String>,
     /// The masters each node of this source is in, itself included; none has no entry.
     around: HashMap<String, Vec<String>>,
@@ -104,6 +105,11 @@ impl Batch {
         if !around.is_empty() {
             self.around.insert(id.to_owned(), around);
         }
+    }
+
+    /// Notes that a node with descendants of its own came to stand in or beside `id`.
+    pub fn joined(&mut self, id: &str) {
+        self.partial.extend(self.around(id));
     }
 
     /// The masters node `id` of this source is in, itself included.
