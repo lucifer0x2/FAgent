@@ -24,8 +24,8 @@ size and line height, its own or from a text style. A wrong key fails with allow
 suggestion.
 
 Commits: choose node IDs yourself and one idempotencyKey per batch. Send the batch directly: an \
-invalid one commits nothing and leaves its key unused, so fix the reported line or operation and \
-call again. After a lost response resend the same body and key. After success use \
+invalid one commits nothing and leaves its key unused, so fix all it reports (otherErrors too) \
+and call again. After a lost response resend the same body and key. After success use \
 committedRevision and the result; do not read back what you wrote. dryRun:true lists what a \
 destructive or uncertain edit would change, without committing. Send expectedRevision from the \
 read the batch is based on. A stale one still commits: the last writer wins per props key and \
@@ -33,7 +33,7 @@ concurrent lists what this batch overwrote. strict:true rejects it instead.
 
 Files: create_project and list_projects return inboxDir, the project's file inbox. If you can \
 write there, keep payloads out of the conversation: save large or iterative batches as \
-<name>.ocd and call apply_batch_file; on an error fix that line in the file and call again. \
+<name>.ocd and call apply_batch_file; on an error fix the lines in the file and call again. \
 Import images and fonts by path, several in one import_assets call.
 
 Checking: render_frame at the committed revision, wait with {jobId, waitMs} (no tight polling), \
