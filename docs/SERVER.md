@@ -361,7 +361,9 @@ Over MCP only, `list_projects` and `create_project` add each project's absolute,
 creating a project creates the directory on both engines. If that fails (a read-only root) the
 project is still created and `create_project` returns no `inboxDir`. `list_projects` creates
 nothing, so a client creates the directory if it is absent (a PostgreSQL project from before
-this). The HTTP API and the public viewer listener never return it.
+this), and leaves `inboxDir` out where the server would refuse to create it: behind a symlink
+or a file, or below a directory it may not write. The HTTP API and the public viewer listener
+never return it.
 `apply_batch_file {projectId, idempotencyKey, path, expectedRevision?, strict?, pageIds?, dryRun?}`
 reads one file from that inbox: `path` is inbox-relative or absolute inside the inbox;
 traversal, symlinks and special files are rejected (`PATH_REJECTED`), and the file is capped
