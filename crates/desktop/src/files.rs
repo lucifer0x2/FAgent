@@ -9,8 +9,15 @@ use tempfile::Builder;
 
 /// `Ok(None)` when the file does not exist; an unreadable or invalid file is an error.
 pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let bytes = read_bytes(path)?;
+    Ok(bytes
+        .map(|bytes| serde_json::from_slice(&bytes))
+        .transpose()?)
+}
+
+pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -41,8 +48,8 @@ pub fn export(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// new file is `tempfile`'s: created under a name nothing has, readable by the user only from
 /// the start unless `staged` says otherwise, and removed when it does not get its place.
 fn replace(path: &Path, bytes: &[u8], staged: &mut Builder<'_, '_>) -> io::Result<()> {
-    let mut file = staged.prefix(".fagent-").suffix(".part");
-    let mut file = file.tempfile_in(folder(path)?)?;
+    let staged = staged.prefix(".fagent-").suffix(".part");
+    let mut file = staged.tempfile_in(folder(path)?)?;
     file.write_all(bytes)?;
     file.persist(path)?;
     Ok(())

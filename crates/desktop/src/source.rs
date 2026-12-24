@@ -13,7 +13,9 @@ mod remote;
 mod sse;
 
 pub use local::LocalSource;
-pub use remote::{is_exposed, is_loopback, parse_origin, RemoteInfo, RemoteSource};
+pub use remote::{
+    is_exposed, is_loopback, is_same_listener, parse_origin, RemoteInfo, RemoteSource,
+};
 
 /// A failed read. `message` is safe to show; it never holds a password or a URL's credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]

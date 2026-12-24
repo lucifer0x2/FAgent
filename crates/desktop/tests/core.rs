@@ -7,9 +7,10 @@ use fagent_desktop::{
     backend::{Backend, Message, Notify},
     core::Core,
     lod::Preset,
-    secrets::MemorySecrets,
+    secrets::{MemorySecrets, SecretStore},
     service::ApplyError,
-    settings::{Mode, Settings},
+    session::Session,
+    settings::{Draft, Mode, Settings},
     ui::{self, Action, Export, ExportFormat, Pick, Problem},
 };
 use std::{
@@ -28,13 +29,21 @@ struct App {
 impl App {
     /// `known`: ports looked at when the root is locked.
     fn launch(config: &Path, settings: Option<Settings>, known: Vec<u16>) -> Self {
+        Self::launch_with(config, settings, known, Arc::new(MemorySecrets::default()))
+    }
+
+    fn launch_with(
+        config: &Path,
+        settings: Option<Settings>,
+        known: Vec<u16>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
         let (sender, messages) = mpsc::channel();
         let sender = Mutex::new(sender);
         let notify: Notify = Arc::new(move |message| {
             let _ = sender.lock().unwrap().send(message);
         });
         let service = service().with_known_ports(known);
-        let secrets = Arc::new(MemorySecrets::default());
         let backend = Backend::spawn(service, secrets, config.into(), notify).unwrap();
         let settings = settings.unwrap_or_else(|| Settings::load(config).unwrap());
         let context = egui::Context::default();
@@ -275,5 +284,146 @@ fn an_export_is_saved_where_the_user_chose_and_a_failure_is_said() {
     assert!(notice.starts_with("PNG export failed: The file could not be written"));
     let files = std::fs::read_dir(folder.path()).unwrap().count();
     assert_eq!(files, 1, "a failure leaves nothing behind");
+    app.core.quit();
+}
+
+/// A project and its ID in a new data root, without a server.
+fn project_in(root: &Path) {
+    let store = fagent_storage::Store::open(root).unwrap();
+    store.create_project("mine", "Mine").unwrap();
+}
+
+/// The worker once waited for a lock that its own source still held, for the whole 3 s.
+#[test]
+fn a_switch_and_a_quit_do_not_wait_for_the_apps_own_lock() {
+    let config = tempfile::tempdir().unwrap();
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    project_in(first.path());
+    project_in(second.path());
+    let mut app = App::launch(config.path(), on(first.path()), Vec::new());
+    app.open_first();
+    let started = Instant::now();
+    app.core.act(
+        Action::Apply {
+            draft: Box::new(Draft::new(on(second.path()).unwrap())),
+            login: None,
+        },
+        None,
+    );
+    let root = second.path().to_path_buf();
+    app.until("the other root is open", |core| {
+        core.settings.data_root.as_ref() == Some(&root)
+    });
+    let switch = started.elapsed();
+    assert!(app.core.tabs.is_empty(), "its projects are others");
+    fagent_storage::Store::open(first.path()).expect("the first root was released");
+    app.open_first();
+    let started = Instant::now();
+    app.core.quit();
+    let quit = started.elapsed();
+    fagent_storage::Store::open(second.path()).expect("quit released the root");
+    println!("switch {switch:?}, quit {quit:?}");
+    let soon = Duration::from_millis(1500);
+    assert!(switch < soon && quit < soon, "{switch:?}, {quit:?}");
+}
+
+/// A keychain that lets the app read and refuses to store.
+#[derive(Default)]
+struct ReadOnly(MemorySecrets);
+
+impl SecretStore for ReadOnly {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        self.0.get(key)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("The system keychain is locked or denied access".into())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("The system keychain is locked or denied access".into())
+    }
+}
+
+#[test]
+fn a_password_that_cannot_be_stored_leaves_the_app_where_it_was() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let other = tempfile::tempdir().unwrap();
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let owner = agent.block_on(started(other.path(), Some(free_port())));
+    let mut settings = on(root.path()).unwrap();
+    settings.mcp.enabled = true;
+    settings.mcp.port = free_port();
+    let before = settings.clone();
+    before.save(config.path()).unwrap();
+    let mut app = App::launch_with(config.path(), Some(settings), Vec::new(), {
+        Arc::new(ReadOnly::default())
+    });
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    let status = app.core.status.clone();
+    let mcp = agent.block_on(Mcp::at(&status.mcp_url().unwrap()));
+    let project = agent.block_on(mcp.project("mine"));
+    app.open_first();
+
+    let draft = Draft {
+        viewer_password: Some("typed".into()),
+        ..Draft::new(Settings {
+            mode: Mode::External,
+            external_url: owner.status().listener.unwrap(),
+            ..before.clone()
+        })
+    };
+    let draft = Box::new(draft);
+    app.core.act(Action::Apply { draft, login: None }, None);
+    let failed = "The system keychain is locked or denied access";
+    app.until("the failure is said", |core| {
+        core.ui.notices.iter().any(|notice| notice.contains(failed))
+    });
+    assert_eq!(app.core.status, status, "the same connection runs");
+    assert_eq!(app.core.settings, before);
+    assert_eq!(Settings::load(config.path()).unwrap(), before);
+    assert_eq!(app.core.tabs.len(), 1, "the tab stays open");
+    // The agent's session, the tab and what it follows are untouched.
+    let edited = agent.block_on(mcp.edit(&project, "#ff0000"));
+    app.until("the edit is shown", |core| {
+        core.tabs[0].document().unwrap().revision == edited
+    });
+    app.core.quit();
+    let session = Session::load(config.path());
+    assert_eq!(session.connection, Session::connection(&before));
+    assert_eq!(session.tabs.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_that_cannot_be_written_are_not_run_either() {
+    use std::os::unix::fs::PermissionsExt;
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let other = tempfile::tempdir().unwrap();
+    project_in(root.path());
+    let mut app = App::launch(config.path(), on(root.path()), Vec::new());
+    app.open_first();
+    let (status, before) = (app.core.status.clone(), app.core.settings.clone());
+    let writable = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(config.path(), mode).unwrap();
+    };
+    writable(0o500);
+    app.core.toggle_mcp();
+    let told = |app: &mut App| {
+        app.until("the failure is said", |core| !core.ui.notices.is_empty());
+        let notice = app.core.ui.notices.pop().unwrap();
+        assert!(notice.contains("could not be saved"), "{notice}");
+        assert_eq!(app.core.status, status);
+        assert_eq!(app.core.settings, before);
+        assert_eq!(app.core.tabs.len(), 1);
+    };
+    told(&mut app);
+    let draft = Box::new(Draft::new(on(other.path()).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    told(&mut app);
+    writable(0o700);
+    // Nothing half done is in the way of the next try.
+    app.core.toggle_mcp();
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    assert!(Settings::load(config.path()).unwrap().mcp.enabled);
     app.core.quit();
 }

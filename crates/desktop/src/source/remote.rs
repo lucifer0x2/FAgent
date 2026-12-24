@@ -12,7 +12,7 @@ use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url}
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -92,6 +92,16 @@ pub fn is_loopback(url: &Url) -> bool {
         Some(host) => address(host).is_some_and(|ip| ip.is_loopback()),
         None => false,
     }
+}
+
+/// `url` leads to this machine's `listener`, however its address is written.
+pub fn is_same_listener(url: &Url, listener: SocketAddr) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let same_host = match address(host) {
+        Some(ip) => ip.to_canonical() == listener.ip(),
+        None => host == "localhost",
+    };
+    same_host && url.port_or_known_default() == Some(listener.port())
 }
 
 /// Plain HTTP to a host that is neither this machine nor on a private network.
@@ -529,10 +539,9 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
             let mut open = Vec::new();
-            for index in 0.. {
+            for answer in answers.iter().cycle() {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let _ = stream.read(&mut [0; 4096]).await;
-                let answer = answers[index % answers.len()];
                 stream.write_all(answer.as_bytes()).await.unwrap();
                 open.push(stream);
             }
@@ -591,6 +600,30 @@ mod tests {
             let error = parse_origin(bad).unwrap_err();
             assert_eq!(error.code, "INVALID_URL", "{bad}");
             assert!(!error.message.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn a_listener_is_known_by_every_spelling_of_its_address() {
+        let listener = "127.0.0.1:3847".parse().unwrap();
+        let same = |text: &str| is_same_listener(&parse_origin(text).unwrap(), listener);
+        for own in [
+            "http://127.0.0.1:3847",
+            "http://127.1:3847/",
+            "http://LOCALHOST:3847",
+            "http://[::ffff:127.0.0.1]:3847",
+        ] {
+            assert!(same(own), "{own}");
+        }
+        for other in [
+            "http://127.0.0.1:3848",
+            "http://localhost",
+            "http://192.168.1.20:3847",
+            "http://viewer.example:3847",
+            // It listens on IPv4 only: another server may have this address.
+            "http://[::1]:3847",
+        ] {
+            assert!(!same(other), "{other}");
         }
     }
 

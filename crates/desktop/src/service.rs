@@ -1,11 +1,14 @@
 //! What runs behind the viewer: in Local mode one `Storage`, the `AppState` over it and an
 //! optional loopback listener (API and MCP); in External mode a connection to another server.
 //!
-//! [`Service::apply`] moves from one configuration to the next. It builds the new part before
-//! it drops the old one, so a failure leaves the previous configuration running.
+//! A change has two steps. [`Service::prepare`] does everything that can fail (open the
+//! database, take the port, reach the server) beside what runs; [`Service::install`] then puts
+//! it in place and cannot fail. The caller saves the settings in between, so an error at any
+//! point leaves the previous configuration running and saved.
 use crate::settings::DEFAULT_PORT;
-use crate::source::parse_origin;
-use crate::source::{LocalSource, RemoteInfo, RemoteSource, Source, SourceError};
+use crate::source::{
+    is_same_listener, parse_origin, LocalSource, RemoteInfo, RemoteSource, Source, SourceError,
+};
 use fagent_server::{
     embed::{
         port_probe, probe_postgres, probe_sqlite, FagentInfo, PortStatus, PostgresProbe,
@@ -16,15 +19,16 @@ use fagent_server::{
 use fagent_storage::{DatabaseSchema, PostgresConfig, Storage, StorageError};
 use std::{
     fmt,
-    net::{Ipv4Addr, SocketAddr},
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::net::TcpListener;
 
+mod port;
 mod probe;
 
+use port::Port;
 pub use probe::{test_database, test_external, test_port, DatabaseReport};
 
 /// How long a replaced render runner may finish the job it is running.
@@ -135,6 +139,8 @@ pub enum ApplyError {
     },
     Database(String),
     External(SourceError),
+    /// The configuration works but could not be saved, so it does not run either.
+    NotSaved(String),
 }
 
 impl fmt::Display for ApplyError {
@@ -156,13 +162,13 @@ impl fmt::Display for ApplyError {
                 PortStatus::Denied => write!(f, "The system does not allow port {port}"),
                 PortStatus::Free => write!(f, "Port {port} could not be opened"),
             },
-            Self::Database(message) => write!(f, "{message}"),
+            Self::Database(message) | Self::NotSaved(message) => write!(f, "{message}"),
             Self::External(error) => write!(f, "{}", error.message),
         }
     }
 }
 
-/// What [`Service::apply`] changed.
+/// What an applied configuration changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applied {
     Unchanged,
@@ -216,6 +222,9 @@ struct Local {
     storage: Storage,
     state: AppState,
     listener: Option<ServerHandle>,
+    /// The socket `listener` serves. The next configuration can serve it too, so a port that
+    /// stays the same is never closed.
+    socket: Option<TcpListener>,
     /// As configured: port 0 (tests) binds another one.
     mcp: Option<u16>,
 }
@@ -242,17 +251,46 @@ pub struct Service {
     /// The first `Config` of this process. Building one hashes the running executable, which
     /// does not change, so later ones only take another `base_url`.
     config: Option<Config>,
-    generation: Generation,
     active: Active,
 }
 
-/// Counts what `apply` replaced, also when it then reports an error.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Generation {
-    /// Another database or server.
-    pub connection: u64,
-    /// Another `AppState` or remote session; sources of the old one end.
-    pub source: u64,
+/// A configuration that is ready to run. Nothing that runs was touched for it.
+pub struct Prepared(Change);
+
+enum Change {
+    None,
+    /// The same storage, with another listener or none.
+    Restart {
+        port: Option<Port>,
+        mcp: Option<u16>,
+    },
+    Open(Box<Opened>),
+    Connect(Box<Remote>),
+}
+
+struct Opened {
+    database: DatabaseTarget,
+    options: StorageOptions,
+    storage: Storage,
+    port: Option<Port>,
+    mcp: Option<u16>,
+}
+
+impl Prepared {
+    /// What [`Service::install`] will change.
+    pub fn applied(&self) -> Applied {
+        match self.0 {
+            Change::None => Applied::Unchanged,
+            Change::Restart { .. } => Applied::Restarted,
+            Change::Open(_) | Change::Connect(_) => Applied::Switched,
+        }
+    }
+
+    /// Lets go of it without running it.
+    pub async fn discard(self) {
+        // Dropping PostgreSQL's pool blocks, which a runtime thread must not.
+        let _ = tokio::task::spawn_blocking(move || drop(self)).await;
+    }
 }
 
 impl Service {
@@ -262,7 +300,6 @@ impl Service {
             workspace,
             known_ports: vec![DEFAULT_PORT],
             config: None,
-            generation: Generation::default(),
             active: Active::None,
         }
     }
@@ -286,15 +323,6 @@ impl Service {
             Active::Local(local) => Some(Arc::new(LocalSource::new(local.state.clone()))),
             Active::Remote(remote) => Some(Arc::new(remote.source.clone())),
         }
-    }
-
-    pub fn generation(&self) -> Generation {
-        self.generation
-    }
-
-    fn switched(&mut self) {
-        self.generation.connection += 1;
-        self.generation.source += 1;
     }
 
     pub fn status(&self) -> Status {
@@ -329,91 +357,128 @@ impl Service {
         }
     }
 
-    pub async fn apply(&mut self, target: Target) -> Result<Applied, ApplyError> {
-        match target {
-            Target::External { url, password } => self.connect(url, password).await,
-            Target::Local { database, mcp } => match &self.active {
-                Active::Local(local) if local.database.serves(&database) => {
-                    if local.mcp == mcp {
-                        return Ok(Applied::Unchanged);
-                    }
-                    self.restart(mcp).await?;
-                    Ok(Applied::Restarted)
-                }
-                _ => self.open(database, mcp).await,
-            },
-        }
+    /// The origin is this app's own listener, which External mode closes.
+    pub fn is_own(&self, origin: &str) -> bool {
+        let Active::Local(local) = &self.active else {
+            return false;
+        };
+        local.listener.as_ref().is_some_and(|listener| {
+            parse_origin(origin).is_ok_and(|url| is_same_listener(&url, listener.local_addr()))
+        })
     }
 
-    async fn connect(
-        &mut self,
-        url: String,
-        password: Option<String>,
-    ) -> Result<Applied, ApplyError> {
+    /// [`Service::prepare`] and [`Service::install`] in one step.
+    pub async fn apply(&mut self, target: Target) -> Result<Applied, ApplyError> {
+        let prepared = self.prepare(target).await?;
+        Ok(self.install(prepared).await)
+    }
+
+    /// Gets `target` ready to run beside what runs now.
+    pub async fn prepare(&mut self, target: Target) -> Result<Prepared, ApplyError> {
+        let change = match target {
+            Target::External { url, password } => self.connect(url, password).await?,
+            Target::Local { database, mcp } => {
+                self.configure().await?;
+                match &self.active {
+                    Active::Local(local) if local.database.serves(&database) => {
+                        if local.mcp == mcp {
+                            Change::None
+                        } else {
+                            let port = self.port(mcp).await?;
+                            Change::Restart { port, mcp }
+                        }
+                    }
+                    _ => self.open(database, mcp).await?,
+                }
+            }
+        };
+        Ok(Prepared(change))
+    }
+
+    /// Replaces what runs. A caller that switches first drops the sources it has: they keep
+    /// the old storage open, which this waits for.
+    pub async fn install(&mut self, prepared: Prepared) -> Applied {
+        let applied = prepared.applied();
+        match prepared.0 {
+            Change::None => {}
+            Change::Restart { port, mcp } => self.restart(port, mcp).await,
+            Change::Open(opened) => {
+                self.close().await;
+                let Opened {
+                    database,
+                    options,
+                    storage,
+                    port,
+                    mcp,
+                } = *opened;
+                let (state, listener, socket) = self.serve(storage.clone(), port);
+                self.active = Active::Local(Box::new(Local {
+                    database,
+                    options,
+                    storage,
+                    state,
+                    listener,
+                    socket,
+                    mcp,
+                }));
+            }
+            Change::Connect(remote) => {
+                self.close().await;
+                self.active = Active::Remote(remote);
+            }
+        }
+        applied
+    }
+
+    async fn connect(&self, url: String, password: Option<String>) -> Result<Change, ApplyError> {
         if let Active::Remote(remote) = &self.active {
             if remote.url == url && remote.password == password {
-                return Ok(Applied::Unchanged);
+                return Ok(Change::None);
             }
+        }
+        if self.is_own(&url) {
+            return Err(ApplyError::External(own_server()));
         }
         let (source, info) = RemoteSource::connect(&url, password.clone())
             .await
             .map_err(ApplyError::External)?;
-        self.close().await;
-        self.active = Active::Remote(Box::new(Remote {
+        Ok(Change::Connect(Box::new(Remote {
             source,
             info,
             url,
             password,
-        }));
-        self.switched();
-        Ok(Applied::Switched)
+        })))
     }
 
-    /// Opens another storage, then replaces the running configuration.
-    async fn open(
-        &mut self,
-        database: DatabaseTarget,
-        mcp: Option<u16>,
-    ) -> Result<Applied, ApplyError> {
+    async fn open(&self, database: DatabaseTarget, mcp: Option<u16>) -> Result<Change, ApplyError> {
         let options = database
             .options()
             .map_err(|error| ApplyError::Database(error.message))?;
-        // The replaced listener may hold the very port asked for; it closes before the bind.
-        let held = match (&self.active, mcp) {
-            (Active::Local(local), Some(port)) => local.mcp == Some(port),
-            _ => false,
-        };
-        let listener = match mcp {
-            Some(port) if !held => Some(bind(port).await?),
-            _ => None,
-        };
+        let port = self.port(mcp).await?;
+        // Last: nothing after it fails, so an open storage is never given up here.
         let storage = self.open_storage(&options, mcp).await?;
-        self.close().await;
-        let listener = match (held, mcp) {
-            // The port was this process's own until a moment ago. If something else took it,
-            // the app still runs, without MCP, and the caller reports the port.
-            (true, Some(port)) => bind(port).await.map(Some),
-            _ => Ok(listener),
-        };
-        let (listener, failed) = match listener {
-            Ok(listener) => (listener, None),
-            Err(error) => (None, Some(error)),
-        };
-        let mcp = listener.as_ref().and(mcp);
-        let (state, listener) = self.serve(storage.clone(), listener).await;
-        self.active = Active::Local(Box::new(Local {
+        Ok(Change::Open(Box::new(Opened {
             database,
             options,
             storage,
-            state,
-            listener,
+            port,
             mcp,
-        }));
-        self.switched();
-        match failed {
-            None => Ok(Applied::Switched),
-            Some(error) => Err(error),
-        }
+        })))
+    }
+
+    /// The port to listen on: the one this process holds already, or a new one.
+    async fn port(&self, mcp: Option<u16>) -> Result<Option<Port>, ApplyError> {
+        let Some(port) = mcp else {
+            return Ok(None);
+        };
+        let held = match &self.active {
+            Active::Local(local) if local.mcp == mcp => local.socket.as_ref(),
+            _ => None,
+        };
+        Ok(Some(match held {
+            Some(socket) => Port::share(port, socket)?,
+            None => Port::bind(port).await?,
+        }))
     }
 
     async fn open_storage(
@@ -433,7 +498,7 @@ impl Service {
             Some(StorageError { code, .. }) if code == "DATA_ROOT_LOCKED" => {
                 Err(ApplyError::Locked {
                     root: options.data_root().to_path_buf(),
-                    servers: probe::fagent_ports(mcp, &self.known_ports).await,
+                    servers: self.other_servers(mcp).await,
                 })
             }
             Some(error) => Err(ApplyError::Database(error.message.clone())),
@@ -441,51 +506,57 @@ impl Service {
         }
     }
 
+    /// The servers that may hold a locked data root; this app is not one of them.
+    async fn other_servers(&self, mcp: Option<u16>) -> Vec<u16> {
+        let mut servers = probe::fagent_ports(mcp, &self.known_ports).await;
+        servers.retain(|port| !self.is_own(&format!("http://127.0.0.1:{port}")));
+        servers
+    }
+
     /// Replaces the `AppState` over the same `Storage` clone: no reopen, node memory kept.
-    async fn restart(&mut self, mcp: Option<u16>) -> Result<(), ApplyError> {
-        let listener = match mcp {
-            Some(port) => Some(bind(port).await?),
-            None => None,
-        };
+    async fn restart(&mut self, port: Option<Port>, mcp: Option<u16>) {
         let Active::Local(mut local) = std::mem::replace(&mut self.active, Active::None) else {
             unreachable!("only a local configuration restarts");
         };
         retire(local.listener.take(), &local.state).await;
-        let (state, listener) = self.serve(local.storage.clone(), listener).await;
-        local.state = state;
-        local.listener = listener;
+        (local.state, local.listener, local.socket) = self.serve(local.storage.clone(), port);
         local.mcp = mcp;
         self.active = Active::Local(local);
-        self.generation.source += 1;
+    }
+
+    /// Makes the first `Config`, which reads the running executable.
+    async fn configure(&mut self) -> Result<(), ApplyError> {
+        if self.config.is_none() {
+            let workspace = self.workspace.clone();
+            let config = tokio::task::spawn_blocking(move || {
+                Config::for_backend(workspace, 0, RenderBackend::Vello)
+            });
+            // An app that was replaced while it runs, for example.
+            let unreadable = "The app's own program file cannot be read. Start the app again";
+            let config = config.await;
+            self.config = Some(config.map_err(|_| ApplyError::Database(unreadable.into()))?);
+        }
         Ok(())
     }
 
-    /// A new `AppState` over `storage`, serving `listener` when there is one.
-    async fn serve(
-        &mut self,
+    /// A new `AppState` over `storage`, serving `port` when there is one.
+    fn serve(
+        &self,
         storage: Storage,
-        listener: Option<TcpListener>,
-    ) -> (AppState, Option<ServerHandle>) {
-        let port = listener
-            .as_ref()
-            .and_then(|listener| listener.local_addr().ok())
-            .map_or(0, |address| address.port());
-        let mut config = match self.config.take() {
-            Some(config) => config,
-            None => {
-                let workspace = self.workspace.clone();
-                tokio::task::spawn_blocking(move || {
-                    Config::for_backend(workspace, port, RenderBackend::Vello)
-                })
-                .await
-                .expect("the running executable is readable")
-            }
-        };
-        config.base_url = format!("http://127.0.0.1:{port}");
-        self.config = Some(config.clone());
+        port: Option<Port>,
+    ) -> (AppState, Option<ServerHandle>, Option<TcpListener>) {
+        let address = port.as_ref().and_then(|port| port.socket.local_addr().ok());
+        let mut config = self.config.clone().expect("prepared before it is served");
+        let number = address.map_or(0, |address| address.port());
+        config.base_url = format!("http://127.0.0.1:{number}");
         let state = AppState::new(storage, config);
-        let handle = listener.map(|listener| ServerHandle::serve(listener, state.clone()));
-        (state, handle)
+        let (handle, socket) = port
+            .map(|port| {
+                let handle = ServerHandle::serve(port.listener, state.clone());
+                (handle, port.socket)
+            })
+            .unzip();
+        (state, handle, socket)
     }
 
     /// Stops the listener and releases the storage (the SQLite lock included).
@@ -530,18 +601,10 @@ async fn released(root: &Path) {
     }
 }
 
-async fn bind(port: u16) -> Result<TcpListener, ApplyError> {
-    // A bind on 127.0.0.1 can succeed beside a listener on 0.0.0.0, so probe first.
-    let status = port_probe(port).await;
-    if status != PortStatus::Free {
-        return Err(ApplyError::Port { port, status });
-    }
-    TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-        .await
-        .map_err(|_| ApplyError::Port {
-            port,
-            status: PortStatus::Free,
-        })
+/// Said when External mode is pointed at this app.
+pub fn own_server() -> SourceError {
+    let message = "This is the app's own MCP server, which External mode turns off. Use Local mode";
+    SourceError::new("OWN_SERVER", message)
 }
 
 fn host(url: &str) -> String {

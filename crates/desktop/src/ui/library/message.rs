@@ -283,7 +283,8 @@ pub fn blocked(ui: &mut Ui, page: Rect, problem: &Problem, actions: &mut Vec<Act
                 vec![another("Choose another port", Section::Mcp), again()],
             ],
         },
-        Problem::Apply(ApplyError::Port { .. }) | Problem::Rejected(_) => Notice {
+        Problem::Apply(ApplyError::Port { .. } | ApplyError::NotSaved(_))
+        | Problem::Rejected(_) => Notice {
             icon: Icon::Settings,
             failed: true,
             title: "FAgent could not start",
