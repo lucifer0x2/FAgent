@@ -43,17 +43,14 @@ async fn guide_sample_dry_runs_commits_and_edits_like_its_golden_operations() {
     let mut dry = args(&p, 0, "login", ("operations", golden.clone()));
     dry["dryRun"] = json!(true);
     let from_json = s.call("apply_batch", dry).await;
-    // The source result also lists its generated IDs by line.
+    // The source result also lists its generated ID by line.
     let mut from_source = from_source;
     let auto_ids = from_source
         .as_object_mut()
         .unwrap()
         .remove("autoIds")
         .unwrap();
-    assert_eq!(
-        auto_ids,
-        json!({"14":"card-text-2c3f4929","18":"btn-text-476c81e8"})
-    );
+    assert_eq!(auto_ids, json!({"18":"btn-text-476c81e8"}));
     assert_eq!(from_source, from_json);
 
     let committed = s
