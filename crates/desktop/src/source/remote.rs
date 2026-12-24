@@ -1,0 +1,542 @@
+//! Another FAgent server over its documented HTTP API and SSE (`docs/CONTRACT.md`): a local
+//! listener at a loopback URL, or a public viewer at its HTTPS origin, with its password when it
+//! asks for one. The password and the session cookie stay in memory and never appear in an
+//! error message.
+use super::{
+    sse::{Event, Parser},
+    Change, ProjectRef, Result, SnapshotRead, Source, SourceError,
+};
+use fagent_server::embed::fagent_info;
+use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
+use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const COOKIE: &str = "__Host-fagent_viewer";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound on one ordinary request, a large snapshot included. Event streams have none.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The server sends a heartbeat every 10 s: a stream silent for longer than this is dead.
+const STREAM_SILENCE: Duration = Duration::from_secs(35);
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(30);
+
+const LIVE_DISABLED: &str = "PUBLIC_LIVE_DISABLED";
+const AUTH_REQUIRED: &str = "VIEWER_AUTH_REQUIRED";
+
+/// What an external server reported about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteInfo {
+    /// `None` for a server older than the `server` field.
+    pub version: Option<String>,
+    pub read_only: bool,
+    pub live_updates: bool,
+    /// The server is password protected (and accepted the configured password).
+    pub password_required: bool,
+}
+
+#[derive(Clone)]
+pub struct RemoteSource {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    client: Client,
+    origin: Url,
+    password: Option<String>,
+    session: Mutex<Option<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectPage {
+    projects: Vec<ProjectRef>,
+    next_cursor: Option<String>,
+}
+
+/// Parses an external server URL: `http(s)://host[:port]`, nothing else.
+pub fn parse_origin(text: &str) -> Result<Url> {
+    let invalid = |message: &str| SourceError::new("INVALID_URL", message);
+    let url = Url::parse(text.trim())
+        .map_err(|_| invalid("Enter a full URL, for example http://127.0.0.1:3847"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(invalid("The URL must start with http:// or https://"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid(
+            "Enter the password in its own field, not in the URL",
+        ));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid("The URL must not have a path"));
+    }
+    Ok(url)
+}
+
+/// The numeric address or `localhost` of `url` is this machine.
+pub fn is_loopback(url: &Url) -> bool {
+    match url.host_str() {
+        Some("localhost") => true,
+        Some(host) => address(host).is_some_and(|ip| ip.is_loopback()),
+        None => false,
+    }
+}
+
+/// Plain HTTP to a host that is neither this machine nor on a private network.
+pub fn is_exposed(url: &Url) -> bool {
+    let private = url
+        .host_str()
+        .and_then(address)
+        .is_some_and(|ip| match ip.to_canonical() {
+            IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+            IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+        });
+    url.scheme() == "http" && !is_loopback(url) && !private
+}
+
+fn address(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
+}
+
+impl RemoteSource {
+    /// Checks that a FAgent server answers at `origin` and signs in when it needs a password.
+    pub async fn connect(origin: &str, password: Option<String>) -> Result<(Self, RemoteInfo)> {
+        let origin = parse_origin(origin)?;
+        let mut builder = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            // A redirect could carry the session to another host.
+            .redirect(reqwest::redirect::Policy::none());
+        if is_loopback(&origin) {
+            builder = builder.no_proxy();
+        }
+        let client = builder
+            .build()
+            .map_err(|_| SourceError::new("INTERNAL_ERROR", "HTTP client unavailable"))?;
+        let source = Self {
+            inner: Arc::new(Inner {
+                client,
+                origin,
+                password: password.filter(|password| !password.is_empty()),
+                session: Mutex::new(None),
+            }),
+        };
+        let info = source.inner.identify().await?;
+        Ok((source, info))
+    }
+}
+
+impl Inner {
+    fn url(&self, segments: &[&str]) -> Url {
+        let mut url = self.origin.clone();
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .clear()
+            .extend(["api", "v1"])
+            .extend(segments);
+        url
+    }
+
+    fn request(&self, method: Method, url: Url) -> RequestBuilder {
+        let request = self.client.request(method, url);
+        match &*self.session.lock().expect("session lock") {
+            Some(token) => request.header(header::COOKIE, format!("{COOKIE}={token}")),
+            None => request,
+        }
+    }
+
+    async fn identify(&self) -> Result<RemoteInfo> {
+        let response = self
+            .request(Method::GET, self.url(&["viewer"]))
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let not_fagent =
+            || SourceError::new("INVALID_RESPONSE", "No FAgent server answers at this URL");
+        if !response.status().is_success() {
+            // A FAgent listener rejects a Host it does not serve with its own error.
+            let error = failure(response).await;
+            return Err(match error.code.as_str() {
+                "HTTP_ERROR" => not_fagent(),
+                _ => error,
+            });
+        }
+        let viewer: Value = response.json().await.map_err(|_| not_fagent())?;
+        let server = fagent_info(&viewer).ok_or_else(not_fagent)?;
+        let auth: Value = self
+            .send(|| self.request(Method::GET, self.url(&["viewer", "auth"])))
+            .await?
+            .json()
+            .await
+            .map_err(|_| not_fagent())?;
+        let password_required = auth["required"] == true;
+        if password_required && auth["authenticated"] != true {
+            self.sign_in().await?;
+        }
+        Ok(RemoteInfo {
+            version: server.version,
+            read_only: viewer["readOnly"] == true,
+            // Servers older than the field always send live updates.
+            live_updates: viewer["liveUpdates"] != false,
+            password_required,
+        })
+    }
+
+    async fn sign_in(&self) -> Result<()> {
+        let Some(password) = &self.password else {
+            return Err(SourceError::new(
+                AUTH_REQUIRED,
+                "This server needs its viewer password",
+            ));
+        };
+        if self.origin.scheme() != "https" && !is_loopback(&self.origin) {
+            return Err(SourceError::new(
+                "INSECURE_URL",
+                "The password is only sent over https:// or to this machine",
+            ));
+        }
+        let response = self
+            .client
+            .post(self.url(&["viewer", "auth"]))
+            .header(header::ORIGIN, self.origin.origin().ascii_serialization())
+            .timeout(REQUEST_TIMEOUT)
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .map_err(unreachable)?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => {
+                return Err(SourceError::new(
+                    AUTH_REQUIRED,
+                    "The server did not accept the viewer password",
+                ))
+            }
+            status if !status.is_success() => return Err(failure(response).await),
+            _ => {}
+        }
+        let token = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .find_map(|value| {
+                let pair = value.to_str().ok()?.split(';').next()?;
+                let (name, token) = pair.split_once('=')?;
+                (name.trim() == COOKIE).then(|| token.to_owned())
+            });
+        *self.session.lock().expect("session lock") = token;
+        Ok(())
+    }
+
+    /// Sends the request, signing in once more when the session has expired or was revoked.
+    async fn send(&self, request: impl Fn() -> RequestBuilder) -> Result<Response> {
+        let mut signed_in = false;
+        loop {
+            let response = request()
+                .timeout(REQUEST_TIMEOUT)
+                .send()
+                .await
+                .map_err(unreachable)?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && self.password.is_some() && !signed_in {
+                signed_in = true;
+                self.sign_in().await?;
+                continue;
+            }
+            if status.is_success() || status == StatusCode::NOT_MODIFIED {
+                return Ok(response);
+            }
+            return Err(failure(response).await);
+        }
+    }
+
+    async fn bytes(&self, segments: &[&str]) -> Result<Vec<u8>> {
+        let response = self
+            .send(|| self.request(Method::GET, self.url(segments)))
+            .await?;
+        Ok(response.bytes().await.map_err(unreachable)?.into())
+    }
+
+    /// Opens an event stream; the outer error is a refusal, the inner one a lost connection.
+    async fn stream(&self, url: Url) -> std::result::Result<Response, Lost> {
+        let request = || {
+            self.request(Method::GET, url.clone())
+                .header(header::ACCEPT, "text/event-stream")
+        };
+        let mut response = request().send().await.map_err(|_| Lost::Retry)?;
+        if response.status() == StatusCode::UNAUTHORIZED && self.password.is_some() {
+            match self.sign_in().await {
+                Ok(()) => response = request().send().await.map_err(|_| Lost::Retry)?,
+                Err(error) if error.code == AUTH_REQUIRED => return Err(Lost::Refused(error)),
+                Err(_) => return Err(Lost::Retry),
+            }
+        }
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        Err(
+            if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
+                Lost::Refused(failure(response).await)
+            } else {
+                Lost::Retry
+            },
+        )
+    }
+}
+
+/// Why an event stream did not open.
+enum Lost {
+    Refused(SourceError),
+    Retry,
+}
+
+/// The transport failed. The message never includes the URL (reqwest's own text does).
+fn unreachable(error: reqwest::Error) -> SourceError {
+    let message = if error.is_timeout() {
+        "The server did not answer in time"
+    } else {
+        "The server cannot be reached"
+    };
+    SourceError::new("SERVER_UNREACHABLE", message)
+}
+
+/// The server's own error of a failed response, or `HTTP_ERROR` for a foreign body.
+async fn failure(response: Response) -> SourceError {
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or_default();
+    let error = &body["error"];
+    match (error["code"].as_str(), error["message"].as_str()) {
+        (Some(code), Some(message)) => SourceError::new(code, message),
+        _ => SourceError::new("HTTP_ERROR", format!("The server answered {status}")),
+    }
+}
+
+/// Events of one open response until it ends, fails or stays silent.
+fn read(response: Response) -> impl futures_util::Stream<Item = Event> + Send {
+    async_stream::stream! {
+        let mut body = std::pin::pin!(response.bytes_stream());
+        let mut parser = Parser::default();
+        while let Ok(Some(Ok(chunk))) = tokio::time::timeout(STREAM_SILENCE, body.next()).await {
+            let Ok(events) = parser.push(&chunk) else { return };
+            for event in events {
+                yield event;
+            }
+        }
+    }
+}
+
+impl Source for RemoteSource {
+    fn projects(&self) -> BoxFuture<'_, Result<Vec<ProjectRef>>> {
+        async {
+            let mut projects = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let mut url = self.inner.url(&["projects"]);
+                if let Some(cursor) = &cursor {
+                    url.query_pairs_mut().append_pair("cursor", cursor);
+                }
+                let page: ProjectPage = self
+                    .inner
+                    .send(|| self.inner.request(Method::GET, url.clone()))
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|_| SourceError::new("INVALID_RESPONSE", "Invalid project list"))?;
+                projects.extend(page.projects);
+                match page.next_cursor {
+                    // The list is ordered by slug, so a cursor that does not advance is a loop.
+                    Some(next) if cursor.as_ref().is_none_or(|last| next > *last) => {
+                        cursor = Some(next)
+                    }
+                    _ => return Ok(projects),
+                }
+            }
+        }
+        .boxed()
+    }
+
+    fn snapshot<'a>(
+        &'a self,
+        project: &'a str,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SnapshotRead>> {
+        async move {
+            let url = self.inner.url(&["projects", project, "snapshot"]);
+            let response = self
+                .inner
+                .send(|| {
+                    let request = self.inner.request(Method::GET, url.clone());
+                    match etag {
+                        Some(etag) => request.header(header::IF_NONE_MATCH, etag),
+                        None => request,
+                    }
+                })
+                .await?;
+            if response.status() == StatusCode::NOT_MODIFIED {
+                return match etag {
+                    Some(_) => Ok(SnapshotRead::Unchanged),
+                    None => Err(SourceError::new("INVALID_RESPONSE", "Unexpected 304")),
+                };
+            }
+            let etag = response
+                .headers()
+                .get(header::ETAG)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let json = response.text().await.map_err(unreachable)?;
+            Ok(SnapshotRead::Snapshot { json, etag })
+        }
+        .boxed()
+    }
+
+    fn font<'a>(&'a self, project: &'a str, font: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
+        async move {
+            self.inner
+                .bytes(&["projects", project, "fonts", font, "download"])
+                .await
+        }
+        .boxed()
+    }
+
+    fn asset<'a>(&'a self, project: &'a str, asset: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
+        async move {
+            self.inner
+                .bytes(&["projects", project, "assets", asset])
+                .await
+        }
+        .boxed()
+    }
+
+    fn follow(&self, project: &str, revision: u64) -> BoxStream<'static, Change> {
+        let inner = self.inner.clone();
+        let project = project.to_owned();
+        async_stream::stream! {
+            let mut from = revision;
+            let mut retry = FIRST_RETRY;
+            loop {
+                let mut url = inner.url(&["projects", &project, "events"]);
+                url.query_pairs_mut().append_pair("cursor", &format!("{project}:{from}"));
+                match inner.stream(url).await {
+                    Ok(response) => {
+                        retry = FIRST_RETRY;
+                        yield Change::Connected;
+                        let mut events = std::pin::pin!(read(response));
+                        let mut reset = false;
+                        while let Some(event) = events.next().await {
+                            let data: Value = serde_json::from_str(&event.data).unwrap_or_default();
+                            let revision = match event.name.as_str() {
+                                "commit" => data["revision"].as_u64(),
+                                "reset_required" => {
+                                    reset = true;
+                                    data["currentRevision"].as_u64()
+                                }
+                                _ => None,
+                            };
+                            if let Some(revision) = revision {
+                                from = revision;
+                                yield Change::Revision(revision);
+                            }
+                        }
+                        // The server ends the stream itself after a reset: follow again at once.
+                        if reset {
+                            continue;
+                        }
+                    }
+                    Err(Lost::Refused(error)) if error.code == LIVE_DISABLED => {
+                        yield Change::LiveDisabled;
+                        return;
+                    }
+                    Err(Lost::Refused(error)) => {
+                        yield Change::Gone(error);
+                        return;
+                    }
+                    Err(Lost::Retry) => {}
+                }
+                yield Change::Reconnecting;
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(LAST_RETRY);
+            }
+        }
+        .boxed()
+    }
+
+    fn workspace(&self) -> BoxStream<'static, ()> {
+        let inner = self.inner.clone();
+        async_stream::stream! {
+            let mut retry = FIRST_RETRY;
+            loop {
+                match inner.stream(inner.url(&["events"])).await {
+                    Ok(response) => {
+                        retry = FIRST_RETRY;
+                        // The stream has no replay: read the list again on every open.
+                        yield ();
+                        let mut events = std::pin::pin!(read(response));
+                        while events.next().await.is_some() {
+                            yield ();
+                        }
+                    }
+                    Err(Lost::Refused(_)) => return,
+                    Err(Lost::Retry) => {}
+                }
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(LAST_RETRY);
+            }
+        }
+        .boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bare_http_origin_is_accepted() {
+        for good in [
+            "http://127.0.0.1:3847",
+            " https://viewer.example/ ",
+            "http://[::1]:3847",
+        ] {
+            assert!(parse_origin(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "127.0.0.1:3847",
+            "ftp://host",
+            "http://host/path",
+            "http://host/?a=1",
+            "http://host/#x",
+            "https://user:secret@host",
+        ] {
+            let error = parse_origin(bad).unwrap_err();
+            assert_eq!(error.code, "INVALID_URL", "{bad}");
+            assert!(!error.message.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn plain_http_is_flagged_outside_this_machine_and_private_networks() {
+        let exposed = |text: &str| is_exposed(&parse_origin(text).unwrap());
+        for safe in [
+            "https://viewer.example",
+            "http://127.0.0.1:3847",
+            "http://localhost:3847",
+            "http://[::1]:3847",
+            "http://192.168.1.20:3847",
+        ] {
+            assert!(!exposed(safe), "{safe}");
+        }
+        for open in ["http://viewer.example", "http://203.0.113.7:3847"] {
+            assert!(exposed(open), "{open}");
+        }
+    }
+}

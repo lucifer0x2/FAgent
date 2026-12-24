@@ -184,6 +184,24 @@ async fn a_tool_call_in_flight_at_stop_still_gets_its_answer() {
 }
 
 #[tokio::test]
+async fn a_stopped_listener_leaves_no_mcp_session_holding_the_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let handle = serve(Store::open(&data).unwrap().into()).await;
+    let (_client, _, _) = session(&handle).await;
+    assert_eq!(handle.stop().await.unwrap(), Stopped::Drained);
+    // The session never ended by itself (it is idle for minutes first), yet the last clone of
+    // the state goes away and releases the lock on the data root.
+    let released = tokio::time::timeout(Duration::from_secs(2), async {
+        while Store::open(&data).is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(released.is_ok(), "an MCP session still holds the data root");
+}
+
+#[tokio::test]
 async fn an_idle_mcp_session_stream_is_ended_after_the_grace_period_and_drains() {
     let root = tempfile::tempdir().unwrap();
     let handle = serve(Store::open(root.path().join("data")).unwrap().into()).await;

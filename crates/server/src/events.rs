@@ -4,7 +4,7 @@ use crate::{
     public_viewer::{self, Listener},
     state::AppState,
     viewer_origin::Origin,
-    workspace_events::{classify, Signal},
+    workspace_events::{classify, Hint, Signal},
 };
 use axum::{
     extract::{Path, Query, State},
@@ -14,9 +14,33 @@ use axum::{
         IntoResponse,
     },
 };
+use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
+use tokio::sync::broadcast;
+
+/// One message of a project's live stream, before it becomes an SSE event (`events`) or a
+/// change for the in-process viewer (`embed::LocalViewer`).
+pub(crate) enum ProjectEvent {
+    Commit {
+        revision: u64,
+        changed_ids: Vec<String>,
+    },
+    /// The stream ends here: the client reloads at `revision`.
+    Reset {
+        revision: u64,
+        reason: &'static str,
+    },
+    Hint(Hint),
+}
+
+/// Where a project stream begins.
+pub(crate) enum Start {
+    After(u64),
+    /// The client's cursor names another project or a future revision; the current revision.
+    Reset(u64),
+}
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +61,7 @@ pub async fn events(
         .0;
     // Subscription exists before metadata and durable log reads. No DB handle crosses a yield.
     // Only the canonical ID and revision are needed, so no read here loads the whole design.
-    let mut receiver = state.events.subscribe();
+    let receiver = state.events.subscribe();
     let meta = state.project_meta(project.clone()).await?;
     let (project, opened) = (meta.project_id, meta.revision);
     let public = if origin.is_some() {
@@ -56,15 +80,46 @@ pub async fn events(
         .and_then(|s| s.rsplit_once(':'))
         .and_then(|(id, r)| r.parse::<u64>().ok().map(|r| (id, r)));
     let invalid = raw.is_some() && parsed.is_none_or(|(id, r)| id != project || r > opened);
-    let mut cursor = parsed.map(|(_, r)| r).unwrap_or(opened);
-    let owner = project.clone();
-    let stream_state = state.clone();
-    let stream = async_stream::stream! {
-        let state = stream_state;
-        if invalid {
-            yield reset(&project, opened, "invalid_cursor");
-            return;
-        }
+    let start = if invalid {
+        Start::Reset(opened)
+    } else {
+        Start::After(parsed.map_or(opened, |(_, r)| r))
+    };
+    let stream = project_events(state.clone(), receiver, project.clone(), start).map({
+        let project = project.clone();
+        move |event| live(&project, event)
+    });
+    Ok(Sse::new(event_visibility::stream(
+        state,
+        stream,
+        Some(project),
+        public,
+    ))
+    .keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(10))
+            .text("heartbeat"),
+    ))
+}
+
+/// The live events of `project` (a canonical ID): commits replayed from the durable log after
+/// the start revision, then as they happen, plus workspace hints. `receiver` must be subscribed
+/// before the start revision was read, so no commit falls between. Ends after a `Reset` and
+/// when the `AppState` shuts down.
+pub(crate) fn project_events(
+    state: AppState,
+    mut receiver: broadcast::Receiver<Value>,
+    project: String,
+    start: Start,
+) -> impl Stream<Item = ProjectEvent> + Send {
+    async_stream::stream! {
+        let mut cursor = match start {
+            Start::After(revision) => revision,
+            Start::Reset(revision) => {
+                yield ProjectEvent::Reset { revision, reason: "invalid_cursor" };
+                return;
+            }
+        };
         loop {
             let id=project.clone();let from=cursor;
             let replay=state.db(move|s|s.open_project(&id)?.commits_after(from,1000)).await;
@@ -73,13 +128,12 @@ pub async fn events(
                     let full=commits.len()==1000;
                     for commit in commits {
                         if commit.revision != cursor+1 {
-                            let current=state.revision_or(project.clone(),cursor).await;
-                            yield reset(&project, current, "replay_gap");
+                            let revision=state.revision_or(project.clone(),cursor).await;
+                            yield ProjectEvent::Reset { revision, reason: "replay_gap" };
                             return;
                         }
                         cursor=commit.revision;
-                        let data=json!({"projectId":project,"revision":cursor,"changedIds":commit.changed_ids});
-                        yield commit_event(&project, cursor, data);
+                        yield ProjectEvent::Commit { revision: cursor, changed_ids: commit.changed_ids };
                     }
                     if full {continue;}
                     let current=state.revision_or(project.clone(),cursor).await;
@@ -89,15 +143,15 @@ pub async fn events(
                         match state.db(move|s|s.open_project(&id)?.commits_after(from,1)).await {
                             Ok(next) if next.first().is_some_and(|c|c.revision==cursor+1)=>continue,
                             _ => {
-                                yield reset(&project, current, "replay_gap");
+                                yield ProjectEvent::Reset { revision: current, reason: "replay_gap" };
                                 return;
                             }
                         }
                     }
                 }
                 Err(_)=>{
-                    let current=state.revision_or(project.clone(),cursor).await;
-                    yield reset(&project, current, "replay_unavailable");
+                    let revision=state.revision_or(project.clone(),cursor).await;
+                    yield ProjectEvent::Reset { revision, reason: "replay_unavailable" };
                     return;
                 }
             }
@@ -114,26 +168,35 @@ pub async fn events(
                 match next {
                     Ok(message)=> match classify(&message, Some(&project)) {
                         Signal::Replay=>break,
-                        Signal::Forward(event)=>yield event,
+                        Signal::Forward(hint)=>yield ProjectEvent::Hint(hint),
                         Signal::Ignore=>{}
                     },
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=> {
-                        let current=state.revision_or(project.clone(),cursor).await;
-                        yield reset(&project, current, "buffer_overflow");
+                    Err(broadcast::error::RecvError::Lagged(_))=> {
+                        let revision=state.revision_or(project.clone(),cursor).await;
+                        yield ProjectEvent::Reset { revision, reason: "buffer_overflow" };
                         return;
                     }
                     Err(_)=>return,
                 }
             }
         }
-    };
-    Ok(
-        Sse::new(event_visibility::stream(state, stream, Some(owner), public)).keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(10))
-                .text("heartbeat"),
+    }
+}
+
+/// The SSE event of one project stream message.
+fn live(project: &str, event: ProjectEvent) -> LiveEvent {
+    match event {
+        ProjectEvent::Commit {
+            revision,
+            changed_ids,
+        } => commit_event(
+            project,
+            revision,
+            json!({"projectId":project,"revision":revision,"changedIds":changed_ids}),
         ),
-    )
+        ProjectEvent::Reset { revision, reason } => reset(project, revision, reason),
+        ProjectEvent::Hint(hint) => hint.live(),
+    }
 }
 fn commit_event(project: &str, revision: u64, data: Value) -> LiveEvent {
     LiveEvent::Scoped(
