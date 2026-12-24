@@ -35,15 +35,12 @@ pub(super) fn show(
     shell: &mut Shell<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let hidden = &mut shell.tabs[index].inspector_hidden;
     let Some(card) = cards.inspector else {
-        return put_away(
-            ui,
-            cards.free.right_top(),
-            &mut shell.state.inspector_hidden,
-        );
+        return put_away(ui, cards.free.right_top(), hidden);
     };
     let mut ui = widgets::card_ui(ui, card, "Inspect");
-    header(&ui, card, &mut shell.state.inspector_hidden);
+    header(&ui, card, hidden);
     let tab = &shell.tabs[index];
     let Some(id) = tab.selection() else {
         return nothing_selected(&ui, card);
@@ -56,7 +53,7 @@ pub(super) fn show(
     ui.set_clip_rect(body.intersect(ui.clip_rect()));
     ui.spacing_mut().scroll.bar_outer_margin = 3.0;
     let mut scroll = egui::ScrollArea::vertical()
-        .id_salt("properties")
+        .id_salt(("properties", &tab.project))
         // Clear of the card's round corners.
         .scroll_bar_rect(body.shrink2(vec2(0.0, 10.0)))
         .auto_shrink([false, false]);
@@ -202,14 +199,15 @@ fn sheet_of(ui: &Ui, tab: &Tab, id: &str) -> Option<Arc<Sheet>> {
     Some(sheet)
 }
 
-/// Another node than in the last pass.
+/// Another node than the tab showed before.
 fn is_new(ui: &Ui, tab: &Tab, id: &str) -> bool {
-    let slot = ui.scope_id().with("selection");
-    let now = (tab.project.clone(), id.to_owned());
+    let slot = ui.scope_id().with(("selection", &tab.project));
     ui.data_mut(|data| {
-        let before = data.get_temp(slot);
-        let new = before.as_ref() != Some(&now);
-        data.insert_temp(slot, now);
+        let before: Option<String> = data.get_temp(slot);
+        let new = before.as_deref() != Some(id);
+        if new {
+            data.insert_temp(slot, id.to_owned());
+        }
         new
     })
 }

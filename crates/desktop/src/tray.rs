@@ -1,5 +1,5 @@
 //! The tray / menu-bar icon: it keeps the app reachable while its window is hidden.
-use crate::service::Status;
+use crate::{platform, service::Status};
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
     Icon, TrayIcon, TrayIconBuilder,
@@ -55,10 +55,10 @@ impl Tray {
             (settings.id().clone(), AppCommand::Settings),
             (quit.id().clone(), AppCommand::Quit),
         ];
-        let icon = TrayIconBuilder::new()
+        let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("FAgent")
-            .with_icon_templated(icon()?)
+            .with_tooltip("FAgent");
+        let icon = platform::tray_icon(tray, icon()?)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {

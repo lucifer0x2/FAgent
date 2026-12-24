@@ -13,12 +13,18 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSView, NSWindow, NSWindowButton,
 };
 use std::{fs::File, sync::Arc};
+use tray_icon::{Icon, TrayIconBuilder};
 use winit::{
     event_loop::EventLoopBuilder,
     platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, WindowAttributesExtMacOS},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{Window, WindowAttributes},
 };
+
+/// A template image: the system draws it in the menu bar's color.
+pub fn tray_icon(tray: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
+    tray.with_icon_templated(icon)
+}
 
 /// San Francisco, which browsers show for `-apple-system`: a variable font with weights and
 /// optical sizes. Mapped, not read: it has 8 MB, of which the UI needs a few glyphs.

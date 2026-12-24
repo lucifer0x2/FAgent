@@ -186,10 +186,9 @@ impl Values<'_> {
             notes.push(format!("{place}% {}", shown.spelled()));
             colors.push((at as f32, self.color(color)?));
         }
-        let angle = value.get("angle").and_then(Value::as_f64);
-        let turn = angle.map_or(String::new(), |angle| format!(" {}°", decimal(angle)));
         let text = format!("{} gradient", words(kind));
-        let whole = |stops: Vec<String>| Some(format!("{text}{turn}: {}", stops.join(", ")));
+        let shape = gradient_shape(value);
+        let whole = |stops: Vec<String>| Some(format!("{text}{shape}: {}", stops.join(", ")));
         Some(Paint {
             swatch: Some(Swatch::Gradient(colors)),
             shown: Shown {
@@ -215,6 +214,31 @@ impl Values<'_> {
         }
         parse_hex(value.as_str()?)
     }
+}
+
+/// Where a gradient runs, as far as it says so: ` 90°`, ` 120 × 80 px at 30% 20%`.
+fn gradient_shape(value: &Value) -> String {
+    let pair = |value: &Value, scale: f64| {
+        let at = |index: usize| Some(decimal(value.get(index)?.as_f64()? * scale));
+        Some((at(0)?, at(1)?))
+    };
+    let angle = value.get("angle").and_then(Value::as_f64);
+    let radius = value
+        .get("radius")
+        .and_then(|radius| match radius.as_f64() {
+            Some(radius) => Some(format!(" {} px", decimal(radius))),
+            None => pair(radius, 1.0).map(|(x, y)| format!(" {x} × {y} px")),
+        });
+    // Parts of the node's bounds.
+    let center = value.get("center").and_then(|center| pair(center, 100.0));
+    [
+        angle.map(|angle| format!(" {}°", decimal(angle))),
+        radius,
+        center.map(|(x, y)| format!(" at {x}% {y}%")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn reference<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -318,6 +342,34 @@ mod tests {
         assert_eq!(sides.spelled(), "8, space/4 px (8, 16 px)");
         assert_eq!(values.percent(&json!(0.125)).unwrap().text, "12.5%");
         assert_eq!(decimal(-0.001), "0");
+    }
+
+    #[test]
+    fn a_gradient_says_where_it_runs() {
+        let registry = registry();
+        let values = Values {
+            registry: &registry,
+            theme: "default",
+        };
+        let copied = |mut value: Value| {
+            value["stops"] = json!([[0, "#fff"], [1, "#000"]]);
+            values.paint(&value).unwrap().shown.copied().to_owned()
+        };
+        let stops = "0% #FFFFFF, 100% #000000";
+        for (value, expected) in [
+            (json!({"type":"linear","angle":90}), "Linear gradient 90°"),
+            (json!({"type":"radial"}), "Radial gradient"),
+            (
+                json!({"type":"radial","radius":120,"center":[0.3,0.255]}),
+                "Radial gradient 120 px at 30% 25.5%",
+            ),
+            (
+                json!({"type":"radial","radius":[120,80.5]}),
+                "Radial gradient 120 × 80.5 px",
+            ),
+        ] {
+            assert_eq!(copied(value), format!("{expected}: {stops}"));
+        }
     }
 
     #[test]

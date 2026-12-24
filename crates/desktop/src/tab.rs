@@ -47,6 +47,8 @@ pub struct Tab {
     selection: Option<String>,
     /// What the layers card shows of the page.
     pub layers: Layers,
+    /// The inspector card is put away.
+    pub inspector_hidden: bool,
     steering: Steering,
     grid: Grid,
     /// What the user's pans still owe, less than a pixel.
@@ -75,6 +77,7 @@ impl Tab {
             placed: false,
             selection: None,
             layers: Layers::default(),
+            inspector_hidden: false,
             steering: Steering::default(),
             grid: Grid::default(),
             owed: (0.0, 0.0),

@@ -3,7 +3,8 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{
-    keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, ui_font, ui_tracking,
+    keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, tray_icon, ui_font,
+    ui_tracking,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -36,4 +37,12 @@ pub fn ui_tracking(_size: f32) -> f32 {
 #[cfg(not(target_os = "macos"))]
 pub fn ui_font() -> Option<egui::epaint::text::Blob> {
     None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn tray_icon(
+    tray: tray_icon::TrayIconBuilder,
+    icon: tray_icon::Icon,
+) -> tray_icon::TrayIconBuilder {
+    tray.with_icon(icon)
 }
