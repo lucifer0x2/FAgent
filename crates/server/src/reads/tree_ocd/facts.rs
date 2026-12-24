@@ -171,8 +171,7 @@ impl Writer<'_> {
         // The props of an instance patch its component: its own values are no complete node.
         if node.kind != NodeKind::Instance {
             let tokens = &self.themes[effective(resolved)];
-            let styles = &self.source.snapshot.styles;
-            let mut props = unexplained(shown, resolved, styles, tokens);
+            let mut props = unexplained(shown, resolved, self.source.snapshot, tokens);
             if let Some(keys) = self
                 .source
                 .req

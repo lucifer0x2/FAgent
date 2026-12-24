@@ -251,3 +251,78 @@ fn a_master_in_the_scope_is_defined_once_and_whole() {
         "{text}"
     );
 }
+
+/// A filter hides what decides a resolved value: the comment then gives that value.
+#[test]
+fn a_filter_never_leaves_a_value_that_the_line_contradicts() {
+    let project = Project::empty();
+    let text =
+        json!({"text":"x","fontFamily":"Lato","fontWeight":700,"fontSize":10,"lineHeight":10});
+    let mut nodes = vec![
+        json!({"op":"upsert_token","token":{"id":"bold","name":"bold","type":"number","value":700}}),
+        json!({"op":"upsert_style","style":{"id":"strong","name":"strong","kind":"text","value":{"fontFamily":"Lato","fontWeight":{"tokenId":"bold"},"fontSize":10,"lineHeight":10}}}),
+        json!({"op":"create_node","id":"p","kind":"page","parentId":null,"props":{}}),
+        node("f", "frame", "p", json!({"width":90,"height":90})),
+        node("bold-text", "text", "f", text),
+        node(
+            "styled",
+            "text",
+            "f",
+            json!({"text":"x","styleId":"strong"}),
+        ),
+        node(
+            "light",
+            "text",
+            "f",
+            json!({"text":"x","styleId":"strong","fontWeight":400}),
+        ),
+    ];
+    let shown = json!([{"maxWidth":300,"props":{"visible":true}}]);
+    let hidden = json!([{"maxWidth":300,"props":{"visible":false}}]);
+    for (i, props) in [
+        json!({"visible":false}),
+        json!({"visible":false,"opacity":0.6}),
+        json!({"visible":false,"opacity":0}),
+        json!({"visible":false,"responsive":shown}),
+        json!({"visible":false,"opacity":0.6,"responsive":shown}),
+        json!({"visible":true,"opacity":0.6,"responsive":hidden}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut props = props;
+        props["width"] = json!(1);
+        props["height"] = json!(1);
+        nodes.push(node(&format!("n{i}"), "rectangle", "f", props));
+    }
+    project.apply(json!(nodes));
+    let s = project.snapshot();
+    let keys = [
+        "visible",
+        "opacity",
+        "responsive",
+        "fontFamily",
+        "fontWeight",
+        "fontId",
+        "styleId",
+        "fontStyle",
+    ];
+    for mask in 0..1usize << keys.len() {
+        let some = keys.iter().enumerate().filter(|(i, _)| mask >> i & 1 == 1);
+        let some: Vec<_> = some.map(|(_, key)| key).collect();
+        same_as_objects(&s, json!({"frameId":"f","properties":some}));
+    }
+    same_as_objects(&s, json!({"frameId":"f"}));
+    let args = json!({"frameId":"f","properties":["visible","opacity"],"nodeFormat":"ocd"});
+    let text = pages(&s, &args).remove(0)["source"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for line in [
+        "rect#n1 visible=false opacity=0.6\n",
+        "rect#n3 visible=false // resolved={\"opacity\":null}\n",
+        "rect#n4 visible=false opacity=0.6 // resolved={\"opacity\":0.6}\n",
+    ] {
+        assert!(text.contains(line), "{line} {text}");
+    }
+}
