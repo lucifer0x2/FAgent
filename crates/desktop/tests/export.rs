@@ -84,3 +84,46 @@ async fn an_export_needs_no_listener() {
     let source = service.source().unwrap();
     assert!(!source.export(&request).await.unwrap().is_empty());
 }
+
+/// A server that says it is FAgent and answers every export request with `answer`.
+async fn answering(answer: serde_json::Value) -> RemoteSource {
+    use axum::{routing::get, routing::post, Json, Router};
+    let viewer = json!({"readOnly":false,"server":{"name":"FAgent","version":"1"}});
+    let app = Router::new()
+        .route("/api/v1/viewer", get(|| async { Json(viewer) }))
+        .route(
+            "/api/v1/viewer/auth",
+            get(|| async { Json(json!({"required":false})) }),
+        )
+        .route(
+            "/api/v1/projects/{project}/exports",
+            post(|| async { Json(answer) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    RemoteSource::connect(&origin, None).await.unwrap().0
+}
+
+#[tokio::test]
+async fn an_answer_without_an_export_is_an_error() {
+    for answer in [
+        json!({"exports":[]}),
+        json!({"exports":{}}),
+        json!({"exports":"none"}),
+        json!({"exports":[null]}),
+        json!({}),
+        json!([]),
+        json!(null),
+        json!(7),
+    ] {
+        let source = answering(answer.clone()).await;
+        let request = export("p", "frame", 1, ExportFormat::Png);
+        // On its own task: a panic is a failure of this case, not of the test.
+        let result = tokio::spawn(async move { source.export(&request).await }).await;
+        let error = result
+            .unwrap_or_else(|_| panic!("{answer} panics"))
+            .unwrap_err();
+        assert_eq!(error.code, "INVALID_RESPONSE", "{answer}");
+    }
+}
