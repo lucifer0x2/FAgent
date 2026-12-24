@@ -97,7 +97,40 @@ struct Order<'a> {
     pages: HashSet<&'a str>,
     /// For each parent of a definition the places of its children, and those printed so far.
     /// Under any other parent the children are printed in order.
-    parents: HashMap<&'a str, (HashMap<&'a str, usize>, Vec<usize>)>,
+    parents: HashMap<&'a str, (HashMap<&'a str, usize>, Printed)>,
+}
+
+/// The places printed so far under one parent, as a Fenwick tree: each slot counts those of a
+/// range that ends with it. Masters may come in any order and there may be very many.
+struct Printed {
+    counts: Vec<usize>,
+    total: usize,
+}
+
+impl Printed {
+    fn new(places: usize) -> Self {
+        Self {
+            counts: vec![0; places + 1],
+            total: 0,
+        }
+    }
+
+    /// Adds `place` and returns how many were printed before it.
+    fn add(&mut self, place: usize) -> usize {
+        let (mut before, mut at) = (0, place);
+        while at > 0 {
+            before += self.counts[at];
+            at &= at - 1;
+        }
+        let mut at = place + 1;
+        while at < self.counts.len() {
+            self.counts[at] += 1;
+            // The next range that holds `place`.
+            at = (at | (at - 1)) + 1;
+        }
+        self.total += 1;
+        before
+    }
 }
 
 impl<'a> Order<'a> {
@@ -106,8 +139,9 @@ impl<'a> Order<'a> {
         let parents = roots.filter_map(|root| root.parent_id.as_deref());
         let parents = parents.collect::<BTreeSet<_>>().into_iter().map(|parent| {
             let children = index.children(parent).into_iter().enumerate();
-            let places = children.map(|(at, node)| (node.id.as_str(), at)).collect();
-            (parent, (places, Vec::new()))
+            let places: HashMap<_, _> = children.map(|(at, node)| (node.id.as_str(), at)).collect();
+            let printed = Printed::new(places.len());
+            (parent, (places, printed))
         });
         Self {
             index,
@@ -123,10 +157,8 @@ impl<'a> Order<'a> {
 
     fn index(&mut self, node: &Node) -> Option<usize> {
         let (places, printed) = self.parents.get_mut(node.parent_id.as_deref()?)?;
-        let place = *places.get(node.id.as_str())?;
-        let before = printed.partition_point(|at| *at < place);
-        printed.insert(before, place);
-        (before + 1 < printed.len()).then_some(before)
+        let before = printed.add(*places.get(node.id.as_str())?);
+        (before + 1 < printed.total).then_some(before)
     }
 }
 
