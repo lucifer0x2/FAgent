@@ -63,7 +63,8 @@ impl BoardView {
 
 /// What the texture holds.
 struct Shown {
-    project: String,
+    /// [`Tab::id`] and [`Tab::content`].
+    tab: u64,
     content: u64,
     /// The view the sheet's origin comes from.
     first: BoardView,
@@ -121,9 +122,7 @@ impl BoardPainter {
         let size = (view.size.0.min(MAX_SIDE), view.size.1.min(MAX_SIDE));
         let view = BoardView { size, ..view };
         if let Some(mut shown) = self.shown.take() {
-            let pan = view
-                .panned(&shown.first)
-                .filter(|_| shown.project == tab.project);
+            let pan = view.panned(&shown.first).filter(|_| shown.tab == tab.id());
             let new = shown.content != tab.content;
             let late = new && tab.has_work() && shown.drawn_at.elapsed() < LOADING_REDRAW;
             if let Some((dx, dy)) = pan.filter(|_| late || !new) {
@@ -149,7 +148,7 @@ impl BoardPainter {
         self.draws.whole += 1;
         picture.place(&gpu.queue, (0, 0), view.at);
         self.shown = Some(Shown {
-            project: tab.project.clone(),
+            tab: tab.id(),
             content: tab.content,
             first: view,
             sheet,

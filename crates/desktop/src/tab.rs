@@ -8,7 +8,13 @@ use crate::{
 };
 use fagent_engine_wasm::{Model, NodeBounds};
 use fagent_paint_vello::Image;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -30,6 +36,8 @@ pub struct Shape {
 }
 
 pub struct Tab {
+    /// No other tab of this launch has it, not even a later one of the same project.
+    id: u64,
     pub project: String,
     /// The list's name until the document is loaded.
     name: String,
@@ -62,7 +70,9 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(project: String, name: String) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             project,
             name,
             model: Model::new(),
@@ -105,6 +115,10 @@ impl Tab {
             camera: self.placed.then_some(self.camera),
             selection: self.selection.clone(),
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn name(&self) -> &str {
