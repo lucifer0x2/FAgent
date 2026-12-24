@@ -1,7 +1,7 @@
 //! `props.animations` (docs/SERVER-OPERATIONS.md, "Declared animations") as rows.
 use super::{
     sheet::Row,
-    value::{decimal, words, Paint, Shown, Values},
+    value::{decimal, words, Shown, Values},
 };
 use crate::board::Document;
 use serde_json::{json, Map, Value};
@@ -74,17 +74,22 @@ fn motion(
         };
         rows.extend(track(label, key, frames, &offsets, show(&rest), show));
     }
-    let show = |value: &Value| {
-        values
-            .paint(value)
-            .map(|Paint { text, note, .. }| Shown { text, note })
+    // The alpha has no column here, so a color without a name shows it itself.
+    let show = |value: &Value| match values.paint(value)?.shown {
+        Shown {
+            value: Some(color),
+            note: None,
+            ..
+        } => Some(color.into()),
+        shown => Some(shown),
     };
     let rest = props.get("fill").and_then(show);
     rows.extend(track("Fill", "fill", frames, &offsets, rest, show));
+    let title = words(name);
     Some(Motion {
         name: Shown {
-            text: words(name),
-            note: Some(name.to_owned()),
+            value: (title != name).then(|| name.to_owned()),
+            ..title.into()
         },
         trigger: format!("On {}", text("on").unwrap_or("load")),
         rows,
@@ -122,12 +127,12 @@ fn track(
         .iter()
         .map(|(at, value, easing)| {
             let easing = easing.map_or(String::new(), |easing| format!(", {easing}"));
-            format!("{}%: {}{easing}", decimal(at * 100.0), value.text)
+            format!("{}%: {}{easing}", decimal(at * 100.0), value.spelled())
         })
         .collect();
     Some(Row::Change {
         label: label.into(),
-        steps: steps.into_iter().map(|(_, value, _)| value.text).collect(),
+        steps: steps.into_iter().map(|(_, value, _)| value).collect(),
         note: lines.join("\n"),
     })
 }
@@ -193,7 +198,9 @@ mod tests {
 
     fn steps(motion: &Motion, wanted: &str) -> Vec<String> {
         let found = motion.rows.iter().find_map(|row| match row {
-            Row::Change { label, steps, .. } if label == wanted => Some(steps.clone()),
+            Row::Change { label, steps, .. } if label == wanted => {
+                Some(steps.iter().map(|step| step.text.clone()).collect())
+            }
             _ => None,
         });
         found.unwrap()
@@ -209,7 +216,10 @@ mod tests {
         let [motion] = read.as_slice() else {
             panic!("one animation")
         };
-        assert_eq!(motion.name.text, "Fade in");
+        assert_eq!(
+            (&*motion.name.text, motion.name.copied()),
+            ("Fade in", "fade-in")
+        );
         assert_eq!(motion.trigger, "On load");
         assert_eq!(motion.rows[0], Row::value("Duration", "300 ms"));
         assert_eq!(motion.rows[1], Row::value("Easing", "Ease out"));
@@ -222,7 +232,7 @@ mod tests {
         let read = read(
             json!([
                 {"name":"lift","on":"hover","duration":160,
-                 "keyframes":[{"translateY":-4,"opacity":1,"fill":"#ffffff"}]},
+                 "keyframes":[{"translateY":-4,"opacity":1,"fill":"#ffffff80"}]},
                 {"name":"pulse","on":"click","duration":900,"iterations":"infinite",
                  "keyframes":[{"scale":1},{"scale":1.2,"easing":"linear"},{"scale":1}]},
                 {"name":"late","duration":100,"keyframes":[{"offset":0.5,"rotate":90}]}
@@ -232,7 +242,7 @@ mod tests {
         assert_eq!(read[0].trigger, "On hover");
         assert_eq!(steps(&read[0], "Opacity"), ["40%", "100%"]);
         assert_eq!(steps(&read[0], "Move Y"), ["0 px", "-4 px"]);
-        assert_eq!(steps(&read[0], "Fill"), ["#000000", "#FFFFFF"]);
+        assert_eq!(steps(&read[0], "Fill"), ["#000000", "#FFFFFF80"]);
         assert_eq!(steps(&read[1], "Scale"), ["1", "1.2", "1"]);
         let Some(Row::Change { note, .. }) = read[1].rows.last() else {
             panic!("the scale comes last")
