@@ -41,7 +41,18 @@ async fn capabilities_are_cached_generated_and_unknown_props_still_fail() {
     assert!(read["ttlMs"].as_u64().unwrap() > 0);
     assert_eq!(read["contents"][0]["mimeType"], "application/json");
     let cap: Value = serde_json::from_str(read["contents"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(cap["properties"].as_object().unwrap().len(), PROPS.len());
+    // Every catalog key is published through its kinds, and an exception names a catalog key.
+    let published: std::collections::BTreeSet<&str> = NODE_KINDS
+        .iter()
+        .flat_map(|kind| cap["keysByKind"][kind.as_str()].as_array().unwrap())
+        .map(|key| key.as_str().unwrap())
+        .collect();
+    assert_eq!(published.len(), PROPS.len());
+    assert!(PROPS.iter().all(|spec| published.contains(spec.key)));
+    let exceptions = cap["exceptions"].as_object().unwrap();
+    assert!(exceptions
+        .keys()
+        .all(|key| published.contains(key.as_str())));
     assert_eq!(cap["catalogFingerprint"].as_str().unwrap().len(), 64);
     for kind in NODE_KINDS {
         assert_eq!(

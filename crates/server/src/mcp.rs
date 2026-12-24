@@ -77,13 +77,7 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
             }
             Ok(listed)
         }
-        "create_project" => {
-            let created = json!(projects::create(state, serde_json::from_value(args)?).await?);
-            let mut one = [created];
-            projects::with_inbox_dirs(state, &mut one);
-            let [created] = one;
-            Ok(created)
-        }
+        "create_project" => projects::create_mcp(state, serde_json::from_value(args)?).await,
         "update_project" => Ok(json!(
             projects::update(state, serde_json::from_value(args)?).await?
         )),

@@ -35,13 +35,13 @@ async fn resources_are_advertised_embedded_and_read_only_with_tool_compatibility
     let info = decode(&initialize);
     assert!(info["result"]["capabilities"]["resources"].is_object());
     assert!(info["result"]["capabilities"]["tools"].is_object());
-    assert!(info["result"]["instructions"]
-        .as_str()
-        .unwrap()
-        .contains("NO_REFLOW_INFORMATION"));
+    let instructions = info["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("NO_REFLOW_INFORMATION"));
+    // What a client that cuts the connect text keeps (Task 60).
+    assert!(instructions.chars().count() <= 4_096);
     let resources = s.rpc("resources/list", json!({})).await;
     let listed = resources["resources"].as_array().unwrap();
-    assert_eq!(listed.len(), 5);
+    assert_eq!(listed.len(), 9);
     assert!(resources["nextCursor"].is_null());
     for (index, (uri, expected)) in [
         (
@@ -53,6 +53,10 @@ async fn resources_are_advertised_embedded_and_read_only_with_tool_compatibility
             include_str!("../skills/author-frame.md"),
         ),
         ("skill://fagent/ocd.md", include_str!("../skills/ocd.md")),
+        (
+            "skill://fagent/json-operations.md",
+            include_str!("../skills/json-operations.md"),
+        ),
     ]
     .iter()
     .enumerate()
@@ -82,6 +86,57 @@ async fn resources_are_advertised_embedded_and_read_only_with_tool_compatibility
         .iter()
         .any(|project| project["projectId"] == p));
     assert!(s.root.path().join("test-project/db.sql").is_file());
+}
+
+/// The resource URIs a text names, without a trailing sentence dot.
+fn named_uris(text: &str) -> Vec<String> {
+    let mut uris = Vec::new();
+    for scheme in ["skill://fagent/", "fagent://"] {
+        for (start, _) in text.match_indices(scheme) {
+            let rest = &text[start + scheme.len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))
+                .unwrap_or(rest.len());
+            uris.push(format!("{scheme}{}", rest[..end].trim_end_matches('.')));
+        }
+    }
+    uris
+}
+
+/// Agents follow the URIs in the connect text, the tool descriptions and the documents, so
+/// each one must be a listed resource that can be read, and none is left unmentioned.
+#[tokio::test]
+async fn every_uri_the_texts_name_is_listed_and_readable() {
+    let s = Server::start().await;
+    let init = json!({"protocolVersion":"2025-11-25","capabilities":{},
+        "clientInfo":{"name":"uris","version":"1"}});
+    let connect = s.rpc("initialize", init).await["instructions"].to_string();
+    let tools = s.rpc("tools/list", json!({})).await.to_string();
+    let listed = s.rpc("resources/list", json!({})).await;
+    let listed: Vec<&str> = listed["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    let mut texts = vec![("connect".to_owned(), connect), ("tools".to_owned(), tools)];
+    for uri in &listed {
+        let read = s.rpc("resources/read", json!({ "uri": uri })).await;
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        texts.push(((*uri).to_owned(), text.to_owned()));
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for (source, text) in &texts {
+        for uri in named_uris(text) {
+            assert!(listed.contains(&uri.as_str()), "{source} names {uri}");
+            named.insert(uri);
+        }
+    }
+    assert_eq!(named.len(), listed.len(), "{named:?}");
+    for uri in named_uris(&texts[0].1) {
+        named.remove(&uri);
+    }
+    assert!(named.is_empty(), "the connect text misses {named:?}");
 }
 
 #[tokio::test]
