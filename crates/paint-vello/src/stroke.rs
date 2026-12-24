@@ -101,7 +101,8 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
 /// its antialiased coverage exactly, whereas even-odd turns two half-covered pixels
 /// into a full one (a hairline on sides that must stay unpainted).
 pub(crate) fn ring_path(e: &Edges) -> BezPath {
-    let mut p = geometry::rounded(e.outer, e.outer_r);
+    let mut p = BezPath::with_capacity(2 * geometry::ROUNDED);
+    geometry::append(&mut p, e.outer, e.outer_r);
     if e.inner.width() > 0.0 && e.inner.height() > 0.0 {
         // Overlapping inner ellipses are reduced again here; tiny-skia keeps them
         // and clips instead. Visible only for very wide borders on small boxes.

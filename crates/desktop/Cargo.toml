@@ -42,7 +42,7 @@ tokio = { version = "1.48", features = ["full"] }
 tray-icon = "=0.27.0"
 # Covers (src/covers/picture.rs), drawn off the UI thread and the shared GPU.
 vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
-vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "text", "blurred_rounded_rect", "full_image_support"] }
+vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "text", "blurred_rounded_rect", "full_image_support", "multithreading"] }
 # Native backends only (Metal, Vulkan, DX12): no GLES, no WebGPU/WebGL.
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }
 winit = "=0.30.13"

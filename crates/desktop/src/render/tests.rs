@@ -17,7 +17,7 @@ const SIZE: [u32; 2] = [840, 600];
 const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-fn gpu() -> Option<Gpu> {
+pub(super) fn gpu() -> Option<Gpu> {
     Gpu::new(instance(), None)
         .inspect_err(|error| eprintln!("skipped, no GPU: {error}"))
         .ok()
@@ -25,7 +25,7 @@ fn gpu() -> Option<Gpu> {
 
 /// Three frames with everything a patch could cut in two: text, round clips, strokes, gradients,
 /// half transparent groups and `shadow` around and inside every card.
-fn board(shadow: bool) -> Tab {
+pub(super) fn board(shadow: bool) -> Tab {
     let mut nodes = vec![node("home", None, "page", json!({}))];
     for (frame, fill) in [("one", "#ffffff"), ("two", "#f6efe2"), ("three", "#17324d")] {
         nodes.push(node(
@@ -72,9 +72,9 @@ fn board(shadow: bool) -> Tab {
 }
 
 /// The canvas as the app draws it, over the same ground.
-struct Window<'a> {
+pub(super) struct Window<'a> {
     gpu: &'a Gpu,
-    painter: Painter,
+    pub(super) painter: Painter,
     target: wgpu::Texture,
     size: [u32; 2],
     context: egui::Context,
@@ -89,7 +89,7 @@ impl<'a> Window<'a> {
         Self::sized(gpu, SIZE)
     }
 
-    fn sized(gpu: &'a Gpu, size: [u32; 2]) -> Self {
+    pub(super) fn sized(gpu: &'a Gpu, size: [u32; 2]) -> Self {
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("window"),
             size: wgpu::Extent3d {
@@ -124,7 +124,7 @@ impl<'a> Window<'a> {
         window.pixels()
     }
 
-    fn draw(&mut self, tab: &mut Tab) {
+    pub(super) fn draw(&mut self, tab: &mut Tab) {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
@@ -136,7 +136,7 @@ impl<'a> Window<'a> {
     }
 
     /// What the window shows, as RGBA rows.
-    fn pixels(&mut self) -> Vec<u8> {
+    pub(super) fn pixels(&mut self) -> Vec<u8> {
         let points = self.size.map(|side| side as f32 / SCALE);
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), points.into())),

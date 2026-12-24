@@ -15,6 +15,7 @@ mod gpu;
 mod groups;
 mod image;
 mod lod;
+mod outlines;
 mod painter;
 mod prepared;
 mod resources;
@@ -30,6 +31,7 @@ pub use encode::{
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuPainter, GpuText};
 pub use lod::StandIn;
+pub use outlines::{Outline, Outlines};
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
 pub use resources::pixmap_source;

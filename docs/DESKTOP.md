@@ -161,6 +161,17 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   4K) and is released with the board's texture.
 - Layer textures may grow to 8192 px. Vello draws nothing at all when a layer is larger than its
   limit, and at the default of 4096 px a filtered shadow emptied a 4K board from about 800 % on.
+- **Strips on several threads**: Vello turns every path into sparse strips on the CPU, which is most
+  of the work of a whole redraw. Five threads (`render/threads`; fewer on machines with less than
+  six cores) do it together with the UI thread, through a fork of `vello_gpu`
+  ([vendor/README.md](../vendor/README.md)). While the UI thread walks the tree, commands go into
+  batches of about 50 µs of work. The threads and, once it is through, the UI thread take the batches
+  and generate their strips; the UI thread joins them in recording order. The scene is the one a
+  single thread would have made, strip by strip. A line of text is one command: whoever generates
+  it also places its glyphs. Scenes of less than about half a millisecond, like most strips of a
+  pan, wake no thread, and between scenes the threads sleep. They end with the renderer. If one
+  panics, the UI thread does its batch again. On macOS they have the priority of the UI thread,
+  which waits for them.
 - **A lost GPU** (driver restart, unplugged) is replaced through the path that makes it at launch,
   at most once a second. Tabs, scenes and cameras stay; images, covers and egui's textures are sent
   again. After eight tries within a minute the app saves its tabs, closes and says why.
@@ -168,8 +179,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
 On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
 takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
 against up to 42 % of the frames at 100 % zoom. Not better than before: panning while a board loads,
-which draws the whole board every 100 ms. These are offscreen numbers;
-frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
+which draws the whole board every 100 ms. For zooming see below and "Zoom band". These are offscreen
+numbers; frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
 
 **Zooming** draws the whole view in every frame. Before layers were left out and the depth texture
 was added, a frame at 100 % took 92 render passes: 30 million pixels into the board for the 7
@@ -210,7 +221,8 @@ cargo test -p fagent-desktop                                        # headless: 
 scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignored   # C4, disposable database
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
-cargo run --release -p fagent-desktop --example pan_bench                           # panning a large board
+cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+cargo test --release -p vello_gpu                                   # the fork, with and without threads
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
 ```
 
@@ -222,8 +234,9 @@ phase 5 comparison.
 
 ## Not done yet
 
-- **Zoom smoothness**: options A–C of [native zoom options](research/native-zoom-options.md) wait
-  for the owner. The board is encoded on the UI thread, as in the spike.
+- **Zoom smoothness**: strips are generated on several threads (instead of option B of
+  [native zoom options](research/native-zoom-options.md)), but the UI thread still waits for them,
+  then schedules and submits the frame. Options A and C wait for the owner.
 - **Phase 5**: memory for C0/C1/C2 with 1 and 5 tabs against `fagent-server` with the browser
   viewer on one fixture, and whether a typed shared snapshot is worth it. The snapshot is parsed
   twice today (document and engine).
@@ -397,7 +410,7 @@ Two causes, measured separately:
    also reallocates the pages: 137–410 ms spikes at 5.9% and 9.5%. Fix: the renderer
    bridge builds the renderer with `Renderer::new_with` and a 2048 px minimum (in a
    probe, 1024 px halved the effect and 4096 px was slower again).
-2. **Encode cost of what is in view (engine-side, not fixed here).** What remains in the
+2. **Encode cost of what is in view (not fixed in the spike, see below for the app).** What remains in the
    band is `draw` encode (CPU): glyph outlines for 10,000–28,000 glyphs and the nodes of
    the frames in view, 20–52 ms at 12–30% zoom on a loaded machine. The glyph atlas
    (`--text atlas`) roughly halved encode there in an earlier sweep; node LOD is Task 52's
@@ -433,6 +446,60 @@ anyway (toward the 2880 × 1800 canvas, about 20 MiB a page). Peak RSS was not a
 measure (568 MB at 512 px, 458 MB at 2048 px in single runs). Parity is unchanged (same
 diff numbers as gate 1). Evidence logs stay outside the repository.
 
+##### Strips on several threads (app, 2026-12-25)
+
+A sampling profile of the UI thread at 16% (about 23,500 glyphs in view) had 80% of the board's time
+in strip generation: 34% strips, 20% tiles, 16% flattening and 10% sorting. Another 9% was
+scheduling and submitting, and the rest the tree walk, glyph lookups and recording. At 100% strip
+generation had 46%, as much as submitting. The mechanism is described under "How it is built". With
+it the UI thread's time at 16% is 45% strips (its share of them), 12% joining, 10% tree walk and 32%
+submitting; at 100% it is 76% submitting, most of that encoding the Metal passes.
+
+Before and after, on the UI thread: encoding and submitting one zoom step of `pan_bench` (60 screens,
+7,600 nodes, 3840 × 2160, 60 Hz, offscreen, M5) in ms, p50 and p95 of 360 steps in six runs of each
+version in turns, load average 5–14 from other builds. The system moves the UI thread between fast and
+slow cores as it likes, which changes everything by a factor of two and more, so a temporary probe
+told the steps apart by the core they ran on:
+
+| Zoom | Fast core, before | after | Slow core, before | after |
+| --- | --- | --- | --- | --- |
+| Fit | 7.6, 18.1 | 3.8, 6.3 | 17.6, 19.2 | 6.5, 7.7 |
+| 13% | 6.6, 14.8 | 3.1, 4.9 | 14.3, 16.6 | 4.6, 5.4 |
+| 16% | 11.1, 25.4 | 4.3, 7.6 | 24.0, 35.1 | 7.6, 8.2 |
+| 20% | 9.6, 23.6 | 3.7, 6.8 | 24.7, 30.4 | 6.8, 7.8 |
+| 50% | 6.1, 15.4 | 3.3, 6.6 | 15.9, 32.3 | 7.1, 7.4 |
+| 100% | 4.1, 8.6 | 3.0, 5.4 | 9.7, 10.8 | 6.0, 6.5 |
+| Fit to 100% and back | 7.5, 17.0 | 3.9, 7.1 | 15.6, 24.8 | 6.0, 8.0 |
+
+Whole frames with the shell and the wait for the GPU, on any core:
+
+| Zoom | Before | After | Over 16.7 ms |
+| --- | --- | --- | --- |
+| Fit | 19.9, 29.7 | 14.6, 19.3 | 65 → 24% |
+| 13% | 17.1, 25.8 | 12.6, 16.5 | 53 → 5% |
+| 16% | 22.9, 39.7 | 14.7, 19.2 | 74 → 19% |
+| 20% | 16.6, 39.5 | 13.8, 18.0 | 49 → 13% |
+| 50% | 21.2, 37.5 | 18.0, 23.5 | 61 → 61% |
+| 100% | 16.3, 27.2 | 17.6, 23.0 | 45 → 63% |
+| Fit to 100% and back | 19.2, 31.0 | 16.1, 23.4 | 66 → 44% |
+
+- From 50% on the GPU decides, and what the CPU saves does not all arrive: with frames on a 60 Hz beat
+  the GPU takes longer for the same commands when it gets them earlier (at 50%: 9.1 → 11.4 ms, the
+  frame 15.7 → 15.6 ms). Without the beat it does not (8.2 → 8.1 ms, the frame 14.2 → 11.7 ms). The
+  likely reason is that the system lowers its clock when there is time left. So the wait for the GPU
+  at 60 Hz is no measure of its work.
+- 10 and 240 screens gain as much: at 16% 13.6 → 4.2 ms and 21.1 → 4.3 ms at p50 on fast cores.
+  Panning costs what it did.
+- **Five threads.** At 16%, in turns within one process (p50, p95): three 9.7, 11.6 ms; four 8.5,
+  11.0; five 8.1, 11.0; six 8.2, 11.0; seven 8.0, 10.6 (UI thread mostly on slow cores). Slow cores
+  do not hold the frame up: with three to eight threads the UI thread waited at most 0.15 ms for
+  the last batches.
+- The threads keep about 35 MB of buffers after the fullest view of this board.
+- Pixels: 204 pictures of the boards with 10, 60 and 240 screens at 17 zooms are the same, bit by bit,
+  as those of the published `vello_gpu` (the middle 1800 × 1600 pixels, which the shell does not cover).
+
+`pan_bench -- --threads 0,5` repeats the comparison of thread counts.
+
 ### Dependencies added by the spike
 
 Checked against `docs/REJECTED-APPROACHES.md`: none is listed there; `vello_gpu` is used
@@ -443,7 +510,7 @@ for a window, not for export (see above).
 | `egui`, `egui-winit` (`accesskit`, `clipboard`, `wayland`, `x11`), `egui-wgpu` | =0.37.0 | MIT OR Apache-2.0 | UI, winit input, wgpu painting |
 | `winit` | =0.30.13 | Apache-2.0 | Window and event loop |
 | `wgpu` (`metal`, `vulkan`, `dx12`, `wgsl`) | =30.0.2 | MIT OR Apache-2.0 | Shared device (already a workspace pin) |
-| `vello_gpu` (`wgpu`, `text`) | =0.4.0 | Apache-2.0 OR MIT | Already used by the browser engine |
+| `vello_gpu` (`wgpu`, `text`) | =0.4.0 | Apache-2.0 OR MIT | Already used by the browser engine; a fork since 2026-12-25 ([vendor/README.md](../vendor/README.md)) |
 | `vello_cpu` | =0.4.0 | Apache-2.0 OR MIT | Parity reference (already used) |
 | `tray-icon` (+ `muda` 0.22.0) | =0.27.0 | MIT OR Apache-2.0 | Tray/menu-bar icon and menu |
 | `directories` | =6.0.0 | MIT OR Apache-2.0 | Config dir (pulls `option-ext`, MPL-2.0) |

@@ -53,7 +53,7 @@ impl VelloTarget {
             },
             vello_gpu::RenderSettings::default().with_memory_settings(memory),
         );
-        Self {
+        let mut target = Self {
             renderer,
             resources,
             bindings: vello_gpu::TextureBindings::new(),
@@ -62,7 +62,15 @@ impl VelloTarget {
             view: None,
             depth: None,
             next_texture: 1,
-        }
+        };
+        target.set_strip_threads(super::threads::count());
+        target
+    }
+
+    /// Threads that generate the board's strips besides the one that draws.
+    pub fn set_strip_threads(&mut self, threads: usize) {
+        self.scene
+            .set_strip_threads(threads, crate::platform::with_the_window);
     }
 
     /// Premultiplied RGBA8 uploaded as a sampled texture the encoder can draw. The returned ID
@@ -183,6 +191,7 @@ impl VelloTarget {
             text: GpuText::Outlines,
         };
         draw(&mut painter, model, view);
+        self.scene.flush();
         let mut options = vello_gpu::RenderOptions::default();
         let rects;
         if let Some((x, y)) = at {

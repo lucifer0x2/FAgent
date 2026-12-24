@@ -32,7 +32,7 @@ pub struct Bench {
     messages: mpsc::Receiver<Message>,
     context: egui::Context,
     pub gpu: Gpu,
-    painter: Painter,
+    pub painter: Painter,
     time: f64,
 }
 

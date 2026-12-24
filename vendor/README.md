@@ -1,0 +1,46 @@
+# Vendored crates
+
+`[patch.crates-io]` in the workspace's `Cargo.toml` replaces the published crates with these.
+
+## `vello_gpu`
+
+Version 0.4.0 from crates.io (upstream commit `b7e8f523b45c07a5edb806bb7241ef5afe34a882`,
+`Apache-2.0 OR MIT`, licence files in the directory), without its example and lock file.
+
+**Why.** The desktop app draws the board anew for every zoom step. Turning about 23,500 glyph
+outlines into sparse strips took most of that time, all of it on the UI thread. `vello_cpu` can do
+this on several threads, `vello_gpu` cannot (0.5.0 neither). See "Zoom band" in
+[docs/DESKTOP.md](../docs/DESKTOP.md).
+
+**What is different.** All of it is for native callers that turn on the feature `multithreading`;
+without the feature, as in the web viewer, scenes are recorded the way upstream does.
+
+| Where | What |
+| --- | --- |
+| `src/parallel/` | New. Batches of commands, the threads that generate their strips, and the join in recording order, with tests. |
+| `src/path_run.rs` | New. `PathRun`: paths that are drawn together (a line of text), placed by whichever thread generates them. |
+| `src/scene.rs` | Hands commands to `parallel` if there are threads. New: `set_strip_threads`, `strip_threads`, `flush`, `fill_path_run`, `recorded` (for tests). A recorded path knows its bounds, which upstream computes later. |
+| `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. |
+| `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
+
+Everything that is upstream's keeps upstream's formatting and lints; `cargo fmt` and `cargo clippy` of
+the workspace do not look in here. To see the difference to upstream:
+
+```sh
+curl -sL https://static.crates.io/crates/vello_gpu/vello_gpu-0.4.0.crate | tar xz -C "$TMPDIR"
+diff -ru "$TMPDIR/vello_gpu-0.4.0" vendor/vello_gpu
+```
+
+**Tests.** `cargo test --release -p vello_gpu` runs upstream's unit tests and those of `parallel`,
+which compare scenes recorded with and without threads: commands, paints, strips and alphas.
+`cargo test -p fagent-desktop --lib strip_tests` does so for the board, and compares its pixels.
+
+**Update.** Replace the directory with the new version in one commit, without its example and lock
+file. Apply the difference above in the next one, set the versions in the crates that use it, and run
+the tests. `vello_common`, `vello_cpu` and `glifo` have to be of the release that goes with it. That changes
+exported pixels, so it is a decision of its own: 0.5.0 flattens curves and clips filter layers in
+another way than 0.4.0.
+
+**Drop.** When upstream generates strips on several threads: remove the directory and the patch,
+call upstream's API in `crates/desktop/src/render/vello_target.rs`, and let `GpuPainter` in
+`crates/paint-vello/src/gpu.rs` use the default `fill_outlines` or what upstream has for it.
