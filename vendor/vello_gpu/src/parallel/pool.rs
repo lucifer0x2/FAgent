@@ -18,6 +18,8 @@ struct State {
     done: Vec<Option<Batch>>,
     /// Batches that threads are at.
     busy: usize,
+    /// Threads that wait for `work`, except those that were woken.
+    idle: usize,
     stop: bool,
     #[cfg(test)]
     panic: bool,
@@ -33,6 +35,16 @@ struct Shared {
 }
 
 impl Shared {
+    /// Wakes a thread if one is idle and there is something to do. It wakes the next one, so this
+    /// costs whoever sends work no more than one of them.
+    fn wake_one(&self, mut state: MutexGuard<'_, State>) {
+        if state.idle > 0 && !state.queue.is_empty() {
+            state.idle -= 1;
+            drop(state);
+            self.work.notify_one();
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         // Nothing panics while it holds the lock.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -84,14 +96,10 @@ impl Pool {
     }
 
     /// Queues `batches`, whose indices follow those sent before.
-    pub(super) fn send(&self, batches: impl ExactSizeIterator<Item = Batch>) {
-        let count = batches.len();
-        self.shared.lock().queue.extend(batches);
-        if count == 1 {
-            self.shared.work.notify_one();
-        } else {
-            self.shared.work.notify_all();
-        }
+    pub(super) fn send(&self, batches: impl Iterator<Item = Batch>) {
+        let mut state = self.shared.lock();
+        state.queue.extend(batches);
+        self.shared.wake_one(state);
     }
 
     /// Waits until there is something to do on the way to batch `index`.
@@ -166,6 +174,7 @@ fn run(shared: &Shared, level: Level) {
             return;
         }
         let Some(mut batch) = state.queue.pop_front() else {
+            state.idle += 1;
             state = shared
                 .work
                 .wait(state)
@@ -173,9 +182,10 @@ fn run(shared: &Shared, level: Level) {
             continue;
         };
         state.busy += 1;
+        batch.by_thread = true;
         #[cfg(test)]
         let panic = state.panic;
-        drop(state);
+        shared.wake_one(state);
         let generated = catch_unwind(AssertUnwindSafe(|| {
             batch.generate(&mut generator);
             #[cfg(test)]
