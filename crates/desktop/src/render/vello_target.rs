@@ -24,6 +24,8 @@ pub struct VelloTarget {
     /// they hide is not computed.
     pub(super) depth: Option<wgpu::TextureView>,
     next_texture: u64,
+    /// [`COVERAGE_MAX`].
+    pub(super) coverage_max: usize,
 }
 
 /// Minimum side of `vello_gpu`'s intermediate layer textures (its default is 512, which
@@ -37,6 +39,14 @@ const LAYER_TEXTURE_MIN: u16 = 2048;
 /// than the view by what it blurs: at 800% a common shadow over a 4K window needs 4,736 px, more
 /// than the default of 4096.
 const LAYER_TEXTURE_MAX: u16 = 8192;
+
+/// A view with more bytes of coverage is drawn in parts, because the GPU would find some of it in
+/// the wrong place: 4 million columns, up to which their middles have a bit to spare in an `f32`. A
+/// 4K view of nothing but the smallest text has 28 MiB, 30,000 nodes with every detail have 9.
+pub(super) const COVERAGE_MAX: usize = 16 << 20;
+
+/// Parts are not divided further below this many pixels.
+const SMALLEST_PART: f64 = 256.0;
 
 impl VelloTarget {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
@@ -62,6 +72,7 @@ impl VelloTarget {
             view: None,
             depth: None,
             next_texture: 1,
+            coverage_max: COVERAGE_MAX,
         };
         target.set_strip_threads(super::threads::count());
         target
@@ -192,6 +203,10 @@ impl VelloTarget {
         };
         draw(&mut painter, model, view);
         self.scene.flush();
+        let divisible = view.width.max(view.height) > SMALLEST_PART;
+        if self.scene.coverage_bytes() > self.coverage_max && divisible {
+            return self.render_halves(device, queue, model, view, at);
+        }
         let mut options = vello_gpu::RenderOptions::default();
         let rects;
         if let Some((x, y)) = at {
@@ -210,6 +225,45 @@ impl VelloTarget {
             self.submit(device, queue, options)?;
         }
         drawn
+    }
+
+    /// [`vello_gpu::Scene::strip_batches`] of what was drawn last.
+    #[cfg(test)]
+    pub fn strip_batches(&self) -> (usize, usize) {
+        self.scene.strip_batches()
+    }
+
+    /// Of what was drawn last.
+    #[cfg(test)]
+    pub fn coverage(&self) -> usize {
+        self.scene.coverage_bytes()
+    }
+
+    /// [`VelloTarget::render`] in two parts.
+    fn render_halves(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: &mut Model,
+        view: &View,
+        at: Option<(i32, i32)>,
+    ) -> Result<(), String> {
+        let (mut first, mut second) = (*view, *view);
+        let (mut x, mut y) = at.unwrap_or_default();
+        if view.width > view.height {
+            first.width = (view.width / 2.0).floor();
+            second.width -= first.width;
+            second.tx -= first.width;
+            x += first.width as i32;
+        } else {
+            first.height = (view.height / 2.0).floor();
+            second.height -= first.height;
+            second.ty -= first.height;
+            y += first.height as i32;
+        }
+        // Without a place the first one clears the whole target.
+        let first = self.render(device, queue, model, &first, at);
+        first.and(self.render(device, queue, model, &second, Some((x, y))))
     }
 
     /// Renders the scene into the target.

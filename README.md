@@ -195,4 +195,5 @@ Bundled fonts keep their own licenses: Noto Sans ([renderer/fonts/OFL.txt](rende
 and Lato ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt); test fixtures only) are under
 the SIL Open Font License 1.1. The desktop app's icons are a subset of Material Symbols under the
 Apache License 2.0
-([crates/desktop/assets/icons/LICENSE.txt](crates/desktop/assets/icons/LICENSE.txt)).
+([crates/desktop/assets/icons/LICENSE.txt](crates/desktop/assets/icons/LICENSE.txt)). `vendor/` has a
+changed copy of `vello_gpu` under its own licenses ([vendor/README.md](vendor/README.md)).

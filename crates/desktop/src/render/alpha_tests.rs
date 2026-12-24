@@ -1,0 +1,116 @@
+//! Scenes with so much coverage that the GPU loses its place in it.
+use super::{
+    tests::{board, difference, gpu, read, Window},
+    vello_target::COVERAGE_MAX,
+};
+use crate::tab::Tab;
+use fagent_paint_vello::vello_common::{
+    kurbo::{BezPath, Rect, Shape},
+    peniko::Color,
+};
+
+const WIDTH: u32 = 4096;
+const HEIGHT: u32 = 256;
+/// Rows from here on show what is compared.
+const TOP: u32 = 204;
+
+/// Bars over the lower rows, whose coverage comes after at least `padding` bytes of that of faint
+/// lines over the upper ones. Returns the lower rows, and how much coverage there is.
+fn draw(gpu: &super::Gpu, padding: usize) -> (Vec<u8>, usize) {
+    let mut scene = vello_gpu::Scene::new(WIDTH as u16, HEIGHT as u16);
+    let rects = |rects: &mut dyn Iterator<Item = Rect>| {
+        let mut path = BezPath::new();
+        rects.for_each(|rect| path.extend(rect.path_elements(0.1)));
+        path
+    };
+    let lines = (0..TOP / 4 - 1).map(|row| f64::from(row * 4) + 1.0);
+    let lines = rects(&mut lines.map(|y| Rect::new(0.0, y, WIDTH.into(), y + 1.5)));
+    let bars = (0..WIDTH / 2).map(|bar| f64::from(bar * 2));
+    let bars = rects(&mut bars.map(|x| Rect::new(x, TOP.into(), x + 1.0, HEIGHT.into())));
+    scene.set_paint(Color::from_rgba8(0, 0, 0, 9));
+    while scene.coverage_bytes() < padding {
+        scene.fill_path(&lines);
+    }
+    scene.set_paint(Color::BLACK);
+    scene.fill_path(&bars);
+    let size = wgpu::Extent3d {
+        width: WIDTH,
+        height: HEIGHT,
+        depth_or_array_layers: 1,
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let config = vello_gpu::RenderTargetConfig {
+        format,
+        width: WIDTH as u16,
+        height: HEIGHT as u16,
+    };
+    let (mut renderer, mut resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    renderer
+        .render(
+            &scene,
+            &mut resources,
+            &mut encoder,
+            vello_gpu::RenderTarget {
+                view: &texture.create_view(&Default::default()),
+                depth_view: None,
+            },
+            &vello_gpu::TextureBindings::new(),
+            vello_gpu::RenderOptions::default(),
+        )
+        .unwrap();
+    gpu.queue.submit([encoder.finish()]);
+    let lower = read(gpu, &texture).split_off((TOP * WIDTH * 4) as usize);
+    (lower, scene.coverage_bytes())
+}
+
+#[test]
+fn coverage_is_found_up_to_the_limit() {
+    let Some(gpu) = gpu() else { return };
+    let (expected, _) = draw(&gpu, 0);
+    let (pixels, coverage) = draw(&gpu, COVERAGE_MAX);
+    assert!(coverage > COVERAGE_MAX);
+    assert!(pixels == expected, "bars are not where they should be");
+}
+
+#[test]
+fn a_view_with_more_is_drawn_in_parts() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(true);
+    let mut windows = [COVERAGE_MAX, 40_000].map(|max| {
+        let mut window = Window::sized(&gpu, [1500, 1300]);
+        window.painter.board.vello.coverage_max = max;
+        window
+    });
+    let mut look = |tab: &mut Tab| {
+        let [(whole, most), (parts, least)] = windows.each_mut().map(|window| {
+            window.draw(tab);
+            let coverage = window.painter.board.vello.coverage();
+            (window.pixels(), coverage)
+        });
+        let (count, apart) = difference(&whole, &parts);
+        // As a panned board and one that is drawn anew.
+        assert!(apart <= 5, "{count} pixels, {apart} of 255");
+        (most, least)
+    };
+    for zoom in [0.4, 1.0, 2.3] {
+        tab.camera.zoom = zoom;
+        let (most, least) = look(&mut tab);
+        assert!(
+            least < 40_000 && most > 40_000,
+            "{zoom}: {least} of {most} bytes"
+        );
+        tab.pan(-90.0, -40.0);
+        look(&mut tab);
+    }
+}
