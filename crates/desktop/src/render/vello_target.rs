@@ -1,13 +1,16 @@
 //! Renderer bridge: the engine's `draw` recorded into a `vello_gpu::Scene` and rendered
-//! into an offscreen `Rgba8Unorm` texture on the shared device. egui samples the same
-//! texture (registered as a native texture), so nothing is copied through the CPU.
+//! into an offscreen `Rgba8Unorm` texture on the shared device, whole or a part at a time. The
+//! window shows the same texture (`picture`), so nothing is copied through the CPU.
 use fagent_engine_wasm::{draw, Model, View};
-use fagent_paint_vello::vello_common::paint::{ImageSource, TextureRegion};
-use fagent_paint_vello::vello_common::TextureId;
+use fagent_paint_vello::vello_common::{
+    geometry::RectU16,
+    paint::{ImageSource, TextureRegion},
+    peniko::color::AlphaColor,
+    TextureId,
+};
 use fagent_paint_vello::{GpuPainter, GpuText, Image};
 
-/// Vello writes sRGB-encoded premultiplied values: a non-sRGB format, which is also the
-/// format egui-wgpu expects for native textures.
+/// Vello writes sRGB-encoded premultiplied values: a non-sRGB format, like the window's.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 pub struct VelloTarget {
@@ -144,18 +147,18 @@ impl VelloTarget {
         self.view.as_ref()
     }
 
-    /// Encodes the board for `view` and submits its rendering into the target.
+    /// Encodes the board for `view` and submits its rendering into the target: over the
+    /// rectangle of its size `at` that point, or over a cleared target.
     pub fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &mut Model,
         view: &View,
+        at: Option<(i32, i32)>,
     ) -> Result<(), String> {
-        let (Some(target), Some((w, h))) = (self.view.as_ref(), self.size()) else {
-            return Err("no render target".into());
-        };
-        self.scene.reset_and_resize(w as u16, h as u16);
+        let size = (view.width as u16, view.height as u16);
+        self.scene.reset_and_resize(size.0, size.1);
         let mut painter = GpuPainter {
             scene: &mut self.scene,
             resources: &mut self.resources,
@@ -163,18 +166,47 @@ impl VelloTarget {
             text: GpuText::Outlines,
         };
         draw(&mut painter, model, view);
+        let mut options = vello_gpu::RenderOptions::default();
+        let rects;
+        if let Some((x, y)) = at {
+            options.offset = (x, y);
+            let (x, y) = (x as u16, y as u16);
+            rects = [RectU16::new(x, y, x + size.0, y + size.1)];
+            options.target_init = vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Rects {
+                color: AlphaColor::TRANSPARENT,
+                rects: &rects,
+            });
+        }
+        let drawn = self.submit(device, queue, options);
+        if drawn.is_err() {
+            // What was there before is another part of the board.
+            self.scene.reset();
+            self.submit(device, queue, options)?;
+        }
+        drawn
+    }
+
+    /// Renders the scene into the target.
+    fn submit(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        options: vello_gpu::RenderOptions<'_>,
+    ) -> Result<(), String> {
+        let view = self.view.as_ref().ok_or("no render target")?;
+        let target = vello_gpu::RenderTarget {
+            view,
+            depth_view: None,
+        };
         let mut encoder = device.create_command_encoder(&Default::default());
         self.renderer
             .render(
                 &self.scene,
                 &mut self.resources,
                 &mut encoder,
-                vello_gpu::RenderTarget {
-                    view: target,
-                    depth_view: None,
-                },
+                target,
                 &self.bindings,
-                vello_gpu::RenderOptions::default(),
+                options,
             )
             .map_err(|e| format!("render: {e:?}"))?;
         queue.submit([encoder.finish()]);

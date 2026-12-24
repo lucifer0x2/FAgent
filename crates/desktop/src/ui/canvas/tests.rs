@@ -5,7 +5,7 @@ use crate::{
     settings::Settings,
     tab::fixture::{self, node},
 };
-use egui::{Event, Key, Modifiers, PointerButton, TextureId};
+use egui::{Event, Key, Modifiers, PointerButton};
 use serde_json::json;
 use std::time::Duration;
 
@@ -71,7 +71,6 @@ impl Window {
                 opened: &Default::default(),
                 state: &mut self.state,
                 renderer: "",
-                board: TextureId::default(),
             };
             build(ui, shell, &mut self.actions);
             if self.typing {

@@ -65,8 +65,7 @@ impl App {
         self.core.load();
         let mut actions = Vec::new();
         let mut output = self.context.run_ui(egui::RawInput::default(), |ui| {
-            let board = egui::TextureId::default();
-            self.core.build(ui, board, "test", &mut actions);
+            self.core.build(ui, "test", &mut actions);
         });
         output.textures_delta.clear();
     }

@@ -75,8 +75,7 @@ impl App {
                 ..Default::default()
             };
             let output = self.context.run_ui(input, |ui| {
-                let board = egui::TextureId::default();
-                self.core.build(ui, board, "none", &mut actions);
+                self.core.build(ui, "none", &mut actions);
             });
             // Nothing is drawn here.
             output.drop_without_applying_deltas();

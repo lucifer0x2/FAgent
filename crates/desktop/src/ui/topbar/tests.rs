@@ -2,8 +2,8 @@ use super::super::{build, SettingsForm, UiState, WindowAction};
 use super::*;
 use crate::{core::front_after, login, service::Status, settings::Settings, tab::fixture};
 use egui::{
-    accesskit, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TextureId,
-    TouchPhase, Vec2,
+    accesskit, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase,
+    Vec2,
 };
 use serde_json::json;
 use std::time::Duration;
@@ -67,7 +67,6 @@ impl Window {
                 opened: &Default::default(),
                 state: &mut self.state,
                 renderer: "",
-                board: TextureId::default(),
             };
             build(ui, shell, &mut actions);
         });
