@@ -62,6 +62,9 @@ title bar.
 - **Cards** keep a size that follows the window, never their content: what does not fit scrolls
   inside the card and stops at its ends (egui's rubber-banding is off). The inspector can be put
   away.
+- **Trackpad scrolling** follows the fingers step by step: `scroll` rearranges the events, because
+  egui 0.37 drops the first and last steps of a gesture and pays steps out late after a rest, and
+  a list that scrolled is laid out again in the same frame. Mouse wheels keep egui's smoothing.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
