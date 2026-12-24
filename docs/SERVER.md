@@ -706,7 +706,12 @@ Nothing is written when any error exists, and the idempotency key stays unused.
 Unknown resource URIs return MCP resource-not-found (`-32002`) for protocol
 2025-11-25; rmcp maps this to invalid params (`-32602`) for 2026-07-28 and newer.
 Resources are static, built into the server binary; no subscriptions or templates are advertised.
-Existing tools remain available to clients that only use tools.
+
+Some clients give their agents no way to read a resource. For them the tool
+`read_guide {uri}` returns the same resources as `{uri, mimeType, text}`; it reads nothing else
+and is annotated read-only and idempotent. Another URI fails with `GUIDE_NOT_FOUND`, the list in
+`error.uris` and, for a bare file name or a near miss, a `suggestion`
+(`tests/read_guide.rs` checks that every listed resource reads the same both ways).
 
 `get_design_context.diagnostics` uses one code with two evidence cases:
 

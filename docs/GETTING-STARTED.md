@@ -78,7 +78,8 @@ preview plays declared links and motion. These declarations do not supply applic
 screen transitions or arbitrary layout/font variants.
 
 Read the generated [`props` resource](skill://fagent/props.md) and
-`fagent://capabilities` through MCP `resources/read` before approximating an
+`fagent://capabilities` through MCP `resources/read` (or the `read_guide` tool, when a client
+cannot read resources) before approximating an
 unsupported property. Capabilities list what Canvas/PNG, HTML preview or SVG does not
 support; cache by fingerprint/version, and inspect runtime job readiness separately.
 Instances, animations and states have their own resources, read only when a design needs

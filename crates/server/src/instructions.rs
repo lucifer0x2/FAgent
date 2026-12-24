@@ -5,7 +5,8 @@
 /// agent needs in every session come first. Details belong in a skill or a tool description.
 pub const CONNECT: &str = "FAgent: versioned design tools over a local design store. Every read \
 is one consistent revision. This is the overview; read the resource of your task with \
-resources/read, and the others only when their case comes up:
+resources/read, or the read_guide tool if you have no such call, and the others only when \
+their case comes up:
 - skill://fagent/author-frame.md, skill://fagent/ocd.md (batch syntax): author or edit a design
 - skill://fagent/implement-frame.md: design to code; viewer links
 - skill://fagent/props.md: every property and its values
@@ -83,6 +84,7 @@ mod tests {
             "get_design_context",
             "render_frame",
             "export_nodes",
+            "read_guide",
         ] {
             assert!(catalog.iter().any(|name| name == tool), "{tool}");
             assert!(CONNECT.contains(tool), "{tool}");

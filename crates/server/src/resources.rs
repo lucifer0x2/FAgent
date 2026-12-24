@@ -1,5 +1,7 @@
-use crate::{cache_hints::Cached, props_doc};
+use crate::{cache_hints::Cached, error::ApiError, props_doc};
+use fagent_storage::suggest_among;
 use rmcp::{model::*, ErrorData};
+use serde_json::{json, Value};
 #[path = "capabilities.rs"]
 mod capabilities;
 
@@ -53,22 +55,47 @@ pub(crate) fn templates() -> ListResourceTemplatesResult {
     ListResourceTemplatesResult::default().cached()
 }
 
-pub(crate) fn read(uri: &str) -> Result<ReadResourceResponse, ErrorData> {
+/// The MIME type and text of a published resource.
+fn find(uri: &str) -> Option<(&'static str, &'static str)> {
     if uri == capabilities::URI {
-        return Ok(ReadResourceResult::new(vec![ResourceContents::text(
-            capabilities::text(),
-            uri,
-        )
-        .with_mime_type("application/json")])
-        .cached()
-        .into());
+        return Some(("application/json", capabilities::text()));
     }
-    let (_, _, text) = skills()
-        .find(|(known, _, _)| *known == uri)
+    let (_, _, text) = skills().find(|(known, _, _)| *known == uri)?;
+    Some(("text/markdown", text))
+}
+
+pub(crate) fn read(uri: &str) -> Result<ReadResourceResponse, ErrorData> {
+    let (mime, text) = find(uri)
         .ok_or_else(|| ErrorData::resource_not_found("Unknown FAgent skill resource", None))?;
-    Ok(ReadResourceResult::new(vec![
-        ResourceContents::text(text, uri).with_mime_type("text/markdown")
-    ])
-    .cached()
-    .into())
+    Ok(
+        ReadResourceResult::new(vec![ResourceContents::text(text, uri).with_mime_type(mime)])
+            .cached()
+            .into(),
+    )
+}
+
+/// The file name of a URI, without its extension.
+fn name(uri: &str) -> &str {
+    let file = uri.rsplit('/').next().unwrap_or_default();
+    file.trim_end_matches(".md")
+}
+
+/// The `read_guide` tool: the same resources for a client whose agent cannot read resources.
+/// Any other URI fails with the list of them, and the one a bare file name means.
+pub(crate) fn guide(uri: &str) -> crate::error::Result<Value> {
+    if let Some((mime, text)) = find(uri) {
+        return Ok(json!({"uri":uri,"mimeType":mime,"text":text}));
+    }
+    let uris: Vec<&str> = skills()
+        .map(|(uri, _, _)| uri)
+        .chain([capabilities::URI])
+        .collect();
+    let meant = uris.iter().copied().find(|known| name(known) == name(uri));
+    let meant = meant.or_else(|| suggest_among(uri, uris.iter().copied()));
+    let mut error = ApiError::new("GUIDE_NOT_FOUND", "No such guide; read one of uris");
+    error.0.field = Some("uri".into());
+    if let Some(meant) = meant {
+        error.0.node_context().suggestion = Some(meant.into());
+    }
+    Err(error.with_detail("uris", json!(uris)))
 }

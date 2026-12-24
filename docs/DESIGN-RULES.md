@@ -41,7 +41,7 @@ system inside a frame on your own. Work independent of that decision can continu
 1. Read the manifest and note projectId/rulesVersion/theme. For MCP-only: read the assigned rules
    frame with `get_design_context {projectId, frameId, notes:"all"}`;
    read every page/part. There is currently no `get_design_rules` tool.
-2. Read the MCP connect instructions; through `resources/read` read
+2. Read the MCP connect instructions; through `resources/read` (or the `read_guide` tool) read
    `skill://fagent/props.md` and `skill://fagent/author-frame.md` or
    `skill://fagent/implement-frame.md`. Only call capabilities the server actually publishes.
 3. `list_projects` to verify the right project; `get_outline`/`find_nodes` to identify the frame.

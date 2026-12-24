@@ -3,7 +3,8 @@
 use serde_json::Value;
 use std::collections::HashSet;
 
-pub const EXPECTED: [&str; 20] = [
+pub const EXPECTED: [&str; 21] = [
+    "read_guide",
     "list_projects",
     "create_project",
     "update_project",
