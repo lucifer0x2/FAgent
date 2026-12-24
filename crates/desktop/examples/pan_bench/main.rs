@@ -1,0 +1,174 @@
+//! How evenly the board pans: the app's own state, shell and renderer on a large synthetic
+//! project, moved by scripted trackpad flicks at several zooms. Everything lives in a temporary
+//! directory.
+//!
+//! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
+//! [--seconds N] [--zoom fit,0.2,0.5,1]`
+//!
+//! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
+//! and prints what the frame cost. With `--window` it opens a real window for about as long and
+//! prints the time between presented frames; the window has to stay in sight.
+mod bench;
+mod project;
+mod window;
+
+use bench::{pointer, Bench, Cost, Hand};
+use fagent_desktop::render::{instance, Gpu};
+use std::path::Path;
+
+/// A maximized window on a 4K screen used at 1920 × 1080.
+const POINTS: [f32; 2] = [1920.0, 1080.0];
+const SCALE: f32 = 2.0;
+const SIZE: [u32; 2] = [3840, 2160];
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+/// One frame of a 60 Hz screen.
+const TICK: f64 = 1.0 / 60.0;
+
+struct Args {
+    window: bool,
+    screens: usize,
+    seconds: f64,
+    zooms: Vec<String>,
+}
+
+fn args() -> Args {
+    let mut args = Args {
+        window: false,
+        screens: 240,
+        seconds: 6.0,
+        zooms: ["fit", "0.2", "0.5", "1"].map(String::from).to_vec(),
+    };
+    let mut words = std::env::args().skip(1);
+    while let Some(word) = words.next() {
+        let mut value = || {
+            words
+                .next()
+                .unwrap_or_else(|| panic!("{word} needs a value"))
+        };
+        match word.as_str() {
+            "--window" => args.window = true,
+            "--screens" => args.screens = value().parse().unwrap(),
+            "--seconds" => args.seconds = value().parse().unwrap(),
+            "--zoom" => args.zooms = value().split(',').map(String::from).collect(),
+            _ => panic!("unknown option {word}"),
+        }
+    }
+    args
+}
+
+/// `p50 p95 max` of `samples`.
+fn spread(samples: impl Iterator<Item = f64>) -> String {
+    let mut samples: Vec<f64> = samples.collect();
+    samples.sort_by(f64::total_cmp);
+    let at = |q: f64| samples[((samples.len() - 1) as f64 * q).round() as usize];
+    format!("{:5.1} {:5.1} {:5.1}", at(0.5), at(0.95), at(1.0))
+}
+
+fn load_average() -> String {
+    let output = std::process::Command::new("uptime").output();
+    let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let text = text.unwrap_or_default();
+    text.rsplit(": ").next().unwrap_or_default().trim().into()
+}
+
+fn report(name: &str, costs: &[Cost]) {
+    let whole = |c: &Cost| c.ui + c.board + c.paint + c.gpu;
+    let late = costs.iter().filter(|c| whole(c) > 1e3 * TICK).count();
+    println!(
+        "{name:<16} | {} | {} | {} | {} | {} | {:4.0} %    | {}",
+        spread(costs.iter().map(|c| c.ui)),
+        spread(costs.iter().map(|c| c.board)),
+        spread(costs.iter().map(|c| c.paint)),
+        spread(costs.iter().map(|c| c.gpu)),
+        spread(costs.iter().map(whole)),
+        100.0 * late as f64 / costs.len() as f64,
+        spread(on_screen(costs).into_iter()),
+    );
+}
+
+/// Time between frames on a screen of 60 Hz that shows each one at the first refresh after its
+/// GPU work, with two frames under way at most, as the window's surface has them.
+fn on_screen(costs: &[Cost]) -> Vec<f64> {
+    let refresh = 1e3 * TICK;
+    let (mut cpu, mut gpu) = (0.0_f64, 0.0_f64);
+    let mut shown = vec![0.0, 0.0];
+    for cost in costs {
+        cpu = cpu.max(shown[shown.len() - 2]) + cost.ui + cost.board + cost.paint;
+        gpu = cpu.max(gpu) + cost.gpu;
+        let last = shown[shown.len() - 1];
+        shown.push(((gpu / refresh).ceil() * refresh).max(last + refresh));
+    }
+    shown
+        .windows(2)
+        .skip(2)
+        .map(|pair| pair[1] - pair[0])
+        .collect()
+}
+
+fn offscreen(args: &Args, dir: &Path) {
+    let gpu = Gpu::new(instance(), None).expect("a GPU");
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d {
+            width: SIZE[0],
+            height: SIZE[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = target.create_view(&Default::default());
+    let mut bench = Bench::open(dir, args.screens, gpu, FORMAT);
+    println!("load average {}", load_average());
+    println!(
+        "ms, p50 p95 max  | ui and loading   | board            | paint            \
+         | GPU wait         | whole frame      | > 16.7 ms | between frames, 60 Hz"
+    );
+    while !bench.core.tabs.first().is_some_and(|tab| tab.placed) {
+        bench.frame(Vec::new(), || Some(target.clone()));
+        bench.wait();
+    }
+    bench.start("0.2", &target);
+    let (mut hand, mut costs) = (Hand::default(), Vec::new());
+    while !bench.loaded() {
+        costs.push(bench.step(&mut hand, &target));
+    }
+    report("loading, 0.2", &costs);
+    for zoom in &args.zooms {
+        bench.start(zoom, &target);
+        let mut hand = Hand::default();
+        let frames = (args.seconds / TICK) as usize;
+        let costs: Vec<Cost> = (0..frames)
+            .map(|_| bench.step(&mut hand, &target))
+            .collect();
+        report(&format!("zoom {zoom}"), &costs);
+    }
+    // In and out between the whole page and 100%: every step is a new picture.
+    bench.start("fit", &target);
+    let costs: Vec<Cost> = (0..240)
+        .map(|step| {
+            let factor = if step % 120 < 60 { 1.05 } else { 1.0 / 1.05 };
+            let pinch = vec![pointer(), egui::Event::Zoom(factor)];
+            bench.timed(pinch, &target)
+        })
+        .collect();
+    report("pinching", &costs);
+    let [_, _, width, height] = bench.core.tabs[0].board().extent();
+    println!("board {width:.0} x {height:.0}");
+    println!("load average {}", load_average());
+    bench.core.quit();
+}
+
+fn main() {
+    let args = args();
+    let dir = tempfile::tempdir().unwrap();
+    if args.window {
+        window::run(&args, dir.path());
+    } else {
+        offscreen(&args, dir.path());
+    }
+}
