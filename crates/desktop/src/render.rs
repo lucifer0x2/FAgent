@@ -9,6 +9,7 @@ mod gpu;
 mod picture;
 mod sheet;
 mod shrink;
+mod threads;
 mod vello_target;
 
 pub use board::{BoardView, Draws};
@@ -67,6 +68,11 @@ impl Painter {
     pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
         let (board, picture) = self.board();
         board.draw(gpu, picture, tab, view);
+    }
+
+    /// Uses another number of threads for the board than the default, to measure them.
+    pub fn set_strip_threads(&mut self, threads: usize) {
+        self.board.vello.set_strip_threads(threads);
     }
 
     /// How often the board was drawn since launch.
@@ -137,5 +143,7 @@ impl Painter {
     }
 }
 
+#[cfg(test)]
+mod strip_tests;
 #[cfg(test)]
 mod tests;

@@ -4,7 +4,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{
     keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, tray_icon, ui_font,
-    ui_tracking,
+    ui_tracking, with_the_window,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -13,6 +13,10 @@ use winit::window::{Window, WindowAttributes};
 /// No dock/taskbar change outside macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn set_hidden(_hidden: bool) {}
+
+/// Elsewhere every thread is scheduled like the one of the window.
+#[cfg(not(target_os = "macos"))]
+pub fn with_the_window() {}
 
 /// Elsewhere the system's title bar stays above the tab bar.
 #[cfg(not(target_os = "macos"))]

@@ -3,11 +3,12 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--seconds N] [--zoom fit,0.16,1]`
+//! [--seconds N] [--zoom fit,0.16,1] [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
-//! prints the time between presented frames; the window has to stay in sight.
+//! prints the time between presented frames; the window has to stay in sight. With `--threads` it
+//! only zooms, with each of these numbers of strip threads in turns.
 mod bench;
 mod project;
 mod window;
@@ -29,6 +30,8 @@ struct Args {
     screens: usize,
     seconds: f64,
     zooms: Vec<String>,
+    /// Numbers of strip threads to compare.
+    threads: Vec<usize>,
 }
 
 fn args() -> Args {
@@ -39,6 +42,7 @@ fn args() -> Args {
         zooms: ["fit", "0.13", "0.16", "0.2", "0.5", "1"]
             .map(String::from)
             .to_vec(),
+        threads: Vec::new(),
     };
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
@@ -52,6 +56,9 @@ fn args() -> Args {
             "--screens" => args.screens = value().parse().unwrap(),
             "--seconds" => args.seconds = value().parse().unwrap(),
             "--zoom" => args.zooms = value().split(',').map(String::from).collect(),
+            "--threads" => {
+                args.threads = value().split(',').map(|n| n.parse().unwrap()).collect();
+            }
             _ => panic!("unknown option {word}"),
         }
     }
@@ -110,6 +117,40 @@ fn on_screen(costs: &[Cost]) -> Vec<f64> {
         .collect()
 }
 
+/// Zoom steps drawn with each number of strip threads in turns, so that whatever else the machine
+/// does hits all of them alike.
+fn compare_threads(args: &Args, bench: &mut Bench, target: &wgpu::TextureView) {
+    const TURNS: usize = 8;
+    let steps = (args.seconds / TICK) as usize / TURNS;
+    for zoom in &args.zooms {
+        bench.start(zoom, target);
+        let mut costs = Vec::new();
+        for turn in 0..TURNS {
+            for at in 0..args.threads.len() {
+                let threads = args.threads[(at + turn) % args.threads.len()];
+                bench.painter.set_strip_threads(threads);
+                // The first step with new threads makes their buffers.
+                for step in 0..steps + 2 {
+                    let factor = if step % 2 == 0 { 1.004 } else { 1.0 / 1.004 };
+                    let cost = bench.timed(vec![pointer(), egui::Event::Zoom(factor)], target);
+                    if step > 1 {
+                        costs.push((threads, cost));
+                    }
+                }
+            }
+        }
+        for threads in &args.threads {
+            let costs: Vec<Cost> = costs
+                .iter()
+                .filter(|(of, _)| of == threads)
+                .map(|(_, cost): &(usize, Cost)| *cost)
+                .collect();
+            report(&format!("{zoom}, {threads} threads"), &costs);
+        }
+    }
+    println!("load average {}", load_average());
+}
+
 fn offscreen(args: &Args, dir: &Path) {
     let gpu = Gpu::new(instance(), None).expect("a GPU");
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -143,6 +184,11 @@ fn offscreen(args: &Args, dir: &Path) {
         costs.push(bench.step(&mut hand, &target));
     }
     report("loading, 0.2", &costs);
+    if !args.threads.is_empty() {
+        compare_threads(args, &mut bench, &target);
+        bench.core.quit();
+        return;
+    }
     for zoom in &args.zooms {
         bench.start(zoom, &target);
         let mut hand = Hand::default();

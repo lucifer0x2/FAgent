@@ -20,7 +20,7 @@ pub(crate) fn paint<P: Painter>(
     let Some(c) = color::solid_color(fill, alpha) else {
         return 0;
     };
-    let Some(scale) = font.scale(n.font_size) else {
+    let Some(size) = font.size(n.font_size) else {
         return 0;
     };
     p.set_paint(c.into());
@@ -29,30 +29,19 @@ pub(crate) fn paint<P: Painter>(
     for l in &n.lines {
         let (lx, ly) = (bx + f64::from(l.x), by + f64::from(l.y));
         if let Some(run) = font.run(&l.text, n.font_size, n.letter_spacing) {
-            let coords = font.coords(n.font_size).unwrap_or_default();
             let line = GlyphRun {
                 font: &font.data,
                 size: n.font_size,
-                coords: &coords,
+                coords: &size.coords,
                 transform: camera * Affine::translate((lx, ly)),
-                glyphs: &run,
+                glyphs: &run.glyphs,
             };
             if p.fill_glyphs(&line) {
-                drawn += run.len();
+                drawn += run.glyphs.len();
             } else {
-                for g in run.iter() {
-                    let Some(path) = font.outline(g.id, n.font_size) else {
-                        continue;
-                    };
-                    // Font units are y-up.
-                    p.set_transform(
-                        camera
-                            * Affine::translate((lx + f64::from(g.x), ly + f64::from(g.y)))
-                            * Affine::scale_non_uniform(scale, -scale),
-                    );
-                    p.fill_path(&path);
-                    drawn += 1;
-                }
+                let outlines = font.outlines(&run, n.font_size);
+                p.fill_outlines(outlines, camera, (lx, ly), size.scale);
+                drawn += outlines.len();
             }
         }
         if let Some(d) = &n.decoration {
