@@ -82,8 +82,11 @@ pub(crate) fn append(p: &mut BezPath, b: Rect, r: Radii) {
     p.close_path();
 }
 
+/// How many elements [`append`] adds.
+pub(crate) const ROUNDED: usize = 10;
+
 pub(crate) fn rounded(b: Rect, r: Radii) -> BezPath {
-    let mut p = BezPath::new();
+    let mut p = BezPath::with_capacity(ROUNDED);
     append(&mut p, b, r);
     p
 }
