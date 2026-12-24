@@ -26,6 +26,8 @@ egui-wgpu = { version = "=0.37.0", default-features = false }
 egui-winit = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
 futures-util = "0.3"
 keyring = "=4.2.0"
+# Covers on disk (src/covers/cache.rs); the version paint-core encodes with.
+png = "=0.18.1"
 pollster = "=1.0.3"
 # The external-server source: rustls with bundled webpki roots, as fagent-server's URL import.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "stream"] }
@@ -36,6 +38,8 @@ rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"]
 sha2 = "=0.10.9"
 tokio = { version = "1.48", features = ["full"] }
 tray-icon = "=0.27.0"
+# Covers (src/covers/picture.rs), drawn off the UI thread and the shared GPU.
+vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
 vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "text", "blurred_rounded_rect", "full_image_support"] }
 # Native backends only (Metal, Vulkan, DX12): no GLES, no WebGPU/WebGL.
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }
@@ -48,6 +52,5 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std
 
 [dev-dependencies]
 axum = "0.8.8"
-png = "=0.18.1"
 postgres = "0.19"
 tempfile = "3"

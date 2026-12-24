@@ -9,9 +9,11 @@ use fagent_desktop::{
     backend::{Backend, Message, Notify},
     core::Core,
     login::{Login, State, System},
+    recent::{self, Recent},
     render::{instance, Gpu, Painter},
     secrets::MemorySecrets,
-    service::Service,
+    service::{Service, Status},
+    session::Session,
     settings::{Engine, Mode, Settings},
     ui::{self, Section, SettingsForm},
 };
@@ -23,6 +25,8 @@ use std::{
 };
 
 const POINTS: [f32; 2] = [1440.0, 900.0];
+/// The smallest window.
+const SMALLEST: [f32; 2] = [980.0, 600.0];
 const SCALE: f32 = 2.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -45,6 +49,10 @@ struct Window {
 
 impl Window {
     fn open(config: &Path, settings: Settings) -> Self {
+        Self::sized(config, settings, POINTS)
+    }
+
+    fn sized(config: &Path, settings: Settings, points: [f32; 2]) -> Self {
         let (sender, messages) = mpsc::channel();
         let sender = Mutex::new(sender);
         let notify: Notify = Arc::new(move |message| {
@@ -57,7 +65,7 @@ impl Window {
         let context = egui::Context::default();
         ui::install(&context);
         context.enable_accesskit();
-        let target = target(&gpu, POINTS);
+        let target = target(&gpu, points);
         // A folder of its own: the switch works here and starts nothing.
         let login = Login::new(
             System::Xdg,
@@ -65,7 +73,7 @@ impl Window {
             Path::new("/fagent-desktop"),
         );
         Self {
-            points: POINTS,
+            points,
             core: Core::new(backend, config.to_path_buf(), settings).with_login(login),
             messages,
             context,
@@ -88,6 +96,10 @@ impl Window {
             self.core
                 .receive(message, Some((&self.gpu, &mut self.painter)));
         }
+        self.draw();
+    }
+
+    fn draw(&mut self) {
         self.core.load();
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -177,6 +189,14 @@ impl Window {
         }
     }
 
+    /// One frame, before any message of the backend is read.
+    fn save_first(&mut self, wanted: bool, path: PathBuf) {
+        if wanted {
+            self.draw();
+            self.write(path);
+        }
+    }
+
     fn save_if(&mut self, wanted: bool, path: PathBuf) {
         if wanted {
             self.save(path);
@@ -189,6 +209,10 @@ impl Window {
             self.frame();
             std::thread::sleep(Duration::from_millis(20));
         }
+        self.write(path);
+    }
+
+    fn write(&self, path: PathBuf) {
         let (width, height) = (self.target.width(), self.target.height());
         let row = (width * 4).next_multiple_of(256);
         let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -256,7 +280,13 @@ fn target(gpu: &Gpu, [width, height]: [f32; 2]) -> wgpu::Texture {
 /// What `main` can draw; name some after the directory to draw only those.
 const SHOTS: &[&str] = &[
     "library",
+    "library-loading",
+    "library-no-match",
+    "library-menu",
+    "library-long",
     "first-launch",
+    "first-launch-mcp",
+    "empty-server",
     "board",
     "selection",
     "zoom-menu",
@@ -299,14 +329,26 @@ fn main() {
         ..Settings::default()
     };
 
-    if wanted("first-launch") {
+    if ["first-launch", "first-launch-mcp", "empty-server"]
+        .iter()
+        .any(|name| wanted(name))
+    {
         let empty = Settings {
             data_root: Some(dir.path().join("empty")),
             ..Settings::default()
         };
         let mut window = Window::open(&dir.path().join("first"), empty);
         window.until("the database opens", listed);
-        window.save(path("first-launch"));
+        window.save_if(wanted("first-launch"), path("first-launch"));
+        // The same page once MCP runs, and as another server's: only their status differs.
+        window.core.status.listener = Some("http://127.0.0.1:3847".into());
+        window.save_if(wanted("first-launch-mcp"), path("first-launch-mcp"));
+        window.core.status = Status {
+            live_updates: true,
+            ..Status::default()
+        };
+        window.core.settings.external_url = "https://viewer.example.com".into();
+        window.save_if(wanted("empty-server"), path("empty-server"));
         window.core.quit();
     }
     if wanted("settings-mcp-off") {
@@ -322,9 +364,14 @@ fn main() {
         window.core.quit();
     }
 
+    if wanted("library-long") {
+        long_library(&dir.path().join("long"), path("library-long"));
+    }
+
+    opened_before(&root, &settings).save(&config).unwrap();
     let mut window = Window::open(&config, settings.clone());
+    window.save_first(wanted("library-loading"), path("library-loading"));
     window.until("the database opens", listed);
-    window.save_if(wanted("library"), path("library"));
     let project = |window: &Window, slug: &str| {
         let projects = window.core.projects().unwrap().as_ref().unwrap();
         let project = projects.iter().find(|project| project.slug == slug);
@@ -335,6 +382,23 @@ fn main() {
         window.core.open(project);
     }
     window.until("the board loads", loaded);
+    if ["library", "library-menu", "library-no-match"]
+        .iter()
+        .any(|name| wanted(name))
+    {
+        let board = window.core.active.take();
+        window.until("the covers are drawn", covered);
+        window.save_if(wanted("library"), path("library"));
+        if wanted("library-menu") {
+            window.click(1207.0, 146.0);
+            window.save(path("library-menu"));
+            window.click(720.0, 800.0);
+        }
+        window.core.ui.search = "zebra".into();
+        window.save_if(wanted("library-no-match"), path("library-no-match"));
+        window.core.ui.search.clear();
+        window.core.active = board;
+    }
     window.save_if(wanted("board"), path("board"));
     let tab = window.core.active.unwrap();
     window.core.tabs[tab].select(Some("details".into()));
@@ -453,6 +517,59 @@ fn settings_page(
         window.save(path("settings-login-off"));
     }
     window.core.ui.settings = None;
+}
+
+/// When each project was last opened, over the last week; one never was.
+fn opened_before(root: &Path, settings: &Settings) -> Recent {
+    let store = Store::open(root).unwrap();
+    let (mut recent, now) = (Recent::default(), recent::now());
+    let (hour, day) = (3600, 86_400);
+    let ages = [3 * hour, 26 * hour, 2 * day, 4 * day, 8 * day];
+    for (project, age) in store.list_projects().unwrap().iter().zip(ages) {
+        let connection = Session::connection(settings);
+        recent.opened(&connection, &project.project_id, now - age);
+    }
+    recent
+}
+
+/// Many projects without frames in the smallest window, scrolled by a part of a row.
+fn long_library(dir: &Path, path: PathBuf) {
+    let root = dir.join("data");
+    let store = Store::open(&root).unwrap().into();
+    for index in 1..=40 {
+        let name = match index % 8 {
+            0 => format!("Internationalization guidelines, part {index}"),
+            3 => format!("Q{index}"),
+            _ => format!("Project {index}"),
+        };
+        support::empty(&store, &format!("project-{index}"), &name);
+    }
+    drop(store);
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::sized(&dir.join("config"), settings, SMALLEST);
+    window.until("the database opens", listed);
+    window.frame();
+    window.events = vec![
+        egui::Event::PointerMoved(egui::pos2(400.0, 400.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    window.until("the covers are read", covered);
+    window.save(path);
+    window.core.quit();
+}
+
+/// Every card in view has its cover, or is known to have none.
+fn covered(core: &Core) -> bool {
+    core.ui.covers.is_settled()
 }
 
 /// The database is open and its projects are read.
