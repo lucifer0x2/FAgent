@@ -14,8 +14,8 @@ use std::{sync::Arc, time::Instant};
 pub(crate) mod fixture;
 mod steering;
 
-use steering::Steering;
 pub use steering::LABEL_ROOM;
+use steering::{Grid, Steering};
 
 /// Packing frames into free space, as the web viewer does, is off for now (owner's decision).
 const ARRANGE: Arrange = Arrange::Rows;
@@ -48,6 +48,9 @@ pub struct Tab {
     /// What the layers card shows of the page.
     pub layers: Layers,
     steering: Steering,
+    grid: Grid,
+    /// What the user's pans still owe, less than a pixel.
+    owed: (f64, f64),
     pub live: Live,
     /// The engine refused the snapshot.
     pub error: Option<String>,
@@ -73,6 +76,8 @@ impl Tab {
             selection: None,
             layers: Layers::default(),
             steering: Steering::default(),
+            grid: Grid::default(),
+            owed: (0.0, 0.0),
             live: Live::On,
             error: None,
             content: 0,
@@ -123,6 +128,11 @@ impl Tab {
 
     pub fn selection(&self) -> Option<&str> {
         self.selection.as_deref()
+    }
+
+    /// The window's scale, before the camera moves in it.
+    pub fn set_pixels_per_point(&mut self, pixels_per_point: f64) {
+        self.grid.pixels_per_point = Some(pixels_per_point);
     }
 
     /// A newer snapshot; [`Tab::run`] hands it to the engine when the tab is next drawn.

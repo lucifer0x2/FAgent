@@ -1,7 +1,8 @@
-//! Trackpad scrolling as the fingers make it. egui 0.37 drops the first step of a gesture and the
+//! Scrolling as the fingers make it. egui 0.37 drops the first step of a trackpad gesture and the
 //! steps that share a frame with its end, and once the fingers have rested for a second it pays
-//! further steps out over later frames. This puts the events in an order egui applies whole and
-//! at once. Mouse wheels keep egui's smoothing: their steps are large.
+//! further steps out over later frames. It also keeps the keys of a whole gesture, so letting go
+//! of Shift would not turn it. This puts the events in an order egui applies whole and at once.
+//! Mouse wheels keep egui's smoothing: their steps are large.
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, Vec2};
 
 /// Seconds without a step after which egui may have ended the gesture by itself: it waits a
@@ -12,12 +13,24 @@ const PAUSE: f64 = 0.1;
 pub struct Trackpad {
     /// Between a start and an end; some devices tell neither.
     touching: bool,
-    /// Kept through a gesture, as in egui: letting go of Cmd does not turn a zoom into a scroll.
+    /// The keys the gesture goes by (see [`during`]).
     modifiers: Modifiers,
     /// The time of the gesture's last step.
     last: Option<f64>,
     /// The end of a gesture that moved in the last frame.
     end: Option<Event>,
+    /// The keys of the mouse wheel's last step.
+    wheel: Modifiers,
+}
+
+/// The keys of a gesture that began with `held`, once the keys are `now`. Shift and Alt turn it
+/// at once. Letting go of Cmd does not turn a zoom into a scroll, as in egui.
+fn during(held: Modifiers, now: Modifiers) -> Modifiers {
+    Modifiers {
+        shift: now.shift,
+        alt: now.alt,
+        ..held | now
+    }
 }
 
 impl Trackpad {
@@ -28,37 +41,45 @@ impl Trackpad {
         let mut out: Vec<Event> = self.end.take().into_iter().collect();
         for event in events.drain(..) {
             let Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
+                unit,
                 delta,
                 phase,
-                source: source @ (MouseWheelSource::Trackpad | MouseWheelSource::Momentum),
+                source,
                 modifiers,
             } = event
             else {
                 out.push(event);
                 continue;
             };
-            let paused = self.last.is_none_or(|last| now - last > PAUSE);
-            if phase == TouchPhase::Start {
-                self.touching = true;
-                self.modifiers = modifiers;
-            } else if !self.touching && paused {
-                self.modifiers = modifiers;
-            } else {
-                self.modifiers |= modifiers;
+            let momentum = source == MouseWheelSource::Momentum;
+            if unit != MouseWheelUnit::Point || !momentum && source != MouseWheelSource::Trackpad {
+                self.turn_wheel(unit, source, modifiers, &mut out);
+                out.push(event);
+                continue;
             }
-            let latched = self.modifiers;
+            let moves = delta != Vec2::ZERO;
+            let paused = self.last.is_none_or(|last| now - last > PAUSE);
+            let held = self.modifiers;
+            if momentum {
+                // The system carries on what the fingers did, whatever the keys are now.
+            } else if phase == TouchPhase::Start || !self.touching && paused {
+                self.modifiers = modifiers;
+            } else if moves {
+                self.modifiers = during(held, modifiers);
+            }
+            self.touching |= phase == TouchPhase::Start;
+            let modifiers = self.modifiers;
             let mut step = |phase, delta| {
                 out.push(Event::MouseWheel {
-                    unit: MouseWheelUnit::Point,
+                    unit,
                     delta,
                     phase,
                     source,
-                    modifiers: latched,
+                    modifiers,
                 });
             };
-            let moves = delta != Vec2::ZERO;
-            if phase == TouchPhase::Start || moves && paused {
+            // Only a start makes egui forget keys.
+            if phase == TouchPhase::Start || moves && (paused || modifiers != held) {
                 step(TouchPhase::Start, Vec2::ZERO);
                 // It would undo the steps of this frame; the new start ends the old gesture too.
                 self.end = None;
@@ -78,14 +99,39 @@ impl Trackpad {
         }
         *events = out;
     }
+
+    /// Before a wheel's step with other keys: drops what egui still pays out of the steps
+    /// before, which would go on sideways, or scroll what was a zoom.
+    fn turn_wheel(
+        &mut self,
+        unit: MouseWheelUnit,
+        source: MouseWheelSource,
+        modifiers: Modifiers,
+        out: &mut Vec<Event>,
+    ) {
+        if unit == MouseWheelUnit::Point || modifiers == self.wheel {
+            return;
+        }
+        self.wheel = modifiers;
+        out.push(Event::MouseWheel {
+            unit,
+            delta: Vec2::ZERO,
+            phase: TouchPhase::End,
+            source,
+            modifiers,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::{pos2, vec2, Context, RawInput, Rect, ScrollArea};
+    use MouseWheelSource::Wheel;
     use MouseWheelSource::{Momentum, Trackpad as Fingers};
     use TouchPhase::{End, Move, Start};
+
+    const SHIFT: Modifiers = Modifiers::SHIFT;
 
     /// A list of 5000 pt in a window of 400, and what the app does around it.
     struct List {
@@ -94,6 +140,8 @@ mod tests {
         time: f64,
         /// How far the painted content is scrolled.
         painted: f32,
+        /// What the last frame would pan a board by.
+        pan: Vec2,
         zoom: f32,
     }
 
@@ -106,6 +154,7 @@ mod tests {
                 trackpad: arranged.then(Trackpad::default),
                 time: 0.0,
                 painted: 0.0,
+                pan: Vec2::ZERO,
                 zoom: 1.0,
             };
             list.frame(&[]);
@@ -122,15 +171,23 @@ mod tests {
             steps: &[(TouchPhase, MouseWheelSource, f32)],
             modifiers: Modifiers,
         ) {
-            self.time += 1.0 / 60.0;
-            let mut events = vec![Event::PointerMoved(pos2(200.0, 200.0))];
-            events.extend(steps.iter().map(|&(phase, source, y)| Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
+            let events = steps.iter().map(|&(phase, source, y)| Event::MouseWheel {
+                unit: match source {
+                    Wheel => MouseWheelUnit::Line,
+                    _ => MouseWheelUnit::Point,
+                },
                 delta: vec2(0.0, -y),
                 phase,
                 source,
                 modifiers,
-            }));
+            });
+            self.frame_of(events.collect());
+        }
+
+        fn frame_of(&mut self, wheel: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let mut events = vec![Event::PointerMoved(pos2(200.0, 200.0))];
+            events.extend(wheel);
             if let Some(trackpad) = &mut self.trackpad {
                 trackpad.arrange(&mut events, self.time);
             }
@@ -140,8 +197,12 @@ mod tests {
                 events,
                 ..RawInput::default()
             };
-            let (painted, zoom) = (&mut self.painted, &mut self.zoom);
+            let (painted, pan, zoom) = (&mut self.painted, &mut self.pan, &mut self.zoom);
+            let mut first = true;
             let mut output = self.context.run_ui(input, |ui| {
+                if std::mem::take(&mut first) {
+                    *pan = ui.input(|input| input.smooth_scroll_delta());
+                }
                 *zoom *= ui.input(|input| input.zoom_delta());
                 crate::ui::settled(ui, |ui| {
                     ScrollArea::vertical()
@@ -238,5 +299,82 @@ mod tests {
         assert_eq!(list.painted, 0.0);
         list.frame(&[(Start, Fingers, 7.0)]);
         assert_eq!(list.painted, 7.0, "the next gesture scrolls");
+    }
+
+    #[test]
+    fn a_gesture_turns_with_the_shift_key_at_its_next_step() {
+        let mut list = List::new(true);
+        list.frame_with(&[(Start, Fingers, 0.0), (Move, Fingers, 10.0)], SHIFT);
+        assert_eq!(list.pan, vec2(-10.0, 0.0));
+        list.frame(&[(Move, Fingers, 11.0)]);
+        assert_eq!(list.pan, vec2(0.0, -11.0), "let go");
+        list.frame_with(&[(Move, Fingers, 12.0)], SHIFT);
+        assert_eq!(list.pan, vec2(-12.0, 0.0), "pressed again");
+        let step = |y: f32, modifiers| Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, y),
+            phase: Move,
+            source: Fingers,
+            modifiers,
+        };
+        list.frame_of(vec![step(-13.0, SHIFT), step(-14.0, Modifiers::NONE)]);
+        assert_eq!(list.pan, vec2(-13.0, -14.0), "both in one frame");
+    }
+
+    #[test]
+    fn momentum_goes_on_the_way_the_fingers_left() {
+        // Shift is let go with the fingers, before the system carries on, and pressed later.
+        for (fingers, later, way) in [
+            (SHIFT, Modifiers::NONE, vec2(-1.0, 0.0)),
+            (Modifiers::NONE, SHIFT, vec2(0.0, -1.0)),
+        ] {
+            let mut list = List::new(true);
+            list.frame_with(&[(Start, Fingers, 0.0), (Move, Fingers, 30.0)], fingers);
+            list.frame_with(&[(End, Fingers, 0.0)], later);
+            for speed in [28.0, 20.0, 9.0] {
+                let phase = if speed == 28.0 { Start } else { Move };
+                list.frame_with(&[(phase, Momentum, speed)], later);
+                assert_eq!(list.pan, way * speed);
+            }
+            list.frame_with(&[(End, Momentum, 0.0)], later);
+            list.frame_with(&[(Start, Fingers, 5.0)], later);
+            assert_ne!(
+                list.pan * way,
+                way * 5.0,
+                "the next gesture goes by the key"
+            );
+        }
+    }
+
+    #[test]
+    fn momentum_after_a_zoom_does_not_scroll() {
+        let mut list = List::new(true);
+        list.frame_with(&[(Start, Fingers, 5.0)], Modifiers::COMMAND);
+        list.frame(&[(Move, Fingers, 20.0), (End, Fingers, 0.0)]);
+        list.frame(&[(Start, Momentum, 18.0)]);
+        list.frame(&[(Move, Momentum, 9.0), (End, Momentum, 0.0)]);
+        assert_eq!(list.painted, 0.0);
+    }
+
+    #[test]
+    fn a_mouse_wheel_turns_with_the_shift_key_and_leaves_nothing_behind() {
+        let mut list = List::new(true);
+        list.frame_with(&[(Move, Wheel, 3.0)], SHIFT);
+        assert!(list.pan.x < 0.0 && list.pan.y == 0.0);
+        list.frame_with(&[], SHIFT);
+        assert!(list.pan.x < 0.0, "egui still pays the first step out");
+        list.frame(&[(Move, Wheel, 3.0)]);
+        let mut down = list.pan;
+        for _ in 0..60 {
+            assert_eq!(list.pan.x, 0.0);
+            list.frame(&[]);
+            down += list.pan;
+        }
+        assert!(down.y < -50.0, "{down}");
+        // With the same keys the steps still add up.
+        list.frame(&[(Move, Wheel, 3.0)]);
+        let one = list.pan.y;
+        list.frame(&[(Move, Wheel, 3.0)]);
+        assert!(list.pan.y < one * 1.5, "{} after {one}", list.pan.y);
     }
 }

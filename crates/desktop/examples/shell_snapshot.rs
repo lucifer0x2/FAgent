@@ -113,11 +113,10 @@ impl Window {
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         viewport.native_pixels_per_point = Some(scale());
         let renderer = self.gpu.describe();
-        let board = self.painter.board();
         let mut actions = Vec::new();
         let mut canvas = None;
         let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, board, &renderer, &mut actions);
+            canvas = self.core.build(ui, &renderer, &mut actions);
         });
         if let Some(canvas) = canvas {
             let screen = (self.target.width(), self.target.height());

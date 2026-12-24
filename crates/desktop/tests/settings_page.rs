@@ -81,8 +81,7 @@ impl App {
         };
         let mut actions = Vec::new();
         let mut output = self.context.run_ui(input, |ui| {
-            self.core
-                .build(ui, egui::TextureId::default(), "test", &mut actions);
+            self.core.build(ui, "test", &mut actions);
         });
         // Nothing is painted here.
         output.textures_delta.clear();

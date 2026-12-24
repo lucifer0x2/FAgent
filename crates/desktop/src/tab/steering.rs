@@ -31,6 +31,36 @@ enum Aim {
     Reveal([f64; 4]),
 }
 
+/// The device pixels of the window. A camera that moves without zooming stays on them, so what is
+/// drawn already can be shown again.
+#[derive(Debug, Default)]
+pub(super) struct Grid {
+    /// `None` outside a window.
+    pub(super) pixels_per_point: Option<f64>,
+}
+
+impl Grid {
+    /// The place nearest to `to` that is whole pixels away from `from`.
+    fn near(&self, from: f64, to: f64) -> f64 {
+        match self.pixels_per_point {
+            Some(pixels) => from + ((to - from) * pixels).round() / pixels,
+            None => to,
+        }
+    }
+
+    /// `to`, whole pixels away from `from` when the zoom is the same.
+    fn on(&self, from: Camera, to: Camera) -> Camera {
+        if from.zoom != to.zoom {
+            return to;
+        }
+        Camera {
+            x: self.near(from.x, to.x),
+            y: self.near(from.y, to.y),
+            ..to
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Steering {
     pending: Option<Pending>,
@@ -88,7 +118,11 @@ impl Tab {
     /// The user's own pan, which ends any move.
     pub fn pan(&mut self, dx: f64, dy: f64) {
         self.steering.stop();
-        self.camera.pan(dx, dy);
+        let Camera { x, y, .. } = self.camera;
+        // What a step has beyond whole pixels goes with the next one.
+        let (to_x, to_y) = (x + self.owed.0 + dx, y + self.owed.1 + dy);
+        (self.camera.x, self.camera.y) = (self.grid.near(x, to_x), self.grid.near(y, to_y));
+        self.owed = (to_x - self.camera.x, to_y - self.camera.y);
     }
 
     /// The user's own zoom around a canvas point, which ends any move.
@@ -116,7 +150,7 @@ impl Tab {
         }
         self.pursue(now, area);
         if let Some(motion) = self.steering.motion {
-            self.camera = motion.at(now);
+            self.camera = self.grid.on(self.camera, motion.at(now));
             if motion.is_over(now) {
                 self.steering.motion = None;
             }
@@ -194,6 +228,7 @@ impl Tab {
     }
 
     fn go(&mut self, target: Camera, now: f64) {
+        let target = self.grid.on(self.camera, target);
         let motion = Motion::new(self.camera, target, now);
         self.steering.motion = (target != self.camera).then_some(motion);
     }

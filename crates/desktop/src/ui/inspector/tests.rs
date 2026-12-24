@@ -6,7 +6,7 @@ use crate::{
     tab::fixture::{self, node},
     ui::{layout, UiState},
 };
-use egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape, TextureId};
+use egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
 use serde_json::json;
 
 const ROUND: &str = "Radius/extra large card on a raised surface";
@@ -99,7 +99,6 @@ impl Window {
                 settings: &Settings::default(),
                 state: &mut self.state,
                 renderer: "",
-                board: TextureId::default(),
             };
             show(ui, &cards, 0, &mut shell, &mut self.actions);
         });
