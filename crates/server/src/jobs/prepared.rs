@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 
 pub(super) struct Prepared {
     pub key: String,
+    /// What the computed scene depends on: `key` without the output scale and export settings.
+    pub scene: String,
     pub input: Value,
     pub overflow: Vec<String>,
     pub project: String,
@@ -49,8 +51,13 @@ impl Prepared {
             basis["export"] = json!(spec);
         }
         let key = format!("{:x}", Sha256::digest(serde_json::to_vec(&basis)?));
+        let scene = Sha256::new()
+            .chain_update(serde_json::to_vec(&input)?)
+            .chain_update(&config.pipeline_identity)
+            .finalize();
         Ok(Self {
             key,
+            scene: format!("{scene:x}"),
             input,
             overflow,
             project: snapshot.project_id.clone(),

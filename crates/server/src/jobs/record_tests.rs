@@ -9,6 +9,7 @@ fn ready(export: bool) -> Entry {
     }
     Entry {
         key: "key".into(),
+        scene: "scene".into(),
         value,
         requested: true,
         png: Some(vec![1]),

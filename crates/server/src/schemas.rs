@@ -4,6 +4,7 @@ use std::{collections::HashMap, sync::OnceLock};
 mod batch;
 mod export;
 mod import;
+mod inspect;
 mod operations;
 mod render;
 mod validation;
@@ -19,6 +20,8 @@ fn catalog() -> &'static (Vec<Tool>, HashMap<String, Value>) {
                 // These publish a flat object; their arguments are checked in strict form.
                 let schema = match t.name.as_ref() {
                     "render_frame" => render::validation(),
+                    "inspect_layout" => inspect::validation(),
+                    "export_nodes" => export::schema(),
                     "apply_batch" => batch::inline_validation(),
                     "import_asset" => import::validation(),
                     _ => Value::Object((*t.input_schema).clone()),
@@ -65,6 +68,21 @@ fn text(max: u64) -> Value {
 }
 pub fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+/// A schema as `tools/list` shows it when its IDs and cursors are only ever copied from an
+/// earlier result: without the length and pattern that matter to a caller choosing an ID. The
+/// strict form stays what `validate` enforces, and its error names the field.
+fn copied(mut schema: Value) -> Value {
+    let any = json!({"type":"string"});
+    for key in ["projectId", "frameId", "jobId", "sceneKey", "cursor"] {
+        if let Some(field) = schema["properties"].get_mut(key) {
+            *field = any.clone();
+        }
+    }
+    if let Some(items) = schema.pointer_mut("/properties/nodeIds/items") {
+        *items = any;
+    }
+    schema
 }
 fn build() -> Vec<Tool> {
     let mut tools = Vec::new();
@@ -196,10 +214,18 @@ fn build() -> Vec<Tool> {
     add(
         "render_frame",
         render::DESCRIPTION.into(),
-        render::published(),
+        copied(render::published()),
     );
-    add("export_nodes", export::DESCRIPTION.into(), export::schema());
-    add("inspect_layout","Frame-local pixel bounds and exact text lines of an existing job's scene key: measured ground truth for checking an implementation at that job's viewport (another viewport needs another render). No layout explanation or diff in v1. Nodes in scene order, up to limit (default/max 200) per page; budget (bytes) is uncapped unless given. fields picks bounds and/or lines (default both); [\"bounds\"] is much smaller. truncated:true always has nextCursor: repeat the same nodeIds with cursor for the rest. The cursor binds the job; later commits keep it valid. diagnosticsOffset/Limit page overflow items. A visible:false node has hidden:true and zero bounds at its parent's origin.".into(),object(json!({"projectId":id(),"jobId":id(),"sceneKey":text(128),"nodeIds":{"type":"array","maxItems":200,"items":node_id()},"fields":{"type":"array","minItems":1,"maxItems":2,"items":{"enum":["bounds","lines"]}},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"diagnosticsOffset":{"type":"integer","minimum":0},"diagnosticsLimit":count(500)}),&["projectId","jobId","sceneKey"]));
+    add(
+        "export_nodes",
+        export::DESCRIPTION.into(),
+        copied(export::schema()),
+    );
+    add(
+        "inspect_layout",
+        inspect::DESCRIPTION.into(),
+        copied(inspect::published()),
+    );
     crate::viewer_auth::admin::tools(&mut add);
     tools
 }

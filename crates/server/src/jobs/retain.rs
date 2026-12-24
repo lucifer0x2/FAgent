@@ -80,6 +80,7 @@ mod tests {
     fn entry(id: &str, status: &str, requested: bool) -> Entry {
         Entry {
             key: id.into(),
+            scene: id.into(),
             value: json!({"jobId":id,"status":status}),
             png: None,
             requested,
