@@ -1,6 +1,7 @@
 //! Asset imports and batch files may name a file in the project's inbox instead of carrying
 //! their bytes. The inbox is a local directory for every engine: SQLite uses its data root,
-//! and any other backend uses the root given to `with_inbox_root`. Nothing here creates a path.
+//! and any other backend uses the root given to `with_inbox_root`. Only `create_inbox` creates
+//! a path; reads never do.
 use super::{ProjectHandle, Storage};
 use crate::{
     batch_file,
@@ -26,6 +27,18 @@ impl Storage {
         std::fs::canonicalize(root)
             .or_else(|_| std::path::absolute(root))
             .ok()
+    }
+
+    /// Creates a project's inbox, `<inbox root>/<slug>/inbox`, and returns its absolute path.
+    /// `None` without an inbox root, or when it cannot be created: file inputs are optional, so
+    /// a caller keeps the project it just made. Symlinks below the root are not followed.
+    pub fn create_inbox(&self, slug: &str) -> Option<PathBuf> {
+        let root = self.inbox_root.as_deref()?;
+        validate_slug(slug).ok()?;
+        std::fs::create_dir_all(root).ok()?;
+        let root = std::fs::canonicalize(root).ok()?;
+        inbox::create(&root, slug).ok()?;
+        Some(root.join(slug).join("inbox"))
     }
 }
 

@@ -58,7 +58,7 @@ named so far), so editing a nested master so that a path dangles fails that comm
 with the closest path as `suggestion`. An instance root is
 a frame and clips its children like any frame; set `clip:false` on the instance (or
 an override `clip:false` on a descendant frame) to paint a child, stroke or shadow
-past its edge. Full authoring rules are in `skill://fagent/props.md`. Render, inspect and image export use expanded nodes
+past its edge. Full authoring rules are in `skill://fagent/instances.md`. Render, inspect and image export use expanded nodes
 with stable virtual IDs such as `row3/cmpRow-q`; writes to those IDs fail with
 `INSTANCE_CHILD_READONLY` (notes are the exception: `create_note`/`update_note` accept a
 virtual `nodeId`; see `docs/SERVER-OPERATIONS.md` Notes). Change the instance's `props.overrides`: `update_node`
