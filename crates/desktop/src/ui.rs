@@ -30,6 +30,9 @@ mod theme;
 mod topbar;
 mod widgets;
 
+/// Height of the tab bar, which is the window's title bar on macOS.
+pub const TITLE_BAR: f64 = layout::TOP_BAR as f64;
+
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -118,6 +121,8 @@ pub struct UiState {
     pub tool: Tool,
     /// The inspector card is put away.
     pub inspector_hidden: bool,
+    /// The window fills the screen, without title bar buttons.
+    pub fullscreen: bool,
 }
 
 pub struct Shell<'a> {

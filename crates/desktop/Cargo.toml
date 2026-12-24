@@ -44,7 +44,7 @@ winit = "=0.30.13"
 # The activation policy (src/platform/macos.rs); the same objc2 major as tray-icon.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation"] }
 
 [dev-dependencies]
 axum = "0.8.8"
