@@ -4,7 +4,7 @@
 //! whatever happens to the picture is told in `preview`.
 use super::{
     frames,
-    renders::{render, Fate},
+    renders::{Asked, Fate, Reading},
     result,
 };
 use crate::{
@@ -40,11 +40,12 @@ pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Resul
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await
         .ok();
-    let (mut answer, summary) = domain::run(state, name, args).await?;
-    let deadline = Instant::now() + Duration::from_millis(MAX_WAIT_MS);
+    let done = domain::run(state, name, args).await?;
+    let deadline = done.at + Duration::from_millis(MAX_WAIT_MS);
+    let mut answer = done.result;
     // The picture needs every changed ID, so a long list is summarized only after it.
     let (about, png) = look(state, before, &answer, edge as u32, deadline).await;
-    if let Some(summary) = summary {
+    if let Some(summary) = done.summary {
         summary.apply(&mut answer);
     }
     answer["preview"] = about;
@@ -84,6 +85,7 @@ async fn show(
     deadline: Instant,
 ) -> Result<(Value, Option<Vec<u8>>)> {
     let project = done["projectId"].as_str().unwrap_or_default();
+    let reading = Reading::turn(deadline).await?;
     let after = reads::shared_at(state, project, revision).await?;
     // Only the revision right under the commit differs from it by this batch alone. What was
     // read before the batch is another one after a concurrent commit, and for a replay.
@@ -102,7 +104,9 @@ async fn show(
     .map_err(|_| ApiError::new("INTERNAL_ERROR", "Preview task failed"))?;
 
     let (requests, mut omitted) = requests(&after, frames?)?;
-    let mut renders = render(state, project, after, requests, deadline).await;
+    let asked = Asked::of(state, after, requests).await;
+    drop(reading);
+    let mut renders = asked.wait(state, project, deadline).await;
     let mut about = json!({"nodeIds":[]});
     let mut png = None;
     match renders.picture(state, edge, deadline).await {
