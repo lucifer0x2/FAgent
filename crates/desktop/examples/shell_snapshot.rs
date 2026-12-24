@@ -32,6 +32,8 @@ struct Window {
     gpu: Gpu,
     painter: Painter,
     target: wgpu::Texture,
+    /// Input for the next pass.
+    events: Vec<egui::Event>,
 }
 
 impl Window {
@@ -68,6 +70,23 @@ impl Window {
             painter: Painter::new(&gpu, FORMAT),
             gpu,
             target,
+            events: Vec::new(),
+        }
+    }
+
+    /// A click at a point of the window.
+    fn click(&mut self, x: f32, y: f32) {
+        let pos = egui::pos2(x, y);
+        self.events.push(egui::Event::PointerMoved(pos));
+        self.frame();
+        for pressed in [true, false] {
+            self.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.frame();
         }
     }
 
@@ -80,6 +99,7 @@ impl Window {
         self.core.load();
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, POINTS.into())),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -177,12 +197,13 @@ impl Window {
 }
 
 /// What `main` can draw; name some after the directory to draw only those.
-const SHOTS: [&str; 9] = [
+const SHOTS: [&str; 10] = [
     "library",
     "first-launch",
     "board",
     "selection",
     "layers",
+    "projects-menu",
     "settings",
     "settings-postgres",
     "settings-external",
@@ -243,6 +264,12 @@ fn main() {
     window.core.tabs[tab].select(Some("details-metric-1-value".into()));
     window.core.tabs[tab].focus("details-metric-1-value".into());
     window.save_if(wanted("layers"), path("layers"));
+    if wanted("projects-menu") {
+        // The header of the pages card.
+        window.click(150.0, 105.0);
+        window.save(path("projects-menu"));
+        window.click(150.0, 105.0);
+    }
     window.core.show_settings(Section::Connection);
     window.save_if(wanted("settings"), path("settings"));
     window.core.ui.settings = None;
