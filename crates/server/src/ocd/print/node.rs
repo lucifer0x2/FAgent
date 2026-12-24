@@ -8,38 +8,45 @@ use fagent_storage::{Node, NodeKind};
 use serde_json::{Map, Value};
 
 /// `node` as a line under `parent`. `shown` holds the props to print: the node's own, or the
-/// part a `properties` filter keeps. `None` when no line compiles back to them.
-pub fn node(node: &Node, shown: &Map<String, Value>, parent: Option<&Node>) -> Option<String> {
+/// part a `properties` filter keeps. `index` is its place among the siblings of the source so
+/// far, unless it comes last. `None` when no line compiles back to them.
+pub fn node(
+    node: &Node,
+    shown: &Map<String, Value>,
+    parent: Option<&Node>,
+    index: Option<usize>,
+) -> Option<String> {
     let complete = node
         .props
         .as_object()
         .is_some_and(|p| p.len() == shown.len());
-    let mut unset = Vec::new();
+    let mut first: Vec<_> = index.map(|at| format!("index={at}")).into_iter().collect();
     if node.kind == NodeKind::Text && complete {
-        unset = unset_sizes(shown, parent);
+        first.extend(unset_sizes(shown, parent));
     }
     // A filtered read hides sizes, so the compiler's defaults say nothing about it.
     let context = parent.filter(|_| complete);
-    [short(node, shown, &unset), plain(node, shown, &unset)]
+    [short(node, shown, &first), plain(node, shown, &first)]
         .into_iter()
         .flatten()
-        .find(|line| check::reads_back(node, shown, context, line))
+        .find(|line| check::reads_back(node, shown, context, index, line))
 }
 
 /// The sizes the design leaves unset where the compiler would write a default: `w=null`
 /// keeps it out and tells the reader that no size is authored.
-fn unset_sizes(shown: &Map<String, Value>, parent: Option<&Node>) -> Vec<&'static str> {
+fn unset_sizes(shown: &Map<String, Value>, parent: Option<&Node>) -> Vec<String> {
     let parent = parent.filter(|p| p.kind != NodeKind::Instance);
     let layout = parent.and_then(|p| p.props.as_object()).map(Parent::of);
     let (width, height) = defaults::text_size(layout.as_ref());
     [("width", "w=null", width), ("height", "h=null", height)]
         .into_iter()
         .filter(|(key, _, default)| default.is_some() && !shown.contains_key(*key))
-        .map(|(_, attribute, _)| attribute)
+        .map(|(_, attribute, _)| attribute.to_owned())
         .collect()
 }
 
-fn short(node: &Node, shown: &Map<String, Value>, unset: &[&str]) -> Option<String> {
+/// `first` holds the attributes that are no prop: a place and sizes to leave unset.
+fn short(node: &Node, shown: &Map<String, Value>, first: &[String]) -> Option<String> {
     let mut rest = shown.clone();
     let component = component_name(&node.kind, shown);
     if component.is_some() {
@@ -62,17 +69,17 @@ fn short(node: &Node, shown: &Map<String, Value>, unset: &[&str]) -> Option<Stri
         Some(Value::String(_)) => rest.remove(key),
         _ => None,
     };
-    line.extend(unset.iter().map(|s| (*s).to_owned()));
+    line.extend_from_slice(first);
     line.extend(attributes(&rest, ""));
     line.extend(trailing.as_ref().map(quoted));
     Some(line.join(" "))
 }
 
 /// `kind#id props={json}`: every prop as stored.
-fn plain(node: &Node, shown: &Map<String, Value>, unset: &[&str]) -> Option<String> {
+fn plain(node: &Node, shown: &Map<String, Value>, first: &[String]) -> Option<String> {
     let mut rest = shown.clone();
     let mut line = head(node, &mut rest, false)?;
-    line.extend(unset.iter().map(|s| (*s).to_owned()));
+    line.extend_from_slice(first);
     if !rest.is_empty() {
         line.push(format!("props={}", text_escape::json(&Value::Object(rest))));
     }

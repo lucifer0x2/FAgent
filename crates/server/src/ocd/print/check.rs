@@ -4,12 +4,14 @@ use super::value;
 use fagent_storage::{Node, NodeKind};
 use serde_json::{Map, Value};
 
-/// Whether `line` compiles, under `parent`, to `node` with exactly the props `shown`. The
-/// parent decides the defaults the compiler writes; without one it writes none, as under `@in`.
+/// Whether `line` compiles, under `parent` at `index`, to `node` with exactly the props
+/// `shown`. The parent decides the defaults the compiler writes; without one it writes none, as
+/// under `@in`.
 pub fn reads_back(
     node: &Node,
     shown: &Map<String, Value>,
     parent: Option<&Node>,
+    index: Option<usize>,
     line: &str,
 ) -> bool {
     // A virtual ID (`card/title`) is readable, but no batch may create it: check the rest.
@@ -34,7 +36,7 @@ pub fn reads_back(
     };
     op["id"] == *id
         && op["kind"] == node.kind.as_str()
-        && op.get("index").is_none()
+        && op.get("index").and_then(Value::as_u64) == index.map(|at| at as u64)
         && op["props"]
             .as_object()
             .is_some_and(|props| same_map(props, shown))

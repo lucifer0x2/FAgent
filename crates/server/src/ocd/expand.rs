@@ -2,7 +2,6 @@
 //! (`node`) get their IDs and written defaults, and directives their operations. Each
 //! operation keeps the position of the statement that produced it. A line with an error
 //! writes no operation, but the lines after it are still read (see `issues`).
-use super::auto_id::Siblings;
 use super::directives;
 use super::error::{Class, OcdError, Result};
 use super::issues::Issues;
@@ -164,7 +163,14 @@ impl Expansion<'_> {
                 within(d)
             },
         );
-        self.stack.push(open.unwrap_or_else(Open::unknown));
+        self.stack.push(match open {
+            Some((id, at)) => Open::within(id, at, &self.batch),
+            // The masters its children belong to are still known.
+            None => Open {
+                masters: self.batch.around(&d.positional[0].text),
+                ..Open::unknown()
+            },
+        });
     }
 
     fn node(&mut self, mut node: NodeStmt, cut: &mut bool, at: (usize, usize)) {
@@ -216,22 +222,12 @@ fn no_null<'a>(parts: impl IntoIterator<Item = &'a Part>, values: &'a [Token]) -
     }
 }
 
-/// `@in parentId`: exactly one ID; the new nodes go on the indented lines below it.
-fn within(d: &DirectiveStmt) -> Result<Open> {
+/// `@in parentId`: exactly one ID, with the position of the directive; the new nodes go on the
+/// indented lines below it.
+fn within(d: &DirectiveStmt) -> Result<(String, Token)> {
     if let Some(part) = d.parts.first() {
         let at = directives::token_of(part);
         return Err(at.error("@in takes only a parent ID; write its children on indented lines"));
     }
-    let id = value::id(&d.positional[0])?;
-    Ok(Open {
-        anchor: id.clone(),
-        id,
-        children: 0,
-        siblings: Siblings::default(),
-        parent: None,
-        within: Some(d.name.clone()),
-        comp: false,
-        // The stored parent's kind is not known here.
-        page: false,
-    })
+    Ok((value::id(&d.positional[0])?, d.name.clone()))
 }

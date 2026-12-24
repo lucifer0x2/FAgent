@@ -4,15 +4,19 @@ use crate::{Node, NodeKind, Result, StorageError};
 use std::collections::BTreeSet;
 
 impl ReadView {
+    /// A node may be selected already, as the ancestor of another one, without the nodes
+    /// under it.
     fn descendants<'a>(&'a self, id: &str, selected: &mut BTreeSet<&'a str>) {
         let Some(root) = self.node(id) else {
             return;
         };
+        let mut seen = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            if !selected.insert(node.id.as_str()) {
+            if !seen.insert(node.id.as_str()) {
                 continue;
             }
+            selected.insert(node.id.as_str());
             pending.extend(self.source.children(&node.id));
         }
     }
@@ -55,6 +59,7 @@ impl ReadView {
     fn masters<'a>(&'a self, selected: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
         let mut closure = selected.clone();
         let mut scanned = BTreeSet::new();
+        let mut walked = BTreeSet::new();
         let scoped = self.scoped();
         loop {
             let pending: Vec<&str> = closure.difference(&scanned).copied().collect();
@@ -68,7 +73,7 @@ impl ReadView {
                     let nodes = content.into_iter().filter_map(|id| self.node(id));
                     closure.extend(nodes.map(|n| n.id.as_str()));
                 }
-                if let Some(master) = self.master(id) {
+                if let Some(master) = self.master(id).filter(|id| walked.insert(*id)) {
                     self.descendants(master, &mut closure);
                     self.ancestors(master, &mut closure);
                 }

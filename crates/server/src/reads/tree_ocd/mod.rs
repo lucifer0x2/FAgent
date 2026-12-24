@@ -15,9 +15,19 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_compare;
+#[cfg(test)]
+mod tests_copy;
+#[cfg(test)]
 mod tests_decode;
 #[cfg(test)]
 mod tests_fixture;
+#[cfg(test)]
+mod tests_generate;
+#[cfg(test)]
+mod tests_random;
+#[cfg(test)]
+mod tests_values;
 
 use super::{
     animated, compact::Referenced, index::TreeIndex, pagination, viewports::Computed, ReadRequest,
