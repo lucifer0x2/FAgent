@@ -20,7 +20,11 @@ impl Inner {
         let mut answer = self
             .json(|| self.request(Method::POST, url.clone()).json(&body))
             .await?;
-        let mut job = answer["exports"][0].take();
+        // One node and one format were asked for. An answer without them is no job at all.
+        let mut job = answer
+            .pointer_mut("/exports/0")
+            .map(Value::take)
+            .unwrap_or_default();
         let id = job["jobId"].as_str().unwrap_or_default().to_owned();
         while job["status"] == "pending" {
             if Instant::now() >= deadline {

@@ -5,8 +5,8 @@ use crate::{
     covers::{Cover, Request},
     secrets::SecretStore,
     service::{
-        test_database, test_external, test_port, Applied, ApplyError, DatabaseReport, Service,
-        Status, Target,
+        own_server, test_database, test_external, test_port, Applied, ApplyError, DatabaseReport,
+        Service, Status, Target,
     },
     session::Session,
     settings::{Draft, Settings},
@@ -66,15 +66,13 @@ pub enum Command {
 }
 
 pub enum Message {
-    /// The result of `Start` or `Apply`, and what runs now.
+    /// The result of `Start` or `Apply`, and what runs now. After an error that is what ran
+    /// before, as it was; [`Applied::Switched`] closes every tab.
     Applied {
         result: Result<Applied, ApplyError>,
-        /// Another database or server runs now: every tab closes. It can be true beside an
-        /// error (the database opened, its MCP port did not).
-        switched: bool,
         status: Status,
-        /// The saved settings after `Apply`; an error when they run but could not be saved.
-        saved: Option<Result<Box<Settings>, String>>,
+        /// The settings `Apply` saved.
+        saved: Option<Box<Settings>>,
     },
     /// A draft that cannot be run at all (a missing URL, a locked keychain).
     Rejected(String),
@@ -229,8 +227,7 @@ impl Worker {
                 Command::Quit => break,
             }
         }
-        self.detach();
-        self.watches.clear();
+        self.release();
         self.service.close().await;
         (self.notify)(Message::Stopped);
     }
@@ -240,29 +237,12 @@ impl Worker {
             Ok(target) => target,
             Err(message) => return (self.notify)(Message::Rejected(message)),
         };
-        let connection = Session::connection(&draft.settings);
-        let before = self.service.generation();
-        let result = self.service.apply(target).await;
-        let after = self.service.generation();
-        let switched = before.connection != after.connection;
-        if before != after {
-            self.connection = connection;
-            self.replace_source(!switched);
-        }
-        let saved = if save && result.is_ok() {
-            let (dir, secrets) = (self.config_dir.clone(), self.secrets.clone());
-            let saved = tokio::task::spawn_blocking(move || draft.commit(&dir, &*secrets)).await;
-            Some(
-                saved
-                    .unwrap_or_else(|_| Err("Settings could not be saved".into()))
-                    .map(Box::new),
-            )
-        } else {
-            None
+        let (result, saved) = match self.change(draft, target, save).await {
+            Ok((applied, settings)) => (Ok(applied), save.then(|| Box::new(settings))),
+            Err(error) => (Err(error), None),
         };
         (self.notify)(Message::Applied {
             result,
-            switched,
             status: self.service.status(),
             saved,
         });
@@ -271,27 +251,67 @@ impl Worker {
         self.list_projects();
     }
 
-    /// Ends everything that reads from the current source, except the watches.
-    fn detach(&mut self) {
+    /// Runs `target` and saves it. All that can fail comes before the first change to what
+    /// runs, so an error means that nothing changed.
+    async fn change(
+        &mut self,
+        draft: Draft,
+        target: Target,
+        save: bool,
+    ) -> Result<(Applied, Settings), ApplyError> {
+        let prepared = self.service.prepare(target).await?;
+        let settings = if save {
+            self.save(draft).await
+        } else {
+            draft.saved()
+        };
+        let settings = match settings {
+            Ok(settings) => settings,
+            Err(message) => {
+                prepared.discard().await;
+                return Err(ApplyError::NotSaved(message));
+            }
+        };
+        if prepared.applied() == Applied::Switched {
+            self.release();
+        }
+        let applied = self.service.install(prepared).await;
+        // From what is saved: it names a database that was only typed until now.
+        self.connection = Session::connection(&settings);
+        if applied != Applied::Unchanged {
+            self.replace_source();
+        }
+        Ok((applied, settings))
+    }
+
+    async fn save(&self, draft: Draft) -> Result<Settings, String> {
+        let (dir, secrets) = (self.config_dir.clone(), self.secrets.clone());
+        tokio::task::spawn_blocking(move || draft.commit(&dir, &*secrets))
+            .await
+            .unwrap_or_else(|_| Err("The settings could not be saved".into()))
+    }
+
+    /// Ends everything that reads from the current source and lets go of it. Otherwise it
+    /// keeps the storage open that the service is about to close and waits for.
+    fn release(&mut self) {
         self.fetches.abort_all();
         self.covers.stop();
+        self.watches.clear();
         if let Some(list) = self.list.take() {
             list.abort();
         }
+        self.source = None;
     }
 
-    fn replace_source(&mut self, keep_tabs: bool) {
-        let Some(source) = self.service.source() else {
+    /// Continues on the service's new source. After a restart the same storage answers the
+    /// old source's reads, so they go on and the tabs follow from where they are.
+    fn replace_source(&mut self) {
+        // The library asks for its cover again.
+        self.covers.stop();
+        self.source = self.service.source();
+        let Some(source) = &self.source else {
             return;
         };
-        // After a restart the same storage answers the old source's reads, so they go on.
-        if !keep_tabs {
-            self.fetches.abort_all();
-            self.watches.clear();
-        }
-        // The old source ends; the library asks for its cover again.
-        self.covers.stop();
-        self.source = Some(source.clone());
         for (project, watch) in &mut self.watches {
             watch.follow(project, source.clone(), self.notify.clone());
         }
@@ -392,8 +412,10 @@ impl Worker {
 
     fn test_external(&self, draft: Draft) {
         let (notify, secrets) = (self.notify.clone(), self.secrets.clone());
+        let own = self.service.is_own(&draft.settings.external_url);
         tokio::spawn(async move {
             let result = match resolve(draft, secrets).await {
+                Ok(Target::External { .. }) if own => Err(own_server().message),
                 Ok(Target::External { url, password }) => test_external(&url, password)
                     .await
                     .map_err(|error| error.message),

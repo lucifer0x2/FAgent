@@ -195,3 +195,29 @@ fn an_answer_for_a_port_that_was_edited_is_dropped() {
     form.tested(answer());
     assert!(form.port_test.held_by_fagent());
 }
+
+#[test]
+fn an_address_left_behind_in_the_other_mode_is_saved_only_when_it_is_one() {
+    let saved = Settings {
+        external_url: "https://viewer.example".into(),
+        ..Settings::default()
+    };
+    let mut form = form(&saved);
+    for typed in [
+        "https://design:hunter2@viewer.example",
+        "https://viewer.example/?password=hunter2",
+        "viewer.exa",
+    ] {
+        form.settings.mode = Mode::External;
+        form.settings.external_url = typed.into();
+        // On the page it is an error of the Apply; behind it, it never stops one.
+        assert_eq!(form.draft(&saved).unwrap().settings.external_url, typed);
+        form.settings.mode = Mode::Local;
+        assert_eq!(form.draft(&saved).unwrap().settings, saved, "{typed}");
+    }
+    form.settings.external_url = "http://127.0.0.1:4000".into();
+    let draft = form.draft(&saved).unwrap();
+    assert_eq!(draft.settings.external_url, "http://127.0.0.1:4000");
+    form.settings.external_url.clear();
+    assert_eq!(form.draft(&saved).unwrap().settings.external_url, "");
+}
