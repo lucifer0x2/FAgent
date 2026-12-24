@@ -36,9 +36,15 @@ pub struct ScopedSnapshot<'a> {
     snapshot: &'a Snapshot,
     index: Arc<ScopeIndex>,
     /// Resource maps/themes, built on first use and shared by every resolve.
-    resources: OnceLock<Result<ScopedResources>>,
+    resources: SharedResources,
     view: Option<&'a ReadView>,
 }
+
+/// Resource maps and themes of one snapshot, built on first use. A caller that makes many
+/// scoped reads of one revision keeps one and passes it to each (`with_resources`), so
+/// tokens, styles, assets and fonts are copied and checked once, not once per read.
+#[derive(Clone, Default)]
+pub struct SharedResources(Arc<OnceLock<Result<ScopedResources>>>);
 
 /// Source-order authored/expanded vectors, with ancestors needed for placed themes.
 /// Definitions are included only when requested. Resources remain on the snapshot.
@@ -81,16 +87,23 @@ impl<'a> ScopedSnapshot<'a> {
         Self {
             snapshot,
             index,
-            resources: OnceLock::new(),
+            resources: SharedResources::default(),
             view: None,
         }
+    }
+
+    /// Reuse resources built by earlier reads of this same snapshot. As for the index of
+    /// `from_validated`, the caller guarantees they were built for exactly this snapshot.
+    pub fn with_resources(mut self, resources: &SharedResources) -> Self {
+        self.resources = resources.clone();
+        self
     }
 
     fn from_view(view: &'a ReadView) -> Self {
         Self {
             snapshot: &view.snapshot,
             index: Arc::default(),
-            resources: OnceLock::new(),
+            resources: SharedResources::default(),
             view: Some(view),
         }
     }
@@ -168,7 +181,7 @@ impl<'a> ScopedSnapshot<'a> {
     }
 
     fn resources(&self) -> Result<&ScopedResources> {
-        self.resources
+        (self.resources.0)
             .get_or_init(|| ScopedResources::new(self.snapshot))
             .as_ref()
             .map_err(Clone::clone)

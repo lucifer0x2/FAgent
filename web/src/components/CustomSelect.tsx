@@ -15,6 +15,8 @@ interface Props {
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  /** Name and tooltip of the closed trigger (default: `label`, and the selected option). */
+  title?: string;
 }
 
 /** Shared, select-only combobox for viewer scope and preview controls. */
@@ -25,6 +27,7 @@ export function CustomSelect({
   onChange,
   placeholder = "Choose…",
   disabled = false,
+  title,
 }: Props) {
   const id = useId();
   const unavailable = disabled || !options.some((option) => !option.disabled);
@@ -39,14 +42,14 @@ export function CustomSelect({
         type="button"
         className="custom-select"
         role="combobox"
-        aria-label={label}
+        aria-label={title ?? label}
         aria-haspopup="listbox"
         aria-expanded={ui.open}
         aria-controls={ui.open ? `${id}-listbox` : undefined}
         aria-activedescendant={ui.open ? activeId : undefined}
         disabled={unavailable}
         value={value}
-        title={selected?.label ?? placeholder}
+        title={title ?? selected?.label ?? placeholder}
         onKeyDown={ui.onKeyDown}
         onClick={() => (ui.open ? ui.close() : ui.show())}
       >

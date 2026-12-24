@@ -16,7 +16,13 @@ fn downgrade(path: &std::path::Path, failure: bool) {
 /// Rewrites a current database as the schema `version` it would have had.
 fn to_version(path: &std::path::Path, version: u32) {
     let c = Connection::open(path).unwrap();
-    let mut sql = String::from("ALTER TABLE project_meta DROP COLUMN privacy_status;");
+    let mut sql = String::new();
+    if version < 6 {
+        sql.push_str("ALTER TABLE commits DROP COLUMN before_json;");
+    }
+    if version < 5 {
+        sql.push_str("ALTER TABLE project_meta DROP COLUMN privacy_status;");
+    }
     if version < 3 {
         sql.push_str("DROP TABLE notes;");
     }
@@ -105,7 +111,7 @@ fn v4_project_lists_as_private_before_open_and_keeps_authored_data_on_upgrade() 
     assert_eq!(version(), 4);
 
     let project = store.open_project(&before.project_id).unwrap();
-    assert_eq!(version(), 5);
+    assert_eq!(version(), 6);
     assert_eq!(project.snapshot().unwrap(), before);
     assert_eq!(store.list_projects().unwrap(), vec![listed]);
     assert!(project.apply_batch(request).unwrap().replayed);
@@ -193,4 +199,32 @@ fn mismatched_or_future_schema_is_never_migrated() {
             pragma
         );
     }
+}
+
+#[test]
+fn v5_project_lists_its_privacy_before_open_and_upgrades_to_6() {
+    let (temp, store, project) = setup();
+    project
+        .apply_batch(request(&project, 0, "initial", initial()))
+        .unwrap();
+    let storage = Storage::from(store.clone());
+    storage
+        .update_project_privacy(project.id(), PrivacyStatus::Public)
+        .unwrap();
+    let before = project.snapshot().unwrap();
+    drop((project, storage, store));
+    let path = temp.path().join("fixture/db.sql");
+    to_version(&path, 5);
+    let store = Store::open(temp.path()).unwrap();
+    let [listed]: [ProjectMeta; 1] = store.list_projects().unwrap().try_into().unwrap();
+    assert_eq!(listed.privacy_status, PrivacyStatus::Public);
+    assert_eq!(listed.schema_version, SCHEMA_VERSION);
+    let project = store.open_project(&before.project_id).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 6);
+    assert_eq!(project.snapshot().unwrap(), before);
+    assert_eq!(store.list_projects().unwrap(), vec![listed]);
 }

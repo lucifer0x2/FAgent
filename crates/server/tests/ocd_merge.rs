@@ -122,3 +122,20 @@ async fn mistyped_instance_keys_fail_with_a_suggestion() {
         );
     }
 }
+
+/// CodeRabbit round 1 (Task 55): `stroke=[{"tokenId":…}]` is the positional form with a
+/// token color, as before stroke lists, and commits against an existing color token.
+#[tokio::test]
+async fn a_lone_token_reference_in_brackets_is_a_stroke_color() {
+    let (s, p) = seeded().await;
+    let source =
+        "@token line #E5E7EB\n@in screen\n  rect#edge 10x10 stroke=[{\"tokenId\":\"line\"}]\n";
+    let mut edit = args(&p, 1, "token", ("source", json!(source)));
+    edit["pageIds"] = json!(["p"]);
+    let edited = s.call("apply_batch", edit).await;
+    assert_eq!(edited["committedRevision"], 2, "{edited}");
+    assert_eq!(
+        props(&s, &p, "edge").await["stroke"],
+        json!({"color":{"tokenId":"line"}})
+    );
+}

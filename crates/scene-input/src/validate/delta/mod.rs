@@ -17,12 +17,19 @@
 //! a `delta.*` bench phase timer; `delta.closure.nodes` and `delta.instances.expanded`
 //! count the closure and the expanded nodes.
 mod affected;
+mod enclosed;
 mod expand;
 mod facts;
 mod graph;
 mod instances;
 mod navigation;
+#[cfg(test)]
+#[path = "slots_tests.rs"]
+mod slots_tests;
 mod themes;
+#[cfg(test)]
+#[path = "wrap_tests.rs"]
+mod wrap_tests;
 
 use super::{animation_triggers::check_triggers, scope::Resolver, Lookup};
 use crate::bench_phase::{count, time};

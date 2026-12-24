@@ -2,7 +2,7 @@
  * CSS declarations (kebab-case) for the paint of one scene node, shared by the DOM builder
  * (resting inline styles) and the state stylesheet (overrides). Pure.
  */
-import type { SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 
@@ -36,10 +36,16 @@ export function paintCSS(paint: Exclude<SceneNode["fill"],string>) {
 function shadowCSS(n: SceneNode,inset: boolean) {
   return n.shadow?.filter(s=>s.inset === inset).map(s=>`${inset ? "inset " : ""}${px(s.x)} ${px(s.y)} ${px(s.blur)} ${px(s.spread)} ${s.color}`).join(",") || "none";
 }
-/** Separate overlay keeps image inset shadows above the image and below descendants. */
+/** Every stroke of a node, bottom first: `stroke`, then `extraStrokes`. */
+export function sceneStrokes(n: SceneNode): SceneStroke[] {
+  return n.stroke ? [n.stroke, ...(n.extraStrokes ?? [])] : [];
+}
+/** Separate overlay keeps image inset shadows above the image and below descendants; it sits
+ * inside the widest inside stroke on each side. */
 export function insetDeclarations(n: SceneNode): Declarations {
-  const e=n.stroke?.align === "inside" ? strokeEdges(n.bounds,clampedCorners(n.bounds,n.radius),n.stroke.width,"inside") : null;
-  const [t,r,b,l]=n.stroke?.align === "inside" ? n.stroke.width : [0,0,0,0];
+  const inside=sceneStrokes(n).filter(s=>s.align === "inside");
+  const [t,r,b,l]=inside.reduce<Quad>((w,s)=>[0,1,2,3].map(i=>Math.max(w[i],s.width[i])) as Quad,[0,0,0,0]);
+  const e=inside.length ? strokeEdges(n.bounds,clampedCorners(n.bounds,n.radius),[t,r,b,l],"inside") : null;
   return { position:"absolute", top:px(t),right:px(r),bottom:px(b),left:px(l),"pointer-events":"none",
     "border-radius": e ? `${e.iR.map(v=>px(v.x)).join(" ")} / ${e.iR.map(v=>px(v.y)).join(" ")}` : corners(n.radius).map(px).join(" "),
     "box-shadow":shadowCSS(n,true) };

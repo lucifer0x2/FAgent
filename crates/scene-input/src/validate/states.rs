@@ -41,6 +41,7 @@ fn at(mut e: StorageError, prefix: &str, key: &str) -> StorageError {
     let suffix = e.field.as_deref().unwrap_or(key);
     e.field = Some(
         if suffix.starts_with("stroke.")
+            || suffix.starts_with("stroke[")
             || suffix.starts_with("fill.")
             || suffix.starts_with("shadow[")
         {

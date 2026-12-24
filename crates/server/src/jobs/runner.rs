@@ -3,7 +3,7 @@
 use super::{
     export::{self, Rendered},
     export_svg::AssetSource,
-    painter::{Painter, NATIVE_ENGINE_VERSION},
+    painter::{Limits, Painter, NATIVE_ENGINE_VERSION},
     queue::Work,
     Jobs,
 };
@@ -98,7 +98,7 @@ async fn run(
                 return export::render(&mut painter, &assets, &computed, spec).await;
             }
             painter
-                .paint(&computed["scene"], work.scale)
+                .paint(&computed["scene"], work.scale, Limits::FRAME)
                 .await
                 .map(Rendered::Frame)
         }
@@ -161,7 +161,7 @@ async fn run_native(
         export::render(&mut painter, &assets, &computed, spec).await
     } else {
         painter
-            .paint(&computed["scene"], work.scale)
+            .paint(&computed["scene"], work.scale, Limits::FRAME)
             .await
             .map(Rendered::Frame)
     };

@@ -98,16 +98,87 @@ pub(crate) async fn read_database(state: &AppState, name: &str, args: Value) -> 
     memory::read_database(state, name, req).await
 }
 
-/// `REVISION_UNAVAILABLE` for a read, render or export of a revision other than the latest:
-/// only the latest revision is kept readable, so the error names it (`currentRevision`).
+/// `REVISION_UNAVAILABLE` from a tool that serves the latest revision only (`export_nodes`,
+/// the HTTP scene routes): the error names it (`currentRevision`).
 pub(crate) fn revision_unavailable(requested: u64, current: u64) -> crate::ApiError {
     let mut error = crate::ApiError::new(
         "REVISION_UNAVAILABLE",
-        &format!("Revision {requested} is unavailable: only the latest revision ({current}) can be read or rendered; omit revision or pass {current}"),
+        &format!("Revision {requested} is unavailable: only the latest revision ({current}) can be read or rendered by this tool; omit revision or pass {current}"),
     );
     error.0.current_revision = Some(current);
     error.0.field = Some("revision".into());
     error
+}
+
+/// `REVISION_UNAVAILABLE` for a read or render outside the rewind window of storage:
+/// the error names the usable range (`oldestRevision`..=`currentRevision`).
+pub(crate) fn revision_outside_window(
+    requested: u64,
+    current: u64,
+    oldest: u64,
+) -> crate::ApiError {
+    let range = match oldest == current {
+        true => format!("only the latest revision ({current})"),
+        false => format!("revisions {oldest}–{current}"),
+    };
+    let mut error = crate::ApiError::new(
+        "REVISION_UNAVAILABLE",
+        &format!("Revision {requested} is unavailable: {range} can be read or rendered (at most {} commits back, never before a migration or bundle restore); omit revision for the latest", fagent_storage::MAX_REWIND_COMMITS),
+    );
+    error.0.current_revision = Some(current);
+    error.0.field = Some("revision".into());
+    error.with_detail("oldestRevision", json!(oldest))
+}
+
+/// What a read or render of an explicit revision runs on.
+// One value per call, moved once to the caller: boxing it would only add an allocation.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum At<T> {
+    /// The caller's usual latest-revision capability.
+    Latest(T),
+    /// The full snapshot storage rebuilt (Task 39).
+    Past(fagent_storage::Snapshot),
+}
+
+/// `latest` when `revision` is the latest one, else the past snapshot storage rebuilds
+/// (or `REVISION_UNAVAILABLE` naming the usable range). The latest revision is probed
+/// from project metadata, so node memory is never loaded just to compare revisions, and
+/// `latest` (a lazy future) runs only then; a commit landing in between falls back to
+/// the rebuild.
+pub(crate) async fn snapshot_at<T>(
+    state: &AppState,
+    project: &str,
+    revision: u64,
+    latest: impl std::future::Future<Output = Result<T>>,
+    revision_of: impl Fn(&T) -> u64,
+) -> Result<At<T>> {
+    let id = project.to_owned();
+    let current = state
+        .db(move |store| store.project_meta(&id))
+        .await?
+        .revision;
+    if current == revision {
+        let latest = latest.await?;
+        if revision_of(&latest) == revision {
+            return Ok(At::Latest(latest));
+        }
+    }
+    past(state, project, revision).await.map(At::Past)
+}
+
+/// The full snapshot at `revision`, rebuilt by storage, or the error naming the usable
+/// range.
+async fn past(state: &AppState, project: &str, revision: u64) -> Result<fagent_storage::Snapshot> {
+    let id = project.to_owned();
+    match state
+        .db(move |store| store.revision_snapshot(&id, revision))
+        .await?
+    {
+        fagent_storage::RevisionSnapshot::Ready(snapshot) => Ok(snapshot),
+        fagent_storage::RevisionSnapshot::Unavailable { current, oldest } => {
+            Err(revision_outside_window(revision, current, oldest))
+        }
+    }
 }
 
 fn request(name: &str, args: Value) -> Result<ReadRequest> {

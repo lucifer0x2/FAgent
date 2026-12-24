@@ -36,16 +36,23 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         };
         for (key, value) in *overrides {
             if key == "stroke" {
-                let width = sides(value.get("width").unwrap_or(&json!(1)));
-                if width.iter().all(|v| v.as_f64() == Some(0.)) {
-                    node.as_object_mut().unwrap().remove("stroke");
-                } else {
-                    node["stroke"] = json!({"color":sides(&value["color"]),"width":width,
-                        "align":value["align"].as_str().unwrap_or("inside")});
-                    // `dash: []` (or `null`) is solid: the scene carries no dash.
-                    let dashed = |d: &&Value| d.as_array().is_some_and(|d| !d.is_empty());
-                    if let Some(dash) = value.get("dash").filter(dashed) {
-                        node["stroke"]["dash"] = dash.clone();
+                // A state stroke (object or list) replaces every resting stroke, through the
+                // layout's scene rules. Validation rejects a value that does not read.
+                let Ok(stroke) = fagent_layout::StrokeProp::deserialize(value) else {
+                    continue;
+                };
+                let (first, extra) = stroke.scene();
+                let fields = node.as_object_mut().unwrap();
+                fields.remove("extraStrokes");
+                match first {
+                    Some(first) => {
+                        fields.insert("stroke".into(), json!(first));
+                        if !extra.is_empty() {
+                            fields.insert("extraStrokes".into(), json!(extra));
+                        }
+                    }
+                    None => {
+                        fields.remove("stroke");
                     }
                 }
             } else if key == "shadow" {

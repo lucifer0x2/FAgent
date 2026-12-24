@@ -112,6 +112,16 @@ matches it; `database_snapshot` reads the database only. The former Moka
 snapshot cache was removed in Task 41 phase 4. See the
 [adapter guide](POSTGRES-BACKEND.md) and [snapshot caches](MOKA-SNAPSHOT-CACHE.md).
 
+`revision_snapshot(project, revision)` (Task 39) returns `RevisionSnapshot::Ready` with
+the full snapshot at `revision`, or `Unavailable { current, oldest }`. Builtin backends
+store per-commit before-images (SQLite `commits.before_json`, database schema 6;
+PostgreSQL `commits.before_rows`) and rewind the latest snapshot newest first, sorted
+as a database read, within `MAX_REWIND_COMMITS` (1,000) and `MAX_REWIND_BYTES`
+(64 MiB); a commit over `MAX_COMMIT_IMAGE_BYTES` (16 MiB) stores none. Nothing is cached
+and nothing enters node memory. The trait default serves the latest revision only, so
+custom backends keep working unchanged. `SharedSnapshot::past` wraps a rebuilt snapshot
+for readers (untrusted: scoped reads validate it).
+
 The server defaults to SQLite. Set `DATABASE_PROVIDER=postgresql` with
 `DATABASE_URL` to select PostgreSQL.
 SQLite migration, production cutover/rollback and deployment remain separate

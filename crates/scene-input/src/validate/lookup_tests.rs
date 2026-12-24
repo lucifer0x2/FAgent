@@ -93,3 +93,23 @@ fn free_entry_points_match_candidate() {
     assert!(check_style(&c, &style).is_ok());
     assert!(check_node(&c, Lookup::node(&c, "f").unwrap()).is_ok());
 }
+
+#[test]
+fn indexed_children_match_the_oracle() {
+    let c = candidate();
+    let indexed = super::super::indexed_lookup::IndexedCandidate::new(&c);
+    let ids = |nodes: Vec<&Node>| nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    let sorted = |ids: Vec<&str>| {
+        let mut ids: Vec<String> = ids.into_iter().map(str::to_owned).collect();
+        ids.sort_unstable();
+        ids
+    };
+    for id in ["p", "f", "m", "g", "absent"] {
+        assert_eq!(ids(indexed.children(id)), ids(Lookup::children(&c, id)));
+        assert_eq!(
+            sorted(indexed.descendants(id)),
+            sorted(Lookup::descendants(&c, id))
+        );
+    }
+    assert_eq!(indexed.component_users("m"), ["i", "j"]);
+}

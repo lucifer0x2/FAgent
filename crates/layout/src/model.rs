@@ -7,7 +7,7 @@ mod text;
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
-pub use stroke::{SceneStroke, Sides, StrokeInput, valid_dash};
+pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,7 +93,7 @@ pub struct Props {
     pub shadow: Option<Vec<Shadow>>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<StrokeInput>,
+    pub stroke: Option<StrokeProp>,
     /// `false` takes the node out of layout (`Display::None`) unless it is the scene root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
@@ -166,10 +166,20 @@ pub struct SceneNode {
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,
+    /// Strokes painted over `stroke`, in order (Vello and the HTML preview only; other
+    /// renderers draw `stroke` alone). Never set without `stroke`; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_strokes: Vec<SceneStroke>,
     /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+}
+impl SceneNode {
+    /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
+    pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {
+        self.stroke.iter().chain(&self.extra_strokes)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -68,7 +68,7 @@ async function consumers(props) {
   await worker.runtime.page.evaluate(async (scene) => {
     document.getElementById("oracle").remove();
     const { buildSceneDom } = await import("/preview-adapter.js");
-    const dom = buildSceneDom(scene, resources, new Set()); dom.root.id = "preview";
+    const dom = buildSceneDom(scene, resources, new Map(), new Set()); dom.root.id = "preview";
     dom.root.style.cssText += ";position:absolute;left:0;top:0"; document.body.append(dom.root);
   }, scene);
   const preview = await read(await worker.runtime.page.locator("#preview").screenshot());

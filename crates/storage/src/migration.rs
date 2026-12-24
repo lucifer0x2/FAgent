@@ -2,7 +2,8 @@
 use crate::*;
 
 // SQLite's storage version advances separately from the authored snapshot schema.
-pub(crate) const DATABASE_SCHEMA_VERSION: u32 = 5;
+// 6 adds `commits.before_json` (Task 39); a commit written before it has none.
+pub(crate) const DATABASE_SCHEMA_VERSION: u32 = 6;
 
 pub(crate) fn database_version(conn: &Connection) -> Result<u32> {
     let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -48,6 +49,12 @@ pub(crate) fn migrate_to(conn: &mut Connection, target_version: u32) -> Result<(
                 "ALTER TABLE project_meta ADD COLUMN privacy_status TEXT NOT NULL DEFAULT 'private'
                  CHECK(privacy_status IN ('private','public'));",
             )?;
+        }
+        // Before-images hold stored rows as they were (Task 39). Any future step that
+        // rewrites stored entity rows must also run `UPDATE commits SET before_json=NULL`,
+        // or a rewind would bring back rows in the old format.
+        if version < 6 && target_version >= 6 {
+            tx.execute_batch("ALTER TABLE commits ADD COLUMN before_json TEXT;")?;
         }
         tx.execute_batch(&format!(
             "UPDATE project_meta SET schema_version={target_version} WHERE singleton=1;

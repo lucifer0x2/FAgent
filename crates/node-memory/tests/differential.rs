@@ -51,6 +51,8 @@ fn state_run(seeds: std::ops::RangeInclusive<u64>, mix: Mix) -> Tally {
                 &mut tally,
                 &format!("seed {seed} round {n}"),
             );
+            let nodes = state.to_snapshot().nodes;
+            tally.slotted += usize::from(nodes.iter().any(|n| n.props.get("slotId").is_some()));
         }
     }
     eprintln!(
@@ -111,6 +113,12 @@ fn random_case_batches_match_candidate() {
     };
     let tally = state_run(201..=212, mix);
     assert!(tally.accepted > 600 && tally.rejected.len() >= 15);
+    assert!(
+        tally.slotted > 100,
+        "slot content in {} rounds",
+        tally.slotted
+    );
+    eprintln!("rounds ending with slot content: {}", tally.slotted);
 }
 
 /// `HotProject::begin` against the reference for `seeds`.

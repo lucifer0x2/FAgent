@@ -1,4 +1,5 @@
-//! Reference contexts keep definitions once, and authored instances as leaves.
+//! Reference contexts keep definitions once, and authored instances as references whose
+//! only authored children are their slot content.
 use super::{index::TreeIndex, viewports::Computed};
 use fagent_storage::{Node, NodeKind, Snapshot};
 use serde_json::{json, Value};
@@ -118,14 +119,20 @@ pub(super) fn reference(
         return;
     }
     value["componentId"] = node.props["componentId"].clone();
-    value["childCount"] = json!(expanded.preorder(Some(&node.id)).len().saturating_sub(1));
+    // Virtual nodes only: slot content (authored ids) is listed as authored children.
+    let prefix = format!("{}/", node.id);
+    let virtual_nodes = || {
+        let nodes = expanded.preorder(Some(&node.id)).into_iter();
+        nodes.filter(|(child, _)| child.id.starts_with(&prefix))
+    };
+    value["childCount"] = json!(virtual_nodes().count());
     if let Some(overrides) = node.props.get("overrides") {
         value["overrides"] = overrides.clone();
     }
     // Resolved master properties belong in its definition, not repeated per reference.
     value.as_object_mut().unwrap().remove("resolvedProps");
     if let Some(computed) = computed {
-        let children: BTreeMap<_, _> = expanded.preorder(Some(&node.id)).into_iter().skip(1)
+        let children: BTreeMap<_, _> = virtual_nodes()
             .map(|(child, _)| (child.id.clone(), json!({"bounds":computed.bounds.get(&child.id),"lines":computed.lines.get(&child.id)}))).collect();
         value["computed"] = json!({"bounds":computed.bounds.get(&node.id),"children":children});
     }

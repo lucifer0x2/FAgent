@@ -33,6 +33,8 @@ scope wins over the render/export theme fallback. Unknown scoped names return
 Expansion resolves ancestry at the instance placement, without copying the master's
 ancestors. A theme authored directly on the master root is inherited; an explicit
 instance theme replaces it. Nested frame/instance scopes then take precedence.
+Slot content (Task 59) resolves at its placement too, under `<instanceId>/<slotId>`:
+scopes on the slot, its master ancestors and the instance apply before those above it.
 Paint, interaction states, gradients, shadows, text styles and exact font-face
 selection all use the node's effective theme. Authored data remains unchanged.
 
@@ -47,7 +49,8 @@ that token's aliases. Preview motion uses scene-node `effectiveTheme`, and new
 states declared only in descendant overrides are fetched for interaction preview.
 
 Instance descendant paint patches use shared expansion/validation semantics:
-stroke object merge; shadow whole-array replace; states per-state property merge,
+stroke object merge (a stroke list, or an object over a list, replaces whole); shadow
+whole-array replace; states per-state property merge,
 including stroke object merge inside each state; scalar opacity/radius replacement.
 The instance itself accepts fill/stroke/shadow/radius/opacity for its expanded root.
 Full merged values and target kinds are validated atomically; layout/sizing,

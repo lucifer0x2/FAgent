@@ -1,9 +1,11 @@
 //! Explicit note markers carry intent without adding unsupported authored properties.
 use crate::{Node, Note, Snapshot};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 pub struct Intent<'a> {
-    notes: HashMap<&'a str, (bool, bool)>,
+    /// Keyed by the anchor: the authored node, or the virtual ID of a `virtualPath` note.
+    notes: HashMap<Cow<'a, str>, (bool, bool)>,
     masters: HashMap<&'a str, &'a str>,
 }
 impl<'a> Intent<'a> {
@@ -21,9 +23,13 @@ impl<'a> Intent<'a> {
         nodes: impl IntoIterator<Item = &'a Node>,
         note_sources: impl IntoIterator<Item = &'a Note>,
     ) -> Self {
-        let mut notes: HashMap<&str, (bool, bool)> = HashMap::new();
+        let mut notes: HashMap<Cow<str>, (bool, bool)> = HashMap::new();
         for note in note_sources {
-            let flags = notes.entry(&note.node_id).or_default();
+            let anchor = match &note.virtual_path {
+                Some(path) => Cow::Owned(format!("{}/{path}", note.node_id)),
+                None => Cow::Borrowed(note.node_id.as_str()),
+            };
+            let flags = notes.entry(anchor).or_default();
             let text = note.text.to_ascii_lowercase();
             flags.0 |= text.contains("intentional lettering:");
             flags.1 |= text.contains("intentional overflow:");
@@ -93,4 +99,40 @@ impl<'a> Intent<'a> {
 
 pub fn overflow_ids(snapshot: &Snapshot, nodes: &[Node]) -> Vec<String> {
     Intent::new(snapshot).overflow_ids(nodes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NodeKind;
+    use serde_json::json;
+
+    fn node(id: &str) -> Node {
+        Node {
+            id: id.into(),
+            parent_id: None,
+            sort_key: 0,
+            kind: NodeKind::Text,
+            props: json!({}),
+        }
+    }
+
+    #[test]
+    fn lettering_note_on_virtual_child_marks_only_it() {
+        let note = Note {
+            id: "n1".into(),
+            node_id: "card".into(),
+            virtual_path: Some("title".into()),
+            text: "Intentional lettering: display wordmark".into(),
+            author: None,
+            resolved: false,
+            replies: Vec::new(),
+        };
+        let intent = Intent::with_nodes_and_notes([], [&note]);
+        assert!(intent.noted(&node("card/title"), false));
+        assert!(!intent.noted(&node("card/title"), true));
+        for other in ["card", "title", "other/title", "card/body"] {
+            assert!(!intent.noted(&node(other), false), "{other}");
+        }
+    }
 }

@@ -147,6 +147,7 @@ pub(super) fn read_scoped(
         entries.extend(notes::entries_indexed(
             scope_notes.iter().copied(),
             index,
+            &expanded_index,
             root,
             &ordered,
             req.notes,

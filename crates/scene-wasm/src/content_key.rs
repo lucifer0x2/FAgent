@@ -1,8 +1,9 @@
 //! Per-frame content digests: the browser cache identity, independent of the project revision.
 use crate::{SceneOptions, Snapshot, StorageError};
-use fagent_scene_input::{frame_content_basis, ResolvedNodes};
+use fagent_scene_input::{check_viewport, frame_content_basis, ResolvedNodes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 
 type Result<T> = std::result::Result<T, StorageError>;
 
@@ -25,26 +26,38 @@ pub struct FrameKey {
     pub error: Option<StorageError>,
 }
 
-/// One snapshot parse and one resolution pass for every requested frame.
+/// One snapshot parse; each frame checks its own ancestry and resolves only its own
+/// closure (`ScopedSnapshot::resolve_frame`), so one corrupt frame fails alone.
 pub fn frame_keys(
     snapshot: &Snapshot,
     frames: &[FrameKeyRequest],
     theme: &str,
 ) -> Result<Vec<FrameKey>> {
-    frame_keys_resolved(
-        snapshot,
-        &ResolvedNodes::new(snapshot, theme)?,
-        frames,
-        theme,
-    )
+    let scoped = crate::engine::trusted(snapshot);
+    // An unknown theme fails the whole request, as a full resolution pass did.
+    scoped.check_theme(theme)?;
+    frame_keys_with(snapshot, frames, theme, |frame_id| {
+        scoped.resolve_frame(frame_id, theme)
+    })
 }
 
-/// `frame_keys` with nodes already resolved for `theme` (callers that keep them per revision).
+/// `frame_keys` with nodes already resolved for `theme`, every frame read from them.
 pub fn frame_keys_resolved(
     snapshot: &Snapshot,
     resolved: &ResolvedNodes,
     frames: &[FrameKeyRequest],
     theme: &str,
+) -> Result<Vec<FrameKey>> {
+    frame_keys_with(snapshot, frames, theme, |_| Ok(resolved))
+}
+
+/// `frame_keys` resolving each frame through `resolve`, for callers that keep resolved
+/// frames per revision. A frame whose resolution fails carries that error as its key.
+pub fn frame_keys_with<R: Borrow<ResolvedNodes>>(
+    snapshot: &Snapshot,
+    frames: &[FrameKeyRequest],
+    theme: &str,
+    mut resolve: impl FnMut(&str) -> Result<R>,
 ) -> Result<Vec<FrameKey>> {
     frames
         .iter()
@@ -56,7 +69,11 @@ pub fn frame_keys_resolved(
                 theme: theme.into(),
                 state: "default".into(),
             };
-            let (digest, error) = match frame_content_basis(snapshot, resolved, &options) {
+            // The budget check precedes resolution, as in `frame_content_basis`.
+            let basis = check_viewport(options.width, options.height, 1.0)
+                .and_then(|()| resolve(&frame.frame_id))
+                .and_then(|resolved| frame_content_basis(snapshot, resolved.borrow(), &options));
+            let (digest, error) = match basis {
                 Ok(basis) => (Some(digest(&serde_json::to_vec(&basis)?)), None),
                 Err(error) => (None, Some(error)),
             };

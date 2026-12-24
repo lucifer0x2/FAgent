@@ -5,13 +5,18 @@ use std::collections::BTreeMap;
 pub const SCHEMA_VERSION: u32 = 4;
 pub const MAX_BATCH_OPS: usize = 500;
 pub const MAX_BATCH_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_ASSET_BYTES: usize = 10 * 1024 * 1024;
+/// Bytes of one asset or font (Task 56). Fixed, not configurable: it also bounds reads of stored
+/// assets and bundle validation, so lowering it would make stored assets unreadable. Its base64
+/// form (32 MiB) fits the export font CSS (40 MiB) and job (48 MiB) budgets.
+pub const MAX_ASSET_BYTES: usize = 24 * 1024 * 1024;
+/// `MAX_ASSET_BYTES` in MiB, for messages.
+pub const MAX_ASSET_MIB: usize = MAX_ASSET_BYTES / (1024 * 1024);
 /// Assets one `import_assets` call commits as a single revision, and their total bytes.
 pub const MAX_IMPORT_ITEMS: usize = 50;
 pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
-/// Authored and expanded nodes per project. Only the Task24 benchmark feature raises it.
+/// Authored and expanded nodes per project. The Task24 benchmark feature raises it further.
 #[cfg(not(feature = "large-project-bench"))]
-pub const MAX_NODES: usize = 200_000;
+pub const MAX_NODES: usize = 1_000_000;
 #[cfg(feature = "large-project-bench")]
 pub const MAX_NODES: usize = 2_000_000;
 
@@ -40,6 +45,11 @@ impl NodeKind {
     }
     pub fn container(&self) -> bool {
         matches!(self, Self::Page | Self::Frame | Self::Group)
+    }
+    /// Whether nodes of this kind may be a parent: containers, and instances, whose
+    /// authored children fill the slots of their master (`props.slotId`).
+    pub fn accepts_children(&self) -> bool {
+        self.container() || *self == Self::Instance
     }
 }
 

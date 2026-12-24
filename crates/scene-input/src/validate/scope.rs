@@ -81,31 +81,65 @@ impl<'context> Resolver<'context> {
     pub(super) fn node_count(&self) -> usize {
         self.lookup.node_count() + self.overlay.map_or(0, BTreeMap::len)
     }
+    /// The theme scope of `node`: the nearest `theme` up its chain, else the fallback.
+    /// Slot content (Task 59) resolves at its placement even on authored checks: from a
+    /// slot child the walk goes through the slot and its master ancestors, then the
+    /// instance (its own theme, else the master root's, as on its expanded root) and on
+    /// above the instance.
     pub(super) fn effective_theme<'a>(&self, node: &'a Node) -> Result<&'a str>
     where
         'context: 'a,
     {
         let mut current = Some(node);
+        // The instance whose slot the walk entered.
+        let mut via: Option<&'a Node> = None;
         // Expansion can concatenate several individually valid authored ancestor chains.
         for _ in 0..=self.node_count() {
             let Some(n) = current else { break };
             if let Some(value) = n.props.get("theme") {
-                let name = value.as_str().ok_or_else(|| {
-                    StorageError::validation("props.theme", "Theme must be a string")
-                })?;
-                if name != "default" && !self.lookup.theme_declared(name) {
-                    let mut error = StorageError::new(
-                        "UNKNOWN_THEME",
-                        "Scoped theme is not declared by any token",
-                    );
-                    error.field = Some("props.theme".into());
-                    return Err(error);
-                }
-                return Ok(name);
+                return self.theme_name(value);
             }
-            current = n.parent_id.as_ref().and_then(|id| self.find(id));
+            let parent = n.parent_id.as_ref().and_then(|id| self.find(id));
+            if let (Some(instance), Some(master)) = (via, parent) {
+                if instance.props["componentId"].as_str() == Some(master.id.as_str()) {
+                    let own = instance.props.get("theme");
+                    if let Some(value) = own.or(master.props.get("theme")) {
+                        return self.theme_name(value);
+                    }
+                    (via, current) = (None, Some(instance));
+                    continue;
+                }
+            }
+            if let Some(instance) = parent.filter(|p| p.kind == crate::NodeKind::Instance) {
+                let master = instance.props["componentId"].as_str();
+                // An instance's expanded root (here or in `properties`) drops `slotId`;
+                // its authored row still names the slot.
+                let lookup = self.lookup;
+                let slot = (crate::slots::slot_id(n))
+                    .or_else(|| lookup.node(&n.id).and_then(crate::slots::slot_id))
+                    .filter(|slot| crate::slots::slot_master(|id| self.find(id), slot) == master);
+                if let Some(slot) = slot {
+                    (via, current) = (Some(instance), self.find(slot));
+                    continue;
+                }
+            }
+            current = parent;
         }
         Ok(self.theme)
+    }
+
+    /// A scoped theme name, which must be `default` or declared by a token.
+    fn theme_name<'a>(&self, value: &'a serde_json::Value) -> Result<&'a str> {
+        let name = value
+            .as_str()
+            .ok_or_else(|| StorageError::validation("props.theme", "Theme must be a string"))?;
+        if name != "default" && !self.lookup.theme_declared(name) {
+            let mut error =
+                StorageError::new("UNKNOWN_THEME", "Scoped theme is not declared by any token");
+            error.field = Some("props.theme".into());
+            return Err(error);
+        }
+        Ok(name)
     }
     pub(super) fn resolve_scoped_props(&self, node: &Node) -> Result<Value> {
         Resolver {

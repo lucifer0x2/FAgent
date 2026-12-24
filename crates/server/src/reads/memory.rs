@@ -6,7 +6,9 @@
 //! view when memory is current. The same readers run on it. A reader error in memory is
 //! retried on the database snapshot, so memory never fails a read that path serves.
 //! Project-wide outline/find, resource lists and viewport preparation use the same
-//! revision-bound capability. Explicit `revision` reads keep the full database path.
+//! revision-bound capability. Explicit `revision` reads keep the full database path at the
+//! latest revision; an earlier one is rebuilt by storage (`revision_snapshot`) within its
+//! window and read with fresh indexes, never cached.
 use super::{find, pagination, tree, viewports, ReadRequest};
 use crate::{error::Result, state::AppState};
 use fagent_storage::SharedSnapshot;
@@ -14,7 +16,10 @@ use serde_json::Value;
 
 pub(super) async fn read(state: &AppState, name: &str, req: ReadRequest) -> Result<Value> {
     let Some(target) = target(name, &req) else {
-        let shared = database(state, &req.project_id).await?;
+        let shared = match req.revision {
+            Some(revision) => at_revision(state, &req.project_id, revision).await?,
+            None => database(state, &req.project_id).await?,
+        };
         return run(state, name, req, &shared).await;
     };
     let source = state
@@ -39,7 +44,10 @@ pub(super) async fn read(state: &AppState, name: &str, req: ReadRequest) -> Resu
 /// compares it.
 #[cfg(test)]
 pub(super) async fn read_database(state: &AppState, name: &str, req: ReadRequest) -> Result<Value> {
-    let shared = database(state, &req.project_id).await?;
+    let shared = match req.revision {
+        Some(revision) => at_revision(state, &req.project_id, revision).await?,
+        None => database(state, &req.project_id).await?,
+    };
     run(state, name, req, &shared).await
 }
 
@@ -87,4 +95,15 @@ async fn run(
         None
     };
     tree::read_shared(shared, name, req, scope, offset, computed)
+}
+
+/// The latest database snapshot when `revision` is the latest, else the past snapshot
+/// storage rebuilds (or its `REVISION_UNAVAILABLE`).
+async fn at_revision(state: &AppState, project: &str, revision: u64) -> Result<SharedSnapshot> {
+    let latest = database(state, project);
+    let at = super::snapshot_at(state, project, revision, latest, |s| s.snapshot.revision);
+    Ok(match at.await? {
+        super::At::Latest(shared) => shared,
+        super::At::Past(snapshot) => SharedSnapshot::past(snapshot),
+    })
 }

@@ -13,6 +13,7 @@ import { fitPageBoard, type BoardSection, type SectionPlacement } from "../scene
 import { paintSectionBackdrops, paintSectionTitles, type SectionTab } from "../engine/sections";
 import { CanvasChrome } from "./CanvasChrome";
 import { CanvasMessage } from "./CanvasMessage";
+import { LodControl } from "./LodControl";
 import { useNodeActions } from "./NodeActionsProvider";
 
 // A click that moves further than this is a pan, not a selection.
@@ -359,6 +360,7 @@ export const EngineCanvasView = memo(function EngineCanvasView({
         zoom={zoom}
         fit={fit}
         step={STEP}
+        options={<LodControl />}
       />
     </main>
   );

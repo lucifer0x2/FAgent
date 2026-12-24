@@ -65,7 +65,10 @@ impl Purpose {
             ),
             Self::Asset => (
                 MAX_ASSET_BYTES,
-                StorageError::validation("path", "Asset file exceeds 10 MiB"),
+                StorageError::validation(
+                    "path",
+                    &format!("Asset file exceeds {MAX_ASSET_MIB} MiB"),
+                ),
             ),
         }
     }

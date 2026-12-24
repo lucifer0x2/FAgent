@@ -47,8 +47,8 @@ This address does not grant access to any remote system or filesystem path.
    lists hold only what this frame uses, alias and theme targets included. Use
    `list_tokens` when you need the rest of the design system.
 3. Read `diagnostics` before choosing a layout. `NO_REFLOW_INFORMATION` reports
-   a free-layout scope without fill or percentage sizing, or equal descendant
-   bounds at the requested viewports (`reason:"UNCHANGED_BOUNDS"`). Its
+   a free-layout scope without fill, percentage or responsive sizing, or equal
+   descendant bounds at the requested viewports (`reason:"UNCHANGED_BOUNDS"`). Its
    `authoredSize` is the frame's width and height in the design. State proposed responsive
    assumptions explicitly or ask the user. Do not silently deliver absolute
    positioning as a complete responsive translation.
@@ -100,7 +100,8 @@ Apply `layout.breakpoints` by ascending `maxWidth`: the first threshold at or ab
 the frame viewport width supplies the whole layout rule (it can switch free
 positioning to a stack or change a stack's direction and spacing); above all
 thresholds the base rule applies. Keep the same children, order and authored
-dimensions in each layout, and check both sides of each threshold.
+dimensions in each layout, and check both sides of each threshold. Node
+`responsive` entries select alike, as media queries patching that element.
 
 ## Text and verification
 

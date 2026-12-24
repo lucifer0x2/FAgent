@@ -18,6 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewer_overscan,
         note_limits,
         export_retention,
+        url_import,
     }) = startup::Startup::from_env()?
     else {
         println!("{}", startup::HELP);
@@ -61,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = Config::for_backend(workspace, actual, render_backend);
     config.viewer_overscan = viewer_overscan;
     config.export_files = export_retention;
+    config.url_import.enabled = url_import;
     let opened = storage
         .open()
         .map_err(|error| error as Box<dyn std::error::Error>)?;
@@ -76,6 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         println!("FAgent http://127.0.0.1:{actual} | MCP /mcp");
     }
+    println!("URL import: {}", if url_import { "on" } else { "off" });
     if let Some((listener, public)) = &public_listener {
         println!(
             "Public viewer {} | bound to {host}:{} | public projects only | live updates {}",

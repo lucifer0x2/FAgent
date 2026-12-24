@@ -1,7 +1,7 @@
 //! Instance expansion over a validation [`Lookup`], node for node the expansion
 //! `Candidate::validate` makes: it expands a map keyed by id, so children come in id
 //! order (not sibling order).
-use crate::instances::{expand_with, Children, Lookup as Expansion};
+use crate::instances::{expand_with, Children, Lookup as Expansion, Prune};
 use crate::validate::Lookup;
 use crate::{Node, Result};
 
@@ -28,4 +28,15 @@ pub(super) fn expand(
     max_nodes: usize,
 ) -> Result<Vec<Node>> {
     expand_with(&Authored(lookup), instances, max_nodes)
+}
+
+/// The expansion of one authored `instance` restricted to `prune` (the slot pass), in the
+/// same order as [`expand`]. Fails past `max_nodes`.
+pub(super) fn expand_pruned(
+    lookup: &dyn Lookup,
+    instance: &Node,
+    max_nodes: usize,
+    prune: &Prune,
+) -> Result<Vec<Node>> {
+    crate::instances::expand_pruned(&Authored(lookup), instance, max_nodes, prune)
 }

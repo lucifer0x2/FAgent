@@ -173,3 +173,44 @@ fn scoped_reads_on_slices_match_full_snapshot_for_every_root_frame() {
     );
     assert!(roots.len() > 10 && largest < full.nodes.len());
 }
+
+/// A target inside slot content (Task 59): the slice holds the enclosing instance whole,
+/// so the slot lays out with all its content, as on the full project.
+#[test]
+fn a_target_inside_slot_content_takes_its_instance_whole() {
+    let mut state = load(small());
+    state
+        .apply(&[
+            create(
+                "s1",
+                NodeKind::Frame,
+                "m2",
+                json!({"slot":true,"width":10,"layout":{"mode":"column"}}),
+            ),
+            create(
+                "sc",
+                NodeKind::Frame,
+                "i2",
+                json!({"slotId":"s1","width":"fill","height":4}),
+            ),
+            create(
+                "scc",
+                NodeKind::Rectangle,
+                "sc",
+                json!({"width":"50%","height":2}),
+            ),
+            create(
+                "sd",
+                NodeKind::Rectangle,
+                "i2",
+                json!({"slotId":"s1","width":4,"height":3}),
+            ),
+        ])
+        .unwrap();
+    let full = state.to_snapshot();
+    for target in ["scc", "sc", "i2/s1"] {
+        let slice = state.slice(target.split('/').next().unwrap()).unwrap();
+        assert!(ids(&slice).contains(&"sd"), "{target}: {:?}", ids(&slice));
+        compare(&full, &slice, target).unwrap();
+    }
+}

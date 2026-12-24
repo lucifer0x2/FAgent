@@ -48,6 +48,9 @@ fn validation_requires_exactly_one_source() {
         args(json!({"path":"nested/logo.png"})),
         args(json!({"base64":"iVBORw=="})),
         args(json!({"path":"f.woff2","font":font})),
+        args(json!({"url":"https://example.com/logo.png"})),
+        // The scheme is the server's check (URL_REJECTED), not the schema's.
+        args(json!({"url":"ftp://example.com/logo.png"})),
         copy(json!({"sourceProjectId":"q","assetId":"asset_1"})),
         copy(json!({"sourceProjectId":"q","fontId":"brand"})),
     ] {
@@ -72,6 +75,12 @@ fn validation_requires_exactly_one_source() {
         copy(json!({"sourceProjectId":"q","fontId":"f","font":font})),
         copy(json!({"sourceProjectId":"q","assetId":"a","path":"logo.png"})),
         args(json!({"path":"logo.png","assetId":"asset_1"})),
+        args(json!({"url":"https://example.com/a.png","path":"logo.png"})),
+        args(json!({"url":"https://example.com/a.png","base64":"iVBORw=="})),
+        args(json!({"url":7})),
+        args(json!({"url":format!("https://example.com/{}", "a".repeat(2048))})),
+        copy(json!({"url":"https://example.com/a.png"})),
+        copy(json!({"sourceProjectId":"q","assetId":"a","url":"https://example.com/a.png"})),
     ] {
         assert_eq!(
             check(rejected.clone()),
@@ -86,8 +95,9 @@ fn import_assets_items_are_the_same_sources_without_commit_fields() {
     let item = &many()["properties"]["items"];
     assert_eq!(item["maxItems"], 50);
     let mut flat = published()["properties"].clone();
-    for key in ["projectId", "expectedRevision", "idempotencyKey"] {
-        flat.as_object_mut().unwrap().remove(key);
+    // Items take every source but url: downloads stay single-asset.
+    for key in ["projectId", "expectedRevision", "idempotencyKey", "url"] {
+        assert!(flat.as_object_mut().unwrap().remove(key).is_some(), "{key}");
     }
     assert_eq!(item["items"]["properties"], flat);
     assert_eq!(item["items"]["required"], json!([]));
@@ -101,6 +111,9 @@ fn import_assets_items_are_the_same_sources_without_commit_fields() {
     ));
     assert!(!ok(
         json!({"projectId":"p","path":"a.png","mediaType":"image/png"})
+    ));
+    assert!(!ok(
+        json!({"url":"https://example.com/a.png","mediaType":"image/png"})
     ));
     assert!(crate::schemas::validate("import_assets", &json!({"projectId":"p","expectedRevision":0,"idempotencyKey":"k","items":[{"path":"a.png"}]})).is_ok());
 }

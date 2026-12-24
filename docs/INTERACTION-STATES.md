@@ -32,7 +32,9 @@ as scoped nodes. See [Components and instances](COMPONENTS.md).
 or empty override leaves resting visuals. No nesting, inheritance, selectors or
 state combinations: activating a parent never changes a child's props. A state
 stroke replaces the entire stroke object, using width 1 and align inside when
-omitted. There is no deep merge with the resting stroke. A state shadow likewise
+omitted. There is no deep merge with the resting stroke. A state stroke list
+(Task 55) likewise replaces every resting entry; a state object over a resting list
+leaves one stroke, and `[]` clears all strokes in that state. A state shadow likewise
 replaces the whole resting layer list (layers are not appended); `[]` clears the
 resting shadow in that state, and `null` is rejected as on the base prop.
 

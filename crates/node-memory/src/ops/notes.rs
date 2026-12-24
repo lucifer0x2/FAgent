@@ -1,6 +1,7 @@
 //! Note operations with the checks, messages and order of `Candidate::apply_note`.
 use super::Txn;
 use crate::checks;
+use fagent_scene_input::validate::resolve_note_anchor;
 use fagent_scene_input::{note_limits, Note, NoteReply, Operation, Result, StorageError};
 
 fn invalid(field: &str, message: &str) -> StorageError {
@@ -18,14 +19,8 @@ fn author_of(author: &Option<String>) -> Result<Option<String>> {
 }
 
 impl Txn<'_> {
-    fn anchor(&self, node: &str) -> Result<()> {
-        match self.store.contains(node) {
-            true => Ok(()),
-            false => Err(invalid(
-                "nodeId",
-                "Note must be anchored to an existing node",
-            )),
-        }
+    fn anchor(&self, node: &str) -> Result<(String, Option<String>)> {
+        resolve_note_anchor(&*self.store, node)
     }
 
     fn existing_note(&self, id: &str) -> Result<Note> {
@@ -55,10 +50,11 @@ impl Txn<'_> {
                 if self.store.contains(id) {
                     return Err(invalid("id", "ID already belongs to a node"));
                 }
-                self.anchor(node_id)?;
+                let (node_id, virtual_path) = self.anchor(node_id)?;
                 let note = Note {
                     id: id.clone(),
-                    node_id: node_id.clone(),
+                    node_id,
+                    virtual_path,
                     text: content(text)?,
                     author: author_of(author)?,
                     resolved: false,
@@ -89,17 +85,16 @@ impl Txn<'_> {
                 if text.is_none() && resolved.is_none() && node_id.is_none() {
                     return Err(invalid("update_note", "Set text, resolved or nodeId"));
                 }
-                if let Some(node) = node_id {
-                    self.anchor(node)?;
-                }
+                let anchor = node_id.as_deref().map(|n| self.anchor(n)).transpose()?;
                 if let Some(text) = text.as_deref().map(content).transpose()? {
                     note.text = text;
                 }
                 if let Some(resolved) = resolved {
                     note.resolved = *resolved;
                 }
-                if let Some(node) = node_id {
-                    note.node_id = node.clone();
+                if let Some((node_id, virtual_path)) = anchor {
+                    note.node_id = node_id;
+                    note.virtual_path = virtual_path;
                 }
                 self.put(id, Some(note));
             }

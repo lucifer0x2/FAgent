@@ -46,8 +46,10 @@ async fn real_chromium_png_exact_revision_and_theme_cache() {
     let bytes = png.bytes().await.unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 320);
+    // Task 39: the earlier revision renders again with the same job identity.
+    assert_eq!(render(&s, &p, 1, 320).await["sceneKey"], old["sceneKey"]);
     assert_eq!(
-        render(&s, &p, 1, 320).await["error"]["code"],
+        render(&s, &p, 3, 320).await["error"]["code"],
         "REVISION_UNAVAILABLE"
     );
     let light = render(&s, &p, 2, 320).await;

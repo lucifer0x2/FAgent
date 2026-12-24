@@ -48,7 +48,8 @@ pub(crate) fn read_meta(conn: &Connection) -> Result<ProjectMeta> {
 
 pub(crate) fn read_list_meta(conn: &Connection) -> Result<ProjectMeta> {
     let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == migration::DATABASE_SCHEMA_VERSION {
+    // Privacy is stored from database schema 5 on.
+    if (5..=migration::DATABASE_SCHEMA_VERSION).contains(&version) {
         read_meta(conn)
     } else {
         // A legacy project can be listed without opening its writer or migrating it.
@@ -68,7 +69,8 @@ fn query_meta(conn: &Connection, sql: &str) -> Result<ProjectMeta> {
                 project_id: row.get(0)?,
                 slug: row.get(1)?,
                 name: row.get(2)?,
-                schema_version: if version == migration::DATABASE_SCHEMA_VERSION {
+                // Database schemas 5 and 6 differ only outside the authored snapshot.
+                schema_version: if (5..=migration::DATABASE_SCHEMA_VERSION).contains(&version) {
                     SCHEMA_VERSION
                 } else {
                     version

@@ -17,6 +17,7 @@ fn rejects_unexpected_schema_and_invalid_identity_retention_replay_or_nodes() {
         "UPDATE project_meta SET current_revision=-1",
         "UPDATE project_meta SET schema_version=1",
         "ALTER TABLE project_meta DROP COLUMN privacy_status",
+        "ALTER TABLE commits DROP COLUMN before_json",
         "ALTER TABLE project_meta DROP COLUMN privacy_status;
          ALTER TABLE project_meta ADD COLUMN privacy_status TEXT NOT NULL DEFAULT 'private'",
         "PRAGMA ignore_check_constraints=ON; UPDATE project_meta SET privacy_status='unknown'",

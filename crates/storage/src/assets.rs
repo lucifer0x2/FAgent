@@ -241,7 +241,9 @@ pub(crate) fn stored_dimensions_match(
     Ok(asset_dimensions(mime, bytes)? == stored)
 }
 
-fn signature_matches(mime: &str, bytes: &[u8]) -> bool {
+/// Whether `bytes` start with the signature of `mime`, one of the six importable types. Also
+/// used by URL import to stop a download early.
+pub fn signature_matches(mime: &str, bytes: &[u8]) -> bool {
     match mime {
         "image/png" => {
             bytes.len() >= 33

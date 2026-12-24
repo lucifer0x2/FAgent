@@ -97,6 +97,7 @@ fn invalid_note_operations_name_field_and_index_and_write_nothing() {
     };
     let cases = [
         (note("x", "missing", "t"), "nodeId"),
+        (note("x", "frame/rect", "t"), "nodeId"),
         (note("taken", "frame", "t"), "id"),
         (note("rect", "frame", "t"), "id"),
         (

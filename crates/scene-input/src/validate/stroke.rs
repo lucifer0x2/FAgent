@@ -1,16 +1,28 @@
 //! The `stroke` property: `{color, width?, align?, dash?}` where color and width take one
 //! value or 1–4 in CSS order [top, right, bottom, left], and `dash` is `[on, off]` in px
-//! (`[]` for solid).
+//! (`[]` for solid). A list of up to 4 such objects paints them in order, bottom first.
 use super::{scope::Resolver, values::*};
 use crate::error::*;
+use fagent_layout::MAX_STROKES;
 use serde_json::Value;
 
 const SIDES: &str = "1–4 of them in CSS shorthand [top, right, bottom, left]";
 
 impl Resolver<'_> {
-    /// Replaces token and style references in `stroke.color` and `stroke.width` with
-    /// literals. A malformed shape is left as authored for `validate_stroke` to report.
+    /// Replaces token and style references in `stroke.color` and `stroke.width` (per entry
+    /// of a list, as `stroke[i].<key>`) with literals. A malformed shape is left as authored
+    /// for `validate_stroke` to report.
     pub(super) fn resolve_stroke(&self, stroke: &mut Value) -> Result<()> {
+        match stroke {
+            Value::Array(list) => list
+                .iter_mut()
+                .enumerate()
+                .try_for_each(|(i, entry)| self.resolve_entry(entry, &format!("stroke[{i}]"))),
+            entry => self.resolve_entry(entry, "stroke"),
+        }
+    }
+
+    fn resolve_entry(&self, stroke: &mut Value, field: &str) -> Result<()> {
         let Some(stroke) = stroke.as_object_mut() else {
             return Ok(());
         };
@@ -18,21 +30,45 @@ impl Resolver<'_> {
             let Some(value) = stroke.get_mut(key) else {
                 continue;
             };
-            self.resolve_quad(value, expected, &format!("stroke.{key}"))?;
+            self.resolve_quad(value, expected, &format!("{field}.{key}"))?;
         }
         Ok(())
     }
 }
 
-/// Checks a resolved `stroke` value. Errors name `stroke.<key>`, never `props.stroke`,
-/// which is reserved for the key-level check.
+/// Checks a resolved `stroke`: one object, or a list of up to [`MAX_STROKES`] objects whose
+/// errors name `stroke[i].<key>`.
 pub(super) fn validate_stroke(v: &Value) -> Result<()> {
-    let stroke = v.as_object().ok_or_else(|| {
-        StorageError::validation(
-            "stroke",
-            "Stroke must be an object {color, width?, align?, dash?}",
-        )
-    })?;
+    let Some(list) = v.as_array() else {
+        return validate_entry(v);
+    };
+    if list.len() > MAX_STROKES || !list.iter().all(Value::is_object) {
+        return Err(shape_error());
+    }
+    for (i, entry) in list.iter().enumerate() {
+        validate_entry(entry).map_err(|mut e| {
+            e.field = e
+                .field
+                .as_deref()
+                .and_then(|f| f.strip_prefix("stroke"))
+                .map(|rest| format!("stroke[{i}]{rest}"));
+            e
+        })?;
+    }
+    Ok(())
+}
+
+fn shape_error() -> StorageError {
+    StorageError::validation(
+        "stroke",
+        "Stroke must be an object {color, width?, align?, dash?} or a list of up to 4, bottom first",
+    )
+}
+
+/// Checks one resolved stroke object. Errors name `stroke.<key>`, never `props.stroke`,
+/// which is reserved for the key-level check.
+fn validate_entry(v: &Value) -> Result<()> {
+    let stroke = v.as_object().ok_or_else(shape_error)?;
     if let Some(key) = stroke
         .keys()
         .find(|k| !matches!(k.as_str(), "color" | "width" | "align" | "dash"))

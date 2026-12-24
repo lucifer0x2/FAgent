@@ -144,3 +144,69 @@ fn viewport_guard_precedes_resolution_and_scene_only_defaults_to_scale_one() {
     assert_eq!(error.code, "INVALID_REQUEST");
     assert_eq!(error.message, "Viewport or scale exceeds the render budget");
 }
+
+/// Slot content (Task 59) is placed under `<inst>/<slotId>` and laid out by the slot's
+/// layout, an instance `overrides.<slot>.layout` included, keeping its authored id.
+#[test]
+fn slot_content_is_laid_out_inside_its_slot() {
+    let snapshot: Snapshot = serde_json::from_value(json!({
+        "schemaVersion":4,"projectId":"project","slug":"fixture","name":"Fixture","revision":3,
+        "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"lifetime"},"notes":[],
+        "tokens":[],"styles":[],"fonts":[],"assets":[],
+        "nodes":[
+            {"id":"page","kind":"page","parentId":null,"sortKey":0,"props":{}},
+            {"id":"dlg","kind":"frame","parentId":"page","sortKey":0,
+                "props":{"component":{"name":"Dialog"},"width":200,"layout":{"mode":"column"}}},
+            {"id":"head","kind":"rectangle","parentId":"dlg","sortKey":0,
+                "props":{"width":"fill","height":30}},
+            {"id":"body","kind":"frame","parentId":"dlg","sortKey":1,
+                "props":{"slot":true,"width":"fill","layout":{"mode":"column","padding":8}}},
+            {"id":"frame","kind":"frame","parentId":"page","sortKey":1,
+                "props":{"width":400,"height":300}},
+            {"id":"d","kind":"instance","parentId":"frame","sortKey":0,
+                "props":{"componentId":"dlg","x":10,"y":20,
+                    "overrides":{"body":{"layout":{"padding":16}}}}},
+            {"id":"c1","kind":"rectangle","parentId":"d","sortKey":0,
+                "props":{"slotId":"body","width":"fill","height":10}}
+        ]
+    }))
+    .unwrap();
+    fagent_scene_input::validate::Candidate::from_snapshot(&snapshot)
+        .validate()
+        .unwrap();
+    let mut request = options();
+    request.width = 400.;
+    request.height = 300.;
+    let input = make_input(&snapshot, &request).unwrap();
+    let ids: Vec<_> = (input["nodes"].as_array().unwrap().iter())
+        .map(|n| {
+            (
+                n["id"].as_str().unwrap(),
+                n["parentId"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            ("frame", ""),
+            ("d", "frame"),
+            ("d/head", "d"),
+            ("d/body", "d"),
+            ("c1", "d/body")
+        ]
+    );
+    let input: fagent_layout::LayoutInput = serde_json::from_value(input).unwrap();
+    let fagent_layout::LayoutStep::Ready { scene } =
+        fagent_layout::compute(&input, &fagent_layout::MeasureCache::new()).unwrap()
+    else {
+        panic!("no text to measure")
+    };
+    let bounds = |id: &str| &scene.nodes.iter().find(|n| n.id == id).unwrap().bounds;
+    let (body, c1) = (bounds("d/body"), bounds("c1"));
+    assert_eq!(
+        (body.x, body.y, body.width, body.height),
+        (10., 50., 200., 42.)
+    );
+    assert_eq!((c1.x, c1.y, c1.width, c1.height), (26., 66., 168., 10.));
+}

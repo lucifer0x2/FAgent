@@ -88,3 +88,27 @@ async fn props_reference_lists_stroke_for_box_kinds_only() {
         assert_eq!(listed, !matches!(kind, "page" | "text"), "{line}");
     }
 }
+
+#[tokio::test]
+async fn design_context_keeps_a_stroke_list_and_resolves_each_entry_per_theme() {
+    let s = Server::start().await;
+    let p = fixture(&s).await;
+    let list = json!([{"color":{"tokenId":"border"},"width":{"tokenId":"hairline"}},
+        {"color":"#ff0000","width":2,"align":"outside"}]);
+    let ops = json!([{"op":"update_node","id":"rule","props":{"stroke":list}}]);
+    assert_eq!(s.batch(&p, 1, "list", ops).await["committedRevision"], 2);
+    for (theme, color) in [("default", "#D0D5DD"), ("night", "#344054")] {
+        let page = s
+            .call(
+                "get_design_context",
+                json!({"projectId":p,"frameId":"card","theme":theme}),
+            )
+            .await;
+        let node = rule(&page);
+        assert_eq!(node["props"]["stroke"], list);
+        assert_eq!(
+            node["resolvedProps"]["stroke"],
+            json!([{"color":color,"width":2},{"color":"#ff0000","width":2,"align":"outside"}])
+        );
+    }
+}

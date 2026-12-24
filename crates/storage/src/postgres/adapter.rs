@@ -145,6 +145,15 @@ impl StorageBackend for PostgresBackend {
         Ok((snapshot, Some(identity)))
     }
 
+    fn revision_snapshot(&self, project: &str, revision: u64) -> Result<crate::RevisionSnapshot> {
+        let (current, _) = self.snapshot_with_cache_identity(project)?;
+        crate::past::rebuild(current, revision, |revision, current| {
+            let key = project.to_owned();
+            self.pool
+                .run(move |session| history::before_images(session, &key, revision, current))
+        })
+    }
+
     fn shared_database(&self, project: &str) -> Result<crate::SharedSnapshot> {
         self.shared_with_identity(project).map(|(shared, _)| shared)
     }

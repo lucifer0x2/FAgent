@@ -60,7 +60,7 @@ fn bad_note_and_order_lines_point_at_the_problem() {
             (1, 23),
             "resolved takes true or false",
         ),
-        ("@note-set n1 node=a/b", (1, 19), "Invalid ID"),
+        ("@note-set n1 node=a//b", (1, 19), "Invalid node ID"),
         ("@resolve n1 \"x\"", (1, 13), "@resolve takes only IDs"),
         ("@note-del", (1, 1), "@note-del needs 1 argument"),
         ("@order btn", (1, 1), "@order needs 2 argument"),

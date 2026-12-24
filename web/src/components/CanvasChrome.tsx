@@ -1,6 +1,11 @@
+import type { ReactNode } from "react";
 import { Icon } from "./Icon";
 
-/** Frame label and zoom controls, floating over the canvas so the pane stays edge to edge. */
+/**
+ * Frame label and zoom controls, floating over the canvas so the pane stays edge to edge.
+ * `options`: renderer-specific display controls after the zoom buttons (the Vello view's
+ * level of detail).
+ */
 export function CanvasChrome({
   frameName,
   viewport,
@@ -9,6 +14,7 @@ export function CanvasChrome({
   zoom,
   fit,
   step,
+  options,
 }: {
   frameName: string;
   viewport?: { width: number; height: number };
@@ -17,6 +23,7 @@ export function CanvasChrome({
   zoom: (factor: number) => void;
   fit: () => void;
   step: number;
+  options?: ReactNode;
 }) {
   return (
     <>
@@ -57,6 +64,12 @@ export function CanvasChrome({
           >
             <Icon name="fit" />
           </button>
+          {options && (
+            <>
+              <span className="control-divider" />
+              {options}
+            </>
+          )}
         </div>
       </div>
     </>

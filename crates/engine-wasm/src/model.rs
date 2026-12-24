@@ -7,33 +7,16 @@
 //! as `compute` would stage it; records go to that store, never to the page.
 use crate::frame::{Frame, NodeBounds, Placement, Summary};
 use crate::record::{self, Expected};
+use accepted::Accepted;
 use fagent_paint_vello::{Image, Resources};
-use fagent_scene_wasm::{ResolvedNodes, SceneEngine, SceneOptions, Snapshot, StorageError};
-use std::cell::OnceCell;
+use fagent_scene_wasm::{check_viewport, SceneEngine, SceneOptions, Snapshot, StorageError};
 use std::collections::HashMap;
+
+mod accepted;
 
 pub type Result<T> = std::result::Result<T, StorageError>;
 
 const THEME: &str = "default";
-
-struct Accepted {
-    project_id: String,
-    revision: u64,
-    snapshot: Snapshot,
-    /// Every node resolved for `THEME`, once per revision: resolving a large project takes
-    /// far longer than laying out one of its frames (~0.4 s against ~25 ms natively).
-    resolved: OnceCell<ResolvedNodes>,
-}
-
-impl Accepted {
-    fn resolved(&self) -> Result<&ResolvedNodes> {
-        if let Some(resolved) = self.resolved.get() {
-            return Ok(resolved);
-        }
-        let resolved = ResolvedNodes::new(&self.snapshot, THEME)?;
-        Ok(self.resolved.get_or_init(|| resolved))
-    }
-}
 
 #[derive(Default)]
 pub struct Model {
@@ -74,12 +57,7 @@ impl Model {
             self.frames.clear();
             self.staged.clear();
         }
-        self.accepted = Some(Accepted {
-            project_id: snapshot.project_id.clone(),
-            revision: snapshot.revision,
-            snapshot,
-            resolved: OnceCell::new(),
-        });
+        self.accepted = Some(Accepted::new(snapshot));
         Ok(())
     }
 
@@ -113,12 +91,9 @@ impl Model {
     pub fn frame_keys(&self, revision: u64, frames_json: &str) -> Result<String> {
         let accepted = self.accepted(revision)?;
         let frames: Vec<fagent_scene_wasm::FrameKeyRequest> = serde_json::from_str(frames_json)?;
-        let keys = fagent_scene_wasm::frame_keys_resolved(
-            &accepted.snapshot,
-            accepted.resolved()?,
-            &frames,
-            THEME,
-        )?;
+        let keys = fagent_scene_wasm::frame_keys_with(&accepted.snapshot, &frames, THEME, |id| {
+            accepted.resolved(id)
+        })?;
         Ok(serde_json::to_string(&keys)?)
     }
 
@@ -131,11 +106,10 @@ impl Model {
         height: f64,
     ) -> Result<String> {
         let accepted = self.accepted(revision)?;
-        self.scenes.required_fonts_resolved(
-            &accepted.snapshot,
-            accepted.resolved()?,
-            &Self::options(frame_id, width, height),
-        )
+        let options = Self::options(frame_id, width, height);
+        check_viewport(width, height, 1.0)?;
+        let resolved = accepted.resolved(frame_id)?;
+        (self.scenes).required_fonts_resolved(&accepted.snapshot, &resolved, &options)
     }
 
     /// Hash-checked by the scene engine before anything is replaced.
@@ -163,9 +137,11 @@ impl Model {
         digest: &str,
     ) -> Result<Summary> {
         let accepted = self.accepted(revision)?;
+        check_viewport(width, height, 1.0)?;
+        let resolved = accepted.resolved(frame_id)?;
         let (scene, diagnostics) = self.scenes.compute_with_diagnostics_resolved(
             &accepted.snapshot,
-            accepted.resolved()?,
+            &resolved,
             &Self::options(frame_id, width, height),
         )?;
         let p = &scene.provenance;

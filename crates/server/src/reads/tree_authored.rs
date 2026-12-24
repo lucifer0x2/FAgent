@@ -2,10 +2,7 @@
 //! child counts require an output-specific expansion; ordinary nodes are not copied.
 use super::{index::TreeIndex, instances, pagination, ReadRequest};
 use crate::error::{ApiError, Result};
-use fagent_storage::{
-    read_scope::{ReadScope, ScopedSnapshot},
-    NodeKind,
-};
+use fagent_storage::{read_scope::ScopedSnapshot, NodeKind};
 use serde_json::{json, Value};
 
 pub(super) fn read(
@@ -48,7 +45,9 @@ pub(super) fn read(
             value
         };
         if node.kind == NodeKind::Instance {
-            let (expanded, _) = scoped.expand_nodes(ReadScope::Target(&node.id))?;
+            // The instance alone: expanding its scope would also expand every
+            // enclosing instance, quadratic for instances inside slot content.
+            let expanded = scoped.expand_instance(&node.id)?;
             instances::reference(node, &mut value, &TreeIndex::new(&expanded), None);
         }
         let children = index.child_count(&node.id);

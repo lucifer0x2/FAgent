@@ -96,6 +96,8 @@ pub struct Tally {
     /// End-of-batch rejections whose code or field differ from `validate()`'s first
     /// error (several rules fail; accept/reject agree).
     pub order: Vec<String>,
+    /// Rounds that ended with slot content (a node with `slotId`) in the state.
+    pub slotted: usize,
 }
 
 impl Tally {

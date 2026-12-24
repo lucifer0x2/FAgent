@@ -11,7 +11,7 @@ pub(crate) const MAX_DEPTH: usize = 128;
 fn readonly(instance: &str) -> StorageError {
     StorageError::new(
         "INSTANCE_CHILD_READONLY",
-        &format!("Virtual children are read-only; update_node {instance} props.overrides"),
+        &format!("Virtual children are read-only; update_node {instance} props.overrides, or fill a slot: create_node parentId {instance} with props.slotId"),
     )
 }
 
@@ -80,7 +80,7 @@ pub(crate) fn parent(
             "parentId",
             "Non-page nodes require a parent",
         )),
-        (_, Some(p)) if p == id => match kind.container() {
+        (_, Some(p)) if p == id => match kind.accepts_children() {
             true => Err(cycle(id, p)),
             false => Err(structural::not_container(id, p, kind.as_str())),
         },
@@ -89,7 +89,7 @@ pub(crate) fn parent(
                 .key(p)
                 .ok_or_else(|| structural::missing_parent(id, p))?;
             let parent_kind = &store.node(key).kind;
-            match parent_kind.container() {
+            match parent_kind.accepts_children() {
                 true => Ok(Some(key)),
                 false => Err(structural::not_container(id, p, parent_kind.as_str())),
             }

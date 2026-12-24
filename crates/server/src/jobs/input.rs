@@ -55,8 +55,14 @@ pub fn check_request(snapshot: &Snapshot, request: &SceneRequest) -> Result<()> 
         && scale.is_finite()
         && scale > 0.0
         && scale <= 4.0;
+    // Sides over 65,535 device px are admitted here and fail at paint (`Painter::paint`).
     if sane && super::png::pixels(width, height, scale) > super::png::MAX_PIXELS {
-        return Err(super::png::pixel_budget(width, height, scale));
+        return Err(super::png::pixel_budget(
+            width,
+            height,
+            scale,
+            super::png::FRAME,
+        ));
     }
     check_viewport(width, height, scale)?;
     if !matches!(

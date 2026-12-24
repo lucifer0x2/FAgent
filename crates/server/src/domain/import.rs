@@ -1,10 +1,12 @@
-//! `import_asset` takes its bytes inline as base64, from a file in the project's inbox, or
-//! copied from another project's asset or font. All reach storage as the same bytes, so
-//! replay and the asset hash ignore the source. `import_assets` resolves each item the same
-//! way and commits them together (`many`).
+//! `import_asset` takes its bytes inline as base64, from a file in the project's inbox,
+//! downloaded from a public https `url` (`crate::url_fetch`, `import_asset` only), or copied
+//! from another project's asset or font. All reach storage as the same bytes, so replay and
+//! the asset hash ignore the source: a retry re-downloads, and changed remote bytes under the
+//! same key are `IDEMPOTENCY_KEY_REUSED`. `import_assets` resolves each item the same way and
+//! commits them together (`many`).
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use fagent_storage::{FontRegistration, ImportAssetRequest};
+use fagent_storage::{FontRegistration, ImportAssetRequest, MAX_ASSET_BYTES};
 use serde::Deserialize;
 mod copy;
 pub(super) mod many;
@@ -25,6 +27,7 @@ struct Item {
     media_type: Option<String>,
     base64: Option<String>,
     path: Option<String>,
+    url: Option<String>,
     font: Option<FontRegistration>,
     source_project_id: Option<String>,
     asset_id: Option<String>,
@@ -67,20 +70,29 @@ fn split(mut args: Value) -> Result<(Commit, Value)> {
 }
 
 async fn resolve(state: &AppState, item: Item) -> Result<Resolved> {
-    let picked = (item.base64, item.path, item.source_project_id);
+    let picked = (item.base64, item.path, item.url, item.source_project_id);
     let copy_ids = item.asset_id.is_some() || item.font_id.is_some();
     Ok(match (item.media_type, picked) {
-        (Some(media_type), (Some(base64), None, None)) if !copy_ids => Resolved {
+        (Some(media_type), (Some(base64), None, None, None)) if !copy_ids => Resolved {
             media_type,
             font: item.font,
             source: Source::Bytes(decode(&base64)?),
         },
-        (Some(media_type), (None, Some(path), None)) if !copy_ids => Resolved {
+        (Some(media_type), (None, Some(path), None, None)) if !copy_ids => Resolved {
             media_type,
             font: item.font,
             source: Source::Inbox(path),
         },
-        (None, (None, None, Some(project))) if item.font.is_none() => {
+        (Some(media_type), (None, None, Some(url), None)) if !copy_ids => {
+            let fetcher = &state.url_fetcher;
+            let bytes = fetcher.fetch(&url, &media_type, MAX_ASSET_BYTES).await?;
+            Resolved {
+                media_type,
+                font: item.font,
+                source: Source::Bytes(bytes),
+            }
+        }
+        (None, (None, None, None, Some(project))) if item.font.is_none() => {
             let copied = copy::read(state, project, item.asset_id, item.font_id).await?;
             Resolved {
                 media_type: copied.media_type,
@@ -90,7 +102,7 @@ async fn resolve(state: &AppState, item: Item) -> Result<Resolved> {
         }
         _ => {
             return Err(ApiError::invalid(
-                "Send exactly one of path, base64 or sourceProjectId",
+                "Send exactly one of path, base64, url or sourceProjectId",
             ))
         }
     })
@@ -99,6 +111,11 @@ async fn resolve(state: &AppState, item: Item) -> Result<Resolved> {
 pub(super) async fn run(state: &AppState, args: Value) -> Result<Value> {
     let (commit, item) = split(args)?;
     let item: Item = serde_json::from_value(item)?;
+    if item.url.is_some() {
+        // An unknown project fails before any download. Replay is decided by storage on the
+        // downloaded bytes (it hashes content, never the source), so a retry downloads again.
+        state.project_meta(commit.project_id.clone()).await?;
+    }
     let Resolved {
         media_type,
         font,
@@ -124,15 +141,19 @@ pub(super) async fn run(state: &AppState, args: Value) -> Result<Value> {
     )?))
 }
 
+/// base64 stays at 10 MiB decoded (13,981,016 characters): the 15 MiB request body cap.
+const MAX_BASE64_CHARS: usize = 13_981_016;
+
 fn decode(base64: &str) -> Result<Vec<u8>> {
-    if base64.len() > 13_981_016 {
-        return Err(ApiError::invalid("Asset exceeds 10 MiB"));
+    const TOO_LARGE: &str = "base64 assets are limited to 10 MiB; use path or url";
+    if base64.len() > MAX_BASE64_CHARS {
+        return Err(ApiError::invalid(TOO_LARGE));
     }
     let bytes = STANDARD
         .decode(base64)
         .map_err(|_| ApiError::invalid("Invalid base64 asset"))?;
-    if bytes.len() > fagent_storage::MAX_ASSET_BYTES {
-        return Err(ApiError::invalid("Asset exceeds 10 MiB"));
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err(ApiError::invalid(TOO_LARGE));
     }
     Ok(bytes)
 }

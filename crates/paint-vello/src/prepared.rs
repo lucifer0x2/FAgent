@@ -2,6 +2,8 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::groups::{self, Groups};
+use crate::lod::{self, StandIns};
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
@@ -32,12 +34,16 @@ pub struct Prepared {
     pub(crate) roots: Vec<usize>,
     pub(crate) extents: Vec<Rect>,
     paints: Vec<NodePaint>,
-    /// Per node, from `paints[i].at`: 4 stroke colors (only with a stroke), then one
-    /// color per shadow, then one per gradient stop (only with a gradient fill).
+    /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
+    /// then one color per shadow, then one per gradient stop (only with a gradient fill).
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
     paths: Vec<OnceLock<BezPath>>,
+    /// Level-of-detail stand-ins ([`crate::lod`]).
+    pub(crate) lod: StandIns,
+    /// Child groups of parents with many children ([`crate::groups`]).
+    pub(crate) groups: Groups,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,23 +56,23 @@ struct NodePaint {
     /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
     stops: u16,
-    stroke: bool,
+    strokes: u8,
 }
 
 impl NodePaint {
-    fn counts(&self) -> (bool, usize, usize) {
-        (self.stroke, self.shadows.into(), self.stops.into())
+    fn counts(&self) -> (usize, usize, usize) {
+        (self.strokes.into(), self.shadows.into(), self.stops.into())
     }
 }
 
-fn counts(n: &SceneNode) -> (bool, usize, usize) {
-    (n.stroke.is_some(), n.shadow.len(), stops(&n.fill).len())
+fn counts(n: &SceneNode) -> (usize, usize, usize) {
+    (n.strokes().count(), n.shadow.len(), stops(&n.fill).len())
 }
 
-/// Appends `n`'s run: 4 stroke colors (only with a stroke), the shadow colors, then the
-/// gradient stop colors.
+/// Appends `n`'s run: 4 colors per stroke, the shadow colors, then the gradient stop
+/// colors.
 fn parse_run(n: &SceneNode, colors: &mut Vec<Option<Color>>) {
-    if let Some(s) = &n.stroke {
+    for s in n.strokes() {
         colors.extend(s.color.iter().map(|c| color::parse(c)));
     }
     colors.extend(n.shadow.iter().map(|s| color::parse(&s.color)));
@@ -85,7 +91,7 @@ fn fitted_path(n: &SceneNode) -> BezPath {
 pub(crate) struct Cached<'a> {
     node: &'a SceneNode,
     pub fill: Option<Color>,
-    /// Per side (top, right, bottom, left); empty without a stroke.
+    /// Per stroke, 4 sides (top, right, bottom, left); empty without a stroke.
     pub strokes: &'a [Option<Color>],
     /// Parallel to `node.shadow`.
     pub shadows: &'a [Option<Color>],
@@ -95,15 +101,15 @@ pub(crate) struct Cached<'a> {
 }
 
 impl<'a> Cached<'a> {
-    /// `run` is exactly `n`'s run (see [`parse_run`]) and `stroke`/`shadows` its counts.
+    /// `run` is exactly `n`'s run (see [`parse_run`]) and `strokes`/`shadows` its counts.
     fn split(
         n: &'a SceneNode,
         fill: Option<Color>,
         run: &'a [Option<Color>],
-        (stroke, shadows): (bool, usize),
+        (strokes, shadows): (usize, usize),
         path: &'a OnceLock<BezPath>,
     ) -> Self {
-        let (strokes, rest) = run.split_at(if stroke { 4 } else { 0 });
+        let (strokes, rest) = run.split_at(4 * strokes);
         let (shadows, stops) = rest.split_at(shadows);
         Cached {
             node: n,
@@ -145,8 +151,8 @@ impl Lookup<'_> {
                 colors,
                 path,
             } => {
-                let (stroke, shadows, _) = counts(node);
-                Cached::split(node, *fill, colors, (stroke, shadows), path)
+                let (strokes, shadows, _) = counts(node);
+                Cached::split(node, *fill, colors, (strokes, shadows), path)
             }
         }
     }
@@ -169,6 +175,19 @@ impl Prepared {
 
     /// [`Prepared::new`] for a scene's node list.
     pub fn from_nodes(nodes: &[SceneNode]) -> Self {
+        let mut prepared = Self::from_nodes_without_lod(nodes);
+        prepared.lod = lod::build(nodes, &prepared);
+        let p = &prepared;
+        let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
+        prepared.groups = groups;
+        prepared
+    }
+
+    /// Benchmarks only: [`Prepared::from_nodes`] without the level-of-detail data
+    /// (stand-ins and child groups), to measure what that data costs. Encode it with
+    /// `collapse_below_px` 0 and `elide_clips` off only (both read the missing data).
+    #[doc(hidden)]
+    pub fn from_nodes_without_lod(nodes: &[SceneNode]) -> Self {
         let index: HashMap<&str, usize> = nodes
             .iter()
             .enumerate()
@@ -189,13 +208,13 @@ impl Prepared {
             .map(|n| {
                 let at = u32::try_from(colors.len()).expect("under 2^32 cached colors");
                 parse_run(n, &mut colors);
-                let (stroke, shadows, stops) = counts(n);
+                let (strokes, shadows, stops) = counts(n);
                 NodePaint {
                     fill: color::parse(n.fill.as_solid()),
                     at,
                     shadows: u8::try_from(shadows).unwrap_or(u8::MAX),
                     stops: u16::try_from(stops).unwrap_or(u16::MAX),
-                    stroke,
+                    strokes: u8::try_from(strokes).unwrap_or(u8::MAX),
                 }
             })
             .collect();
@@ -209,6 +228,8 @@ impl Prepared {
             paths: std::iter::repeat_with(OnceLock::new)
                 .take(nodes.len())
                 .collect(),
+            lod: StandIns::default(),
+            groups: Groups::default(),
         }
     }
 
@@ -230,8 +251,8 @@ impl Prepared {
     /// `n` is the node the run was parsed from (see [`Prepared`]).
     fn hit<'a>(&'a self, i: usize, n: &'a SceneNode) -> Option<Cached<'a>> {
         let p = &self.paints[i];
-        let (stroke, shadows, stops) = counts(n);
-        if p.counts() != (stroke, shadows, stops) {
+        let (strokes, shadows, stops) = counts(n);
+        if p.counts() != (strokes, shadows, stops) {
             return None;
         }
         let at = p.at as usize;
@@ -240,8 +261,8 @@ impl Prepared {
             .get(i + 1)
             .map_or(self.colors.len(), |q| q.at as usize);
         let run = &self.colors[at..end];
-        (run.len() == 4 * usize::from(stroke) + shadows + stops)
-            .then(|| Cached::split(n, p.fill, run, (stroke, shadows), &self.paths[i]))
+        (run.len() == 4 * strokes + shadows + stops)
+            .then(|| Cached::split(n, p.fill, run, (strokes, shadows), &self.paths[i]))
     }
 
     /// Paint data for `n`, which must be node `i` of the list this was built from
@@ -287,5 +308,11 @@ impl Prepared {
             + self.colors.capacity() * size_of::<Option<Color>>()
             + self.paths.capacity() * size_of::<OnceLock<BezPath>>()
             + paths
+            + self.lod_heap_bytes()
+    }
+
+    /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.
+    pub fn lod_heap_bytes(&self) -> usize {
+        self.lod.heap_bytes() + self.groups.heap_bytes()
     }
 }

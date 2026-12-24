@@ -59,6 +59,9 @@ impl Store {
                 tx.execute_batch("DELETE FROM commits; DELETE FROM idempotency; UPDATE retention_metadata SET oldest_commit_revision=1 WHERE singleton=1;")?;
             } else {
                 scoped::scrub(&tx)?;
+                // Bundle before-images are not validated, so a restore never rewinds
+                // into them: its oldest readable revision is the restored one.
+                tx.execute_batch("UPDATE commits SET before_json=NULL;")?;
             }
             tx.commit()?;
             let actual = read_meta(&conn)?;

@@ -50,12 +50,19 @@ impl ResolvedNodes {
         }
     }
 
+    /// `id` and its descendants in sibling order (pre-order). Iterative, and each node is
+    /// taken once, so a corrupt tree can neither recurse without bound nor loop.
     fn collect(&self, id: &str, out: &mut Vec<Node>) {
-        if let Some(&index) = self.first.get(id) {
-            out.push(self.all[index].clone());
-            for &child in self.children.get(id).into_iter().flatten() {
-                self.collect(&self.all[child].id, out);
+        let mut taken = HashSet::new();
+        let mut pending: Vec<usize> = self.first.get(id).copied().into_iter().collect();
+        while let Some(index) = pending.pop() {
+            if !taken.insert(index) {
+                continue;
             }
+            let node = &self.all[index];
+            out.push(node.clone());
+            let children = self.children.get(&node.id).into_iter().flatten().rev();
+            pending.extend(children.filter_map(|&child| self.first.get(&self.all[child].id)));
         }
     }
 }
@@ -95,8 +102,21 @@ pub fn frame_input(
     }
     let mut nodes = Vec::new();
     resolved.collect(&options.frame_id, &mut nodes);
+    // A page child (root frame, master or page-level instance) is a scene root whose
+    // box is the viewport: its own list never applies, as in validation. A nested frame
+    // rendered alone applies its list like every descendant.
+    let page_child = nodes[0].parent_id.as_ref().is_some_and(|parent| {
+        (resolved.first.get(parent))
+            .is_some_and(|&index| resolved.all[index].kind == NodeKind::Page)
+    });
     // A frame scene is standalone; its authored parent is outside the input.
     nodes[0].parent_id = None;
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if let Some(props) = node.props.as_object_mut() {
+            let applies = index > 0 || !page_child;
+            crate::responsive::apply(props, applies.then_some(options.width));
+        }
+    }
     if nodes.len() > 2048 {
         return Err(invalid("Frame exceeds 2048 render nodes"));
     }

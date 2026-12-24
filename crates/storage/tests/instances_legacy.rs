@@ -12,12 +12,15 @@ fn instances_legacy_bundles_migrate_in_private_staging_and_keep_data_and_history
         .unwrap();
     let before = project.snapshot().unwrap();
     let original = unpack(&project.export_bundle().unwrap().bytes);
-    for version in [1, 2, 3, 4] {
+    for version in [1, 2, 3, 4, 5] {
         let mut files = original.clone();
         let mut sql = format!(
-            "ALTER TABLE project_meta DROP COLUMN privacy_status;
+            "ALTER TABLE commits DROP COLUMN before_json;
              PRAGMA user_version={version}; UPDATE project_meta SET schema_version={version};"
         );
+        if version < 5 {
+            sql.push_str("ALTER TABLE project_meta DROP COLUMN privacy_status;");
+        }
         if version < 3 {
             sql.push_str("DROP TABLE notes;");
         }
@@ -84,6 +87,7 @@ fn instances_legacy_bundle_rejects_schema_objects_and_mismatched_versions_before
             &mut files,
             &format!(
                 "ALTER TABLE project_meta DROP COLUMN privacy_status;
+                 ALTER TABLE commits DROP COLUMN before_json;
                  PRAGMA user_version=3; UPDATE project_meta SET schema_version=3; {sql}"
             ),
         );

@@ -44,7 +44,7 @@ async function showPreview(page,scene,css) {
   await page.evaluate(async({scene,css})=>{
     const {buildSceneDom}=await import("/paint-preview.js");
     document.head.insertAdjacentHTML("beforeend",`<style>body{margin:0;background:#fff}${css}</style>`);
-    document.body.replaceChildren(buildSceneDom(scene,{fonts:new Map(),images:new Map()},new Set(scene.nodes.filter(n=>n.stroke).map(n=>n.id))).root);
+    document.body.replaceChildren(buildSceneDom(scene,{fonts:new Map(),images:new Map()},new Map(scene.nodes.filter(n=>n.stroke).map(n=>[n.id,1+(n.extraStrokes?.length??0)])),new Set(scene.nodes.filter(n=>n.shadow?.some(s=>s.inset)).map(n=>n.id))).root);
   },{scene,css});
 }
 test("accepted paint compares with real CSS and actual preview at device scales 1 and 2",async()=>{

@@ -21,7 +21,7 @@ impl Gen<'_> {
                 pool.notes.push(id.clone());
                 Operation::CreateNote {
                     id,
-                    node_id: self.pick(pool),
+                    node_id: self.note_anchor(pool),
                     text,
                     author: self.rng.chance(50).then(|| "me".into()),
                 }
@@ -35,9 +35,19 @@ impl Gen<'_> {
                 id: existing,
                 text: self.rng.chance(30).then_some(text),
                 resolved: self.rng.chance(30).then_some(true),
-                node_id: self.rng.chance(30).then(|| self.pick(pool)),
+                node_id: self.rng.chance(30).then(|| self.note_anchor(pool)),
             },
             _ => Operation::DeleteNote { id: existing },
+        }
+    }
+
+    /// A note anchor: mostly a pool node, sometimes a virtual ID in `i1` (instance of
+    /// `m1` in `small()`): one in ten resolves, one in twenty does not.
+    fn note_anchor(&mut self, pool: &Pool) -> String {
+        match self.rng.below(20) {
+            0 | 1 => ["i1/m1t", "i1/m1n", "i1/m1nt"][self.rng.below(3)].into(),
+            2 => ["i1/missing", "a/m1t", "i1/m1t/x", "i1/m1"][self.rng.below(4)].into(),
+            _ => self.pick(pool),
         }
     }
 

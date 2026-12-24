@@ -53,7 +53,9 @@ impl<'a> ScopedSnapshot<'a> {
         Ok((id, selected))
     }
 
-    /// Transitive masters (descendants and ancestry) reachable from `selected`.
+    /// Transitive masters (descendants and ancestry) reachable from `selected`, with the
+    /// slot content of every instance reached (Task 59): expansion places it, so the
+    /// masters of instances inside it are dependencies too.
     fn masters(&self, selected: &BTreeSet<usize>) -> BTreeSet<usize> {
         let mut closure = selected.clone();
         let mut scanned = BTreeSet::new();
@@ -65,6 +67,13 @@ impl<'a> ScopedSnapshot<'a> {
             for position in pending {
                 scanned.insert(position);
                 let node = &self.snapshot.nodes[position];
+                if node.kind == NodeKind::Instance {
+                    let content = crate::slots::slot_content(self, &[node]);
+                    let positions = content
+                        .iter()
+                        .filter_map(|id| self.index.positions.get(*id));
+                    closure.extend(positions);
+                }
                 if let Some(master) = node.props["componentId"].as_str() {
                     self.descendants(master, &mut closure);
                     if let Some(&position) = self.index.positions.get(master) {
@@ -90,6 +99,18 @@ impl<'a> ScopedSnapshot<'a> {
             ));
         }
         Ok(expanded)
+    }
+
+    /// The expansion of one authored instance alone: its root, virtual nodes and slot
+    /// content, without its ancestors (whose expansion would include it again), so a
+    /// caller visiting many instances does work linear in their expansions.
+    pub fn expand_instance(&self, id: &str) -> Result<Vec<Node>> {
+        let node = ScopedSnapshot::node(self, id)
+            .ok_or_else(|| StorageError::new("INVALID_REQUEST", "Scope node does not exist"))?;
+        let limit = self
+            .view
+            .map_or(crate::MAX_NODES, |v| v.source.max_expanded());
+        crate::instances::expand_with(self, &[node], limit)
     }
 
     /// Include transitive masters as lookup dependencies. `definitions` additionally

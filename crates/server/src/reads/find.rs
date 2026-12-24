@@ -132,11 +132,14 @@ fn visit(
     work: &mut Work,
 ) -> Result<()> {
     // Instance-free scopes need neither authored payload copies nor a transient
-    // tree index. Search still visits every requested node for exact totals.
+    // tree index. Search still visits every requested node for exact totals. Slot
+    // content reports its placed parent, so a scope inside it is expanded too.
     if !id.contains('/') {
         let index = TreeIndex::scoped(scoped);
         let ordered = index.preorder(Some(id));
-        if !ordered.iter().any(|(n, _)| n.kind == NodeKind::Instance) {
+        if !ordered.iter().any(|(n, _)| n.kind == NodeKind::Instance)
+            && !in_slot_content(scoped, id)
+        {
             let target = index
                 .get(id)
                 .ok_or_else(|| ApiError::invalid("Scope node does not exist"))?;
@@ -156,13 +159,16 @@ fn visit(
     let (mut expanded, stats) = scoped.expand_nodes(ReadScope::Target(id))?;
     work.selected += stats.closure_nodes;
     work.max_expanded = work.max_expanded.max(expanded.len());
-    // Authored instances retain their searchable kind/props; virtual children do not.
+    // Authored instances retain their searchable kind/props (and their placed parent);
+    // virtual children do not.
     for node in &mut expanded {
         if let Some(authored) = scoped
             .node(&node.id)
             .filter(|n| n.kind == NodeKind::Instance)
         {
+            let parent = node.parent_id.take();
             *node = authored.clone();
+            node.parent_id = parent;
         }
     }
     let index = TreeIndex::new(&expanded);
@@ -185,4 +191,19 @@ fn visit(
         }
     }
     Ok(())
+}
+
+/// Whether authored node `id` lies in an instance's slot content (bounded walk).
+fn in_slot_content(scoped: &ScopedSnapshot<'_>, id: &str) -> bool {
+    let mut current = scoped.node(id).and_then(|n| n.parent_id.as_deref());
+    for _ in 0..128 {
+        let Some(node) = current.and_then(|id| scoped.node(id)) else {
+            return false;
+        };
+        if node.kind == NodeKind::Instance {
+            return true;
+        }
+        current = node.parent_id.as_deref();
+    }
+    false
 }

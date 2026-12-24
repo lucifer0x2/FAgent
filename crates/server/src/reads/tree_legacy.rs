@@ -144,7 +144,14 @@ pub(super) fn read(
         entries.push(("nodes".into(), value));
     }
     if let (true, Some(frame)) = (context, root) {
-        entries.extend(notes::entries(s, &index, frame, &ordered, req.notes));
+        entries.extend(notes::entries(
+            s,
+            &index,
+            &expanded_index,
+            frame,
+            &ordered,
+            req.notes,
+        ));
     }
     let mut response = json!({"schemaVersion":1,"projectId":s.project_id,"revision":s.revision,"scope":root,"nodes":[],"limits":{"depth":req.depth,"nodes":req.limit.unwrap_or(200),"bytes":req.budget.unwrap_or(65536)}});
     if rows {
