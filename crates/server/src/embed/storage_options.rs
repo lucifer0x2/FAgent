@@ -12,7 +12,7 @@ pub enum StorageOptions {
     /// when another backend holds it).
     Sqlite { data_root: PathBuf },
     /// `data_root` holds only the `<slug>/inbox` directories that asset imports and batch
-    /// files read; nothing is created there.
+    /// files read; creating a project creates its directory.
     Postgres {
         config: PostgresConfig,
         data_root: PathBuf,

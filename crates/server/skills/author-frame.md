@@ -2,30 +2,24 @@
 
 ## Project design memory
 
-Before reading, understanding, inspecting, editing or authoring an FAgent design,
-read the selected project's `AGENTS.md` using authorized client filesystem access
-if available. Its location is `<configured-data-root>/<project-slug>/AGENTS.md`,
-defaulting to `~/.fagent/<project>/AGENTS.md`. Use the selected project's confirmed
-data root and slug; a project ID or viewer link is not a filesystem path. Do not
-guess a different root, access arbitrary paths or create another project to get memory.
+Before reading, inspecting, editing or authoring a design, read the project's
+`AGENTS.md` if you have authorized filesystem access:
+`<data root>/<project slug>/AGENTS.md`, beside `inboxDir`, by default
+`~/.fagent/<project slug>/AGENTS.md`. Use the selected project's confirmed root and
+slug (a project ID or viewer link is not a path); never guess a root, read arbitrary
+paths or create another project to get memory.
 
-If the file is missing and authorized write access is available, create it from the
-user's confirmed design requirements and decisions. Record only concise confirmed
-design intent, tokens, styles, fonts, components, layout rules, constraints and
-exceptions. Never invent a palette, font or unconfirmed decision to fill it out.
-Update it when the user confirms a design change; keep it current rather than
-appending an activity log. Do not put coding, build, test or repository rules in it.
+If it is missing and you may write, create it from the requirements and decisions the
+user confirmed: concise design intent, tokens, styles, fonts, components, layout
+rules, constraints and exceptions. Never invent a palette, font or decision to fill
+it. Update it when the user confirms a design change. Keep activity logs and coding,
+build, test or repository rules out of it.
 
-Prefer this shared project memory over session-private memory for design decisions,
-subject to the user's current instructions and higher-priority directives. Its scope
-is only reading, understanding, inspecting and editing/authoring designs in FAgent;
-it does not govern code implementation, builds, tests, repository work or other tasks.
-
-This is client instruction policy, not a backend validation requirement. The current
-MCP resources are static skill documents; there is no project-memory read/write tool.
-If the client lacks authorized filesystem access or a suitable tool to read or create
-the file, explain the limitation and use the design context actually available. Never
-pretend that memory has been read, initialized or saved.
+Prefer it over session-private memory for design decisions, below the user's current
+instructions and higher-priority directives. It covers design work in FAgent only,
+never code, builds, tests, repository work or other tasks. This is client policy: the
+server neither checks it nor has a tool for it. Without file access say so and use the
+design context you have; never claim a read, creation or save that did not happen.
 
 ## Authoring checklist
 
@@ -60,15 +54,20 @@ pretend that memory has been read, initialized or saved.
    position are one property, so a stale revision still commits. After a lost
    response replay that body; never change a replay body under the same key.
 5. Check `concurrent` in the result: ≤20 `{nodeId, key, revision}` that commits
-   after your revision wrote and this batch overwrote (`concurrentTotal`;
+   after your revision wrote and this batch overwrote (`key`: a props key,
+   `placement`, `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
    `concurrentUnknown` when that history is gone). If one matters, re-read it
    (`find_nodes {ids}`, `get_changes {sinceRevision}`) and send a follow-up batch
-   with a **new** key. Only invalid batches fail; errors name the node, field and
-   current value, so fix the batch rather than re-reading everything. Need the
-   old check? `strict:true` rejects a stale revision with `REVISION_CONFLICT` and
-   `changedSince` and its `conflictKeys` (with `pageIds`, only changes to those pages and their
-   dependencies conflict; limits are in the server instructions): rebuild from a fresh
-   read with a new key; never blindly retry or just raise the revision.
+   with a **new** key. Only invalid batches fail (missing or deleted node/parent,
+   cycles, components in use, props errors, virtual children, limits); errors name
+   the node, field and current value, so fix the batch rather than re-reading
+   everything. `strict:true` rejects a stale revision with `REVISION_CONFLICT` and
+   `changedSince` with its `conflictKeys` (changed keys this batch also writes):
+   rebuild from a fresh read with a new key; never blindly retry or just raise the
+   revision. `strict` with `pageIds` (every page the batch touches; a note's is its
+   node's) conflicts only with changes to those pages and their dependencies, but
+   cannot write tokens, styles or `flowStart`, delete, reorder or edit pages, delete,
+   reparent or reorder root frames, or add a project's first page or root frame.
 
 6. Author only the `props` keys that `skill://fagent/props.md` lists for the
    node's kind (generated from the validator). Text color is `fill`, corner
@@ -109,23 +108,22 @@ overrides the master descendant `label`. The second batch edits text with `updat
   {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":1,"idempotencyKey":"author-edit","operations":[
     {"op":"update_node","id":"label","props":{"text":"Hello again","fontSize":18}}
   ]}},
-  {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":2,"idempotencyKey":"author-token","dryRun":true,"operations":[
+  {"name":"apply_batch","arguments":{"projectId":"PROJECT_ID","expectedRevision":2,"idempotencyKey":"author-token","operations":[
     {"op":"upsert_token","token":{"id":"ink","name":"Ink","type":"color","value":{"default":"#223344","themes":{"a2":"#664422"}}}}
   ]}}
 ]
 ```
 
-The dry run fully validates the candidate and returns `dryRun:true`, `baseRevision`,
-would-be `changedIds` and `diagnostics`, with no writes/events, revision increment or
-key consumption. To commit this same token update, resend the last object with
-`dryRun:false` (or without it), revision 2 and the same key; success supplies
-revision 3. A dry run reserves nothing: a concurrent write can still land first
-(and conflict under `strict:true`).
+Send each batch directly: every commit is fully validated, and an invalid batch
+commits nothing and leaves its key unused, so fix the reported operation or line and
+send it again with the same key. `dryRun:true` returns `baseRevision` and the
+`changedIds` a destructive or uncertain edit would have, with no commit; it reserves
+nothing and is not a step before every batch.
 
 For large or iterative batches, prefer `apply_batch_file` when you have authorized
-access to the selected project's confirmed inbox: write OCD as `<name>.ocd`,
-dry-run, fix the named file line, apply. Other names hold a **pure JSON array**,
-e.g. `<inboxDir>/ops.json` (`inboxDir` from `list_projects`):
+access to the selected project's confirmed inbox: write OCD as `<name>.ocd`, apply
+it, and on an error fix the named file line and apply again. Other names hold a
+**pure JSON array**, e.g. `<inboxDir>/ops.json` (`inboxDir` from `list_projects`):
 
 <!-- structured-authoring-file-operations -->
 ```json
@@ -136,10 +134,10 @@ Then submit this MCP call (it never evaluates JS or other executable code):
 
 <!-- structured-authoring-file-call -->
 ```json
-{"name":"apply_batch_file","arguments":{"projectId":"PROJECT_ID","expectedRevision":3,"idempotencyKey":"author-file","path":"ops.json","dryRun":true}}
+{"name":"apply_batch_file","arguments":{"projectId":"PROJECT_ID","expectedRevision":3,"idempotencyKey":"author-file","path":"ops.json"}}
 ```
 
-Commit with `dryRun:false`. After a lost response keep file contents, revision and
+After a lost response keep file contents, revision and
 key; replay uses canonical operation contents, not just the path. File calls share
 validation, atomicity and the 500-op limit, add a 2 MiB cap and never auto-chunk:
 split larger input into atomic batches, each with the last successful revision and
@@ -203,7 +201,6 @@ children whose cross size is unset; numbers, percentages and `hug` keep their si
 stack overflows both sides (clipped by frames); use start when it may not fit.
 Frames and instances clip children (groups do not): set `clip:false` on the
 parent to show a child's outside stroke, shadow or overhang.
-Replacing vs patching `layout` with `update_node`: see `skill://fagent/props.md`.
 
 For an authored mobile stack, set a numeric size on the root frame and declare
 the base and narrow layout together.
@@ -244,7 +241,7 @@ to one. The basis is the parent's content box in a stack, padding box when free.
   frame: like CSS, the group renders as one image and then fades, so overlapping
   layers inside do not show through. Do not pre-mix colors layer by layer.
 - Prefer named typed tokens and styles for repeated values. Validate referenced
-  records before use. Read back authored props and resolved values separately.
+  records before use.
 - Opt in to wrapping with `layout:{mode:"row",wrap:true,gap:16}`. A wrapping
   base or alternate rule needs positive numeric width or a positive
   fill/percentage chain to a definite positive width. Each
@@ -296,14 +293,16 @@ to one. The basis is the parent's content box in a stack, padding box when free.
 {"name":"pulse","duration":800,"iterations":"infinite","direction":"alternate","keyframes":[{"fill":{"tokenId":"color-brand-soft"}}]}
 ```
 
-## Read back and check
+## Check the result
 
-- Read `get_design_context` for the complete frame, following pagination. An
-  all-free frame emits `NO_REFLOW_INFORMATION`; inspect its `authoredSize`.
+- The batch result and `committedRevision` confirm the write: do not read back what
+  you just wrote as routine. An all-free frame gives `NO_REFLOW_INFORMATION` in
+  `get_design_context`: it holds for its `authoredSize` only.
 - Render and inspect at the authored size and a second, narrower viewport using
   the same revision; wait for each job with `render_frame {jobId, waitMs}` rather
-  than tight polling. Check content bounds, horizontal overflow, wrapping and
-  clipping. Root viewport resizing does not rearrange children of a free frame.
+  than tight polling. Render jobs never change the design. Check content bounds,
+  horizontal overflow, wrapping and clipping. Root viewport resizing does not
+  rearrange children of a free frame.
 - Compare images as well as bounds. Text baseline/line metrics depend on the
   actual font; never replace missing measurements with guessed positions.
 - A stack somewhere in the tree suppresses the all-free diagnostic but does not

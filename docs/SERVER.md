@@ -350,7 +350,7 @@ nodes). `get_changes` reads the database; a past revision (Task 39) rewinds the 
 asset readiness, so a binary deleted directly in the database stays "ready" for a resident
 project until it is reloaded (TTL, import, restart).
 
-Start with `create_project`, then `apply_batch`, and read `get_outline` before requesting a scoped `get_subtree` or `get_design_context`. Use `find_nodes` to locate a node by name, text, kind, ID or parent in one call; `get_outline {nodeId:<page>, depth:1}` or `find_nodes {parentId:<page>, kinds:["frame"]}` lists a page's root frames in one call; add `properties:["x","y","width","height"]` to the outline to get those authored props on each entry as `props` (the outline carries no props without `properties`). Text requires explicit font/style properties as described by storage validation; the bundled font ID is `font_bundled`. Mutations require a stable `idempotencyKey` and ordered operations; send `expectedRevision` from the read the batch is based on (see "`apply_batch` concurrency" above). Retry exactly the original body after a lost response. A changed body with the same key receives `IDEMPOTENCY_KEY_REUSED`; with `strict:true`, a stale revision with a new key receives `REVISION_CONFLICT` and `currentRevision`, plus `changedSince` (see "Changes since a revision" below). `apply_batch` takes JSON `operations`, OCD `source` (`skill://fagent/ocd.md`), or both: the compiled source runs first in the same atomic batch, within the 500-operation and 2 MiB limits, and the result lists generated node IDs as `autoIds` (`{"<line>":"<id>"}`). `update_node` sets top-level props; with `merge:true` its `props` are a JSON merge patch (RFC 7386: objects merge, `null` deletes, other values replace; an object holding `tokenId`, `styleId` or `type` replaces as one value).
+Start with `create_project`, then `apply_batch`, and read `get_outline` before requesting a scoped `get_subtree` or `get_design_context`. Use `find_nodes` to locate a node by name, text, kind, ID or parent in one call; `get_outline {nodeId:<page>, depth:1}` or `find_nodes {parentId:<page>, kinds:["frame"]}` lists a page's root frames in one call; add `properties:["x","y","width","height"]` to the outline to get those authored props on each entry as `props` (the outline carries no props without `properties`). Text requires explicit font/style properties as described by storage validation; the bundled font ID is `font_bundled`. Mutations require a stable `idempotencyKey` and ordered operations; send `expectedRevision` from the read the batch is based on (see "`apply_batch` concurrency" above). Retry exactly the original body after a lost response. A changed body with the same key receives `IDEMPOTENCY_KEY_REUSED`; with `strict:true`, a stale revision with a new key receives `REVISION_CONFLICT` and `currentRevision`, plus `changedSince` (see "Changes since a revision" below). `apply_batch` takes JSON `operations`, OCD `source` (`skill://fagent/ocd.md`), or both: the compiled source runs first in the same atomic batch, within the 500-operation and 2 MiB limits, and the result lists up to 20 generated node IDs as `autoIds` (`{"<line>":"<id>"}`); above 20 it has only their number, `autoIdCount`, so give a node to edit later an explicit `#id` or look it up with `find_nodes`. `update_node` sets top-level props; with `merge:true` its `props` are a JSON merge patch (RFC 7386: objects merge, `null` deletes, other values replace; an object holding `tokenId`, `styleId` or `type` replaces as one value).
 
 ### Batch files and multi-asset imports
 
@@ -358,22 +358,26 @@ Every MCP write is a round trip, so large or iterative work should move its payl
 the project's inbox (`<data-root>/<slug>/inbox`) instead of the conversation.
 Over MCP only, `list_projects` and `create_project` add each project's absolute, canonical
 `inboxDir` when an inbox root is configured (SQLite data root, or PostgreSQL `--data-root`);
-SQLite `create_project` creates it; with PostgreSQL the server never does, so the client
-creates the directory before writing. The HTTP
-API and the public viewer listener never return it.
+creating a project creates the directory on both engines. If that fails (a read-only root) the
+project is still created and `create_project` returns no `inboxDir`. `list_projects` creates
+nothing, so a client creates the directory if it is absent (a PostgreSQL project from before
+this). The HTTP API and the public viewer listener never return it.
 `apply_batch_file {projectId, idempotencyKey, path, expectedRevision?, strict?, pageIds?, dryRun?}`
 reads one file from that inbox: `path` is inbox-relative or absolute inside the inbox;
 traversal, symlinks and special files are rejected (`PATH_REJECTED`), and the file is capped
 at 2 MiB. A name ending in `.ocd` (any case) is read as UTF-8 OCD source (a leading BOM is
 ignored) and handled exactly like inline `source`: `SOURCE_PARSE_FAILED` and errors on a
-compiled operation carry the file's `line`/`column`, and results list `autoIds`. Every other
+compiled operation carry the file's `line`/`column`, and results list `autoIds` or `autoIdCount`. Every other
 name is read as a pure JSON operation array (1–500 operations), as before; there is no
 extension allow-list, so existing `ops.json`-style callers are unchanged. The idempotency hash
 covers the canonical request (for `.ocd`, the compiled operations), never the filename: the same
 key with the same content replays, with changed operations it returns
 `IDEMPOTENCY_KEY_REUSED`; an edit that compiles to identical operations (a comment) replays.
-The recommended loop is: write the file, call with `dryRun:true`, fix the reported line in
-the file, then call again without `dryRun`. Storage-level `read_batch_file_operations` stays
+The recommended loop is: write the file, call the tool, and on an error fix the reported line
+and call again. A dry run is not part of it: it runs the same validation as the commit, and an
+invalid batch commits nothing and leaves its idempotency key unused on both engines.
+`dryRun:true` is for seeing which IDs a destructive or uncertain edit would change; its
+`diagnostics` is always empty. Storage-level `read_batch_file_operations` stays
 JSON-only. Both engines read the same inbox: SQLite under its data root, PostgreSQL under
 `--data-root` / `FAGENT_DATA_ROOT` (`Storage::with_inbox_root`), with identical request
 checks, containment, cap and parsing; only a `Storage` built without an inbox root returns

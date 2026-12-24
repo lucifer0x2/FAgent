@@ -11,6 +11,7 @@ use axum::{
 use fagent_storage::{PrivacyStatus, ProjectMeta};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,9 +68,9 @@ pub(crate) async fn list(state: &AppState, query: List, public_only: bool) -> Re
 }
 
 /// Local MCP only: adds each project's absolute `inboxDir` (`<inbox root>/<slug>/inbox`) when
-/// an inbox root is configured, so clients need not guess the data root. Nothing creates the
-/// directory here (only SQLite project creation does); the client creates it if absent. HTTP and
-/// the public viewer never call this.
+/// an inbox root is configured, so clients need not guess the data root. Listing creates nothing:
+/// `create` made the directory, and the client creates it if absent (a project older than that,
+/// or a root that was not writable then). HTTP and the public viewer never call this.
 pub(crate) fn with_inbox_dirs(state: &AppState, projects: &mut [Value]) {
     let Some(root) = state.store.inbox_root() else {
         return;
@@ -84,15 +85,29 @@ pub(crate) fn with_inbox_dirs(state: &AppState, projects: &mut [Value]) {
     }
 }
 
-pub(crate) async fn create(state: &AppState, request: Create) -> Result<ProjectMeta> {
-    let meta = state
+/// The new project and the inbox directory created with it, for every engine; no directory
+/// without an inbox root or when it cannot be created, which does not fail the project.
+async fn create(state: &AppState, request: Create) -> Result<(ProjectMeta, Option<PathBuf>)> {
+    let (meta, inbox) = state
         .db(move |store| {
             let project = store.create_project(&request.slug, &request.name)?;
-            store.project_meta(project.id())
+            let meta = store.project_meta(project.id())?;
+            let inbox = store.create_inbox(&meta.slug);
+            Ok((meta, inbox))
         })
         .await?;
     let _ = state.events.send(workspace_events::project_created(&meta));
-    Ok(meta)
+    Ok((meta, inbox))
+}
+
+/// Local MCP only: the new project with the `inboxDir` that was created for it.
+pub(crate) async fn create_mcp(state: &AppState, request: Create) -> Result<Value> {
+    let (meta, inbox) = create(state, request).await?;
+    let mut project = json!(meta);
+    if let Some(dir) = inbox.as_ref().and_then(|dir| dir.to_str()) {
+        project["inboxDir"] = json!(dir);
+    }
+    Ok(project)
 }
 
 pub(crate) async fn update(state: &AppState, request: Update) -> Result<ProjectMeta> {
@@ -123,7 +138,8 @@ pub(crate) async fn create_http(
     body: std::result::Result<Json<Create>, JsonRejection>,
 ) -> Result<Json<ProjectMeta>> {
     let Json(request) = body.map_err(|_| ApiError::invalid("Invalid project body"))?;
-    Ok(Json(create(&state, request).await?))
+    let (meta, _) = create(&state, request).await?;
+    Ok(Json(meta))
 }
 
 pub(crate) async fn get_http(

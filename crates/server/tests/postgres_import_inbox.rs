@@ -19,8 +19,14 @@ async fn postgres_imports_inbox_paths_and_replays_them_as_base64() {
         .call("create_project", json!({"slug":slug,"name":"Inbox"}))
         .await;
     let id = created["projectId"].as_str().unwrap().to_owned();
-    let inbox = root.path().join(&slug).join("inbox");
-    std::fs::create_dir_all(&inbox).unwrap();
+    // The inbox exists right after create_project: the client only copies the file.
+    let inbox = root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(&slug)
+        .join("inbox");
+    assert_eq!(created["inboxDir"], inbox.to_str().unwrap(), "{created}");
     std::fs::write(inbox.join("lato.ttf"), FONT).unwrap();
     let font = json!({"id":"lato","family":"Lato","weight":400,"style":"normal"});
     let args = |source: serde_json::Value| {
@@ -54,6 +60,56 @@ async fn postgres_imports_inbox_paths_and_replays_them_as_base64() {
         )
         .await;
     assert_eq!(mismatch["error"]["field"], "mediaType", "{mismatch}");
+}
+
+/// Symlinks below the root are never followed, neither to create the inbox nor to read from
+/// it, and a root that cannot be written still creates the project, without an `inboxDir`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
+async fn postgres_creates_projects_without_an_inbox_when_it_cannot_make_one() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let server = Server::start_with_inbox(Some(root.path().into())).await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let create = |name: &str| {
+        let slug = format!("{name}-{suffix}");
+        let args = json!({"slug":slug,"name":name});
+        (slug, args)
+    };
+
+    let (slug, args) = create("linked");
+    symlink(outside.path(), root.path().join(&slug)).unwrap();
+    let linked = server.call("create_project", args).await;
+    assert!(linked["projectId"].is_string(), "{linked}");
+    assert!(linked.get("inboxDir").is_none(), "{linked}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    let (slug, args) = create("file");
+    let created = server.call("create_project", args).await;
+    let secret = outside.path().join("lato.ttf");
+    std::fs::write(&secret, FONT).unwrap();
+    symlink(&secret, root.path().join(&slug).join("inbox/lato.ttf")).unwrap();
+    let import = json!({"projectId":created["projectId"],"expectedRevision":0,"idempotencyKey":"link",
+        "mediaType":"font/ttf","path":"lato.ttf",
+        "font":{"id":"lato","family":"Lato","weight":400,"style":"normal"}});
+    let rejected = server.call("import_asset", import).await;
+    assert_eq!(rejected["error"]["code"], "PATH_REJECTED", "{rejected}");
+
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let (slug, args) = create("readonly");
+    let readonly = server.call("create_project", args).await;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(readonly["projectId"].is_string(), "{readonly}");
+    // A process that ignores permissions (root) still creates the directory.
+    assert_eq!(
+        readonly.get("inboxDir").is_some(),
+        root.path().join(&slug).exists(),
+        "{readonly}"
+    );
+    let listed = server.call("list_projects", json!({"limit":100})).await;
+    assert!(listed.to_string().contains(&slug), "{listed}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

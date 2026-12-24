@@ -121,11 +121,7 @@ fn open(root: &Path, project: &Path, input: &str, purpose: Purpose) -> Result<Fi
     }
     // Start from the canonical data root, then anchor every lookup to an already
     // opened directory descriptor. Neither inbox nor intermediate dirs are created.
-    let root_name = CString::new(root.as_os_str().as_bytes()).map_err(|_| rejected())?;
-    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-    // SAFETY: CString is NUL terminated; successful fd ownership is transferred once.
-    let fd = unsafe { libc::open(root_name.as_ptr(), flags | libc::O_DIRECTORY) };
-    let mut directory = checked_fd(fd, purpose)?;
+    let mut directory = open_root(root, purpose)?;
     let slug = project.file_name().ok_or_else(rejected)?;
     directory = child(&directory, slug, true, purpose)?;
     directory = child(&directory, std::ffi::OsStr::new("inbox"), true, purpose)?;
@@ -134,6 +130,39 @@ fn open(root: &Path, project: &Path, input: &str, purpose: Purpose) -> Result<Fi
         directory = child(&directory, component.as_os_str(), is_dir, purpose)?;
     }
     Ok(directory)
+}
+
+/// Creates `<root>/<slug>/inbox` below an existing canonical `root`; directories that are
+/// already there stay as they are. Each level is created and opened relative to its parent's
+/// descriptor without following symlinks, so a symlinked project or inbox is an error.
+#[cfg(unix)]
+pub(crate) fn create(root: &Path, slug: &str) -> Result<()> {
+    let purpose = Purpose::Batch;
+    let mut directory = open_root(root, purpose)?;
+    for name in [slug, "inbox"] {
+        let path = CString::new(name).map_err(|_| purpose.rejected())?;
+        // SAFETY: the directory fd is live, and CString is NUL terminated. The mode is the
+        // one `fs::create_dir` uses, reduced by the umask.
+        let status = unsafe { libc::mkdirat(directory.as_raw_fd(), path.as_ptr(), 0o777) };
+        if status < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error.into());
+            }
+        }
+        directory = child(&directory, std::ffi::OsStr::new(name), true, purpose)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_root(root: &Path, purpose: Purpose) -> Result<File> {
+    let name = CString::new(root.as_os_str().as_bytes()).map_err(|_| purpose.rejected())?;
+    let flags =
+        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_DIRECTORY;
+    // SAFETY: CString is NUL terminated; successful fd ownership is transferred once.
+    let fd = unsafe { libc::open(name.as_ptr(), flags) };
+    checked_fd(fd, purpose)
 }
 
 #[cfg(unix)]
@@ -180,6 +209,14 @@ fn checked_fd(fd: libc::c_int, purpose: Purpose) -> Result<File> {
     }
     // SAFETY: fd is a newly opened descriptor, uniquely owned by the returned File.
     Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn create(_: &Path, _: &str) -> Result<()> {
+    Err(StorageError::new(
+        "UNSUPPORTED_PLATFORM",
+        "Secure project inboxes require Unix",
+    ))
 }
 
 #[cfg(not(unix))]

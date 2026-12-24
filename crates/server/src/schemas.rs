@@ -82,7 +82,7 @@ fn build() -> Vec<Tool> {
     );
     add(
         "create_project",
-        "Create an empty private project (inboxDir as in list_projects).".into(),
+        "Create an empty private project and its inbox (inboxDir as in list_projects).".into(),
         object(
             json!({"slug":{"type":"string","pattern":"^[a-z0-9]+(-[a-z0-9]+)*$","minLength":1,"maxLength":64},"name":text(256)}),
             &["slug", "name"],
