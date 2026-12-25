@@ -79,7 +79,11 @@ impl Resources {
     pub(crate) fn forget_beyond(&mut self, bytes: usize) {
         let recent = self.fonts.values().map(|font| font.shaped.recent_bytes());
         if recent.sum::<usize>() > bytes {
-            self.fonts.values_mut().for_each(|font| font.shaped.age());
+            for font in self.fonts.values_mut() {
+                font.shaped.age();
+                // Sizes come with lines, and one that is still drawn is quickly made again.
+                font.sizes.clear();
+            }
         }
     }
 
@@ -105,6 +109,11 @@ impl Font {
     #[cfg(test)]
     pub(crate) fn shaped_bytes(&self) -> usize {
         self.shaped.bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sizes(&self) -> usize {
+        self.sizes.len()
     }
 
     pub(crate) fn run(&mut self, text: &str, size: f32, spacing: f32) -> Option<Arc<Run>> {
