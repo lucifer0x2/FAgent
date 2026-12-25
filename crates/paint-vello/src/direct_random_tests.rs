@@ -275,7 +275,9 @@ fn apart(a: &[u8], b: &[u8]) -> impl Iterator<Item = u8> {
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
         // The last ones were off once.
-        return (0..150).chain([5250, 15615, 38650, 85421]).collect();
+        return (0..150)
+            .chain([5250, 15615, 38650, 85421, 196447, 258699])
+            .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
     (from.parse().unwrap()..to.parse().unwrap()).collect()

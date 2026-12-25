@@ -86,7 +86,9 @@ impl Encoder<'_> {
     pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
         let n = &self.nodes[i];
         let inset = n.shadow.iter().any(|s| s.inset);
-        let layered = inset && self.has_filter(i);
+        // The cells of a placeholder's label meet: they are one part only in a layer.
+        let missing = direct::is_missing(n, self.resources);
+        let layered = missing || inset && self.has_filter(i);
         self.cut(p, i, layered, |e| e.own_extent(n))
     }
 

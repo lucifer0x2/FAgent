@@ -49,7 +49,7 @@ impl Part {
     /// It may be fainter in places than its alpha says.
     pub fn uneven(self) -> Self {
         Self {
-            steps: rounding(0.0),
+            steps: UNEVEN,
             ..self
         }
     }
@@ -89,19 +89,24 @@ impl Part {
     }
 }
 
-/// What a part of `alpha` rounds away, up to half a step in a layer and half a step without one.
+/// What a part of `alpha` rounds away: up to half a step without a layer, and up to a whole one in
+/// a layer, where color and alpha round on their own.
 ///
 /// Many faint parts do so in the same direction, and all of it adds up. Stronger ones change the
-/// pixel by more than a step, so that they round up as often as down; half of it is an estimate,
-/// which the random designs of `direct_random_tests` have to confirm.
-pub(super) fn rounding(alpha: f64) -> f64 {
+/// pixel by more than a step, so that they round up as often as down. What is counted for them, and
+/// for parts whose strength changes from pixel to pixel ([`UNEVEN`]), is an estimate, which the
+/// random designs of `direct_random_tests` have to confirm.
+fn rounding(alpha: f64) -> f64 {
     const FAINT: f64 = 0.25;
     if alpha < FAINT {
-        1.0
+        1.5
     } else {
         0.5
     }
 }
+
+/// [`rounding`] of a part that is faint in places.
+const UNEVEN: f64 = 1.0;
 
 /// How far from the straight edges of a box its round corners reach inside.
 fn rim(radius: f64) -> f64 {
@@ -507,10 +512,10 @@ mod tests {
             Rect::new(30.0, 0.0, 40.0, 10.0),
         ];
         let part = |area| Part::solid(area, 0.1);
-        assert_eq!(anywhere(&boxes.map(part), 0.5), 3.0);
+        assert_eq!(anywhere(&boxes.map(part), 0.5), 4.5);
         // The same turned, which is swept the other way.
         let turned = boxes.map(|r| part(Rect::new(r.y0, 5.0 * r.x0, r.y1, 5.0 * r.x1)));
-        assert_eq!(anywhere(&turned, 0.5), 3.0);
+        assert_eq!(anywhere(&turned, 0.5), 4.5);
         // Opaque ones round where their edges meet.
         let opaque = |area| Part::filled(area, 0.0, 1.0);
         assert_eq!(anywhere(&boxes.map(opaque), 0.5), 1.0);
