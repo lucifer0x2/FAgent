@@ -85,7 +85,7 @@ pub trait Painter {
 }
 
 macro_rules! vello_painter {
-    ($ty:ty) => {
+    ($ty:ty $(, $more:item)*) => {
         impl Painter for $ty {
             fn set_transform(&mut self, transform: Affine) {
                 <$ty>::set_transform(self, transform);
@@ -136,6 +136,7 @@ macro_rules! vello_painter {
             fn pop_layer(&mut self) {
                 <$ty>::pop_layer(self);
             }
+            $($more)*
         }
     };
 }
@@ -143,4 +144,16 @@ macro_rules! vello_painter {
 #[cfg(feature = "cpu")]
 vello_painter!(vello_cpu::RenderContext);
 #[cfg(feature = "gpu")]
-vello_painter!(vello_gpu::Scene);
+vello_painter!(
+    vello_gpu::Scene,
+    fn fill_outlines(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        let run: Arc<dyn vello_gpu::PathRun> = outlines.clone();
+        self.fill_path_run(&run, camera, origin.into(), (scale, -scale).into());
+    }
+);

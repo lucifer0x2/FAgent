@@ -4,7 +4,7 @@
 
 /// `vello_gpu` computes coverage in cells of this side. Patches start on them, so a patch gets
 /// the pixels the whole board would have there.
-const CELL: i32 = 4;
+pub(super) const CELL: i32 = 4;
 
 /// Patches reach this far at least, so a slow pan draws one now and then instead of a sliver in
 /// every frame.
@@ -24,23 +24,6 @@ impl Patch {
 
     fn area(self) -> i64 {
         i64::from(self.x.1 - self.x.0) * i64::from(self.y.1 - self.y.0)
-    }
-
-    /// The two halves of its longer side, unless it is as small as parts get.
-    pub fn halves(self) -> Option<[Self; 2]> {
-        const SMALLEST: i32 = 256;
-        let half = |(from, to): (i32, i32)| {
-            let middle = from + up((to - from) / 2, CELL);
-            [(from, middle), (middle, to)]
-        };
-        let (width, height) = (self.x.1 - self.x.0, self.y.1 - self.y.0);
-        if width.max(height) <= SMALLEST {
-            None
-        } else if width >= height {
-            Some(half(self.x).map(|x| Self { x, ..self }))
-        } else {
-            Some(half(self.y).map(|y| Self { y, ..self }))
-        }
     }
 
     fn and(self, other: Self) -> Self {

@@ -12,7 +12,12 @@ use support::Server;
 
 async fn server() -> (tempfile::TempDir, Arc<Server>, String) {
     let workspace = fake_worker::workspace();
-    let s = Server::configured(|c| c.workspace = workspace.path().into()).await;
+    let s = Server::configured(|c| {
+        c.workspace = workspace.path().into();
+        // Longer than a preview waits.
+        c.job_timeout = Duration::from_secs(12);
+    })
+    .await;
     let p = s.project().await;
     (workspace, Arc::new(s), p)
 }
@@ -79,7 +84,8 @@ async fn a_picture_shows_its_commit_when_another_lands_while_it_renders() {
     );
 }
 
-/// The wait is bounded, and what is not ready is named so the agent can ask for it.
+/// The wait is bounded, and what is not ready is named so the agent can ask for it: at the
+/// committed revision, never a later one.
 #[tokio::test]
 async fn frames_that_take_too_long_are_pending_and_the_commit_stands() {
     let (_dir, s, p) = server().await;
@@ -94,6 +100,17 @@ async fn frames_that_take_too_long_are_pending_and_the_commit_stands() {
     assert!(image.is_some());
     let outline = s.call("get_outline", json!({"projectId":p})).await;
     assert_eq!(outline["revision"], 1);
+
+    // As the authoring guide says, once the frame that hangs has timed out.
+    let revision = &done["preview"]["revision"];
+    let ask = json!({"projectId":p,"nodeIds":["late"],"preview":256,"revision":revision});
+    let late = s.call("export_nodes", ask.clone()).await;
+    assert_eq!(late["preview"]["nodeIds"], json!(["late"]), "{late}");
+    assert_eq!(late["revision"], 1);
+    let resize = json!([{"op":"update_node","id":"late","props":{"width":30}}]);
+    s.batch(&p, 1, "later", resize).await;
+    let refused = s.call("export_nodes", ask).await;
+    assert_eq!(refused["error"]["code"], "REVISION_UNAVAILABLE");
 }
 
 /// Five other renders and the first four frames fill the queue, so the last four are refused

@@ -4,6 +4,7 @@
 pub(crate) mod batch;
 mod frames;
 mod plan;
+mod renders;
 use crate::{
     error::{ApiError, Result},
     text_diagnostics::{report_shown, Warnings},
@@ -26,6 +27,19 @@ const STEP: f64 = 0.75;
 const BACKGROUND: [u8; 3] = [128, 128, 128];
 /// One preview is drawn at a time, so concurrent calls do not add up their sheets.
 static LANE: Semaphore = Semaphore::const_new(1);
+
+/// The right to draw the next preview. Whoever waits for it holds no PNG yet: they are fetched
+/// only in the turn, so any number of waiting calls adds nothing.
+pub(crate) struct Turn {
+    _lane: SemaphorePermit<'static>,
+}
+
+pub(crate) async fn turn() -> Turn {
+    let lane = LANE.acquire().await;
+    Turn {
+        _lane: lane.expect("the lane is never closed"),
+    }
+}
 
 /// A node and the PNGs it can be drawn from, at least one.
 pub(crate) struct Picture {
@@ -50,7 +64,7 @@ pub(crate) fn result(answer: Value, png: Option<Vec<u8>>) -> CallToolResult {
 }
 
 /// `pictures`, at least one, left to right with the longest edge at most `edge`.
-pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
+pub(crate) async fn draw(turn: Turn, pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
     let sizes: Vec<Vec<File>> = pictures
         .iter()
         .map(|p| p.files.iter().map(|(size, _)| *size).collect())
@@ -68,8 +82,7 @@ pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
         .map(|(mut picture, place)| picture.files.swap_remove(place.file).1)
         .collect();
 
-    let lane = LANE.acquire().await.map_err(|_| failed())?;
-    let mut sheet = (Sheet::new(plan.width, plan.height), lane);
+    let mut sheet = (Sheet::new(plan.width, plan.height), turn);
     for (file, place) in files.into_iter().zip(&plan.places) {
         let cell = place.cell;
         sheet = blocking(sheet, move |sheet| sheet.draw_png(&file, cell))
@@ -91,9 +104,9 @@ pub(crate) async fn draw(pictures: Vec<Picture>, edge: u32) -> Result<Preview> {
     })
 }
 
-type Held = (Sheet, SemaphorePermit<'static>);
+type Held = (Sheet, Turn);
 
-/// Runs one step off the async threads. The step owns the sheet and the lane, so both are
+/// Runs one step off the async threads. The step owns the sheet and the turn, so both are
 /// released only when it ends, even if the call is dropped meanwhile.
 async fn blocking<T: Send + 'static>(
     mut held: Held,

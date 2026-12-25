@@ -1,6 +1,6 @@
 //! FB-36/FB-47 severity policy: authored ancestor clips and small glyph ink overhang are info;
 //! default clips, the text's own clip, advance overflow and larger ink stay warnings.
-use super::{append, overflow_items, page_overflow, reported, REPORTED};
+use super::{append, overflow::of_picture, overflow_items, page_overflow, reported, REPORTED};
 use serde_json::{json, Value};
 
 /// A 1400-high column (default clip) holding a 900-high overlay and a fitting label in it.
@@ -190,4 +190,40 @@ fn records_and_pages_count_both_item_codes() {
     let meta = page_overflow(&mut stored, REPORTED, REPORTED).unwrap();
     assert_eq!(meta["total"], REPORTED + 1);
     assert_eq!(overflow_items(&stored), 1);
+}
+
+/// A picture has no ancestors of its node, and its edge cuts what passes it by more than the
+/// ink overhang that is only info; a clip of the node itself stays strict.
+#[test]
+fn a_picture_is_cut_by_its_own_edge_and_not_by_what_is_around_its_node() {
+    let found = |scene: &Value, root: &str| -> Vec<Value> {
+        let told = |d: &Value| json!([d["code"], d["severity"], d["examples"][0]["clipNodeIds"]]);
+        of_picture(scene, root, &[]).iter().map(told).collect()
+    };
+    let cut = |by: Value| vec![json!(["TEXT_CONTENT_OUTSIDE_BOX", "warning", by])];
+    // Cut by the overlay in the frame; alone it is whole.
+    let scene = overlay(false, 1000.);
+    assert_eq!(found(&scene, "column"), cut(json!(["overlay"])));
+    assert_eq!(found(&scene, "overlay"), cut(json!(["overlay"])));
+    assert!(found(&scene, "label").is_empty());
+    // Invisible in the frame, and still what the picture shows.
+    let mut unseen = overlay(false, 1000.);
+    unseen["nodes"][0]["opacity"] = json!(0);
+    assert!(found(&unseen, "column").is_empty());
+    assert_eq!(found(&unseen, "overlay"), cut(json!(["overlay"])));
+
+    // The group does not clip: nothing in the frame, but its picture ends at its edge.
+    let mut group = glyph(16., 0.);
+    group["nodes"][0]["bounds"]["width"] = json!(60);
+    assert!(items(group.clone()).is_empty());
+    assert_eq!(found(&group, "group"), cut(json!(["group"])));
+    // An overhang of 1.14 px of ink past the edge is info; past a clip there it is not.
+    let mut flush = glyph(16., -1.14);
+    flush["nodes"][0]["bounds"]["x"] = json!(20);
+    let info = json!(["TEXT_CONTENT_OUTSIDE_BOX", "info", []]);
+    for root in ["group", "label"] {
+        assert_eq!(found(&flush, root), std::slice::from_ref(&info));
+    }
+    flush["nodes"][0]["clip"] = json!(true);
+    assert_eq!(found(&flush, "group"), cut(json!(["group"])));
 }

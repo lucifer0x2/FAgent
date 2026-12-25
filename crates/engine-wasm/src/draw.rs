@@ -226,6 +226,7 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         ..DrawStats::default()
     };
     let (frames, paint) = model.frames_and_paint();
+    paint.start_picture();
     for frame in frames {
         let place = &frame.placement;
         let at = camera * Affine::translate((place.x, place.y));

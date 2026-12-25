@@ -132,6 +132,65 @@ fn use_keys_must_be_instance_props_or_master_descendants() {
     );
 }
 
+/// A page of a long source goes on under `@in`: what it adds to a master of the same source is
+/// a descendant like any other, of each master around it.
+#[test]
+fn nodes_added_to_a_master_under_in_are_its_descendants() {
+    let source = "page#p\n  comp#card 10x10\n    comp#head 5x5\n      text#a \"x\"\n\
+        @in head\n  frame#box 1x1\n@in box\n  text#b \"x\"\n\
+        @in p\n  use#u card b=\"1\" box.fill=#fff a=\"2\"\n  use#v head b=\"3\"\n";
+    let last = ops(source).pop().unwrap();
+    assert_eq!(last["props"]["overrides"], json!({"b":{"text":"3"}}));
+    let e = error(&format!("{source}  use#w head c=\"4\"\n"));
+    assert_eq!((e.line, e.column), (12, 14), "{}", e.message);
+    // `@in` another node leaves the master above it.
+    let e = error("page#p\n  comp#m 1x1\n    text#a \"x\"\n    @in q\n      text#b \"x\"\n  use#u m b=\"y\"\n");
+    assert_eq!((e.line, e.column), (6, 11), "{}", e.message);
+    // Only the first part of the master is here, so storage checks the target.
+    let page = "@in head\n  text#b \"x\"\n@in p\n  use#v head a=\"1\"\n";
+    assert_eq!(ops(page)[1]["props"]["overrides"]["a"]["text"], "1");
+}
+
+/// What a move or a copy brings to a master of the source is not known here, so storage checks
+/// the targets.
+#[test]
+fn a_master_that_a_node_joined_takes_any_target() {
+    let master = "page#p\n  comp#m 10x10\n    frame#box 5x5\n";
+    for joined in [
+        "@move b m",
+        "@move b box",
+        "@dup b copy- m",
+        "@dup box copy-",
+    ] {
+        let source =
+            format!("{master}{joined}\n@in m\n  rect#a 1x1\n@in p\n  use#u m b.fill=#fff\n");
+        let last = ops(&source).pop().unwrap();
+        let overrides = json!({"b":{"fill":"#fff"}});
+        assert_eq!(last["props"]["overrides"], overrides, "{joined}");
+    }
+    // Elsewhere it changes nothing.
+    let e = error(&format!(
+        "{master}@move b p\n@in p\n  use#u m b.fill=#fff\n"
+    ));
+    assert_eq!((e.line, e.column), (6, 11), "{}", e.message);
+}
+
+/// Every line under a node repeats its ID, so one that is too long is not kept at all.
+#[test]
+fn an_id_longer_than_a_project_takes_is_refused_where_it_stands() {
+    let (longest, long) = ("a".repeat(128), "a".repeat(100_000));
+    assert_eq!(ops(&format!("page#{longest}\n"))[0]["id"], longest);
+    let children = "    rect 1x1\n".repeat(400);
+    for source in [
+        format!("page#p\n  comp#{long} 1x1\n{children}"),
+        format!("page#p\n@in {long}\n{children}"),
+    ] {
+        let e = error(&source);
+        assert!(e.message.contains("is too long"), "{}", e.message);
+        assert!(e.message.len() < 200);
+    }
+}
+
 /// FB-12, FB-30: sizing and layout keys override a descendant; layout keys patch the root.
 #[test]
 fn use_overrides_sizes_and_layout() {

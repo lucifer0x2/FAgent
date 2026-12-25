@@ -164,7 +164,8 @@ change the design; do not merge existing layers without evidence of source and i
 
 1. Write with `preview` (such as 1024): the changed screens come back as one image in the
    same call, so download files only when you need them. Gray: nothing is drawn there.
-   Fix what looks off and the `warnings`; `export_nodes` `preview` shows `pending` frames.
+   Fix what looks off and the `warnings`; see `pending` frames with `export_nodes` `preview`
+   at the same `revision`.
 2. `inspect_layout {revision, frameId, viewport}` reads bounds and text lines: check the
    authored size, a second, narrower viewport and both sides of each breakpoint for
    overflow, wrapping and clipping, and look at its `imageUrl` too. Never guess a missing

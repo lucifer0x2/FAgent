@@ -5,7 +5,7 @@
 //! batch is published.
 use super::*;
 use crate::memory::{
-    guard,
+    collateral, guard,
     stage::{self, begin},
     Memory,
 };
@@ -177,6 +177,7 @@ fn preview_once(
         changed_ids: prepared.changed_ids().to_vec(),
         deleted_note_ids: prepared.deleted_note_ids().to_vec(),
         id_map: prepared.id_map().clone(),
+        collateral: collateral::of(&prepared, ops),
         diagnostics: vec![],
     }))
 }

@@ -144,8 +144,8 @@ async fn font() -> Result<Response> {
         include_bytes!("../../../renderer/fonts/NotoSans.ttf").to_vec(),
     ))
 }
-fn binary(mime: &str, bytes: Vec<u8>) -> Response {
-    let mut response = Response::new(Body::from(bytes));
+fn binary(mime: &str, bytes: impl Into<Body>) -> Response {
+    let mut response = Response::new(bytes.into());
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),

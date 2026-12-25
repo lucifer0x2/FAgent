@@ -39,10 +39,10 @@ impl Resolver<'_> {
                 .as_ref()
                 .and_then(|p| self.find(p))
                 .is_some_and(|p| p.kind == NodeKind::Page);
-        if root {
-            super::root_size::check_root_words(p)?;
-        }
-        self.layout_properties(n, p)?;
+        self.layout_properties(n, p).map_err(|e| match root {
+            true => super::root_size::in_root_words(e, p),
+            false => e,
+        })?;
         for (k, v) in p {
             match k.as_str() {
                 "name" => {

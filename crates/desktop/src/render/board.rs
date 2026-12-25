@@ -183,14 +183,6 @@ impl BoardPainter {
         let Err(failure) = drawn else {
             return true;
         };
-        // The layers of a part are smaller.
-        if let (Failure::TooLarge, Some(halves)) = (&failure, patch.halves()) {
-            let (left, top) = at.unwrap_or_default();
-            return halves.into_iter().all(|half| {
-                let at = (left + half.x.0 - patch.x.0, top + half.y.0 - patch.y.0);
-                self.render(gpu, tab, first, half, Some(at))
-            });
-        }
         if self.failure.as_ref() != Some(&failure) {
             eprintln!("board: {failure:?}");
         }

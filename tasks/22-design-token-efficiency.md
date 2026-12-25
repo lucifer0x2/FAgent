@@ -3,8 +3,8 @@
 **Status:** ready to assign. Not started. User requested on 2026-11-09 all four
 server-side items below.
 
-**Moved (2026-12-24):** the size cap of 22b, for exports, and all of 22c are now in
-[Task 60](60-mcp-session-tokens.md).
+**Moved (2026-12-24):** the size cap of 22b, for exports, and all of 22c are in
+[Task 60](60-mcp-session-tokens.md), done 2026-12-25.
 
 ## Why
 

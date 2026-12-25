@@ -89,7 +89,7 @@ pub(super) struct Window<'a> {
 }
 
 impl<'a> Window<'a> {
-    fn open(gpu: &'a Gpu) -> Self {
+    pub(super) fn open(gpu: &'a Gpu) -> Self {
         Self::sized(gpu, SIZE)
     }
 
@@ -162,44 +162,46 @@ impl<'a> Window<'a> {
         let view = self.target.create_view(&Default::default());
         self.painter.paint(self.gpu, &view, self.size, &jobs, SCALE);
         self.painter.free_textures(output.textures_delta);
-        self.read()
-    }
-
-    fn read(&self) -> Vec<u8> {
-        let row = (self.size[0] * 4).next_multiple_of(256);
-        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pixels"),
-            size: u64::from(row * self.size[1]),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            self.target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            self.target.size(),
-        );
-        self.gpu.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        let wait = wgpu::PollType::wait_indefinitely();
-        self.gpu.device.poll(wait).unwrap();
-        let mapped = buffer.slice(..).get_mapped_range().unwrap();
-        let rows = mapped.chunks_exact(row as usize);
-        rows.flat_map(|line| &line[..self.size[0] as usize * 4])
-            .copied()
-            .collect()
+        read(self.gpu, &self.target)
     }
 }
 
+/// A texture's RGBA rows.
+pub(super) fn read(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
+    let (width, height) = (texture.width(), texture.height());
+    let row = (width * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("pixels"),
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    gpu.queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    let wait = wgpu::PollType::wait_indefinitely();
+    gpu.device.poll(wait).unwrap();
+    let mapped = buffer.slice(..).get_mapped_range().unwrap();
+    let rows = mapped.chunks_exact(row as usize);
+    rows.flat_map(|line| &line[..width as usize * 4])
+        .copied()
+        .collect()
+}
+
 /// How many pixels differ, and the largest difference of a channel.
-fn difference(a: &[u8], b: &[u8]) -> (usize, u8) {
+pub(super) fn difference(a: &[u8], b: &[u8]) -> (usize, u8) {
     let pixel = |(a, b): (&[u8], &[u8])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
     let apart = a.chunks(4).zip(b.chunks(4)).filter_map(pixel);
     apart.fold((0, 0), |(count, most), apart| {

@@ -1,12 +1,13 @@
 //! Commands of a scene in recording order, with the strips their paths turn into.
 
+use super::clip::Clip;
 use crate::path_run::{PathRun, place_path};
 use crate::scene::RecordedDraw;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
-use vello_common::clip::{ClipRef, ClipShape, PathDataRef};
+use vello_common::clip::ClipRef;
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
 use vello_common::kurbo::{Affine, PathEl, Rect, Stroke, Vec2};
@@ -28,7 +29,7 @@ pub(super) enum Shape {
     Rect(Rect),
 }
 
-/// Everything the strips of one path depend on, except for the clip ([`Batch::clip`]).
+/// Everything the strips of one path depend on.
 #[derive(Debug)]
 pub(super) struct Job {
     pub(super) shape: Shape,
@@ -36,6 +37,7 @@ pub(super) struct Job {
     pub(super) aliasing_threshold: Option<u8>,
     /// Width and height of the viewport the path is drawn into.
     pub(super) viewport: (u16, u16),
+    pub(super) clip: Option<Arc<Clip>>,
 }
 
 /// Where the paths of a run are, see [`Scene::fill_path_run`].
@@ -59,6 +61,7 @@ pub(super) struct PlacedRun {
     pub(super) fill_rule: Fill,
     pub(super) aliasing_threshold: Option<u8>,
     pub(super) viewport: (u16, u16),
+    pub(super) clip: Option<Arc<Clip>>,
 }
 
 #[derive(Debug)]
@@ -145,37 +148,6 @@ fn fit(generator: &mut StripGenerator, (width, height): (u16, u16)) {
     }
 }
 
-/// A copy of the active clip.
-#[derive(Debug)]
-pub(super) struct Clip {
-    strips: Vec<Strip>,
-    alphas: Vec<u8>,
-    bbox: RectU16,
-    shape: ClipShape,
-}
-
-impl Clip {
-    pub(super) fn new(clip: ClipRef<'_>) -> Self {
-        Self {
-            strips: clip.path.strips.to_vec(),
-            alphas: clip.path.alphas.to_vec(),
-            bbox: clip.path.bbox,
-            shape: clip.shape,
-        }
-    }
-
-    fn as_ref(&self) -> ClipRef<'_> {
-        ClipRef {
-            path: PathDataRef {
-                strips: &self.strips,
-                alphas: &self.alphas,
-                bbox: self.bbox,
-            },
-            shape: self.shape,
-        }
-    }
-}
-
 /// A run of commands whose strips are generated together, by any thread.
 #[derive(Debug)]
 pub(super) struct Batch {
@@ -184,9 +156,10 @@ pub(super) struct Batch {
     pub(super) commands: Vec<Command>,
     pub(super) runs: Vec<PlacedRun>,
     pub(super) elements: Vec<PathEl>,
-    pub(super) clip: Option<Arc<Clip>>,
     /// Estimated work, see [`cost`](super::cost).
     pub(super) cost: usize,
+    /// Another thread than the recording one generated it.
+    pub(super) by_thread: bool,
     /// [`Self::generate`] panicked.
     pub(super) failed: bool,
     storage: StripStorage,
@@ -201,8 +174,8 @@ impl Default for Batch {
             commands: Vec::new(),
             runs: Vec::new(),
             elements: Vec::new(),
-            clip: None,
             cost: 0,
+            by_thread: false,
             failed: false,
             storage: StripStorage::new(GenerationMode::Append),
             made: Vec::new(),
@@ -233,8 +206,8 @@ impl Batch {
         self.commands.clear();
         self.runs.clear();
         self.elements.clear();
-        self.clip = None;
         self.cost = 0;
+        self.by_thread = false;
         self.failed = false;
         self.storage.clear();
         self.made.clear();
@@ -248,7 +221,6 @@ impl Batch {
         // storage that has strips already. Whether the scene's has some is known in `join`.
         self.storage.strips.push(Strip::sentinel(0, 0));
 
-        let clip = self.clip.as_deref().map(Clip::as_ref);
         let mut runs = self.runs.iter();
         for command in &self.commands {
             let job = match command {
@@ -256,6 +228,7 @@ impl Batch {
                 Command::PathRun(_) => {
                     let run = runs.next().expect("one run per command");
                     fit(generator, run.viewport);
+                    let clip = run.clip.as_deref().map(|clip| clip.generated(generator));
                     for index in run.paths.clone() {
                         let start = self.storage.strips.len();
                         run.generate(index, generator, &mut self.storage, clip);
@@ -268,6 +241,7 @@ impl Batch {
             };
             if let Some(job) = job {
                 fit(generator, job.viewport);
+                let clip = job.clip.as_deref().map(|clip| clip.generated(generator));
                 let start = self.storage.strips.len();
                 job.generate(&self.elements, generator, &mut self.storage, clip);
                 self.made.push(Made::since(start, &self.storage));

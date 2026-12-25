@@ -29,6 +29,18 @@ impl Storage {
             .ok()
     }
 
+    /// The absolute path of a project's inbox, whether or not it exists: nothing is created.
+    /// `None` without an inbox root, and when [`Self::create_inbox`] would refuse the path. A
+    /// root that is absent may still appear.
+    pub fn inbox_dir(&self, slug: &str) -> Option<PathBuf> {
+        let root = self.inbox_root()?;
+        validate_slug(slug).ok()?;
+        let root_is_absent = std::fs::symlink_metadata(&root)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        let available = root_is_absent || inbox::available(&root, slug);
+        available.then(|| root.join(slug).join("inbox"))
+    }
+
     /// Creates a project's inbox, `<inbox root>/<slug>/inbox`, and returns its absolute path.
     /// `None` without an inbox root, or when it cannot be created: file inputs are optional, so
     /// a caller keeps the project it just made. Symlinks below the root are not followed.
