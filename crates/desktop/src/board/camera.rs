@@ -152,6 +152,7 @@ impl Camera {
             backdrop: Backdrop::Card,
             direct: true,
             widest_blur: crate::render::WIDEST_BLUR,
+            whole_labels: true,
             ..View::default()
         }
     }
