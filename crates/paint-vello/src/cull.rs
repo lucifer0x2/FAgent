@@ -58,6 +58,20 @@ pub(crate) fn clip_extents(
     })
 }
 
+/// [`extents`] with the placeholders of the nodes that are `missing` something.
+pub(crate) fn extents_with_labels(
+    nodes: &[SceneNode],
+    children: &[Vec<usize>],
+    roots: &[usize],
+    missing: impl Fn(&SceneNode) -> bool,
+) -> Vec<Rect> {
+    subtree_extents(nodes, children, roots, |n| {
+        let r = own(n);
+        let label = crate::image::placeholder_box(n).filter(|_| missing(n));
+        label.map_or(r, |label| r.union(label))
+    })
+}
+
 fn subtree_extents(
     nodes: &[SceneNode],
     children: &[Vec<usize>],
@@ -104,10 +118,12 @@ pub(crate) struct Shape {
 impl Shape {
     #[cfg(test)]
     pub fn sharp(bounds: Rect) -> Self {
-        Self {
-            bounds,
-            radius: 0.0,
-        }
+        Self::round(bounds, 0.0)
+    }
+
+    #[cfg(test)]
+    pub fn round(bounds: Rect, radius: f64) -> Self {
+        Self { bounds, radius }
     }
 
     pub fn bounds(&self) -> Rect {

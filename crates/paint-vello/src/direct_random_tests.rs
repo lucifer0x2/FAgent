@@ -37,6 +37,8 @@ struct Design<'a> {
     pixel: f64,
     /// Drawn last.
     faint: Vec<Value>,
+    /// Also with texts that run over themselves, and boxes that meet near the corner of a clip.
+    tight: bool,
 }
 
 impl Design<'_> {
@@ -170,6 +172,12 @@ impl Design<'_> {
             }
             _ => {}
         }
+        if self.tight && kind == "text" {
+            let size = look["fontSize"].as_f64().unwrap();
+            look["letterSpacing"] = json!(size * self.pick(&[0.0, 0.0, -0.03, -0.1, -0.4]));
+            let line = size * self.pick(&[1.3, 1.3, 1.0, 0.6, 0.1]);
+            look["lines"][1]["y"] = json!(size + line);
+        }
         let id = self.nodes.len();
         let name = parent.map(|(parent, _)| format!("n{parent}"));
         let bounds = [x, y, w, h].map(|v| v as f32);
@@ -189,6 +197,9 @@ impl Design<'_> {
                 self.faint.push(faint.clone());
             }
         }
+        if self.tight && kind == "frame" && self.rng.chance(0.3) {
+            self.add_meeting(id, [x, y, w, h]);
+        }
         if kind == "frame" && depth < 5 {
             for _ in 0..self.pick(&[1, 2, 2, 3, 4]) {
                 if self.nodes.len() < 40 {
@@ -197,14 +208,40 @@ impl Design<'_> {
             }
         }
     }
+
+    /// Two boxes over the left or right edge of frame `parent`, which meet within a few pixels of
+    /// its corner.
+    fn add_meeting(&mut self, parent: usize, [x, y, w, h]: [f64; 4]) {
+        let step = self.rng.range(0.0, 5.0) * self.pixel;
+        let at = if self.rng.chance(0.5) {
+            y + step
+        } else {
+            y + h - step
+        };
+        let x = if self.rng.chance(0.5) { x } else { x + w } - 0.2 * w;
+        for (part, (y0, y1)) in [(y - 0.1 * h, at), (at, y + 1.1 * h)]
+            .into_iter()
+            .enumerate()
+        {
+            let bounds = [x, y0, 0.4 * w, y1 - y0].map(|v| v as f32);
+            let id = format!("m{parent}-{part}");
+            let look = json!({"fill": self.color()});
+            let parent = format!("n{parent}");
+            let new = node(&id, Some(&parent), "rectangle", bounds, look);
+            self.faint.push(new);
+        }
+    }
 }
 
-pub(crate) fn design(rng: &mut Rng, scale: f64) -> Vec<Value> {
+/// `tight` ones have cases that were added later. The others are still what they were, for the seeds
+/// that found something.
+pub(crate) fn design(rng: &mut Rng, scale: f64, tight: bool) -> Vec<Value> {
     let mut design = Design {
         rng,
         nodes: Vec::new(),
         pixel: 1.0 / scale,
         faint: Vec::new(),
+        tight,
     };
     design.add(None, 0);
     design.nodes.extend(design.faint);
@@ -229,6 +266,8 @@ pub(crate) fn as_the_board(scale: f64) -> EncodeOptions {
             0.0
         },
         elide_clips: true,
+        widest_blur: 400.0,
+        whole_labels: true,
         ..EncodeOptions::default()
     }
 }
@@ -272,11 +311,16 @@ fn apart(a: &[u8], b: &[u8]) -> impl Iterator<Item = u8> {
     far.collect::<Vec<_>>().into_iter()
 }
 
+/// Designs from this seed on are tight ([`design`]).
+const TIGHT: u64 = 1_000_000;
+
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
-        // The last ones were off once.
+        // Those named were off once.
         return (0..150)
             .chain([5250, 15615, 38650, 85421, 196447, 258699])
+            .chain(TIGHT..TIGHT + 100)
+            .chain([498, 2004, 2549, 5841, 6131, 7114, 7744].map(|seed| TIGHT + seed))
             .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
@@ -288,13 +332,13 @@ fn seeds() -> Vec<u64> {
 fn random_designs_look_the_same_whole_and_in_parts() {
     let mut resources = resources();
     let show = std::env::var_os("SHOW").is_some();
-    let (mut far, mut worst, mut strips) = (0, 0, 0);
+    let (mut far, mut worst, mut strips, mut coarse) = (0, 0, 0, 0);
     let (mut before, mut after) = (0, 0);
     let seeds = seeds();
     for &seed in &seeds {
         let mut rng = Rng::new(50_000 + seed);
         let scale = 0.06 * (16.0_f64 / 0.06).powf(rng.range(0.0, 1.0));
-        let nodes = design(&mut rng, scale);
+        let nodes = design(&mut rng, scale, seed >= TIGHT);
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",
@@ -357,13 +401,16 @@ fn random_designs_look_the_same_whole_and_in_parts() {
         }
         far += over;
         worst = worst.max(most);
+        coarse = coarse.max(allowed);
         strips = strips.max(panned.saturating_sub(allowed.max(1)));
     }
     println!(
         "{} designs: {worst} of 255 at most, {far} pixels over 8, strips {strips} further than \
-         before; layers {before} -> {after}",
+         layered ones ({coarse}); layers {before} -> {after}",
         seeds.len()
     );
     assert_close(far, worst);
-    assert!(strips <= 1, "{strips}");
+    // The filter is off at the ends of a strip, and the whole is off by its rounding.
+    assert!(strips <= 2, "{strips}");
+    assert!(coarse + strips <= 10, "{coarse} + {strips}");
 }

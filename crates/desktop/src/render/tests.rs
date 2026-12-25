@@ -11,7 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod look;
 
-const SCALE: f32 = 2.0;
+pub(super) const SCALE: f32 = 2.0;
 const SIZE: [u32; 2] = [840, 600];
 /// The canvas starts under a bar.
 const TOP: f32 = 30.0;

@@ -10,21 +10,21 @@ use vello_cpu::{Pixmap, RenderContext};
 const SIZE: (u16, u16) = (400, 300);
 
 /// A scene drawn over white, with its layers and without.
-struct Pair {
-    layered: EncodeStats,
-    direct: EncodeStats,
+pub(crate) struct Pair {
+    pub layered: EncodeStats,
+    pub direct: EncodeStats,
     /// By how much a pixel's furthest channel differs, and how many pixels do.
-    apart: [usize; 256],
+    pub apart: [usize; 256],
 }
 
 impl Pair {
-    fn over(&self, limit: usize) -> usize {
+    pub fn over(&self, limit: usize) -> usize {
         self.apart[limit + 1..].iter().sum()
     }
 }
 
 /// `nodes` over a white ground, which no camera of these tests looks past.
-fn grounded(nodes: Vec<Value>) -> crate::PaintScene {
+pub(crate) fn grounded(nodes: Vec<Value>) -> crate::PaintScene {
     let ground = [-4000.0, -4000.0, 9000.0, 9000.0];
     let mut all = vec![node(
         "ground",
@@ -37,7 +37,7 @@ fn grounded(nodes: Vec<Value>) -> crate::PaintScene {
     scene(all, 400.0, 300.0)
 }
 
-fn pair(nodes: Vec<Value>, camera: Affine, resources: &mut Resources) -> Pair {
+pub(crate) fn pair(nodes: Vec<Value>, camera: Affine, resources: &mut Resources) -> Pair {
     let s = grounded(nodes);
     let p = Prepared::new(&s);
     let mut draw = |direct| {
@@ -73,12 +73,12 @@ fn look(nodes: Vec<Value>) -> Pair {
     pair(nodes, camera, &mut Resources::new())
 }
 
-fn card(radius: f32) -> Value {
+pub(crate) fn card(radius: f32) -> Value {
     let look = json!({"fill": "#ffffff", "radius": radius, "clip": true});
     node("card", None, "frame", [20.0, 20.0, 200.0, 120.0], look)
 }
 
-fn child(id: &str, bounds: [f32; 4], look: Value) -> Value {
+pub(crate) fn child(id: &str, bounds: [f32; 4], look: Value) -> Value {
     node(id, Some("card"), "rectangle", bounds, look)
 }
 
@@ -302,7 +302,7 @@ fn an_image_is_cut_by_its_own_box() {
 }
 
 /// `nodes` at `scale`, at several places between two pixels: the worst of them.
-fn worst(nodes: &[Value], scale: f64, resources: &mut Resources) -> Pair {
+pub(crate) fn worst(nodes: &[Value], scale: f64, resources: &mut Resources) -> Pair {
     let places = (0..5).map(|step| 40.0 + 0.2 * f64::from(step));
     let pairs = places.map(|at| {
         let camera = Affine::translate((at, at)) * Affine::scale(scale);
@@ -312,7 +312,7 @@ fn worst(nodes: &[Value], scale: f64, resources: &mut Resources) -> Pair {
     pairs.max_by_key(most).unwrap()
 }
 
-fn assert_alike(name: &str, pair: &Pair) {
+pub(crate) fn assert_alike(name: &str, pair: &Pair) {
     let most = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
     println!(
         "{name}: {most} of 255 at most, {} pixels over 8; layers {} -> {}",

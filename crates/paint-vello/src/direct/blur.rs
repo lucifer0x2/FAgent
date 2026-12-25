@@ -1,9 +1,12 @@
 //! Which nodes' shadows can be computed instead of blurred by a filter.
-use super::edge::{each_stack, is_empty};
+use super::part::is_empty;
+use super::sweep::{each_stack, GaveUp, Work};
 use super::Band;
 use crate::shadow;
 use crate::{color, geometry, stroke};
 use fagent_layout::{SceneNode, Shadow};
+use std::cell::RefCell;
+use std::ops::ControlFlow;
 use vello_common::kurbo::{Rect, Vec2};
 use vello_common::peniko::Color;
 
@@ -73,68 +76,73 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
     })
 }
 
-/// For each of `nodes`, how far off its computed shadows are, in 255ths, or `None` when the
-/// filter has to draw them; all at once. `shown` names those that are drawn.
+/// For each of `nodes`, how far its computed shadows are from what the filter draws, in 255ths, or
+/// `None` when the filter has to draw them; all at once. `shown` names those that are drawn.
+///
+/// A blur too wide for the filter ([`shadow::is_too_wide`]) is computed with layers as well, so it
+/// is off by nothing here, however far it may be from a real blur.
 pub(super) fn choose(
     nodes: &[SceneNode],
     shown: impl Fn(usize) -> bool,
     colors: impl Fn(usize) -> Vec<Option<Color>>,
     band: Band,
+    work: &mut Work,
 ) -> Vec<Option<f64>> {
     let mut errors: Vec<Option<f64>> = vec![Some(0.0); nodes.len()];
-    let mut blurs = Vec::new();
+    let mut parts: Vec<(Rect, f64, usize)> = Vec::new();
     for (i, n) in nodes.iter().enumerate() {
         if n.shadow.is_empty() || !shown(i) {
             continue;
         }
+        let filtered = |s: &Shadow| !shadow::is_too_wide(s, band.scale, band.widest);
         let own: Vec<Blur> = n
             .shadow
             .iter()
             .zip(colors(i))
+            .filter(|(s, _)| filtered(s))
             .filter_map(|(s, color)| blur(i, n, s, color?, band.scale))
             .collect();
         if own.is_empty() {
             continue;
         }
-        let sum: f64 = own.iter().map(|blur| blur.near.1).sum();
         let padding = stroke::inside_edges(n).map_or(geometry::corners(n), |e| e.inner_r);
         let even = |inset: bool| {
             let radius = if inset { padding } else { geometry::corners(n) };
             !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_even(radius)
         };
-        let blurs_of = |s: &&Shadow| shadow::std_dev(s) > 0.0;
-        let widest = |s: &Shadow| shadow::is_too_wide(s, band.scale, band.widest);
-        if n.shadow.iter().filter(blurs_of).all(widest) {
-            errors[i] = Some(sum.min(MOST));
-        } else if !even(false) || !even(true) {
+        if !even(false) || !even(true) {
             errors[i] = None;
         } else if band.filters {
+            let sum: f64 = own.iter().map(|blur| blur.near.1).sum();
             errors[i] = (sum <= MOST).then_some(sum);
             // What the filter draws adds nothing.
             if sum <= MOST {
-                blurs.extend(own);
+                let near = |blur: &Blur| (blur.near.0, blur.near.1 - blur.far, blur.node);
+                let far = |blur: &Blur| (blur.area, blur.far, blur.node);
+                let both = own.iter().flat_map(|blur| [near(blur), far(blur)]);
+                parts.extend(both.filter(|(area, ..)| !is_empty(*area)));
             }
         }
     }
     // Neighbors add up: no node of a stack that is off too far is computed.
-    let mut parts: Vec<(Rect, f64, usize)> = blurs
-        .iter()
-        .flat_map(|blur| {
-            let near = (blur.near.0, blur.near.1 - blur.far, blur.node);
-            [near, (blur.area, blur.far, blur.node)]
-        })
-        .filter(|(area, ..)| !is_empty(*area))
-        .collect();
-    each_stack(
+    let errors = RefCell::new(errors);
+    work.ask();
+    let done = each_stack(
         &mut parts,
         |part| part.0,
-        |stack| {
+        |part| errors.borrow()[part.2].is_some(),
+        work,
+        |stack, _| {
             if stack.iter().map(|part| part.1).sum::<f64>() > MOST {
-                for part in stack {
-                    errors[part.2] = None;
-                }
+                let mut errors = errors.borrow_mut();
+                stack.iter().for_each(|part| errors[part.2] = None);
             }
+            Ok(ControlFlow::Continue(()))
         },
     );
+    let mut errors = errors.into_inner();
+    if done == Err(GaveUp) {
+        parts.iter().for_each(|part| errors[part.2] = None);
+    }
     errors
 }
