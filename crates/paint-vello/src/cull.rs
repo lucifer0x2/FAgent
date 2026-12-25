@@ -102,6 +102,22 @@ pub(crate) struct Shape {
 }
 
 impl Shape {
+    #[cfg(test)]
+    pub fn sharp(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            radius: 0.0,
+        }
+    }
+
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
     /// The box, when it has no round corner.
     pub fn as_rect(&self) -> Option<Rect> {
         (self.radius == 0.0).then_some(self.bounds)
@@ -114,19 +130,6 @@ impl Shape {
                 .iter()
                 .flatten()
                 .fold(0.0_f64, |m, &v| m.max(v)),
-        }
-    }
-
-    /// How far `e` is from the nearest edge, inside; negative when it may be outside.
-    pub fn gap(&self, e: Rect) -> f64 {
-        let b = self.bounds;
-        let straight = [e.x0 - b.x0, e.y0 - b.y0, b.x1 - e.x1, b.y1 - e.y1];
-        let straight = straight.into_iter().fold(f64::INFINITY, f64::min);
-        match self.radius {
-            0.0 => straight,
-            // At the least; a corner may be nearer than the edges.
-            _ if self.holds(e) => 0.0,
-            _ => f64::NEG_INFINITY,
         }
     }
 

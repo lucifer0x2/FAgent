@@ -1,97 +1,170 @@
 //! Drawing without the layers that clips and shadows usually need
 //! ([`crate::EncodeOptions::direct`]). A layer costs the GPU its clear, its own drawing, and a
-//! copy into what is under it; here a clip cuts the drawing itself instead.
+//! copy into what is under it; here a clip cuts the drawing itself instead, part by part.
 //!
-//! That gives the same pixels as long as the parts it cuts do not overlap at its edge: there a
-//! layer blends its parts first and is cut once. [`Clips`] finds the clipping nodes for which
-//! this holds; the others keep their layer.
-use crate::geometry;
+//! The result differs from the layered one where several parts share a pixel of the clip's edge
+//! ([`edge`]), where a blur is computed instead of filtered ([`blur`]), and by rounding. A
+//! [`Plan`] adds all of that up and keeps the layer, or the filter, where it could show.
+//!
+//! A plan holds for a band of scales and knows nothing of what is in view: a part of the board
+//! has to look as it does in the whole of it.
+mod blur;
+mod edge;
+mod plan;
+
+use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
-use crate::{color, cull, lod, shadow, stroke};
-use fagent_layout::{SceneNode, Shadow};
-use std::collections::HashMap;
-use vello_common::kurbo::{Affine, Rect, Vec2};
-use vello_common::peniko::Color;
+use crate::resources::Resources;
+use crate::shadow::Shadows;
+use crate::{cull, geometry};
+use edge::is_empty;
+pub(crate) use edge::Part;
+use fagent_layout::SceneNode;
+pub(crate) use plan::Plan;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use vello_common::kurbo::{Affine, Rect};
 
-/// More parts than this at the edge of one clip keep the layer.
-const MOST_PARTS: usize = 256;
-
-/// How far a pixel may be from what a layer gives, of 1: the difference up to which the
-/// project's pixel comparisons do not count one.
-const FAINT: f64 = 8.0 / 255.0;
-
-/// Scene px from the edge of a clip within which a part shares the edge's pixels at 100%.
-const NEAR: f64 = 1.0;
-
-/// How the clipping nodes of one [`Prepared`] can cut their children.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Clips {
-    /// By node; only those with `clip` and painting children.
-    nodes: HashMap<usize, Clip>,
+/// What a [`Plan`] depends on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Band {
+    /// The smallest device scale of the band, so its pixels are the largest.
+    pub scale: f64,
+    /// [`crate::EncodeOptions::collapse_below_px`] and its `lod_scale`.
+    pub collapse: f64,
+    pub lod_scale: f64,
+    /// [`crate::EncodeOptions::elide_clips`].
+    pub elides: bool,
+    /// Blurred shadows go through a filter unless the plan says otherwise.
+    pub filters: bool,
+    /// [`crate::EncodeOptions::widest_blur`].
+    pub widest: f64,
+    /// [`Needs::missing`].
+    pub missing: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Clip {
-    /// Everything its children may paint, scene px.
-    reach: Rect,
-    /// Its children need no layer.
-    direct: bool,
-}
-
-/// What the children of a clipping node need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Cut {
-    /// Nothing in view can be cut.
-    Nothing,
-    /// Each part that reaches the edge is cut on its own.
-    Parts,
-    Layer,
-}
-
-impl Clips {
-    /// `nodes` is the list `prepared` was built from.
-    pub fn new(nodes: &[SceneNode], prepared: &Prepared) -> Self {
-        let extents = cull::clip_extents(nodes, &prepared.children, &prepared.roots);
-        let mut clips = Self::default();
-        for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.clip) {
-            let Some(reach) = reach(nodes, prepared, &extents, i) else {
-                continue;
-            };
-            let mut parts = Parts {
-                nodes,
-                prepared,
-                extents: &extents,
-                shape: cull::Shape::of(n),
-                found: Vec::new(),
-            };
-            parts.add_children(i);
-            let direct = parts.are_separate();
-            clips.nodes.insert(i, Clip { reach, direct });
-        }
-        clips
-    }
-
-    /// What `n`, node `i`, has to do to its children in `view`.
-    pub fn of(&self, i: usize, n: &SceneNode, view: &Seen) -> Cut {
-        match self.nodes.get(&i) {
-            Some(clip) if !view.is_clear(clip.reach, cull::Shape::of(n)) => match clip.direct {
-                true => Cut::Parts,
-                false => Cut::Layer,
+impl Band {
+    pub fn of(options: &EncodeOptions, device_scale: f64) -> Self {
+        Self {
+            scale: band_scale(device_scale),
+            collapse: options.collapse_below_px,
+            // Without a level of detail it is the scale itself, another one in every frame of a zoom.
+            lod_scale: if options.collapse_below_px > 0.0 {
+                options.lod_scale
+            } else {
+                0.0
             },
-            _ => Cut::Nothing,
+            elides: options.elide_clips,
+            filters: options.shadows == Shadows::Filter,
+            widest: options.widest_blur,
+            missing: 0,
         }
     }
+}
 
-    /// Everything node `i`, `n`, leaves of its children.
-    pub fn kept(&self, i: usize, n: &SceneNode) -> Rect {
-        let clip = self.nodes.get(&i);
-        clip.map_or(Rect::ZERO, |clip| {
-            clip.reach.intersect(geometry::rect(&n.bounds))
-        })
+/// The smallest scale of the band that `scale` is in: bands are a factor of √2 wide, as those of
+/// the level of detail.
+pub(crate) fn band_scale(scale: f64) -> f64 {
+    2.0_f64.powf((2.0 * scale.log2()).floor() / 2.0)
+}
+
+/// The fonts and images that a scene draws. Without them there are placeholders, which are not
+/// where the texts and images would be.
+#[derive(Debug)]
+struct Needs {
+    fonts: Vec<String>,
+    images: Vec<String>,
+}
+
+impl Needs {
+    fn of(nodes: &[SceneNode]) -> Self {
+        let (mut fonts, mut images) = (Vec::new(), Vec::new());
+        for n in nodes {
+            match n.kind.as_str() {
+                "text" => fonts.extend(n.font_id.clone()),
+                "image" => images.extend(n.asset_id.clone()),
+                _ => {}
+            }
+        }
+        for ids in [&mut fonts, &mut images] {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        Self { fonts, images }
+    }
+
+    /// A number for the ones that are not there; 0 when all are.
+    fn missing(&self, resources: &Resources) -> u64 {
+        let fonts = self.fonts.iter().map(|id| resources.has_font(id));
+        let images = self.images.iter().map(|id| resources.has_image(id));
+        let mut hash = 0_u64;
+        for (index, there) in fonts.chain(images).enumerate() {
+            if !there {
+                // FNV-1a.
+                hash = (hash ^ (index as u64 + 1)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        hash
+    }
+}
+
+/// Whether text or image `n` is drawn as a placeholder.
+pub(crate) fn is_missing(n: &SceneNode, resources: &Resources) -> bool {
+    let there = |id: &Option<String>, has: &dyn Fn(&str) -> bool| id.as_deref().is_some_and(has);
+    match n.kind.as_str() {
+        "text" => !there(&n.font_id, &|id| resources.has_font(id)),
+        "image" => !there(&n.asset_id, &|id| resources.has_image(id)),
+        _ => false,
+    }
+}
+
+/// The plans of one [`Prepared`], made when first asked for.
+#[derive(Debug, Default)]
+pub(crate) struct Plans {
+    made: Mutex<Vec<(Band, Arc<Plan>)>>,
+    needs: OnceLock<Needs>,
+}
+
+impl Plans {
+    /// From 3 % to 800 % there are less than twenty bands.
+    const MOST: usize = 24;
+
+    /// `nodes` is the list `prepared` was built from.
+    pub fn get(
+        &self,
+        nodes: &[SceneNode],
+        prepared: &Prepared,
+        resources: &mut Resources,
+        band: Band,
+    ) -> Arc<Plan> {
+        let needs = self.needs.get_or_init(|| Needs::of(nodes));
+        let missing = needs.missing(resources);
+        let band = Band { missing, ..band };
+        let mut plans = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, plan)) = plans.iter().find(|(known, _)| *known == band) {
+            return plan.clone();
+        }
+        let plan = Arc::new(Plan::new(nodes, prepared, resources, band));
+        if plans.len() == Self::MOST {
+            plans.remove(0);
+        }
+        plans.push((band, plan.clone()));
+        plan
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.nodes.capacity() * std::mem::size_of::<(usize, Clip)>()
+        let plans = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = plans.capacity() * std::mem::size_of::<(Band, Arc<Plan>)>();
+        own + plans
+            .iter()
+            .map(|(_, plan)| plan.heap_bytes())
+            .sum::<usize>()
+    }
+}
+
+impl Clone for Plans {
+    /// They are made again when needed.
+    fn clone(&self) -> Self {
+        Self::default()
     }
 }
 
@@ -113,214 +186,33 @@ impl Seen {
         }
     }
 
-    /// Whether `clip` cuts something drawn over `area`. What only touches its edge is cut as
-    /// well: a layer blends it there with the coverage of the edge too.
-    pub fn cuts(&self, area: Rect, clip: cull::Shape) -> bool {
-        !self.is_clear(area, clip)
+    /// Whether `clip` cuts something drawn over `area`, also where only their edges share a
+    /// pixel. In view or not: for what decides about layers.
+    pub fn reaches(&self, area: Rect, clip: cull::Shape) -> bool {
+        !is_empty(area) && !clip.holds(area.inflate(self.pixel, self.pixel))
     }
 
-    /// Whether what is seen of `area` stays off the pixels of `clip`'s edge.
-    fn is_clear(&self, area: Rect, clip: cull::Shape) -> bool {
-        let seen = self.view.map_or(area, |view| area.intersect(view));
-        is_empty(seen) || clip.holds(seen.inflate(self.pixel, self.pixel))
+    /// [`Seen::reaches`] for what is in view. A cut that is left out for it would not have
+    /// changed a bit.
+    pub fn cuts(&self, area: Rect, clip: cull::Shape) -> bool {
+        self.reaches(self.view.map_or(area, |view| area.intersect(view)), clip)
     }
 }
 
-/// Where a text node's glyphs are, but for what a few of them have outside their box.
+/// Where a text node's glyphs are, with room for what those of most fonts have outside their
+/// line.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
     let lines = n.lines.iter().map(|l| {
         let (x, y) = (b.x0 + f64::from(l.x), b.y0 + f64::from(l.y));
-        Rect::new(x, y - size, x + f64::from(l.width), y + 0.3 * size)
+        let (over, side) = (1.1 * size, 0.25 * size);
+        Rect::new(
+            x - side,
+            y - over,
+            x + f64::from(l.width) + side,
+            y + 0.4 * size,
+        )
     });
-    lines.reduce(|a, b| a.union(b)).unwrap_or(b)
-}
-
-/// Something drawn in one piece that may cross the shape of a clip.
-struct Part {
-    /// A box of full strength, and how far it is blurred from its edges.
-    core: Rect,
-    sigma: f64,
-    alpha: f64,
-    /// The largest alpha it has where the shape ends.
-    at_edge: f64,
-    /// It ends where the shape does, so its own edge covers those pixels in part.
-    touches: bool,
-    /// Everything it covers.
-    area: Rect,
-}
-
-impl Part {
-    fn solid(area: Rect, alpha: f64) -> Self {
-        Self {
-            core: area,
-            sigma: 0.0,
-            alpha,
-            at_edge: alpha,
-            touches: false,
-            area,
-        }
-    }
-
-    fn shadow(n: &SceneNode, s: &Shadow, alpha: f64, shape: cull::Shape) -> Self {
-        let area = shadow::area(n, s);
-        if s.inset {
-            return Self::solid(area, alpha);
-        }
-        let sigma = shadow::std_dev(s);
-        let spread = f64::from(s.spread);
-        let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
-        let core = moved.inflate(spread, spread);
-        Self {
-            core,
-            sigma,
-            alpha,
-            at_edge: alpha * left_at(shape.gap(core), sigma),
-            touches: false,
-            area,
-        }
-    }
-
-    /// Whether it shows that `self` and `other` are cut one by one.
-    fn shows_over(&self, other: &Self) -> bool {
-        if is_empty(self.area.intersect(other.area)) {
-            return false;
-        }
-        let (a, b) = (self.core, other.core);
-        let apart = (a.x0 - b.x1).max(b.x0 - a.x1);
-        let apart = apart.max(a.y0 - b.y1).max(b.y0 - a.y1);
-        let between = if apart <= 0.0 {
-            1.0
-        } else {
-            // Wherever both are, their distances from there add up to `apart` at least.
-            let half = |part: &Self| if part.sigma > 0.0 { 0.5 } else { 1.0 };
-            let both = 2.0 * tail(apart, self.sigma.hypot(other.sigma));
-            both * half(self) * half(other)
-        };
-        let product = self.alpha * other.alpha * between;
-        // Where the edge covers `a` of a pixel, a layer blends both parts and takes `a` of that.
-        // Cutting them one by one differs by the product of their alphas times at most:
-        let most = match (self.touches, other.touches) {
-            (false, false) => 0.25,       // a (1 - a)
-            (true, true) => 27.0 / 256.0, // a^3 (1 - a)
-            _ => 4.0 / 27.0,              // a^2 (1 - a)
-        };
-        most * product.min(self.at_edge * other.at_edge) > FAINT
-    }
-}
-
-/// A bound of what a blur leaves `distance` outside the edge of a straight box.
-fn tail(distance: f64, sigma: f64) -> f64 {
-    if sigma > 0.0 {
-        0.5 * (-0.5 * (distance / sigma).powi(2)).exp()
-    } else {
-        0.0
-    }
-}
-
-/// What a blur leaves `distance` outside the edge of a straight box, or inside when negative.
-fn left_at(distance: f64, sigma: f64) -> f64 {
-    if sigma <= 0.0 {
-        return if distance < 0.0 { 1.0 } else { 0.0 };
-    }
-    // The tail of the normal distribution, to a few percent.
-    let x = distance.abs() / sigma;
-    let outside = 0.5 * (-0.717 * x - 0.416 * x * x).exp();
-    if distance < 0.0 {
-        1.0 - outside
-    } else {
-        outside
-    }
-}
-
-fn is_empty(r: Rect) -> bool {
-    r.width() <= 0.0 || r.height() <= 0.0
-}
-
-fn alpha(color: Option<Color>) -> f64 {
-    color.map_or(0.0, |c| f64::from(color::alpha(c)))
-}
-
-/// The parts of one clipping node's content that may cross its shape.
-struct Parts<'a> {
-    nodes: &'a [SceneNode],
-    prepared: &'a Prepared,
-    extents: &'a [Rect],
-    shape: cull::Shape,
-    found: Vec<Part>,
-}
-
-impl Parts<'_> {
-    fn add_children(&mut self, i: usize) {
-        for &c in &self.prepared.children[i] {
-            self.add(c);
-        }
-    }
-
-    fn add(&mut self, i: usize) {
-        let n = &self.nodes[i];
-        if !lod::paints(n) || self.is_inside(self.extents[i]) {
-            return;
-        }
-        let lookup = self.prepared.cached(i, n);
-        let c = lookup.get();
-        for (s, color) in n.shadow.iter().zip(c.shadows) {
-            self.push(Part::shadow(n, s, alpha(*color), self.shape));
-        }
-        let bounds = geometry::rect(&n.bounds);
-        match n.kind.as_str() {
-            "text" => {
-                self.push(Part::solid(ink(n), 1.0));
-                if n.decoration.is_some() {
-                    self.push(Part::solid(ink(n), 1.0));
-                }
-            }
-            "image" => self.push(Part::solid(bounds, 1.0)),
-            _ if color::visible(&n.fill, c.fill) => self.push(Part::solid(bounds, 1.0)),
-            _ => {}
-        }
-        for (s, colors) in n.strokes().zip(c.strokes.as_chunks::<4>().0) {
-            if let Some(edges) = stroke::edges(n, s) {
-                let strongest = colors.iter().map(|c| alpha(*c)).fold(0.0, f64::max);
-                self.push(Part::solid(edges.outer, strongest));
-            }
-        }
-        if n.clip {
-            // In one piece: see `Clips::kept`.
-            if let Some(reach) = reach(self.nodes, self.prepared, self.extents, i) {
-                self.push(Part::solid(reach.intersect(bounds), 1.0));
-            }
-        } else {
-            self.add_children(i);
-        }
-    }
-
-    fn push(&mut self, part: Part) {
-        if part.alpha > 0.0 && !is_empty(part.area) && !self.is_inside(part.area) {
-            let touches = self.shape.holds(part.area);
-            self.found.push(Part { touches, ..part });
-        }
-    }
-
-    fn is_inside(&self, area: Rect) -> bool {
-        self.shape.holds(area.inflate(NEAR, NEAR))
-    }
-
-    /// Whether cutting each part on its own looks like cutting all of them at once.
-    fn are_separate(&self) -> bool {
-        let parts = &self.found;
-        parts.len() <= MOST_PARTS
-            && parts
-                .iter()
-                .enumerate()
-                .all(|(i, a)| !parts[..i].iter().any(|b| a.shows_over(b)))
-    }
-}
-
-/// Everything the children of node `i` may paint.
-fn reach(nodes: &[SceneNode], prepared: &Prepared, extents: &[Rect], i: usize) -> Option<Rect> {
-    let kids = prepared.children[i].iter();
-    let painting = kids.filter(|&&c| lod::paints(&nodes[c]));
-    painting.map(|&c| extents[c]).reduce(|a, b| a.union(b))
+    lines.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
 }

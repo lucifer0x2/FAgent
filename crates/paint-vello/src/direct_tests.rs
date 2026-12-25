@@ -113,33 +113,37 @@ fn random_scenes_look_the_same_with_fewer_layers() {
         layers.1 += pair.direct.layers;
     }
     println!("layers {layers:?}, {far} pixels further than 8/255");
-    assert!(layers.1 * 10 < layers.0 * 8, "{layers:?}");
-    assert!(far < 100, "{far} of {scenes} scenes");
+    // These boxes overlap at every edge, so most layers have to stay.
+    assert!(layers.1 * 10 < layers.0 * 9, "{layers:?}");
+    assert_eq!(far, 0, "{far} pixels of {scenes} scenes");
 }
 
 #[test]
 fn a_computed_shadow_looks_like_the_filter() {
-    let mut most = 0;
+    let (mut most, mut computed, mut all) = (0, 0, 0);
     for (w, h) in [(200.0, 150.0), (110.0, 34.0), (24.0, 24.0), (180.0, 12.0)] {
-        for (radius, blur) in [0.0, 8.0, 200.0]
-            .into_iter()
-            .flat_map(|r| [2.0, 4.0, 12.0, 30.0, 60.0].map(|b| (r, b)))
-        {
-            for inset in [false, true] {
-                let look = json!({"fill": "#ffffff", "radius": radius, "shadow": [{"x": 3, "y": 6,
-                    "blur": blur, "spread": 1, "inset": inset, "color": "#0000004d"}]});
-                let bounds = [100.0, 75.0, w, h];
-                let nodes = vec![node("a", None, "rectangle", bounds, look)];
-                let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
-                let name = format!("{w} x {h}, radius {radius}, blur {blur}, inset {inset}");
-                assert!(pair.layered.layers > 0 && pair.direct.layers == 0, "{name}");
-                assert!(pair.over(8) < 60, "{name}: {}", pair.over(8));
-                most = most.max((0..256).rev().find(|&i| pair.apart[i] > 0).unwrap());
+        for radius in [0.0, 8.0, 200.0] {
+            for blur in [0.5, 1.0, 2.0, 4.0, 12.0, 30.0, 60.0] {
+                for (alpha, inset) in [("22", false), ("4d", false), ("99", false), ("4d", true)] {
+                    let look = json!({"fill": "#ffffff", "radius": radius, "shadow": [{"x": 3,
+                        "y": 6, "blur": blur, "spread": 1, "inset": inset,
+                        "color": format!("#000000{alpha}")}]});
+                    let bounds = [100.0, 75.0, w, h];
+                    let nodes = vec![node("a", None, "rectangle", bounds, look)];
+                    let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
+                    let name = format!("{w} x {h}, {radius}, blur {blur}, {alpha}, {inset}");
+                    let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+                    // What the plan allows, and a step of rounding.
+                    assert!(far <= 5, "{name}: {far}");
+                    most = most.max(far);
+                    computed += usize::from(pair.direct.layers == 0);
+                    all += 1;
+                }
             }
         }
     }
-    println!("{most}/255 at most");
-    assert!(most <= 11, "{most}");
+    println!("{computed} of {all} computed, {most}/255 at most");
+    assert!(computed > all / 4, "{computed} of {all}");
 }
 
 #[test]
@@ -205,7 +209,7 @@ fn what_sticks_out_is_cut_with_its_children_shadows_and_strokes() {
                 "b",
                 [40.0, 100.0, 60.0, 34.0],
                 json!({"fill": "#ffeecc", "shadow":
-                    [{"x": 0, "y": 6, "blur": 20, "spread": 0, "color": "#1d243340"}]}),
+                    [{"x": 0, "y": 6, "blur": 12, "spread": 0, "color": "#1d243326"}]}),
             ),
             child(
                 "c",
@@ -224,7 +228,7 @@ fn what_sticks_out_is_cut_with_its_children_shadows_and_strokes() {
 /// A row as high as its cards cuts their shadows, which meet in the gaps between them.
 #[test]
 fn cards_that_fill_a_row_need_no_layer_for_soft_shadows() {
-    for (color, layers) in [("#1d243340", 0), ("#1d2433", 4)] {
+    for (color, layers) in [("#1d243322", 0), ("#1d2433", 4)] {
         let shadow = json!([{"x": 0, "y": 4, "blur": 12, "spread": 0, "color": color}]);
         let row = json!({"fill": "transparent", "clip": true});
         let mut nodes = vec![node("row", None, "frame", [20.0, 20.0, 288.0, 100.0], row)];
@@ -234,7 +238,7 @@ fn cards_that_fill_a_row_need_no_layer_for_soft_shadows() {
             node(&format!("card{i}"), Some("row"), "frame", bounds, look)
         }));
         let pair = look(nodes);
-        // Strong ones would show at the edge of the row, under the cards that touch it.
+        // Strong ones would show at the edge of the row, under the cards that end there.
         assert_eq!((pair.layered.layers, pair.direct.layers), (4, layers));
         assert_eq!(pair.over(8), 0, "{color}");
     }
@@ -295,4 +299,122 @@ fn an_image_is_cut_by_its_own_box() {
             assert!(pair.over(2) == 0, "{fit} {opacity}: {}", pair.over(2));
         }
     }
+}
+
+/// `nodes` at `scale`, at several places between two pixels: the worst of them.
+fn worst(nodes: &[Value], scale: f64, resources: &mut Resources) -> Pair {
+    let places = (0..5).map(|step| 40.0 + 0.2 * f64::from(step));
+    let pairs = places.map(|at| {
+        let camera = Affine::translate((at, at)) * Affine::scale(scale);
+        pair(nodes.to_vec(), camera, resources)
+    });
+    let most = |pair: &Pair| (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+    pairs.max_by_key(most).unwrap()
+}
+
+fn assert_alike(name: &str, pair: &Pair) {
+    let most = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+    println!(
+        "{name}: {most} of 255 at most, {} pixels over 8; layers {} -> {}",
+        pair.over(8),
+        pair.layered.layers,
+        pair.direct.layers
+    );
+    assert!(most <= 8, "{name}: {most}");
+}
+
+#[test]
+fn an_image_over_its_own_fill_is_two_parts() {
+    let mut resources = Resources::new();
+    let white = pixmap_source(vec![255; 16 * 16 * 4], 16, 16).unwrap();
+    resources.add_image("white", white);
+    let look = json!({"assetId": "white", "fit": "fill", "fill": "#000000"});
+    let bounds = [150.0, 40.0, 120.0, 60.0];
+    let nodes = [card(0.0), node("i", Some("card"), "image", bounds, look)];
+    assert_alike("image", &worst(&nodes, 1.0, &mut resources));
+}
+
+#[test]
+fn many_faint_shadows_add_up() {
+    let shadow =
+        json!({"x": 0, "y": 0, "blur": 0, "spread": 400, "inset": true, "color": "#0000004d"});
+    let look = json!({"fill": "transparent", "shadow": vec![shadow; 8]});
+    let nodes = [card(0.0), child("s", [150.0, 40.0, 120.0, 60.0], look)];
+    assert_alike("inset", &worst(&nodes, 1.0, &mut Resources::new()));
+    // Blurred ones, computed one by one.
+    let shadow = json!({"x": 0, "y": 0, "blur": 12, "spread": 2, "color": "#0000004d"});
+    let look = json!({"fill": "#ffffff", "radius": 17, "shadow": vec![shadow; 8]});
+    let nodes = [node(
+        "s",
+        None,
+        "rectangle",
+        [60.0, 60.0, 110.0, 34.0],
+        look,
+    )];
+    assert_alike("outer", &worst(&nodes, 1.0, &mut Resources::new()));
+}
+
+#[test]
+fn what_is_near_the_edge_depends_on_the_scale() {
+    let over = child(
+        "over",
+        [150.0, 40.0, 120.0, 60.0],
+        json!({"fill": "#000000"}),
+    );
+    let near = child(
+        "near",
+        [150.0, 40.0, 68.9, 60.0],
+        json!({"fill": "#ffffff"}),
+    );
+    let nodes = [card(0.0), over, near];
+    for scale in [0.5, 0.2, 0.05] {
+        assert_alike(
+            &format!("near at {scale}"),
+            &worst(&nodes, scale, &mut Resources::new()),
+        );
+    }
+}
+
+#[test]
+fn a_hard_shadow_that_ends_at_the_edge_counts() {
+    let shadow = json!([{"x": 20, "y": 0, "blur": 0, "spread": 0, "color": "#000000"}]);
+    let nodes = [
+        card(0.0),
+        child(
+            "a",
+            [140.0, 40.0, 60.0, 60.0],
+            json!({"fill": "#ffffff", "shadow": shadow}),
+        ),
+        child("b", [205.0, 30.0, 60.0, 80.0], json!({"fill": "#ffffff"})),
+    ];
+    assert_alike("hard shadow", &worst(&nodes, 1.0, &mut Resources::new()));
+}
+
+#[test]
+fn a_grid_of_small_controls_with_a_narrow_blur() {
+    let shadow = json!([{"x": 0, "y": 1, "blur": 1, "spread": 0, "color": "#0000004d"}]);
+    let look = json!({"fill": "#ffffff", "radius": 4, "shadow": shadow});
+    let nodes: Vec<Value> = (0..24 * 12)
+        .map(|i| {
+            let (x, y) = ((i % 24) as f32 * 14.3, (i / 24) as f32 * 20.7);
+            node(
+                &format!("c{i}"),
+                None,
+                "rectangle",
+                [x, y, 9.0, 14.0],
+                look.clone(),
+            )
+        })
+        .collect();
+    for scale in [0.55, 1.0, 1.3] {
+        assert_alike(
+            &format!("grid at {scale}"),
+            &worst(&nodes, scale, &mut Resources::new()),
+        );
+    }
+}
+
+/// No pixel may be further from the layers than the project's comparisons count.
+pub(crate) fn assert_close(far: usize, worst: u8) {
+    assert_eq!(far, 0, "{worst} of 255");
 }

@@ -56,6 +56,8 @@ pub struct View {
     /// Draw with fewer layers while LOD is on ([`EncodeOptions::direct`]): the desktop board,
     /// on a native GPU. The web viewer, exports and parity keep it off.
     pub direct: bool,
+    /// [`EncodeOptions::widest_blur`]; 0 is no limit.
+    pub widest_blur: f64,
 }
 
 impl Default for View {
@@ -73,6 +75,7 @@ impl Default for View {
             stand_in: StandIn::Coverage,
             elide_clips_always: false,
             direct: false,
+            widest_blur: 0.0,
         }
     }
 }
@@ -136,6 +139,7 @@ impl View {
             stand_in: self.stand_in,
             elide_clips: self.lod_on() || self.elide_clips_always,
             direct: self.direct && self.lod_on(),
+            widest_blur: self.widest_blur,
         }
     }
 }
