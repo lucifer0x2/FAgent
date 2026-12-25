@@ -1,6 +1,9 @@
 # Native zoom smoothness: options before the spike
 
-Status: options for the owner's decision, 2026-11-30. Nothing here is built yet.
+Status: options for the owner's decision, 2026-11-30. On 2026-12-25 the desktop app got most of what
+B and F were for, in another way: strips on several threads inside one scene, through a fork of
+`vello_gpu`, and a board without most of its layers (`docs/DESKTOP.md` "How it is built"). The owner
+keeps the renderer and declined a trial of Vello's compute renderer. A and C are not built.
 Input: four research reports written from [the research prompt](native-zoom-smoothness-prompt.md)
 (called R1–R4 below; they are not in the repository), each checked against the code and the
 `vello_gpu` / `vello_common` / `vello_cpu` / `glifo` / `wgpu-hal` sources. Task 52 (node LOD) is
