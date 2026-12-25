@@ -219,25 +219,28 @@ GPU slows down when it has less to do:
 | 50 % | 6.8 / 12.5 | 6.1 / 9.5 | 4.6 / 5.6 | 4.4 / 5.6 | 0.9 / 1.1 |
 | 100 % | 6.7 / 10.4 | 6.5 / 8.9 | 5.5 / 6.9 | 4.8 / 6.2 | 1.0 / 1.1 |
 
-The parts need each other: what is in a layer cannot be hidden by depth. Whole frames of
-`pan_bench`, old and new build in turn, medians of the p50 / p95 of 3 or 4 runs in ms, on a machine
-with other work (load average 7 to 23):
+The parts need each other: what is in a layer cannot be hidden by depth. With the strips on several
+threads as well, `pan_bench` before all of it and now, in turns on a quiet machine (load average 2
+to 5), medians of the p50 / p95 of three runs in ms. Whole frames, GPU included:
 
 | Pinching at | 10 screens | 60 screens | 240 screens |
 | --- | --- | --- | --- |
-| fit | 14.0 / 19.7 → 8.9 / 12.6 | 16.8 / 19.6 → 17.1 / 19.7 | 13.4 / 17.0 → 13.9 / 16.9 |
-| 16 % | 15.6 / 17.4 → 14.2 / 16.3 | 22.3 / 31.2 → 21.4 / 24.2 | 25.5 / 31.8 → 17.5 / 21.4 |
-| 50 % | 15.7 / 16.5 → 11.3 / 15.9 | 21.0 / 28.9 → 13.6 / 15.2 | 25.6 / 30.4 → 11.0 / 13.8 |
-| 100 % | 14.3 / 20.5 → 10.2 / 13.6 | 25.1 / 31.4 → 8.4 / 11.7 | 20.5 / 22.1 → 10.4 / 15.7 |
+| fit | 14.4 / 16.9 → 12.0 / 12.9 | 15.3 / 17.7 → 13.3 / 15.5 | 14.3 / 16.2 → 13.3 / 14.4 |
+| 16 % | 15.6 / 17.0 → 12.9 / 13.7 | 15.6 / 16.6 → 12.2 / 13.8 | 15.6 / 16.8 → 12.9 / 13.8 |
+| 50 % | 15.6 / 16.5 → 12.4 / 13.6 | 15.7 / 16.5 → 12.4 / 13.5 | 15.5 / 16.5 → 12.6 / 13.5 |
+| 100 % | 15.7 / 16.6 → 10.4 / 10.8 | 15.3 / 16.6 → 10.5 / 11.1 | 15.6 / 16.6 → 10.6 / 11.1 |
+| through all of them | 15.3 / 16.8 → 11.9 / 14.5 | 15.2 / 17.4 → 12.5 / 15.1 | 14.8 / 18.9 → 12.1 / 15.5 |
+| the same, frames over 16.7 ms | 8 % → 0 % | 9 % → 1 % | 13 % → 2 % |
 
-At fit and at 16 % the CPU decides: glyph outlines and strips. The bench's cards have soft shadows.
-None of the 50 to 470 layers of its 4K views at 16, 50 and 100 % remain.
-The `paint_bench` board gains less, because its card shadows are fully opaque and keep their filter,
-as do the rows that clip them along the cards' edges (118 of 1,646 layers at 16 %, 174 of 581 at
-50 %, 63 of 199 at 100 %):
+Of that the UI thread takes 9.7 to 10.2 ms at 16 % before and 4.8 to 5.5 now, 4.2 to 4.3 and 3.1 at
+100 %. Frames in which the board does not change wait 4 to 5 ms for the GPU as well, which slows down
+when it has little to do. The bench's cards have soft shadows: none of the 50 to 470 layers of its 4K
+views at 16, 50 and 100 % remain. The `paint_bench` board
+gains less, because its card shadows are fully opaque and keep their filter, as do the rows that clip
+them along the cards' edges (118 of 1,646 layers at 16 %, 174 of 581 at 50 %, 63 of 199 at 100 %):
 leaving out layers saved 14 to 34 % of the GPU time at 10, 16, 30, 100 and 200 %, and nothing at fit
-and at 50 % (one run, not scaled to one clock). The process takes about 155 MB less, as most views need no
-layer textures. Against the layers the render tests find at most 4/255 at the six zooms they try
+and at 50 % (one run, not scaled to one clock). The process takes about 155 MB less, as most views
+need no layer textures. Against the layers the render tests find at most 4/255 at the six zooms they try
 from 27 % to 330 %; against `vello_cpu` it is as close as before. Random designs from 3 to 800 % zoom
 are compared by `direct_random_tests.rs`, whole and in strips; `SEEDS=0..20000 SHOW=1` tries more of
 them than the test does by itself.
