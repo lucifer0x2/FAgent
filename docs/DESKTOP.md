@@ -230,7 +230,10 @@ with other work (load average 7 to 23):
 | 100 % | 14.3 / 20.5 → 10.2 / 13.6 | 25.1 / 31.4 → 8.4 / 11.7 | 20.5 / 22.1 → 10.4 / 15.7 |
 
 At fit and at 16 % the CPU decides: glyph outlines and strips. The bench's cards have soft shadows.
-The `paint_bench` board gains less, because its card shadows are fully opaque and keep their filter:
+None of the 50 to 470 layers of its 4K views at 16, 50 and 100 % remain.
+The `paint_bench` board gains less, because its card shadows are fully opaque and keep their filter,
+as do the rows that clip them along the cards' edges (118 of 1,646 layers at 16 %, 174 of 581 at
+50 %, 63 of 199 at 100 %):
 leaving out layers saved 14 to 34 % of the GPU time at 10, 16, 30, 100 and 200 %, and nothing at fit
 and at 50 % (one run, not scaled to one clock). The process takes about 155 MB less, as most views need no
 layer textures. Against the layers the render tests find at most 4/255 at the six zooms they try
