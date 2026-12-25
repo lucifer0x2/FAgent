@@ -4,7 +4,7 @@
 
 /// `vello_gpu` computes coverage in cells of this side. Patches start on them, so a patch gets
 /// the pixels the whole board would have there.
-const CELL: i32 = 4;
+pub(super) const CELL: i32 = 4;
 
 /// Patches reach this far at least, so a slow pan draws one now and then instead of a sliver in
 /// every frame.

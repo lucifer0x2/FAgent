@@ -96,6 +96,11 @@ impl Groups {
         Rect::new(x0, y0, x1, y1)
     }
 
+    /// The alpha of group `g`'s stand-in.
+    pub fn alpha(&self, g: usize) -> f64 {
+        f64::from(self.colors[g].components[3])
+    }
+
     /// Draws group `g`'s stand-in at the inherited `alpha` (one `fill_rect`, no layer).
     pub fn draw<P: Painter>(&self, p: &mut P, g: usize, alpha: f32) {
         lod::fill_stand_in(p, self.rects[g], self.colors[g], alpha);

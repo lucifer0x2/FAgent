@@ -3,6 +3,7 @@ use super::{
     tests::{board, difference, gpu, read, Window},
     vello_target::COVERAGE_MAX,
 };
+use crate::board::Camera;
 use crate::tab::Tab;
 use fagent_paint_vello::vello_common::{
     kurbo::{BezPath, Rect, Shape},
@@ -112,5 +113,42 @@ fn a_view_with_more_is_drawn_in_parts() {
         );
         tab.pan(-90.0, -40.0);
         look(&mut tab);
+    }
+}
+
+/// The first part clears the whole texture and is the only one with depth.
+#[test]
+fn parts_show_what_the_whole_does_over_an_older_picture() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = board(true);
+    let mut parts = Window::open(&gpu);
+    parts.painter.board.vello.coverage_max = 0;
+    // Full, then with content at one side only, then full again.
+    for (zoom, x) in [
+        (1.0, 0.0),
+        (1.0, -560.0),
+        (1.0, 620.0),
+        (0.6, 0.0),
+        (2.0, -90.0),
+    ] {
+        tab.camera = Camera { zoom, x, y: 7.77 };
+        parts.draw(&mut tab);
+        let shown = parts.pixels();
+        let mut whole = Window::open(&gpu);
+        whole.draw(&mut tab);
+        let (count, apart) = difference(&whole.pixels(), &shown);
+        println!("parts at {zoom}, {x}: {count} pixels, {apart} of 255");
+        // As in `a_view_with_more_is_drawn_in_parts`.
+        assert!(apart <= 5, "{zoom}, {x}: {count} pixels, {apart} of 255");
+        // Depth hides nothing that belongs there.
+        assert!(parts.painter.board.vello.depth.take().is_some());
+        tab.camera.zoom *= 1.01;
+        parts.draw(&mut tab);
+        let without = parts.pixels();
+        let mut parts_again = Window::open(&gpu);
+        parts_again.painter.board.vello.coverage_max = 0;
+        parts_again.draw(&mut tab);
+        assert!(parts_again.pixels() == without, "{zoom}, {x}: depth");
+        parts = parts_again;
     }
 }
