@@ -16,10 +16,15 @@ fn look(tab: &mut Tab, zoom: f64) {
     (tab.camera.x, tab.camera.y) = (-37.3 * zoom, -11.9 * zoom);
 }
 
+/// As many threads as the app has, but one at least: on a single core it has none.
+fn some() -> usize {
+    threads::count().max(1)
+}
+
 /// Needs no GPU.
 #[test]
 fn threads_record_what_one_does() {
-    let mut scenes = [0, 1, threads::count(), 9].map(|threads| {
+    let mut scenes = [0, 1, some(), 9].map(|threads| {
         let mut scene = vello_gpu::Scene::new(SIZE[0] as u16, SIZE[1] as u16);
         scene.set_strip_threads(threads, || {});
         scene
@@ -62,7 +67,7 @@ fn threads_draw_the_same_pixels() {
         return;
     };
     let mut tab = board(true);
-    let mut windows = [0, threads::count()].map(|threads| {
+    let mut windows = [0, some()].map(|threads| {
         let mut window = Window::sized(&gpu, SIZE);
         window.painter.set_strip_threads(threads);
         window

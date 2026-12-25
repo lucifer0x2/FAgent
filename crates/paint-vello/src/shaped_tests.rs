@@ -47,6 +47,22 @@ fn labels_that_are_gone_are_forgotten() {
     assert!((LIMIT..2 * LIMIT + 5000).contains(&most), "{most} bytes");
 }
 
+/// As when someone drags a font size: every step is a size of its own.
+#[test]
+fn sizes_that_are_gone_are_forgotten() {
+    let mut resources = resources();
+    let mut most = 0;
+    for step in 0..3000 {
+        resources.forget_beyond(100_000);
+        let font = font(&mut resources);
+        let size = SIZE + step as f32 / 100.0;
+        font.run("Aa", size, 0.0).unwrap();
+        font.size(size).unwrap();
+        most = most.max(font.sizes());
+    }
+    assert!((10..1500).contains(&most), "{most} sizes");
+}
+
 #[test]
 fn what_is_on_screen_is_not_shaped_again() {
     let mut resources = resources();
