@@ -1,7 +1,7 @@
 # Task 47 — Native desktop app: viewer and optional in-process server
 
 **Priority (user, 2026-11-28):** new product track; not ordered against Tasks 31–46 yet.
-**Status:** In progress (PR #27, branch `feat/native-desktop`). Phases 0–4 done (2026-12-24): toolkit egui 0.37, server embedding API, data sources, app shell, Task 52 level of detail; built and checked on macOS only. Open: phase 5 measurements, zoom smoothness (owner's choice), launch at login, manual checks; list in `docs/DESKTOP.md` "Not done yet". Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
+**Status:** In progress (PR #27, branch `feat/native-desktop`). Phases 0–4 done (2026-12-24): toolkit egui 0.37, server embedding API, data sources, app shell, Task 52 level of detail; built and checked on macOS only. Zooming redraws faster since 2026-12-25 (strips on several threads, fewer layers; a fork of `vello_gpu` in `vendor/`). Open: phase 5 measurements, zoom options A and C (owner's choice), manual checks; list in `docs/DESKTOP.md` "Not done yet". Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
 **Depends on:** nothing merged first. Uses the Vello engine (Tasks 30/34/42) and node memory (Task 41) as they are on `main`.
 **Owned scope:**
 - New crate `crates/desktop` (binary `fagent-desktop`): window, tabs, tray, settings, bottom bar, viewer UI, native engine host, data sources.

@@ -285,3 +285,11 @@ Append-only. Rules for entries:
 - Codex review, two rounds: 32 findings, 31 of them real and fixed. Worth knowing: past revisions are copies of the whole project, so everything that rebuilds them takes turns; a very long `@set` path overflowed the stack before this work already. Not changed: `tools/list` leaves out the pattern of IDs that are only copied from a result, and the error of the call names it.
 - Verified: the server, storage, scene and node-memory tests fail only where the base does (no Chromium worker here). The preview reached the model in Codex CLI; Claude Code was not tried.
 - Open: phase 4 needs the user's scope approval; the benchmark with 3–5 real runs.
+
+### Task 47 zooming and rendering — 2026-12-25
+
+- Assignment (user): find out why the desktop board lags, study how to zoom and render better, fork `vello_gpu` if it helps. The renderer stays: a trial of Vello's compute renderer was stopped by the user before anything was built.
+- Cause: a zoom step draws the whole 4K view again, on the UI thread. Small text was about 80 % of the CPU work and layers of clips and shadows most of the GPU work.
+- Result ([`docs/DESKTOP.md`](../DESKTOP.md) "How it is built"): a fork of `vello_gpu` 0.4.0 in `vendor/` generates strips on several threads; the board leaves out layers where no pixel can differ by more than 8 of 255, and draws opaque parts front to back with a depth texture. Exports and the web viewer draw as before.
+- Codex review: 15 findings, all real and fixed. The two parts slowed each other down at fit until clips belonged to paths. A generator of random designs, kept as a test, found further errors in the first fixes.
+- Open: a visible window was not measured (the screen was locked); zoom options A and C; Vulkan and DX12; nothing packages the app with its licenses yet.
