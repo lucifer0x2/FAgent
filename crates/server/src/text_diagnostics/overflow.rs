@@ -1,2 +1,2 @@
 //! Shared pure advisory implementation; native API and behavior stay unchanged.
-pub(crate) use fagent_scene_input::scene_diagnostics::append;
+pub(crate) use fagent_scene_input::scene_diagnostics::{append, of_picture};

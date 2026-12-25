@@ -44,7 +44,7 @@ impl Encoder<'_> {
             return;
         }
         if self.plan.as_ref().is_some_and(|plan| !plan.keeps_layer(i)) {
-            self.cut.push(i);
+            self.cut.push((i, Shape::of(n)));
             self.children(p, i, alpha, depth);
             self.cut.pop();
             return;
@@ -71,8 +71,8 @@ impl Encoder<'_> {
         let mut how = self.shadows(i);
         let layered = self.has_filter(i);
         // A single clip without round corners cuts them by ending the area they are drawn in.
-        if let (&[clip], false) = (self.cut.as_slice(), layered) {
-            how.within = Shape::of(&self.nodes[clip]).as_rect();
+        if let ([(_, shape)], false) = (self.cut.as_slice(), layered) {
+            how.within = shape.as_rect();
         }
         let held = match how.within {
             Some(_) => Held::default(),
@@ -116,12 +116,11 @@ impl Encoder<'_> {
     /// [`Encoder::cut`] of something over `area`.
     pub(super) fn cut_area<P: Painter>(&mut self, p: &mut P, layered: bool, area: Rect) -> Held {
         let mut held = Held::default();
-        for &clip in &self.cut {
-            let n = &self.nodes[clip];
-            if !self.cuts(layered, area, n) {
+        for &(clip, shape) in &self.cut {
+            if !self.cuts(layered, area, shape) {
                 continue;
             }
-            let shape = self.prepared.cached(clip, n);
+            let shape = self.prepared.cached(clip, &self.nodes[clip]);
             if layered {
                 held.layers += 1;
                 self.stats.layers += 1;
@@ -137,14 +136,14 @@ impl Encoder<'_> {
 
     fn is_cut(&self, layered: bool, area: Rect) -> bool {
         let mut around = self.cut.iter();
-        around.any(|&clip| self.cuts(layered, area, &self.nodes[clip]))
+        around.any(|&(_, shape)| self.cuts(layered, area, shape))
     }
 
     /// Whether a layer is needed does not depend on what is in view.
-    fn cuts(&self, layered: bool, area: Rect, clip: &SceneNode) -> bool {
+    fn cuts(&self, layered: bool, area: Rect, clip: Shape) -> bool {
         match layered {
-            true => self.seen.reaches(area, Shape::of(clip)),
-            false => self.seen.cuts(area, Shape::of(clip)),
+            true => self.seen.reaches(area, clip),
+            false => self.seen.cuts(area, clip),
         }
     }
 

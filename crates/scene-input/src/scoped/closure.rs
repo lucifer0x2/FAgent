@@ -3,13 +3,16 @@ use crate::{node_links, Node, NodeKind, Result, StorageError};
 use std::collections::BTreeSet;
 
 impl<'a> ScopedSnapshot<'a> {
-    /// Iterative: corrupt stored rows can form arbitrarily deep chains.
+    /// Iterative: corrupt stored rows can form arbitrarily deep chains. A node may be selected
+    /// already, as the ancestor of another one, without the nodes under it.
     fn descendants(&self, id: &str, selected: &mut BTreeSet<usize>) {
+        let mut seen = BTreeSet::new();
         let mut stack: Vec<usize> = self.index.positions.get(id).copied().into_iter().collect();
         while let Some(position) = stack.pop() {
-            if !selected.insert(position) {
+            if !seen.insert(position) {
                 continue;
             }
+            selected.insert(position);
             let id = &self.snapshot.nodes[position].id;
             stack.extend(self.index.children.get(id).into_iter().flatten());
         }
@@ -59,6 +62,7 @@ impl<'a> ScopedSnapshot<'a> {
     fn masters(&self, selected: &BTreeSet<usize>) -> BTreeSet<usize> {
         let mut closure = selected.clone();
         let mut scanned = BTreeSet::new();
+        let mut walked = BTreeSet::new();
         loop {
             let pending: Vec<_> = closure.difference(&scanned).copied().collect();
             if pending.is_empty() {
@@ -74,7 +78,8 @@ impl<'a> ScopedSnapshot<'a> {
                         .filter_map(|id| self.index.positions.get(*id));
                     closure.extend(positions);
                 }
-                if let Some(master) = node.props["componentId"].as_str() {
+                let master = node.props["componentId"].as_str();
+                if let Some(master) = master.filter(|id| walked.insert(*id)) {
                     self.descendants(master, &mut closure);
                     if let Some(&position) = self.index.positions.get(master) {
                         self.ancestors(position, &mut closure);

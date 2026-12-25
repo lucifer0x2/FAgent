@@ -1,6 +1,7 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
 //! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
+use crate::cull::Shape;
 use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
 use crate::lod::{self, StandIn};
@@ -199,7 +200,7 @@ struct Encoder<'a> {
     plan: Option<Arc<Plan>>,
     /// The clipping nodes around the current one that have no layer, outermost first: their
     /// shapes cut each part on its own.
-    cut: Vec<usize>,
+    cut: Vec<(usize, Shape)>,
 }
 
 impl Encoder<'_> {

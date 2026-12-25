@@ -2,14 +2,17 @@
 //! root frames the batch changed, rendered from exactly the committed revision at their
 //! authored size. The commit is done before the first pixel and its result never changes:
 //! whatever happens to the picture is told in `preview`.
-use super::{draw, frames, result, File, Picture};
+use super::{
+    frames,
+    renders::{Asked, Fate, Reading},
+    result,
+};
 use crate::{
     domain,
     error::{ApiError, Result},
     export::Source,
     jobs::{SceneRequest, MAX_WAIT_MS},
     reads,
-    settle::settle,
     state::AppState,
 };
 use fagent_storage::SharedSnapshot;
@@ -30,29 +33,33 @@ pub(crate) async fn call(state: &AppState, name: &str, mut args: Value) -> Resul
         let answer = domain::mutate_for_client(state, name, args).await?;
         return Ok(CallToolResult::structured(answer));
     };
-    // What the batch finds, to tell which frames lose nodes. A project that cannot be read
-    // here fails the batch below with its own error.
+    // Usually the revision the batch is applied to, which tells which frames lose nodes. A
+    // project that cannot be read here fails the batch below with its own error.
     let project = args["projectId"].as_str().unwrap_or_default().to_owned();
     let before = state
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await
         .ok();
-    let (mut answer, targets) = domain::run(state, name, args).await?;
+    let done = domain::run(state, name, args).await?;
+    let deadline = done.at + Duration::from_millis(MAX_WAIT_MS);
+    let mut answer = done.result;
     // The picture needs every changed ID, so a long list is summarized only after it.
-    let (about, png) = look(state, before, &answer, edge as u32).await;
-    if let Some(targets) = targets {
-        targets.summarize(state, &mut answer).await;
+    let (about, png) = look(state, before, &answer, edge as u32, deadline).await;
+    if let Some(summary) = done.summary {
+        summary.apply(&mut answer);
     }
     answer["preview"] = about;
     Ok(result(answer, png))
 }
 
-/// The `preview` field for the batch result `done`, and the picture when there is one.
+/// The `preview` field for the batch result `done`, and the picture when there is one. What
+/// cannot be drawn from `deadline` on is left out.
 async fn look(
     state: &AppState,
     before: Option<SharedSnapshot>,
     done: &Value,
     edge: u32,
+    deadline: Instant,
 ) -> (Value, Option<Vec<u8>>) {
     let Some(revision) = done["committedRevision"].as_u64() else {
         let error = ApiError::new(
@@ -61,7 +68,7 @@ async fn look(
         );
         return (error.value(), None);
     };
-    let (mut about, png) = match show(state, before, done, revision, edge).await {
+    let (mut about, png) = match show(state, before, done, revision, edge, deadline).await {
         Ok(shown) => shown,
         Err(error) => (error.value(), None),
     };
@@ -75,14 +82,19 @@ async fn show(
     done: &Value,
     revision: u64,
     edge: u32,
+    deadline: Instant,
 ) -> Result<(Value, Option<Vec<u8>>)> {
     let project = done["projectId"].as_str().unwrap_or_default();
+    let reading = Reading::turn(deadline).await?;
     let after = reads::shared_at(state, project, revision).await?;
-    // A replay reads the project long after its commit: take the revision before that one.
-    let before = match before.filter(|b| b.snapshot.revision < revision) {
-        None if revision > 0 => reads::shared_at(state, project, revision - 1).await.ok(),
+    // Only the revision right under the commit differs from it by this batch alone. What was
+    // read before the batch is another one after a concurrent commit, and for a replay.
+    let under = revision.saturating_sub(1);
+    let before = match before.filter(|b| b.snapshot.revision == under) {
+        None => reads::shared_at(state, project, under).await.ok(),
         before => before,
     };
+    let compared = before.is_some();
     let ids: Vec<String> = serde_json::from_value(done["changedIds"].clone()).unwrap_or_default();
     let (after, frames) = tokio::task::spawn_blocking(move || {
         let frames = frames::changed(before.as_ref(), &after, &ids);
@@ -91,30 +103,29 @@ async fn show(
     .await
     .map_err(|_| ApiError::new("INTERNAL_ERROR", "Preview task failed"))?;
 
-    let mut omitted = Vec::new();
-    let mut requests = Vec::new();
-    let source = Source::new(&after, "default")?;
-    for frame in frames? {
-        let room = requests.len() < MAX_FRAMES;
-        // A component master may have no size of its own; its instances show it.
-        match room.then(|| source.resolve(&frame, "default", None)) {
-            Some(Ok((request, _))) => requests.push(request),
-            _ => omitted.push(frame),
-        }
-    }
-    let mut looked = render(state, &after, requests).await;
+    let (requests, mut omitted) = requests(&after, frames?)?;
+    let asked = Asked::of(state, after, requests).await;
+    drop(reading);
+    let mut renders = asked.wait(state, project, deadline).await;
     let mut about = json!({"nodeIds":[]});
     let mut png = None;
-    if !looked.pictures.is_empty() {
-        match draw(std::mem::take(&mut looked.pictures), edge).await {
-            Ok(preview) => {
-                about = preview.about;
-                png = Some(preview.png);
-            }
-            Err(error) => about["error"] = error.value()["error"].clone(),
+    match renders.picture(state, edge, deadline).await {
+        Some(Ok(preview)) => {
+            about = preview.about;
+            png = Some(preview.png);
+        }
+        Some(Err(error)) => about["error"] = error.value()["error"].clone(),
+        None => {}
+    }
+    let (mut pending, mut failed) = (Vec::new(), Vec::new());
+    for (frame, fate) in renders.0 {
+        match fate {
+            Fate::Ready(..) => {}
+            Fate::Pending(_) => pending.push(json!(frame)),
+            Fate::Failed(error) => failed.push(json!({"nodeId":frame,"error":error})),
         }
     }
-    for (key, list) in [("pending", looked.pending), ("failed", looked.failed)] {
+    for (key, list) in [("pending", pending), ("failed", failed)] {
         if !list.is_empty() {
             about[key] = json!(list);
         }
@@ -126,82 +137,29 @@ async fn show(
         }
         about["omitted"] = json!(omitted);
     }
+    if !compared {
+        about["incomplete"] = json!(format!("Revision {under} cannot be read to compare with: a frame that only lost nodes is missing here, and one listed may look as before"));
+    }
     Ok((about, png))
 }
 
-/// What became of each requested frame, in request order.
-#[derive(Default)]
-struct Looked {
-    pictures: Vec<Picture>,
-    pending: Vec<Value>,
-    failed: Vec<Value>,
-}
-
-/// Renders every frame, waiting at most `MAX_WAIT_MS` for all of them together. The jobs are
-/// those of `render_frame` at this revision, so the prerenders of the commit are taken over.
-async fn render(state: &AppState, shared: &SharedSnapshot, requests: Vec<SceneRequest>) -> Looked {
-    let deadline = Instant::now() + Duration::from_millis(MAX_WAIT_MS);
-    let mut first = Vec::with_capacity(requests.len());
-    for request in &requests {
-        first.push(state.jobs.enqueue_shared(shared, request.clone()).await);
-    }
-    let mut looked = Looked::default();
-    let left = || deadline.saturating_duration_since(Instant::now());
-    for (request, job) in requests.into_iter().zip(first) {
-        let enqueue = || state.jobs.enqueue_shared(shared, request.clone());
-        let waited = match job {
-            Ok(job) if job["status"] == "pending" => {
-                let id = job["jobId"].as_str().unwrap_or_default();
-                state.jobs.wait(id, left(), state.shutting_down()).await
-            }
-            job => job,
-        };
-        let job = match waited {
-            // The queue was full, or the record is gone again: the frames waited for since
-            // then have made room.
-            Err(e) if matches!(e.0.code.as_str(), "QUEUE_FULL" | "JOB_NOT_FOUND") => {
-                settle(state, left().as_millis() as u64, enqueue).await
-            }
-            job => job,
-        };
-        looked.add(state, request.frame_id, job).await;
-    }
-    looked
-}
-
-impl Looked {
-    async fn add(&mut self, state: &AppState, frame: String, job: Result<Value>) {
-        let picture = match job {
-            Ok(job) if job["status"] == "pending" => return self.pending.push(json!(frame)),
-            Ok(job) => match job.get("error") {
-                // Not computed, or computed without a PNG.
-                Some(error) => Err(error.clone()),
-                None => {
-                    let picture = picture(state, &frame, &job).await;
-                    picture.map_err(|e| e.value()["error"].clone())
-                }
-            },
-            Err(error) => Err(error.value()["error"].clone()),
-        };
-        match picture {
-            Ok(picture) => self.pictures.push(picture),
-            Err(error) => self.failed.push(json!({"nodeId":frame,"error":error})),
+/// The renders of the first [`MAX_FRAMES`] `frames` at their authored size, and the frames
+/// without one.
+fn requests(
+    after: &SharedSnapshot,
+    frames: Vec<String>,
+) -> Result<(Vec<SceneRequest>, Vec<String>)> {
+    let source = Source::new(after, "default")?;
+    let (mut requests, mut omitted) = (Vec::new(), Vec::new());
+    for frame in frames {
+        let room = requests.len() < MAX_FRAMES;
+        // A component master may have no size of its own; its instances show it.
+        match room.then(|| source.resolve(&frame, "default", None)) {
+            Some(Ok((request, _))) => requests.push(request),
+            _ => omitted.push(frame),
         }
     }
-}
-
-/// A ready render of `frame` at scale 1.
-async fn picture(state: &AppState, frame: &str, job: &Value) -> Result<Picture> {
-    let id = job["jobId"].as_str().unwrap_or_default();
-    let png = state.jobs.image(id).await?;
-    let mut meta = job["image"].clone();
-    meta["scale"] = json!(1);
-    let size = File::of(&meta).ok_or_else(|| ApiError::new("WORKER_FAILED", "Not a PNG"))?;
-    Ok(Picture {
-        node_id: frame.to_owned(),
-        files: vec![(size, png.into())],
-        warnings: state.jobs.warnings(id, frame).await,
-    })
+    Ok((requests, omitted))
 }
 
 #[cfg(test)]

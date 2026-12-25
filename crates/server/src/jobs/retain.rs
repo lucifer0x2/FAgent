@@ -73,6 +73,21 @@ impl Table {
 }
 
 #[cfg(test)]
+impl super::Jobs {
+    pub(crate) async fn records(&self) -> Vec<serde_json::Value> {
+        let table = self.table.lock().await;
+        table.entries.iter().map(|e| e.value.clone()).collect()
+    }
+    /// Drops the record of job `id` and wakes who waits for it, as when it ends and enough
+    /// newer jobs follow before the waiter reads it.
+    pub(crate) async fn evict(&self, id: &str) {
+        let mut table = self.table.lock().await;
+        table.entries.retain(|entry| entry.value["jobId"] != id);
+        self.done.send_modify(|n| *n = n.wrapping_add(1));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -85,6 +100,7 @@ mod tests {
             png: None,
             requested,
             files: Vec::new(),
+            overflow: Vec::new(),
             warnings: None,
         }
     }

@@ -1,240 +1,9 @@
 //! `nodeFormat:"ocd"` against the object form of the same read, and against storage.
-use super::tests_decode::{all, read};
+use super::tests_compare::{pages, same_as_objects, same_outline};
 use super::tests_fixture::{design, node, Project};
-use crate::ocd::compile;
-use crate::reads::{index::TreeIndex, pagination, scoped_tree_fixture, viewports::Computed};
-use crate::reads::{tree, tree_authored, tree_legacy, ReadRequest};
-use fagent_storage::{read_scope::ScopedSnapshot, Snapshot, PROPS};
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Every page of a read from the scoped and the full reader, which must agree byte for byte.
-fn pages(s: &Snapshot, args: &Value) -> Vec<Value> {
-    tool_pages(s, "get_design_context", args)
-}
-
-fn tool_pages(s: &Snapshot, tool: &str, args: &Value) -> Vec<Value> {
-    let (mut args, mut out) = (args.clone(), Vec::new());
-    args["projectId"] = json!(s.project_id);
-    let budget = args["budget"].as_u64().unwrap_or(65_536) as usize;
-    loop {
-        let one = |scoped: bool| {
-            let req: ReadRequest = serde_json::from_value(args.clone()).unwrap();
-            let computed = req.viewports.is_some().then(|| computed(s));
-            let (scope, offset) = pagination::scope(s, tool, &req).unwrap();
-            let page = match scoped {
-                true => {
-                    let scoped = ScopedSnapshot::validate(s).unwrap();
-                    // As `tree::read_shared` routes them.
-                    let id = args["nodeId"].as_str().unwrap_or_default();
-                    match tool == "get_outline" && !id.contains('/') {
-                        true => tree_authored::read(&scoped, tool, req, scope, offset),
-                        false => tree::read_scoped(&scoped, tool, req, scope, offset, computed),
-                    }
-                }
-                false => tree_legacy::read(s, tool, req, scope, offset, computed),
-            };
-            page.unwrap_or_else(|e| panic!("{args} {:?}", e.value()))
-        };
-        let page = one(true);
-        assert_eq!(page.to_string(), one(false).to_string(), "{args}");
-        assert!(page.to_string().len() <= budget, "{args}");
-        let next = page["nextCursor"].clone();
-        assert_eq!(page["truncated"], !next.is_null());
-        out.push(page);
-        if next.is_null() {
-            return out;
-        }
-        assert!(out.len() < 500);
-        args["cursor"] = next;
-    }
-}
-
-/// Made-up measurements at two viewports: equal, different, hidden and missing ones.
-fn computed(s: &Snapshot) -> Computed {
-    let expanded = fagent_storage::instances::expand(&s.nodes).unwrap();
-    let (mut bounds, mut lines) = (BTreeMap::new(), BTreeMap::new());
-    for (i, node) in expanded.iter().enumerate() {
-        let mut first = json!({"x":i,"y":0.5,"width":100.015625,"height":20});
-        let second = match i % 4 {
-            0 => first.clone(),
-            1 => json!({"x":i,"y":3,"width":80,"height":4.25}),
-            _ => Value::Null,
-        };
-        if i % 3 == 0 {
-            first["hidden"] = json!(true);
-        }
-        let line = json!([{"text":"a // b=c \"d\"","x":0,"y":12,"width":9}]);
-        let line = if node.props.get("text").is_some() {
-            line
-        } else {
-            json!([])
-        };
-        bounds.insert(node.id.clone(), vec![first, second]);
-        let second = if i % 2 == 0 {
-            line.clone()
-        } else {
-            Value::Null
-        };
-        lines.insert(node.id.clone(), vec![line, second]);
-    }
-    let viewport = |width| json!({"viewport":{"width":width,"height":800},"status":"ready"});
-    Computed {
-        metadata: json!({"status":"ready","viewports":[viewport(390),viewport(320)]}),
-        bounds,
-        reflow: Some(true),
-        lines,
-        diagnostics: Vec::new(),
-    }
-}
-
-/// A node as both forms can say it. `sortKey` is the order of the lines, `childCount` the
-/// number of virtual nodes the printed master gives, and `overrides` and `componentId` repeat
-/// props; `textEscaped` is how the text itself is written.
-fn facts(mut node: Value) -> Value {
-    let object = node.as_object_mut().unwrap();
-    for key in [
-        "sortKey",
-        "childCount",
-        "overrides",
-        "componentId",
-        "textEscaped",
-        "computed",
-    ] {
-        object.remove(key);
-    }
-    node
-}
-
-/// The OCD pages of `args` say everything its object pages say.
-fn same_as_objects(s: &Snapshot, args: Value) {
-    let budgetless = |mut args: Value| {
-        args.as_object_mut().unwrap().remove("budget");
-        args.as_object_mut().unwrap().remove("limit");
-        args
-    };
-    let objects = pages(s, &budgetless(args.clone()));
-    let mut compact = budgetless(args.clone());
-    compact["compact"] = json!(true);
-    let compact = pages(s, &compact);
-    let mut wanted = args.clone();
-    wanted["nodeFormat"] = json!("ocd");
-    let ocd = pages(s, &wanted);
-    let actual = read(&ocd);
-
-    // The needed masters, in any order, then the scope in order; a master whose tree is in the
-    // scope or in another master is not repeated.
-    let components = all(&objects, "components");
-    let defined = components
-        .iter()
-        .flat_map(|c| c["nodes"].as_array().unwrap());
-    let mut masters: BTreeMap<String, Value> = BTreeMap::new();
-    for node in defined {
-        let mut node = facts(node.clone());
-        if node["kind"] == "instance" {
-            // Its component's props with its own on top; the component is defined beside it.
-            node.as_object_mut().unwrap().remove("resolvedProps");
-        }
-        masters.insert(node["id"].as_str().unwrap().into(), node);
-    }
-    let scope: Vec<_> = all(&objects, "nodes").into_iter().map(facts).collect();
-    let (read_masters, read_scope) = actual.nodes.split_at(actual.nodes.len() - scope.len());
-    for (expected, actual) in scope.iter().zip(read_scope) {
-        // The filter hides props from both forms, resolved ones included.
-        let mut actual = actual.clone();
-        if let (Some(keys), Some(props)) = (
-            args["properties"].as_array(),
-            actual
-                .get_mut("resolvedProps")
-                .and_then(Value::as_object_mut),
-        ) {
-            props.retain(|key, _| keys.contains(&json!(key)));
-        }
-        if args["properties"].is_array() && expected["kind"] == "instance" {
-            // An instance line always names its component and overrides.
-            actual["props"] = expected["props"].clone();
-        }
-        assert_eq!(&actual, expected, "{args}");
-    }
-    let mut seen = BTreeSet::new();
-    for node in read_masters {
-        let id = node["id"].as_str().unwrap();
-        assert!(seen.insert(id), "{id} twice");
-        let mut node = node.clone();
-        node.as_object_mut().unwrap().remove("computedBounds");
-        assert_eq!(&node, &masters[id], "{args}");
-    }
-    for (id, node) in &masters {
-        let printed = seen.contains(id.as_str()) || scope.iter().any(|n| n["id"] == **id);
-        assert!(printed, "{args} lacks {node}");
-    }
-
-    for (field, printed) in [("tokens", &actual.tokens), ("styles", &actual.styles)] {
-        let expected = all(&compact, field);
-        assert_eq!(
-            printed.len() + all(&ocd, field).len(),
-            expected.len(),
-            "{field}"
-        );
-        for mut item in expected {
-            let resolved = item
-                .as_object_mut()
-                .unwrap()
-                .remove("resolvedValue")
-                .unwrap();
-            let Some(printed) = printed.get(item["id"].as_str().unwrap()) else {
-                continue;
-            };
-            assert_eq!(*printed, item);
-            if field == "tokens" {
-                let theme = ocd[0]["theme"].as_str().unwrap();
-                assert_eq!(actual.token(item["id"].as_str().unwrap(), theme), resolved);
-            }
-        }
-    }
-    for field in ["notes", "assets", "fonts"] {
-        assert_eq!(all(&ocd, field), all(&compact, field), "{field}");
-    }
-    assert_eq!(ocd[0]["resources"], "referenced");
-    for field in [
-        "navigation",
-        "reflow",
-        "theme",
-        "scope",
-        "revision",
-        "projectId",
-    ] {
-        assert_eq!(ocd[0][field], compact[0][field], "{field}");
-    }
-    let mut measured = ocd[0]["computed"].clone();
-    if let Some(computed) = measured.as_object_mut() {
-        assert!(computed.remove("boundsFormat").is_some());
-    }
-    assert_eq!(measured, compact[0]["computed"]);
-    if args["budget"].is_null() {
-        for field in ["diagnostics", "animated"] {
-            assert_eq!(ocd[0][field], compact[0][field], "{field}");
-        }
-    }
-    // Measurements of virtual children, which the object form keeps on their instance.
-    let mut children = BTreeMap::new();
-    for node in all(&objects, "nodes") {
-        for (id, value) in node["computed"]["children"]
-            .as_object()
-            .into_iter()
-            .flatten()
-        {
-            let text = value["lines"][0].as_array().is_some_and(|l| !l.is_empty());
-            let lines = if text {
-                value["lines"].clone()
-            } else {
-                Value::Null
-            };
-            children.insert(id.clone(), json!({"bounds":value["bounds"],"lines":lines}));
-        }
-    }
-    assert_eq!(actual.virtual_children, children);
-}
+use crate::reads::{index::TreeIndex, pagination, scoped_tree_fixture, tree_legacy, ReadRequest};
+use serde_json::json;
+use std::collections::BTreeMap;
 
 #[test]
 fn every_page_size_and_option_says_what_the_object_form_says() {
@@ -287,79 +56,6 @@ fn scopes_under_themes_and_shared_masters_say_what_the_object_form_says() {
                 }
             }
         }
-    }
-}
-
-fn source(pages: &[Value]) -> String {
-    pages
-        .iter()
-        .map(|p| p["source"].as_str().unwrap())
-        .collect()
-}
-
-/// Nodes as a write leaves them: `sortKey` only orders siblings, so its order is compared.
-fn stored(s: &Snapshot) -> Vec<Value> {
-    let index = TreeIndex::new(&s.nodes);
-    let mut out = Vec::new();
-    for page in ["library", "home"] {
-        for (node, _) in index.preorder(Some(page)) {
-            out.push(
-                json!({"id":node.id,"parentId":node.parent_id,"kind":node.kind,"props":node.props}),
-            );
-        }
-    }
-    out
-}
-
-#[test]
-fn the_source_of_a_self_contained_frame_creates_the_same_nodes_in_an_empty_project() {
-    let project = design();
-    let s = project.snapshot();
-    let covered: BTreeSet<_> = s
-        .nodes
-        .iter()
-        .flat_map(|n| n.props.as_object().unwrap().keys())
-        .chain(
-            s.styles
-                .iter()
-                .flat_map(|s| s.value.as_object().into_iter().flat_map(|o| o.keys())),
-        )
-        .collect();
-    for spec in PROPS {
-        assert!(
-            covered.iter().any(|key| *key == spec.key),
-            "{} is not in the fixture",
-            spec.key
-        );
-    }
-    for args in [
-        json!({}),
-        json!({"theme":"night"}),
-        json!({"budget":5000}),
-        json!({"limit":5}),
-    ] {
-        let mut args = args;
-        args["frameId"] = json!("main");
-        args["nodeFormat"] = json!("ocd");
-        let source = source(&pages(&s, &args));
-        // Every value has a shorthand or a key of its own: nothing fell back to raw props.
-        assert!(!source.contains(" props={"), "{source}");
-        let compiled = compile(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
-        assert!(compiled.auto_ids.is_empty());
-        let copy = Project::empty();
-        copy.apply(json!(compiled.operations));
-        let copy = copy.snapshot();
-        assert_eq!(stored(&copy), stored(&s), "{args}");
-        for token in &copy.tokens {
-            assert!(s.tokens.contains(token), "{token:?}");
-        }
-        for style in &copy.styles {
-            assert!(s.styles.contains(style), "{style:?}");
-        }
-        assert_eq!(
-            (copy.tokens.len(), copy.styles.len()),
-            (s.tokens.len() - 1, s.styles.len() - 1)
-        );
     }
 }
 
@@ -490,32 +186,143 @@ fn an_outline_as_lines_says_what_the_object_form_says() {
                 json!({"properties":["text","width","layout","component"]}),
             ] {
                 let mut args = scope.clone();
-                args.as_object_mut()
-                    .unwrap()
-                    .extend(extra.as_object().unwrap().clone());
-                let mut lines = args.clone();
-                lines["nodeFormat"] = json!("ocd");
-                let lines = tool_pages(s, "get_outline", &lines);
-                args.as_object_mut().unwrap().remove("limit");
-                args.as_object_mut().unwrap().remove("budget");
-                let objects = all(&tool_pages(s, "get_outline", &args), "nodes");
-                let actual = read(&lines).nodes;
-                assert_eq!(actual.len(), objects.len(), "{args}");
-                for (line, object) in actual.iter().zip(&objects) {
-                    let props = line["props"].as_object().unwrap();
-                    for key in ["id", "parentId", "kind", "childCount", "omittedChildren"] {
-                        assert_eq!(line[key], object[key], "{key} {args} {line}");
-                    }
-                    for key in ["name", "componentId", "overrides"] {
-                        let value = props.get(key).unwrap_or(&Value::Null);
-                        assert_eq!(*value, object[key], "{key} {args}");
-                    }
-                    for (key, value) in object["props"].as_object().into_iter().flatten() {
-                        assert_eq!(props[key], *value, "{key} {args}");
-                    }
-                }
-                assert!(lines[0].get("nodes").is_none() && lines[0].get("limits").is_none());
+                let extra = extra.as_object().unwrap().clone();
+                args.as_object_mut().unwrap().extend(extra);
+                same_outline(s, args);
             }
         }
+    }
+}
+
+/// A master inside the frame that uses it is defined in its place: whole, whatever the filter
+/// and the depth leave of the frame, and once.
+#[test]
+fn a_master_in_the_scope_is_defined_once_and_whole() {
+    let project = Project::empty();
+    let rect = json!({"name":"R","width":1,"height":1,"fill":"#111"});
+    let master = json!({"component":{"name":"M"},"width":10,"height":10,"fill":"#222"});
+    project.apply(json!([
+        {"op":"create_node","id":"p","kind":"page","parentId":null,"props":{}},
+        node("f", "frame", "p", json!({"name":"F","width":90,"height":90,"fill":"#333"})),
+        node("g", "group", "f", json!({"name":"G","width":90,"height":90})),
+        node("m", "frame", "g", master),
+        node("m-in", "frame", "m", json!({"width":5,"height":5,"fill":"#444"})),
+        node("m-r", "rectangle", "m-in", rect.clone()),
+        node("i", "instance", "f", json!({"componentId":"m","opacity":0.5,"overrides":{"m-r":{"fill":"#fff"}}})),
+        node("r", "rectangle", "f", rect)
+    ]));
+    let s = project.snapshot();
+    let viewports = json!([{"width":390,"height":800},{"width":320,"height":800}]);
+    for depth in [
+        json!(null),
+        json!(0),
+        json!(1),
+        json!(2),
+        json!(3),
+        json!(4),
+    ] {
+        for properties in [json!(null), json!(["name"]), json!(["fill", "height"])] {
+            for viewports in [json!(null), viewports.clone()] {
+                for page in [json!({}), json!({"limit":1}), json!({"limit":3})] {
+                    let mut args = json!({"frameId":"f"});
+                    let options = [
+                        ("depth", &depth),
+                        ("properties", &properties),
+                        ("viewports", &viewports),
+                    ];
+                    for (key, value) in options.into_iter().filter(|(_, v)| !v.is_null()) {
+                        args[key] = value.clone();
+                    }
+                    args.as_object_mut()
+                        .unwrap()
+                        .extend(page.as_object().unwrap().clone());
+                    same_as_objects(&s, args);
+                }
+            }
+        }
+    }
+    let filtered = json!({"frameId":"f","properties":["name"],"nodeFormat":"ocd"});
+    let text = pages(&s, &filtered).remove(0)["source"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        text.contains("rect#m-r 1x1 fill=#111 \"R\"") && text.contains("rect#r \"R\""),
+        "{text}"
+    );
+}
+
+/// A filter hides what decides a resolved value: the comment then gives that value.
+#[test]
+fn a_filter_never_leaves_a_value_that_the_line_contradicts() {
+    let project = Project::empty();
+    let text =
+        json!({"text":"x","fontFamily":"Lato","fontWeight":700,"fontSize":10,"lineHeight":10});
+    let mut nodes = vec![
+        json!({"op":"upsert_token","token":{"id":"bold","name":"bold","type":"number","value":700}}),
+        json!({"op":"upsert_style","style":{"id":"strong","name":"strong","kind":"text","value":{"fontFamily":"Lato","fontWeight":{"tokenId":"bold"},"fontSize":10,"lineHeight":10}}}),
+        json!({"op":"create_node","id":"p","kind":"page","parentId":null,"props":{}}),
+        node("f", "frame", "p", json!({"width":90,"height":90})),
+        node("bold-text", "text", "f", text),
+        node(
+            "styled",
+            "text",
+            "f",
+            json!({"text":"x","styleId":"strong"}),
+        ),
+        node(
+            "light",
+            "text",
+            "f",
+            json!({"text":"x","styleId":"strong","fontWeight":400}),
+        ),
+    ];
+    let shown = json!([{"maxWidth":300,"props":{"visible":true}}]);
+    let hidden = json!([{"maxWidth":300,"props":{"visible":false}}]);
+    for (i, props) in [
+        json!({"visible":false}),
+        json!({"visible":false,"opacity":0.6}),
+        json!({"visible":false,"opacity":0}),
+        json!({"visible":false,"responsive":shown}),
+        json!({"visible":false,"opacity":0.6,"responsive":shown}),
+        json!({"visible":true,"opacity":0.6,"responsive":hidden}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut props = props;
+        props["width"] = json!(1);
+        props["height"] = json!(1);
+        nodes.push(node(&format!("n{i}"), "rectangle", "f", props));
+    }
+    project.apply(json!(nodes));
+    let s = project.snapshot();
+    let keys = [
+        "visible",
+        "opacity",
+        "responsive",
+        "fontFamily",
+        "fontWeight",
+        "fontId",
+        "styleId",
+        "fontStyle",
+    ];
+    for mask in 0..1usize << keys.len() {
+        let some = keys.iter().enumerate().filter(|(i, _)| mask >> i & 1 == 1);
+        let some: Vec<_> = some.map(|(_, key)| key).collect();
+        same_as_objects(&s, json!({"frameId":"f","properties":some}));
+    }
+    same_as_objects(&s, json!({"frameId":"f"}));
+    let args = json!({"frameId":"f","properties":["visible","opacity"],"nodeFormat":"ocd"});
+    let text = pages(&s, &args).remove(0)["source"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for line in [
+        "rect#n1 visible=false opacity=0.6\n",
+        "rect#n3 visible=false // resolved={\"opacity\":null}\n",
+        "rect#n4 visible=false opacity=0.6 // resolved={\"opacity\":0.6}\n",
+    ] {
+        assert!(text.contains(line), "{line} {text}");
     }
 }

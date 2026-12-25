@@ -42,7 +42,7 @@ pub use model::*;
 pub use props_catalog::{
     allowed_props, prop_spec, required_props, PropScope, PropSpec, NODE_KINDS, PROPS,
 };
-pub(crate) use props_suggest::edit_distance;
+pub(crate) use props_suggest::distance_within;
 pub use props_suggest::{suggest_among, suggest_prop};
 pub use validate::{
     referenced_font_ids, resolved_expanded_nodes, resolved_nodes, resolved_nodes_for_theme,

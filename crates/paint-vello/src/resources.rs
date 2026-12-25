@@ -1,8 +1,11 @@
 //! Fonts and images the encoder can draw, plus caches that persist across
 //! encodes: shaped lines and glyph outlines (shaping is the costly part of text).
+use crate::outlines::{Outline, Outlines};
+use crate::painter::Glyph;
+use crate::shaped::{Run, Shaped};
 use fagent_text::{DrawMemory, PathSink, ScalerFont};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use vello_common::kurbo::{BezPath, Rect, Shape};
 use vello_common::paint::ImageSource;
 use vello_common::peniko::{Blob, FontData};
@@ -13,27 +16,16 @@ pub struct Image {
     pub height: u32,
 }
 
-use crate::outlines::{Outline, Outlines};
-pub(crate) use crate::painter::Glyph;
+/// When shaped lines and outlines that were not drawn lately are forgotten: about 500,000 glyphs.
+/// There can be twice as much, and as much as one picture has.
+const SHAPED_BYTES: usize = 16 << 20;
 
 pub(crate) struct Font {
     font: fagent_text::Font,
-    /// Font-unit outlines (y up) by (glyph, size bits): optical size varies outlines.
-    outlines: HashMap<(u32, u32), Option<Arc<BezPath>>>,
-    /// Shaped lines by (size bits, spacing bits), then by their text.
-    runs: HashMap<(u32, u32), HashMap<String, Arc<Run>>>,
+    shaped: Shaped,
     /// Decoded SFNT for backend glyph pipelines, and instances by size bits.
     pub(crate) data: FontData,
     sizes: HashMap<u32, Option<Size>>,
-}
-
-/// One shaped line.
-pub(crate) struct Run {
-    pub(crate) glyphs: Box<[Glyph]>,
-    /// See [`Font::outlines`].
-    outlines: OnceLock<Arc<Outlines>>,
-    /// See [`Font::ink`].
-    ink: OnceLock<Option<Rect>>,
 }
 
 /// What a font size decides.
@@ -72,11 +64,23 @@ impl Resources {
             Font {
                 data: FontData::new(Blob::from(font.sfnt_bytes().to_vec()), 0),
                 font,
-                outlines: HashMap::new(),
-                runs: HashMap::new(),
+                shaped: Shaped::default(),
                 sizes: HashMap::new(),
             },
         );
+    }
+
+    /// A picture begins. Lines and glyphs that no picture had for long are forgotten here, and
+    /// nowhere else: what one picture has is there for the next one.
+    pub fn start_picture(&mut self) {
+        self.forget_beyond(SHAPED_BYTES);
+    }
+
+    pub(crate) fn forget_beyond(&mut self, bytes: usize) {
+        let recent = self.fonts.values().map(|font| font.shaped.recent_bytes());
+        if recent.sum::<usize>() > bytes {
+            self.fonts.values_mut().for_each(|font| font.shaped.age());
+        }
     }
 
     pub fn add_image(&mut self, id: impl Into<String>, image: Image) {
@@ -98,30 +102,24 @@ impl Resources {
 }
 
 impl Font {
+    #[cfg(test)]
+    pub(crate) fn shaped_bytes(&self) -> usize {
+        self.shaped.bytes()
+    }
+
     pub(crate) fn run(&mut self, text: &str, size: f32, spacing: f32) -> Option<Arc<Run>> {
-        let runs = self
-            .runs
-            .entry((size.to_bits(), spacing.to_bits()))
-            .or_default();
-        if let Some(run) = runs.get(text) {
-            return Some(run.clone());
-        }
-        let run = self.font.positioned_run(text, size, spacing).ok()?;
-        let run = Arc::new(Run {
-            glyphs: run
-                .glyphs
-                .iter()
-                .map(|g| Glyph {
-                    id: g.id.to_u32(),
-                    x: g.x as f32,
-                    y: g.y as f32,
-                })
-                .collect(),
-            outlines: OnceLock::new(),
-            ink: OnceLock::new(),
-        });
-        runs.insert(text.to_owned(), run.clone());
-        Some(run)
+        let font = &self.font;
+        let shape = || {
+            let run = font.positioned_run(text, size, spacing).ok()?;
+            let glyphs = run.glyphs.iter().map(|g| Glyph {
+                id: g.id.to_u32(),
+                x: g.x as f32,
+                y: g.y as f32,
+            });
+            Some(Run::new(glyphs.collect()))
+        };
+        let style = (size.to_bits(), spacing.to_bits());
+        self.shaped.run(text, style, shape)
     }
 
     /// The outlines of `run`, which was shaped at `size`. Glyphs without ink have none.
@@ -209,22 +207,18 @@ impl Font {
         Ok(())
     }
 
+    /// The outline of a glyph in font units, y up.
     pub(crate) fn outline(&mut self, glyph: u32, size: f32) -> Option<Arc<BezPath>> {
-        let key = (glyph, size.to_bits());
-        if let Some(path) = self.outlines.get(&key) {
-            return path.clone();
-        }
-        let instance = self.font.shaping_font_at_size(size).ok()?;
-        let scaler = ScalerFont::unhinted(instance, None);
-        let path = scaler
-            .outline(fagent_text::GlyphId::new(glyph))
-            .and_then(|o| {
-                let mut sink = Sink(BezPath::new());
-                o.draw(DrawMemory::Scratch, &mut sink).ok()?;
-                (!sink.0.elements().is_empty()).then(|| Arc::new(sink.0))
-            });
-        self.outlines.insert(key, path.clone());
-        path
+        let font = &self.font;
+        let draw = || {
+            let instance = font.shaping_font_at_size(size).ok()?;
+            let scaler = ScalerFont::unhinted(instance, None);
+            let outline = scaler.outline(fagent_text::GlyphId::new(glyph))?;
+            let mut sink = Sink(BezPath::new());
+            outline.draw(DrawMemory::Scratch, &mut sink).ok()?;
+            (!sink.0.elements().is_empty()).then(|| Arc::new(sink.0))
+        };
+        self.shaped.path((glyph, size.to_bits()), draw)
     }
 }
 

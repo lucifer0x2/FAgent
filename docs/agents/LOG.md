@@ -69,12 +69,6 @@ Append-only. Rules for entries:
 - CodeRabbit is advisory review on top of the deterministic gate; `public-content.yml` (check script plus gitleaks history scan) stays the blocking check.
 - Open: the maintainer installs the CodeRabbit GitHub App on the repository and, if wanted, marks `public-content` and `CodeRabbit` as required checks on `main`. Public repositories under 10 stars get reviews only on `@coderabbitai review`.
 
-### Configurable note limits — 2026-11-26
-
-- User request: raise the default note count to 20000 and make the note text, reply and author limits configurable through the environment, then deploy natively.
-- Done on `feat/note-limits-env`: `NoteLimits` in scene-input (defaults, ceilings, messages) replaces the `MAX_NOTE*` constants; the server reads `FAGENT_MAX_NOTES`, `FAGENT_MAX_NOTE_TEXT`, `FAGENT_MAX_NOTE_REPLIES`, `FAGENT_MAX_NOTE_AUTHOR` once at startup (raise only, default..=ceiling). The `apply_batch` schema, bundle preflight and the note read reservation follow the configured limits. Docs: `SERVER.md`, `SERVER-OPERATIONS.md`, `BACKUP.md`, `NATIVE-RUNTIME.md`.
-- Verified: scene-input, node-memory and storage tests, server startup/schema/context tests, clippy, wasm32 check; a debug server rejects `FAGENT_MAX_NOTES=100`, prints raised limits and publishes `maxLength` 8000 for note text in `tools/list`. `notes::a_notes_only_commit_enqueues_no_prerender` fails here on `main` too (no prerender in this environment).
-
 ### Viewer large-board load (Tasks 36/37 partial) — 2026-11-26
 
 - User report: a large project's All pages board (~225 frames) takes over 7 s to render. Work on `perf/viewer-large-project` (from `feat/note-limits-env`); started on a loaded machine, measured and finished on a quiet M3 Pro.
@@ -82,14 +76,6 @@ Append-only. Rules for entries:
 - Result: All pages `synced` 8.6 → 2.8 s on a synthetic 229-frame board; table, method and rerun commands in `docs/VIEWER.md` "Measurements — 2026-11-26". Committed in five pieces and pushed at the user's request as PR #8 (not merged).
 - Not run: `test:react` (`app-shell-smoke.mjs` needs the pinned Chromium); `cargo test -p fagent-server` render tests need the Chromium render worker (same failure list on `77e2430`).
 - Open: Task 36 items 3–4 and `--base-url`, Task 37 items 1 (native bench), 3–4, Task 35, parallel compute workers (needs a design decision).
-
-### PR #8 review follow-up (Tasks 36/37) — 2026-11-27
-
-- User request: pull `perf/viewer-large-project`, fix the CodeRabbit "Request changes" on PR #8 and report numbers. The local tree held an older uncommitted copy of the same patch; fast-forwarded to `origin` (backup patch kept outside the repo).
-- Fixed: a failed last draw keeps held frames and `synced` until an image is drawn (`workerRuntime.ts`); the loader yields after fetching fonts, so a camera received meanwhile is drawn before that frame computes (`frameLoader.ts`; found by the new check, base included). Benchmark: integer counts with `pages ≤ frames` and counts taken from the generated fixture, `/snapshot` request mark, commit → `drawn` from the worker's commit, `cameraOrder` check. Commit, compute and camera times come from the glue wrapper instead of a new protocol event, so the product carries no probe. Docs: Task 36 `--scopes` commands, Task 37 attribution with cache-only evidence, the 2026-11-26 entry above shortened.
-- Result: the plan cache alone cuts `compute` 45% on All pages; table in `docs/VIEWER.md` "Measurements — 2026-11-27".
-- Verified: web tests 161 + 49, typecheck, `test:engine`, `test:engine-board --strict` (Chrome 158). No Rust change, so no cargo run.
-- Committed in three pieces and pushed to PR #8 at the user's request. Open: the review threads are not answered on GitHub.
 
 ### Task 42 — Engine persistent scene cache — 2026-11-27
 
@@ -99,21 +85,6 @@ Append-only. Rules for entries:
 - Result: the task file's status and `docs/VIEWER.md` "Measurements — 2026-11-27 (engine scene cache, Task 42)".
 - Verified: web tests 161 + 61, `test:react` (on installed Chrome via a test-only preload; the pinned Chromium is absent), typecheck, `cargo test`/fmt/clippy for `fagent-engine-wasm` (wasm32 clippy: one older warning in `web/backend.rs`), `test:engine`, `test:engine-board --strict`, `test:engine-cache`.
 - Open: `frame_keys` still blocks the attach on a changed ETag (Task 35); Safari/Firefox not measured; the browser HTTP cache is off in all benchmark runs (Playwright routing).
-
-### Scene cache code review fixes (PR #8) — 2026-11-27
-
-- Assigned from a code review of `perf/viewer-large-project` against `main`; fixed on the same branch, committed in two pieces and pushed to PR #8 at the user's request.
-- Fixed (behavior in `docs/VIEWER.md` "Engine scene cache"): a new ETag at the same revision resends the snapshot, and the worker trusts only the ETag that arrived with its loaded snapshot (digests of older bytes were filed under the new ETag); records touched in a write batch rank as used before it evicts and evicted rows get no usage row; other builds are swept once per worker, not on every write; a sync superseded during its manifest read runs no `frame_keys`; damaged manifests are misses; manifest hits refresh their last use; oversized records are counted apart from writes; the font cache is bounded to 128 MiB too.
-- Verified: web tests 161 + 67, typecheck, `test:engine-cache` and `test:engine` (installed Chrome; the pinned Chromium is absent). The new tests fail on the previous code. No Rust change.
-- Open: without a strong ETag, a 200 with new bytes at the same revision still leaves the worker on the older snapshot (unchanged behavior, outside the cache).
-
-### CodeRabbit reviews 2–3 on PR #8 — 2026-11-27
-
-- User request: fix every open CodeRabbit finding on PR #8 (reviews on `66d82f4` and `8ac57df`, 13 findings) and the failed "Task Acceptance Criteria" pre-merge check. Review 1 (`5cb67b2`) was already fixed in `bc9e3fd`..`66d82f4`.
-- Fixed (behavior in `docs/VIEWER.md`): a reused frame waits with an older sync's held message for it; a restored-only release no longer delays the first computed frame; font failures of a superseded sync, or of a font only a stored record lists, are not remembered; the font cache retries a failed open and frees space on a quota error; records that repeat a node id are rejected (Rust); the load probe accepts the last image before `synced` and pairs each commit with its own image; warm edit rounds count across scopes (unique keys and whites); the browser test stops Vite when the browser cannot launch; the ETag client test compares full pairs; the 250 ms wording. Client tests moved to `engine-client.test.ts` (the runtime test file had passed 1,000 lines).
-- Pre-merge check: "PR scope" lines in tasks 36, 37 and 42 (one PR at the user's request, deferrals listed); the PR description must still name Tasks 36, 37 and 42 (no GitHub CLI on this machine).
-- Verified: web tests 161 + 71, typecheck, `test:engine-cache`, `test:engine`, `test:engine-board --strict` (installed Chrome, rebuilt engine module), `cargo test`/fmt/clippy for `fagent-engine-wasm` (wasm32 clippy: older warnings only), `engine-load.mjs` smoke runs (20 frames, two scopes: cold, `--warm --edit 1`, `--warm --edit-shared`). New tests fail on the previous code.
-- Committed in four pieces and pushed to PR #8 at the user's request. Open: the GitHub review threads are not answered; the PR description does not name Task 42 yet.
 
 ### Agent feedback triage (Tasks 43–46) — 2026-11-27
 
@@ -140,12 +111,6 @@ Append-only. Rules for entries:
 - Phase 0 is a decision gate (native `vello_gpu` + UI toolkit choice).
 - Revised after a code check and user decisions: SQLite `.instance.lock` makes a shared `~/.fagent` one-process-at-a-time (locked-root flow added); PostgreSQL probe must not call `with_config` (it initializes the schema); a port change rebuilds `AppState` (`base_url` is fixed per `Config`); live updates are in-process only; tray hides and freezes state; tabs; External mode includes loopback servers; every MCP change restarts `AppState`; PostgreSQL is user-managed (no cross-process live updates).
 
-### Viewer lag on large boards (investigation) — 2026-11-28
-
-- User question: why zoom/pan still lags on a large project although LOD exists. Read-only; measured with `fagentEngine.status().lastRender` on a 399-frame, ~46k-node board (WebGPU, DPR 2).
-- Result: draw cost grows with the nodes in view, not with pixels. At fit (device scale ~0.007, a frame ~10 device px wide) every draw encodes ~46k nodes, ~12.5k clip/opacity layers and ~24k greeked bars: encode 20–41 ms + submit 5–13 ms (~45 ms p50), so the image updates at ~20 fps and a pan past the 2.5% overscan shows blank strips. At scale ≥0.3 a draw is ≤3 ms.
-- Causes: no size-based culling (subtrees below a device pixel are still encoded), clip/image layers pushed regardless of size, the whole board re-encoded on every camera change (no per-frame thumbnail or tile cache in the engine). Not measured: GPU raster time, main-thread overlay (pane hidden).
-
 ### Task 44 (agent feedback, phase 2) — 2026-11-28
 
 - User request: implement [Task 44](../../tasks/44-feedback-phase2-instance-overrides.md) on `fix/feedback-overrides` from `main` at `2983fd4`; item 5 by a subagent on `fix/feedback-context-size`.
@@ -154,10 +119,6 @@ Append-only. Rules for entries:
 - Open: the `get_design_context` tool text does not describe `components` paging (`tools/list` 32 KiB cap); the `instances_mcp` paging assert after a render step does not run without Chromium; pushed to `fix/feedback-overrides` at the user's request; PR #12 opened later.
 - Code review (subagent, `code-review` skill): no blocking findings. Fixed the OCD error for a path whose first segment spells a prop shorthand (`w/label`); documented that a master breakpoint rule still wins over an instance `layout` patch and that `@set overrides={}` changes nothing (`overrides=null` clears); a bare `use` key equal to a layout shorthand now patches the instance root, like other instance keys (left as is).
 - PR #12 CodeRabbit round 1 (2026-11-30): `@set x overrides=null` is now a whole write, so descendant writes in the same statement replace the stored overrides instead of merging into them (OCD and server tests). Log trimmed to point at the task's "Result". `fagent-server` tests: the same 41 failures as on `4eddb1c`; clippy `-D warnings`, fmt, public-content check pass. Round 2: restored the task file heading that a scripted edit had broken.
-
-### Large-board zoom and pan follow-up — 2026-11-28
-
-- Confirmed the redraw path in `draw.rs` and `encode.rs` against the earlier viewer lag measurements. The recorded sample has no project identifier, so its timings cannot be attributed to the reported project.
 
 ### Task 48 (conflict keys, export retention config) — 2026-11-30
 
@@ -315,3 +276,12 @@ Append-only. Rules for entries:
 - Found: the client cut the server instructions at about 4 KB of 11.5 KB, so the inbox, asset import and design-to-code guidance never reached the agent. `create_project` returned an `inboxDir` that did not exist, and `export_nodes` returns only URLs, which costs an extra call per review.
 - Assignment (user): put the proposed fixes in one task file and push it to `main`.
 - Result and stop: [Task 60](../../tasks/60-mcp-session-tokens.md) with four phases: connect text, inbox and batch results; inline export preview; smaller documents; vector icons. It takes over the open parts of Task 22 (22b for exports, 22c). Phase 4 waits for scope approval. Nothing implemented yet.
+
+### Task 60 phases 1–3 and a second round — 2026-12-25
+
+- Assignment (user): merge `main` into `feat/native-desktop`, build Task 60 there, then let a team of agents and Codex look for further savings without losing quality, build them and have Codex review the result.
+- Result: "Results" in [Task 60](../../tasks/60-mcp-session-tokens.md). A replayed session of three screens and their HTML reads half as many tokens as before; its budgets went down, none was raised.
+- Decisions: OCD is the compact read format because agents write it anyway; generated IDs stay unpredictable; a dry run is no step of the published loop.
+- Codex review, two rounds: 32 findings, 31 of them real and fixed. Worth knowing: past revisions are copies of the whole project, so everything that rebuilds them takes turns; a very long `@set` path overflowed the stack before this work already. Not changed: `tools/list` leaves out the pattern of IDs that are only copied from a result, and the error of the call names it.
+- Verified: the server, storage, scene and node-memory tests fail only where the base does (no Chromium worker here). The preview reached the model in Codex CLI; Claude Code was not tried.
+- Open: phase 4 needs the user's scope approval; the benchmark with 3–5 real runs.

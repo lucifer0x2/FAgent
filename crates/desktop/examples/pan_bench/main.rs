@@ -136,12 +136,14 @@ fn compare_threads(args: &Args, bench: &mut Bench, target: &wgpu::TextureView) {
     let steps = FIRST + (args.seconds / TICK) as usize / TURNS;
     for zoom in &args.zooms {
         for panning in [true, false] {
-            bench.start(zoom, target);
             let mut costs = Vec::new();
             for turn in 0..TURNS {
                 for at in 0..args.threads.len() {
                     let threads = args.threads[(at + turn) % args.threads.len()];
                     bench.painter.set_strip_threads(threads);
+                    // Every turn takes the same way over the board, on a new sheet.
+                    bench.painter.release_board(&bench.gpu);
+                    bench.start(zoom, target);
                     let mut hand = Hand::default();
                     for step in 0..steps {
                         let cost = if panning {

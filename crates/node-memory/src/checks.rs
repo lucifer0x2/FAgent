@@ -97,6 +97,29 @@ pub(crate) fn parent(
     }
 }
 
+/// Whether a node `id` of `kind` can be created under `parent_id`; returns its parent.
+pub(crate) fn new_node(
+    store: &Store,
+    id: &str,
+    kind: &NodeKind,
+    parent_id: Option<&str>,
+) -> Result<Option<Key>> {
+    not_virtual(id, parent_id)?;
+    valid(id)?;
+    if store.contains(id) {
+        return Err(structural::duplicate_node(id));
+    }
+    if store.res.notes.contains_key(id) {
+        return Err(StorageError::validation(
+            "id",
+            "ID already belongs to a note",
+        ));
+    }
+    let parent = parent(store, id, kind, parent_id)?;
+    depth(1 + parent.map_or(0, |p| depth_of(store, p)))?;
+    Ok(parent)
+}
+
 /// Fails when a node at `depth` (1 for a page) exceeds the maximum depth.
 pub(crate) fn depth(depth: usize) -> Result<()> {
     match depth > MAX_DEPTH {

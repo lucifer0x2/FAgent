@@ -6,7 +6,7 @@
 #[cfg(feature = "text")]
 use crate::Resources;
 #[cfg(feature = "multithreading")]
-use crate::parallel::{PathRunPlace, Recording};
+use crate::parallel::{ClipSource, PathRunPlace, Recording};
 use crate::path_run::{PathRun, place_path};
 #[cfg(feature = "text")]
 use crate::text::GlyphRunBuilder;
@@ -309,6 +309,10 @@ impl Scene {
     /// again. With 0 of them, which is the default, everything happens on the recording thread.
     /// What is drawn is the same in either case, but with threads a scene needs [`Self::flush`]
     /// before it is rendered.
+    ///
+    /// # Panics
+    ///
+    /// Panics while a layer or a clip is open.
     #[cfg(feature = "multithreading")]
     pub fn set_strip_threads(
         &mut self,
@@ -316,13 +320,16 @@ impl Scene {
         started: impl Fn() + Send + Sync + 'static,
     ) {
         self.flush();
-        assert!(!self.recorder.has_layers(), "layers are still open");
+        assert!(!self.recorder.has_layers(), "a layer is still open");
+        // The threads would not know it.
+        assert!(self.clip_shape().is_none(), "a clip is still open");
         self.parallel = Recording::new(threads, self.level, Arc::new(started));
     }
 
     /// Completes the scene after its last command.
     ///
-    /// Without threads ([`Self::set_strip_threads`]) there is nothing to do.
+    /// Without threads ([`Self::set_strip_threads`]) there is nothing to do. If this panics, the
+    /// scene has to be reset before it is used again.
     pub fn flush(&mut self) {
         #[cfg(feature = "multithreading")]
         if let Some(parallel) = &mut self.parallel {
@@ -336,6 +343,15 @@ impl Scene {
         self.parallel.as_ref().map_or(0, Recording::threads)
     }
 
+    /// How much of the scene the other threads did: the batches of paths that they generated the
+    /// strips of, and all there were, since the scene was reset. For tests and measurements.
+    #[cfg(feature = "multithreading")]
+    pub fn strip_batches(&self) -> (usize, usize) {
+        self.parallel
+            .as_ref()
+            .map_or((0, 0), Recording::batches_done)
+    }
+
     /// Panics if the scene lacks something that was drawn, see [`Self::flush`].
     pub(crate) fn assert_flushed(&self) {
         #[cfg(feature = "multithreading")]
@@ -343,6 +359,13 @@ impl Scene {
             self.parallel.as_ref().is_none_or(Recording::is_finished),
             "a scene with strip threads needs `Scene::flush` before it is rendered"
         );
+    }
+
+    /// Bytes of coverage the strips of a flushed scene have. The shaders find a pixel's by
+    /// interpolating its column, of 4 bytes, with the precision of an `f32`: in scenes with many
+    /// millions of columns they read those next to it.
+    pub fn coverage_bytes(&self) -> usize {
+        self.strip_storage.borrow().alphas.len()
     }
 
     /// Everything the renderer reads of a flushed scene: the recorded commands with their paints,
@@ -525,13 +548,24 @@ impl Scene {
     /// example for how this method differs from `push_clip_layer`.
     pub fn push_clip_path(&mut self, path: &BezPath) {
         let transform = self.transforms().clip_path_transform();
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
+            let clip = ClipSource::Path {
+                path: path.clone(),
+                fill_rule: self.render_state.fill_rule,
+                transform,
+                aliasing_threshold: self.aliasing_threshold,
+            };
+            parallel.push_clip(clip, &self.viewport_state);
+            return;
+        }
+
         self.viewport_state.push_clip_path(
             path,
             self.render_state.fill_rule,
             transform,
             self.aliasing_threshold,
         );
-        self.clip_changed();
     }
 
     /// Push a rectangular clip path.
@@ -539,8 +573,13 @@ impl Scene {
         let transform = self.transforms().clip_path_transform();
 
         if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold) {
+            #[cfg(feature = "multithreading")]
+            if let Some(parallel) = &mut self.parallel {
+                parallel.push_clip(ClipSource::Rect(rect), &self.viewport_state);
+                return;
+            }
+
             self.viewport_state.push_clip_rect(&rect);
-            self.clip_changed();
         } else {
             self.push_clip_path(&rect.to_path(DEFAULT_TOLERANCE));
         }
@@ -551,16 +590,23 @@ impl Scene {
     /// Note that unlike `push_clip_layer`, it is permissible to have pending
     /// pushed clips before finishing the rendering operation.
     pub fn pop_clip(&mut self) {
-        self.viewport_state.pop_clip();
-        self.clip_changed();
-    }
-
-    /// Has to follow every change of the active clip.
-    fn clip_changed(&mut self) {
         #[cfg(feature = "multithreading")]
         if let Some(parallel) = &mut self.parallel {
-            parallel.clip_changed();
+            parallel.pop_clip();
+            return;
         }
+
+        self.viewport_state.pop_clip();
+    }
+
+    /// The known shape of the active clip.
+    fn clip_shape(&self) -> Option<ClipShape> {
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &self.parallel {
+            return parallel.clip_shape();
+        }
+
+        self.viewport_state.clip().map(|clip| clip.shape)
     }
 
     /// Stroke a path with the current paint and stroke settings.
@@ -723,8 +769,8 @@ impl Scene {
         let mut transformed_rect = into_fast_path_rect(*rect, &transform, self.aliasing_threshold)?
             .intersect(self.active_rect());
 
-        if let Some(clip) = self.viewport_state.clip() {
-            let ClipShape::AxisAlignedRect(clip_rect) = clip.shape else {
+        if let Some(shape) = self.clip_shape() {
+            let ClipShape::AxisAlignedRect(clip_rect) = shape else {
                 return None;
             };
             transformed_rect = transformed_rect.intersect(clip_rect);
@@ -922,7 +968,10 @@ impl Scene {
         self.root_transforms.push_root(relative_root_transform);
         if let Some(filter_plan) = &filter_data {
             self.viewport_state.push_root_viewport(filter_plan);
-            self.clip_changed();
+            #[cfg(feature = "multithreading")]
+            if let Some(parallel) = &mut self.parallel {
+                parallel.push_root_viewport(filter_plan.source_shift(), &self.viewport_state);
+            }
         }
 
         #[cfg(feature = "multithreading")]
@@ -1016,7 +1065,10 @@ impl Scene {
         let popped = self.recorder.pop_layer();
         if popped == PoppedLayer::Filter {
             self.viewport_state.pop_root_viewport();
-            self.clip_changed();
+            #[cfg(feature = "multithreading")]
+            if let Some(parallel) = &mut self.parallel {
+                parallel.pop_root_viewport(&self.viewport_state);
+            }
         }
         self.root_transforms.pop_root();
     }

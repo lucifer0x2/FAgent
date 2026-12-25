@@ -6,21 +6,25 @@
 //! view when memory is current. The same readers run on it. A reader error in memory is
 //! retried on the database snapshot, so memory never fails a read that path serves.
 //! Project-wide outline/find, resource lists and viewport preparation use the same
-//! revision-bound capability. Explicit `revision` reads keep the full database path at the
-//! latest revision; an earlier one is rebuilt by storage (`revision_snapshot`) within its
-//! window and read with fresh indexes, never cached.
+//! revision-bound capability. The retry reads the same revision and keeps the deadline of
+//! `waitMs`, so it finds the jobs the first attempt made and waits no second time. Explicit
+//! `revision` reads keep the full database path at the latest revision; an earlier one is
+//! rebuilt by storage (`revision_snapshot`) within its window and read with fresh indexes,
+//! never cached.
 use super::{find, pagination, tree, viewports, ReadRequest};
 use crate::{error::Result, state::AppState};
 use fagent_storage::SharedSnapshot;
 use serde_json::Value;
+use tokio::time::Instant;
 
 pub(super) async fn read(state: &AppState, name: &str, req: ReadRequest) -> Result<Value> {
+    let deadline = viewports::deadline(&req);
     let Some(target) = target(name, &req) else {
         let shared = match req.revision {
             Some(revision) => at_revision(state, &req.project_id, revision).await?,
             None => database(state, &req.project_id).await?,
         };
-        return run(state, name, req, &shared).await;
+        return run(state, name, req, &shared, deadline).await;
     };
     let source = state
         .db({
@@ -29,15 +33,20 @@ pub(super) async fn read(state: &AppState, name: &str, req: ReadRequest) -> Resu
         })
         .await?;
     if !source.from_memory {
-        return run(state, name, req, &source.shared).await;
+        return run(state, name, req, &source.shared, deadline).await;
     }
-    let memory = run(state, name, req.clone(), &source.shared).await;
+    let memory = run(state, name, req.clone(), &source.shared, deadline).await;
     if memory.is_ok() {
         return memory;
     }
     state.store.memory_read_failed();
-    let shared = database(state, &req.project_id).await?;
-    run(state, name, req, &shared).await
+    let revision = source.shared.snapshot.revision;
+    let shared = match at_revision(state, &req.project_id, revision).await {
+        // Commits meanwhile have taken it out of reach: a new read, as on a repeated call.
+        Err(e) if e.0.code == "REVISION_UNAVAILABLE" => database(state, &req.project_id).await?,
+        same => same?,
+    };
+    run(state, name, req, &shared, deadline).await
 }
 
 /// The same read on the database snapshot only, as the memory differential
@@ -48,7 +57,8 @@ pub(super) async fn read_database(state: &AppState, name: &str, req: ReadRequest
         Some(revision) => at_revision(state, &req.project_id, revision).await?,
         None => database(state, &req.project_id).await?,
     };
-    run(state, name, req, &shared).await
+    let deadline = viewports::deadline(&req);
+    run(state, name, req, &shared, deadline).await
 }
 
 /// The scope ID of a read memory may serve, or `None` for the database path.
@@ -75,12 +85,14 @@ async fn database(state: &AppState, project: &str) -> Result<SharedSnapshot> {
     state.db(move |store| store.shared_database(&id)).await
 }
 
-/// One tree or find read on `shared`, the same on memory views and database snapshots.
+/// One tree or find read on `shared`, the same on memory views and database snapshots. It
+/// waits for viewports until `deadline`.
 async fn run(
     state: &AppState,
     name: &str,
     req: ReadRequest,
     shared: &SharedSnapshot,
+    deadline: Option<Instant>,
 ) -> Result<Value> {
     if name.starts_with("list_") {
         return super::list(state, &shared.snapshot, name, req);
@@ -90,7 +102,7 @@ async fn run(
     }
     let (scope, offset) = pagination::scope(&shared.snapshot, name, &req)?;
     let computed = if name == "get_design_context" {
-        viewports::compute(state, shared, &req).await?
+        viewports::compute(state, shared, &req, deadline).await?
     } else {
         None
     };

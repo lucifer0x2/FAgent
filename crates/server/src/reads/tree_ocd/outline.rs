@@ -63,7 +63,7 @@ impl<F: Fn(&Node) -> Result<usize>> Entries for Outline<'_, F> {
         if self.req.depth == Some(*depth) && children > 0 {
             facts.push(format!("omittedChildren={children}"));
         }
-        let (text, item) = match print::node(node, &self.shown(node), None) {
+        let (text, item) = match print::node(node, &self.shown(node), None, None) {
             Some(line) => (commented(line, facts), None),
             None => {
                 let item = outline_entry(node, self.req.properties.as_ref());

@@ -2,9 +2,9 @@
 //!
 //! This module is not part of `vello_gpu`, see `vendor/README.md`.
 //!
-//! The recording thread resolves paints, transforms and clips as it does without threads, but
-//! keeps each command in a [`Batch`] instead of generating its strips at once. Threads take the
-//! batches and generate their strips on their own. [`Recording::finish`] then goes through the
+//! The recording thread resolves paints and transforms as it does without threads, but keeps each
+//! command in a [`Batch`] instead of generating its strips at once. Threads take the batches and
+//! generate their strips on their own, and those of the clips they need. [`Recording::finish`] then goes through the
 //! batches in the order they were recorded in, appends their strips and alphas to the scene's and
 //! runs their commands through the scene's recorder. So the scene ends up exactly as if one thread
 //! had recorded it. As long as batches are missing, the recording thread generates strips as well.
@@ -12,6 +12,7 @@
 //! Threads are only woken for a scene that is worth it ([`WORTH_THREADS`]).
 
 mod batch;
+mod clip;
 mod pool;
 #[cfg(test)]
 mod tests;
@@ -22,8 +23,11 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 pub(crate) use batch::PathRunPlace;
-use batch::{Batch, Clip, Command, Job, Layer, PlacedRun, Shape};
+use batch::{Batch, Command, Job, Layer, PlacedRun, Shape};
+pub(crate) use clip::ClipSource;
+use clip::Clips;
 use pool::{Next, Pool};
+use vello_common::clip::ClipShape;
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
@@ -38,6 +42,9 @@ use vello_common::viewport::ViewportState;
 const BATCH: usize = 4096;
 /// Cost from which on a scene is given to the threads.
 const WORTH_THREADS: usize = 10 * BATCH;
+
+/// Cost of the batches that are given to them at once from then on, as they may have to be woken.
+const SENT: usize = 4 * BATCH;
 
 /// How much work it is to turn a path into strips, in units of 10 to 15 ns.
 ///
@@ -66,8 +73,14 @@ pub(crate) struct Recording {
     closed: usize,
     /// The threads are at work on this recording.
     sent: bool,
-    /// The clip may be another one than that of `batch`.
-    clip_changed: bool,
+    /// [`Self::finish`] began and did not end: it panicked, and part of the recording is lost.
+    broken: bool,
+    /// Lets this thread panic as well.
+    #[cfg(test)]
+    panic: bool,
+    clips: Clips,
+    /// Finished batches: those that threads generated, and all.
+    done: (usize, usize),
     /// Kinds of the layers that are open.
     layers: Vec<PoppedLayer>,
     free: Vec<Batch>,
@@ -89,7 +102,11 @@ impl Recording {
             held_cost: 0,
             closed: 0,
             sent: false,
-            clip_changed: false,
+            broken: false,
+            #[cfg(test)]
+            panic: false,
+            clips: Clips::default(),
+            done: (0, 0),
             layers: Vec::new(),
             free: Vec::new(),
         })
@@ -99,6 +116,10 @@ impl Recording {
         self.pool.threads()
     }
 
+    pub(crate) fn batches_done(&self) -> (usize, usize) {
+        self.done
+    }
+
     #[cfg(test)]
     fn panic_on_threads(&self) {
         self.pool.panic_on_threads();
@@ -106,7 +127,7 @@ impl Recording {
 
     /// Whether every command is in the scene's recorder.
     pub(crate) fn is_finished(&self) -> bool {
-        self.closed == 0 && self.batch.commands.is_empty()
+        self.closed == 0 && self.batch.commands.is_empty() && !self.broken
     }
 
     pub(crate) fn fill_path(
@@ -118,10 +139,9 @@ impl Recording {
         paint: Paint,
         viewport: &ViewportState,
     ) {
-        self.follow_clip(viewport);
         self.batch.cost += cost(PathSize::of(path), transform, viewport);
         let shape = Shape::Fill(self.copy(path), fill_rule);
-        let job = job(shape, transform, aliasing_threshold, viewport);
+        let job = self.job(shape, transform, aliasing_threshold, viewport);
         self.push(Command::Path(job, paint));
     }
 
@@ -137,17 +157,17 @@ impl Recording {
         paint: Paint,
         viewport: &ViewportState,
     ) {
-        self.follow_clip(viewport);
         let count = run.count();
         let of_one = Affine::scale_non_uniform(place.scale.x, place.scale.y);
-        let size = PathSize {
+        let of_each = PathSize {
             elements: run.size().elements.div_ceil(count.max(1)),
             length: run.size().length / count.max(1) as f64,
         };
-        let cost = cost(size, place.transform * of_one, viewport) + 1;
+        let cost = cost(of_each, place.transform * of_one, viewport) + 1;
         let mut start = 0;
         while start < count {
-            let room = (BATCH - self.batch.cost).div_ceil(cost);
+            // A clip may have filled the batch before.
+            let room = BATCH.saturating_sub(self.batch.cost).div_ceil(cost).max(1);
             let end = count.min(start + room);
             self.batch.cost += (end - start) * cost;
             self.batch.runs.push(PlacedRun {
@@ -156,7 +176,8 @@ impl Recording {
                 place,
                 fill_rule,
                 aliasing_threshold,
-                viewport: (viewport.width(), viewport.height()),
+                viewport: size(viewport),
+                clip: self.clips.active().cloned(),
             });
             self.push(Command::PathRun(paint.clone()));
             start = end;
@@ -172,18 +193,16 @@ impl Recording {
         paint: Paint,
         viewport: &ViewportState,
     ) {
-        self.follow_clip(viewport);
         // It has two sides.
         self.batch.cost += 2 * cost(PathSize::of(path), transform, viewport);
         let shape = Shape::Stroke(self.copy(path), Box::new(stroke));
-        let job = job(shape, transform, aliasing_threshold, viewport);
+        let job = self.job(shape, transform, aliasing_threshold, viewport);
         self.push(Command::Path(job, paint));
     }
 
     /// A rectangle that needs strips.
     pub(crate) fn fill_rect(&mut self, rect: Rect, paint: Paint, viewport: &ViewportState) {
-        self.follow_clip(viewport);
-        let job = job(Shape::Rect(rect), Affine::IDENTITY, None, viewport);
+        let job = self.job(Shape::Rect(rect), Affine::IDENTITY, None, viewport);
         self.push(Command::Path(job, paint));
     }
 
@@ -208,10 +227,9 @@ impl Recording {
             PoppedLayer::Regular
         });
         let clip_path = clip_path.map(|(path, transform, fill_rule)| {
-            self.follow_clip(viewport);
             self.batch.cost += cost(PathSize::of(path), transform, viewport);
             let shape = Shape::Fill(self.copy(path), fill_rule);
-            job(shape, transform, aliasing_threshold, viewport)
+            self.job(shape, transform, aliasing_threshold, viewport)
         });
         self.push(Command::PushLayer(Box::new(Layer {
             clip_path,
@@ -226,9 +244,35 @@ impl Recording {
         self.layers.pop().expect("a layer is open")
     }
 
-    /// The scene's clip is another one from here on.
-    pub(crate) fn clip_changed(&mut self) {
-        self.clip_changed = true;
+    /// The known shape of the active clip.
+    pub(crate) fn clip_shape(&self) -> Option<ClipShape> {
+        self.clips.shape()
+    }
+
+    pub(crate) fn push_clip(&mut self, clip: ClipSource, viewport: &ViewportState) {
+        let cost = match &clip {
+            ClipSource::Path {
+                path, transform, ..
+            } => cost(PathSize::of(path), *transform, viewport),
+            ClipSource::Rect(_) => 0,
+        };
+        if !self.clips.push(clip, size(viewport)) {
+            self.batch.cost += cost;
+        }
+    }
+
+    pub(crate) fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
+
+    /// `viewport` is that of a filter layer that begins, which shifts what is in it.
+    pub(crate) fn push_root_viewport(&mut self, shift: (u16, u16), viewport: &ViewportState) {
+        self.clips.push_viewport(shift, size(viewport));
+    }
+
+    /// `viewport` is the one around the filter layer that ended.
+    pub(crate) fn pop_root_viewport(&mut self, viewport: &ViewportState) {
+        self.clips.pop_viewport(size(viewport));
     }
 
     /// Puts what was recorded into the scene.
@@ -237,25 +281,32 @@ impl Recording {
         storage: &mut StripStorage,
         recorder: &mut CommandRecorder<RecordedDraw>,
     ) {
+        assert!(
+            !self.broken,
+            "a scene whose strips could not be generated has to be reset"
+        );
         self.close();
+        self.broken = true;
         if !self.sent {
             for mut batch in core::mem::take(&mut self.held) {
-                batch.generate(&mut self.generator);
+                self.generate(&mut batch);
                 self.join(batch, storage, recorder);
             }
         } else {
+            self.send();
             let mut index = 0;
             while index < self.closed {
                 match self.pool.next(index) {
                     Next::Join(mut batch) => {
                         if batch.failed {
-                            batch.generate(&mut self.generator);
+                            batch.by_thread = false;
+                            self.generate(&mut batch);
                         }
                         self.join(batch, storage, recorder);
                         index += 1;
                     }
                     Next::Generate(mut batch) => {
-                        batch.generate(&mut self.generator);
+                        self.generate(&mut batch);
                         self.pool.put(batch);
                     }
                 }
@@ -276,7 +327,8 @@ impl Recording {
             self.free.push(batch);
         }
         self.layers.clear();
-        self.clip_changed = false;
+        self.done = (0, 0);
+        self.clips.clear();
         self.start_over();
     }
 
@@ -291,6 +343,13 @@ impl Recording {
         self.held_cost = 0;
         self.closed = 0;
         self.sent = false;
+        self.broken = false;
+    }
+
+    fn generate(&mut self, batch: &mut Batch) {
+        #[cfg(test)]
+        assert!(!self.panic, "as the test asked for");
+        batch.generate(&mut self.generator);
     }
 
     fn join(
@@ -299,6 +358,8 @@ impl Recording {
         storage: &mut StripStorage,
         recorder: &mut CommandRecorder<RecordedDraw>,
     ) {
+        self.done.0 += usize::from(batch.by_thread);
+        self.done.1 += 1;
         batch.join(storage, recorder);
         batch.clear();
         self.free.push(batch);
@@ -320,16 +381,26 @@ impl Recording {
         }
     }
 
-    /// Makes the clip of the current batch the active one.
-    fn follow_clip(&mut self, viewport: &ViewportState) {
-        if !core::mem::take(&mut self.clip_changed) {
-            return;
+    fn job(
+        &self,
+        shape: Shape,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+        viewport: &ViewportState,
+    ) -> Job {
+        Job {
+            shape,
+            transform,
+            aliasing_threshold,
+            viewport: size(viewport),
+            clip: self.clips.active().cloned(),
         }
-        let clip = viewport.clip();
-        if clip.is_some() || self.batch.clip.is_some() {
-            self.close();
-            self.batch.clip = clip.map(|clip| Arc::new(Clip::new(clip)));
-        }
+    }
+
+    fn send(&mut self) {
+        self.sent = true;
+        self.held_cost = 0;
+        self.pool.send(self.held.drain(..));
     }
 
     fn close(&mut self) {
@@ -338,28 +409,17 @@ impl Recording {
         }
         let next = self.free.pop().unwrap_or_default();
         let mut batch = core::mem::replace(&mut self.batch, next);
-        self.batch.clip = batch.clip.clone();
         batch.index = self.closed;
         self.closed += 1;
         self.held_cost += batch.cost;
         self.held.push(batch);
-        if self.sent || self.held_cost >= WORTH_THREADS {
-            self.sent = true;
-            self.pool.send(self.held.drain(..));
+        if self.held_cost >= if self.sent { SENT } else { WORTH_THREADS } {
+            self.send();
         }
     }
 }
 
-fn job(
-    shape: Shape,
-    transform: Affine,
-    aliasing_threshold: Option<u8>,
-    viewport: &ViewportState,
-) -> Job {
-    Job {
-        shape,
-        transform,
-        aliasing_threshold,
-        viewport: (viewport.width(), viewport.height()),
-    }
+/// Width and height.
+fn size(viewport: &ViewportState) -> (u16, u16) {
+    (viewport.width(), viewport.height())
 }

@@ -105,8 +105,6 @@ impl Painter for GpuPainter<'_> {
         origin: (f64, f64),
         scale: f64,
     ) {
-        let run: Arc<dyn vello_gpu::PathRun> = outlines.clone();
-        self.scene
-            .fill_path_run(&run, camera, origin.into(), (scale, -scale).into());
+        Painter::fill_outlines(self.scene, outlines, camera, origin, scale);
     }
 }
