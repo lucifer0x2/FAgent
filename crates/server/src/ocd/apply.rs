@@ -3,11 +3,17 @@
 //! about a compiled operation (the published schema, the batch byte cap, storage errors with
 //! `opIndex`) gain the `line` and `column` of the statement that produced it and keep their
 //! own code and fields; a storage error on a JSON operation gets its `opIndex` within
-//! `operations`. A successful result lists generated node IDs as `autoIds`.
+//! `operations`. A successful result lists up to `MAX_AUTO_IDS` generated node IDs as
+//! `autoIds`, or only their number.
+use super::rejected::Rejected;
 use super::{compile, Compiled, OcdError, MAX_OPERATIONS};
-use crate::error::ApiError;
+use crate::{error::ApiError, schemas};
 use fagent_storage::{suggest_prop, BatchRequest, MAX_BATCH_BYTES};
 use serde_json::{json, Map, Value};
+
+/// The most generated IDs a result lists. A caller edits few of the nodes it left unnamed, so
+/// above this the map costs more to read than finding those nodes again.
+const MAX_AUTO_IDS: usize = 20;
 
 /// Statement positions of the compiled operations, by operation index, the node each one
 /// creates or updates, and the node IDs the compiler generated, by line.
@@ -21,6 +27,16 @@ pub struct Positions {
 }
 
 impl Positions {
+    pub(super) fn of(compiled: Compiled) -> (Vec<Value>, Self) {
+        let operations = compiled.operations;
+        let positions = Self {
+            lines: compiled.positions,
+            nodes: operations.iter().map(node_of).collect(),
+            overrides: operations.iter().map(override_targets).collect(),
+            auto_ids: compiled.auto_ids,
+        };
+        (operations, positions)
+    }
     /// Adds the statement position to an error that names a compiled operation with
     /// `opIndex`, or rebases `opIndex` onto `operations` for a JSON operation after them.
     /// An error checked on the whole batch names only its `nodeId`: the last statement that
@@ -81,9 +97,14 @@ impl Positions {
             None => error,
         }
     }
-    /// Adds `autoIds` (`{"<line>": "<id>"}`) to a batch result when the source generated any.
+    /// Adds `autoIds` (`{"<line>": "<id>"}`) to a batch result when the source generated any,
+    /// or `autoIdCount` above `MAX_AUTO_IDS`.
     pub fn report(&self, result: &mut Value) {
         if self.auto_ids.is_empty() || !result.is_object() {
+            return;
+        }
+        if self.auto_ids.len() > MAX_AUTO_IDS {
+            result["autoIdCount"] = json!(self.auto_ids.len());
             return;
         }
         let ids: Map<String, Value> = self
@@ -102,40 +123,34 @@ pub fn compile_into(
     args: &mut Value,
     source: &str,
     pages: Option<&Value>,
-) -> Result<Positions, ApiError> {
-    let Compiled {
-        mut operations,
-        positions,
-        auto_ids,
-    } = compile(source)?;
-    let nodes = operations.iter().map(node_of).collect();
-    let overrides = operations.iter().map(override_targets).collect();
-    let positions = Positions {
-        lines: positions,
-        nodes,
-        overrides,
-        auto_ids,
-    };
+) -> Result<Positions, Box<Rejected>> {
+    let compiled = compile(source).map_err(|failed| Rejected::failed(source, *failed))?;
+    let (mut operations, positions) = Positions::of(compiled);
     if let Some(Value::Array(inline)) = args.get("operations") {
         let total = operations.len() + inline.len();
         if total > MAX_OPERATIONS {
-            return Err(ApiError::invalid(&format!(
+            return Err(Rejected::only(ApiError::invalid(&format!(
                 "source compiles to {} operations; with {} in operations the batch has {total}, over {MAX_OPERATIONS}: split it into batches",
                 operations.len(),
                 inline.len()
-            )));
+            ))));
         }
         operations.extend(inline.iter().cloned());
     }
     args["operations"] = Value::Array(operations);
-    if let Err(error) = crate::schemas::validate("apply_batch", args) {
+    if let Err(error) = schemas::validate("apply_batch", args) {
         let operations = args["operations"].as_array().map_or(&[][..], Vec::as_slice);
-        return Err(match crate::schemas::invalid_operation(operations) {
+        let mut errors = schemas::operation_errors(operations).into_iter();
+        // The first is the same operation's error, in the words of the whole request.
+        let index = errors.next().and_then(|e| e.0.op_index);
+        let first = match index {
             Some(index) => positions.at(index, error),
             None => error,
-        });
+        };
+        let others: Vec<_> = errors.map(|e| positions.locate(e)).collect();
+        return Err(Rejected::with(first, others));
     }
-    fits(args, pages, &positions)?;
+    fits(args, pages, &positions).map_err(Rejected::only)?;
     Ok(positions)
 }
 

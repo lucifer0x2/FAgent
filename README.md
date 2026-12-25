@@ -132,7 +132,7 @@ page#login
 ```
 
 Agents can read the authoring guides as MCP resources (`skill://fagent/author-frame.md`,
-`skill://fagent/ocd.md`, `skill://fagent/props.md`). The full workflow is in
+`skill://fagent/ocd.md`, `skill://fagent/props.md` and more). The full workflow is in
 [Connect an agent](docs/GETTING-STARTED.md#connect-an-agent).
 
 ## Performance at a glance
@@ -166,6 +166,7 @@ PR #5 (not rerun since). Method and the backend and viewer benchmarks:
 | MCP tools, HTTP API, jobs, SSE, public viewer | [docs/SERVER.md](docs/SERVER.md) |
 | Viewer ↔ HTTP API contract and data types | [docs/CONTRACT.md](docs/CONTRACT.md) |
 | Browser viewer, Vello engine, All pages, motion preview | [docs/VIEWER.md](docs/VIEWER.md) |
+| Native desktop app (macOS, in development) | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | Tokens, aliases and themes | [docs/RESOLUTION.md](docs/RESOLUTION.md) |
 | Components and instances | [docs/COMPONENTS.md](docs/COMPONENTS.md) |
 | Fonts | [docs/FONTS.md](docs/FONTS.md) |
@@ -191,5 +192,8 @@ the work by you, as defined in the Apache-2.0 license, shall be dual licensed as
 any additional terms or conditions.
 
 Bundled fonts keep their own licenses: Noto Sans ([renderer/fonts/OFL.txt](renderer/fonts/OFL.txt))
-and the Lato test fixtures ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt)) are under
-the SIL Open Font License 1.1.
+and Lato ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt); test fixtures only) are under
+the SIL Open Font License 1.1. The desktop app's icons are a subset of Material Symbols under the
+Apache License 2.0
+([crates/desktop/assets/icons/LICENSE.txt](crates/desktop/assets/icons/LICENSE.txt)). `vendor/` has a
+changed copy of `vello_gpu` under its own licenses ([vendor/README.md](vendor/README.md)).

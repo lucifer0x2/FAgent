@@ -1,7 +1,9 @@
 //! `vello_gpu` painter with access to the renderer resources, so text can go
 //! through Vello's glyph pipeline (`Scene::glyph_run`, optionally its experimental
 //! glyph atlas) instead of one filled outline path per glyph.
+use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
+use std::sync::Arc;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -60,6 +62,12 @@ impl Painter for GpuPainter<'_> {
     fn push_clip_layer(&mut self, path: &BezPath) {
         self.scene.push_clip_layer(path);
     }
+    fn push_clip_path(&mut self, path: &BezPath) {
+        self.scene.push_clip_path(path);
+    }
+    fn pop_clip(&mut self) {
+        self.scene.pop_clip();
+    }
     fn push_opacity_layer(&mut self, opacity: f32) {
         self.scene.push_opacity_layer(opacity);
     }
@@ -89,5 +97,14 @@ impl Painter for GpuPainter<'_> {
             .atlas_cache(self.text == GpuText::Atlas)
             .fill_glyphs(glyphs);
         true
+    }
+    fn fill_outlines(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        Painter::fill_outlines(self.scene, outlines, camera, origin, scale);
     }
 }

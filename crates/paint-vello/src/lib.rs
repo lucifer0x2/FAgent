@@ -1,9 +1,11 @@
 //! scene-3 recorded for Vello (Task 29 P0, Task 34 export). One encoder serves both
 //! `vello_cpu` (export, parity reference, no-GPU fallback) and `vello_gpu`
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
+mod card;
 mod color;
 mod cull;
 mod dash;
+mod direct;
 mod encode;
 #[cfg(feature = "export")]
 pub mod export;
@@ -11,14 +13,19 @@ mod geometry;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod groups;
+mod image;
 mod lod;
+mod missing;
+mod outlines;
 mod painter;
 mod prepared;
 mod resources;
 pub mod shadow;
+mod shaped;
 mod stroke;
 mod text;
 
+pub use card::{card, CardShadow};
 pub use encode::{
     encode, encode_nodes, encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared,
     Provenance, Viewport,
@@ -26,6 +33,7 @@ pub use encode::{
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuPainter, GpuText};
 pub use lod::StandIn;
+pub use outlines::{Outline, Outlines};
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
 pub use resources::pixmap_source;
@@ -34,6 +42,12 @@ pub use shadow::Shadows;
 pub use vello_common;
 #[cfg(all(test, feature = "cpu"))]
 mod dash_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod direct_case_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod direct_random_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod direct_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]
@@ -44,6 +58,8 @@ mod lod_edge_tests;
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
+#[cfg(test)]
+mod shaped_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod strokes_tests;
 #[cfg(all(test, feature = "cpu"))]

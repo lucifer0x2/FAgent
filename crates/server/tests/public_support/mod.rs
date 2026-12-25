@@ -5,6 +5,12 @@ use serde_json::Value;
 pub const ORIGIN: &str = "https://canvas.example.ts.net";
 pub const HOST: &str = "canvas.example.ts.net";
 
+/// The `server` field of `GET /api/v1/viewer` on both listeners.
+#[allow(dead_code)]
+pub fn server_identity() -> Value {
+    serde_json::json!({"name":"FAgent","version":env!("CARGO_PKG_VERSION")})
+}
+
 pub async fn set_privacy(local: &super::support::Server, project: &str, privacy: &str) -> Value {
     let updated = local
         .call(

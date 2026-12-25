@@ -5,9 +5,13 @@ use crate::{
     RenderBackend,
 };
 use fagent_storage::{ProjectHandle, ProjectMeta, Snapshot, Storage};
+use rmcp::transport::streamable_http_server::session::{
+    local::LocalSessionManager, SessionManager,
+};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{broadcast, watch};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub struct Config {
@@ -62,6 +66,14 @@ pub struct AppState {
     pub(crate) viewer_auth_limits: Arc<crate::viewer_auth::limits::Limits>,
     pub(crate) url_fetcher: Arc<crate::url_fetch::Fetcher>,
     shutdown: Arc<watch::Sender<bool>>,
+    /// Ends every MCP Streamable HTTP stream, which do not watch `shutdown`: idle session GET
+    /// streams and also tool-call responses still being written. Only `ServerHandle::stop`
+    /// cancels it, after open requests had their grace period (`cancel_mcp`).
+    mcp_cancel: CancellationToken,
+    /// The sessions of the MCP service of `http::router`. Each one runs as its own task with a
+    /// clone of this state and ends by itself only after its idle timeout
+    /// (`close_mcp_sessions`).
+    pub(crate) mcp_sessions: Arc<LocalSessionManager>,
 }
 impl AppState {
     pub fn new(store: impl Into<Storage>, config: Config) -> Self {
@@ -79,13 +91,46 @@ impl AppState {
             viewer_auth_limits: Arc::new(crate::viewer_auth::limits::Limits::new()),
             url_fetcher,
             shutdown: Arc::new(watch::channel(false).0),
+            mcp_cancel: CancellationToken::new(),
+            mcp_sessions: Arc::default(),
         }
     }
     /// Tells long-lived streams to finish. Without it an open event stream holds a graceful
     /// shutdown open for as long as its client stays connected. `send_replace` sets the flag even
-    /// while no stream is subscribed, so a stream opened later still sees it.
+    /// while no stream is subscribed, so a stream opened later still sees it. MCP streams are
+    /// not affected, so an MCP tool call in flight still gets its answer.
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
+    }
+    /// The token the MCP service of `http::router` ends its streams on.
+    pub(crate) fn mcp_token(&self) -> CancellationToken {
+        self.mcp_cancel.child_token()
+    }
+    /// Ends every MCP stream now, cutting a tool-call answer still in flight.
+    pub(crate) fn cancel_mcp(&self) {
+        self.mcp_cancel.cancel();
+    }
+    /// Ends every MCP session, so none keeps a clone of this state (and with it the storage,
+    /// whose SQLite lock a host may need released) until its idle timeout.
+    pub(crate) async fn close_mcp_sessions(&self) {
+        let ids: Vec<_> = self
+            .mcp_sessions
+            .sessions
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            // An error means that the session has already ended.
+            let _ = self.mcp_sessions.close_session(&id).await;
+        }
+    }
+    /// Stops this state's render runner before a host replaces the `AppState`: new renders fail
+    /// with `RENDER_STOPPED`, queued ones fail with it too, and the running one finishes or
+    /// fails at its own deadline. Returns true when the runner exited within `grace`.
+    pub async fn stop_jobs(&self, grace: std::time::Duration) -> bool {
+        self.jobs.stop(grace).await
     }
     /// Resolves once `begin_shutdown` has been called, immediately if it already was.
     pub async fn shutting_down(&self) {

@@ -187,6 +187,9 @@ pub(super) fn finish(entry: &mut Entry, base: &str, computed: &Value, rendered: 
             entry.value["status"] = json!("ready");
             entry.value["files"] = json!(meta);
             entry.files = files;
+            let node = entry.value["nodeId"].as_str().unwrap_or_default();
+            let warnings = crate::text_diagnostics::warnings;
+            entry.warnings = Some(warnings(&computed["scene"], node, &entry.overflow));
         }
         Ok(Rendered::Frame(_)) => fail(entry, ApiError::new("WORKER_FAILED", "Not an export")),
         Err(error) => fail(entry, error),

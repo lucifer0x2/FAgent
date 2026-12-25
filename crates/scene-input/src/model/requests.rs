@@ -106,6 +106,10 @@ pub struct BatchResult {
     /// omitted when the batch copied nothing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub id_map: IdMap,
+    /// What changed beside what the operations name, when more than [`LISTED_CHANGES`] IDs
+    /// did. Stored with the result: the project a replay finds may be another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collateral: Option<Collateral>,
     pub render_status: String,
     pub replayed: bool,
     /// Writes of commits after `expectedRevision` that this batch overwrote (last
@@ -118,6 +122,20 @@ pub struct BatchResult {
     /// History after `expectedRevision` is no longer retained (or too large).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub concurrent_unknown: bool,
+}
+
+/// The changed IDs a client is told one by one, and the most a [`Collateral`] lists.
+pub const LISTED_CHANGES: usize = 20;
+
+/// The changed nodes that no operation of a batch targets or creates: what a deleted node
+/// held, renumbered siblings, nodes whose links went with their target. Nodes only: a token
+/// or style may have the ID of one of them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Collateral {
+    pub count: usize,
+    /// At most [`LISTED_CHANGES`]: the ones that still exist first, since a caller expects a
+    /// deleted node to take its content along, not a change elsewhere.
+    pub ids: Vec<String>,
 }
 
 /// `duplicate_subtree` results: operation index -> original id -> new id.

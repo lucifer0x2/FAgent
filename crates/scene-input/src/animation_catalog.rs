@@ -1,6 +1,6 @@
 //! The keys of `props.animations`: CSS/WAAPI-like keyframes of visual properties that never
 //! change layout. One table feeds the validator, its "did you mean" suggestions and the
-//! published `skill://fagent/props.md`.
+//! published `skill://fagent/animations.md`.
 
 /// One key of an animation or of a keyframe, with the names agents commonly try instead.
 #[derive(Debug, Clone, Copy)]

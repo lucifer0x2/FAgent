@@ -3,7 +3,7 @@
 //! batch, page guard and history, then the rows it changed are persisted and the
 //! batch is published.
 use super::{history, DryRunResult, Outcome};
-use crate::memory::{guard, stage};
+use crate::memory::{collateral, guard, stage};
 use crate::*;
 use backend::sqlite::identity;
 use fagent_node_memory::HotProject;
@@ -59,6 +59,7 @@ impl Project {
                 changed_ids: prepared.changed_ids().to_vec(),
                 deleted_note_ids: prepared.deleted_note_ids().to_vec(),
                 id_map: prepared.id_map().clone(),
+                collateral: collateral::of(&prepared, &c.request.operations),
                 diagnostics: vec![],
             }));
         }

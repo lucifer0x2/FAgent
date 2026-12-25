@@ -12,16 +12,14 @@ impl Resolver<'_> {
                     "A fill style reference has exactly one ID",
                 ));
             }
-            let style = self
-                .lookup
-                .style(id)
-                .filter(|s| s.kind == "fill")
-                .ok_or_else(|| {
-                    StorageError::validation(
-                        "styleId",
-                        "A fill property requires an existing fill style",
-                    )
-                })?;
+            let style = (self.lookup.style(id))
+                .ok_or_else(|| super::missing::style(self.lookup, id, Some("fill")))?;
+            if style.kind != "fill" {
+                return Err(StorageError::validation(
+                    "styleId",
+                    "A fill property requires a fill style",
+                ));
+            }
             if style.value.get("styleId").is_some() {
                 return Err(StorageError::validation(
                     "style.value",

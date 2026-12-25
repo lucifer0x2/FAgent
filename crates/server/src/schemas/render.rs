@@ -2,25 +2,27 @@
 //! MCP requires a tool input schema to be a plain `"type":"object"`, and the Anthropic API
 //! rejects top-level `oneOf`/`anyOf`/`allOf`, so clients are shown the flat union of both
 //! shapes while the server keeps validating the strict two-mode form.
-use super::{id, object, text, viewport};
+use super::{id, object, text, viewport, wait_ms};
 use serde_json::{json, Map, Value};
 
-pub const DESCRIPTION: &str = "Enqueue immutable exact-revision rendering; returns bounded job and HTTP PNG resource metadata when ready. Call it in one of two modes: enqueue with projectId, revision, frameId and viewport (theme, state and scale optional), or poll with projectId and jobId (waitMs optional); arguments mixing the two modes are rejected. Pass waitMs (default 0) to have the poll return as soon as the job leaves pending, or its current state when the wait expires, instead of polling in a tight loop. waitMs is only accepted with jobId. The PNG is the exact pixels the design has at that revision and viewport, so it is also how an implementation is compared against the design. The response leaves out the computed scene (every node, line, font and asset; tens to hundreds of KB) and keeps status, sceneKey, imageUrl/image, provenance, diagnostics and readiness: read bounds and text lines with inspect_layout for that sceneKey, or pass includeScene:true (either mode) for the full scene inline. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
+pub const DESCRIPTION: &str = "Render a frame at an exact revision to an HTTP PNG: its exact pixels at that viewport, also the reference for an implementation. Enqueue with projectId, revision, frameId and viewport (theme, state, scale optional), or poll with projectId and jobId, never both. waitMs (default 0) returns once the job leaves pending, or its state when the wait expires: no tight polling. Returns status, sceneKey, imageUrl/image, provenance, diagnostics and readiness, not the computed scene (all nodes, lines, fonts, assets; up to hundreds of KB): read bounds and text lines with inspect_layout, or pass includeScene:true. Max 16,000,000 px (w×h×scale²); PIXEL_BUDGET gives maxScale.";
 const ENQUEUE_REQUIRED: [&str; 4] = ["projectId", "revision", "frameId", "viewport"];
 const POLL_REQUIRED: [&str; 2] = ["projectId", "jobId"];
 
+pub(super) fn state() -> Value {
+    json!({"enum":["default","hover","pressed","focus","disabled"]})
+}
 /// Shared by both modes: the response omits the computed scene unless this is true.
 fn include_scene() -> Value {
     json!({"type":"boolean"})
 }
 fn enqueue() -> Map<String, Value> {
-    let properties = json!({"projectId":id(),"revision":{"type":"integer","minimum":0},"frameId":id(),"viewport":viewport(),"theme":text(64),"state":{"enum":["default","hover","pressed","focus","disabled"]},"scale":{"type":"number","exclusiveMinimum":0,"maximum":4},"includeScene":include_scene()});
+    let properties = json!({"projectId":id(),"revision":{"type":"integer","minimum":0},"frameId":id(),"viewport":viewport(),"theme":text(64),"state":state(),"scale":{"type":"number","exclusiveMinimum":0,"maximum":4},"waitMs":wait_ms(),"includeScene":include_scene()});
     properties.as_object().unwrap().clone()
 }
 fn poll() -> Map<String, Value> {
-    let wait = json!({"type":"integer","minimum":0,"maximum":crate::jobs::MAX_WAIT_MS});
     let properties =
-        json!({"projectId":id(),"jobId":id(),"waitMs":wait,"includeScene":include_scene()});
+        json!({"projectId":id(),"jobId":id(),"waitMs":wait_ms(),"includeScene":include_scene()});
     properties.as_object().unwrap().clone()
 }
 /// What `tools/list` shows: every field of both modes, only `projectId` required.
@@ -83,6 +85,7 @@ mod tests {
             json!({"projectId":"p","jobId":"j","waitMs":10_000}),
             json!({"projectId":"p","jobId":"j","includeScene":true}),
             json!({"projectId":"p","revision":1,"frameId":"f","viewport":viewport,"includeScene":false}),
+            json!({"projectId":"p","revision":1,"frameId":"f","viewport":viewport,"waitMs":10_000}),
         ] {
             assert_eq!(check(accepted.clone()), Ok(()), "{accepted}");
         }
@@ -101,7 +104,7 @@ mod tests {
         ];
         for extra in [
             json!({"jobId":"j"}),
-            json!({"waitMs":1}),
+            json!({"waitMs":10_001}),
             json!({"extra":1}),
         ] {
             let mut args = enqueue.clone();

@@ -1,0 +1,292 @@
+//! The board: the Vello texture over the dot grid, pan and zoom, selection, and what egui draws
+//! over it (frame names, the selection outline, and the states in `states`).
+use super::{backdrop, controls, icons::Icon, layout::Cards, theme, widgets, Action, Shell};
+use crate::{
+    board::{Area, Camera},
+    render::board_picture,
+    tab::{Shape, Tab},
+};
+use egui::{
+    emath::GuiRounding, pos2, vec2, Align, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui,
+};
+
+mod states;
+#[cfg(test)]
+mod tests;
+
+const LABEL_HEIGHT: f32 = 19.0;
+/// Between a frame's name and the frame; less when the row above is near.
+const LABEL_GAP: (f32, f32) = (7.0, 13.0);
+/// From the frame's left edge to its name.
+const LABEL_TEXT: f32 = 25.0;
+/// The shortest name worth showing.
+const LABEL_MIN_TEXT: f32 = 24.0;
+
+/// The selection outline, as wide as the web viewer's.
+const OUTLINE: f32 = 1.5;
+
+/// `part` of the board as the camera sees it.
+fn area(board: Rect, part: Rect) -> Area {
+    let at = part.min - board.min;
+    Area {
+        x: at.x.into(),
+        y: at.y.into(),
+        width: part.width().into(),
+        height: part.height().into(),
+    }
+}
+
+/// The part of the board no card covers, where Fit and focus put things.
+fn free(cards: &Cards) -> Rect {
+    cards.free.with_max_y(cards.controls.top())
+}
+
+pub(super) fn free_area(board: Rect, cards: &Cards) -> Area {
+    area(board, free(cards))
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    rect: Rect,
+    cards: &Cards,
+    index: usize,
+    shell: &mut Shell<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let tab = &mut shell.tabs[index];
+    tab.set_pixels_per_point(ui.pixels_per_point().into());
+    let now = ui.input(|input| input.time);
+    let aim = free_area(rect, cards);
+    let id = ui.scope_id().with(("board", &tab.project));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(Role::Canvas, true, "Design board"));
+    controls::keys(ui, tab, &mut shell.state.tool, aim, now);
+    let hand = controls::is_hand(ui, shell.state.tool);
+    navigate(ui, &response, rect, tab, hand);
+    // A click beside an open menu only closes it.
+    if !hand && !egui::Popup::is_any_open(ui) {
+        pick(&response, rect, tab);
+    }
+    tab.steer(now, aim);
+
+    backdrop::dots(ui, rect);
+    ui.painter().add(board_picture(rect));
+    frames(ui, rect, tab, hand);
+    selection(ui, rect, tab);
+    states::notice(ui, free(cards), tab, index, actions);
+}
+
+fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: bool) {
+    if response.dragged() {
+        let moved = response.drag_delta();
+        if moved != egui::Vec2::ZERO {
+            tab.pan(moved.x.into(), moved.y.into());
+        }
+        ui.set_cursor_icon(CursorIcon::Grabbing);
+    } else if hand && response.hovered() {
+        ui.set_cursor_icon(CursorIcon::Grab);
+    }
+    if !response.hovered() {
+        return;
+    }
+    let (zoom, scroll, pointer) = ui.input(|input| {
+        (
+            input.zoom_delta(),
+            input.smooth_scroll_delta(),
+            input.pointer.hover_pos(),
+        )
+    });
+    // One frame has both when Cmd was pressed in it: the pan came first.
+    if scroll != egui::Vec2::ZERO {
+        tab.pan(scroll.x.into(), scroll.y.into());
+    }
+    if zoom != 1.0 {
+        let at = pointer.unwrap_or(canvas.center()) - canvas.min;
+        tab.zoom_at(zoom.into(), at.x.into(), at.y.into());
+    }
+}
+
+/// A click selects what is under it; a double click also fits its frame.
+fn pick(response: &Response, canvas: Rect, tab: &mut Tab) {
+    let Some(at) = response
+        .interact_pointer_pos()
+        .filter(|_| response.clicked())
+    else {
+        return;
+    };
+    let (x, y) = ((at.x - canvas.min.x).into(), (at.y - canvas.min.y).into());
+    tab.select_at(x, y);
+    if response.double_clicked() {
+        if let Some(frame) = tab.frame_at(x, y).map(str::to_owned) {
+            tab.focus(frame);
+        }
+    }
+}
+
+/// Scene px on the window.
+fn on_screen(camera: &Camera, canvas: Rect, [x, y, width, height]: [f64; 4]) -> Rect {
+    let (left, top) = camera.canvas(x, y);
+    Rect::from_min_size(
+        canvas.min + vec2(left as f32, top as f32),
+        vec2((width * camera.zoom) as f32, (height * camera.zoom) as f32),
+    )
+}
+
+/// Every frame's name, and a placeholder where its picture is missing.
+fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
+    let gap = label_gap((tab.board().headroom() * tab.camera.zoom) as f32);
+    let mut picked = None;
+    let list = tab.page().map_or(&[][..], |page| &page.frames);
+    for (frame, at) in list.iter().zip(&tab.board().frames) {
+        let rect = on_screen(&tab.camera, canvas, [at.x, at.y, at.width, at.height]);
+        let label = gap.map(|gap| {
+            Rect::from_min_size(
+                pos2(rect.left(), rect.top() - gap - LABEL_HEIGHT),
+                vec2(rect.width(), LABEL_HEIGHT),
+            )
+        });
+        if !label.unwrap_or(rect).union(rect).intersects(canvas) {
+            continue;
+        }
+        let error = tab.frame_error(&frame.id);
+        if tab.model.frame(&frame.id).is_none() {
+            if let Some(shape) = tab.frame_shape(&frame.id) {
+                let points = rounded(rect, scaled(&shape, tab.camera.zoom));
+                states::placeholder(&ui.painter_at(canvas), rect, points, error);
+            }
+        }
+        let Some(label) = label.filter(|rect| rect.width() >= LABEL_TEXT + LABEL_MIN_TEXT) else {
+            continue;
+        };
+        let selected = tab.selection() == Some(&frame.id);
+        let label = Label {
+            rect: label,
+            name: &frame.name,
+            selected,
+            error,
+        };
+        if let Some(response) = label.show(ui, &frame.id, hand) {
+            if response.clicked() {
+                picked = Some((frame.id.clone(), response.double_clicked()));
+            }
+        }
+    }
+    if let Some((frame, fit)) = picked {
+        tab.select(Some(frame.clone()));
+        if fit {
+            tab.focus(frame);
+        }
+    }
+}
+
+/// The gap under a name with `room` points between a frame and the one above it; `None` when
+/// a name would run into that one.
+fn label_gap(room: f32) -> Option<f32> {
+    let gap = room - LABEL_HEIGHT - 4.0;
+    (gap >= LABEL_GAP.0).then(|| gap.min(LABEL_GAP.1))
+}
+
+struct Label<'a> {
+    rect: Rect,
+    name: &'a str,
+    selected: bool,
+    /// Why the newest version of the frame is not shown.
+    error: Option<&'a str>,
+}
+
+impl Label<'_> {
+    /// `None` while the hand tool is in use: the name is then part of the board.
+    fn show(self, ui: &Ui, id: &str, hand: bool) -> Option<Response> {
+        let rect = self.rect;
+        let style = |color| widgets::bold(14.0, color);
+        let text = rect.with_min_x(rect.left() + LABEL_TEXT);
+        let width = widgets::width(ui.painter(), self.name, &style(theme::MUTED));
+        let used = rect.with_max_x(rect.right().min(text.left() + width));
+        let response =
+            (!hand).then(|| widgets::hit(ui, used, ("frame-label", id), Role::Button, self.name));
+        let color = if self.selected {
+            theme::ACCENT
+        } else if self.error.is_some() {
+            theme::DANGER
+        } else if response.as_ref().is_some_and(Response::hovered) {
+            theme::INK
+        } else {
+            theme::MUTED
+        };
+        let painter = ui.painter();
+        let center = pos2(rect.left() + 10.5, rect.center().y);
+        widgets::icon(painter, center, Icon::Tag, 15.0, color);
+        widgets::label(painter, text, Align::Min, self.name, &style(color));
+        match self.error {
+            Some(error) => response.map(|response| response.on_hover_text(error)),
+            None => response,
+        }
+    }
+}
+
+/// The outline of the selected node, on the edge of its box as in the web viewer: no gap, and
+/// square whatever the node's corners are (owner's decision, 2026-12-24).
+fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
+    let Some(selected) = tab.selection() else {
+        return;
+    };
+    let is_frame = tab.board().frames.iter().any(|at| at.id == selected);
+    let shape = if is_frame {
+        tab.frame_shape(selected)
+    } else {
+        tab.shape(selected)
+    };
+    let Some(shape) = shape else {
+        return;
+    };
+    let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
+    let stroke = Stroke::new(OUTLINE, theme::ACCENT);
+    ui.painter_at(canvas)
+        .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
+}
+
+fn scaled(shape: &Shape, zoom: f64) -> [f32; 4] {
+    shape.radii.map(|radius| (radius * zoom) as f32)
+}
+
+/// The points of a rounded rectangle, clockwise. egui's own takes whole radii up to 255 only.
+fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
+    use std::f32::consts::FRAC_PI_2;
+    let corners = [
+        (rect.left_top(), vec2(1.0, 1.0)),
+        (rect.right_top(), vec2(-1.0, 1.0)),
+        (rect.right_bottom(), vec2(-1.0, -1.0)),
+        (rect.left_bottom(), vec2(1.0, -1.0)),
+    ];
+    // Two corners share a side at most: the box is rounded to pixels, its radii are not.
+    let [a, b, c, d] = radii;
+    let fit = |side: f32, radii: f32| if radii > side { side / radii } else { 1.0 };
+    let share = fit(rect.width(), a + b)
+        .min(fit(rect.width(), c + d))
+        .min(fit(rect.height(), b + c))
+        .min(fit(rect.height(), d + a));
+    let radii = radii.map(|radius| radius * share);
+    let mut points: Vec<Pos2> = Vec::new();
+    for (index, ((corner, inward), radius)) in corners.into_iter().zip(radii).enumerate() {
+        if radius < 0.25 {
+            points.push(corner);
+            continue;
+        }
+        let center = corner + inward * radius;
+        // At most a twentieth of a point off the true arc.
+        let turn = 2.0 * (1.0 - 0.05 / radius).acos();
+        let steps = (FRAC_PI_2 / turn).ceil().max(1.0) as usize;
+        let start = std::f32::consts::PI + FRAC_PI_2 * index as f32;
+        points.extend((0..=steps).map(|step| {
+            let angle = start + FRAC_PI_2 * step as f32 / steps as f32;
+            center + radius * egui::Vec2::angled(angle)
+        }));
+    }
+    // Where two arcs meet, the line would turn on a point of no length and shoot out.
+    points.dedup_by(|next, last| next.distance(*last) < 0.05);
+    if points.len() > 1 && points[0].distance(points[points.len() - 1]) < 0.05 {
+        points.pop();
+    }
+    points
+}

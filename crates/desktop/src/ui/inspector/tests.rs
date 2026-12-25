@@ -1,0 +1,366 @@
+use super::*;
+use crate::{
+    board::Document,
+    service::Status,
+    settings::Settings,
+    tab::fixture::{self, node},
+    ui::{layout, UiState},
+};
+use egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
+use serde_json::json;
+
+const ROUND: &str = "Radius/extra large card on a raised surface";
+const PAPER: &str = "Surface/raised card on warm paper";
+
+/// The card on its own, beside a tab with a frame `card` and a rectangle `sky` in it.
+struct Window {
+    context: egui::Context,
+    tab: Tab,
+    state: UiState,
+    actions: Vec<Action>,
+    /// What was painted as text in the last pass, and where.
+    texts: Vec<(String, Rect)>,
+    /// What a screen reader gets: names and places.
+    named: Vec<(String, Rect)>,
+    time: f64,
+    height: f32,
+    /// The last pass asked for another one at once.
+    wants_more: bool,
+}
+
+impl Window {
+    fn open(selected: &str) -> Self {
+        let color = |id: &str, name: &str, value: &str| json!({"id":id,"name":name,"type":"color","value":{"default":value,"themes":{}}});
+        let json = json!({
+            "schemaVersion":4,"projectId":"p","slug":"p","name":"P","revision":1,
+            "nodes":[
+                node("home", None, "page", json!({})),
+                node("card", Some("home"), "frame", json!({"width":342,"height":200,
+                    "radius":{"tokenId":"round"},"fill":{"tokenId":"paper"},
+                    "stroke":[{"color":{"tokenId":"edge"},"width":2},
+                        {"color":["#112233","#22334480","#334455","#445566"],"align":"outside",
+                         "width":[1000.25,2000.5,3000.75,4000.25]}],
+                    "animations":[{"name":"fade-in","duration":300,
+                        "keyframes":[{"opacity":0,"fill":"#fff0"},{"opacity":1}]}]})),
+                node("sky", Some("card"), "rectangle", json!({"x":24.126,"y":16,
+                    "width":294,"height":90,"fill":{"styleId":"dusk"},
+                    "stroke":{"color":"#11223380","width":1}})),
+            ],
+            "tokens":[color("paper", PAPER, "#fffaf0"), color("edge", "Edge", "#17324d66"),
+                {"id":"round","name":ROUND,"type":"dimension","value":{"default":28,"themes":{}}}],
+            "styles":[{"id":"dusk","name":"Dusk","kind":"fill","value":{"type":"linear","angle":90,
+                "stops":[[0,"#e9a15f"],[1,{"tokenId":"edge"}]]}}],
+            "assets":[],"fonts":[],
+            "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
+        })
+        .to_string();
+        let mut tab = Tab::new("p".into(), "P".into());
+        tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+        fixture::load(&mut tab);
+        assert_eq!(tab.frame_error("card"), None);
+        tab.select(Some(selected.into()));
+        let context = egui::Context::default();
+        crate::ui::install(&context);
+        context.enable_accesskit();
+        let mut window = Self {
+            context,
+            tab,
+            state: UiState::default(),
+            actions: Vec::new(),
+            texts: Vec::new(),
+            named: Vec::new(),
+            time: 0.0,
+            height: 1100.0,
+            wants_more: false,
+        };
+        window.pass(0.1, Vec::new());
+        window.pass(0.1, Vec::new());
+        window
+    }
+
+    /// One pass, `after` seconds later.
+    fn pass(&mut self, after: f64, events: Vec<Event>) {
+        self.time += after;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, self.height));
+        let input = RawInput {
+            screen_rect: Some(screen),
+            time: Some(self.time),
+            events,
+            ..RawInput::default()
+        };
+        let cards = layout::cards(screen, true);
+        let mut output = self.context.run_ui(input, |ui| {
+            let mut shell = Shell {
+                tabs: std::slice::from_mut(&mut self.tab),
+                active: Some(0),
+                projects: None,
+                opened: &Default::default(),
+                status: &Status::default(),
+                running: true,
+                problem: None,
+                settings: &Settings::default(),
+                state: &mut self.state,
+                renderer: "",
+            };
+            show(ui, &cards, 0, &mut shell, &mut self.actions);
+        });
+        output.textures_delta.clear();
+        let viewport = &output.viewport_output[&egui::ViewportId::ROOT];
+        self.wants_more = viewport.repaint_delay.is_zero();
+        let texts = output.shapes.into_iter().filter_map(|shape| {
+            let Shape::Text(text) = shape.shape else {
+                return None;
+            };
+            let text_shown: String = text.galley.rows.iter().map(|row| row.text()).collect();
+            Some((text_shown, text.visual_bounding_rect()))
+        });
+        self.texts = texts.collect();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let named = tree.nodes.iter().filter_map(|(_, node)| {
+            let at = node.bounds()?;
+            let (min, max) = ((at.x0, at.y0), (at.x1, at.y1));
+            let rect = Rect::from_min_max(
+                pos2(min.0 as f32, min.1 as f32),
+                pos2(max.0 as f32, max.1 as f32),
+            );
+            Some((node.label()?.to_owned(), rect))
+        });
+        self.named = named.collect();
+    }
+
+    /// Clicks the control whose name starts with `name`; returns what it copied.
+    fn click(&mut self, name: &str) -> String {
+        self.press_on(name);
+        self.copied()
+    }
+
+    fn press_on(&mut self, name: &str) {
+        let found = self.named.iter().find(|(label, _)| label.starts_with(name));
+        let Some((_, rect)) = found else {
+            panic!("no {name:?} in {:?}", self.named)
+        };
+        // Not in the middle: the whole row reacts.
+        let pos = pos2(rect.left() + 3.0, rect.center().y);
+        self.pass(0.1, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            let modifiers = Modifiers::NONE;
+            self.pass(
+                0.1,
+                vec![Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                }],
+            );
+        }
+        self.pass(0.1, vec![Event::PointerGone]);
+    }
+
+    /// The text of the one action so far.
+    fn copied(&mut self) -> String {
+        match std::mem::take(&mut self.actions).as_slice() {
+            [Action::Copy(text)] => text.clone(),
+            other => panic!("{} actions", other.len()),
+        }
+    }
+
+    fn press(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            let event = Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            self.pass(0.05, vec![event]);
+        }
+        while self.wants_more {
+            self.pass(0.05, Vec::new());
+        }
+    }
+
+    /// The name of what has the keyboard; the card itself has none.
+    fn focused(&self) -> &str {
+        let id = self.context.memory(|memory| memory.focused());
+        let rect = id.and_then(|id| self.context.read_response(id)).unwrap();
+        let mut named = self.named.iter();
+        let found = named.find(|(_, place)| place.center().distance(rect.rect.center()) < 0.5);
+        found.map_or("", |(name, _)| name)
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts.iter().any(|(shown, _)| shown == text)
+    }
+}
+
+#[test]
+fn a_click_copies_the_whole_value_of_a_row() {
+    let mut card = Window::open("card");
+    let widths = "1000.25, 2000.5, 3000.75, 4000.25 px";
+    for cut in [widths, ROUND, PAPER] {
+        assert!(!card.shows(cut), "{cut}");
+    }
+    for (row, copied) in [
+        ("Copy Width: 342 px", "342 px"),
+        ("Copy Width: 1000", widths),
+        // A token shows its name and copies its value.
+        (&*format!("Copy Corner radius: {ROUND} (28 px)"), "28 px"),
+        (&*format!("Copy Fill: {PAPER} (#FFFAF0) 100%"), "#FFFAF0"),
+        ("Copy Stroke 1: Edge (#17324D66) 40%", "#17324D66"),
+        ("Copy Stroke 2", "#112233, #22334480, #334455, #445566"),
+        ("Copy H: 200", "200"),
+        ("Copy animation name: Fade in (fade-in), On load", "fade-in"),
+        ("Copy Duration", "300 ms"),
+        ("Copy Opacity: 0% to 100%", "0% → 100%"),
+        ("Copy Revision", "1"),
+        ("Copy Coordinates", "frame-local"),
+    ] {
+        assert_eq!(card.click(row), copied, "{row}");
+    }
+    let mut sky = Window::open("sky");
+    for (row, copied) in [
+        (
+            "Copy Fill: Dusk",
+            "Linear gradient 90°: 0% #E9A15F, 100% #17324D66",
+        ),
+        ("Copy Stroke: #11223380 50%", "#11223380"),
+        ("Copy X: 24.13", "24.13"),
+        ("Copy Y", "16"),
+        ("Copy W: ", "294"),
+    ] {
+        assert_eq!(sky.click(row), copied, "{row}");
+    }
+}
+
+#[test]
+fn a_row_says_copied_for_a_moment_and_nothing_moves() {
+    let mut window = Window::open("card");
+    let before = window.texts.clone();
+    window.click("Copy Width: 342 px");
+    let changed = |window: &Window| -> Vec<(String, String)> {
+        let pairs = before.iter().zip(&window.texts);
+        assert_eq!(window.texts.len(), before.len());
+        pairs
+            .filter(|(old, new)| old != new)
+            .map(|(old, new)| (old.0.clone(), new.0.clone()))
+            .collect()
+    };
+    assert_eq!(changed(&window), [("342 px".into(), "Copied".into())]);
+    window.pass(2.0, Vec::new());
+    assert_eq!(changed(&window), []);
+
+    // Another node's row in the same place says nothing.
+    window.click("Copy Width: 342 px");
+    window.tab.select(Some("sky".into()));
+    window.pass(0.1, Vec::new());
+    assert!(window.shows("294 px") && !window.shows("Copied"));
+}
+
+#[test]
+fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
+    let mut window = Window::open("card");
+    let plain = Modifiers::NONE;
+    let mut stops = Vec::new();
+    for _ in 0..7 {
+        window.press(Key::Tab, plain);
+        stops.push(window.focused().to_owned());
+    }
+    let expected = [
+        "",
+        "Hide inspector",
+        "Copy ID card",
+        "Export PNG",
+        "Export SVG",
+        "Copy Width: 342 px",
+        "Animations",
+    ];
+    assert_eq!(stops, expected);
+
+    window.press(Key::Tab, Modifiers::SHIFT);
+    window.press(Key::ArrowUp, plain);
+    assert_eq!(window.focused(), "Copy Width: 342 px", "the first row");
+    window.press(Key::ArrowDown, plain);
+    assert_eq!(window.focused(), "Copy Height: 200 px");
+    window.press(Key::Enter, plain);
+    assert_eq!(window.copied(), "200 px");
+    // The Tab key comes back to the row it left.
+    window.press(Key::Tab, plain);
+    assert_eq!(window.focused(), "Animations");
+    window.press(Key::Tab, Modifiers::SHIFT);
+    window.press(Key::Space, plain);
+    assert_eq!(window.copied(), "200 px");
+
+    // Another node starts at its first row.
+    window.tab.select(Some("sky".into()));
+    window.pass(0.1, Vec::new());
+    for _ in 0..6 {
+        window.press(Key::Tab, plain);
+    }
+    assert_eq!(window.focused(), "Copy Width: 294 px");
+}
+
+#[test]
+fn a_long_paint_name_takes_the_room_before_its_swatch() {
+    let window = Window::open("card");
+    let find = |start: &str| {
+        let mut texts = window.texts.iter();
+        texts.find(|(text, _)| text.starts_with(start)).unwrap().1
+    };
+    let (fill, long, percent) = (find("Fill"), find("Surface/"), find("100%"));
+    assert!(long.left() - fill.right() < 12.0 + 26.0 + 2.0, "{long}");
+    assert!(percent.left() - long.right() < 16.0, "{long} {percent}");
+    let short = find("Edge");
+    assert_eq!(short.left().round(), fill.left().round() + 128.0);
+}
+
+#[test]
+fn every_tab_keeps_its_own_inspector() {
+    let mut window = Window::open("card");
+    let mut other = fixture::named(
+        "q",
+        "Q",
+        json!([
+            node("home", None, "page", json!({})),
+            node(
+                "tall",
+                Some("home"),
+                "frame",
+                json!({"width":10,"height":10})
+            )
+        ]),
+    );
+    fixture::load(&mut other);
+    other.select(Some("tall".into()));
+
+    window.height = 600.0;
+    window.pass(0.1, vec![Event::PointerMoved(pos2(1300.0, 400.0))]);
+    let place = |window: &Window| {
+        let row = window.named.iter().find(|(name, _)| name == "Copy ID card");
+        row.unwrap().1.top()
+    };
+    let top = place(&window);
+    window.pass(
+        0.1,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -5.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    window.pass(0.1, Vec::new());
+    let scrolled = place(&window);
+    assert_eq!(scrolled, top - 5.0);
+    std::mem::swap(&mut window.tab, &mut other);
+    window.pass(0.1, Vec::new());
+    window.press_on("Hide inspector");
+    std::mem::swap(&mut window.tab, &mut other);
+    window.pass(0.1, Vec::new());
+    window.pass(0.1, Vec::new());
+    assert_eq!(place(&window), scrolled);
+    assert!(other.inspector_hidden && !window.tab.inspector_hidden);
+}

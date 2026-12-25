@@ -79,13 +79,14 @@ async fn props_reference_lists_stroke_for_box_kinds_only() {
         .rpc("resources/read", json!({"uri":"skill://fagent/props.md"}))
         .await;
     let text = read["contents"][0]["text"].as_str().unwrap().to_owned();
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("| `stroke` |"))
+        .expect("a row for stroke");
+    let kinds: Vec<&str> = row.split('|').nth(2).unwrap().trim().split(", ").collect();
     for kind in ["page", "frame", "group", "rectangle", "text", "image"] {
-        let line = text
-            .lines()
-            .find(|l| l.starts_with(&format!("- `{kind}`:")))
-            .unwrap_or_else(|| panic!("no line for {kind}"));
-        let listed = line.contains("`stroke`");
-        assert_eq!(listed, !matches!(kind, "page" | "text"), "{line}");
+        let listed = kinds.contains(&kind);
+        assert_eq!(listed, !matches!(kind, "page" | "text"), "{kind}: {row}");
     }
 }
 

@@ -2,8 +2,8 @@
 //! flags, `<prop>.<field>=`, descendant overrides and `overrides={…}`, a partial `stroke`)
 //! compile to a merging `update_node`, after a replacing one when the statement also writes
 //! object values.
-use super::tests::ops;
-use super::{compile, OcdError};
+use super::tests::{compile, ops};
+use super::OcdError;
 use serde_json::{json, Value};
 
 const LAYOUT: &str = r#"layout={"mode":"column","padding":32,"gap":8}"#;

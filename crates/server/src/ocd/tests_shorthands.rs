@@ -1,6 +1,6 @@
 //! One round trip per shorthand: the source line and the props it must write.
 use super::keys::effective_key;
-use super::tests::ops;
+use super::tests::{compile, ops};
 use fagent_storage::prop_spec;
 use serde_json::{json, Value};
 
@@ -99,7 +99,7 @@ fn dotted_styles_take_any_valid_id() {
     assert_eq!(props("@set a .-ink"), json!({"styleId":"-ink"}));
     assert_eq!(props("rect .5x10"), json!({"width":0.5,"height":10}));
     for (source, column) in [("page#p\n  rect .\n", 8), ("page#p\n  rect.\n", 7)] {
-        let e = super::compile(source).expect_err(source);
+        let e = compile(source).expect_err(source);
         assert_eq!((e.line, e.column), (2, column), "{source}");
         assert!(e.message.contains(".style needs an ID"), "{}", e.message);
     }

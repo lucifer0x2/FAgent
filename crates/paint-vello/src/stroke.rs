@@ -101,7 +101,8 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
 /// its antialiased coverage exactly, whereas even-odd turns two half-covered pixels
 /// into a full one (a hairline on sides that must stay unpainted).
 pub(crate) fn ring_path(e: &Edges) -> BezPath {
-    let mut p = geometry::rounded(e.outer, e.outer_r);
+    let mut p = BezPath::with_capacity(2 * geometry::ROUNDED);
+    geometry::append(&mut p, e.outer, e.outer_r);
     if e.inner.width() > 0.0 && e.inner.height() > 0.0 {
         // Overlapping inner ellipses are reduced again here; tiny-skia keeps them
         // and clips instead. Visible only for very wide borders on small boxes.
@@ -133,6 +134,20 @@ pub(crate) fn paint<P: Painter>(
         .zip(c.strokes.as_chunks::<4>().0)
         .map(|(s, colors)| paint_one(p, n, s, colors, alpha, device_scale))
         .sum()
+}
+
+/// Everything `n`'s strokes may cover.
+pub(crate) fn extent(n: &SceneNode) -> Rect {
+    let bounds = geometry::rect(&n.bounds);
+    let rings = n.strokes().filter_map(|s| outer(n, s.width, &s.align));
+    rings.fold(bounds, |a, b| a.union(b))
+}
+
+/// Whether [`paint`] draws `s` as one ring, without a layer.
+pub(crate) fn is_ring(s: &SceneStroke) -> bool {
+    let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
+    let first = painted.next();
+    s.uniform_dash().is_none() && painted.all(|i| Some(&s.color[i]) == first.map(|f| &s.color[f]))
 }
 
 /// One stroke; `colors` are its 4 parsed side colors.

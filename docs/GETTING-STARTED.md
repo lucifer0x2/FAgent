@@ -61,9 +61,9 @@ Configure an MCP client with **Streamable HTTP** and URL `http://127.0.0.1:3847/
 
 The surrounding configuration format depends on the client. The client initializes a session and retains the negotiated MCP session/protocol headers. The checked transport negotiates protocol `2025-11-25`.
 
-Use `list_projects`/`create_project`, then `get_outline` before scoped `get_subtree` or `get_design_context`. Resource metadata is available through `list_tokens`, `list_styles`, `list_assets` and `list_fonts`. `import_asset` takes one asset (24 MiB) from a file in the project's `inbox/`, base64 (10 MiB), a public https `url` the server downloads under SSRF guards (`FAGENT_URL_IMPORT=off` disables it), or another project's asset or font (`sourceProjectId` with `assetId` or `fontId`). `import_assets` takes 1–50 inbox, base64 or copy items (64 MiB in total) and commits them as one revision; it does not take `url`, so import each URL with its own `import_asset` call. `apply_batch_file` applies a file from the inbox: `.ocd` OCD source or a JSON operation array (recommended for large or iterative batches: dry-run, fix the reported line, apply). `apply_batch` takes a `projectId`, `expectedRevision`, stable `idempotencyKey` and ordered operations or OCD `source` (read `skill://fagent/ocd.md` through MCP). Reuse the exact body/key after a lost response; read back after a revision conflict.
+Use `list_projects`/`create_project`, then `get_outline` before scoped `get_subtree` or `get_design_context`. Resource metadata is available through `list_tokens`, `list_styles`, `list_assets` and `list_fonts`. `import_asset` takes one asset (24 MiB) from a file in the project's `inbox/`, base64 (10 MiB), a public https `url` the server downloads under SSRF guards (`FAGENT_URL_IMPORT=off` disables it), or another project's asset or font (`sourceProjectId` with `assetId` or `fontId`). `import_assets` takes 1–50 inbox, base64 or copy items (64 MiB in total) and commits them as one revision; it does not take `url`, so import each URL with its own `import_asset` call. `apply_batch_file` applies a file from the inbox: `.ocd` OCD source or a JSON operation array (recommended for large or iterative batches; on an error fix the reported line and call again). `apply_batch` takes a `projectId`, `expectedRevision`, stable `idempotencyKey` and ordered operations or OCD `source` (read `skill://fagent/ocd.md` through MCP). Reuse the exact body/key after a lost response; read back after a revision conflict.
 
-Create a page, then a frame, then its descendants. Text must declare a valid font (the bundled font is `font_bundled`), size and line height, or obtain them from a valid text style. `render_frame` returns a job; poll it by `jobId`, inspect its exact revision/provenance and obtain the PNG through `imageUrl`. The response omits the computed scene unless you pass `includeScene: true`; `inspect_layout` reads the bounds and text lines for that job's scene key. `export_nodes` returns PNG/SVG files of up to eight nodes. Available tools expose their schemas through `tools/list`.
+Create a page, then a frame, then its descendants. Text must declare a valid font (the bundled font is `font_bundled`), size and line height, or obtain them from a valid text style. Pass `preview` to `apply_batch` to get an image of the changed frames in the same result. `inspect_layout` with `revision`, `frameId` and `viewport` reads the bounds and text lines at one viewport in one call. `render_frame` returns a job; pass `waitMs` or poll it by `jobId`, inspect its exact revision/provenance and obtain the PNG through `imageUrl`. The response omits the computed scene unless you pass `includeScene: true`. `export_nodes` returns PNG/SVG files of up to eight nodes. Available tools expose their schemas through `tools/list`.
 
 To implement an existing design in code rather than author one, read `get_outline` for the frame,
 then `get_design_context` for that `frameId`. Nodes carry authored `props` beside `resolvedProps`:
@@ -78,9 +78,12 @@ preview plays declared links and motion. These declarations do not supply applic
 screen transitions or arbitrary layout/font variants.
 
 Read the generated [`props` resource](skill://fagent/props.md) and
-`fagent://capabilities` through MCP `resources/read` before approximating an
-unsupported property. Capabilities distinguish authored keys, Canvas/PNG, HTML preview
-and SVG; cache by fingerprint/version, and inspect runtime job readiness separately.
+`fagent://capabilities` through MCP `resources/read` (or the `read_guide` tool, when a client
+cannot read resources) before approximating an
+unsupported property. Capabilities list what Canvas/PNG, HTML preview or SVG does not
+support; cache by fingerprint/version, and inspect runtime job readiness separately.
+Instances, animations and states have their own resources, read only when a design needs
+them.
 Author one full semantic string per paragraph/label, preserving spaces and intentional
 hard breaks. Read that authored source when implementing; measured line/character positions
 are comparison evidence at one viewport. Intentional lettering, wordmarks and per-letter

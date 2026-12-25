@@ -42,6 +42,7 @@ fn candidate_oracle_orders() {
     assert_eq!(ids(lookup.children("p")), ["m", "f"]);
     assert_eq!(ids(lookup.children("f")), ["i", "j", "g"]);
     assert_eq!(lookup.component_users("m"), ["i", "j"]);
+    assert_eq!(lookup.masters(), ["m"]);
     assert_eq!(lookup.incoming_links("m"), ["f", "g"]);
     let notes: Vec<_> = lookup.notes_on("f").iter().map(|n| n.id.as_str()).collect();
     assert_eq!(notes, ["n1", "n2"]);

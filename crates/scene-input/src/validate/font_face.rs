@@ -57,11 +57,8 @@ impl Resolver<'_> {
         let font = base
             .get("fontId")
             .map(|id| {
-                self.lookup
-                    .font(id.as_str().unwrap_or_default())
-                    .ok_or_else(|| {
-                        StorageError::validation("fontId", "Referenced font does not exist")
-                    })
+                let id = id.as_str().unwrap_or_default();
+                (self.lookup.font(id)).ok_or_else(|| super::missing::font(self.lookup, id))
             })
             .transpose()?;
         let family = base
@@ -104,7 +101,9 @@ impl Resolver<'_> {
                 } else {
                     "fontWeight"
                 };
-                return Err(StorageError::validation(field, &format!("No {family:?} {weight} {style} font; imported faces: {available}. Import the face with import_asset font {{family, weight, style}}")));
+                let mut error = StorageError::validation(field, &format!("No {family:?} {weight} {style} font; imported faces: {available}. Import the face with import_asset font {{family, weight, style}}"));
+                error.node_context().missing = Some(format!("face:{family} {weight} {style}"));
+                return Err(error);
             }
             many => match font.filter(|base| many.iter().any(|f| f.id == base.id)) {
                 Some(base) => base,
@@ -135,9 +134,11 @@ impl Resolver<'_> {
             "fontFamily",
             &format!("No imported font family {family:?}; imported families: {available}"),
         );
+        let context = error.node_context();
         if let Some(found) = families.iter().find(|f| f.eq_ignore_ascii_case(family)) {
-            error.node_context().suggestion = Some((*found).into());
+            context.suggestion = Some((*found).into());
         }
+        context.missing = Some(format!("family:{family}"));
         error
     }
 }

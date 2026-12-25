@@ -1,5 +1,7 @@
 //! The drawing surface the encoder writes to. Both Vello backends expose the same
 //! sparse-strips recording API, so one encoder serves `vello_cpu` and `vello_gpu`.
+use crate::outlines::Outlines;
+use std::sync::Arc;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -44,6 +46,14 @@ pub trait Painter {
         invert: bool,
     );
     fn push_clip_layer(&mut self, path: &BezPath);
+    /// Cuts everything drawn until the matching `pop_clip` by `path`, each part on its own:
+    /// no layer, so parts that overlap blend at the edge. Not around layers.
+    fn push_clip_path(&mut self, path: &BezPath) {
+        self.push_clip_layer(path);
+    }
+    fn pop_clip(&mut self) {
+        self.pop_layer();
+    }
     fn push_opacity_layer(&mut self, opacity: f32);
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
@@ -53,10 +63,29 @@ pub trait Painter {
     fn fill_glyphs(&mut self, _run: &GlyphRun<'_>) -> bool {
         false
     }
+    /// Fills the outlines of a line whose origin is at `(x, y)` before `camera`, with `scale` CSS
+    /// px per font unit. Which transform is set afterwards is up to the painter.
+    fn fill_outlines(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        (x, y): (f64, f64),
+        scale: f64,
+    ) {
+        for outline in outlines.iter() {
+            // Font units are y-up.
+            self.set_transform(
+                camera
+                    * Affine::translate((x + f64::from(outline.x), y + f64::from(outline.y)))
+                    * Affine::scale_non_uniform(scale, -scale),
+            );
+            self.fill_path(&outline.path);
+        }
+    }
 }
 
 macro_rules! vello_painter {
-    ($ty:ty) => {
+    ($ty:ty $(, $more:item)*) => {
         impl Painter for $ty {
             fn set_transform(&mut self, transform: Affine) {
                 <$ty>::set_transform(self, transform);
@@ -92,6 +121,12 @@ macro_rules! vello_painter {
             fn push_clip_layer(&mut self, path: &BezPath) {
                 <$ty>::push_clip_layer(self, path);
             }
+            fn push_clip_path(&mut self, path: &BezPath) {
+                <$ty>::push_clip_path(self, path);
+            }
+            fn pop_clip(&mut self) {
+                <$ty>::pop_clip(self);
+            }
             fn push_opacity_layer(&mut self, opacity: f32) {
                 <$ty>::push_opacity_layer(self, opacity);
             }
@@ -101,6 +136,7 @@ macro_rules! vello_painter {
             fn pop_layer(&mut self) {
                 <$ty>::pop_layer(self);
             }
+            $($more)*
         }
     };
 }
@@ -108,4 +144,16 @@ macro_rules! vello_painter {
 #[cfg(feature = "cpu")]
 vello_painter!(vello_cpu::RenderContext);
 #[cfg(feature = "gpu")]
-vello_painter!(vello_gpu::Scene);
+vello_painter!(
+    vello_gpu::Scene,
+    fn fill_outlines(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        let run: Arc<dyn vello_gpu::PathRun> = outlines.clone();
+        self.fill_path_run(&run, camera, origin.into(), (scale, -scale).into());
+    }
+);

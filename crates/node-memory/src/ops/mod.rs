@@ -7,15 +7,19 @@ mod delta;
 mod duplicate;
 mod finish;
 mod notes;
+mod others;
 mod place;
+mod references;
 mod rejection;
 mod resources;
 mod tree;
+mod uncertain;
 mod update;
 
 use crate::store::{Key, Store};
 pub use delta::{Delta, RowChanges};
 use fagent_scene_input::{IdMap, Operation};
+pub(crate) use others::others;
 pub(crate) use rejection::Rejection;
 use std::collections::{BTreeSet, HashMap};
 

@@ -6,7 +6,7 @@ use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect, Vec2};
 
 /// Own paint extent: bounds grown by shadows, strokes and text lines.
-fn own(n: &SceneNode) -> Rect {
+pub(crate) fn own(n: &SceneNode) -> Rect {
     let b = geometry::rect(&n.bounds);
     let mut r = b;
     for s in &n.shadow {
@@ -54,7 +54,21 @@ pub(crate) fn clip_extents(
 ) -> Vec<Rect> {
     subtree_extents(nodes, children, roots, |n| {
         let r = own(n);
-        crate::encode::placeholder_box(n).map_or(r, |p| r.union(p))
+        crate::image::placeholder_box(n).map_or(r, |p| r.union(p))
+    })
+}
+
+/// [`extents`] with the placeholders of the nodes that are `missing` something.
+pub(crate) fn extents_with_labels(
+    nodes: &[SceneNode],
+    children: &[Vec<usize>],
+    roots: &[usize],
+    missing: impl Fn(&SceneNode) -> bool,
+) -> Vec<Rect> {
+    subtree_extents(nodes, children, roots, |n| {
+        let r = own(n);
+        let label = crate::image::placeholder_box(n).filter(|_| missing(n));
+        label.map_or(r, |label| r.union(label))
     })
 }
 
@@ -93,11 +107,70 @@ fn subtree_extents(
     out
 }
 
+/// A node's box with every corner rounded by its largest radius (a larger radius only
+/// shrinks a rounded rect).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shape {
+    bounds: Rect,
+    radius: f64,
+}
+
+impl Shape {
+    #[cfg(test)]
+    pub fn sharp(bounds: Rect) -> Self {
+        Self::round(bounds, 0.0)
+    }
+
+    #[cfg(test)]
+    pub fn round(bounds: Rect, radius: f64) -> Self {
+        Self { bounds, radius }
+    }
+
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The box, when it has no round corner.
+    pub fn as_rect(&self) -> Option<Rect> {
+        (self.radius == 0.0).then_some(self.bounds)
+    }
+
+    pub fn of(n: &SceneNode) -> Self {
+        Self {
+            bounds: geometry::rect(&n.bounds),
+            radius: geometry::corners(n)
+                .iter()
+                .flatten()
+                .fold(0.0_f64, |m, &v| m.max(v)),
+        }
+    }
+
+    /// Whether `e` lies in the shape: in the box, with its 4 corners in the rounded one.
+    pub fn holds(&self, e: Rect) -> bool {
+        let (b, r) = (self.bounds, self.radius);
+        if !(e.x0 >= b.x0 && e.y0 >= b.y0 && e.x1 <= b.x1 && e.y1 <= b.y1) {
+            return false;
+        }
+        let inside = |x: f64, y: f64| {
+            let dx = (b.x0 + r - x).max(x - (b.x1 - r)).max(0.0);
+            let dy = (b.y0 + r - y).max(y - (b.y1 - r)).max(0.0);
+            dx * dx + dy * dy <= r * r
+        };
+        r == 0.0
+            || [(e.x0, e.y0), (e.x1, e.y0), (e.x1, e.y1), (e.x0, e.y1)]
+                .iter()
+                .all(|&(x, y)| inside(x, y))
+    }
+}
+
 /// Whether every painting child of node `i` paints inside `i`'s rounded box, so a clip
 /// to that box cannot cut anything. Each child's extent from [`clip_extents`] (its
-/// subtree's paint, shadows to 3 sigma, placeholders) must lie in the box, and its 4
-/// corners in the box rounded by the largest corner radius (a larger radius only
-/// shrinks a rounded rect). Conservative for paint up to the shadow tails past 3 sigma.
+/// subtree's paint, shadows to 3 sigma, placeholders) must lie in its [`Shape`].
+/// Conservative for paint up to the shadow tails past 3 sigma.
 pub(crate) fn inside_clip(
     nodes: &[SceneNode],
     prepared: &crate::Prepared,
@@ -108,28 +181,11 @@ pub(crate) fn inside_clip(
     if b.width() <= 0.0 || b.height() <= 0.0 {
         return false; // an empty clip hides its children
     }
-    let r = geometry::corners(&nodes[i])
-        .iter()
-        .flatten()
-        .fold(0.0_f64, |m, &v| m.max(v));
-    let inside = |x: f64, y: f64| {
-        let dx = (b.x0 + r - x).max(x - (b.x1 - r)).max(0.0);
-        let dy = (b.y0 + r - y).max(y - (b.y1 - r)).max(0.0);
-        dx * dx + dy * dy <= r * r
-    };
+    let shape = Shape::of(&nodes[i]);
     prepared.children[i]
         .iter()
         .filter(|&&c| crate::lod::paints(&nodes[c]))
-        .all(|&c| {
-            let e = extents[c];
-            e.x0 >= b.x0
-                && e.y0 >= b.y0
-                && e.x1 <= b.x1
-                && e.y1 <= b.y1
-                && [(e.x0, e.y0), (e.x1, e.y0), (e.x1, e.y1), (e.x0, e.y1)]
-                    .iter()
-                    .all(|&(x, y)| inside(x, y))
-        })
+        .all(|&c| shape.holds(extents[c]))
 }
 
 /// Whether `extent` (scene px) can touch `viewport` (device px) under `camera`.

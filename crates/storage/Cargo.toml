@@ -22,6 +22,10 @@ libc = "0.2"
 tar = "0.4"
 tempfile = "3"
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
+# Already built through postgres: the read-only probe bounds connect and queries with one
+# deadline on a current-thread runtime.
+tokio-postgres = "0.7"
+tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 tempfile = "3"

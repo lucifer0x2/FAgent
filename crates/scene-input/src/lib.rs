@@ -26,7 +26,7 @@ mod viewport;
 
 pub use animation_catalog::{AnimationKey, ANIMATED_PROPS, ANIMATION_KEYS, KEYFRAME_KEYS};
 pub use content_key::{frame_content_bases, frame_content_basis, CONTENT_BASIS_VERSION};
-pub use error::{NodeErrorContext, Result, StorageError};
+pub use error::{NodeErrorContext, Result, StorageError, MAX_FAILURES};
 pub use export_settings::{
     check_export_settings, export_format, export_suffix, EXPORT_FORMATS, MAX_EXPORT_SETTINGS,
 };
@@ -42,6 +42,7 @@ pub use model::*;
 pub use props_catalog::{
     allowed_props, prop_spec, required_props, PropScope, PropSpec, NODE_KINDS, PROPS,
 };
+pub(crate) use props_suggest::distance_within;
 pub use props_suggest::{suggest_among, suggest_prop};
 pub use validate::{
     referenced_font_ids, resolved_expanded_nodes, resolved_nodes, resolved_nodes_for_theme,

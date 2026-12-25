@@ -8,6 +8,7 @@ mod overflow_policy_tests;
 #[cfg(test)]
 mod overflow_rounding_tests;
 mod report;
+mod shown;
 mod spaces;
 #[cfg(test)]
 mod spaces_tests;
@@ -19,6 +20,7 @@ pub(crate) use overflow::append;
 pub(crate) use report::{
     items as overflow_items, page as page_overflow, reported, resume, MAX_PAGE, REPORTED,
 };
+pub(crate) use shown::{report as report_shown, warnings, Warnings};
 
 use fagent_storage::{Node, Note, Snapshot};
 use serde_json::Value;

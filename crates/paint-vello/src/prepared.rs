@@ -2,8 +2,11 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::direct::Plans;
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
+use crate::missing::Missing;
+use crate::resources::Resources;
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
@@ -44,6 +47,9 @@ pub struct Prepared {
     pub(crate) lod: StandIns,
     /// Child groups of parents with many children ([`crate::groups`]).
     pub(crate) groups: Groups,
+    /// For [`crate::EncodeOptions::direct`].
+    pub(crate) plans: Plans,
+    pub(crate) missing: Missing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -230,6 +236,8 @@ impl Prepared {
                 .collect(),
             lod: StandIns::default(),
             groups: Groups::default(),
+            plans: Plans::default(),
+            missing: Missing::default(),
         }
     }
 
@@ -239,6 +247,16 @@ impl Prepared {
             .iter()
             .map(|&i| self.extents[i])
             .reduce(|a, b| a.union(b))
+    }
+
+    /// [`Prepared::extent`] with the labels of what is missing
+    /// ([`crate::EncodeOptions::whole_labels`]). `nodes` is the list this was built from.
+    pub fn extent_with_labels(&self, nodes: &[SceneNode], resources: &Resources) -> Option<Rect> {
+        let Some(labels) = self.missing.labels(nodes, self, resources) else {
+            return self.extent();
+        };
+        let roots = self.roots.iter().map(|&i| labels.extents[i]);
+        roots.reduce(|a, b| a.union(b))
     }
 
     /// Number of nodes this was built from.
@@ -309,6 +327,8 @@ impl Prepared {
             + self.paths.capacity() * size_of::<OnceLock<BezPath>>()
             + paths
             + self.lod_heap_bytes()
+            + self.plans.heap_bytes()
+            + self.missing.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

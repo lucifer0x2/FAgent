@@ -4,13 +4,15 @@ import { ApiError, read } from "../api";
 import { overscanRatio } from "../engine/overscan";
 
 /**
- * `GET /api/v1/viewer`: what this listener permits. Older servers omit `liveUpdates` and
- * `overscan` (the engine's overscan ratio per side, `FAGENT_VIEWER_OVERSCAN`).
+ * `GET /api/v1/viewer`: what this listener permits. Older servers omit `liveUpdates`,
+ * `overscan` (the engine's overscan ratio per side, `FAGENT_VIEWER_OVERSCAN`) and `server`
+ * (`{name: "FAgent", version}`, which identifies the listener; the viewer does not read it).
  */
 interface ViewerCapabilities {
   readOnly: boolean;
   liveUpdates?: boolean;
   overscan?: number;
+  server?: { name: string; version: string };
 }
 
 const VIEWER_CAPABILITIES = "/api/v1/viewer";

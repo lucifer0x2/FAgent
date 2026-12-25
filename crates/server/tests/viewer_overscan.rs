@@ -102,5 +102,13 @@ async fn overscan_defaults_to_zero_and_both_listeners_report_the_ratio() {
         );
         assert_eq!(local["readOnly"], false);
         assert_eq!(public["readOnly"], true);
+        for listener in [&local, &public] {
+            assert_eq!(listener["server"]["name"], "FAgent", "{listener}");
+            assert_eq!(
+                listener["server"]["version"],
+                env!("CARGO_PKG_VERSION"),
+                "{listener}"
+            );
+        }
     }
 }

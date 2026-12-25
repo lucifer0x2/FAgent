@@ -1,0 +1,376 @@
+use super::super::{build, Tool, UiState};
+use super::*;
+use crate::{
+    service::Status,
+    settings::Settings,
+    tab::fixture::{self, node},
+};
+use egui::{Event, Key, Modifiers, PointerButton};
+use serde_json::json;
+use std::time::Duration;
+
+/// The shell around one tab, in the design's window, without a GPU.
+struct Window {
+    context: egui::Context,
+    tabs: Vec<Tab>,
+    state: UiState,
+    actions: Vec<Action>,
+    time: f64,
+    /// A text field over the shell has the keyboard.
+    typing: bool,
+}
+
+impl Window {
+    /// Two frames side by side; `box` is a rectangle in the middle of the first.
+    fn open() -> Self {
+        let frame = json!({"width":400,"height":600,"radius":32,"fill":"#ffffff"});
+        let mut tab = fixture::tab(json!([
+            node("home", None, "page", json!({})),
+            node("left", Some("home"), "frame", frame.clone()),
+            node("right", Some("home"), "frame", frame),
+            node(
+                "box",
+                Some("left"),
+                "rectangle",
+                json!({"x":100,"y":200,"width":200,"height":200,"fill":"#112233"})
+            ),
+        ]));
+        fixture::load(&mut tab);
+        let context = egui::Context::default();
+        super::super::install(&context);
+        let mut window = Self {
+            context,
+            tabs: vec![tab],
+            state: UiState::default(),
+            actions: Vec::new(),
+            time: 0.0,
+            typing: false,
+        };
+        window.settle();
+        window
+    }
+
+    /// One pass; returns when egui wants the next one.
+    fn pass(&mut self, events: Vec<Event>) -> Duration {
+        self.time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut output = self.context.run_ui(input, |ui| {
+            let shell = Shell {
+                tabs: &mut self.tabs,
+                active: Some(0),
+                projects: None,
+                status: &Status::default(),
+                running: true,
+                problem: None,
+                settings: &Settings::default(),
+                opened: &Default::default(),
+                state: &mut self.state,
+                renderer: "",
+            };
+            build(ui, shell, &mut self.actions);
+            if self.typing {
+                let field = Rect::from_min_size(pos2(500.0, 100.0), vec2(80.0, 20.0));
+                ui.put(field, egui::TextEdit::singleline(&mut String::new()))
+                    .request_focus();
+            }
+        });
+        // Nothing is painted here.
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    /// Passes for as long as egui asks for them; returns how many.
+    fn settle(&mut self) -> usize {
+        for count in 1..200 {
+            if self.pass(Vec::new()) > Duration::from_secs(1) {
+                return count;
+            }
+        }
+        panic!("the window never rests");
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.pass(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+    }
+
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        self.pass(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+
+    fn click(&mut self, at: Pos2) {
+        self.pass(vec![Event::PointerMoved(at)]);
+        self.button(at, true);
+        self.button(at, false);
+    }
+
+    fn drag(&mut self, from: Pos2, by: egui::Vec2) {
+        self.pass(vec![Event::PointerMoved(from)]);
+        self.button(from, true);
+        for step in 1..=4 {
+            self.pass(vec![Event::PointerMoved(from + by * (step as f32 / 4.0))]);
+        }
+        self.button(from + by, false);
+    }
+
+    /// One step of two fingers on a trackpad.
+    fn pull(&mut self, y: f32) {
+        self.pass(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+
+    fn tab(&self) -> &Tab {
+        &self.tabs[0]
+    }
+
+    /// Where a frame-local point of `left` is in the window.
+    fn at(&self, x: f64, y: f64) -> Pos2 {
+        let frame = &self.tab().board().frames[0];
+        let (x, y) = self.tab().camera.canvas(frame.x + x, frame.y + y);
+        pos2(x as f32, y as f32 + super::super::layout::TOP_BAR)
+    }
+
+    /// The middle of the name above `left`.
+    fn name(&self) -> Pos2 {
+        self.at(0.0, 0.0) + vec2(34.0, -LABEL_GAP.1 - LABEL_HEIGHT / 2.0)
+    }
+}
+
+#[test]
+fn a_click_selects_and_a_double_click_fits_the_frame() {
+    let mut window = Window::open();
+    let page = window.tab().camera;
+    window.click(window.at(200.0, 300.0));
+    assert_eq!(window.tab().selection(), Some("box"));
+    window.click(window.at(200.0, 300.0));
+    window.settle();
+    let camera = window.tab().camera;
+    assert!(camera.zoom > page.zoom, "one frame is larger than two");
+    let (x, _) = camera.canvas(200.0, 0.0);
+    assert!((x - 710.0).abs() < 1.0, "between the side cards: {x}");
+    window.click(window.name());
+    assert_eq!(window.tab().selection(), Some("left"));
+    window.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(window.tab().selection(), None);
+}
+
+#[test]
+fn the_hand_tool_and_the_space_bar_pan_without_selecting() {
+    let mut window = Window::open();
+    window.key(Key::H, Modifiers::NONE);
+    assert_eq!(window.state.tool, Tool::Hand);
+    window.click(window.at(200.0, 300.0));
+    window.click(window.name());
+    assert_eq!(window.tab().selection(), None);
+    let before = window.tab().camera;
+    window.drag(window.name(), vec2(60.0, 40.0));
+    let after = window.tab().camera;
+    assert!((after.x - before.x - 60.0).abs() < 0.01 && (after.y - before.y - 40.0).abs() < 0.01);
+    window.key(Key::V, Modifiers::NONE);
+    window.pass(vec![Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    window.click(window.at(200.0, 300.0));
+    assert_eq!(
+        (window.state.tool, window.tab().selection()),
+        (Tool::Select, None)
+    );
+}
+
+#[test]
+fn a_name_does_not_stop_a_drag() {
+    let mut window = Window::open();
+    let before = window.tab().camera;
+    window.drag(window.name(), vec2(30.0, 0.0));
+    assert!((window.tab().camera.x - before.x - 30.0).abs() < 0.01);
+    assert_eq!(window.tab().selection(), None);
+}
+
+#[test]
+fn a_scroll_moves_the_board_only_when_no_card_is_under_the_pointer() {
+    let mut window = Window::open();
+    let start = window.tab().camera;
+    // Pages, layers and the inspector have less than a card of content here: they leave the
+    // scroll unused.
+    for at in [pos2(140.0, 180.0), pos2(140.0, 600.0), pos2(1290.0, 400.0)] {
+        window.pass(vec![Event::PointerMoved(at)]);
+        window.pull(-40.0);
+        window.settle();
+        assert_eq!(window.tab().camera, start, "{at:?}");
+    }
+    window.pass(vec![Event::PointerMoved(pos2(720.0, 200.0))]);
+    window.pull(-40.0);
+    window.settle();
+    assert!((window.tab().camera.y - start.y + 40.0).abs() < 0.01);
+}
+
+#[test]
+fn a_pan_and_a_zoom_in_one_frame_both_reach_the_board() {
+    let mut window = Window::open();
+    let at = pos2(720.0, 200.0);
+    window.pass(vec![Event::PointerMoved(at)]);
+    let start = window.tab().camera;
+    let step = |phase, y: f32, modifiers| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers,
+    };
+    let mut events = vec![
+        step(egui::TouchPhase::Start, 0.0, Modifiers::NONE),
+        step(egui::TouchPhase::Move, -20.0, Modifiers::NONE),
+        step(egui::TouchPhase::Move, -2.0, Modifiers::COMMAND),
+    ];
+    crate::scroll::Trackpad::default().arrange(&mut events, window.time);
+    window.pass(events);
+    let mut panned = start;
+    panned.pan(0.0, -20.0);
+    let y = f64::from(at.y - super::super::layout::TOP_BAR);
+    panned.zoom_at((-2.0_f64 / 200.0).exp(), at.x.into(), y);
+    let camera = window.tab().camera;
+    assert!((camera.zoom / panned.zoom - 1.0).abs() < 1e-6);
+    let off = (camera.x - panned.x).hypot(camera.y - panned.y);
+    assert!(off < 1.0, "{camera:?} {panned:?}");
+}
+
+#[test]
+fn moves_repaint_until_they_end_and_then_the_window_rests() {
+    let mut window = Window::open();
+    let page = window.tab().camera;
+    // As the layers card does, outside of the board's own pass.
+    window.tabs[0].focus("box".into());
+    let passes = window.settle();
+    assert!((18..40).contains(&passes), "about 300 ms: {passes}");
+    assert_ne!(window.tab().camera, page);
+    assert_eq!(window.settle(), 1, "nothing asks for more");
+    window.key(Key::Num0, Modifiers::NONE);
+    window.settle();
+    assert_eq!(window.tab().camera, page);
+}
+
+#[test]
+fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
+    let mut window = Window::open();
+    let start = window.tab().camera.zoom;
+    window.key(Key::Plus, Modifiers::SHIFT);
+    window.key(Key::Equals, Modifiers::COMMAND);
+    window.settle();
+    let zoom = window.tab().camera.zoom;
+    assert!((zoom / start - 1.25 * 1.25).abs() < 1e-9, "{start} {zoom}");
+    assert_eq!(
+        window.context.zoom_factor(),
+        1.0,
+        "the shell keeps its size"
+    );
+    window.key(Key::Num1, Modifiers::NONE);
+    window.settle();
+    assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
+    window.typing = true;
+    window.pass(Vec::new());
+    for key in [Key::Num0, Key::Minus, Key::H] {
+        window.key(key, Modifiers::NONE);
+    }
+    assert_eq!(window.state.tool, Tool::Select);
+    assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_zoom_menu_sets_the_zoom_and_the_detail_and_keeps_the_selection() {
+    let mut window = Window::open();
+    window.click(window.at(200.0, 300.0));
+    let percentage = pos2(714.0, 805.0);
+    let row = |index: f32| pos2(720.0, 58.0 + 723.0 - 8.0 - 6.0 - 32.0 * (index + 0.5));
+    window.click(percentage);
+    window.pass(Vec::new());
+    // From the bottom: Off, Fast, Balanced, Detail, the title, 200%.
+    window.click(row(0.0));
+    assert!(
+        matches!(
+            window.actions[..],
+            [Action::Detail(crate::lod::Preset::Off)]
+        ),
+        "one choice was made"
+    );
+    window.click(percentage);
+    window.pass(Vec::new());
+    window.click(row(4.0) - vec2(0.0, 40.0));
+    window.settle();
+    assert!((window.tab().camera.zoom - 2.0).abs() < 1e-9);
+    window.click(percentage);
+    window.pass(Vec::new());
+    window.click(pos2(400.0, 140.0));
+    assert!(!egui::Popup::is_any_open(&window.context));
+    assert_eq!(
+        window.tab().selection(),
+        Some("box"),
+        "that click closed the menu"
+    );
+    window.click(pos2(400.0, 140.0));
+    assert_ne!(window.tab().selection(), Some("box"));
+}
+
+#[test]
+fn names_move_closer_and_then_hide_as_rows_come_together() {
+    assert_eq!(label_gap(100.0), Some(13.0), "the design's gap");
+    assert_eq!(label_gap(33.0), Some(10.0));
+    assert_eq!(label_gap(29.0), None);
+}
+
+#[test]
+fn rounded_points_go_around_the_box_and_touch_every_side() {
+    let rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 80.0));
+    let points = rounded(rect, [24.0, 0.0, 40.0, 8.0]);
+    assert_eq!(points[0].round(), pos2(10.0, 44.0));
+    assert!(points.contains(&rect.right_top()));
+    let plain = rounded(rect, [24.5; 4]);
+    assert!(plain.iter().all(|at| rect.expand(0.01).contains(*at)));
+    let bounds = Rect::from_points(&plain);
+    assert!((bounds.min - rect.min).length() < 0.01 && (bounds.max - rect.max).length() < 0.01);
+    // Clockwise on screen: the shoelace sum is positive with y down.
+    let sum: f32 = (0..plain.len())
+        .map(|i| (plain[i], plain[(i + 1) % plain.len()]))
+        .map(|(a, b)| a.x * b.y - b.x * a.y)
+        .sum();
+    assert!(sum > 0.0);
+}
+
+#[test]
+fn a_pill_has_no_two_points_in_one_place() {
+    // A side made of two arcs, their radii a little too long for it or just as long.
+    for radius in [30.4, 30.0, 400.0] {
+        let rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 80.0));
+        let points = rounded(rect, [radius; 4]);
+        for (i, at) in points.iter().enumerate() {
+            let next = points[(i + 1) % points.len()];
+            assert!(at.distance(next) > 0.05, "{radius}: {at:?} {next:?}");
+            assert!(rect.expand(0.01).contains(*at), "{radius}: {at:?}");
+        }
+    }
+}

@@ -16,7 +16,7 @@ fn hidden(c: char) -> bool {
 
 /// `text` as a JSON string body with every hidden character as `\uXXXX` (a surrogate pair
 /// above U+FFFF), or `None` when it has none, so plain text gets no extra field.
-pub(super) fn escaped(text: &str) -> Option<String> {
+pub(crate) fn escaped(text: &str) -> Option<String> {
     if !text.chars().any(hidden) {
         return None;
     }
@@ -26,10 +26,7 @@ pub(super) fn escaped(text: &str) -> Option<String> {
             out.push('\\');
             out.push(c);
         } else if hidden(c) || c.is_control() {
-            let mut units = [0u16; 2];
-            for unit in c.encode_utf16(&mut units) {
-                out.push_str(&format!("\\u{unit:04X}"));
-            }
+            push_escaped(&mut out, c);
         } else {
             out.push(c);
         }
@@ -37,8 +34,32 @@ pub(super) fn escaped(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// `value` as compact JSON that shows every hidden character as `\uXXXX`. They only occur
+/// inside JSON strings, where the escape reads back as the same character.
+pub(crate) fn json(value: &Value) -> String {
+    let raw = value.to_string();
+    if !raw.chars().any(hidden) {
+        return raw;
+    }
+    let mut out = String::with_capacity(raw.len() + 8);
+    for c in raw.chars() {
+        match hidden(c) {
+            true => push_escaped(&mut out, c),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
+fn push_escaped(out: &mut String, c: char) {
+    let mut units = [0u16; 2];
+    for unit in c.encode_utf16(&mut units) {
+        out.push_str(&format!("\\u{unit:04X}"));
+    }
+}
+
 /// Adds `textEscaped` next to the text a read entry shows: `props.text`, else `textPreview`.
-pub(super) fn annotate(value: &mut Value) {
+pub(crate) fn annotate(value: &mut Value) {
     let shown = value["props"]["text"]
         .as_str()
         .or_else(|| value["textPreview"].as_str());
@@ -65,6 +86,15 @@ mod tests {
         let decoded: String =
             serde_json::from_str(&format!("\"{}\"", escaped(text).unwrap())).unwrap();
         assert_eq!(decoded, text);
+    }
+
+    #[test]
+    fn json_shows_hidden_characters_and_reads_back_the_same() {
+        let value = json!({"text":"a\u{E40D}\u{F0000} \"q\"\n","n":[1,"é"]});
+        let text = json(&value);
+        assert!(text.contains("a\\uE40D\\uDB80\\uDC00"), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+        assert_eq!(json(&json!("é")), "\"é\"");
     }
 
     #[test]

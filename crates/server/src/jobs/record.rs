@@ -42,7 +42,7 @@ impl Jobs {
                 entry.value["readiness"] = computed["readiness"].clone();
                 match rendered {
                     Ok(Rendered::Frame(png)) => {
-                        entry.png = Some(png.bytes);
+                        entry.png = Some(png.bytes.into());
                         let png = png.value;
                         entry.value["imageUrl"] =
                             json!(format!("{}/api/v1/jobs/{id}/image", self.config.base_url));

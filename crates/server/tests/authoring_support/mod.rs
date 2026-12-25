@@ -6,11 +6,11 @@ pub async fn guidance(s: &Server) -> String {
     let resource = s
         .rpc(
             "resources/read",
-            json!({"uri":"skill://fagent/author-frame.md"}),
+            json!({"uri":"skill://fagent/json-operations.md"}),
         )
         .await;
     let text = resource["contents"][0]["text"].as_str().unwrap();
-    assert_eq!(text, include_str!("../../skills/author-frame.md"));
+    assert_eq!(text, include_str!("../../skills/json-operations.md"));
     text.to_owned()
 }
 

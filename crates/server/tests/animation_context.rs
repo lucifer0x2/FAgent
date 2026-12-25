@@ -152,18 +152,24 @@ async fn props_reference_instructions_and_skills_declare_animations() {
             r["contents"][0]["text"].as_str().unwrap().to_string()
         }
     };
+    // props.md and author-frame.md send motion to its own resource.
     let props = read("skill://fagent/props.md").await;
-    for kind in ["page", "frame", "group", "rectangle", "text", "image"] {
-        let head = format!("- `{kind}`: ");
-        let line = props.lines().find(|l| l.starts_with(&head)).unwrap();
-        assert_eq!(line.contains("`animations`"), kind != "page", "{line}");
-    }
-    assert!(props.contains("## Animations"));
-    assert!(props.contains("| `translateY` |"));
-    assert!(props.contains("| `triggerNodeId` |"));
+    assert!(props.contains("`animations` in skill://fagent/animations.md"));
     let author = read("skill://fagent/author-frame.md").await;
-    assert!(author.contains("## Animation"));
-    assert!(author.contains("\"triggerNodeId\":\"card\""));
+    assert!(author.contains("| Motion | `skill://fagent/animations.md` |"));
+    let animations = read("skill://fagent/animations.md").await;
+    let row = animations
+        .lines()
+        .find(|l| l.starts_with("| `animations` |"))
+        .unwrap();
+    let kinds: Vec<&str> = row.split('|').nth(2).unwrap().trim().split(", ").collect();
+    for kind in ["page", "frame", "group", "rectangle", "text", "image"] {
+        assert_eq!(kinds.contains(&kind), kind != "page", "{kind}: {row}");
+    }
+    assert!(animations.contains("## Animations"));
+    assert!(animations.contains("| `translateY` |"));
+    assert!(animations.contains("| `triggerNodeId` |"));
+    assert!(animations.contains("\"triggerNodeId\":\"card\""));
     let implement = read("skill://fagent/implement-frame.md").await;
     assert!(implement.contains("animatedTruncated:true"));
     assert!(implement.contains("reverses each track from its current progress"));

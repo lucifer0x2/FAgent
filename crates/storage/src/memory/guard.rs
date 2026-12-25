@@ -169,6 +169,7 @@ pub(crate) fn result(
         changed_ids: prepared.changed_ids().to_vec(),
         deleted_note_ids: prepared.deleted_note_ids().to_vec(),
         id_map: prepared.id_map().clone(),
+        collateral: super::collateral::of(prepared, &request.operations),
         render_status: "pending".into(),
         ..Default::default()
     };

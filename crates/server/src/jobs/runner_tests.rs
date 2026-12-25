@@ -60,6 +60,8 @@ async fn exercise_backend(
         doorbell,
         config: config.clone(),
         done: watch::channel(0).0,
+        stopping: Default::default(),
+        runner_exit: watch::channel(true).1,
     });
     let request = SceneRequest {
         frame_id: "frame".into(),

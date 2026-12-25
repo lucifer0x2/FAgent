@@ -38,7 +38,7 @@ The local port defaults to 3847. Set `PORT` or pass `--port`, which takes preced
 
 SQLite is the default storage provider. Use `DATABASE_PROVIDER=postgresql` and supply `DATABASE_URL` in the environment to use [PostgreSQL](POSTGRES-BACKEND.md). `FAGENT_DATABASE_SCHEMA` selects the PostgreSQL schema for the runtime tables (default `fagent_runtime_v1`; for example `public` for a database of its own); an invalid name (anything but 1–63 lowercase letters, digits or `_` starting with a letter or `_`, or a `pg_*`/`information_schema` name) stops startup and names the variable. In SQLite mode, `--data-root` takes precedence over `FAGENT_DATA_ROOT`, and the default is `~/.fagent`. A second SQLite process using the same data root receives a lock error. Keep the selected root when restarting to retain project IDs, revisions, nodes and resources. Tests use isolated storage and available ports.
 
-`FAGENT_VIEWER_OVERSCAN` sets the Vello viewer's overscan: how far it draws beyond each viewport edge, as a percent per side from 0 to 50 (integer or decimal, for example `10` or `12.5`). It defaults to 0 (off); an empty variable is unset and any other value (sign, exponent, `%`, spaces, over 50) stops startup and names the variable. Both listeners report it as a ratio in `GET /api/v1/viewer` (`overscan: 0.1` for `10`); see "Overscan" in [`VIEWER.md`](VIEWER.md).
+`FAGENT_VIEWER_OVERSCAN` sets the Vello viewer's overscan: how far it draws beyond each viewport edge, as a percent per side from 0 to 50 (integer or decimal, for example `10` or `12.5`). It defaults to 0 (off); an empty variable is unset and any other value (sign, exponent, `%`, spaces, over 50) stops startup and names the variable. Both listeners report it as a ratio in `GET /api/v1/viewer` (`overscan: 0.1` for `10`); see "Overscan" in [`VIEWER.md`](VIEWER.md). The same response names the server, `server: {name: "FAgent", version}`; see [`CONTRACT.md`](CONTRACT.md).
 
 Note limits can be raised, never lowered, through the environment; an empty variable is unset and any other value (sign, spaces, below the default, over the ceiling) stops startup and names the variable. A server started with raised limits prints them once.
 
@@ -56,6 +56,18 @@ The `apply_batch` schema publishes the text and author limits in use, `get_edit_
 `--host` takes `127.0.0.1` (default) or `0.0.0.0`, which listens on every interface for a container whose port is published on host loopback only; Host/Origin checks are unchanged, and worker callbacks and `imageUrl` still use `http://127.0.0.1:<port>`, so no other address is accepted. See "Docker" in `README.md`.
 
 The backend serves the built viewer. For frontend development, `npm --prefix web run dev` proxies `/api` to port 3847. No frontend call mutates design data.
+
+## Embedding the server: `fagent_server::embed`
+
+The `fagent-server` binary and other in-process hosts (the desktop app, [DESKTOP.md](DESKTOP.md)) use the same library API; the binary only adds flag and environment parsing, startup messages and Ctrl-C handling.
+
+- `StorageOptions::Sqlite { data_root }` or `StorageOptions::Postgres { config, data_root }`, with `open()` returning the `Storage` exactly as `fagent-server` opens it (SQLite creates and locks the root; PostgreSQL initializes the runtime schema when it is missing).
+- `probe_sqlite(data_root, open)` reports `Missing`, `Available { projects }`, `Locked` or `InUseByThisApp { projects }` (the root the host has open, answered from its live `Storage`). It creates no root, lock file or project and opens no SQLite connection; it only takes and releases a shared lock on an existing `.instance.lock`. A backend opening the root in that instant fails with `DATA_ROOT_LOCKED`; a host that opens a root right after probing it should retry the open once.
+- `probe_postgres(config)` connects once with the configured limits and runs catalog and count queries in a read-only transaction, all under one deadline (`DATABASE_OPERATION_TIMEOUT_MS`, at most 10 s; a server that accepts but never answers is dropped then): `Ready { server_version, projects }` or `Uninitialized { server_version, schema_exists }`, or a client-safe error that never echoes the URL. It never creates a schema, table or project.
+- `ServerHandle::start(state, bind)` (or `serve` on an already bound listener, `serve_public` for the public viewer router) serves on the caller's tokio runtime; `local_addr()` reports the bound port; `stop()` begins shutdown of the `AppState` (its event streams end) and waits up to `SHUTDOWN_GRACE` (3 s) for open requests, so an MCP tool call in flight still gets its answer; it then ends the state's MCP Streamable HTTP streams (an idle MCP session stream stays open until then) and waits up to 0.5 s for connections to close. Last, it closes the MCP sessions, which would otherwise keep the `AppState` and the storage's lock until their idle timeout (minutes). It reports `Drained` when every connection closed before that, `Aborted` otherwise, or the listener's own error; with an MCP client connected a stop therefore takes about 3 s. The port is closed when it returns. `Aborted` stops only the accept loop: a request still running keeps its connection and its `AppState` clone until it ends. Dropping a handle without `stop` leaves the listener running. `fagent-server` does not use `stop`: on Ctrl-C it begins shutdown and exits once requests finish or after the grace period, as before.
+- `AppState::stop_jobs(grace)` stops the render-job runner before a host replaces its `AppState` over the same `Storage`: new and queued renders fail with `RENDER_STOPPED` (503, retryable) and the running job finishes or fails at its own deadline. `fagent-server` never calls it.
+- `LocalViewer::new(state)` reads projects, snapshots (the same bytes and `ETag` as `GET .../snapshot`), fonts and assets for a viewer in the same process, and follows changes: `follow(project, revision)` replays the durable log after `revision` and then streams commits, from the same typed events the SSE routes send. It ends when the `AppState` shuts down; the host continues from the last revision on the next one.
+- `port_probe(port)` reports `Free` (a bind on `127.0.0.1:<port>` succeeded and was released, and nothing accepts there), `InUse { fagent }` or `Denied`. `fagent` is set when the listener answers `GET /api/v1/viewer` with `server: {name: "FAgent", version}`, or with the older shape (a boolean `readOnly`, `version` unknown). A public viewer listener on the port shows as `InUse { fagent: None }`, because it rejects the loopback `Host`. Only IPv4 loopback is checked: the listener binds `127.0.0.1`, so a listener on `[::1]` alone does not conflict. It never signals or stops the owning process.
 
 ## Page scene batches
 
@@ -291,7 +303,7 @@ Configure a Streamable HTTP server URL, for example the following client-neutral
 {"type":"http","url":"http://127.0.0.1:3847/mcp"}
 ```
 
-Clients initialize the MCP session, send `notifications/initialized`, retain the returned `Mcp-Session-Id`, and use `tools/list` / `tools/call`. The SDK transport supports JSON and SSE results; SSE starts with an empty priming event which is not a JSONRPC result. Concurrent JSONRPC requests must use distinct IDs. The server advertises its tools with explicit schemas and validates those schemas at runtime. The tool count grows between releases, so `tests/tool_names` and `docker/smoke.mjs` check `tools/list` by name, never by count. Every published `inputSchema` is a plain top-level `"type":"object"` with no top-level `oneOf`/`anyOf`/`allOf`/`not`: MCP requires the object type and the Anthropic API rejects top-level combinators, so one such schema makes clients like Claude Code drop the whole tool list (`tests/tool_schemas.rs` guards this). A schema rejection is `INVALID_REQUEST` naming the first failing field as a path in the message and in `error.field` (`idempotencyKey`, `operations[3].kind`), with `opIndex` for a batch operation; this also covers the operations read from an `apply_batch_file` JSON file, so a bad operation in the file is not mistaken for bad call arguments. When no variant of a strict multi-form schema matches (`apply_batch` operations or source, `render_frame` modes, `import_asset` sources, operation kinds), the report comes from the variant of the operation `op` the caller named, then the variant that accepts the most of the fields sent, then the one that failed deepest; variants that tie list the accepted operation kinds, types, field sets (`send one of operations, source`) or conflicting fields (`send only one of base64, path`); a field no tied form accepts is reported as unknown on its own. A field every tied form needs is named as the field (`projectId`). Key names are echoed at most 64 characters long, values never; an empty key or one containing `.`, `[`, `]`, `"` or a control character is quoted (`["a.b"]`), with control characters escaped (`\n`, `\u0085`). `import_assets` item rejections use the request path (`items[1].mediaType`). A request-level rejection with no single failing field (neither `operations` nor `source`) omits `error.field`; clients then rely on the message. Domain failures are tool results with `isError:true` and `structuredContent.error`; protocol failures remain MCP JSONRPC errors.
+Clients initialize the MCP session, send `notifications/initialized`, retain the returned `Mcp-Session-Id`, and use `tools/list` / `tools/call`. The SDK transport supports JSON and SSE results; SSE starts with an empty priming event which is not a JSONRPC result. Concurrent JSONRPC requests must use distinct IDs. The server advertises its tools with explicit schemas and validates those schemas at runtime. The tool count grows between releases, so `tests/tool_names` and `docker/smoke.mjs` check `tools/list` by name, never by count. Every published `inputSchema` is a plain top-level `"type":"object"` with no top-level `oneOf`/`anyOf`/`allOf`/`not`: MCP requires the object type and the Anthropic API rejects top-level combinators, so one such schema makes clients like Claude Code drop the whole tool list (`tests/tool_schemas.rs` guards this). A schema rejection is `INVALID_REQUEST` naming the first failing field as a path in the message and in `error.field` (`idempotencyKey`, `operations[3].kind`), with `opIndex` for a batch operation (a batch lists its further failures too, see "Several failures of one batch" below); this also covers the operations read from an `apply_batch_file` JSON file, so a bad operation in the file is not mistaken for bad call arguments. When no variant of a strict multi-form schema matches (`apply_batch` operations or source, `render_frame` modes, `import_asset` sources, operation kinds), the report comes from the variant of the operation `op` the caller named, then the variant that accepts the most of the fields sent, then the one that failed deepest; variants that tie list the accepted operation kinds, types, field sets (`send one of operations, source`) or conflicting fields (`send only one of base64, path`); a field no tied form accepts is reported as unknown on its own. A field every tied form needs is named as the field (`projectId`). Key names are echoed at most 64 characters long, values never; an empty key or one containing `.`, `[`, `]`, `"` or a control character is quoted (`["a.b"]`), with control characters escaped (`\n`, `\u0085`). `import_assets` item rejections use the request path (`items[1].mediaType`). A request-level rejection with no single failing field (neither `operations` nor `source`) omits `error.field`; clients then rely on the message. Domain failures are tool results with `isError:true` and `structuredContent.error`; protocol failures remain MCP JSONRPC errors.
 
 Protocol 2026-07-28 is also supported (`server/discover` lists every version rmcp knows). It has no `initialize` and no session: each POST carries the `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` headers (plus `Mcp-Name` with the tool name or resource URI for `tools/call` and `resources/read`) and `params._meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. That revision requires SEP-2549 cache hints on list and read results, and clients such as Claude Code reject the whole catalog without them. `tools/list`, `resources/list`, `resources/templates/list` (always empty) and `resources/read` therefore return `ttlMs: 300000` and `cacheScope: "private"` (`src/cache_hints.rs`): the catalog is fixed for the process lifetime and the server answers one local user, so a client may reuse it for five minutes. The hints are sent on every protocol version, because older revisions accept extra result fields; rmcp still strips `resultType` for them (`tests/protocol_2026.rs`).
 
@@ -338,7 +350,7 @@ nodes). `get_changes` reads the database; a past revision (Task 39) rewinds the 
 asset readiness, so a binary deleted directly in the database stays "ready" for a resident
 project until it is reloaded (TTL, import, restart).
 
-Start with `create_project`, then `apply_batch`, and read `get_outline` before requesting a scoped `get_subtree` or `get_design_context`. Use `find_nodes` to locate a node by name, text, kind, ID or parent in one call; `get_outline {nodeId:<page>, depth:1}` or `find_nodes {parentId:<page>, kinds:["frame"]}` lists a page's root frames in one call; add `properties:["x","y","width","height"]` to the outline to get those authored props on each entry as `props` (the outline carries no props without `properties`). Text requires explicit font/style properties as described by storage validation; the bundled font ID is `font_bundled`. Mutations require a stable `idempotencyKey` and ordered operations; send `expectedRevision` from the read the batch is based on (see "`apply_batch` concurrency" above). Retry exactly the original body after a lost response. A changed body with the same key receives `IDEMPOTENCY_KEY_REUSED`; with `strict:true`, a stale revision with a new key receives `REVISION_CONFLICT` and `currentRevision`, plus `changedSince` (see "Changes since a revision" below). `apply_batch` takes JSON `operations`, OCD `source` (`skill://fagent/ocd.md`), or both: the compiled source runs first in the same atomic batch, within the 500-operation and 2 MiB limits, and the result lists generated node IDs as `autoIds` (`{"<line>":"<id>"}`). `update_node` sets top-level props; with `merge:true` its `props` are a JSON merge patch (RFC 7386: objects merge, `null` deletes, other values replace; an object holding `tokenId`, `styleId` or `type` replaces as one value).
+Start with `create_project`, then `apply_batch`, and read `get_outline` before requesting a scoped `get_subtree` or `get_design_context`. Use `find_nodes` to locate a node by name, text, kind, ID or parent in one call; `get_outline {nodeId:<page>, depth:1}` or `find_nodes {parentId:<page>, kinds:["frame"]}` lists a page's root frames in one call; add `properties:["x","y","width","height"]` to the outline to get those authored props on each entry as `props` (the outline carries no props without `properties`). Text requires explicit font/style properties as described by storage validation; the bundled font ID is `font_bundled`. Mutations require a stable `idempotencyKey` and ordered operations; send `expectedRevision` from the read the batch is based on (see "`apply_batch` concurrency" above). Retry exactly the original body after a lost response. A changed body with the same key receives `IDEMPOTENCY_KEY_REUSED`; with `strict:true`, a stale revision with a new key receives `REVISION_CONFLICT` and `currentRevision`, plus `changedSince` (see "Changes since a revision" below). `apply_batch` takes JSON `operations`, OCD `source` (`skill://fagent/ocd.md`), or both: the compiled source runs first in the same atomic batch, within the 500-operation and 2 MiB limits, and the result lists up to 20 generated node IDs as `autoIds` (`{"<line>":"<id>"}`); above 20 it has only their number, `autoIdCount`, so give a node to edit later an explicit `#id` or look it up with `find_nodes`. `update_node` sets top-level props; with `merge:true` its `props` are a JSON merge patch (RFC 7386: objects merge, `null` deletes, other values replace; an object holding `tokenId`, `styleId` or `type` replaces as one value).
 
 ### Batch files and multi-asset imports
 
@@ -346,22 +358,28 @@ Every MCP write is a round trip, so large or iterative work should move its payl
 the project's inbox (`<data-root>/<slug>/inbox`) instead of the conversation.
 Over MCP only, `list_projects` and `create_project` add each project's absolute, canonical
 `inboxDir` when an inbox root is configured (SQLite data root, or PostgreSQL `--data-root`);
-SQLite `create_project` creates it; with PostgreSQL the server never does, so the client
-creates the directory before writing. The HTTP
-API and the public viewer listener never return it.
+creating a project creates the directory on both engines. If that fails (a read-only root) the
+project is still created and `create_project` returns no `inboxDir`. `list_projects` creates
+nothing, so a client creates the directory if it is absent (a PostgreSQL project from before
+this), and leaves `inboxDir` out where the server would refuse to create it: behind a symlink
+or a file, or below a directory it may not write. The HTTP API and the public viewer listener
+never return it.
 `apply_batch_file {projectId, idempotencyKey, path, expectedRevision?, strict?, pageIds?, dryRun?}`
 reads one file from that inbox: `path` is inbox-relative or absolute inside the inbox;
 traversal, symlinks and special files are rejected (`PATH_REJECTED`), and the file is capped
 at 2 MiB. A name ending in `.ocd` (any case) is read as UTF-8 OCD source (a leading BOM is
 ignored) and handled exactly like inline `source`: `SOURCE_PARSE_FAILED` and errors on a
-compiled operation carry the file's `line`/`column`, and results list `autoIds`. Every other
+compiled operation carry the file's `line`/`column`, and results list `autoIds` or `autoIdCount`. Every other
 name is read as a pure JSON operation array (1–500 operations), as before; there is no
 extension allow-list, so existing `ops.json`-style callers are unchanged. The idempotency hash
 covers the canonical request (for `.ocd`, the compiled operations), never the filename: the same
 key with the same content replays, with changed operations it returns
 `IDEMPOTENCY_KEY_REUSED`; an edit that compiles to identical operations (a comment) replays.
-The recommended loop is: write the file, call with `dryRun:true`, fix the reported line in
-the file, then call again without `dryRun`. Storage-level `read_batch_file_operations` stays
+The recommended loop is: write the file, call the tool, and on an error fix the reported line
+and call again. A dry run is not part of it: it runs the same validation as the commit, and an
+invalid batch commits nothing and leaves its idempotency key unused on both engines.
+`dryRun:true` is for seeing which IDs a destructive or uncertain edit would change (above 20,
+its `collateralIds` name what the edit does not); its `diagnostics` is always empty. Storage-level `read_batch_file_operations` stays
 JSON-only. Both engines read the same inbox: SQLite under its data root, PostgreSQL under
 `--data-root` / `FAGENT_DATA_ROOT` (`Storage::with_inbox_root`), with identical request
 checks, containment, cap and parsing; only a `Storage` built without an inbox root returns
@@ -452,32 +470,40 @@ order, never sources or paths. A one-item call is the same canonical request as
 `import_asset`. History stores one internal `import_asset` entry per item, which bundle
 validation and `concurrent` accept.
 
-`render_frame` accepts either `{projectId,revision,frameId,viewport,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, `waitMs` without `jobId`, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status. `revision` may be an earlier revision within the rewind window (see "Past revisions" below).
+`render_frame` accepts either `{projectId,revision,frameId,viewport,waitMs?,...}` or `{projectId,jobId,waitMs?}` for polling. Its published `inputSchema` is the flat union of both shapes with only `projectId` required; the server still validates the strict two-mode form, so mixing fields of both modes, neither mode or an unknown field returns `INVALID_REQUEST`. Render responses include a job ID and status. `revision` may be an earlier revision within the rewind window (see "Past revisions" below).
 
 Reusable masters, instance expansion, reference contexts and virtual read/write
 boundaries are specified in [Components and instances](COMPONENTS.md).
 
 Scene is opt-in (`src/render_response.rs`): the MCP response is the job record without `scene`, the computed node/line/font/asset tree that is tens to hundreds of KB for a real frame. It keeps `jobId`, `status`, `projectId`, `revision`, `frameId`, `sceneKey`, and once the job has left `pending`, `provenance`, `diagnostics`, `readiness`, `imageUrl`/`image` (PNG dimensions) or `error`. Its size grows with fonts, assets and diagnostics, not with node count (a 300-node frame: about 3.6 KB for the whole `tools/call` result, against 88 KB with the scene; `tests/render_response.rs`). Read bounds and text lines with `inspect_layout` for that `sceneKey`, which pages and selects fields. Alternatively, pass `includeScene: true` (boolean, accepted in both modes, default `false`) to receive the full record exactly as before. `includeScene` is the only field added to the published schema. The job table, `get_design_context` and `inspect_layout` are unaffected, and the HTTP `/api/v1/jobs/:id` route that the viewer reads still returns the full record.
 
-Bounded wait on a poll: `waitMs` (integer 0–10,000, default 0) is accepted only with `jobId`; on the enqueue form, or out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. The project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; the context read itself still never waits. The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
+Bounded wait: `waitMs` (integer 0–10,000, default 0) is accepted in both modes; out of range or not an integer, the call returns `INVALID_REQUEST`. Absent or 0 returns the job record immediately, byte for byte as before. Otherwise the call returns as soon as the job leaves `pending` (`ready` or `failed`), or the record as it is when `waitMs` elapses (still `pending`; poll again). The response has the same shape either way; there is no extra field telling a timed-out wait apart. On the enqueue form the call makes or reuses the job and then waits for it like a poll, so a render usually takes one call; if its record is evicted meanwhile, the job is made again while time is left. In a poll, the project check and `JOB_NOT_FOUND` happen before waiting, and a record evicted during the wait returns `JOB_NOT_FOUND`. Waiting parks on an in-process completion signal: it holds no storage handle, read transaction, blocking thread or job-table lock, so reads and commits proceed meanwhile. A server shutdown ends every wait at once with the current record. Use `waitMs` instead of tight polling, including on the job IDs that `get_design_context` returns; with `viewports` that read also takes a `waitMs` of its own (see its multi-viewport section below). The HTTP `/api/v1/jobs/:id` route is unchanged and does not wait. Ready PNG metadata includes HTTP URI, MIME, pixel dimensions and actual Node/Chromium versions. No project filesystem paths are returned. `inspect_layout` reads bounds and line lists from a job/scene key; it does not recompute layout or provide a deeper rule explanation. Its paging and field selection are described in the next section.
 
-## Inspecting a render job: `inspect_layout`
+## Inspecting a scene: `inspect_layout`
+
+`inspect_layout` takes one of two argument shapes; as for `render_frame`, the published
+schema is their flat union and a call that mixes them returns `INVALID_REQUEST`.
 
 ```json
+{"projectId":"p_example","revision":7,"frameId":"home","viewport":{"width":390,"height":844}}
 {"projectId":"p_example","jobId":"j_…","sceneKey":"…","fields":["bounds"],"limit":100}
 ```
 
+The first shape is one call instead of a render, a poll and a read (see "A frame in one
+call"). The second reads an existing job at once and answers with node objects.
+
 | Field | Meaning |
 | --- | --- |
-| `projectId`, `jobId`, `sceneKey` | Required; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `jobId`, `sceneKey` | The second shape; the job must belong to the project and carry that scene key, otherwise `INVALID_REQUEST`. |
+| `projectId`, `revision`, `frameId`, `viewport` | The first shape, with optional `theme`, `state` (as in `render_frame`) and `waitMs` (0–10,000, default 10,000). |
 | `nodeIds` | Optional, ≤200 IDs; only those scene nodes are returned (unknown IDs are ignored). |
 | `fields` | 1–2 of `bounds`, `lines`; default both. Order and duplicates do not matter. Every node always has `id`. |
 | `limit` | 1–200 nodes per page, default 200. |
-| `budget` | 1,024–65,536 bytes of `structuredContent` per page. **Omitted means no byte cap**, which is the v1 behaviour. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
-| `cursor` | `nextCursor` of the previous page; repeat `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
+| `budget` | 1,024–65,536 bytes of `structuredContent` per page. With a job, **omitted means no byte cap**, which is the v1 behaviour; with a frame it means 65,536. A single node larger than the budget returns `CONTEXT_ITEM_TOO_LARGE`. |
+| `cursor` | `nextCursor` of the previous page; repeat the scene arguments and `nodeIds` unchanged (`fields`, `limit` and `budget` may change). |
 | `diagnosticsOffset`, `diagnosticsLimit` | Page of the measured `TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items, counted together: 0–500 (default 0) and 1–500 (default 12, what the render record shows). Applied after the `nodeIds` filter; other diagnostics and the summary are always included. `diagnosticsPage {offset, limit, total, nextOffset}` is added when the items do not all fit on this page; when `budget` keeps none of the page's items, `nextOffset` stays at `offset` and `budgetTooSmall: true` says to retry with a larger budget. Not part of the node cursor. |
 
-Response: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
+Response with a job: `schemaVersion, projectId, revision, sceneKey, status, nodes[{id, bounds?, lines?}],
 diagnostics, truncated`, plus `nextCursor` **only when `truncated` is true**. Nodes are in
 scene order; following `nextCursor` returns every selected node exactly once.
 A `visible:false` node (or a descendant of one, below the scene root) takes no layout space:
@@ -485,10 +511,10 @@ it is reported with `hidden: true`, zero-size `bounds` at its parent's origin an
 `get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
 fails with `EMPTY_BOUNDS`.
 
-- A call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
+- A job call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
   `truncated:true` and drop the rest; it now also returns `nextCursor`.
-- The cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
+- With a job, the cursor binds the tool, project, job, scene key and `nodeIds` (as given); a change
   returns `INVALID_CURSOR`. `fields`, `limit` and `budget` shape each page, not the node
   list, so a later page may change them (before FB-38 they were bound too). It does not bind a
   revision: the job's scene is immutable, so commits after the render do not invalidate it.
@@ -497,37 +523,170 @@ fails with `EMPTY_BOUNDS`.
 - `diagnostics` is repeated on every page. `fields:["bounds"]` drops the text line lists;
   on the stacks sample it is ~25% smaller per viewport (`TASK07-REPORT.md`, 07B).
 
+### A frame in one call
+
+With `revision`, `frameId` and `viewport` the call takes any job that already holds this
+scene (a render at any scale, a commit's prerender, a past render), else makes one in the
+requested queue tier, waits up to `waitMs` and returns the first page as rows:
+
+```json
+{"schemaVersion":2,"projectId":"p_example","revision":7,"jobId":"job_…","sceneKey":"…","status":"ready",
+ "provenance":{"frameId":"home","viewport":{"width":390.0,"height":844.0},"theme":"default","state":"default"},
+ "imageUrl":"http://127.0.0.1:3847/api/v1/jobs/job_…/image",
+ "effectiveTheme":"default",
+ "nodeColumns":["id","x","y","width","height","lines","extra"],
+ "lineColumns":["text","x","y","width","inkX","inkY","inkWidth","inkHeight"],
+ "nodes":[["home",0,0,390,844],
+          ["title",16,24,120.5,28,[["Hello",0,21.375,50.203,0.5,-14.25,49,15]]],
+          ["hint",16,60,0,0,[],{"hidden":true}]],
+ "diagnostics":[],"truncated":false}
+```
+
+- It says what the job form says, each thing once. A line's `x` and `y` (its baseline) are
+  relative to the node and `ink…`, the measured glyph extent, to that `x` and `y` (the
+  `inkBounds` of the job form). `extra` holds `hidden: true` and an `effectiveTheme` other
+  than the frame's, which stands once at the top. A row ends where nothing follows: no `extra`, no lines.
+- Overflow items leave out `sourceSceneKey` and `scope`, the summary also `provenance`, and a
+  `message` stands only on the first item it applies to. Codes, severities, counts, totals,
+  `diagnosticsPage` and the diagnostics share of `budget` are those of the job form.
+- Numbers are rounded to 0.001 px. Boxes lie on a 1/64 px (0.0156) grid, so a rounded value
+  still names one grid position, and the distance between two edges added up from rows is off
+  by at most 0.002 px: an overflow of one grid step, and so one of a pixel, neither disappears
+  nor appears. Diagnostics are computed from the exact values.
+- `status:"pending"` (no `nodes`): the wait ended first. The same call goes on waiting for the
+  same job, and `jobId` with `sceneKey` also work in the job form and in `render_frame`.
+- `status:"failed"` (no `nodes`) has the job's `error`; the next call tries again.
+- A scene whose PNG could not be painted is `ready` with `imageError` instead of `imageUrl`,
+  and with the `readiness` entries that are not ready. It is not computed again.
+- `revision` is exact: the latest one or one within the rewind window, whatever is committed
+  meanwhile. The cursor binds the arguments, not the job, so the next page is also right after
+  a commit or once the job was evicted (its scene is then computed again).
+
+A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
+
 ## Exporting node images: `export_nodes`
 
-`export_nodes {projectId, nodeIds (1–8), settings?, theme?, revision?, waitMs?}` returns image files of nodes (not a backup bundle; see `docs/BACKUP.md` for those). Each node is one export job in the requested queue tier: its root frame (the page's child that contains it) is computed once at authored width/height for `theme`, scale 1, then the node's subtree alone is rasterized once per setting. The crop is the node's layout bounds (children overflowing it are cut, like Figma `use_absolute_bounds`), the background is transparent, and the node is drawn without ancestors: its own opacity applies, ancestor clip and opacity do not.
+`export_nodes {projectId, nodeIds (1–8), settings?, theme?, revision?, waitMs?, preview?}` returns image files of nodes (not a backup bundle; see `docs/BACKUP.md` for those). Each node is one export job in the requested queue tier: its root frame (the page's child that contains it) is computed once at authored width/height for `theme`, scale 1, then the node's subtree alone is rasterized once per setting. The crop is the node's layout bounds (children overflowing it are cut, like Figma `use_absolute_bounds`), the background is transparent, and the node is drawn without ancestors: its own opacity applies, ancestor clip and opacity do not.
 
 - Settings come from the call's `settings` (applied to every node), else the node's `exportSettings` prop, else one PNG at 1x. A PNG setting is `{format?:"png", scale?:0.01–4 | width?:1–16384 | height?:1–16384, suffix?}`, at most one of the three sizes. A target width/height derives the scale from the node bounds; outside 0.01–4 the item fails with `EXPORT_SCALE_RANGE`. The file name is the node `name` (else its ID, with `/ \ : * ? " < > |` and control characters replaced by `_`, cut to 100 bytes) + suffix + `.png`; the suffix defaults to `@<scale>x` when scale is not 1, else empty. An invalid `settings` argument fails the whole call with `VALIDATION_FAILED` and `field` such as `settings[1].scale`, by the same rules as the prop (`skill://fagent/props.md`).
 - `exportSettings` is a node prop (every kind except page): an array of 0–8 settings. `[]` clears it (or `update_node` `merge:true` with `null` removes the key). Two settings yielding the same file name, unknown keys (`constraint` → use scale/width/height, `type` → `format`) and formats other than `png` and `svg` are rejected with `field` `exportSettings[i]…`.
 - SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
 - The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
+- `preview` (256–2048, MCP only; the HTTP route rejects it) also returns one PNG as image content in the same result: the ready nodes come back as one image in the same call, so download files only when you need them. It shows the nodes that are ready when the call returns, side by side in request order with their tops aligned and a gap of `preview`/64 pixels; its longest edge is at most `preview`. The structured result gains `preview: {width, height, scale, nodeIds, warnings}` (see "Warnings of a preview"): `scale` is preview pixels per design pixel, one for all nodes, and `nodeIds` names them left to right. The scale never passes the largest PNG of any shown node, so nothing is upscaled: with 1x exports a preview is at most 1x. Each node is drawn from its smallest PNG that is large enough, area-averaged with alpha-weighted color. The gaps and everything transparent, such as a frame without a fill or the outside of a rounded corner, are mid gray (`#808080`): some clients show transparency as white, where the edge of a white screen disappears. The gray is no part of the design, and the exported files keep their transparency. Pending and failed nodes are left out, as are nodes with only SVG files and nodes whose files were already evicted; with none left there is no image and no `preview` field. The PNG is at most 2 MiB (about 2.8 MB as base64): a larger one is reduced to 3/4 of its size, again until it fits, and `width`, `height` and `scale` describe what was sent. The image is drawn from the export files on every call, so a repeated call previews the same without a new job, and never appears in `structuredContent`. If drawing it fails, the exports are returned as usual with `preview: {error}` and no image. One preview is drawn at a time, from one file at a time read row by row, and a call that waits for its turn holds no image, so memory grows neither with the exports nor with the callers: a 2048×2048 preview of a 64,000,000-pixel PNG adds 17 MiB of heap at its peak, 29 MiB when the size limit reduces it, four such calls at once 35 MiB, and 16 replays at once of a batch that changed eight noisy screens (about 70 MiB of PNG) 10 MiB (`cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture`).
 - Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head; exports serve the latest revision only), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a `render_frame` PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up); so does an `export_nodes` PNG on `chromium`, while one on `vello` holds up to 64,000,000 (below). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - Exports above 16 Mpx ([Task 57](../tasks/57-large-frame-renders.md)): on `vello`, an `export_nodes` PNG may hold 64,000,000 device pixels (any frame that lays out exports at 2x), width at most 65,535. Up to 16,000,000 pixels it is one pass with unchanged bytes; above, it is drawn in full-width row bands of about 4 Mpx (a band grows, up to 16 Mpx, to hold every blurred shadow reaching its rows whole) and streamed into one PNG, so memory stays near one band instead of the whole image. The encoder stops at the bytes left in the job's 48 MiB and fails with the same `PIXEL_BUDGET` message; a band, overlaps included, never passes 16,000,000 px and all bands together draw at most 4× the image, so a very wide target with a very large shadow blur fails `PIXEL_BUDGET` ("A shadow blur this wide…") instead. `render_frame`, `get_design_context` viewports, the layout's CSS-pixel budget and `chromium` keep 16,000,000 in one pass with both sides at most 65,535 device px. A side over its limit (65,535; for a `vello` export only the width) fails at paint with `PIXEL_BUDGET`, `maxSide` and a `maxScale` within it. Render a larger frame with `export_nodes` on its root frame.
 - `GET /api/v1/jobs/{job}/files/{index}` serves a file with its MIME type and `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`; `FILE_NOT_FOUND` (404) for a wrong index or a render job, `IMAGE_NOT_READY` (409) while pending or failed, `EXPORT_EXPIRED` (410) once the files expired, `JOB_NOT_FOUND` (404) for an unknown job (including any job from before a server restart); both messages say to re-run `export_nodes`. `GET /api/v1/jobs/{job}` returns the export record (`kind:"export"`, `nodeId`, `files`, `expiresAt`, `provenance`, `readiness`; no `scene`, no `imageUrl`).
 - Retention: a ready export's files move to an in-memory export store separate from the 32 retained job records, so render and prerender churn never evicts them (the job record itself may go; its URLs keep working, and a repeat call then makes a new job). Files stay `--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` seconds after the job finishes (default 86400 = 24 hours, from 60 to 604800), within `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` MiB of export files in total (default 512, from 48 to 8192; the flag overrides the variable, an empty variable is unset, any other invalid value stops startup and names the flag or variable): a new export first drops the oldest exports that no longer fit (the newest is always kept; one job holds at most 48 MiB). Expired files also drop their job record, so an identical call never returns a dead URL. Budget eviction can therefore end a URL before its `expiresAt`, and the URL then answers `EXPORT_EXPIRED` (410). Nothing is written to disk and a restart forgets every export (its URLs answer `JOB_NOT_FOUND`); a larger budget is RAM held by the server process. Library callers set `ExportRetention` through `Config::export_files`; a server started with non-default values prints them once. The public viewer admits a file URL by its export's project as before. No filesystem path is returned or accepted.
 
+### Preview of a batch
+
+`apply_batch` and `apply_batch_file` also take `preview` (256–2048, MCP only), so "write, then
+look" is one call. After the commit the result carries one image of the root frames the batch
+changed and a `preview` field; everything else in the result, and a call without the option,
+is unchanged. The picture never touches the commit, which is done before it is started.
+
+```json
+"preview":{"revision":8,"nodeIds":["home","menu"],"width":804,"height":844,"scale":1.0,
+           "warnings":{"total":0,"items":[]},
+           "pending":["help"],"failed":[{"nodeId":"cart","error":{"code":"RESOURCE_NOT_READY",…}}],
+           "omitted":["button"]}
+```
+
+- `revision` is the committed revision, and the picture shows exactly that one: the frames are
+  `render_frame` jobs of this revision (the commit's prerenders when it made them), not exports
+  of the latest one, so a commit that lands meanwhile changes neither.
+- `nodeIds` are the frames in the picture, left to right, each at its authored size in the
+  `default` theme fallback and state; layout, scale and limits are those of the
+  `export_nodes` preview. `[]` without an image: no frame to show, such as a batch of notes.
+- Changed frames are those that hold a node the batch created, changed, moved away or deleted,
+  then those that show one through a component master, a style or a token whose value changed,
+  then changed masters; each group in document order. A frame that only got another sort key,
+  or was written again as it was, is not one of them.
+- They come from comparing the committed revision with the one right under it, so another
+  writer's commit just before is not taken for this batch. If that revision cannot be read any
+  more (outside the rewind window, or before a migration or bundle restore), `incomplete` says
+  what is not known: a frame that only lost nodes is missing, and one listed may look as before.
+- `omitted` names the changed frames left out: those past the first 8, and component masters
+  without a numeric size (look at an instance). It holds at most 20 IDs; `omittedCount` is
+  present when there are more and counts them all.
+- The call waits up to 10 seconds after the commit for all frames together and, while others are
+  reading or drawing for their previews, for its turn: at most two calls at a time hold the
+  revisions they compare. Without a turn to read by then `preview` is `{revision, error}` with
+  `PREVIEW_UNAVAILABLE`. `pending` names the frames that have no picture by then:
+  ask `export_nodes` for them with `preview` and this `revision`. It shows the latest revision
+  only, so after another commit it answers `REVISION_UNAVAILABLE` instead of a later picture. To
+  see this one, repeat the batch call with the same `idempotencyKey`: the replay commits nothing.
+- `failed` has one error per frame that could not be drawn. The others are shown.
+- A replay (`replayed: true`) shows the revision it repeats, not the latest one, as long as that
+  revision is within the rewind window; past it `preview` is `{revision, error}`.
+- `dryRun: true` commits nothing, so `preview` is `{error}` with `PREVIEW_UNAVAILABLE`. A batch
+  that fails returns its error alone.
+- If drawing the image fails, `preview` has `error` and `nodeIds: []`.
+
+### Warnings of a preview
+
+`preview.warnings` says what is wrong with the picture it comes with, for exports and batches:
+
+```json
+"warnings":{"total":7,"items":[
+  {"code":"TEXT_CONTENT_OUTSIDE_BOX","severity":"warning","nodeId":"title","outsideLineCount":1,
+   "outsideBy":{"right":12.35},"clipNodeIds":["home"]},
+  {"code":"MISSING_GLYPH","severity":"warning","nodeId":"icon","message":"font=body: cmap has no mapping for U+E40D; …"}]}
+```
+
+- Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, and a
+  glyph or ellipsis the font or measurer lacks. Info items (small ink overhang, an authored
+  `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
+- Only nodes in the picture count: the shown nodes and their descendants, without
+  `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
+  a node whose export failed, is not listed. The filter runs before the list is cut.
+- Text is measured as the picture shows it, not as the scene of its frame does: an exported node
+  is drawn without its ancestors, so a clip or an `opacity: 0` above it neither causes nor hides
+  a warning, and it is cut at its own edges, so text that sticks out of it is one, clip or not.
+  `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
+  picture of a batch, about which `inspect_layout` has nothing to say.
+- `items` holds at most 5, taking turns between the shown nodes; `total` counts all of them.
+  `atLeast: true` is added when the scene had already cut its list of 20 glyph items, so there
+  may be more.
+- `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
+  first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
+- `total: 0` means checked and none found. `notChecked` names shown nodes whose job record was
+  already gone, so nothing is known about them; when that is all of them, `total` and `items`
+  are absent. A result without a picture has no `warnings`: nothing was shown, so look at
+  `error`, `pending` and `failed`, or at each entry of `exports`.
+
 ## MCP skill resources and context diagnostics
 
+The connect text (`src/instructions.rs`) holds the rules every session needs and names each
+resource. It stays within 4,096 characters, because some clients cut it there; details go to
+a resource or a tool description. A document read early is sent again on every later model
+call, so each has a size cap in `tests/discovery_workflow.rs`, and an agent reads the one for
+its case instead of all of them.
+
 The initialization capabilities advertise both tools and resources. `resources/list`
-returns three embedded Markdown documents (`text/markdown`) and one JSON capability
+returns eight Markdown documents (`text/markdown`) and one JSON capability
 document, available without project creation or filesystem access through `resources/read`:
 
 - `skill://fagent/implement-frame.md`: context-to-code checklist, stack/sizing
   mapping, text baseline cautions, and when to state assumptions or ask the user.
 - `skill://fagent/author-frame.md`: stack-first `apply_batch` authoring,
   fill/hug/min/max choices, and verification at two viewports.
-- `skill://fagent/props.md`: every authored `props` key by node kind, with
-  value ranges, required keys and common wrong names. It is rendered at startup
-  (`src/props_doc.rs`) from the storage validator's property table
-  (`crates/scene-input/src/props_catalog.rs`), so it cannot drift from validation.
-- `fagent://capabilities` (`application/json`): accepted keys/kinds generated from
-  that same catalog, with explicit Canvas/PNG, HTML preview and SVG consumer facts.
-  Cache by `catalogFingerprint`, `sceneVersion` and `rendererVersion`; this resource
+- `skill://fagent/ocd.md`: the OCD line syntax of `source`.
+- `skill://fagent/json-operations.md`: tested examples for JSON `operations`.
+- `skill://fagent/props.md`: every authored `props` key with the node kinds that accept it,
+  value ranges and required keys, except those of the next three. All four are rendered at
+  startup (`src/props_doc.rs`) from the storage validator's tables
+  (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
+  has its row in exactly one. Common wrong names come back as the error's `suggestion`.
+- `skill://fagent/instances.md`: component masters, instances, overrides and slots.
+- `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
+- `skill://fagent/states.md`: hover, pressed, focus and disabled variants.
+- `fagent://capabilities` (`application/json`): accepted keys by kind generated from
+  that same catalog. Every consumer (`consumers`: Canvas/PNG, HTML preview, SVG) supports
+  every key (`default`) except those in `exceptions` (`capabilityVersion` 2; version 1
+  listed three facts for every key). Cache by `catalogFingerprint`, `sceneVersion` and
+  `rendererVersion`; this resource
   describes static support, while font/asset readiness and glyph coverage require
   job evidence. Resource list/read responses carry private cache hints.
 
@@ -620,10 +779,72 @@ wrong kind. Value errors keep their existing `field` (for example `opacity`,
 additive; `code`, `message`, `retryable`, `opIndex` and `currentRevision` keep
 their meaning.
 
+A reference to something that does not exist names it, says when it can be created and offers
+the closest ID (also as `suggestion`), else up to 10 of what exists, closest first: a token of
+the type the property takes, a style of the kind it takes, a font or a component master.
+
+```json
+{"code":"VALIDATION_FAILED","message":"Token `inkk` does not exist (create it before its first use); did you mean `ink`?",
+ "retryable":false,"opIndex":3,"field":"tokenId","nodeId":"card","nodeKind":"frame","suggestion":"ink"}
+```
+
+A root frame's `width` or `height` of a kind it refuses says what root frames take, not what
+other nodes do.
+
+### Several failures of one batch: `otherErrors`
+
+A rejected `apply_batch` or `apply_batch_file` (dry runs too, the same on both engines) also
+tells the failures that the first one does not cause, so a caller can fix them in one attempt.
+The first error is the one it always was, unchanged. The others are in `error.otherErrors`,
+in source order, then operation order:
+
+```json
+{"error":{"code":"SOURCE_PARSE_FAILED","message":"`fillx44` is no size: WxH takes two numbers; write w=fill h=44",
+ "retryable":false,"field":"source","line":4,"column":10,"suggestion":"w=fill h=44",
+ "otherErrors":[
+  {"code":"SOURCE_PARSE_FAILED","message":"Unknown key `jsutify`","field":"source","line":2,"column":43,"suggestion":"justify","alsoLines":[7]},
+  {"code":"VALIDATION_FAILED","message":"Token `inkk` does not exist (create it before its first use); did you mean `ink`?",
+   "field":"tokenId","nodeId":"time","line":6,"column":5,"opIndex":2,"suggestion":"ink"}]}}
+```
+
+- Entries have the fields the error would have on its own, without `retryable`, and
+  `allowedKeys` only for the first error of each `nodeKind`. The same mistake again adds its
+  place to `alsoLines` (`alsoOpIndexes` for JSON operations). At most 7 others are listed;
+  `moreErrors:true` says that there are more.
+- **Source** (`ocd/issues.rs`): every line is read. Within a line, each wrong attribute
+  counts; after a word that fits nowhere (`gap = 8`, an unquoted text) the rest of the line is
+  not judged. Wrong indentation or nesting is told once, and what depends on a line's place is
+  then left out. Lines under a wrong one are checked on their own. After a string or JSON value
+  without an end, lines are read again from the first that surely is a statement.
+- **Schema** (`schemas/batch.rs`): one failure per JSON operation (a renamed field is both
+  unknown and missing), one per other request field, and the errors of a `source` sent along.
+- **Design** (`node-memory/src/ops/others.rs`): the operations run once more on a copy of the
+  project, each failing one skipped. A later failure is told only when it reads nothing a
+  skipped operation writes: its node, the ancestors, sibling counts, tokens, styles, themes and
+  masters it uses. A reference to what neither the project nor any operation has is told once,
+  even inside a skipped part of the tree, unless it stands in a property its node does not take.
+  One in `overrides` counts at the end of the batch, as for a valid one: it may name what a
+  later operation creates, and is told with the last operation that wrote it. The search ends
+  with the eighth failure and reads the project a few times at most.
+- When a source has syntax errors, the design is only asked for such missing references, on
+  the lines that compile, and an ID that stands in a wrong line is not called missing. It is
+  not asked about a batch over 500 operations, of which it would see only a part.
+- Not collected: failures of the whole batch after its last operation (links, flows, notes,
+  slots, animation triggers, component cycles, limits), which describe a state the batch does
+  not reach; the design's answer to operations of the wrong shape; `REVISION_CONFLICT`, key
+  reuse and file errors.
+
+Nothing is written when any error exists, and the idempotency key stays unused.
+
 Unknown resource URIs return MCP resource-not-found (`-32002`) for protocol
 2025-11-25; rmcp maps this to invalid params (`-32602`) for 2026-07-28 and newer.
 Resources are static, built into the server binary; no subscriptions or templates are advertised.
-Existing tools remain available to clients that only use tools.
+
+Some clients give their agents no way to read a resource. For them the tool
+`read_guide {uri}` returns the same resources as `{uri, mimeType, text}`; it reads nothing else
+and is annotated read-only and idempotent. Another URI fails with `GUIDE_NOT_FOUND`, the list in
+`error.uris` and, for a bare file name or a near miss, a `suggestion`
+(`tests/read_guide.rs` checks that every listed resource reads the same both ways).
 
 `get_design_context.diagnostics` uses one code with two evidence cases:
 
@@ -652,8 +873,17 @@ both retains the old behavior. No layout or breakpoint authoring schema changes.
 ```
 
 This read enqueues the existing immutable `SceneRequest` jobs at scale 1 and
-default interaction state, or reads their process-local cache. It does not wait
-for worker/Chromium completion. In addition to the existing context fields:
+default interaction state, or reads their process-local cache. All jobs are enqueued
+first. Without `waitMs` (or with 0) it then answers at once; with `waitMs` (integer up to
+10,000, only with `viewports`) it waits until every job has left `pending`, under one
+deadline for all of them, so a cold read has its bounds in one call. At the deadline, or
+when the server shuts down, it answers with the jobs as they are. A viewport the full queue
+rejected is tried again once the ones before it are done, and a job evicted meanwhile is made
+again and waited for in the time left. The wait holds no lock or read transaction, the answer
+keeps the revision the read started at, and `waitMs` is not part of the cursor. A read that
+node memory cannot serve is repeated on the database inside the call, under the same deadline
+and at the same revision; if commits meanwhile have taken that one out of the rewind window, at
+the latest, which the answer names. In addition to the existing context fields:
 
 - `computed.status`: `pending`, `ready` or `failed` (failure takes precedence).
 - `computed.coordinateSpace: "frame-local"`; `computed.viewports` preserves request
@@ -676,9 +906,9 @@ Pending/failure never becomes false; an authored all-free diagnostic may still b
 present independently of job readiness. No result certifies other viewport sizes,
 absence of overflow or breakpoint behavior.
 
-While pending, poll the returned job IDs using `render_frame` (with `waitMs`) or HTTP, then repeat
-the identical context request **without cursor** until ready. Start pagination at
-that point. Node bounds travel with each node as one indivisible page item, even
+While pending, repeat the identical context request **without cursor** until ready, with
+`waitMs` or after polling the returned job IDs (`render_frame` with `waitMs`, or HTTP).
+Start pagination at that point. Node bounds travel with each node as one indivisible page item, even
 when property filters omit all authored geometry. All pages include `truncated`
 and `nextCursor`; continuation binds revision, theme and the ordered viewports,
 along with the other query parameters except `properties`, `budget` and `limit` (see
@@ -701,7 +931,7 @@ There is no second layout engine or bounds-only worker path. Cache hits reuse
 the exact render/inspect scene key. The existing 45-second **active-job** deadline,
 30-second worker operation/resource deadlines, one-active/eight-queued limit and
 32 retained records still apply; queue waiting is outside the active deadline.
-The context read itself never polls or holds a read transaction across that wait.
+The context read holds no read transaction across that wait.
 Measured local examples and exact commands are in `TASK03-REPORT.md`.
 
 ## Compact context: `compact:true`
@@ -754,6 +984,85 @@ the same property and resource rules with either encoding. The byte budget
 counts the encoded rows and their declarations, so page boundaries may differ.
 Repeat the same `nodeFormat` to follow a cursor within its revision. Omit
 `nodeFormat` to receive node objects.
+
+### OCD text for design context
+
+`nodeFormat: "ocd"` returns the frame as OCD source, the syntax `apply_batch` takes: the
+smallest form, about 30 % of the tokens of `compact:true` on phone screens. Every page
+declares `nodeFormat: "ocd-v1"` and has one string `source` instead of `nodes`,
+`components`, `tokens` and `styles`:
+
+```ocd
+@token ink #111827 night=#EEF2FF
+@token brand $ink type=color // =#111827 night=#EEF2FF
+@style body font=font_bundled size=14/20 fill=$ink
+page#library "Library"
+  comp#input name="Input" 336x44 row p=0,12 align=center r=8
+    text#ph .body w=hug h=hug "Placeholder"
+page#home "Home"
+  frame#card w=400 h=hug col p=32 gap=16 // bounds=0,0,400,140
+    use#email input theme=night ph="Email" // bounds=32,32,336,44
+      // email/ph bounds=12,12,40,20
+```
+
+A statement holds authored values only and all of them; a missing key is unset. What the
+object form adds and the statement does not show follows it as a comment. The writer
+(`src/ocd/print/`) is the parser's inverse: it compiles every line it prints and compares the
+result with the node. Where each fact of the object form (`compact:true`) goes:
+
+| Fact | In the OCD form |
+| --- | --- |
+| `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
+| `sortKey` | The order of siblings, except that a master comes before what uses it: a line that is not last among the siblings above it has `index=<its place among them>`, which the compiler takes too. The order of the pages is not said; `get_outline` has it, and the raw key, which is no input of any tool. |
+| `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
+| Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
+| The page above a root frame | A `page#id` line with its props, which no other form has; any other parent is `@in <parentId>`. |
+| `tokens`, `styles` | Lines before the tree, alias targets first; only those the frame references (`resources: "referenced"`). `name=` is left out when it is the ID, `type=` when the value implies it (`#hex` color, number dimension). |
+| Token `resolvedValue` | The literal on the line. When that is not the value (an alias, or a read under another theme): `// =<value>`, plus `<theme>=<value>` for each other theme in force in the read where it differs. |
+| Style `resolvedValue` | The style's line with its tokens' values. |
+| `effectiveTheme` | The nearest `theme=` above, else the read's `theme`; `// theme=<name>` where that rule gives another one (a parent outside the page or scope, a slot's master). |
+| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. `null` there means unset. Two are left to the reader: a node with `visible=false` and no `responsive=` on its line resolves to opacity 0, and `family=` with weight (400) and style (normal) names an item of `fonts`. Where a `properties` filter hides what decides them, the comment has the value. |
+| `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
+| `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
+| Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
+| `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
+| `omittedChildren` | `// omittedChildren=<n>`. |
+| `components` | Each needed master once, complete whatever `depth` and `properties` ask, before what uses it, else in project order. One that the read lists in the frame, or that is inside another master, is defined there. |
+| `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
+| `notes`, `assets`, `fonts` | Unchanged arrays, absent when empty. |
+| `diagnostics`, `navigation`, `animated`, `computed`, `reflow` | Unchanged. |
+| `limits`, a null `viewport` | Left out: they repeat the request. |
+
+What no line can say stays in its JSON form in `nodes`, `tokens` or `styles` on the same
+page: a token with a theme called `name` or `type`, a text style that sets only `fill`, a
+stored node no write would leave (a comment marks its place in the tree). The arrays appear
+only then.
+
+Options work as in the other forms. `compact` is implied. With `properties` a missing key may
+also be a filtered one, and an instance always names its component and overrides. Virtual
+nodes of `instances: "expand"` have IDs with `/`, which a batch rejects. The byte budget ends
+a page; `limit` counts lines (the page and `@in` lines above a node belong to it) and has no
+default here. Every page nests on its own: a node whose parent has no line above on that page
+goes under `@in <parentId>`, and the compiler counts it to the master around that parent when
+the pages are joined.
+
+`get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
+the keys of `properties`, and an instance's component and overrides on each line. Its comments
+are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
+frame is a `frame` unless `properties` has `component`. Pages work as above.
+
+The source is data, not a script to run, but the pages joined as they are, `@in` lines
+included, compile: in an empty project with the same fonts and assets they create the same
+nodes, tokens and styles in the same order, when the read has no `depth`, `properties` or
+expanded instances and nothing in the arrays instead of a line, the frame and its masters sit
+on pages, no `use` has to stand before its master (a master placed after its use in the frame,
+or one that needs a master inside the frame or inside another one), and its links stay inside.
+Notes are not part of it. A page compiles alone too, but it goes on where the one before
+ended: it names tokens, parents and masters of earlier pages. A page has
+at most 200 nodes and a batch takes 500 operations, so apply the pages in order, each as a batch.
+Tests: `src/ocd/print/tests.rs` (every catalog key, random values),
+`src/reads/tree_ocd/tests.rs` (against the object form), `tests_copy.rs` (against storage) and
+`tests_random.rs` (random projects) beside it, and `tests/ocd_context.rs`.
 
 ### Component definitions in design context
 
@@ -850,6 +1159,7 @@ reads: outline, subtree and context keep their schemas and responses.
 | `parentId` | One node ID; matches its direct children only (not deeper descendants). `parentId:<pageId>` with `kinds:["frame"]` lists the page's root frames. An unknown ID matches nothing. |
 | `properties` | ≤20 authored prop keys to attach to every match, same column filter as `get_subtree`; omitted means no `props`. |
 | `instances` | `reference` (default) or `expand`, as in `get_design_context`. `reference` searches authored nodes: an instance matches as itself and the virtual nodes inside it (IDs with `/`) are skipped. They are still searched when the request addresses them: a `nodeId` scope on the instance or inside it, `ids` (a virtual ID resolves), or `parentId`. `expand` searches every instance's virtual subtree. Part of cursor identity. |
+| `paths` | `shared` replaces the `path` of every match by one `ancestors` map per page, `{"<id>": {kind, name?, parentId?}}`, and `matchedOn` by one list for the page. Follow `parentId` from the match: the map holds at least its 8 nearest ancestors, or all up to the scope root (which has no `parentId` there) unless `pathTruncated`. Omitted, each match has its own `path`. |
 | `limit`, `budget`, `cursor`, `revision` | 1–200 matches per page (default 50), 1,024–65,536 bytes (default 65,536), and the usual cursor/revision. No `depth`, `theme` or `viewport`. |
 
 At least one of `kinds`, `nameContains`, `textContains`, `ids`, `parentId` is required, otherwise
@@ -894,8 +1204,8 @@ truncated, nextCursor, limits {nodes, bytes}
   only matches are inside instances, not that nothing matched.
 - Read cursors (`find_nodes`, `get_outline`, `get_subtree`, `get_design_context` and the
   `list_*` tools): a cursor binds the project, the revision, the tool and every query
-  field except `properties`, `budget`, `limit` and `revision`, which change neither the
-  entry list nor its order, so a later page may change them and still continues the
+  field except `properties`, `paths`, `waitMs`, `budget`, `limit` and `revision`, which change
+  neither the entry list nor its order, so a later page may change them and still continues the
   same read. Changing a bound field returns `INVALID_CURSOR` with that field named in
   the message and `error.field` (`kinds`, `nodeId`, `tool`, …); a commit since the
   first page returns `INVALID_CURSOR` naming both revisions, with `currentRevision`

@@ -28,7 +28,7 @@ impl Store {
         version_check()?;
         fs::create_dir_all(data_root.as_ref())?;
         let path = fs::canonicalize(data_root.as_ref())?;
-        let lock_path = path.join(".instance.lock");
+        let lock_path = path.join(crate::root_probe::LOCK_FILE);
         no_symlink(&lock_path)?;
         let lock = OpenOptions::new()
             .read(true)

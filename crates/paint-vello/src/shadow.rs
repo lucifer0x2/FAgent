@@ -1,15 +1,19 @@
 //! CSS box-shadow (sigma = blur / 2). Outer shadows are cut under non-opaque
 //! fills; inset shadows are limited to the padding box. Two techniques:
 //! Vello's analytic blurred rounded rect (one circular radius) and a Gaussian
-//! blur filter layer over the exact shape (any per-corner radii).
+//! blur filter layer over the exact shape (any per-corner radii). A direct draw
+//! ([`crate::direct`]) also computes, with the filter's falloff, what the filter would blur.
+mod wide;
+
 use crate::color;
+use crate::direct::Part;
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-use vello_common::kurbo::{BezPath, Rect, Shape};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Vec2};
 use vello_common::peniko::Fill;
 
 /// Paints `n`'s outer or `inset` shadows; returns the number of layers pushed.
@@ -19,7 +23,7 @@ pub(crate) fn paint<P: Painter>(
     cached: Cached<'_>,
     alpha: f32,
     inset: bool,
-    how: Shadows,
+    how: How,
 ) -> usize {
     if !n.shadow.iter().any(|s| s.inset == inset) {
         return 0;
@@ -44,6 +48,112 @@ pub(crate) fn paint<P: Painter>(
     layers
 }
 
+/// How this draw paints its shadows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct How {
+    pub shadows: Shadows,
+    /// [`crate::EncodeOptions::direct`]: no layers but those of the filter.
+    pub direct: bool,
+    /// [`crate::direct`] found that these can be computed.
+    pub computed: bool,
+    /// [`crate::EncodeOptions::widest_blur`], and the scale it is compared at.
+    pub widest: (f64, f64),
+    /// Outer shadows end at this rect, in scene px.
+    pub within: Option<Rect>,
+    /// From scene px to device px.
+    pub camera: Affine,
+}
+
+impl How {
+    /// The standard deviation to ask Vello for, when it computes the blur of `s` without a filter.
+    fn computed(self, r: Radii, s: &Shadow) -> Option<f64> {
+        let sigma = std_dev(s);
+        let (widest, scale) = self.widest;
+        if sigma <= 0.0 {
+            None
+        } else if analytic(self.shadows, r) {
+            Some(sigma)
+        } else if (self.computed && is_even(r)) || is_too_wide(s, scale, widest) {
+            // Vello 0.4 blurs a rounded rect by `std_dev / √2`.
+            Some(sigma * std::f64::consts::SQRT_2)
+        } else {
+            None
+        }
+    }
+
+    /// Paints the blur of `source` with corners `r`, `sigma` being what Vello wants, over `area`,
+    /// which lies in `reach`.
+    fn paint_blur<P: Painter>(
+        self,
+        p: &mut P,
+        area: &BezPath,
+        reach: Rect,
+        (source, r): (Rect, Radii),
+        sigma: f64,
+        invert: bool,
+    ) {
+        if is_even(r) {
+            let radius = geometry::single_radius(r);
+            p.fill_blurred_rounded_rect_in(area, &source, radius, sigma as f32, invert);
+            return;
+        }
+        for part in wide::quarters(source, r, reach, self.camera) {
+            if part.area.width() <= 0.0 || part.area.height() <= 0.0 {
+                continue;
+            }
+            p.push_clip_path(&part.area.to_path(0.1));
+            let radius = part.radius as f32;
+            p.fill_blurred_rounded_rect_in(area, &part.source, radius, sigma as f32, invert);
+            p.pop_clip();
+        }
+    }
+}
+
+/// Whether the filter for `s` would need a larger layer than there can be.
+pub(crate) fn is_too_wide(s: &Shadow, scale: f64, widest: f64) -> bool {
+    widest > 0.0 && std_dev(s) * scale > widest
+}
+
+/// Whether every corner has the same radius, as Vello needs to compute a blur.
+pub(crate) fn is_even(r: Radii) -> bool {
+    analytic(Shadows::Analytic, r)
+}
+
+/// `s`, a shadow of `n`, as [`crate::direct`] sees it.
+pub(crate) fn part(n: &SceneNode, s: &Shadow, alpha: f64) -> Part {
+    let whole = Part::solid(area(n, s), alpha);
+    if std_dev(s) <= 0.0 {
+        return whole;
+    }
+    if s.inset {
+        return whole.uneven();
+    }
+    let spread = f64::from(s.spread);
+    let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
+    Part {
+        core: moved.inflate(spread, spread),
+        sigma: std_dev(s),
+        ..whole.uneven()
+    }
+}
+
+/// Where `s`, a shadow of `n`, is drawn.
+pub(crate) fn area(n: &SceneNode, s: &Shadow) -> Rect {
+    let bounds = geometry::rect(&n.bounds);
+    if s.inset {
+        return bounds;
+    }
+    let reach = f64::from(s.spread) + 3.0 * std_dev(s) + 1.0;
+    let moved = bounds + Vec2::new(f64::from(s.x), f64::from(s.y));
+    moved.inflate(reach, reach)
+}
+
+/// Where `n`'s outer shadows are drawn.
+pub(crate) fn extent(n: &SceneNode) -> Rect {
+    let outer = n.shadow.iter().filter(|s| !s.inset);
+    outer.fold(geometry::rect(&n.bounds), |all, s| all.union(area(n, s)))
+}
+
 /// How blurred shadows are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shadows {
@@ -62,7 +172,7 @@ fn analytic(how: Shadows, r: Radii) -> bool {
             .all(|c| (c[0] - first).abs() < 1e-3 && (c[1] - first).abs() < 1e-3)
 }
 
-fn std_dev(s: &Shadow) -> f64 {
+pub(crate) fn std_dev(s: &Shadow) -> f64 {
     f64::from(s.blur.max(0.0)) / 2.0
 }
 
@@ -77,7 +187,7 @@ fn outer<P: Painter>(
     s: &Shadow,
     bounds: Rect,
     radius: Radii,
-    how: Shadows,
+    how: How,
 ) -> usize {
     let (dx, dy, spread) = (f64::from(s.x), f64::from(s.y), f64::from(s.spread));
     let source = Rect::new(
@@ -95,38 +205,49 @@ fn outer<P: Painter>(
     // CSS never paints an outer shadow under its own box. Skipping the cut is
     // invisible when the box fill is opaque, and saves a layer.
     let cut = !color::opaque(&n.fill, cached.fill);
+    let computed = how.computed(r, s);
+    let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {
         let mut keep = reach.union(bounds).inflate(1.0, 1.0).to_path(0.1);
         keep.extend(cached.path().iter());
         p.set_fill_rule(Fill::EvenOdd);
-        p.push_clip_layer(&keep);
+        if direct {
+            p.push_clip_path(&keep);
+        } else {
+            p.push_clip_layer(&keep);
+        }
         p.set_fill_rule(Fill::NonZero);
     }
-    let mut layers = usize::from(cut);
+    let mut layers = usize::from(cut && !direct);
     if sigma <= 0.0 {
-        p.fill_path(&geometry::rounded(source, r));
-    } else if analytic(how, r) {
-        let radius = geometry::single_radius(r);
-        p.fill_blurred_rounded_rect_in(&reach.to_path(0.1), &source, radius, sigma as f32, false);
+        let path = geometry::rounded(source, r);
+        if let Some(within) = how.within {
+            p.push_clip_path(&within.to_path(0.1));
+            p.fill_path(&path);
+            p.pop_clip();
+        } else {
+            p.fill_path(&path);
+        }
+    } else if let Some(sigma) = computed {
+        let area = how.within.map_or(reach, |within| reach.intersect(within));
+        if area.width() > 0.0 && area.height() > 0.0 {
+            how.paint_blur(p, &area.to_path(0.1), area, (source, r), sigma, false);
+        }
     } else {
         layers += 1;
         p.push_filter_layer(blur(sigma));
         p.fill_path(&geometry::rounded(source, r));
         p.pop_layer();
     }
-    if cut {
+    if cut && direct {
+        p.pop_clip();
+    } else if cut {
         p.pop_layer();
     }
     layers
 }
 
-fn inner<P: Painter>(
-    p: &mut P,
-    s: &Shadow,
-    padding: Rect,
-    padding_r: Radii,
-    how: Shadows,
-) -> usize {
+fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how: How) -> usize {
     if padding.width() <= 0.0 || padding.height() <= 0.0 {
         return 0;
     }
@@ -145,16 +266,20 @@ fn inner<P: Painter>(
     }
     let r = geometry::reduced(source, padding_r.map(|c| c.map(|v| (v - spread).max(0.0))));
     let sigma = std_dev(s);
-    if sigma > 0.0 && analytic(how, r) {
-        let radius = geometry::single_radius(r);
-        p.fill_blurred_rounded_rect_in(&box_path, &source, radius, sigma as f32, true);
+    if let Some(sigma) = how.computed(r, s) {
+        how.paint_blur(p, &box_path, padding, (source, r), sigma, true);
         return 0;
     }
     // The padding box minus the (offset) hole, blurred when needed.
     let grow = 3.0 * sigma + 1.0;
     let mut ring: BezPath = padding.union(source).inflate(grow, grow).to_path(0.1);
     geometry::append(&mut ring, source, r);
-    p.push_clip_layer(&box_path);
+    let direct = how.direct && sigma <= 0.0;
+    if direct {
+        p.push_clip_path(&box_path);
+    } else {
+        p.push_clip_layer(&box_path);
+    }
     if sigma > 0.0 {
         p.push_filter_layer(blur(sigma));
     }
@@ -163,6 +288,10 @@ fn inner<P: Painter>(
     p.set_fill_rule(Fill::NonZero);
     if sigma > 0.0 {
         p.pop_layer();
+    }
+    if direct {
+        p.pop_clip();
+        return 0;
     }
     p.pop_layer();
     1 + usize::from(sigma > 0.0)

@@ -27,15 +27,20 @@ pub use image_size::image_size;
 mod inbox;
 mod memory;
 mod revision_indexes;
+mod root_probe;
 pub use memory::{NodeMemoryStats, ScopedRead};
 pub use revision_indexes::{RevisionIndexes, SharedSnapshot};
+pub use root_probe::{probe_root, RootProbe};
 mod migration;
 mod past;
 pub use past::{RevisionSnapshot, MAX_COMMIT_IMAGE_BYTES, MAX_REWIND_BYTES, MAX_REWIND_COMMITS};
 mod persistence;
 mod postgres;
 mod project;
-pub use postgres::{DatabaseSchema, PostgresBackend, PostgresConfig, DEFAULT_DATABASE_SCHEMA};
+pub use postgres::{
+    is_redacted_postgres_url, probe_postgres, DatabaseSchema, PostgresBackend, PostgresConfig,
+    PostgresProbe, DEFAULT_DATABASE_SCHEMA,
+};
 mod store;
 mod support;
 mod viewer_auth;

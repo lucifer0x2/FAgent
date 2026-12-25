@@ -1,9 +1,46 @@
 //! File and inline mutation requests converge before candidate validation/commit.
 //! A staged `.ocd` file becomes inline `source`; any other staged file is JSON operations.
+use super::changed::Summary;
 use super::*;
+use crate::failures;
 use fagent_storage::{BatchFile, BatchFileRequest, BatchRequest};
 
-pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<(Value, bool)> {
+/// The error of a source that did not compile. The lines that did are previewed, never
+/// written, to find references to what neither the project nor any line has.
+async fn explain(
+    state: &AppState,
+    mut args: Value,
+    rejected: Box<crate::ocd::Rejected>,
+) -> ApiError {
+    let mut found = None;
+    if let Some(partial) = &rejected.partial {
+        let mut operations = partial.operations.clone();
+        if let Some(inline) = args["operations"].as_array_mut() {
+            operations.append(inline);
+        }
+        // Of a batch that is too long only a part could be previewed, or was compiled: what
+        // that part refers to may be created by the rest.
+        let whole = operations.len() <= fagent_storage::MAX_BATCH_OPS;
+        let request = json!({"projectId":args["projectId"],
+            "idempotencyKey":args["idempotencyKey"],"operations":operations});
+        let request = serde_json::from_value::<BatchRequest>(request);
+        if let Some(request) = request.ok().filter(|_| whole) {
+            let project = request.project_id.clone();
+            let preview = move |p: &fagent_storage::ProjectHandle| p.dry_run_batch(request);
+            found = state.project(project, preview).await.err();
+        }
+    }
+    rejected.report(found)
+}
+
+/// A batch as storage answered it, with what else its caller needs of the request.
+pub(super) struct Batch {
+    pub result: Value,
+    pub notes_only: bool,
+    pub summary: Summary,
+}
+
+pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result<Batch> {
     // The public schema checked this boolean; remove it before decoding the legacy
     // BatchRequest so Rust callers can keep constructing that struct unchanged.
     let dry_run = args.as_object_mut().unwrap().remove("dryRun") == Some(json!(true));
@@ -27,7 +64,8 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
             BatchFile::Operations(operations) => {
                 args["operations"] = operations;
                 // Validate original JSON, before deserializing optional operation fields.
-                crate::schemas::validate("apply_batch", &args)?;
+                crate::schemas::validate("apply_batch", &args)
+                    .map_err(|e| failures::of_arguments("apply_batch", &args, e))?;
             }
             // Compiled below exactly like inline source: lines and columns are the
             // file's, and the idempotency hash covers the compiled operations, never
@@ -41,15 +79,16 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
     let mut positions = None;
     if let Some(source) = args.as_object_mut().unwrap().remove("source") {
         let source = source.as_str().unwrap_or_default();
-        positions = Some(crate::ocd::compile_into(
-            &mut args,
-            source,
-            page_ids.as_ref(),
-        )?);
+        positions = match crate::ocd::compile_into(&mut args, source, page_ids.as_ref()) {
+            Ok(positions) => Some(positions),
+            Err(rejected) => return Err(explain(state, args, rejected).await),
+        };
     }
-    let locate = |error: crate::ApiError| match &positions {
-        Some(positions) => crate::ocd::Positions::locate(positions, error),
-        None => error,
+    let locate = |error| {
+        failures::of_storage(error, |error| match &positions {
+            Some(positions) => positions.locate(error),
+            None => error,
+        })
     };
     let report = |result: &mut Value| {
         if let Some(positions) = &positions {
@@ -92,7 +131,11 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         result["editGuard"] = json!({"projectId":project,"expectedRevision":revision,
             "pageIds":pages,"strict":strict});
         report(&mut result);
-        return Ok((result, notes_only));
+        return Ok(Batch {
+            summary: Summary::take(&mut result),
+            result,
+            notes_only,
+        });
     }
     let request: BatchRequest = serde_json::from_value(args)?;
     let (project, expected) = (
@@ -112,5 +155,9 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
     let mut result =
         conflict::checked(state, &project, expected, requested.as_ref(), result).await?;
     report(&mut result);
-    Ok((result, notes_only))
+    Ok(Batch {
+        summary: Summary::take(&mut result),
+        result,
+        notes_only,
+    })
 }

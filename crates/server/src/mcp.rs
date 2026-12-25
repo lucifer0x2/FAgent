@@ -2,8 +2,10 @@ use crate::{
     cache_hints::Cached,
     domain,
     error::{ApiError, Result},
+    failures,
     jobs::SceneRequest,
     projects, reads, schemas,
+    settle::settle,
     state::AppState,
 };
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler};
@@ -59,37 +61,43 @@ impl ServerHandler for Mcp {
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let result = dispatch(&self.0, &request.name, args).await;
-        Ok(match result {
-            Ok(value) => CallToolResult::structured(value),
-            Err(error) => CallToolResult::structured_error(error.value()),
-        }
-        .into())
+        let result = answer(&self.0, &request.name, args).await;
+        Ok(result
+            .unwrap_or_else(|error| CallToolResult::structured_error(error.value()))
+            .into())
+    }
+}
+/// Every tool answers one JSON value; the ones with a `preview` option may add an image to it.
+async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolResult> {
+    if let Err(error) = schemas::validate(name, &args) {
+        return Err(match name {
+            "apply_batch" | "apply_batch_file" => failures::of_arguments(name, &args, error),
+            _ => error,
+        });
+    }
+    match name {
+        "export_nodes" => crate::export::call(state, args).await,
+        "apply_batch" | "apply_batch_file" => crate::preview::batch::call(state, name, args).await,
+        _ => dispatch(state, name, args)
+            .await
+            .map(CallToolResult::structured),
     }
 }
 async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
-    schemas::validate(name, &args)?;
     match name {
+        "read_guide" => crate::resources::guide(args["uri"].as_str().unwrap_or_default()),
         "list_projects" => {
             let mut listed = projects::list(state, serde_json::from_value(args)?, false).await?;
             if let Some(found) = listed["projects"].as_array_mut() {
-                projects::with_inbox_dirs(state, found);
+                projects::with_inbox_dirs(state, found).await?;
             }
             Ok(listed)
         }
-        "create_project" => {
-            let created = json!(projects::create(state, serde_json::from_value(args)?).await?);
-            let mut one = [created];
-            projects::with_inbox_dirs(state, &mut one);
-            let [created] = one;
-            Ok(created)
-        }
+        "create_project" => projects::create_mcp(state, serde_json::from_value(args)?).await,
         "update_project" => Ok(json!(
             projects::update(state, serde_json::from_value(args)?).await?
         )),
-        "apply_batch" | "apply_batch_file" | "import_asset" | "import_assets" => {
-            domain::mutate(state, name, args).await
-        }
+        "import_asset" | "import_assets" => domain::mutate(state, name, args).await,
         "get_edit_context" => {
             let project = args["projectId"].as_str().unwrap().to_owned();
             let pages = serde_json::from_value(args["pageIds"].clone())?;
@@ -102,7 +110,6 @@ async fn dispatch(state: &AppState, name: &str, args: Value) -> Result<Value> {
         "get_changes" => reads::changes::read(state, args).await,
         "render_frame" => crate::render_response::render(state, args).await,
         "inspect_layout" => crate::inspect::inspect(state, args).await,
-        "export_nodes" => crate::export::export_nodes(state, args).await,
         name if crate::viewer_auth::admin::is_tool(name) => {
             crate::viewer_auth::admin::call(state, name, args).await
         }
@@ -119,19 +126,6 @@ pub(crate) async fn scene(
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await?;
     state.jobs.enqueue_shared(&snapshot, request).await
-}
-/// A `render_frame` of `request.revision`: the latest through the reader capability, an
-/// earlier one on the full snapshot storage rebuilds within its window (Task 39). Both
-/// give the same job identity, so a past render reuses the job made when it was current.
-async fn render_at(state: &AppState, project: String, request: SceneRequest) -> Result<Value> {
-    let id = project.clone();
-    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
-    let revision = request.revision;
-    let at = reads::snapshot_at(state, &project, revision, latest, |s| s.snapshot.revision);
-    match at.await? {
-        reads::At::Latest(shared) => state.jobs.enqueue_shared(&shared, request).await,
-        reads::At::Past(snapshot) => state.jobs.enqueue(snapshot, request).await,
-    }
 }
 pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     let project = args["projectId"]
@@ -154,11 +148,14 @@ pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     }
     let object = args.as_object_mut().unwrap();
     object.remove("projectId");
+    let wait = object.remove("waitMs").and_then(|ms| ms.as_u64());
     let viewport = object
         .remove("viewport")
         .ok_or_else(|| ApiError::invalid("viewport is required"))?;
     object.insert("width".into(), viewport["width"].clone());
     object.insert("height".into(), viewport["height"].clone());
-    let request = serde_json::from_value(args)?;
-    render_at(state, project, request).await
+    let request: SceneRequest = serde_json::from_value(args)?;
+    let shared = reads::shared_at(state, &project, request.revision).await?;
+    let enqueue = || state.jobs.enqueue_shared(&shared, request.clone());
+    settle(state, wait.unwrap_or(0), enqueue).await
 }

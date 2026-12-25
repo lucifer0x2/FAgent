@@ -1,6 +1,6 @@
 //! Directive lines: shared resources (`@token`, `@style`), edits of existing nodes (`@set`,
 //! `@del`, `@move`, `@order`, `@dup`) and notes (`notes`). `@in` only changes nesting (see `expand`).
-use super::error::Result;
+use super::error::{Class, Result};
 use super::keys;
 use super::lexer::Token;
 use super::parser::{DirectiveStmt, Part};
@@ -25,18 +25,18 @@ const STYLE_KEYS: [&str; 12] = [
 ];
 
 /// The operations of one directive: one each, except `@set` (see `set`).
-pub fn operations(d: DirectiveStmt) -> Result<Vec<Value>> {
+pub fn operations(d: &DirectiveStmt) -> Result<Vec<Value>> {
     let p = &d.positional;
     Ok(vec![match d.name.text.as_str() {
-        "token" => token(&d)?,
-        "style" => style(&d)?,
-        "set" => return set::update(&d),
+        "token" => token(d)?,
+        "style" => style(d)?,
+        "set" => return set::update(d),
         "del" => {
-            only_positional(&d)?;
+            only_positional(d)?;
             json!({"op":"delete_subtree","id":value::id(&p[0])?})
         }
         "move" => {
-            only_positional(&d)?;
+            only_positional(d)?;
             let mut op =
                 json!({"op":"reparent_node","id":value::id(&p[0])?,"parentId":value::id(&p[1])?});
             if let Some(index) = p.get(2) {
@@ -45,11 +45,11 @@ pub fn operations(d: DirectiveStmt) -> Result<Vec<Value>> {
             op
         }
         "order" => {
-            only_positional(&d)?;
+            only_positional(d)?;
             json!({"op":"reorder_node","id":value::id(&p[0])?,"index":value::index(&p[1])?})
         }
         "dup" => {
-            only_positional(&d)?;
+            only_positional(d)?;
             let mut op =
                 json!({"op":"duplicate_subtree","id":value::id(&p[0])?,"prefix":value::id(&p[1])?});
             if let Some(parent) = p.get(2) {
@@ -60,7 +60,7 @@ pub fn operations(d: DirectiveStmt) -> Result<Vec<Value>> {
             }
             op
         }
-        "note" | "reply" | "note-set" | "resolve" | "note-del" => notes::operation(&d)?,
+        "note" | "reply" | "note-set" | "resolve" | "note-del" => notes::operation(d)?,
         other => unreachable!("expand handles @{other}"),
     }])
 }
@@ -88,7 +88,9 @@ fn token(d: &DirectiveStmt) -> Result<Value> {
         (None, Value::String(s)) if s.starts_with('#') => "color".into(),
         (None, Value::Number(_)) => "dimension".into(),
         (None, _) => {
-            return Err(raw.error("Add type=color|dimension|number; only #hex and numbers infer it"))
+            let error =
+                raw.error("Add type=color|dimension|number; only #hex and numbers infer it");
+            return Err(error.class(Class::Lacking));
         }
     };
     let value = if themes.is_empty() {
@@ -134,7 +136,8 @@ fn style(d: &DirectiveStmt) -> Result<Value> {
         }
     }
     if parts.is_empty() {
-        return Err(d.name.error("@style needs fill or text properties"));
+        let error = d.name.error("@style needs fill or text properties");
+        return Err(error.class(Class::Lacking));
     }
     let value = props::build(&parts, Target::Update, None)?;
     let (kind, value) = match value.get("fill") {

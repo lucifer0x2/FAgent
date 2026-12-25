@@ -1,9 +1,8 @@
 # OCD source for apply_batch
 
-Send `source` (OCD v1) alone or before `operations`: one atomic batch (`strict`, `dryRun`,
-idempotency unchanged). Errors on source give `line`/`column` (`SOURCE_PARSE_FAILED` adds
-`suggestion`); a JSON operation's `opIndex` counts in `operations`.
-Big batches: `apply_batch_file` an inbox `x.ocd`.
+Send `source` (OCD v1) alone or before `operations`: one atomic batch. An invalid one writes
+nothing: fix its `line`/`column` (JSON: `opIndex` in `operations`) and all `otherErrors`, then
+resend, same key. Big batches: `apply_batch_file` an inbox `x.ocd`.
 
 ```
 line  := indent (node | directive) [// comment]   indent = 2 spaces
@@ -41,7 +40,8 @@ the source, fail. A trailing string is a text node's `text`, else `name`. `@set`
 `{tokenId}`, `{styleId}`, gradients replace).
 
 Defaults: root pages need `#id`; other nodes get `<nearest #id>-<kind>-<hash of
-parent, kind, text/name>`, returned as `autoIds` {line: id}: give nodes to edit an `#id`.
+parent, kind, text/name>`, returned as `autoIds` {line: id} (over 20: `autoIdCount`, use
+`find_nodes`): give nodes to edit an `#id`.
 Root frames without `h` hug in `row`/`col`. Text width: `"fill"` in a start-aligned `col`
 of non-hug width, unset under `align=stretch`, else `"hug"`; height `"hug"` (unset in a
 stretched row); with breakpoints only agreed sizes; none under `@in`. Token/style `name`:
@@ -58,20 +58,20 @@ an alias. A style of only `fill` is a fill style, else text.
 @style body font=font_bundled size=14/20 fill=$muted
 
 page#login
+  // Repeated items: one comp, a use each with only what differs
   comp#input name=Input 336x44 r=8 stroke=$line row p=0,12 align=center
     text#ph .body "Placeholder"
   frame#screen 1280x800 fill=#F3F4F6 col align=center justify=center
     frame#card w=400 h=hug fill=#FFFFFF r=16 stroke=#E5E7EB col p=32 gap=16 align=stretch
       text#title .h1 "Sign in"
-      text .body "Enter your email and password."
       use#email input ph="email@example.com"
-      use#pass input ph="Password"
+      use#pass input w=200 ph="Password" ph.fill=$ink
       frame#btn h=44 r=8 fill=$pri row align=center justify=center
         text .body fill=#FFFFFF "Continue"
   @note card "Sign-in card: stack column." author=demo
 ```
 
-Edit (expectedRevision of your read):
+Edit:
 
 <!-- ocd-edit -->
 ```ocd
