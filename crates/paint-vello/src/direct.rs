@@ -10,18 +10,21 @@
 //! has to look as it does in the whole of it.
 mod blur;
 mod edge;
+mod glyphs;
+mod part;
 mod plan;
+mod sweep;
 
 use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::Shadows;
 use crate::{cull, geometry};
-use edge::is_empty;
-pub(crate) use edge::Part;
 use fagent_layout::SceneNode;
+use part::is_empty;
+pub(crate) use part::Part;
 pub(crate) use plan::Plan;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use vello_common::kurbo::{Affine, Rect};
 
 /// What a [`Plan`] depends on.
@@ -38,7 +41,7 @@ pub(crate) struct Band {
     pub filters: bool,
     /// [`crate::EncodeOptions::widest_blur`].
     pub widest: f64,
-    /// [`Needs::missing`].
+    /// [`crate::missing::Missing::key`].
     pub missing: u64,
 }
 
@@ -67,62 +70,9 @@ pub(crate) fn band_scale(scale: f64) -> f64 {
     2.0_f64.powf((2.0 * scale.log2()).floor() / 2.0)
 }
 
-/// The fonts and images that a scene draws. Without them there are placeholders, which are not
-/// where the texts and images would be.
-#[derive(Debug)]
-struct Needs {
-    fonts: Vec<String>,
-    images: Vec<String>,
-}
-
-impl Needs {
-    fn of(nodes: &[SceneNode]) -> Self {
-        let (mut fonts, mut images) = (Vec::new(), Vec::new());
-        for n in nodes {
-            match n.kind.as_str() {
-                "text" => fonts.extend(n.font_id.clone()),
-                "image" => images.extend(n.asset_id.clone()),
-                _ => {}
-            }
-        }
-        for ids in [&mut fonts, &mut images] {
-            ids.sort_unstable();
-            ids.dedup();
-        }
-        Self { fonts, images }
-    }
-
-    /// A number for the ones that are not there; 0 when all are.
-    fn missing(&self, resources: &Resources) -> u64 {
-        let fonts = self.fonts.iter().map(|id| resources.has_font(id));
-        let images = self.images.iter().map(|id| resources.has_image(id));
-        let mut hash = 0_u64;
-        for (index, there) in fonts.chain(images).enumerate() {
-            if !there {
-                // FNV-1a.
-                hash = (hash ^ (index as u64 + 1)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-        hash
-    }
-}
-
-/// Whether text or image `n` is drawn as a placeholder.
-pub(crate) fn is_missing(n: &SceneNode, resources: &Resources) -> bool {
-    let there = |id: &Option<String>, has: &dyn Fn(&str) -> bool| id.as_deref().is_some_and(has);
-    match n.kind.as_str() {
-        "text" => !there(&n.font_id, &|id| resources.has_font(id)),
-        "image" => !there(&n.asset_id, &|id| resources.has_image(id)),
-        _ => false,
-    }
-}
-
 /// The plans of one [`Prepared`], made when first asked for.
 #[derive(Debug, Default)]
-pub(crate) struct Plans {
-    made: Mutex<Vec<(Band, Arc<Plan>)>>,
-    needs: OnceLock<Needs>,
-}
+pub(crate) struct Plans(Mutex<Vec<(Band, Arc<Plan>)>>);
 
 impl Plans {
     /// From 3 % to 800 % there are less than twenty bands.
@@ -136,10 +86,9 @@ impl Plans {
         resources: &mut Resources,
         band: Band,
     ) -> Arc<Plan> {
-        let needs = self.needs.get_or_init(|| Needs::of(nodes));
-        let missing = needs.missing(resources);
+        let missing = prepared.missing.key(nodes, resources);
         let band = Band { missing, ..band };
-        let mut plans = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut plans = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, plan)) = plans.iter().find(|(known, _)| *known == band) {
             return plan.clone();
         }
@@ -152,7 +101,7 @@ impl Plans {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        let plans = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let plans = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let own = plans.capacity() * std::mem::size_of::<(Band, Arc<Plan>)>();
         own + plans
             .iter()

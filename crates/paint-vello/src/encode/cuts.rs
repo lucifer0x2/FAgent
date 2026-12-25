@@ -3,6 +3,7 @@
 use super::Encoder;
 use crate::cull::Shape;
 use crate::direct;
+use crate::missing::is_missing;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::{geometry, image, shadow, stroke, text};
@@ -87,8 +88,9 @@ impl Encoder<'_> {
         let n = &self.nodes[i];
         let inset = n.shadow.iter().any(|s| s.inset);
         // The cells of a placeholder's label meet: they are one part only in a layer.
-        let missing = direct::is_missing(n, self.resources);
-        let layered = missing || inset && self.has_filter(i);
+        let missing = is_missing(n, self.resources);
+        let apart = self.plan.as_ref().is_some_and(|plan| plan.cuts_apart(i));
+        let layered = missing || apart || inset && self.has_filter(i);
         self.cut(p, i, layered, |e| e.own_extent(n))
     }
 
@@ -151,8 +153,9 @@ impl Encoder<'_> {
 
     /// Everything node `i` and what is in it may paint.
     pub(super) fn extent(&self, i: usize) -> Rect {
-        let extent = self.prepared.extents[i];
-        image::placeholder_box(&self.nodes[i]).map_or(extent, |p| extent.union(p))
+        self.labels
+            .as_ref()
+            .map_or(self.prepared.extents[i], |labels| labels.extents[i])
     }
 
     /// What clipping node `i` leaves of its children.
@@ -196,6 +199,7 @@ impl Encoder<'_> {
                 direct::band_scale(self.device_scale),
             ),
             within: None,
+            camera: self.camera,
         }
     }
 }

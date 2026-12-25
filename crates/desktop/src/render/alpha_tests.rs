@@ -1,14 +1,18 @@
 //! Scenes with so much coverage that the GPU loses its place in it.
 use super::{
-    tests::{board, difference, gpu, read, Window},
+    tests::{board, difference, gpu, read, Window, SCALE},
     vello_target::COVERAGE_MAX,
 };
 use crate::board::Camera;
-use crate::tab::Tab;
+use crate::tab::{
+    fixture::{self, node},
+    Tab,
+};
 use fagent_paint_vello::vello_common::{
     kurbo::{BezPath, Rect, Shape},
     peniko::Color,
 };
+use serde_json::json;
 
 const WIDTH: u32 = 4096;
 const HEIGHT: u32 = 256;
@@ -151,4 +155,47 @@ fn parts_show_what_the_whole_does_over_an_older_picture() {
         assert!(parts_again.pixels() == without, "{zoom}, {x}: depth");
         parts = parts_again;
     }
+}
+
+/// The label of an image that is not there yet is wider than the image: it reaches into the next
+/// part of the view, and into what comes in when it is panned.
+#[test]
+fn labels_go_on_in_the_next_part() {
+    let Some(gpu) = gpu() else { return };
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    nodes.push(node(
+        "one",
+        Some("home"),
+        "frame",
+        json!({"width":1600,"height":900,"fill":"#ffffff","layout":{"mode":"free"}}),
+    ));
+    nodes.extend((0..90).map(|i| {
+        let look = json!({"x":10 + i % 9 * 130,"y":20 + i / 9 * 40,"width":12,"height":30,
+            "assetId":"gone"});
+        node(&format!("i{i}"), Some("one"), "image", look)
+    }));
+    let mut tab = fixture::tab(nodes.into());
+    tab.set_pixels_per_point(SCALE.into());
+    fixture::load(&mut tab);
+    let mut windows = [Window::open(&gpu), Window::open(&gpu)];
+    windows[1].painter.board.vello.coverage_max = 0;
+    for zoom in [0.6, 1.0, 1.7] {
+        tab.camera = Camera {
+            zoom,
+            x: 11.3,
+            y: 7.77,
+        };
+        for pan in [(0.0, 0.0), (-64.0, 0.0), (90.0, 0.0), (-33.0, -21.0)] {
+            tab.pan(pan.0, pan.1);
+            let [whole, parts] = windows.each_mut().map(|window| {
+                window.draw(&mut tab);
+                window.pixels()
+            });
+            let mut fresh = Window::open(&gpu);
+            fresh.draw(&mut tab);
+            assert!(whole == fresh.pixels(), "{zoom}, {pan:?}: panned");
+            assert!(parts == whole, "{zoom}, {pan:?}: in parts");
+        }
+    }
+    assert!(windows[1].painter.board.vello.divided > 0);
 }

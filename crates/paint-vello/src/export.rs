@@ -35,6 +35,7 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     elide_clips: false,
     direct: false,
     widest_blur: 0.0,
+    whole_labels: false,
 };
 
 /// A strict export already encoded as PNG: [`Raster`] without the pixels.

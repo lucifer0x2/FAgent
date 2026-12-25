@@ -3,6 +3,8 @@
 //! Vello's analytic blurred rounded rect (one circular radius) and a Gaussian
 //! blur filter layer over the exact shape (any per-corner radii). A direct draw
 //! ([`crate::direct`]) also computes, with the filter's falloff, what the filter would blur.
+mod wide;
+
 use crate::color;
 use crate::direct::Part;
 use crate::geometry::{self, Radii};
@@ -11,7 +13,7 @@ use crate::prepared::Cached;
 use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-use vello_common::kurbo::{BezPath, Rect, Shape, Vec2};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Vec2};
 use vello_common::peniko::Fill;
 
 /// Paints `n`'s outer or `inset` shadows; returns the number of layers pushed.
@@ -58,6 +60,8 @@ pub(crate) struct How {
     pub widest: (f64, f64),
     /// Outer shadows end at this rect, in scene px.
     pub within: Option<Rect>,
+    /// From scene px to device px.
+    pub camera: Affine,
 }
 
 impl How {
@@ -74,6 +78,33 @@ impl How {
             Some(sigma * std::f64::consts::SQRT_2)
         } else {
             None
+        }
+    }
+
+    /// Paints the blur of `source` with corners `r`, `sigma` being what Vello wants, over `area`,
+    /// which lies in `reach`.
+    fn paint_blur<P: Painter>(
+        self,
+        p: &mut P,
+        area: &BezPath,
+        reach: Rect,
+        (source, r): (Rect, Radii),
+        sigma: f64,
+        invert: bool,
+    ) {
+        if is_even(r) {
+            let radius = geometry::single_radius(r);
+            p.fill_blurred_rounded_rect_in(area, &source, radius, sigma as f32, invert);
+            return;
+        }
+        for part in wide::quarters(source, r, reach, self.camera) {
+            if part.area.width() <= 0.0 || part.area.height() <= 0.0 {
+                continue;
+            }
+            p.push_clip_path(&part.area.to_path(0.1));
+            let radius = part.radius as f32;
+            p.fill_blurred_rounded_rect_in(area, &part.source, radius, sigma as f32, invert);
+            p.pop_clip();
         }
     }
 }
@@ -198,11 +229,9 @@ fn outer<P: Painter>(
             p.fill_path(&path);
         }
     } else if let Some(sigma) = computed {
-        let radius = geometry::single_radius(r);
         let area = how.within.map_or(reach, |within| reach.intersect(within));
         if area.width() > 0.0 && area.height() > 0.0 {
-            let area = area.to_path(0.1);
-            p.fill_blurred_rounded_rect_in(&area, &source, radius, sigma as f32, false);
+            how.paint_blur(p, &area.to_path(0.1), area, (source, r), sigma, false);
         }
     } else {
         layers += 1;
@@ -238,8 +267,7 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how
     let r = geometry::reduced(source, padding_r.map(|c| c.map(|v| (v - spread).max(0.0))));
     let sigma = std_dev(s);
     if let Some(sigma) = how.computed(r, s) {
-        let radius = geometry::single_radius(r);
-        p.fill_blurred_rounded_rect_in(&box_path, &source, radius, sigma as f32, true);
+        how.paint_blur(p, &box_path, padding, (source, r), sigma, true);
         return 0;
     }
     // The padding box minus the (offset) hole, blurred when needed.

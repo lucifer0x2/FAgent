@@ -58,6 +58,8 @@ pub struct View {
     pub direct: bool,
     /// [`EncodeOptions::widest_blur`]; 0 is no limit.
     pub widest_blur: f64,
+    /// [`EncodeOptions::whole_labels`]: for views that are drawn in parts.
+    pub whole_labels: bool,
 }
 
 impl Default for View {
@@ -76,6 +78,7 @@ impl Default for View {
             elide_clips_always: false,
             direct: false,
             widest_blur: 0.0,
+            whole_labels: false,
         }
     }
 }
@@ -140,6 +143,7 @@ impl View {
             elide_clips: self.lod_on() || self.elide_clips_always,
             direct: self.direct && self.lod_on(),
             widest_blur: self.widest_blur,
+            whole_labels: self.whole_labels,
         }
     }
 }
@@ -234,7 +238,11 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
         let mut extent = sheet
             .inflate(reach, reach)
             .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
-        if let Some(scene) = frame.prepared.extent() {
+        let scene = match view.whole_labels {
+            true => frame.prepared.extent_with_labels(&frame.scene.nodes, paint),
+            false => frame.prepared.extent(),
+        };
+        if let Some(scene) = scene {
             extent = extent.union(scene);
         }
         let shown = at.transform_rect_bbox(extent);
