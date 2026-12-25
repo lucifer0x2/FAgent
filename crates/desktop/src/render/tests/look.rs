@@ -356,46 +356,77 @@ fn a_pan_inside_a_clip_keeps_what_many_faint_fills_add_up_to() {
     assert!(most <= 2, "{count} pixels, {most} of 255");
 }
 
-/// Its filter needs more than a layer texture may have.
+/// A filter needs more than a layer texture may have for a wide blur, or is not asked for it.
 #[test]
 fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
     let Some(gpu) = gpu() else { return };
-    let look = json!({"x":40,"y":40,"width":900,"height":500,"fill":"#ffffff",
-        "shadow":[{"x":0,"y":6,"blur":64,"color":"#1d2433"}]});
-    let mut tab = fixture::tab(json!([
-        node("home", None, "page", json!({})),
-        node(
-            "one",
-            Some("home"),
-            "frame",
-            json!({"width":1000,"height":600,"fill":"#ff0000",
-            "layout":{"mode":"free"}})
-        ),
-        node("card", Some("one"), "frame", look),
-    ]));
-    tab.set_pixels_per_point(SCALE.into());
-    fixture::load(&mut tab);
-    tab.camera = Camera {
-        zoom: 8.0,
-        x: -200.0,
-        y: -200.0,
-    };
-    let size = [3840, 1200];
-    let mut window = Window::sized(&gpu, size);
-    window.draw(&mut tab);
-    let red = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 200 && p[1] < 60).count();
-    let first = window.pixels();
-    println!("wide blur: {} red pixels", red(&first));
-    tab.pan(-40.0, 0.0);
-    window.draw(&mut tab);
-    let mut again = Window::sized(&gpu, size);
-    again.draw(&mut tab);
-    let (count, most) = difference(&window.pixels(), &again.pixels());
-    println!("wide blur panned: {count} pixels, {most} of 255");
-    let at = |x: u32, y: u32| first[((y * size[0] + x) * 4) as usize..][..4].to_vec();
-    assert_eq!(at(3000, 1000), [255; 4], "the card");
-    assert!(at(230, 900)[1] < 60, "its shadow {:?}", at(230, 900));
-    assert!(most <= 5, "{count} pixels, {most} of 255");
+    // Device px per scene px, and where the upper left corner of the card is in the window.
+    const DEVICE: f64 = 16.0;
+    const CORNER: (f64, f64) = (240.0, 300.0);
+    for (blur, divides) in [(40.0, true), (64.0, false)] {
+        let look = json!({"x":40,"y":40,"width":900,"height":500,"fill":"#ffffff",
+            "shadow":[{"x":0,"y":6,"blur":blur,"color":"#1d2433"}]});
+        let mut tab = fixture::tab(json!([
+            node("home", None, "page", json!({})),
+            node(
+                "one",
+                Some("home"),
+                "frame",
+                json!({"width":1000,"height":600,"fill":"#ff0000",
+                "layout":{"mode":"free"}})
+            ),
+            node("card", Some("one"), "frame", look),
+        ]));
+        tab.set_pixels_per_point(SCALE.into());
+        fixture::load(&mut tab);
+        let frame = &tab.board().frames[0];
+        let scale = f64::from(SCALE);
+        let place = |frame: f64, corner: f64| corner / scale - (frame + 40.0) * DEVICE / scale;
+        tab.camera = Camera {
+            zoom: DEVICE / scale,
+            x: place(frame.x, CORNER.0),
+            y: place(frame.y, CORNER.1 - f64::from(TOP * SCALE)),
+        };
+        let size = [3840, 1200];
+        let mut window = Window::sized(&gpu, size);
+        window.draw(&mut tab);
+        let divided = window.painter.board.vello.divided;
+        assert_eq!(divided > 0, divides, "blur {blur}: divided {divided} times");
+        let first = window.pixels();
+        let at = |x: u32, y: u32| {
+            let pixel = &first[((y * size[0] + x) * 4) as usize..][..4];
+            [pixel[0], pixel[1], pixel[2]].map(f64::from)
+        };
+        assert_eq!(at(3000, 1000), [255.0; 3], "the card");
+        // Left of the card its shadow is as strong as the Gaussian is there, over the red ground.
+        let sigma = blur / 2.0 * DEVICE;
+        let part = |distance: f64| {
+            let (steps, from) = (2000, -6.0);
+            let dt = (distance / sigma - from) / f64::from(steps);
+            let bell = |i: i32| (-(from + (f64::from(i) + 0.5) * dt).powi(2) / 2.0).exp();
+            (0..steps).map(bell).sum::<f64>() * dt / (2.0 * std::f64::consts::PI).sqrt()
+        };
+        for (x, y) in [(230, 900), (120, 1100), (20, 700)] {
+            let top = CORNER.1 + 6.0 * DEVICE;
+            let shown = part(f64::from(x) + 0.5 - CORNER.0) * part(f64::from(y) + 0.5 - top);
+            let mixed = [(255.0, 29.0), (0.0, 36.0), (0.0, 51.0)]
+                .map(|(ground, shadow)| ground + shown * (shadow - ground));
+            let pixel = at(x, y);
+            println!("blur {blur} at {x}, {y}: {pixel:?}, expected {mixed:.0?}");
+            let near = |(a, b): (f64, f64)| (a - b).abs() <= 12.0;
+            assert!(
+                pixel.into_iter().zip(mixed).all(near),
+                "blur {blur} at {x}, {y}: {pixel:?}, not {mixed:.0?}"
+            );
+        }
+        tab.pan(-40.0, 0.0);
+        window.draw(&mut tab);
+        let mut again = Window::sized(&gpu, size);
+        again.draw(&mut tab);
+        let (count, most) = difference(&window.pixels(), &again.pixels());
+        println!("blur {blur}, panned: {count} pixels, {most} of 255");
+        assert!(most <= 5, "{count} pixels, {most} of 255");
+    }
 }
 
 /// A card with a photo and a shadow so strong that only the filter may draw it.

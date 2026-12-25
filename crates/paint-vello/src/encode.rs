@@ -5,6 +5,7 @@ use crate::cull::Shape;
 use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
 use crate::lod::{self, StandIn};
+use crate::missing::Labels;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
@@ -81,6 +82,10 @@ pub struct EncodeOptions {
     /// Standard deviation in device px beyond which a blur is always computed: its filter would
     /// need larger layers than the renderer can have. 0 is no limit.
     pub widest_blur: f64,
+    /// The labels of what is missing ("MISSING IMAGE") count for culling: they reach out of the
+    /// boxes they are for, and a view that is drawn in parts needs all of them. The web viewer and
+    /// exports, which keep it off, leave out those of boxes that are out of view.
+    pub whole_labels: bool,
 }
 
 impl EncodeOptions {
@@ -168,6 +173,9 @@ pub fn encode_nodes<P: Painter>(
         let band = Band::of(&options, device_scale);
         prepared.plans.get(nodes, prepared, resources, band)
     });
+    let labels = (options.direct || options.whole_labels)
+        .then(|| prepared.missing.labels(nodes, prepared, resources))
+        .flatten();
     let mut e = Encoder {
         nodes,
         prepared,
@@ -178,6 +186,7 @@ pub fn encode_nodes<P: Painter>(
         stats: EncodeStats::default(),
         seen: Seen::new(options.viewport, camera, device_scale),
         plan,
+        labels,
         cut: Vec::new(),
     };
     p.set_transform(camera);
@@ -198,6 +207,8 @@ struct Encoder<'a> {
     seen: Seen,
     /// With [`EncodeOptions::direct`].
     plan: Option<Arc<Plan>>,
+    /// With it or [`EncodeOptions::whole_labels`], when something is missing.
+    labels: Option<Arc<Labels>>,
     /// The clipping nodes around the current one that have no layer, outermost first: their
     /// shapes cut each part on its own.
     cut: Vec<(usize, Shape)>,
@@ -211,7 +222,11 @@ impl Encoder<'_> {
             return;
         }
         if let Some(view) = self.options.viewport {
-            if !cull::visible(self.prepared.extents[i], self.camera, view) {
+            let extent = match &self.labels {
+                Some(labels) if self.options.whole_labels => labels.extents[i],
+                _ => self.prepared.extents[i],
+            };
+            if !cull::visible(extent, self.camera, view) {
                 self.stats.culled += 1;
                 return;
             }
@@ -290,7 +305,11 @@ impl Encoder<'_> {
             self.stats.visited += 1;
             self.stats.groups += 1;
             if let Some(view) = self.options.viewport {
-                if !groups.visible(g, self.camera, view) {
+                let around = match &self.labels {
+                    Some(labels) if self.options.whole_labels => &labels.groups,
+                    _ => groups,
+                };
+                if !around.visible(g, self.camera, view) {
                     self.stats.culled += 1;
                     continue;
                 }

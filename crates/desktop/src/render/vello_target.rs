@@ -32,6 +32,9 @@ pub struct VelloTarget {
     unneeded: u32,
     /// [`COVERAGE_MAX`].
     pub(super) coverage_max: usize,
+    /// How often a view was divided.
+    #[cfg(test)]
+    pub(super) divided: usize,
 }
 
 /// Minimum side of `vello_gpu`'s intermediate layer textures (its default is 512, which
@@ -106,6 +109,8 @@ impl VelloTarget {
             layers_needed: 0,
             unneeded: 0,
             coverage_max: COVERAGE_MAX,
+            #[cfg(test)]
+            divided: 0,
         };
         target.set_strip_threads(super::threads::count());
         target
@@ -316,6 +321,10 @@ impl VelloTarget {
         view: &View,
         at: Option<(i32, i32)>,
     ) -> Result<(), Failure> {
+        #[cfg(test)]
+        {
+            self.divided += 1;
+        }
         let (mut first, mut second) = (*view, *view);
         let (mut x, mut y) = at.unwrap_or_default();
         if view.width > view.height {

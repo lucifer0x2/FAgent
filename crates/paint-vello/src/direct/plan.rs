@@ -1,18 +1,18 @@
 //! What a scene can do without layers at one band of scales, found by walking it as the encoder
 //! does.
-use super::edge::{self, is_empty, Edge, Part};
-use super::{blur, ink, is_missing, Band};
+use super::edge::{self, Edge};
+use super::part::{is_empty, Part};
+use super::sweep::{GaveUp, Work};
+use super::{blur, glyphs, ink, Band};
 use crate::cull::Shape;
 use crate::encode::overlaps;
+use crate::missing::is_missing;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::{color, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::{Paint, SceneNode};
+use std::collections::BTreeSet;
 use vello_common::kurbo::Rect;
-
-/// How far a pixel may be from the layered drawing in all, in 255ths: the project's pixel
-/// comparisons count those that are further.
-const MOST: f64 = 8.0;
 
 /// The side of a device pixel, with a quarter for the renderer's own tolerance.
 const PIXEL: f64 = 1.25;
@@ -26,6 +26,8 @@ pub(crate) struct Plan {
     layers: Vec<bool>,
     /// Nodes whose shadows are computed.
     computed: Vec<bool>,
+    /// Texts that a clip cuts in a layer of their own.
+    apart: Vec<bool>,
 }
 
 impl Plan {
@@ -35,11 +37,13 @@ impl Plan {
         resources: &mut Resources,
         band: Band,
     ) -> Self {
+        let mut work = Work::new();
         let errors = blur::choose(
             nodes,
             |i| lod::paints(&nodes[i]),
             |i| prepared.cached(i, &nodes[i]).get().shadows.to_vec(),
             band,
+            &mut work,
         );
         let mut walk = Walk {
             nodes,
@@ -50,11 +54,14 @@ impl Plan {
             around: Vec::new(),
             errors: &errors,
             layers: vec![false; nodes.len()],
-            overlap: Vec::new(),
+            apart: vec![false; nodes.len()],
+            overlap: BTreeSet::new(),
+            work,
         };
         walk.roots();
         Self {
             layers: walk.layers,
+            apart: walk.apart,
             computed: errors.iter().map(Option::is_some).collect(),
         }
     }
@@ -67,8 +74,12 @@ impl Plan {
         self.computed[i]
     }
 
+    pub fn cuts_apart(&self, i: usize) -> bool {
+        self.apart[i]
+    }
+
     pub fn heap_bytes(&self) -> usize {
-        self.layers.capacity() + self.computed.capacity()
+        self.layers.capacity() + self.computed.capacity() + self.apart.capacity()
     }
 }
 
@@ -85,8 +96,11 @@ struct Walk<'a> {
     around: Vec<Shape>,
     /// What keeps its layer. Also asked for, so that a walk can be repeated.
     layers: Vec<bool>,
+    /// [`Plan::apart`].
+    apart: Vec<bool>,
     /// Clips that need a layer because of others they overlap.
-    overlap: Vec<usize>,
+    overlap: BTreeSet<usize>,
+    work: Work,
 }
 
 impl Walk<'_> {
@@ -97,13 +111,17 @@ impl Walk<'_> {
         for _ in 0..WALKS {
             let mut parts = Vec::new();
             for &root in &prepared.roots {
-                parts.extend(self.node(root, 0));
+                self.node(root, 0, &mut parts);
             }
             self.settle(&parts);
+            // Without an answer to everything none is safe.
+            if self.work.is_over() {
+                break;
+            }
             if self.overlap.is_empty() {
                 return;
             }
-            for clip in self.overlap.drain(..) {
+            for clip in std::mem::take(&mut self.overlap) {
                 self.layers[clip] = true;
             }
         }
@@ -113,60 +131,85 @@ impl Walk<'_> {
     /// How far `parts`, which nothing around them cuts one by one, are off. Clips that overlap
     /// are each fine on their own; if they are not together, they get their layers.
     fn settle(&mut self, parts: &[Part]) -> f64 {
-        let (error, clips) = edge::overlapping(parts, self.pixel, MOST);
+        self.work.ask();
+        let (error, clips) = edge::overlapping(parts, self.pixel, &mut self.work);
         self.overlap.extend(clips);
         error
     }
 
-    /// `parts` in a layer of their own, drawn with `alpha`.
-    fn layer(&mut self, parts: &[Part], alpha: f64) -> Option<Part> {
-        let error = self.settle(parts);
-        let layer = whole(parts, alpha)?;
-        Some(Part { error, ..layer })
+    /// Makes the parts from `start` on one, in a layer of its own that is drawn with `alpha`.
+    fn layer(&mut self, parts: &mut Vec<Part>, start: usize, alpha: f64) {
+        let error = self.settle(&parts[start..]);
+        let layer = whole(&parts[start..], alpha);
+        parts.truncate(start);
+        parts.extend(layer.map(|layer| Part { error, ..layer }));
     }
 
-    /// What node `i` draws into the layer around it, in order.
-    fn node(&mut self, i: usize, depth: usize) -> Vec<Part> {
+    /// Appends what node `i` draws into the layer around it, in order.
+    fn node(&mut self, i: usize, depth: usize, parts: &mut Vec<Part>) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
         if depth > MAX_DEPTH || !lod::paints(n) {
-            return Vec::new();
+            return;
         }
         let lod = &prepared.lod;
         if f64::from(lod.longest(i)) * self.band.lod_scale < self.band.collapse {
             let [x0, y0, x1, y1] = lod.rect(i).map(f64::from);
             let alpha = f64::from(lod.premul(i)[3]);
-            return vec![Part::filled(Rect::new(x0, y0, x1, y1), 0.0, alpha)];
+            parts.push(Part::filled(Rect::new(x0, y0, x1, y1), 0.0, alpha));
+            return;
         }
-        let mut parts = Vec::new();
-        self.shadows(i, false, &mut parts);
-        self.own(i, &mut parts);
-        self.shadows(i, true, &mut parts);
-        self.children(i, depth, &mut parts);
-        self.strokes(i, &mut parts);
+        let start = parts.len();
+        self.shadows(i, false, parts);
+        self.own(i, parts);
+        self.shadows(i, true, parts);
+        self.children(i, depth, parts);
+        self.strokes(i, parts);
         let fill = prepared.cached(i, n).get().fill;
         if n.opacity < 1.0 && overlaps(nodes, prepared, i, fill) {
-            return self
-                .layer(&parts, f64::from(n.opacity))
-                .into_iter()
-                .collect();
+            self.layer(parts, start, f64::from(n.opacity));
         }
-        parts
     }
 
-    /// What text node `n` covers. Outlines are only measured where it matters: the walk also comes
-    /// by texts that are not drawn.
-    fn text(&mut self, n: &SceneNode) -> Rect {
-        let ink = ink(n);
-        let size = f64::from(n.font_size);
-        let room = ink.inflate(size, size);
-        let font = n.font_id.as_ref();
-        match font.and_then(|id| self.resources.fonts.get_mut(id)) {
-            Some(font) if !self.around.iter().all(|clip| clip.holds(room)) => {
-                ink.union(text::extent(n, font))
-            }
-            _ => ink,
+    /// What text node `i` draws. Outlines are only measured where it matters: the walk also comes by
+    /// texts that are not drawn.
+    fn text(&mut self, i: usize, parts: &mut Vec<Part>) {
+        let n = &self.nodes[i];
+        let (mut area, size) = (ink(n), f64::from(n.font_size));
+        if self.work.is_over() {
+            // Every clip keeps its layer.
+            parts.push(Part::solid(area, 1.0));
+            return;
         }
+        let room = area.inflate(size, size);
+        let font = n.font_id.as_ref();
+        let font = font.and_then(|id| self.resources.fonts.get_mut(id));
+        let mut lines = 1 + usize::from(n.decoration.is_some());
+        if let Some(font) = font.filter(|_| !self.around.iter().all(|clip| clip.holds(room))) {
+            let glyphs = n.lines.iter().map(|line| line.text.len()).sum::<usize>();
+            // Shaping, if it was not drawn yet.
+            let _ = self.work.spend(100 * glyphs);
+            let measured = text::extent(n, font);
+            area = area.union(measured);
+            let near = measured.inflate(self.pixel, self.pixel);
+            let cut: Vec<Shape> = self
+                .around
+                .iter()
+                .filter(|c| !c.holds(near))
+                .copied()
+                .collect();
+            if !cut.is_empty() {
+                self.work.ask();
+                let (pixel, work) = (self.pixel, &mut self.work);
+                // One part in its layer.
+                self.apart[i] = lines > 1
+                    || glyphs::meet_at_an_edge(n, font, &cut, pixel, work).unwrap_or(true);
+                if self.apart[i] {
+                    lines = 1;
+                }
+            }
+        }
+        parts.extend(std::iter::repeat_n(Part::solid(area, 1.0), lines));
     }
 
     fn own(&mut self, i: usize, parts: &mut Vec<Part>) {
@@ -180,11 +223,7 @@ impl Walk<'_> {
                 parts.extend(label);
                 return;
             }
-            let all = Part::solid(self.text(n), 1.0);
-            parts.push(all);
-            if n.decoration.is_some() {
-                parts.push(all);
-            }
+            self.text(i, parts);
             return;
         }
         let lookup = self.prepared.cached(i, n);
@@ -270,35 +309,39 @@ impl Walk<'_> {
         if clips {
             self.around.push(shape);
         }
-        let mut inner = Vec::new();
+        let start = parts.len();
         match prepared.groups.top(i, kids.len()) {
-            Some(top) => self.groups(kids, top, depth, &mut inner),
+            Some(top) => self.groups(kids, top, depth, parts),
             None => {
                 for &k in kids {
-                    inner.extend(self.node(k, depth + 1));
+                    self.node(k, depth + 1, parts);
                 }
             }
         }
         if !clips {
-            parts.extend(inner);
             return;
         }
         self.around.pop();
-        let edge = if self.layers[i] {
-            None
-        } else {
-            self.without_layer(&shape, &inner)
+        let edge = match self.layers[i] {
+            true => None,
+            false => self.without_layer(&shape, &parts[start..]),
         };
         let Some(edge) = edge else {
             self.layers[i] = true;
-            let layer = self.layer(&inner, 1.0);
-            parts.extend(layer.map(|layer| Part {
-                area: layer.area.intersect(shape.bounds()),
-                ..layer
-            }));
+            self.layer(parts, start, 1.0);
+            for layer in &mut parts[start..] {
+                layer.area = layer.area.intersect(shape.bounds());
+            }
             return;
         };
-        parts.extend(inner.into_iter().filter_map(|part| part.cut(&shape, i)));
+        let mut kept = start;
+        for at in start..parts.len() {
+            if let Some(part) = parts[at].cut(&shape, i) {
+                parts[kept] = part;
+                kept += 1;
+            }
+        }
+        parts.truncate(kept);
         parts.extend(edge::marks(&shape, i, &edge));
     }
 
@@ -318,7 +361,7 @@ impl Walk<'_> {
             let span = groups.span(g);
             if span.leaf {
                 for &k in &kids[span.range()] {
-                    parts.extend(self.node(k, depth + 1));
+                    self.node(k, depth + 1, parts);
                 }
             } else {
                 self.groups(kids, span.range(), depth, parts);
@@ -326,11 +369,19 @@ impl Walk<'_> {
         }
     }
 
-    /// The edge of `shape` when it cuts `parts` one by one; `None` when that may show.
-    fn without_layer(&self, shape: &Shape, parts: &[Part]) -> Option<Edge> {
-        let edge = edge::error(shape, parts, self.pixel);
-        let fits = edge.total <= MOST && edge::anywhere(parts, self.pixel) <= MOST;
-        fits.then_some(edge)
+    /// The edge of `shape` when it cuts `parts` one by one; `None` when that may show, or when
+    /// finding out takes too long.
+    fn without_layer(&mut self, shape: &Shape, parts: &[Part]) -> Option<Edge> {
+        self.work.ask();
+        let (pixel, work) = (self.pixel, &mut self.work);
+        let mut edge = || -> Result<Option<Edge>, GaveUp> {
+            let edge = edge::error(shape, parts, pixel, work)?;
+            Ok(match edge {
+                Some(edge) if edge::fits(parts, pixel, work)? => Some(edge),
+                _ => None,
+            })
+        };
+        edge().unwrap_or(None)
     }
 }
 

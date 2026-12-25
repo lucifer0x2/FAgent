@@ -161,16 +161,23 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
   its own fill, or a card with its photo end at or cross the same edge. A blur keeps its filter when
-  it is narrow, strong, or on uneven corners. Plans take 1 to 3 ms per band for a view of 20 to 240
-  frames, once. Placeholders of missing fonts and images count, so there is another plan once those
-  have arrived.
+  it is narrow, strong, or on uneven corners. A text whose letters or lines share a pixel at such an
+  edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
+  is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
+  another plan once those have arrived.
+- **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
+  view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
+  which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and
+  what is not found out by then keeps its layer or filter.
 - **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
   parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
   without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
   4K) and is released with the board's texture.
 - **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
   limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
-  to 256 px, and a blur too wide even for that is computed. A draw that fails for another reason is
+  to 256 px, and a blur too wide even for that is computed, with layers as well as without: the four
+  quarters of a box each with the radius of their corner. The label of a missing image is wider than
+  the image, and counts for culling on the desktop, so that halves and strips have all of it. A draw that fails for another reason is
   not taken for the board; the next frame tries again. Layer textures of more than 128 MiB are freed
   after 30 frames that did not need them, and hiding the window frees all that scenes made the
   renderer allocate. Images stay.
