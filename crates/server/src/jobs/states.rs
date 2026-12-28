@@ -42,6 +42,10 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         let painted = node.get("vector").is_some();
         let boxed = |key: &str| matches!(key, "fill" | "stroke" | "shadow" | "radius");
         for (key, value) in overrides.iter().filter(|(key, _)| !(painted && boxed(key))) {
+            if key == "fill" {
+                // A state fill replaces every resting one, as a state stroke does.
+                node.as_object_mut().unwrap().remove("extraFills");
+            }
             if key == "stroke" {
                 // A state stroke (object or list) replaces every resting stroke, through the
                 // layout's scene rules. Validation rejects a value that does not read.

@@ -1,6 +1,5 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
 //! fill, text/image/vector, inset shadows, children (clipped when `clip`), then stroke.
-use crate::color;
 use crate::cull::Shape;
 use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
@@ -11,16 +10,17 @@ use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::{self, Shadows};
-use crate::vector::Vector;
 use crate::{cull, image, stroke, text};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
-use vello_common::peniko::Color;
 
 mod cuts;
+mod group;
 use cuts::Held;
+pub(crate) use group::overlaps;
+use group::Group;
 
 /// The parts of a scene-3 document the painter reads; other fields are ignored.
 #[derive(Clone, Debug, Deserialize)]
@@ -257,20 +257,9 @@ impl Encoder<'_> {
         // One cache lookup per drawn node, shared by `overlaps` and `contents`.
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
-        // Group opacity needs an isolated layer only when parts can overlap.
-        if a < 1.0 && overlaps(nodes, self.prepared, i, c.fill) {
-            // The clips around it cut it as one.
-            let held = self.cut(p, i, true, |e| e.extent(i));
-            let around = std::mem::take(&mut self.cut);
-            self.stats.layers += 1;
-            self.stats.opacity_layers += 1;
-            p.push_opacity_layer(a);
-            self.contents(p, i, c, 1.0, depth);
-            p.pop_layer();
-            self.cut = around;
-            held.end(p);
-        } else {
-            self.contents(p, i, c, a, depth);
+        match Group::of(self, i, c, a) {
+            Some(group) => self.grouped(p, i, c, group, depth),
+            None => self.contents(p, i, c, a, depth),
         }
     }
 
@@ -351,7 +340,7 @@ impl Encoder<'_> {
         }
         // A container without a look of its own has nothing to cut here.
         let paints = matches!(n.kind.as_str(), "text" | "image" | "vector")
-            || color::visible(&n.fill, c.fill)
+            || c.fills().any(|fill| fill.is_visible())
             || n.shadow.iter().any(|s| s.inset);
         let held = match paints {
             true => self.cut_own(p, i),
@@ -359,7 +348,7 @@ impl Encoder<'_> {
         };
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
-            if let Some((paint, at)) = color::fill(&n.fill, c.fill, c.stops, b, alpha) {
+            for (paint, at) in c.fills().filter_map(|fill| fill.brush(b, alpha)) {
                 p.set_paint(paint);
                 p.set_paint_transform(at);
                 p.fill_path(c.path());
@@ -419,30 +408,4 @@ impl Encoder<'_> {
         self.stats.placeholders += 1;
         image::placeholder(p, n, alpha);
     }
-}
-
-/// Whether node `i` (cached solid fill `fill`) paints two or more units that can overlap. Stops
-/// at the second visible child, so a wide parent is not scanned whole.
-pub(crate) fn overlaps(
-    nodes: &[SceneNode],
-    prepared: &Prepared,
-    i: usize,
-    fill: Option<Color>,
-) -> bool {
-    let n = &nodes[i];
-    let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
-    let units = usize::from(own)
-        + prepared.vectors.get(i).map_or(0, Vector::count)
-        + usize::from(n.kind == "text" && n.lines.len() > 1)
-        + usize::from(n.decoration.is_some())
-        + stroke::painted(n)
-        + n.shadow.len();
-    units >= 2
-        || units
-            + prepared.children[i]
-                .iter()
-                .filter(|&&c| !nodes[c].hidden)
-                .take(2 - units)
-                .count()
-            >= 2
 }

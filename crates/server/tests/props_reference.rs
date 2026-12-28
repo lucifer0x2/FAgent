@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use support::{design, Server};
 
 /// `props.md` and the resources it sends keys to.
-const PROPS: [&str; 4] = [
+const PROPS: [&str; 5] = [
     "skill://fagent/props.md",
+    "skill://fagent/effects.md",
     "skill://fagent/instances.md",
     "skill://fagent/animations.md",
     "skill://fagent/states.md",

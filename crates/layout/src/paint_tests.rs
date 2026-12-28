@@ -177,3 +177,22 @@ fn css_shorthand_expands_one_to_four_values_for_radius_and_stroke() {
         "hard stops keep order"
     );
 }
+
+#[test]
+fn extra_fills_are_in_a_scene_only_when_there_are_some() {
+    let i = input(json!({"fill":{"type":"linear","stops":[[0,"#fff"],[1,"#0000"]]}}));
+    let LayoutStep::Ready { mut scene } = compute(&i, &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    let wire = serde_json::to_value(&scene).unwrap();
+    assert!(wire["nodes"][0].get("extraFills").is_none());
+    let node = &mut scene.nodes[0];
+    assert_eq!(node.fills().count(), 1);
+    node.extra_fills = vec!["#0003".into(), node.fill.clone()];
+    let stops: Vec<_> = node.fills().map(|fill| fill.stops().len()).collect();
+    assert_eq!(stops, [2, 0, 2], "bottom first");
+    let wire = serde_json::to_value(&scene).unwrap();
+    assert_eq!(wire["nodes"][0]["extraFills"][0], "#0003");
+    let read: Scene = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.nodes[0].extra_fills.len(), 2);
+}

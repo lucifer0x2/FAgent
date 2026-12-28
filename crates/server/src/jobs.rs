@@ -21,6 +21,7 @@ mod shared;
 mod states;
 mod stop;
 mod subtree;
+mod undrawn;
 mod wait;
 use crate::{
     error::{ApiError, Result},

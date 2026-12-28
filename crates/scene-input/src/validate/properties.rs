@@ -1,10 +1,10 @@
 use super::{
     animations::check_animations,
     links::check_links,
+    look::look,
     missing,
     prop_keys::{check_instance_of, check_keys, check_required},
     scope::Resolver,
-    stroke::validate_stroke,
     structural::placed,
     values::*,
 };
@@ -60,6 +60,13 @@ impl Resolver<'_> {
             super::vector::stroke(stroke, "props.stroke")?;
         }
         for (k, v) in p {
+            if vector && k == "stroke" {
+                continue;
+            }
+            if let Some(look) = look(k) {
+                (look.check)(v, &n.kind)?;
+                continue;
+            }
             match k.as_str() {
                 "name" => {
                     if v.as_str().is_none_or(|s| s.len() > 256) {
@@ -70,17 +77,10 @@ impl Resolver<'_> {
                     }
                 }
                 "x" | "y" => number(v, -100_000., 100_000., k)?,
-                "radius" => super::quad::radius(v)?,
                 "fontSize" | "lineHeight" => number(v, 1., 10000., k)?,
                 "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform"
                 | "maxLines" | "textOverflow" => super::text_props::text_property(k, v)?,
-                "opacity" => number(v, 0., 1., k)?,
-                "fill" if vector => super::vector::fill(v)?,
-                "fill" => super::paint::paint(v, &n.kind)?,
-                "shadow" => super::shadow::shadow(v)?,
                 "exportSettings" => crate::check_export_settings(v, "exportSettings")?,
-                "stroke" if vector => {}
-                "stroke" => validate_stroke(v)?,
                 "path" => super::vector::path(v, !by_instance())?,
                 "viewBox" => super::vector::view_box(v)?,
                 "fillRule" => super::vector::fill_rule(v, "props.fillRule")?,

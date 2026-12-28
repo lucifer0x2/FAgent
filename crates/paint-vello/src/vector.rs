@@ -3,6 +3,7 @@
 use crate::color;
 use crate::lines::{Drawn, Kept};
 use crate::lod::{self, Premul};
+use crate::paint::gradient;
 use crate::painter::Painter;
 use fagent_layout::{
     FillRule, Gradient, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin, VectorFill,
@@ -132,7 +133,7 @@ impl Vector {
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
         for piece in &self.pieces {
-            let gradient = match piece.color {
+            let over_box = match piece.color {
                 Some(own) => {
                     let Some(own) = color::solid_color(Some(own), alpha) else {
                         continue;
@@ -142,7 +143,7 @@ impl Vector {
                 }
                 None => {
                     let paint = self.gradient.as_ref().and_then(|(all, stops)| {
-                        color::gradient(all, stops, bounds, alpha * piece.opacity)
+                        gradient::brush(all, stops, bounds, alpha * piece.opacity)
                     });
                     let Some((paint, placed)) = paint else {
                         continue;
@@ -161,7 +162,7 @@ impl Vector {
             if piece.even_odd {
                 p.set_fill_rule(Fill::NonZero);
             }
-            if gradient {
+            if over_box {
                 p.reset_paint_transform();
             }
         }
@@ -203,7 +204,7 @@ impl Vector {
     fn color(&self, piece: &Piece) -> Option<Color> {
         piece.color.or_else(|| {
             let (_, stops) = self.gradient.as_ref()?;
-            Some(lod::mean(stops)?.multiply_alpha(piece.opacity))
+            Some(gradient::mean(stops)?.multiply_alpha(piece.opacity))
         })
     }
 }
@@ -253,8 +254,11 @@ fn visible(color: &str, opacity: f32) -> Option<Color> {
 }
 
 fn stops(gradient: &Gradient) -> Vec<Option<Color>> {
-    let (Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. }) = gradient;
-    stops.iter().map(|(_, c)| color::parse(c)).collect()
+    gradient
+        .stops()
+        .iter()
+        .map(|(_, c)| color::parse(c))
+        .collect()
 }
 
 /// What is made of a path.

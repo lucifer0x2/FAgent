@@ -6,7 +6,7 @@ use std::sync::Arc;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::{Fill, FontData};
+use vello_common::peniko::{BlendMode, Fill, FontData};
 
 /// One shaped line for a backend glyph pipeline: `transform` maps the line origin
 /// (CSS px, y down) to device px; glyph positions are CSS px from that origin.
@@ -56,6 +56,10 @@ pub trait Painter {
         self.pop_layer();
     }
     fn push_opacity_layer(&mut self, opacity: f32);
+    /// Contents until the matching `pop_layer` are one picture, at `opacity`, that `blend` puts on
+    /// what the layer around it has so far. A mode that takes something away from what is there,
+    /// such as `Compose::DestIn`, needs a layer around it that ends where it does.
+    fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32);
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
     fn pop_layer(&mut self);
@@ -135,6 +139,9 @@ macro_rules! vello_painter {
             }
             fn push_opacity_layer(&mut self, opacity: f32) {
                 <$ty>::push_opacity_layer(self, opacity);
+            }
+            fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
+                <$ty>::push_layer(self, None, Some(blend), Some(opacity), None, None);
             }
             fn push_filter_layer(&mut self, filter: Filter) {
                 <$ty>::push_filter_layer(self, filter);

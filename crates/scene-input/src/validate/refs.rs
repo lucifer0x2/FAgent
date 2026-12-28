@@ -1,4 +1,4 @@
-use super::{missing, scope::Resolver, values::*, Candidate};
+use super::{look::look, missing, scope::Resolver, values::*, Candidate};
 use crate::{error::*, model::*};
 use serde_json::{Map, Value};
 impl Resolver<'_> {
@@ -103,23 +103,13 @@ impl Resolver<'_> {
             if k == "responsive" {
                 self.resolve_responsive(v)?;
             }
-            if k == "stroke" {
-                match vector {
-                    true => self.resolve_vector_stroke(v, "props.stroke")?,
-                    false => self.resolve_stroke(v)?,
-                }
-            }
             if k == "path" && vector {
                 self.resolve_path(v)?;
             }
-            if k == "fill" && !(vector && super::vector::is_none(v)) {
-                *v = self.resolve_paint(v)?;
-            }
-            if k == "radius" {
-                self.resolve_quad(v, "dimension", "radius")?;
-            }
-            if k == "shadow" {
-                self.resolve_shadow(v)?;
+            if k == "stroke" && vector {
+                self.resolve_vector_stroke(v, "props.stroke")?;
+            } else if let Some(look) = look(k) {
+                (look.resolve)(self, v, &node.kind)?;
             }
             if k == "animations" {
                 self.resolve_animations(v)?;
@@ -168,7 +158,7 @@ fn expected_kind(key: &str) -> Option<&'static str> {
     match key {
         "width" | "height" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight" | "fontSize"
         | "lineHeight" => Some("dimension"),
-        "x" | "y" | "opacity" | "fontWeight" | "letterSpacing" => Some("number"),
+        "x" | "y" | "fontWeight" | "letterSpacing" => Some("number"),
         _ => None,
     }
 }

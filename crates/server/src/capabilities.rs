@@ -175,7 +175,11 @@ mod tests {
             .unwrap()
             .contains("overrideKeys"));
         assert_eq!(facts("states")["svg"], "supported");
-        let svg_export = include_str!("jobs/export_svg.rs");
+        let svg_export = [
+            include_str!("jobs/export_svg.rs"),
+            include_str!("jobs/undrawn.rs"),
+        ]
+        .concat();
         for (prop, diagnostic) in [
             ("stroke", "SVG_STROKE_NOT_EXPORTED"),
             ("shadow", "SVG_SHADOW_NOT_EXPORTED"),

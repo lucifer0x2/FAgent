@@ -8,7 +8,7 @@ use std::sync::Arc;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::Fill;
+use vello_common::peniko::{BlendMode, Fill};
 
 /// How text glyphs reach the GPU scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,6 +71,9 @@ impl Painter for GpuPainter<'_> {
     }
     fn push_opacity_layer(&mut self, opacity: f32) {
         self.scene.push_opacity_layer(opacity);
+    }
+    fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
+        Painter::push_blend_layer(self.scene, blend, opacity);
     }
     fn push_filter_layer(&mut self, filter: Filter) {
         self.scene.push_filter_layer(filter);

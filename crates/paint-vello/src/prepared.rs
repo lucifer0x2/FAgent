@@ -6,10 +6,11 @@ use crate::direct::Plans;
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::missing::Missing;
+use crate::paint::{self, Parsed};
 use crate::resources::Resources;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
-use fagent_layout::{Paint, SceneNode};
+use fagent_layout::SceneNode;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use vello_common::kurbo::{BezPath, Rect};
@@ -39,7 +40,8 @@ pub struct Prepared {
     pub(crate) extents: Vec<Rect>,
     paints: Vec<NodePaint>,
     /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
-    /// then one color per shadow, then one per gradient stop (only with a gradient fill).
+    /// then one color per shadow, then one per gradient stop (only with a gradient fill), then
+    /// those of the `extraFills` ([`paint::colors`]).
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
@@ -63,28 +65,32 @@ struct NodePaint {
     /// Run counts (saturating: a count that does not fit never matches its run
     /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
-    stops: u16,
+    /// Gradient stops of `fill` and all colors of the extra fills.
+    paints: u16,
     strokes: u8,
 }
 
 impl NodePaint {
     fn counts(&self) -> (usize, usize, usize) {
-        (self.strokes.into(), self.shadows.into(), self.stops.into())
+        (self.strokes.into(), self.shadows.into(), self.paints.into())
     }
 }
 
 fn counts(n: &SceneNode) -> (usize, usize, usize) {
-    (n.strokes().count(), n.shadow.len(), stops(&n.fill).len())
+    let extra = n.extra_fills.iter().map(|fill| paint::colors(fill).count());
+    let paints = n.fill.stops().len() + extra.sum::<usize>();
+    (n.strokes().count(), n.shadow.len(), paints)
 }
 
-/// Appends `n`'s run: 4 colors per stroke, the shadow colors, then the gradient stop
-/// colors.
+/// Appends `n`'s run: 4 colors per stroke, the shadow colors, the gradient stop colors, then
+/// the colors of the extra fills.
 fn parse_run(n: &SceneNode, colors: &mut Vec<Option<Color>>) {
     for s in n.strokes() {
         colors.extend(s.color.iter().map(|c| color::parse(c)));
     }
     colors.extend(n.shadow.iter().map(|s| color::parse(&s.color)));
-    colors.extend(stops(&n.fill).iter().map(|(_, c)| color::parse(c)));
+    colors.extend(n.fill.stops().iter().map(|(_, c)| color::parse(c)));
+    colors.extend(n.extra_fills.iter().flat_map(paint::colors));
 }
 
 /// [`geometry::node_path`] shrunk to fit (it grows its buffer by doubling).
@@ -105,6 +111,8 @@ pub(crate) struct Cached<'a> {
     pub shadows: &'a [Option<Color>],
     /// Parallel to the gradient fill's stops; empty for a solid fill.
     pub stops: &'a [Option<Color>],
+    /// [`paint::colors`] of the extra fills, one after the other.
+    extra: &'a [Option<Color>],
     path: &'a OnceLock<BezPath>,
 }
 
@@ -118,15 +126,37 @@ impl<'a> Cached<'a> {
         path: &'a OnceLock<BezPath>,
     ) -> Self {
         let (strokes, rest) = run.split_at(4 * strokes);
-        let (shadows, stops) = rest.split_at(shadows);
+        let (shadows, rest) = rest.split_at(shadows);
+        let (stops, extra) = rest.split_at(n.fill.stops().len());
         Cached {
             node: n,
             fill,
             strokes,
             shadows,
             stops,
+            extra,
             path,
         }
+    }
+
+    /// The bottom fill.
+    pub fn fill(&self) -> Parsed<'a> {
+        Parsed {
+            paint: &self.node.fill,
+            solid: self.fill,
+            stops: self.stops,
+        }
+    }
+
+    /// Every fill, bottom first.
+    pub fn fills(&self) -> impl Iterator<Item = Parsed<'a>> {
+        let mut rest = self.extra;
+        let extra = self.node.extra_fills.iter().map(move |fill| {
+            let (fill, after) = Parsed::split(fill, rest);
+            rest = after;
+            fill
+        });
+        std::iter::once(self.fill()).chain(extra)
     }
 
     /// The node's rounded box in scene px.
@@ -163,16 +193,6 @@ impl Lookup<'_> {
                 Cached::split(node, *fill, colors, (strokes, shadows), path)
             }
         }
-    }
-}
-
-fn stops(fill: &Paint) -> &[(f32, String)] {
-    match fill {
-        Paint::Gradient(
-            fagent_layout::Gradient::Linear { stops, .. }
-            | fagent_layout::Gradient::Radial { stops, .. },
-        ) => stops,
-        Paint::Solid(_) => &[],
     }
 }
 
@@ -217,12 +237,12 @@ impl Prepared {
             .map(|n| {
                 let at = u32::try_from(colors.len()).expect("under 2^32 cached colors");
                 parse_run(n, &mut colors);
-                let (strokes, shadows, stops) = counts(n);
+                let (strokes, shadows, paints) = counts(n);
                 NodePaint {
                     fill: color::parse(n.fill.as_solid()),
                     at,
                     shadows: u8::try_from(shadows).unwrap_or(u8::MAX),
-                    stops: u16::try_from(stops).unwrap_or(u16::MAX),
+                    paints: u16::try_from(paints).unwrap_or(u16::MAX),
                     strokes: u8::try_from(strokes).unwrap_or(u8::MAX),
                 }
             })
@@ -273,8 +293,8 @@ impl Prepared {
     /// `n` is the node the run was parsed from (see [`Prepared`]).
     fn hit<'a>(&'a self, i: usize, n: &'a SceneNode) -> Option<Cached<'a>> {
         let p = &self.paints[i];
-        let (strokes, shadows, stops) = counts(n);
-        if p.counts() != (strokes, shadows, stops) {
+        let (strokes, shadows, paints) = counts(n);
+        if p.counts() != (strokes, shadows, paints) {
             return None;
         }
         let at = p.at as usize;
@@ -283,7 +303,7 @@ impl Prepared {
             .get(i + 1)
             .map_or(self.colors.len(), |q| q.at as usize);
         let run = &self.colors[at..end];
-        (run.len() == 4 * strokes + shadows + stops)
+        (run.len() == 4 * strokes + shadows + paints)
             .then(|| Cached::split(n, p.fill, run, (strokes, shadows), &self.paths[i]))
     }
 

@@ -11,7 +11,7 @@ use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::vector::Vector;
 use crate::{color, geometry, image, lod, shadow, stroke, text};
-use fagent_layout::{Paint, SceneNode};
+use fagent_layout::SceneNode;
 use std::collections::BTreeSet;
 use vello_common::kurbo::Rect;
 
@@ -163,8 +163,8 @@ impl Walk<'_> {
         }
         let start = parts.len();
         let all = alpha * f64::from(n.opacity);
-        let fill = prepared.cached(i, n).get().fill;
-        let layer = all < 1.0 && overlaps(nodes, prepared, i, fill);
+        let lookup = prepared.cached(i, n);
+        let layer = all < 1.0 && overlaps(nodes, prepared, i, lookup.get());
         let alpha = if layer { 1.0 } else { all };
         self.shadows(i, false, alpha, parts);
         self.own(i, alpha, parts);
@@ -264,19 +264,11 @@ impl Walk<'_> {
         }
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
-        if color::visible(&n.fill, c.fill) {
-            let fill = match &n.fill {
-                Paint::Solid(_) => c.fill.map_or(0.0, color::alpha),
-                Paint::Gradient(_) => {
-                    let alphas = c.stops.iter().flatten().map(|c| color::alpha(*c));
-                    alphas.fold(1.0, f32::min)
-                }
-            };
+        for fill in c.fills().filter(|fill| fill.is_visible()) {
             // A gradient is as strong as its strongest stop where it matters, and lets something
             // through when one does.
-            let fill = f64::from(fill);
-            let even = matches!(n.fill, Paint::Solid(_)) || fill >= 1.0;
-            let alpha = alpha * if even { fill } else { 0.999 };
+            let (strength, even) = fill.strength();
+            let alpha = alpha * if even { strength } else { 0.999 };
             let corners = geometry::corners(n);
             let radius = corners.iter().flatten().fold(0.0, |m, &v| v.max(m));
             let radius = radius.min(bounds.width() / 2.0).min(bounds.height() / 2.0);

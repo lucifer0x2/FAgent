@@ -26,6 +26,6 @@ impl Shadow {
         ]
         .into_iter()
         .all(|(v, min, max)| v.is_finite() && (min..=max).contains(&v))
-            && super::fill::solid(&self.color)
+            && super::paint::solid(&self.color)
     }
 }

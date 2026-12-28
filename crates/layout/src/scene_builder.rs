@@ -117,6 +117,7 @@ pub(crate) fn build(
                     "transparent".into()
                 }
             }),
+            extra_fills: Vec::new(),
             asset_id: p.asset_id.clone(),
             fit: crate::scene_fit(p.fit.as_deref())
                 .unwrap_or("contain")

@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
-mod fill;
 mod layout;
+mod paint;
 mod shadow;
 mod stroke;
 mod text;
 mod vector;
-pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
+pub use paint::{Gradient, MAX_FILLS, Paint, Radius, Stop};
 pub use shadow::Shadow;
 pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
@@ -165,6 +165,10 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoration: Option<SceneDecoration>,
     pub fill: Paint,
+    /// Fills painted over `fill`, in order (Vello only; other renderers draw `fill` alone).
+    /// Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_fills: Vec<Paint>,
     pub asset_id: Option<String>,
     pub fit: String,
     pub opacity: f32,
@@ -191,6 +195,10 @@ pub struct SceneNode {
     pub vector: Option<Box<SceneVector>>,
 }
 impl SceneNode {
+    /// Every fill, bottom first: `fill`, then `extraFills`.
+    pub fn fills(&self) -> impl Iterator<Item = &Paint> {
+        std::iter::once(&self.fill).chain(&self.extra_fills)
+    }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {
         self.stroke.iter().chain(&self.extra_strokes)

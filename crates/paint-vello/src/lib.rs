@@ -18,6 +18,7 @@ mod lines;
 mod lod;
 mod missing;
 mod outlines;
+mod paint;
 mod painter;
 mod prepared;
 mod resources;

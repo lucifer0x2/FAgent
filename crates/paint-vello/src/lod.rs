@@ -291,7 +291,7 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
         }
         "image" => p = over(p, premul(IMAGE_STAND_IN), share),
         _ => {
-            if let Some(fill) = box_fill(c) {
+            for fill in c.fills().filter_map(|fill| fill.mean()) {
                 p = over(p, premul(fill), share);
             }
         }
@@ -356,15 +356,6 @@ fn sides(width: &[f32; 4], colors: &[Option<Color>]) -> Premul {
 /// A gray for images until a per-asset average exists.
 pub(crate) const IMAGE_STAND_IN: Color = Color::from_rgba8(0xc8, 0xcc, 0xd2, 0xff);
 
-/// The solid fill, or the premultiplied mean of a gradient's stops.
-fn box_fill(c: Cached<'_>) -> Option<Color> {
-    if c.stops.is_empty() {
-        c.fill
-    } else {
-        mean(c.stops)
-    }
-}
-
 /// The [`StandIn::OwnFill`] color: the node's own box paint (the image gray for an
 /// image, nothing for text) with its opacity applied.
 pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
@@ -373,24 +364,10 @@ pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
         "text" => None,
         "image" => Some(IMAGE_STAND_IN),
         "vector" => prepared.vectors.get(i).and_then(Vector::top_color),
-        _ => box_fill(lookup.get()),
+        _ => lookup.get().fill().mean(),
     };
     fill.unwrap_or(Color::TRANSPARENT)
         .multiply_alpha(n.opacity.clamp(0.0, 1.0))
-}
-
-/// Premultiplied mean of `colors`; `None` when one does not parse (the painter then
-/// drops the whole gradient too).
-pub(crate) fn mean(colors: &[Option<Color>]) -> Option<Color> {
-    let mut sum = [0.0f32; 4];
-    for c in colors {
-        let p = premul((*c)?);
-        for k in 0..4 {
-            sum[k] += p[k];
-        }
-    }
-    let n = colors.len().max(1) as f32;
-    Some(unpremultiply(sum.map(|v| v / n)))
 }
 
 /// Premultiplied components rounded to RGBA8, each color channel at most its alpha.

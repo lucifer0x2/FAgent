@@ -42,6 +42,8 @@ struct Node {
     decoration: Option<Decoration>,
     #[serde(default)]
     fill: Value,
+    #[serde(default)]
+    extra_fills: Vec<Value>,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
@@ -165,11 +167,13 @@ impl Writer<'_> {
             return Ok(());
         }
         let children = self.children.get(node.id.as_str()).cloned();
-        // CSS group opacity, as the renderer composites it: a node with children, or text whose
-        // own elements overlap, wraps them in one `<g opacity>`; any other leaf carries its
-        // opacity on its own elements.
+        // CSS group opacity, as the renderer composites it: a node with children or several fills, or
+        // text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
+        // its opacity on its own elements.
         let group = node.opacity < 1.0
-            && (children.as_ref().is_some_and(|c| !c.is_empty()) || text::self_overlaps(node));
+            && (children.as_ref().is_some_and(|c| !c.is_empty())
+                || !node.extra_fills.is_empty()
+                || text::self_overlaps(node));
         let opacity = if group { 1.0 } else { node.opacity };
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
@@ -177,8 +181,11 @@ impl Writer<'_> {
         if group {
             let _ = write!(out, "<g opacity=\"{}\">", num(node.opacity));
         }
-        if node.kind != "text" && node.fill != "transparent" {
-            self.paint(out, node, opacity);
+        if node.kind != "text" {
+            let fills = std::iter::once(&node.fill).chain(&node.extra_fills);
+            for fill in fills.filter(|fill| **fill != "transparent") {
+                self.paint(out, node, fill, opacity);
+            }
         }
         match node.kind.as_str() {
             "text" => self.text(out, node, opacity),

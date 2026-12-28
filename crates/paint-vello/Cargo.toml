@@ -40,6 +40,15 @@ name = "paint-vello-export"
 path = "src/bin/paint_vello_export.rs"
 required-features = ["cli"]
 
+# The same pictures on both backends, the GPU's natively (tests/backends).
+[[test]]
+name = "backends"
+path = "tests/backends/main.rs"
+required-features = ["cpu", "gpu"]
+
 [dev-dependencies]
 sha2 = "=0.10.9"
 png = "=0.18.1"
+pollster = "=1.0.3"
+vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "gradient_sweep"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }

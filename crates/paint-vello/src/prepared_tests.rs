@@ -394,6 +394,32 @@ fn an_added_extra_stroke_is_parsed_afresh() {
     assert!(got != fresh(&a, 1.0, options), "the extra stroke paints");
 }
 
+/// Every fill finds its own colors in the run, however many the ones before it have.
+#[test]
+fn each_fill_has_its_own_colors() {
+    let mut b = mixed();
+    let i = b.nodes.iter().position(|n| !n.shadow.is_empty()).unwrap();
+    let before = Prepared::new(&b);
+    let fade = json!({"type": "linear", "stops": [[0, "#010203"], [0.5, "bad"], [1, "#040506"]]});
+    let fade: fagent_layout::Paint = serde_json::from_value(fade).unwrap();
+    b.nodes[i].fill = "#0a0b0c".into();
+    b.nodes[i].extra_fills = vec![fade, "#070809".into()];
+    let gained = before.cached(i, &b.nodes[i]);
+    assert!(matches!(gained, crate::prepared::Lookup::Miss { .. }));
+    let prepared = Prepared::new(&b);
+    let known = prepared.cached(i, &b.nodes[i]);
+    assert!(matches!(known, crate::prepared::Lookup::Hit(_)));
+    for lookup in [gained, known] {
+        let fills = lookup.get().fills().map(|fill| {
+            let stops: Vec<_> = fill.stops.iter().map(|c| bits(*c)).collect();
+            (bits(fill.solid), stops)
+        });
+        let [a, b, c, d] = ["#0a0b0c", "#010203", "#040506", "#070809"].map(|c| bits(old_parse(c)));
+        let want = [(a, vec![]), (None, vec![b, None, c]), (d, vec![])];
+        assert_eq!(fills.collect::<Vec<_>>(), want);
+    }
+}
+
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<Prepared>();

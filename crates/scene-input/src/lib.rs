@@ -12,6 +12,7 @@ pub mod instances;
 mod links;
 mod merge_patch;
 mod model;
+mod paint_catalog;
 mod props;
 pub mod slots;
 pub use props::{is_component_master, NodeProps};
@@ -39,6 +40,7 @@ pub use links::{
 };
 pub use merge_patch::{merge_props, merges};
 pub use model::*;
+pub use paint_catalog::{paint_spec, PaintSpec, PAINTS};
 pub use props_catalog::{
     allowed_props, prop_spec, required_props, PropScope, PropSpec, NODE_KINDS, PROPS,
 };

@@ -5,8 +5,8 @@
 //!
 //! Errors name the whole field, down to `props.path[2].stroke.color`, and quote at most
 //! [`QUOTED`] characters of what was written: a path has up to 16 KiB.
-use super::{paint, scope::Resolver, stroke::solid_dash, values::*};
-use crate::{error::*, model::NodeKind};
+use super::{scope::Resolver, stroke::solid_dash, values::*};
+use crate::error::*;
 use fagent_vector::{limits::MAX_PARTS, scan_node, ViewBox};
 use serde_json::{Map, Value};
 
@@ -83,14 +83,6 @@ pub fn merge_state_strokes(props: &mut Map<String, Value>) {
                 stroke.entry(key).or_insert_with(|| value.clone());
             }
         }
-    }
-}
-
-/// `fill` of a vector or of one of its states: as on boxes, or `"none"`.
-pub(super) fn fill(value: &Value) -> Result<()> {
-    match is_none(value) {
-        true => Ok(()),
-        false => paint::paint(value, &NodeKind::Vector),
     }
 }
 

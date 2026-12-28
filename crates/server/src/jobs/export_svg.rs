@@ -93,19 +93,7 @@ pub fn file(
     if svg.has_text {
         diagnostics.push("SVG_TEXT_NOT_OUTLINED");
     }
-    // Strokes are not drawn in SVG yet; say so rather than drop them silently.
-    let mut nodes = scene["nodes"].as_array().into_iter().flatten();
-    if nodes.any(|n| !n["stroke"].is_null()) {
-        diagnostics.push("SVG_STROKE_NOT_EXPORTED");
-    }
-    if scene["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|n| n["shadow"].as_array().is_some_and(|s| !s.is_empty()))
-    {
-        diagnostics.push("SVG_SHADOW_NOT_EXPORTED");
-    }
+    diagnostics.extend(super::undrawn::by_svg(scene));
     if !diagnostics.is_empty() {
         meta["diagnostics"] = json!(diagnostics);
     }

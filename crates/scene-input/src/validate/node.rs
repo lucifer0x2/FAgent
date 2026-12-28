@@ -15,7 +15,8 @@ impl Resolver<'_> {
                         "Style aliases are not supported",
                     ));
                 }
-                super::paint::paint(&self.resolve_paint(&style.value)?, &NodeKind::Rectangle)?;
+                let fill = self.resolve_paint(&style.value, "fill")?;
+                super::paint::check_paint(&fill, "fill", false)?;
             }
             "text" => {
                 let o = style.value.as_object().ok_or_else(|| {

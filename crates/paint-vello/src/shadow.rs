@@ -42,7 +42,7 @@ pub(crate) fn paint<P: Painter>(
         layers += if inset {
             inner(p, s, padding, padding_r, how)
         } else {
-            outer(p, n, cached, s, bounds, radius, how)
+            outer(p, cached, s, bounds, radius, how)
         };
     }
     layers
@@ -183,7 +183,6 @@ fn blur(sigma: f64) -> Filter {
 
 fn outer<P: Painter>(
     p: &mut P,
-    n: &SceneNode,
     cached: Cached<'_>,
     s: &Shadow,
     bounds: Rect,
@@ -205,7 +204,7 @@ fn outer<P: Painter>(
     let reach = source.inflate(3.0 * sigma + 1.0, 3.0 * sigma + 1.0);
     // CSS never paints an outer shadow under its own box. Skipping the cut is
     // invisible when the box fill is opaque, and saves a layer.
-    let cut = !color::opaque(&n.fill, cached.fill);
+    let cut = !cached.fills().any(|fill| fill.is_opaque());
     let computed = how.computed(r, s);
     let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {

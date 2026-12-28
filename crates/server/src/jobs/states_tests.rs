@@ -31,6 +31,20 @@ fn invalid_state_shadow_keeps_the_resting_shadow_and_reports_it() {
 }
 
 #[test]
+fn a_state_fill_replaces_every_resting_one() {
+    let mut scene =
+        json!({"diagnostics":[],"nodes":[{"id":"a","fill":"#fff","extraFills":["#0003"]}]});
+    let input = |state: Value| json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":state}}}]});
+    apply(&mut scene, &input(json!({"opacity":0.5})));
+    assert_eq!(scene["nodes"][0]["extraFills"], json!(["#0003"]));
+    apply(&mut scene, &input(json!({"fill":"#111"})));
+    assert_eq!(
+        scene["nodes"][0],
+        json!({"id":"a","fill":"#111","opacity":0.5})
+    );
+}
+
+#[test]
 fn state_shadow_replaces_resting_layers_with_normalized_defaults() {
     let node = run(
         json!({"shadow":[{"y":8,"color":"#000"},{"inset":true,"spread":2,"color":"#fff"}]}),

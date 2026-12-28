@@ -1,11 +1,12 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, Gradient, Paint, Radius, SceneNode, SceneVector, MAX_STROKES, RENDERER_VERSION,
+    valid_dash, Paint, SceneNode, SceneVector, MAX_FILLS, MAX_STROKES, RENDERER_VERSION,
     SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
+mod paint;
 
 pub(crate) fn resource_identities(
     s: &PaintScene,
@@ -137,8 +138,10 @@ fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
     }
     Ok(())
 }
+fn invalid() -> RenderError {
+    RenderError::scene("Invalid computed node paint geometry")
+}
 fn node(n: &SceneNode) -> Result<(), RenderError> {
-    let invalid = || RenderError::scene("Invalid computed node paint geometry");
     let b = &n.bounds;
     if ![b.x, b.y].into_iter().all(finite)
         || ![b.width, b.height].into_iter().all(positive)
@@ -235,55 +238,10 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         }
         color::rgba8(&s.color)?;
     }
-    match &n.fill {
-        Paint::Solid(s) => {
-            color::rgba8(s)?;
-        }
-        Paint::Gradient(g) => {
-            if n.kind == "text" {
-                return Err(RenderError::new(
-                    "UNSUPPORTED_FEATURE",
-                    "Text gradient is not a scene-3 paint",
-                ));
-            }
-            let stops = match g {
-                Gradient::Linear { angle, stops } => {
-                    if !angle.is_finite() {
-                        return Err(invalid());
-                    }
-                    stops
-                }
-                Gradient::Radial {
-                    center,
-                    radius,
-                    stops,
-                } => {
-                    if !center.iter().all(|v| finite(*v)) {
-                        return Err(invalid());
-                    }
-                    let r = match radius {
-                        None => [1.0; 2],
-                        Some(Radius::Circle(r)) => [*r; 2],
-                        Some(Radius::Ellipse(r)) => *r,
-                    };
-                    if !r.into_iter().all(|r| positive(r) && r > 0.0) {
-                        return Err(invalid());
-                    }
-                    stops
-                }
-            };
-            if !(2..=16).contains(&stops.len())
-                || stops
-                    .iter()
-                    .any(|(p, _)| !p.is_finite() || !(0.0..=1.0).contains(p))
-                || stops.windows(2).any(|p| p[0].0 > p[1].0)
-            {
-                return Err(invalid());
-            }
-            for (_, c) in stops {
-                color::rgba8(c)?;
-            }
-        }
+    // Text has one fill until a scene can say how several share its glyphs.
+    let most = if n.kind == "text" { 1 } else { MAX_FILLS };
+    if n.fills().count() > most {
+        return Err(invalid());
     }
-    Ok(())
+    n.fills().try_for_each(|fill| paint::check(fill, &n.kind))
 }

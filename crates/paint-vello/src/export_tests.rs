@@ -212,6 +212,22 @@ fn strict_contract_codes_readiness_and_diagnostics() {
         s["nodes"][0]["extraStrokes"] = extras;
         cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
     }
+    // A box takes 7 more fills, each a paint within its limits; text takes none.
+    let falling = json!({"type":"linear","angle":0,"stops":[[1,"#fff"],[0,"#000"]]});
+    let text = scene()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|n| n["kind"] == "text");
+    for (node, extras) in [
+        (0, json!(vec!["#0003"; 8])),
+        (0, json!(["#0003", falling])),
+        (text.unwrap(), json!(["#0003"])),
+    ] {
+        let mut s = scene();
+        s["nodes"][node]["extraFills"] = extras;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");

@@ -1,7 +1,7 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
-use super::fill::solid;
+use super::paint::solid;
 use super::stroke::{dash_or_solid, valid_dash};
 use super::{Gradient, Paint};
 use fagent_vector::{ViewBox, kurbo, limits};

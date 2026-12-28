@@ -68,6 +68,10 @@ export interface SceneNode {
   letterSpacing?: number;
   decoration?: { line: string; offset: number; thickness: number };
   fill: Paint;
+  /** Fills painted over `fill`, in order. Drawn by the Vello engine and SVG export; Canvas2D and
+   * Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. No authored value gives one
+   * yet (Task 63); the HTML preview has to draw them when one does. */
+  extraFills?: Paint[];
   assetId: string | null;
   fit: string;
   opacity: number;

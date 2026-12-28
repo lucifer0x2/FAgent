@@ -213,3 +213,23 @@ fn hidden_subtrees_write_no_markup() {
     assert!(!markup.contains("ghost"), "{markup}");
     assert!(!markup.contains("#ff0000") && !markup.contains("#00ff00"));
 }
+
+#[test]
+fn every_fill_is_a_shape_and_opacity_takes_them_as_one() {
+    let fade = json!({"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let look = json!({"fill":"#ffffff","extraFills":[fade,"#00000033"],"opacity":0.5,"radius":4});
+    let scene = json!({"provenance":{"viewport":{"width":40,"height":40}},"fonts":[],"assets":[],
+        "nodes":[node("a", None, "rectangle", [0.0, 0.0, 40.0, 40.0], look)]});
+    let markup = scene_to_svg(&scene, &HashMap::new(), false).unwrap().markup;
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let fills: Vec<_> = named(&doc, "rect")
+        .iter()
+        .map(|rect| rect.attribute("fill").unwrap().to_owned())
+        .collect();
+    assert_eq!(fills, ["#ffffff", "url(#oc-gradient-1)", "#000000"]);
+    let group = named(&doc, "rect")[0].parent().unwrap();
+    assert_eq!(group.attribute("opacity"), Some("0.5"));
+    assert!(named(&doc, "rect")
+        .iter()
+        .all(|r| r.attribute("opacity").is_none()));
+}

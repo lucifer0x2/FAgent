@@ -118,7 +118,7 @@ impl StrokeInput {
                 .widths()
                 .into_iter()
                 .all(|w| finite(w) && w <= 100_000.0)
-            || !self.color.each().iter().all(|c| super::fill::solid(c))
+            || !self.color.each().iter().all(|c| super::paint::solid(c))
             || !matches!(self.align(), "inside" | "center" | "outside")
             || self.dash.is_some_and(|d| {
                 let (w, c) = (self.widths(), self.color.each());

@@ -7,12 +7,13 @@ use super::{
 use serde_json::Value;
 use std::fmt::Write;
 impl Writer<'_> {
-    pub(super) fn paint(&mut self, out: &mut String, node: &Node, opacity: f64) {
-        if let Some(solid) = node.fill.as_str() {
+    /// The box of `node` painted with `fill`, one of its fills.
+    pub(super) fn paint(&mut self, out: &mut String, node: &Node, fill: &Value, opacity: f64) {
+        if let Some(solid) = fill.as_str() {
             out.push_str(&shape(node.bounds, node.radius, Some((solid, opacity))));
             return;
         }
-        let id = self.gradient(out, &node.fill, node.bounds, None);
+        let id = self.gradient(out, fill, node.bounds, None);
         out.push_str(&shape(
             node.bounds,
             node.radius,
