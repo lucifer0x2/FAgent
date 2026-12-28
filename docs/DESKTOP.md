@@ -335,6 +335,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   looks them up from the corners of larger parts. Turned boxes and those in a clip of another shape
   keep their strips. In the prototype a pinch frame took 4.2 ms instead of 5.0 at fit, and 4.9
   instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
+- **Nearly straight curves** made a whole path vanish at some sizes, in exports as well. A copy of
+  `vello_common` in `vendor/` has upstream's fix until Vello 0.5.0 is used.
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
   next to it. On an M5 nothing was wrong at 62 MiB and half of the pixels were at 125. The bench's

@@ -1,6 +1,6 @@
 //! Curves as lines. Vello flattens curves to 0.25 px, which shows on something as small as an
-//! icon, and loses shapes with a cubic that is almost straight. Lines it draws as they are, and
-//! their number is what they cost: every one of them is another entry in each tile it touches.
+//! icon. Lines it draws as they are, and their number is what they cost: every one of them is
+//! another entry in each tile it touches.
 //!
 //! So a line goes as far as it stays close to the path, over as many curves as that takes: the
 //! outline of a stroke has far more curves than lines are needed on screen. Then the points between
