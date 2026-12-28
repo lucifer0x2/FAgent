@@ -50,6 +50,8 @@ async fn capabilities(value: Option<&str>) -> (Value, Value) {
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let (local, public) = tokio::time::timeout(Duration::from_secs(10), async {
         let local = lines.next_line().await.unwrap().unwrap();
+        let import = lines.next_line().await.unwrap().unwrap();
+        assert_eq!(import, "URL import: on");
         let public = lines.next_line().await.unwrap().unwrap();
         (local, public)
     })
