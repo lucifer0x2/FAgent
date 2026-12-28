@@ -131,10 +131,7 @@ impl Follower {
                 }
                 Err(error) => error,
             };
-            if !matches!(
-                error.code.as_str(),
-                "SERVER_UNREACHABLE" | "STORAGE_UNAVAILABLE" | "HTTP_ERROR"
-            ) {
+            if !error.is_temporary() {
                 self.live(Live::Lost(error));
                 return Err(Lost);
             }

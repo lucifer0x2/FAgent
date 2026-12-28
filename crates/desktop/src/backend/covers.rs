@@ -150,7 +150,11 @@ impl Job {
                     ResourceKind::Font => self.source.font(project, &resource.id).await,
                     ResourceKind::Image => self.source.asset(project, &resource.id).await,
                 };
-                let bytes = bytes.ok();
+                let bytes = match bytes {
+                    // Not drawn without it: the cover would be kept for this revision.
+                    Err(error) if error.is_temporary() => return Err(error),
+                    bytes => bytes.ok(),
+                };
                 sketch = self
                     .step(move || {
                         match resource.kind {

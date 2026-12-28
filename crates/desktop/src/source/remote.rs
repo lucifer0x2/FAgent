@@ -458,6 +458,7 @@ impl Source for RemoteSource {
                     Ok(response) => {
                         retry = FIRST_RETRY;
                         yield Change::Connected;
+                        let before = from;
                         let mut events = std::pin::pin!(read(response));
                         let mut reset = false;
                         while let Some(event) = events.next().await {
@@ -476,7 +477,8 @@ impl Source for RemoteSource {
                             }
                         }
                         // The server ends the stream itself after a reset: follow again at once.
-                        if reset {
+                        // A reset that leads nowhere (it cannot read its log) would come again.
+                        if reset && from != before {
                             continue;
                         }
                     }
@@ -577,6 +579,30 @@ mod tests {
         assert_eq!(changes.next().await, Some(Change::Connected));
         let quiet = tokio::time::timeout(Duration::from_millis(600), changes.next()).await;
         assert!(quiet.is_err(), "{quiet:?}");
+    }
+
+    #[tokio::test]
+    async fn a_reset_is_followed_at_once_only_when_it_leads_on() {
+        const EVENT: &str = "event: reset_required\ndata: {\"currentRevision\":5}\n\n";
+        let answer: &'static str = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\
+             content-length: {}\r\n\r\n{EVENT}",
+            EVENT.len()
+        )
+        .leak();
+        let source = stalling(vec![answer].leak()).await;
+        let mut changes = source.follow("p", 1);
+        for expected in [
+            Change::Connected,
+            Change::Revision(5),
+            Change::Connected,
+            Change::Revision(5),
+            // The server cannot read its log: asked again after a while.
+            Change::Reconnecting,
+        ] {
+            let change = tokio::time::timeout(Duration::from_secs(5), changes.next()).await;
+            assert_eq!(change, Ok(Some(expected)));
+        }
     }
 
     #[test]

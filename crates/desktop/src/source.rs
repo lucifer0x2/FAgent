@@ -35,6 +35,14 @@ impl SourceError {
             message: message.into(),
         }
     }
+
+    /// The server or its database cannot answer now, and may in a moment.
+    pub fn is_temporary(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "SERVER_UNREACHABLE" | "STORAGE_UNAVAILABLE" | "STORAGE_BUSY" | "HTTP_ERROR"
+        )
+    }
 }
 
 impl fmt::Display for SourceError {
@@ -104,7 +112,8 @@ pub enum SnapshotRead {
 /// One message of a followed project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// An external server's event stream is open. The in-process source never sends it.
+    /// An external server's event stream is open. The in-process source sends it only after
+    /// `Reconnecting`.
     Connected,
     /// The event stream was lost; the source keeps retrying from the last revision.
     Reconnecting,

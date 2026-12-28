@@ -5,6 +5,10 @@ use fagent_server::{
     AppState,
 };
 use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
+use std::time::Duration;
+
+/// Before a project is followed again after the database could not answer.
+const RETRY: Duration = Duration::from_secs(1);
 
 pub struct LocalSource {
     viewer: LocalViewer,
@@ -79,14 +83,26 @@ impl Source for LocalSource {
         let project = project.to_owned();
         async_stream::stream! {
             let mut from = revision;
+            let mut lost = false;
             loop {
                 let changes = match viewer.follow(&project, from).await {
                     Ok(changes) => changes,
                     Err(error) => {
-                        yield Change::Gone(error.into());
-                        return;
+                        let error = SourceError::from(error);
+                        if !error.is_temporary() {
+                            yield Change::Gone(error);
+                            return;
+                        }
+                        lost = true;
+                        yield Change::Reconnecting;
+                        tokio::time::sleep(RETRY).await;
+                        continue;
                     }
                 };
+                if std::mem::take(&mut lost) {
+                    yield Change::Connected;
+                }
+                let before = from;
                 let mut changes = std::pin::pin!(changes);
                 let mut reset = false;
                 while let Some(change) = changes.next().await {
@@ -99,6 +115,10 @@ impl Source for LocalSource {
                 // Anything but a reset ends with the `AppState`: the host replaces this source.
                 if !reset {
                     return;
+                }
+                // The log could not be read: the next answer would be the same.
+                if from == before {
+                    tokio::time::sleep(RETRY).await;
                 }
             }
         }
