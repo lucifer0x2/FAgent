@@ -200,6 +200,8 @@ async fn both_random_listeners_stop_with_active_sse_on_one_interrupt() {
         .unwrap()
         .unwrap()
         .unwrap();
+    let import = lines.next_line().await.unwrap().unwrap();
+    assert_eq!(import, "URL import: on");
     let public = lines.next_line().await.unwrap().unwrap();
     assert!(local.starts_with("FAgent http://127.0.0.1:"), "{local}");
     assert!(
