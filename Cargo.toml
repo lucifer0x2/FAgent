@@ -3,9 +3,10 @@ members = ["crates/vector", "crates/layout", "crates/storage", "crates/server", 
 exclude = ["vendor"]
 resolver = "2"
 
-# A fork: see vendor/README.md.
+# Forks: see vendor/README.md.
 [patch.crates-io]
 vello_gpu = { path = "vendor/vello_gpu" }
+vello_common = { path = "vendor/vello_common" }
 
 [workspace.package]
 edition = "2021"

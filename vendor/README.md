@@ -53,3 +53,34 @@ another way than 0.4.0.
 **Drop.** When upstream generates strips on several threads: remove the directory and the patch,
 call upstream's API in `crates/desktop/src/render/vello_target.rs`, and let `GpuPainter` in
 `crates/paint-vello/src/gpu.rs` use the default `fill_outlines` or what upstream has for it.
+
+## `vello_common`
+
+Version 0.4.0 from crates.io (upstream commit `b7e8f523b45c07a5edb806bb7241ef5afe34a882`,
+`Apache-2.0 OR MIT`, licence files in the directory), without its lock file. `vello_gpu`, `vello_cpu`
+and `glifo` all use this copy, so it is also what exports and the web viewer draw with.
+
+**Why.** A path with a nearly straight cubic could vanish as a whole, at some sizes and not at
+others: its flattening divided by zero, and a path with a point that is not a number is left out.
+Icons and OpenType fonts have such curves. Upstream fixed it in linebender/vello#2104, which is in
+0.5.0. That version also flattens other curves and clips filter layers in another way, and so changes
+exports.
+
+**What is different.** The two lines of that fix, in `estimate_subdiv_simd` of `src/flatten_simd.rs`.
+Ordinary shapes stay as they are: 1.2 million random boxes, ellipses and curves gave the same lines
+bit for bit. Of 400,000 gentle curves on half pixels, 16 were lost before and none is now, and 2 got
+other lines.
+
+```sh
+curl -sL https://static.crates.io/crates/vello_common/vello_common-0.4.0.crate | tar xz -C "$TMPDIR"
+diff -ru "$TMPDIR/vello_common-0.4.0" vendor/vello_common
+```
+
+**Tests.** `cargo test --release -p fagent-paint-vello --features gpu gentle_curve` draws three such
+shapes with `vello_cpu` and `vello_gpu`. `cargo test --release -p vello_common@0.4.0` runs upstream's.
+
+**License.** Its MIT notice is the one of `vello_gpu`, which goes with the web viewer's module (above).
+`web/tests/engine-package.test.mjs` fails if they ever differ.
+
+**Drop.** With 0.5.0 of all Vello crates: remove the directory and its line in `Cargo.toml`, and keep
+the test.

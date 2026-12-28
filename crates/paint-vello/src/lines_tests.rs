@@ -118,8 +118,8 @@ fn a_scene_keeps_no_more_lines_than_it_may() {
     assert!(4 * huge[0].lines(100.0).len() > MOST_KEPT);
 }
 
-/// A cubic that is almost straight makes Vello 0.4 lose the whole shape (linebender/vello#2104).
-/// Lines have nothing to lose. When the first check fails, Vello has been fixed.
+/// A cubic that is almost straight made Vello 0.4 lose the whole shape (linebender/vello#2104, fixed
+/// in `vendor/vello_common`). Lines have nothing to lose.
 #[test]
 fn shapes_with_an_almost_straight_cubic_are_drawn() {
     for d in [
@@ -128,7 +128,8 @@ fn shapes_with_an_almost_straight_cubic_are_drawn() {
     ] {
         let path = scan(d).unwrap().outline;
         let area = covered(&exact(&path), 1.0);
-        assert_eq!(covered(&path, 1.0), 0.0, "{d}");
+        // The first is thinner than how closely Vello follows a curve, so not all of it is there.
+        assert!(covered(&path, 1.0) > area / 4.0, "{d}: Vello loses it");
         let lines = covered(drawn(d).lines(1.0).path(), 1.0);
         // In px along the edge of the shape.
         let off = (lines - area).abs() / path.perimeter(1e-3);
