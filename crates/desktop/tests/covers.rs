@@ -144,7 +144,8 @@ fn a_project_gets_a_cover_that_follows_its_revisions_while_the_library_is_in_fro
     app.hear("MCP is on", |app| app.core.status.listener.is_some());
     let mcp = agent.block_on(Mcp::at(&app.core.status.mcp_url().unwrap()));
     let project = agent.block_on(mcp.project("cards"));
-    let revision = agent.block_on(red_square(&mcp, &project));
+    agent.block_on(red_square(&mcp, &project));
+    let revision = agent.block_on(mcp.icons(&project));
     let empty = agent.block_on(async {
         let created = json!({"slug":"empty","name":"Empty"});
         let id = mcp.call("create_project", created).await["projectId"].clone();
@@ -163,6 +164,9 @@ fn a_project_gets_a_cover_that_follows_its_revisions_while_the_library_is_in_fro
     assert_eq!(pixel(&cover, 0.5, 0.75), [255, 255, 255, 255]);
     assert_eq!(pixel(&cover, 0.01, 0.02)[3], 0);
     assert_eq!(pixel(&cover, 0.75, 0.5), RED, "the image at the right");
+    // The icons are 60 wide, from 20 and from 100 on, under the text.
+    assert_eq!(pixel(&cover, 50.0 / 320.0, 0.65), [0x20, 0x50, 0xd0, 255]);
+    assert_eq!(pixel(&cover, 130.0 / 320.0, 0.65), [0x20, 0xa0, 0x60, 255]);
     let without = read(&empty).expect("its page count is kept");
     assert_eq!((without.pages, without.picture), (2, None));
 

@@ -243,6 +243,51 @@ Expansion retains master-root and descendant interaction states; an instance and
 overrides merge `states` per state. Opt-in `resolvedStates` also applies
 to reference component definitions. See [Components and instances](COMPONENTS.md).
 
+### Vectors
+
+A `vector` (Task 61) is a leaf that draws SVG path data: an icon or a shape. It stands in a frame
+or group, never directly under a page (`parentId`), since a page shows only frames.
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?}`, bottom first | |
+| `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
+| `fillRule` | `nonzero` or `evenodd` | `nonzero` |
+| `fill` | As on boxes (a gradient spans the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
+| `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
+
+`create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
+`path`, `viewBox` and `fillRule`. It is converted before the batch is stored, so no read, history or
+operation of `get_changes` has it, and `update_node` refuses it. The size of the file becomes `width`
+and `height`, and an opacity around all of it `opacity`, unless the operation gives them. The batch
+result lists the icons by the key that recolors them, `svg:{stroke:[…],fill:[…],count?}`
+([rules, limits and codes](SERVER.md#svg-markup-and-files-as-vectors)).
+
+An entry takes the node's paint where it leaves its own out, a stroke key by key; its `fill` is
+solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is refused. Entries
+are objects: a list in the place of one is refused, although layout would read it by position.
+`radius`, `clip`, `shadow`, `layout`, `theme`, text and image keys fail with `allowedKeys`.
+
+The view box is drawn whole and centered in the node's box. An unset or `hug` side is that of the
+view box, or keeps its ratio beside the other side; a parent does not stretch it.
+
+Limits: 16 KiB and 4,096 commands of path data per node, 1 MiB per frame (`LAYOUT_INVALID` when it
+is drawn), numbers within ±100,000. Errors are `VALIDATION_FAILED` at the whole field, for example
+`props.path[2].stroke.color`, and quote at most 40 characters of a path.
+
+Tree reads (`get_design_context`, `get_outline`, `get_subtree`) leave `path` out of `props` and
+`resolvedProps`, also in component definitions, and give its size: `pathBytes`, and `pathParts` for
+a list, beside `props`; `// path=614B/6` in OCD. `properties` with `path` returns it, as do
+`find_nodes` with `properties:["path"]` and `get_changes` with `includeOperations`. To copy a vector
+use `duplicate_subtree`; to use one in code export it as an SVG file.
+
+With `component:{name}` a vector is a component of its own. An instance of it is one scene node of
+kind `vector` under the instance's ID, without a frame around it, and takes the instance keys that
+apply to a vector ([Icons](COMPONENTS.md#icons)). It may not stand directly under a page either.
+
+What draws it: every Vello backend, SVG export and the HTML preview. A PNG of a `chromium` server
+and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
+
 ### Hover animation sources
 
 An authored `props.animations` entry may carry a literal `triggerNodeId` on

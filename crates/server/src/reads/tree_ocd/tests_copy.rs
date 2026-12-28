@@ -14,6 +14,18 @@ pub fn operations(source: &str) -> Value {
     json!(compiled.operations)
 }
 
+/// `operations` with the path data that the lines of vectors leave out, which a copy between
+/// projects has to read on its own (`properties:["path"]`).
+pub fn with_paths(mut operations: Value, s: &Snapshot) -> Value {
+    let created = operations.as_array_mut().unwrap().iter_mut();
+    for op in created.filter(|op| op["kind"] == "vector") {
+        assert!(op["props"].get("path").is_none(), "{op}");
+        let node = s.nodes.iter().find(|n| op["id"] == *n.id).unwrap();
+        op["props"]["path"] = node.props["path"].clone();
+    }
+    operations
+}
+
 /// Every node of `copy` is the one of `s`, in the same place among those that were copied,
 /// and what a frame and its masters hold is there.
 pub fn same_nodes(copy: &Snapshot, s: &Snapshot, frame: &str, context: &str) {
@@ -89,8 +101,14 @@ fn the_pages_of_a_self_contained_frame_create_the_same_nodes_in_an_empty_project
         // Every value has a shorthand or a key of its own: nothing fell back to raw props.
         assert!(!source.contains(" props={"), "{source}");
         let joined = operations(&source);
+        // Without its path data a vector is refused, not made by mistake.
+        let error = Project::empty().try_apply(joined.clone()).unwrap_err();
+        assert_eq!(error.field.as_deref(), Some("props.path"));
+        assert!(error
+            .message
+            .contains("copy the node with duplicate_subtree"));
         let copy = Project::empty();
-        copy.apply(joined.clone());
+        copy.apply(with_paths(joined.clone(), &s));
         let copy = copy.snapshot();
         same_nodes(&copy, &s, "main", &args.to_string());
         assert_eq!(
@@ -106,7 +124,9 @@ fn the_pages_of_a_self_contained_frame_create_the_same_nodes_in_an_empty_project
         assert!(parts.eq(joined.as_array().unwrap()), "{args}");
         if args["limit"] == 7 {
             let copy = Project::empty();
-            alone.into_iter().for_each(|ops| copy.apply(ops));
+            alone
+                .into_iter()
+                .for_each(|ops| copy.apply(with_paths(ops, &s)));
             same_nodes(&copy.snapshot(), &s, "main", "page after page");
         }
     }

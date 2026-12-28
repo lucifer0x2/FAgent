@@ -1,8 +1,10 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, Gradient, Paint, Radius, SceneNode, MAX_STROKES, RENDERER_VERSION, SCENE_VERSION,
+    valid_dash, Gradient, Paint, Radius, SceneNode, SceneVector, MAX_STROKES, RENDERER_VERSION,
+    SCENE_VERSION,
 };
+use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
 
 pub(crate) fn resource_identities(
@@ -97,13 +99,18 @@ pub fn validate(
             "Scene schema, coordinate space or node budget invalid",
         ));
     }
-    let mut text_bytes = 0usize;
+    let (mut text_bytes, mut path_bytes) = (0usize, 0usize);
     for n in &s.nodes {
         o.check()?;
         node(n)?;
         for l in &n.lines {
             text_bytes = text_bytes.saturating_add(l.text.len());
         }
+        let parts = n.vector.iter().flat_map(|v| &v.parts);
+        path_bytes += parts.map(|part| part.d.len()).sum::<usize>();
+    }
+    if path_bytes > MAX_FRAME_PATH_BYTES {
+        return Err(RenderError::scene("Scene path data budget exceeded"));
     }
     if text_bytes > 3 * 1024 * 1024 {
         return Err(RenderError::scene("Scene text budget exceeded"));
@@ -118,6 +125,18 @@ fn finite(v: f32) -> bool {
 fn positive(v: f32) -> bool {
     finite(v) && v >= 0.0
 }
+/// A vector paints what is in `v` and nothing else, so it must not look like a box.
+fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
+    let boxed = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent")
+        || n.stroke.is_some()
+        || !n.shadow.is_empty()
+        || n.radius.each().iter().any(|r| *r != 0.0);
+    let parts: Vec<&str> = v.parts.iter().map(|part| part.d.as_str()).collect();
+    if boxed || v.check().is_err() || scan_node(&parts).is_err() {
+        return Err(RenderError::scene("Invalid vector"));
+    }
+    Ok(())
+}
 fn node(n: &SceneNode) -> Result<(), RenderError> {
     let invalid = || RenderError::scene("Invalid computed node paint geometry");
     let b = &n.bounds;
@@ -127,9 +146,22 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         || !(0.0..=1.0).contains(&n.opacity)
         || !n.radius.valid_shape()
         || n.radius.each().iter().any(|r| !positive(*r))
-        || !["page", "frame", "group", "rectangle", "image", "text"].contains(&n.kind.as_str())
+        || ![
+            "page",
+            "frame",
+            "group",
+            "rectangle",
+            "image",
+            "text",
+            "vector",
+        ]
+        .contains(&n.kind.as_str())
+        || n.vector.is_some() != (n.kind == "vector")
     {
         return Err(invalid());
+    }
+    if let Some(v) = &n.vector {
+        vector(n, v)?;
     }
     if !n.font_size.is_finite()
         || !(1.0..=10000.0).contains(&n.font_size)

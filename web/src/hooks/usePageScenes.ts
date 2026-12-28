@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DesignNode, Snapshot } from "../types";
 import { frameDimensions, shownHeight } from "../frameScope";
-import { diagnosticLabel } from "../diagnostics";
+import { pageDiagnostics } from "../diagnostics";
 import { nodeName } from "../state";
 import { wasmSceneEnabled } from "../scene/flag";
 import { loadPageScenes } from "../scene/pageScenes";
@@ -14,6 +14,7 @@ import {
   type FrameTarget,
 } from "../scene/staleFrames";
 import { publishScheduler } from "../scene/publishScheduler";
+import { undrawnVectors } from "../scene/undrawnVectors";
 import { sceneWorker } from "../scene/workerClient";
 import type { FrameSceneView, SceneView } from "./useScene";
 
@@ -100,7 +101,7 @@ export function usePageScenes(
         scope,
         key,
         retryKey,
-        view: pageView(entries, {
+        view: canvasPageView(entries, {
           finished,
           error: failure,
           seeded: Boolean(seeded),
@@ -169,11 +170,11 @@ export function usePageScenes(
               resources: loaded,
               revision: result.request.revision,
               contentKey: result.contentKey,
-              diagnostics: [
+              diagnostics: pageDiagnostics([
                 ...scene.diagnostics,
                 ...(result.job?.diagnostics ?? []),
                 ...loaded.diagnostics,
-              ].map(diagnosticLabel),
+              ]),
               missing: loaded.readiness
                 .filter((item) => item.status === "failed")
                 .map((item) => `Missing ${item.kind}: ${item.id}`),
@@ -210,6 +211,13 @@ export function usePageScenes(
   );
 }
 
+/** A Canvas2D board also reports the vectors missing from the frames it shows. */
+function canvasPageView(...args: Parameters<typeof pageView>): SceneView {
+  const view = pageView(...args);
+  const undrawn = undrawnVectors(args[0].map((frame) => frame.scene));
+  return { ...view, diagnostics: [...view.diagnostics, ...undrawn] };
+}
+
 /** Before the effect's first publish: keep the scope's scenes, else show placeholders. */
 function transition(
   loaded: Loaded,
@@ -221,7 +229,7 @@ function transition(
     loaded.scope === scope &&
     loaded.retryKey === retryKey &&
     loaded.view.frames?.some((frame) => frame.scene);
-  return pageView(
+  return canvasPageView(
     keep
       ? seedFrames(targets, loaded.view.frames)
       : targets.map((t) => ({ ...t })),

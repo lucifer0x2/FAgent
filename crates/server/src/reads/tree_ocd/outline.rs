@@ -5,7 +5,7 @@ use super::facts::commented;
 use super::{declare, page, Entries, Entry, Line, Parent};
 use crate::error::Result;
 use crate::ocd::print;
-use crate::reads::{index::TreeIndex, tree_nodes::outline_entry, ReadRequest};
+use crate::reads::{index::TreeIndex, path_data, tree_nodes::outline_entry, ReadRequest};
 use fagent_storage::{Node, NodeKind};
 use serde_json::{Map, Value};
 
@@ -55,7 +55,9 @@ impl<F: Fn(&Node) -> Result<usize>> Entries for Outline<'_, F> {
         let Some((node, depth)) = self.ordered.get(offset) else {
             return Ok(None);
         };
-        let mut facts = Vec::new();
+        let mut facts: Vec<_> = path_data::fact(node, self.req.properties.as_ref())
+            .into_iter()
+            .collect();
         if node.kind == NodeKind::Instance {
             facts.push(format!("childCount={}", (self.virtual_nodes)(node)?));
         }

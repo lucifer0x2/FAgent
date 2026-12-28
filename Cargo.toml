@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/layout", "crates/storage", "crates/server", "crates/text", "crates/paint-core", "crates/scene-input", "crates/scene-wasm", "crates/node-memory", "crates/paint-vello", "crates/engine-wasm", "crates/desktop", "spikes/vello-gpu/wasm", "spikes/desktop-shell"]
+members = ["crates/vector", "crates/layout", "crates/storage", "crates/server", "crates/text", "crates/paint-core", "crates/scene-input", "crates/scene-wasm", "crates/node-memory", "crates/paint-vello", "crates/engine-wasm", "crates/desktop", "spikes/vello-gpu/wasm", "spikes/desktop-shell"]
 exclude = ["vendor"]
 resolver = "2"
 

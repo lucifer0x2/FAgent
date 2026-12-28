@@ -1,7 +1,8 @@
 //! What an instance changes on the nodes of its component, in the words of the other sections.
 //! The project holds it as JSON by the nodes' IDs, which says little to most people.
 use super::{
-    sheet::{kind, raw, Reader, Row},
+    reader::{raw, Reader},
+    sheet::{drawn_as, kind, Row},
     value::{words, Shown, Values},
 };
 use crate::board::{Document, Node};
@@ -67,7 +68,8 @@ fn changed(
     let before = node.and_then(|node| node.props.get("text")?.as_str());
     let text = reader.take("text", |value| value.as_str().map(str::to_owned));
     let mut rows: Vec<Row> = text.map(|text| content(text, before)).into_iter().collect();
-    rows.extend(reader.all(document, node.map_or("", |node| &node.kind)));
+    let sections = reader.sections(document, node.map_or("", |node| drawn_as(document, node)));
+    rows.extend(sections.into_iter().flat_map(|section| section.rows));
     rows.extend(reader.props.iter().map(|(key, value)| other(key, value)));
     rows
 }

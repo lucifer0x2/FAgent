@@ -1640,6 +1640,7 @@ dependencies = [
 name = "fagent-layout"
 version = "0.1.0"
 dependencies = [
+ "fagent-vector",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1663,6 +1664,7 @@ version = "0.1.0"
 dependencies = [
  "fagent-layout",
  "fagent-text",
+ "fagent-vector",
  "image",
  "jpeg-decoder",
  "moxcms",
@@ -1679,6 +1681,7 @@ dependencies = [
  "fagent-layout",
  "fagent-paint-core",
  "fagent-text",
+ "fagent-vector",
  "glifo 0.5.0",
  "png",
  "serde",
@@ -1694,6 +1697,7 @@ name = "fagent-scene-input"
 version = "0.1.0"
 dependencies = [
  "fagent-layout",
+ "fagent-vector",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1728,6 +1732,7 @@ dependencies = [
  "fagent-scene-input",
  "fagent-storage",
  "fagent-text",
+ "fagent-vector",
  "flate2",
  "futures-util",
  "moka",
@@ -1786,6 +1791,14 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "wuff",
+]
+
+[[package]]
+name = "fagent-vector"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "serde_json",
 ]
 
 [[package]]

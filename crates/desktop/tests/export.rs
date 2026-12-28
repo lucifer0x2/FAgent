@@ -70,6 +70,41 @@ async fn both_sources_export_the_same_files_and_errors() {
     assert_eq!(files[0], files[1]);
 }
 
+/// The first pixel, and the size.
+fn first_pixel(png: &[u8]) -> ([u8; 4], (u32, u32)) {
+    let mut image = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let size = (image.info().width, image.info().height);
+    let mut pixels = vec![0; image.output_buffer_size().unwrap()];
+    image.next_frame(&mut pixels).unwrap();
+    (pixels[..4].try_into().unwrap(), size)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_icon_and_its_instance_are_files_of_their_own() {
+    let root = tempfile::tempdir().unwrap();
+    let service = started(root.path(), Some(0)).await;
+    let mcp = Mcp::connect(&service).await;
+    let project = mcp.project("icons").await;
+    let revision = mcp.icons(&project).await;
+    let source = service.source().unwrap();
+    for (node, color, hex) in [
+        ("icon", [0x20, 0x50, 0xd0, 255], "#2050d0"),
+        ("use", [0x20, 0xa0, 0x60, 255], "#20a060"),
+    ] {
+        let png = export(&project, node, revision, ExportFormat::Png);
+        let png = source.export(&png).await.unwrap();
+        assert_eq!(first_pixel(&png), (color, (60, 60)), "{node}");
+        let svg = export(&project, node, revision, ExportFormat::Svg);
+        let svg = String::from_utf8(source.export(&svg).await.unwrap()).unwrap();
+        // One drawing with the view box of the icon.
+        assert_eq!(svg.matches("<svg").count(), 1, "{svg}");
+        assert!(svg.contains("viewBox=\"0 0 24 24\""), "{svg}");
+        assert!(svg.contains("M0 12h24v12H0z") && svg.contains(hex), "{svg}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_export_needs_no_listener() {
     let root = tempfile::tempdir().unwrap();

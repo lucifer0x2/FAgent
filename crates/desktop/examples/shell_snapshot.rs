@@ -317,6 +317,12 @@ const SHOTS: &[&str] = &[
     "component",
     "layers",
     "frames",
+    "vector",
+    "vector-parts",
+    "vector-component",
+    "vector-instance",
+    "vector-changes",
+    "vector-file",
     "tabs",
     "tabs-end",
     "tabs-small",
@@ -396,6 +402,9 @@ fn main() {
 
     if wanted("inspector-names") || wanted("inspector-copied") {
         token_names(&dir.path().join("tokens"), &wanted, &path);
+    }
+    if SHOTS.iter().any(|n| n.starts_with("vector") && wanted(n)) {
+        icons(&dir.path().join("icons"), &wanted, &path);
     }
     if wanted("library-long") {
         long_library(&dir.path().join("long"), path("library-long"));
@@ -621,6 +630,48 @@ fn token_names(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) ->
             window.press(press);
         }
         window.point_at(over);
+        window.save(path(name));
+    }
+    window.core.quit();
+}
+
+/// Icons in the inspector and the layers: an outline, one in several colors with the pointer on
+/// one of its entries, a component, and what instances change on it.
+fn icons(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
+    let root = dir.join("data");
+    support::icons(&Store::open(&root).unwrap().into());
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::open(&dir.join("config"), settings);
+    window.until("the database opens", listed);
+    let project = window.core.projects().unwrap().as_ref().unwrap()[0].clone();
+    window.core.open(project);
+    window.until("the board loads", loaded);
+    let tab = window.core.active.unwrap();
+    for (name, node, over) in [
+        ("vector", "seal", None),
+        ("vector-parts", "flag", Some("Copy Path 5")),
+        ("vector-instance", "find", None),
+        ("vector-changes", "submit", None),
+        ("vector-file", "bookmark", None),
+        // The link leads to the icon, on another page and inside a frame.
+        ("vector-component", "find", Some("Go to component Search")),
+    ] {
+        if !wanted(name) {
+            continue;
+        }
+        window.events = vec![egui::Event::PointerGone];
+        window.core.tabs[tab].reveal(node);
+        match over {
+            Some(link) if link.starts_with("Go") => {
+                window.press(link);
+                window.until("the page loads", loaded);
+            }
+            Some(row) => window.point_at(row),
+            None => {}
+        }
         window.save(path(name));
     }
     window.core.quit();

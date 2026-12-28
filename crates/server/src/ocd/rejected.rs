@@ -5,7 +5,7 @@ use super::apply::Positions;
 use super::node::UNKNOWN;
 use super::Failed;
 use crate::{error::ApiError, failures, schemas};
-use fagent_storage::MAX_FAILURES;
+use fagent_storage::{StorageError, MAX_FAILURES};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -100,6 +100,16 @@ impl Rejected {
             .extend(errors.map(|e| partial.positions.locate(e)));
         rejected.partial = (shaped && !rejected.more).then_some(partial);
         rejected
+    }
+
+    /// Adds errors that operations of the lines that compiled have on their own.
+    pub fn also(&mut self, errors: Vec<StorageError>) {
+        if let Some(partial) = &self.partial {
+            self.more |= errors.len() > MAX_FAILURES;
+            let errors = errors.into_iter().map(ApiError::from);
+            self.others
+                .extend(errors.map(|e| partial.positions.locate(e)));
+        }
     }
 
     /// The error to answer with. `found` is the storage error of the partial operations.

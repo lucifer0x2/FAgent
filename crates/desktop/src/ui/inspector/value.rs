@@ -64,7 +64,7 @@ impl From<&str> for Shown {
 pub struct Paint {
     pub swatch: Option<Swatch>,
     pub shown: Shown,
-    /// The alpha of one color.
+    /// The alpha of one color, or the opacity of an entry of a path.
     pub opacity: Option<String>,
 }
 
@@ -75,6 +75,11 @@ pub enum Swatch {
     Solid(Rgba),
     /// Positions 0–1, first to last.
     Gradient(Vec<(f32, Rgba)>),
+    /// The two paints of a part of a vector, or one of them.
+    Shape {
+        fill: Option<Rgba>,
+        stroke: Option<Rgba>,
+    },
 }
 
 /// Reads values that may refer to the project's tokens and styles, under one theme.
@@ -88,6 +93,11 @@ impl Values<'_> {
     /// A number in `unit` (`" px"`), or the token it comes from.
     pub fn number(&self, value: &Value, unit: &str) -> Option<Shown> {
         self.token(value, |value| Some(decimal(value.as_f64()?) + unit))
+    }
+
+    /// A number as it was written, whatever its size: not in pixels.
+    pub fn exact(&self, value: &Value) -> Option<Shown> {
+        self.token(value, |value| Some((value.as_f64()? + 0.0).to_string()))
     }
 
     /// 0–1 as a percentage.
@@ -127,6 +137,14 @@ impl Values<'_> {
     }
 
     pub fn paint(&self, value: &Value) -> Option<Paint> {
+        // Only a vector can say so.
+        if value == "none" {
+            return Some(Paint {
+                swatch: None,
+                shown: "None".into(),
+                opacity: None,
+            });
+        }
         if let Some(gradient) = self.gradient(value) {
             return Some(gradient);
         }

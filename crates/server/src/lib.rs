@@ -32,6 +32,8 @@ mod svg;
 mod text_diagnostics;
 mod text_escape;
 mod url_fetch;
+mod vector;
+mod vector_diagnostics;
 mod viewer_auth;
 mod viewer_origin;
 mod viewer_privacy;

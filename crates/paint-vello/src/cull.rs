@@ -2,13 +2,15 @@
 //! incl. shadows, outside strokes and text overflow, plus unclipped descendants),
 //! so off-screen subtrees are skipped before any path reaches strip generation.
 use crate::geometry;
+use crate::prepared::Prepared;
+use crate::vector::Vectors;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect, Vec2};
 
-/// Own paint extent: bounds grown by shadows, strokes and text lines.
-pub(crate) fn own(n: &SceneNode) -> Rect {
+/// Own paint extent: bounds grown by shadows, strokes, text lines and the `ink` of a vector.
+fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
     let b = geometry::rect(&n.bounds);
-    let mut r = b;
+    let mut r = ink.map_or(b, |ink| b.union(ink));
     for s in &n.shadow {
         if s.inset {
             continue;
@@ -40,33 +42,31 @@ pub(crate) fn own(n: &SceneNode) -> Rect {
 }
 
 /// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents.
-pub(crate) fn extents(nodes: &[SceneNode], children: &[Vec<usize>], roots: &[usize]) -> Vec<Rect> {
-    subtree_extents(nodes, children, roots, own)
+pub(crate) fn extents(
+    nodes: &[SceneNode],
+    children: &[Vec<usize>],
+    roots: &[usize],
+    vectors: &Vectors,
+) -> Vec<Rect> {
+    subtree_extents(nodes, children, roots, |i| own(&nodes[i], vectors.ink(i)))
 }
 
 /// [`extents`] that also cover the "MISSING FONT/IMAGE" placeholder of every text and
 /// image node (resources are unknown when [`crate::Prepared`] is built), for
 /// [`inside_clip`] only: culling keeps [`extents`], so it is unchanged.
-pub(crate) fn clip_extents(
-    nodes: &[SceneNode],
-    children: &[Vec<usize>],
-    roots: &[usize],
-) -> Vec<Rect> {
-    subtree_extents(nodes, children, roots, |n| {
-        let r = own(n);
-        crate::image::placeholder_box(n).map_or(r, |p| r.union(p))
-    })
+pub(crate) fn clip_extents(nodes: &[SceneNode], prepared: &Prepared) -> Vec<Rect> {
+    extents_with_labels(nodes, prepared, |_| true)
 }
 
 /// [`extents`] with the placeholders of the nodes that are `missing` something.
 pub(crate) fn extents_with_labels(
     nodes: &[SceneNode],
-    children: &[Vec<usize>],
-    roots: &[usize],
+    prepared: &Prepared,
     missing: impl Fn(&SceneNode) -> bool,
 ) -> Vec<Rect> {
-    subtree_extents(nodes, children, roots, |n| {
-        let r = own(n);
+    subtree_extents(nodes, &prepared.children, &prepared.roots, |i| {
+        let n = &nodes[i];
+        let r = own(n, prepared.vectors.ink(i));
         let label = crate::image::placeholder_box(n).filter(|_| missing(n));
         label.map_or(r, |label| r.union(label))
     })
@@ -76,7 +76,7 @@ fn subtree_extents(
     nodes: &[SceneNode],
     children: &[Vec<usize>],
     roots: &[usize],
-    own: impl Fn(&SceneNode) -> Rect,
+    own: impl Fn(usize) -> Rect,
 ) -> Vec<Rect> {
     let mut out = vec![Rect::ZERO; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
@@ -89,7 +89,7 @@ fn subtree_extents(
                 // Hidden subtrees paint nothing, so they never widen an ancestor.
                 continue;
             }
-            let mut r = own(n);
+            let mut r = own(i);
             let b = geometry::rect(&n.bounds);
             for &c in &children[i] {
                 let child = if n.clip { out[c].intersect(b) } else { out[c] };
@@ -173,7 +173,7 @@ impl Shape {
 /// Conservative for paint up to the shadow tails past 3 sigma.
 pub(crate) fn inside_clip(
     nodes: &[SceneNode],
-    prepared: &crate::Prepared,
+    prepared: &Prepared,
     extents: &[Rect],
     i: usize,
 ) -> bool {
@@ -219,7 +219,7 @@ mod tests {
             node("d", Some("c"), 100.0, 10.0, false),
         ];
         let children = vec![vec![1], vec![], vec![3], vec![]];
-        let e = extents(&nodes, &children, &[0, 2]);
+        let e = extents(&nodes, &children, &[0, 2], &Vectors::default());
         assert_eq!(e[0].x1, 110.0);
         assert_eq!(e[2].x1, 10.0);
         let view = Rect::new(0.0, 0.0, 50.0, 50.0);

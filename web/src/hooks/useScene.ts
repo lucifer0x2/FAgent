@@ -5,7 +5,8 @@ import { loadScene } from "../scene/service";
 import { wasmSceneEnabled } from "../scene/flag";
 import { sceneWorker } from "../scene/workerClient";
 import type { SceneRequest, Snapshot } from "../types";
-import { diagnosticLabel } from "../diagnostics";
+import { pageDiagnostics } from "../diagnostics";
+import { undrawnVectors } from "../scene/undrawnVectors";
 import type { EngineSummary } from "../engine/protocol";
 
 export interface SceneView {
@@ -169,12 +170,13 @@ export function useScene(
           missing,
           diagnostics: [
             ...new Set(
-              [
+              pageDiagnostics([
                 ...scene.diagnostics,
                 ...(job.diagnostics ?? []),
                 ...resources.diagnostics,
-              ].map(diagnosticLabel),
+              ]),
             ),
+            ...undrawnVectors([scene]),
           ],
         },
       });

@@ -27,6 +27,8 @@ struct App {
     core: Core,
     context: egui::Context,
     messages: mpsc::Receiver<Message>,
+    /// What the last pass painted as text.
+    texts: Vec<String>,
 }
 
 impl App {
@@ -55,6 +57,7 @@ impl App {
             core: Core::new(backend, config.into(), settings),
             context,
             messages,
+            texts: Vec::new(),
         }
     }
 
@@ -78,20 +81,31 @@ impl App {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
+        let events = [egui::Event::PointerMoved(pos), press(true), press(false)];
+        let actions = events.into_iter().flat_map(|event| self.pass(vec![event]));
+        actions.collect()
+    }
+
+    /// One pass over the shell; returns what it asks for.
+    fn pass(&mut self, events: Vec<egui::Event>) -> Vec<Action> {
+        let size = egui::vec2(1440.0, 900.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
         let mut actions = Vec::new();
-        for event in [egui::Event::PointerMoved(pos), press(true), press(false)] {
-            let size = egui::vec2(1440.0, 900.0);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events: vec![event],
-                ..Default::default()
-            };
-            let output = self.context.run_ui(input, |ui| {
-                self.core.build(ui, "none", &mut actions);
-            });
-            // Nothing is drawn here.
-            output.drop_without_applying_deltas();
-        }
+        let output = self.context.run_ui(input, |ui| {
+            self.core.build(ui, "none", &mut actions);
+        });
+        let shapes = output.shapes.iter();
+        let texts = shapes.filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        self.texts = texts.collect();
+        // Nothing is drawn here.
+        output.drop_without_applying_deltas();
         actions
     }
 
@@ -287,6 +301,111 @@ fn an_export_is_saved_where_the_user_chose_and_a_failure_is_said() {
     assert!(notice.starts_with("PNG export failed: The file could not be written"));
     let files = std::fs::read_dir(folder.path()).unwrap().count();
     assert_eq!(files, 1, "a failure leaves nothing behind");
+    app.core.quit();
+}
+
+#[test]
+fn an_icon_is_selected_on_the_board_and_exported_from_the_inspector() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let mut settings = on(root.path()).unwrap();
+    settings.mcp.enabled = true;
+    settings.mcp.port = free_port();
+    let mut app = App::launch(config.path(), Some(settings), Vec::new());
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    let mcp = agent.block_on(Mcp::at(&app.core.status.mcp_url().unwrap()));
+    let project = agent.block_on(mcp.project("mine"));
+    let revision = agent.block_on(mcp.icons(&project));
+    app.open_first();
+    app.until("the icons are shown", |core| {
+        core.tabs[0].model.snapshot_revision() == Some(revision)
+    });
+
+    // The first pass moves the camera to the page.
+    app.pass(Vec::new());
+    assert_eq!(app.core.tabs[0].selection(), None);
+    let folder = tempfile::tempdir().unwrap();
+    for (node, x) in [("icon", 50.0), ("use", 130.0)] {
+        let tab = &app.core.tabs[0];
+        let frame = &tab.board().frames[0];
+        let (left, top) = tab.camera.canvas(frame.x + x, frame.y + 130.0);
+        // The board starts under the tab bar.
+        let top = top + ui::TITLE_BAR;
+        app.click(left as f32, top as f32);
+        let tab = &app.core.tabs[0];
+        assert_eq!(tab.selection(), Some(node));
+        let bounds = tab.selected_bounds().unwrap();
+        assert_eq!((bounds.width, bounds.height), (60.0, 60.0));
+        for (button, format) in [(1300.0, ExportFormat::Png), (1370.0, ExportFormat::Svg)] {
+            let [Action::Pick(Pick::Export(export))] = &app.click(button, 239.0)[..] else {
+                panic!("a path is asked for")
+            };
+            assert_eq!((&*export.node, export.format), (node, format));
+            let path = folder.path().join(&export.file_name);
+            app.core
+                .picked(Pick::Export(export.clone()), Some(path.clone()));
+            app.until("the export ends", |core| core.ui.exporting.is_none());
+            let notice = app.core.ui.notices.pop().unwrap();
+            assert_eq!(
+                notice,
+                format!("{} saved to {}", format.name(), path.display())
+            );
+        }
+    }
+    // What is in such files: `tests/export.rs`.
+    let files = std::fs::read_dir(folder.path()).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
+    files.sort();
+    assert_eq!(files, ["icon.png", "icon.svg", "use.png", "use.svg"]);
+    app.core.quit();
+}
+
+/// A file as Google's icons are: 960 units, shown at 24.
+#[test]
+fn an_icon_from_a_file_is_on_the_board_and_in_the_inspector() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let mut settings = on(root.path()).unwrap();
+    settings.mcp.enabled = true;
+    settings.mcp.port = free_port();
+    let mut app = App::launch(config.path(), Some(settings), Vec::new());
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    let mcp = agent.block_on(Mcp::at(&app.core.status.mcp_url().unwrap()));
+    let project = agent.block_on(mcp.project("mine"));
+    let path = "M200-120v-720h560v720L480-280 200-120Z";
+    let file = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="{path}"/></svg>"#
+    );
+    std::fs::write(root.path().join("mine/inbox/bookmark.svg"), file).unwrap();
+    let icon = serde_json::json!([{"op":"create_node","id":"bookmark","kind":"vector",
+        "parentId":"frame","props":{"svg":"bookmark.svg","x":20,"y":100,"fill":"#2050d0"}}]);
+    let revision = agent.block_on(mcp.batch(&project, icon));
+    app.open_first();
+    app.until("the icon is shown", |core| {
+        core.tabs[0].model.snapshot_revision() == Some(revision)
+    });
+
+    // The first pass moves the camera to the page.
+    app.pass(Vec::new());
+    let tab = &app.core.tabs[0];
+    let frame = &tab.board().frames[0];
+    let (left, top) = tab.camera.canvas(frame.x + 32.0, frame.y + 112.0);
+    app.click(left as f32, (top + ui::TITLE_BAR) as f32);
+    let tab = &app.core.tabs[0];
+    assert_eq!(tab.selection(), Some("bookmark"));
+    let bounds = tab.selected_bounds().unwrap();
+    assert_eq!((bounds.width, bounds.height), (24.0, 24.0));
+    app.pass(Vec::new());
+    for text in [
+        "Vector",
+        "24 px",
+        "#2050D0",
+        "960 × 960 at 0, -960",
+        &format!("{} characters", path.len()),
+        path,
+    ] {
+        assert!(app.texts.iter().any(|shown| shown == text), "{text}");
+    }
     app.core.quit();
 }
 

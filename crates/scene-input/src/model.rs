@@ -30,6 +30,8 @@ pub enum NodeKind {
     Text,
     Image,
     Instance,
+    /// Path data with a fill and a stroke: an icon or a shape (Task 61).
+    Vector,
 }
 impl NodeKind {
     pub fn as_str(&self) -> &'static str {
@@ -41,6 +43,7 @@ impl NodeKind {
             Self::Text => "text",
             Self::Image => "image",
             Self::Instance => "instance",
+            Self::Vector => "vector",
         }
     }
     pub fn container(&self) -> bool {

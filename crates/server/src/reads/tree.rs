@@ -131,6 +131,7 @@ pub(super) fn read_scoped(
             &by_id,
             compact.is_some(),
             super::states::requested(&req),
+            req.properties.as_ref(),
         )
     } else {
         Vec::new()

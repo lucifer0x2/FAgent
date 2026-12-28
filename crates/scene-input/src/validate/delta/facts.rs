@@ -85,7 +85,7 @@ impl Facts {
 }
 
 /// The facts of a whole revision, given every authored instance id. An instance whose
-/// master is missing or no component frame (stored data admitted although invalid)
+/// master is missing or no component master (stored data admitted although invalid)
 /// counts no virtual nodes, nor does a cycle among masters or a master nested deeper
 /// than the component depth limit.
 pub fn facts<'a>(lookup: &dyn Lookup, instances: impl Iterator<Item = &'a str>) -> Facts {
@@ -178,7 +178,7 @@ impl<'a> Sizes<'a> {
         let Some(node) = self.lookup.node(master) else {
             return 0;
         };
-        if node.kind != NodeKind::Frame || node.props.get("component").is_none() {
+        if !node.is_component_master() {
             return 0;
         }
         let id = node.id.as_str();

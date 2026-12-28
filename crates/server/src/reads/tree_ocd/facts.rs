@@ -5,7 +5,7 @@ use super::resolve::{effective, unexplained};
 use super::{Entries, Entry, Line, Parent, Writer};
 use crate::error::Result;
 use crate::ocd::print;
-use crate::reads::{compact, instances, states};
+use crate::reads::{compact, instances, path_data, states};
 use crate::text_escape;
 use fagent_storage::{Node, NodeKind, Token};
 use serde_json::{json, Map, Value};
@@ -70,7 +70,10 @@ impl Writer<'_> {
             false => source.index,
         };
         let parent = node.parent_id.as_deref().and_then(|id| index.get(id));
-        let mut facts = self.theme(node, &shown);
+        let mut facts: Vec<_> = path_data::fact(node, source.req.properties.as_ref())
+            .into_iter()
+            .collect();
+        facts.extend(self.theme(node, &shown));
         if placed.omitted > 0 {
             facts.push(format!("omittedChildren={}", placed.omitted));
         }
@@ -103,7 +106,8 @@ impl Writer<'_> {
         }
     }
 
-    /// The props a statement prints. An instance always names its component and overrides.
+    /// The props a statement prints. An instance always names its component and overrides; path
+    /// data is printed only when asked for (`path_data`).
     fn shown(&self, placed: &Placed) -> Map<String, Value> {
         let mut shown = placed.node.props.as_object().cloned().unwrap_or_default();
         if let Some(keys) = self
@@ -117,6 +121,9 @@ impl Writer<'_> {
             shown.retain(|key, _| {
                 keys.contains(key) || (instance && matches!(&**key, "componentId" | "overrides"))
             });
+        }
+        if path_data::fact(placed.node, self.source.req.properties.as_ref()).is_some() {
+            shown.remove(path_data::KEY);
         }
         shown
     }
@@ -237,6 +244,7 @@ impl Writer<'_> {
             }
             value["resolvedProps"] = compact::resolved_props(true, &node.props, props);
         }
+        path_data::omit(&mut value, node, self.source.req.properties.as_ref());
         value
     }
 }

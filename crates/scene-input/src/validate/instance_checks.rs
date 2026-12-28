@@ -70,7 +70,7 @@ fn check_instance(
     let id = node.props["componentId"].as_str();
     let named = id.and_then(|id| lookup.node(id));
     let master = named
-        .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
+        .filter(|n| n.is_component_master())
         .ok_or_else(|| super::missing::component(lookup, id, named))?;
     let Some(value) = node.props.get("overrides") else {
         return Ok(());

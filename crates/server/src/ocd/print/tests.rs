@@ -140,6 +140,22 @@ fn shorthands_are_used_where_the_whole_value_fits() {
             r#"comp#n name="Input" w=fill h=hug "Field""#,
         ),
         (
+            NodeKind::Vector,
+            json!({"component":{"name":"n"},"path":"M0 0h9","stroke":{"color":{"tokenId":"ink"},"width":2}}),
+            r#"icon#n stroke=$ink,2 path="M0 0h9""#,
+        ),
+        (
+            NodeKind::Vector,
+            json!({"component":{"name":"Search it"},"name":"Lens","path":"M0,0h9","width":16,"height":16}),
+            r#"icon#n name="Search it" 16x16 path="M0,0h9" "Lens""#,
+        ),
+        // Only a plain `{name}` is what `icon` writes.
+        (
+            NodeKind::Vector,
+            json!({"component":{"name":"n","tags":[]},"path":"M0,0h9"}),
+            r#"vector#n component={"name":"n","tags":[]} path="M0,0h9""#,
+        ),
+        (
             NodeKind::Text,
             json!({"text":"Sign in","styleId":"h1","name":"title","width":"fill","height":"hug","fontSize":14,"lineHeight":{"tokenId":"lh"},"fontFamily":"Open Sans","fontWeight":700}),
             r#"text#n .h1 w=fill h=hug name=title family="Open Sans" weight=700 size=14/$lh "Sign in""#,

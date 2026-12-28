@@ -1,9 +1,8 @@
 import { FollowToggle } from "../components/FollowToggle";
 import type { SceneView } from "../hooks/useScene";
 import type { ProjectView } from "./projectView";
-import { WASM_FALLBACK } from "../scene/service";
-import { ENGINE_FALLBACK } from "../engine/client";
 import { shownRevision } from "../scene/staleFrames";
+import { viewerNotice } from "./viewerNotice";
 
 /** Connection, authored/scene provenance and opt-in resource notices. */
 export function ViewerStatus({
@@ -16,9 +15,6 @@ export function ViewerStatus({
   showNotice: boolean;
 }) {
   const { snapshot, selection } = project;
-  const fallbackNotice = view.diagnostics.find((message) =>
-    message.startsWith(WASM_FALLBACK) || message.startsWith(ENGINE_FALLBACK),
-  );
   const sceneStatus =
     view.status === "pending"
       ? view.progress
@@ -29,16 +25,11 @@ export function ViewerStatus({
         : view.status === "ready"
           ? `Scene r${shownRevision(view)}`
           : "No scene";
-  const notice =
-    project.error ||
-    fallbackNotice ||
-    view.missing.join(" · ") ||
-    view.diagnostics.join(" · ") ||
-    project.notice;
+  const notice = viewerNotice(view, project, showNotice);
 
   return (
     <>
-      {notice && (showNotice || fallbackNotice) ? (
+      {notice ? (
         <div
           className={`notice-bar ${project.error || view.missing.length ? "warning" : ""}`}
           role="status"

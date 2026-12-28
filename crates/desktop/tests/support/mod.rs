@@ -145,6 +145,27 @@ impl Mcp {
         project
     }
 
+    /// Adds icons to the frame: `icon`, a component that is a blue square in two halves, and
+    /// `use`, an instance of it in green. Both are 60 × 60, at y 100. The committed revision.
+    pub async fn icons(&self, project: &str) -> u64 {
+        let place = |x: u32| json!({"x":x,"y":100,"width":60,"height":60});
+        let mut icon = place(20);
+        icon["component"] = json!({"name":"Block"});
+        icon["fill"] = json!("#2050d0");
+        icon["path"] = json!([{"d":"M0 0h24v12H0z"}, {"d":"M0 12h24v12H0z"}]);
+        let mut used = place(100);
+        used["componentId"] = json!("icon");
+        used["fill"] = json!("#20a060");
+        self.batch(
+            project,
+            json!([
+                {"op":"create_node","id":"icon","kind":"vector","parentId":"frame","props":icon},
+                {"op":"create_node","id":"use","kind":"instance","parentId":"frame","props":used}
+            ]),
+        )
+        .await
+    }
+
     /// Commits `operations`; the committed revision.
     pub async fn batch(&self, project: &str, operations: Value) -> u64 {
         let key = self.sequence.fetch_add(1, Ordering::Relaxed);

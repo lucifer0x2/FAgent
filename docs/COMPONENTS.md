@@ -1,7 +1,7 @@
 # Components and instances (P24)
 
 Reusable components use a frame with `component:{name}` and ordinary authored
-children. Place an `instance` with `componentId` and optional `overrides`
+children, or a single `vector` with `component:{name}` (an [icon](#icons)). Place an `instance` with `componentId` and optional `overrides`
 keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
 `OVERRIDE_KEYS` in `crates/scene-input/src/instances.rs`.
 
@@ -55,7 +55,7 @@ hands the nested instance every outer override under its ID, and the outer patch
 wins key by key over the nested instance's own override. Validation walks the path
 segment by segment (each segment but the last must be an instance inside the master
 named so far), so editing a nested master so that a path dangles fails that commit
-with the closest path as `suggestion`. An instance root is
+with the closest path as `suggestion`. The root of an instance of a frame is
 a frame and clips its children like any frame; set `clip:false` on the instance (or
 an override `clip:false` on a descendant frame) to paint a child, stroke or shadow
 past its edge. Full authoring rules are in `skill://fagent/instances.md`. Render, inspect and image export use expanded nodes
@@ -87,6 +87,42 @@ Snapshot/bundle storage remains authored. Cycles/depth >8,
 invalid override kinds/refs and an expanded project >1,000,000 nodes are rejected
 atomically; deleting an in-use master returns `COMPONENT_IN_USE` with `count` and
 up to 20 `instanceIds`. No new MCP tool is added.
+
+## Icons
+
+A `vector` with `component:{name}` is a component without a frame around it (Task 61, phase 3).
+An instance of it expands to **one** node, of kind `vector`, under the instance's ID, so the
+instance's own keys recolor and resize the icon:
+
+```ocd
+@token ink #111827
+@token pri #2563EB
+page#library
+  frame#icons 320x72 row p=24 gap=16
+    icon#search stroke=$ink,2 path="m21 21-4-4M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0"
+page#home
+  frame#bar 390x56 row align=center gap=12
+    use#s1 search
+    use#s2 search 16x16 stroke=$pri
+```
+
+`icon` is OCD for a vector with `component`, as `comp` is for a frame; `name=` is the name of the
+component and defaults to the ID.
+
+- `stroke` merges key by key, so `stroke=$pri` keeps the icon's width, cap and join; `states`
+  merge per state as everywhere, and a state's stroke is filled up from the resting one of the
+  instance. `fill` replaces the node's fill; entries of `path` with a paint of their own keep it.
+- `path`, `viewBox` and `fillRule` are neither instance nor override keys. For another icon in
+  each use of a component, place the icons in a [slot](#slots).
+- `layout`, `theme`, `clip`, `radius` and `shadow` do not apply to a vector and fail at
+  `props.<key>` with the keys that remain in `allowedKeys`. Put the instance in a frame for them.
+- An icon has no descendants and no slots: `overrides` have nothing to name, and a child of an
+  instance fails at `parentId`.
+- An icon stands in a frame or group, never directly under a page (`parentId`), and neither do its
+  instances, whether created, moved or pointed there by a changed `componentId`.
+- Inside a master an instance of an icon is a descendant like any other: with `use#ic search` in a
+  button, `ic.stroke=$pri` on an instance of the button recolors it.
+- It counts as one component level and one node; `COMPONENT_IN_USE` protects it while used.
 
 ## Slots
 

@@ -1,15 +1,8 @@
 //! The only module that reads or writes node props. Props stay the stored JSON `Value`
 //! for now; typed props can replace this module without touching the indexes.
-use fagent_scene_input::{merge_props, NodeKind, Result, StorageError};
+pub(crate) use fagent_scene_input::is_component_master as is_master;
+use fagent_scene_input::{merge_props, Result, StorageError};
 use serde_json::{Map, Value};
-
-/// A component master: a frame carrying `props.component`.
-pub(crate) fn is_master(kind: &NodeKind, props: &Value) -> bool {
-    *kind == NodeKind::Frame
-        && fagent_scene_input::NodeProps::new(props)
-            .component()
-            .is_some()
-}
 
 /// The master id an instance points at, if any.
 pub(crate) fn component_id(props: &Value) -> Option<&str> {
@@ -96,6 +89,7 @@ pub(crate) fn same<T: PartialEq + serde::Serialize>(a: Option<&T>, b: Option<&T>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fagent_scene_input::NodeKind;
     use serde_json::json;
 
     #[test]
@@ -114,6 +108,7 @@ mod tests {
     fn master_component_and_links() {
         let master = json!({"component":{"name":"C"}});
         assert!(is_master(&NodeKind::Frame, &master));
+        assert!(is_master(&NodeKind::Vector, &master));
         assert!(!is_master(&NodeKind::Group, &master));
         assert_eq!(component_id(&json!({"componentId":"m"})), Some("m"));
         assert!(heap_bytes(&master) > MAP_NODE);

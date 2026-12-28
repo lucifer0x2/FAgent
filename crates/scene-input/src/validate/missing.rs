@@ -126,11 +126,14 @@ pub(super) fn component(
 ) -> StorageError {
     const FIELD: &str = "props.componentId";
     let Some(id) = id else {
-        return StorageError::validation(FIELD, "An instance needs the ID of a component frame");
+        return StorageError::validation(
+            FIELD,
+            "An instance needs the ID of a component frame or vector",
+        );
     };
     if let Some(node) = named {
         let message = format!(
-            "`{id}` is a {} without props.component; an instance needs a component frame",
+            "`{id}` is a {} without props.component; an instance needs a component frame or vector",
             node.kind.as_str()
         );
         return StorageError::validation(FIELD, &message);

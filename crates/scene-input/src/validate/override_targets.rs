@@ -47,7 +47,7 @@ pub(super) fn master_of<'a>(lookup: &'a dyn Lookup, node: &Node) -> Option<&'a N
         .filter(|n| n.kind == NodeKind::Instance)
         .and_then(|n| n.props["componentId"].as_str())
         .and_then(|id| lookup.node(id))
-        .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
+        .filter(|n| n.is_component_master())
 }
 
 fn walk<'a>(

@@ -14,6 +14,11 @@ import {
   strokeDeclarations,
   type Declarations,
 } from "./paintStyle.ts";
+import {
+  fillServers,
+  vectorDeclarations,
+  type FillServer,
+} from "./vectorPaint.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -30,6 +35,8 @@ export interface StateStyles {
   strokeCounts: Map<string, number>;
   /** Nodes whose inset-shadow overlay is needed by the default scene or by some state. */
   insetIds: Set<string>;
+  /** Gradient fills of each vector, in the default scene or in some state. */
+  servers: Map<string, FillServer[]>;
   /** Nodes that differ in at least one state, per state. */
   changedIds: Map<StateName, string[]>;
 }
@@ -71,11 +78,31 @@ function strokeRules(
   return rules;
 }
 
+/** Only what a state changes: its stroke is already merged over the resting one. */
+function vectorRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  servers?: FillServer[],
+) {
+  if (!base.vector || !state.vector) return [];
+  const from = vectorDeclarations(base.vector, servers);
+  const to = vectorDeclarations(state.vector, servers);
+  const svg = `${selector}>.oc-box>.oc-vector`;
+  return [
+    rule(svg, changed(from.svg, to.svg)),
+    ...from.parts.map((part, k) =>
+      rule(`${svg}>.oc-part-${k}`, changed(part, to.parts[k] ?? {})),
+    ),
+  ];
+}
+
 function nodeRules(
   selector: string,
   base: SceneNode,
   state: SceneNode,
   overlays: number,
+  servers?: FillServer[],
 ) {
   return [
     rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
@@ -85,6 +112,7 @@ function nodeRules(
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...strokeRules(selector, base, state, overlays),
+    ...vectorRules(selector, base, state, servers),
   ].filter(Boolean);
 }
 
@@ -104,6 +132,10 @@ export function stateStyles(
   // including those only another state shows.
   for (const [name] of STATE_SELECTORS)
     for (const node of states[name]?.nodes ?? []) if (byId.has(node.id)) count(node);
+  const servers = fillServers(
+    base,
+    STATE_SELECTORS.flatMap(([name]) => states[name] ?? []),
+  );
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
   for (const [name, condition] of STATE_SELECTORS) {
@@ -119,6 +151,7 @@ export function stateStyles(
         resting,
         node,
         strokeCounts.get(node.id) ?? 0,
+        servers.get(node.id),
       );
       if (rules.length) {
         ids.push(node.id);
@@ -127,5 +160,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeCounts, insetIds, changedIds };
+  return { css: css.join("\n"), strokeCounts, insetIds, servers, changedIds };
 }

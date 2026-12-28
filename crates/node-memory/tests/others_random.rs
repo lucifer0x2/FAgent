@@ -162,6 +162,8 @@ fn others_hold_whatever_becomes_of_the_failing_operations() {
             extended: true,
             invalid: true,
             cases: seed % 2 == 0,
+            vectors: seed % 3 == 0,
+            icons: false,
         };
         let mut state = load(small());
         for round in 0..100 {

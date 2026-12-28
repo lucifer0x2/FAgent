@@ -37,11 +37,18 @@ impl Flow<'_> {
         for row in rows {
             match row {
                 Row::Value { label, value } => self.value(label, value),
-                Row::Paint { label, paint } => self.paint(label, paint),
+                Row::Paint { label, paint } => self.paint(label, paint, None),
+                Row::Entry { label, paint, data } => self.paint(label, paint, Some(data)),
                 Row::Change { label, steps, note } => self.change(label, steps, note),
                 Row::Node { name, kind } => self.node(name, kind),
-                Row::Block { label, text, whole } => {
-                    self.block(label.as_deref(), text, whole.as_deref().unwrap_or(text));
+                Row::Block {
+                    label,
+                    aside,
+                    text,
+                    whole,
+                } => {
+                    let whole = whole.as_deref().unwrap_or(text);
+                    self.block(label.as_deref(), aside.as_deref(), text, whole);
                 }
             }
         }
@@ -96,7 +103,8 @@ impl Flow<'_> {
         }
     }
 
-    fn paint(&mut self, name: &str, paint: &Paint) {
+    /// A click copies the paint, or the `data` that is painted.
+    fn paint(&mut self, name: &str, paint: &Paint, data: Option<&str>) {
         self.next = self.next.max(if self.next == ROW { GROUP } else { 0.0 });
         self.line();
         self.next = 28.0;
@@ -104,7 +112,10 @@ impl Flow<'_> {
         let shown = &paint.shown;
         let opacity = paint.opacity.as_deref().unwrap_or_default();
         let spoken = format!("{name}: {} {opacity}", shown.spelled());
-        let area = self.copies(row, spoken.trim_end());
+        let mut area = self.copies(row, spoken.trim_end());
+        if data.is_some() {
+            area.tip = "Click to copy the path data";
+        }
         let painter = self.ui.painter();
         let title = label(painter, self.at(LEFT, 0.0, 96.0), Align::Min, name, &ink());
         let mut right = row.right();
@@ -128,7 +139,7 @@ impl Flow<'_> {
         label(painter, room, Align::Min, text, &ink());
         let hovered = area.response.hovered();
         let more = hovered.then(|| self.more(shown, room.width())).flatten();
-        self.copied(area, more, shown.copied());
+        self.copied(area, more, data.unwrap_or(shown.copied()));
     }
 
     /// An animation: what it is called and what starts it, then its rows.
@@ -223,7 +234,7 @@ impl Flow<'_> {
     }
 
     /// Text over several lines, under its label. `text` may be only the start of `whole`.
-    fn block(&mut self, name: Option<&str>, text: &str, whole: &str) {
+    fn block(&mut self, name: Option<&str>, aside: Option<&str>, text: &str, whole: &str) {
         self.line();
         let first = self.row();
         if name.is_some() {
@@ -240,11 +251,15 @@ impl Flow<'_> {
         let galley = self.ui.painter().layout_job(job);
         let rect = Rect::from_min_size(self.row().min, vec2(RIGHT - LEFT, galley.size().y));
         let start: String = text.chars().take(SPOKEN).collect();
-        let spoken = format!("{}: {start}", name.unwrap_or("text"));
+        let more = aside.map_or(String::new(), |aside| format!(", {aside}"));
+        let spoken = format!("{}{more}: {start}", name.unwrap_or("text"));
         let area = self.copies(first.union(rect), &spoken);
         let painter = self.ui.painter();
         if let Some(name) = name {
             label(painter, first, Align::Min, name, &muted());
+        }
+        if let Some(aside) = aside.filter(|_| !area.done) {
+            label(painter, first, Align::Max, aside, &muted());
         }
         painter.galley(rect.min, galley, theme::INK);
         if area.done {

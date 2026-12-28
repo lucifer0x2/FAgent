@@ -17,10 +17,12 @@ mod flow;
 mod head;
 mod link;
 mod motion;
+mod reader;
 mod rows;
 mod sheet;
 mod swatch;
 mod value;
+mod vector;
 mod view;
 
 /// The fixed header and the hairline under it.

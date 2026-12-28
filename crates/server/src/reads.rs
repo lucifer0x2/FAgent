@@ -13,6 +13,7 @@ mod memory_verify;
 mod navigation;
 mod notes;
 pub(crate) mod pagination;
+mod path_data;
 #[cfg(test)]
 mod scoped_tree_bounds_tests;
 #[cfg(test)]

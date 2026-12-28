@@ -1,5 +1,6 @@
 //! The drawing surface the encoder writes to. Both Vello backends expose the same
 //! sparse-strips recording API, so one encoder serves `vello_cpu` and `vello_gpu`.
+use crate::lines::Lines;
 use crate::outlines::Outlines;
 use std::sync::Arc;
 use vello_common::filter_effects::Filter;
@@ -62,6 +63,11 @@ pub trait Painter {
     /// `false` means unsupported: the caller fills glyph outlines itself.
     fn fill_glyphs(&mut self, _run: &GlyphRun<'_>) -> bool {
         false
+    }
+    /// Fills `lines`, placed by `transform`. Which transform is set afterwards is up to the painter.
+    fn fill_lines(&mut self, lines: &Arc<Lines>, transform: Affine) {
+        self.set_transform(transform);
+        self.fill_path(lines.path());
     }
     /// Fills the outlines of a line whose origin is at `(x, y)` before `camera`, with `scale` CSS
     /// px per font unit. Which transform is set afterwards is up to the painter.
@@ -155,5 +161,9 @@ vello_painter!(
     ) {
         let run: Arc<dyn vello_gpu::PathRun> = outlines.clone();
         self.fill_path_run(&run, camera, origin.into(), (scale, -scale).into());
+    },
+    fn fill_lines(&mut self, lines: &Arc<Lines>, transform: Affine) {
+        let run: Arc<dyn vello_gpu::PathRun> = lines.clone();
+        self.fill_path_run(&run, transform, (0.0, 0.0).into(), (1.0, 1.0).into());
     }
 );

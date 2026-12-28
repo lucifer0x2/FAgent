@@ -51,6 +51,11 @@ pub struct StrokeInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub dash: Option<[f32; 2]>,
+    /// This and `join` are for vectors: boxes have no ends, and corners of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<super::StrokeCap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<super::StrokeJoin>,
 }
 
 /// Scene stroke, normalized to 4 sides [top, right, bottom, left].
@@ -72,7 +77,7 @@ pub struct SceneStroke {
 
 /// `[on, off]`, or `null`/`[]` for a solid stroke. `[]` is how an instance override clears
 /// a master's dash: a JSON merge patch deletes a `null` but keeps an array.
-fn dash_or_solid<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f32; 2]>, D::Error> {
+pub(super) fn dash_or_solid<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f32; 2]>, D::Error> {
     match Option::<Vec<f32>>::deserialize(d)?.as_deref() {
         None | Some([]) => Ok(None),
         Some(&[on, off]) => Ok(Some([on, off])),

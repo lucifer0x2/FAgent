@@ -114,7 +114,10 @@ holds a `virtualPath` note (notes deny unknown fields); before rolling back, re-
 (`update_note nodeId`) or delete those notes. Slot content (Task 59) is stored as ordinary
 node rows with `slot`/`slotId` props, with no schema change; a binary from before Task 59
 rejects a project or bundle that holds it (unknown keys, children of an instance), so
-before rolling back move that content out of its instances. The database schema upgrade is one-way:
+before rolling back move that content out of its instances. Vectors (Task 61) are ordinary node
+rows too, of kind `vector`; an older binary fails to open a project or bundle with one ("Invalid
+or unsupported JSON data") and opens all others, so before rolling back delete the vectors, or
+export them as PNG and place the images. The database schema upgrade is one-way:
 an older binary reports `SCHEMA_UNSUPPORTED` rather than reading it, so rolling back only the
 binary cannot open an upgraded project (for example schema 6 under a schema-5 binary). Take a
 backup or export a bundle before upgrading. No downgrade or overwrite restore is provided.

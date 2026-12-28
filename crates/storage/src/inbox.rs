@@ -1,4 +1,5 @@
-//! The per-project filesystem inbox shared by staged batches and asset imports.
+//! The per-project filesystem inbox shared by staged batches, asset imports and the SVG files
+//! that vectors are made from.
 //! Descriptor-relative, no-follow traversal prevents symlink substitution between
 //! validation and open. Nonblocking open prevents a FIFO from hanging a storage task.
 use crate::*;
@@ -19,7 +20,11 @@ use std::{
 pub(crate) enum Purpose {
     Batch,
     Asset,
+    Svg,
 }
+
+/// The largest SVG file that a vector is made from.
+pub const MAX_SVG_BYTES: usize = 64 * 1024;
 
 /// The fix every `PATH_REJECTED` inbox error names.
 const COPY_INTO_INBOX: &str = "copy the file into inboxDir from list_projects and pass its name";
@@ -28,11 +33,15 @@ const COPY_INTO_INBOX: &str = "copy the file into inboxDir from list_projects an
 pub(crate) const NEEDS_DATA_ROOT: &str = "start the server with --data-root DIR or FAGENT_DATA_ROOT to read files from <data-root>/<slug>/inbox";
 
 impl Purpose {
-    fn rejected(self) -> StorageError {
-        let what = match self {
+    fn what(self) -> &'static str {
+        match self {
             Self::Batch => "Batch",
             Self::Asset => "Asset",
-        };
+            Self::Svg => "SVG",
+        }
+    }
+    fn rejected(self) -> StorageError {
+        let what = self.what();
         StorageError::new(
             "PATH_REJECTED",
             &format!("{what} path must name a regular file inside this project's inbox; traversal and symlinks are forbidden. Fix: {COPY_INTO_INBOX}"),
@@ -44,14 +53,12 @@ impl Purpose {
             match self {
                 Self::Batch => "Batch inbox file does not exist",
                 Self::Asset => "Asset inbox file does not exist",
+                Self::Svg => "SVG inbox file does not exist; svg takes a file name, or markup that begins with <",
             },
         )
     }
     fn not_regular(self) -> StorageError {
-        let what = match self {
-            Self::Batch => "Batch",
-            Self::Asset => "Asset",
-        };
+        let what = self.what();
         StorageError::new(
             "PATH_REJECTED",
             &format!("{what} input must be a regular file. Fix: {COPY_INTO_INBOX}"),
@@ -69,6 +76,10 @@ impl Purpose {
                     "path",
                     &format!("Asset file exceeds {MAX_ASSET_MIB} MiB"),
                 ),
+            ),
+            Self::Svg => (
+                MAX_SVG_BYTES,
+                StorageError::validation("path", "SVG file exceeds 64 KiB"),
             ),
         }
     }

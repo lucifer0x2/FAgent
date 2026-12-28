@@ -1,5 +1,5 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
-//! fill, text/image, inset shadows, children (clipped when `clip`), then stroke.
+//! fill, text/image/vector, inset shadows, children (clipped when `clip`), then stroke.
 use crate::color;
 use crate::cull::Shape;
 use crate::direct::{Band, Plan, Seen};
@@ -11,6 +11,7 @@ use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::{self, Shadows};
+use crate::vector::Vector;
 use crate::{cull, image, stroke, text};
 use fagent_layout::{Asset, Font, SceneNode};
 use serde::Deserialize;
@@ -349,7 +350,7 @@ impl Encoder<'_> {
             self.outer_shadows(p, i, c, alpha);
         }
         // A container without a look of its own has nothing to cut here.
-        let paints = matches!(n.kind.as_str(), "text" | "image")
+        let paints = matches!(n.kind.as_str(), "text" | "image" | "vector")
             || color::visible(&n.fill, c.fill)
             || n.shadow.iter().any(|s| s.inset);
         let held = match paints {
@@ -390,6 +391,11 @@ impl Encoder<'_> {
                 }
                 None => self.placeholder(p, n, alpha),
             },
+            "vector" => {
+                if let Some(vector) = prepared.vectors.get(i) {
+                    vector.paint(p, geometry::rect(&n.bounds), alpha, self.camera);
+                }
+            }
             _ => {}
         }
         self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows(i));
@@ -426,6 +432,7 @@ pub(crate) fn overlaps(
     let n = &nodes[i];
     let own = n.kind == "text" || n.kind == "image" || color::visible(&n.fill, fill);
     let units = usize::from(own)
+        + prepared.vectors.get(i).map_or(0, Vector::count)
         + usize::from(n.kind == "text" && n.lines.len() > 1)
         + usize::from(n.decoration.is_some())
         + stroke::painted(n)

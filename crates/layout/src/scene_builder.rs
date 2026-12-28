@@ -2,10 +2,12 @@
 use crate::measurement::MeasurementSource;
 use crate::model::*;
 use crate::util::*;
+use crate::vector::Vectors;
 use crate::{MAX_PIXELS, RENDERER_VERSION, SCENE_VERSION};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use taffy::prelude::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build(
     input: &LayoutInput,
     tree: &TaffyTree<usize>,
@@ -13,6 +15,7 @@ pub(crate) fn build(
     order: Vec<usize>,
     root_idx: usize,
     by_id: &HashMap<&str, usize>,
+    vectors: &Vectors,
     source: &mut impl MeasurementSource,
 ) -> Result<LayoutStep, LayoutError> {
     let mut misses = BTreeMap::new();
@@ -62,8 +65,17 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
+        let vector = match n.kind.as_str() {
+            "vector" => Some(Box::new(crate::vector::scene(p).map_err(err)?)),
+            _ => None,
+        };
+        if let Some(vector) = vector.as_deref().filter(|_| !hidden) {
+            vectors.diagnostics(&mut diagnostics, &n.id, vector);
+        }
+        // The paint of a vector is in its own field: whatever fills boxes would fill its bounds.
+        let boxed = vector.is_none();
         let (stroke, extra_strokes) = match &p.stroke {
-            Some(s) if n.kind != "text" => s.scene(),
+            Some(s) if n.kind != "text" && boxed => s.scene(),
             _ => (None, Vec::new()),
         };
         nodes.push(SceneNode {
@@ -96,7 +108,7 @@ pub(crate) fn build(
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
             decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
-            fill: p.fill.clone().unwrap_or_else(|| {
+            fill: p.fill.clone().filter(|_| boxed).unwrap_or_else(|| {
                 if n.kind == "text" {
                     "#182230".into()
                 } else {
@@ -110,7 +122,7 @@ pub(crate) fn build(
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
             clip_authored: p.clip == Some(true),
-            radius: p.radius.as_ref().map_or(Sides::All(0.0), |r| match r {
+            radius: (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
                 Sides::All(v) => Sides::All(*v),
                 _ => Sides::Each(r.each()),
             }),
@@ -119,6 +131,7 @@ pub(crate) fn build(
             stroke,
             extra_strokes,
             hidden,
+            vector,
         });
     }
     if !misses.is_empty() {

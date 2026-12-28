@@ -8,10 +8,12 @@ pub mod ops;
 pub mod oracle;
 pub mod random_cases;
 pub mod random_extra;
+pub mod random_icons;
 pub mod random_ops;
 pub mod random_props;
 pub mod random_resources;
 pub mod random_scripted;
+pub mod random_vectors;
 pub mod scenario;
 
 #[allow(unused_imports)]

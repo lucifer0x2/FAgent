@@ -1,5 +1,6 @@
 //! Paint interaction overrides after layout/measurement, including inside stroke changes.
 //! A variant never changes bounds, line wrapping, or descendant positions.
+use fagent_layout::{VectorStroke, VectorStrokePatch};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -34,7 +35,13 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         let Some((overrides, hidden)) = variants.get(node["id"].as_str().unwrap()) else {
             continue;
         };
-        for (key, value) in *overrides {
+        // The box of a vector stays empty: its paint is in a field of its own.
+        if let Some(vector) = node.get_mut("vector") {
+            vector_paint(vector, overrides);
+        }
+        let painted = node.get("vector").is_some();
+        let boxed = |key: &str| matches!(key, "fill" | "stroke" | "shadow" | "radius");
+        for (key, value) in overrides.iter().filter(|(key, _)| !(painted && boxed(key))) {
             if key == "stroke" {
                 // A state stroke (object or list) replaces every resting stroke, through the
                 // layout's scene rules. Validation rejects a value that does not read.
@@ -68,17 +75,7 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
             } else if key == "fill" && value.is_object() {
-                // Reuse the layout paint defaults and normalization for interaction variants.
-                let mut paint = value.clone();
-                let props = paint.as_object_mut().unwrap();
-                if value["type"] == "linear" {
-                    props.entry("angle").or_insert(json!(180));
-                }
-                if value["type"] == "radial" {
-                    props.entry("center").or_insert(json!([0.5, 0.5]));
-                    props.entry("radius").or_insert(Value::Null);
-                }
-                node[key] = paint;
+                node[key] = gradient(value);
             } else {
                 node[key] = value.clone();
             }
@@ -94,6 +91,41 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             .unwrap()
             .push(json!(STATE_SHADOW_INVALID));
     }
+}
+
+/// A state's `fill` replaces the one that parts without their own take. Its `stroke` changes the
+/// resting one key by key, so that a color alone does not thin the icon; without a resting stroke
+/// it is one of its own if it has a color.
+fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) {
+    if let Some(fill) = overrides.get("fill") {
+        vector["fill"] = match fill.is_object() {
+            true => gradient(fill),
+            false => fill.clone(),
+        };
+    }
+    // A list would be read by position.
+    let patch = overrides.get("stroke").filter(|stroke| stroke.is_object());
+    let patch = patch.map(VectorStrokePatch::deserialize);
+    if let Some(Ok(patch)) = patch {
+        let resting = VectorStroke::deserialize(&vector["stroke"]).ok();
+        if let Some(stroke) = patch.over(resting.as_ref()) {
+            vector["stroke"] = json!(stroke);
+        }
+    }
+}
+
+/// A gradient with the paint defaults of the layout.
+fn gradient(value: &Value) -> Value {
+    let mut paint = value.clone();
+    let props = paint.as_object_mut().unwrap();
+    if value["type"] == "linear" {
+        props.entry("angle").or_insert(json!(180));
+    }
+    if value["type"] == "radial" {
+        props.entry("center").or_insert(json!([0.5, 0.5]));
+        props.entry("radius").or_insert(Value::Null);
+    }
+    paint
 }
 
 /// Reported once per scene when a state shadow cannot be painted; the resting shadow stays.

@@ -43,7 +43,8 @@ Select an element to reveal **Copy link**, **Export PNG** and **Export SVG** in
 the Inspector. Right-click a canvas element or layer to select it and open the
 same small action menu. `Shift+F10`/the context-menu key works on layer buttons;
 arrow keys move through the menu, Escape closes it and restores focus, and an
-outside click dismisses it. Export uses authored frame dimensions and the existing
+outside click dismisses it. The Inspector lists the authored properties; of a vector's `path` it
+shows the first 200 characters and the length. Export uses authored frame dimensions and the existing
 strict node-export pipeline, independent of viewer zoom/viewport. Pending work,
 download completion and errors appear in an accessible status message. SVG keeps
 live text rather than outlining it. Export requests never change design revisions.
@@ -342,6 +343,16 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
 
+**Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
+preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
+The viewer then counts the shown vectors (`web/src/scene/undrawnVectors.ts`; hidden ones and those
+faded out by `opacity:0` are left out, a board is counted as a whole) and says `VECTOR_NOT_DRAWN: 12 icons and shapes are not drawn
+by the Canvas2D fallback`. Like the notice of a renderer fallback, it shows in the notice bar even
+when the bar is switched off (`web/src/app/viewerNotice.ts`): beside the fallback's notice when
+both apply, and in front of missing resources and other diagnostics when the bar is on. The note
+that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`) is not repeated here or
+in the preview.
+
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
 same). `?renderer=canvas2d` (or `localStorage["fagent.renderer"] = "canvas2d"`) keeps Canvas2D,
 and so do server scenes (`?scene=server` or `fagent.scene`), which only Canvas2D consumes; an
@@ -572,7 +583,7 @@ before any cache or path lookup for the node, a subtree whose stand-in rect has 
 visited. The stand-in is built once per frame in `Prepared` and does not depend on the camera:
 
 - Rect: the union of the node's own bounds and its visible descendants' rects (no shadow,
-  stroke or text growth), each clipped by its clipping ancestors. A zero-area box (a
+  stroke or text growth, but all that a vector paints), each clipped by its clipping ancestors. A zero-area box (a
   1000 × 0 divider) with a centre or outside stroke uses the stroke's outer rect instead.
   Rects and their longest sides are contiguous `f32` arrays, so the test reads one `f32` per
   visited node.
@@ -1483,8 +1494,14 @@ theme/token resolution. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`)
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
 radius, outer `box-shadow`, clip and children, with an `.oc-inset` overlay for inset shadow
 layers, then `.oc-stroke`, a border overlay outside the node's own clip,
-sized like `renderer/stroke.ts`). Text is SVG `<text>` at the scene's baseline positions, so the
-browser never re-wraps; images use the shared `placeImage` with crop. The 1:1 frame is scaled
+sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
+(`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
+its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
+fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
+spans the node's box. Elements are created with `createElementNS`, never parsed, and only literal
+hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
+a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
+images use the shared `placeImage` with crop. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the worker PNG in under 1% of pixels (text
 antialiasing) on the smoke fixture.
 
@@ -1498,9 +1515,11 @@ antialiasing) on the smoke fixture.
 - `translateX/Y`, `scale`, `rotate` map to the CSS `translate`, `scale`, `rotate` properties
   (around the bounds center), one CSS property per validator channel, so two animations on one
   node animating different channels never clobber a shared `transform`.
-- `fill` animates `background-color` of shapes and `color` of text (SVG text uses
-  `currentColor`). `{tokenId}`/`{styleId}` resolve at the default theme from the snapshot; an
-  unresolvable reference skips that property and is listed under the stage as a warning.
+- `fill` animates `background-color` of shapes, `color` of text (SVG text uses
+  `currentColor`) and the CSS `fill` of a vector's `<svg>`: entries with their own fill keep
+  it, and one that only strokes starts from transparent. `{tokenId}`/`{styleId}` resolve
+  at the default theme from the snapshot; an unresolvable reference skips that property and is
+  listed under the stage as a warning.
 - `load` plays when the frame mounts; **Replay** resets every animation and restarts the load
   ones. `hover` plays forward on `pointerenter` and reverses from its current time on
   `pointerleave`. By default the animated node receives these events. Set
@@ -1517,7 +1536,9 @@ antialiasing) on the smoke fixture.
 (the **Disabled state** toggle, shown only when declared). They therefore beat the resting
 inline styles. Animations own `translate`/`scale`/`rotate`; for `opacity` and `fill`, an active
 state that declares the property wins over the animated value, and the animation shows again
-when the state ends. A state stroke replaces the whole stroke overlay. A state shadow
+when the state ends. A state stroke replaces the whole stroke overlay; on a vector the server has
+merged it over the resting stroke, and only the declarations that differ are written, on the `<svg>`
+(fill) or on single paths. A state shadow
 replaces the `box-shadow` of `.oc-box` (outer layers) and of `.oc-inset` (inset layers); a
 node gets the inset overlay when its default scene or any state scene has an inset layer.
 
@@ -1535,7 +1556,10 @@ plain CSS pseudo-classes (hovering a child also hovers its ancestors, focus need
 focus); the preview loads one snapshot and does not follow live SSE commits (use Reload); a
 `width`/`height` in the URL is kept across link navigation.
 
-Tests: `npm --prefix web test` (keyframes, model and state-style units) and
+Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint units),
+`npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
+the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
+hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug` binaries, `renderer/dist`, `web/dist` must be built) with a temporary data root,
 which creates its fixture through MCP and removes everything afterwards.

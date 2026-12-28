@@ -14,11 +14,22 @@ pub enum Kind {
     Rect,
     Text,
     Image,
+    /// A frame that is a component.
     Comp,
+    /// A vector that is a component.
+    Icon,
     Use,
+    Vector,
 }
 
-const KINDS: [(&str, Kind); 9] = [
+impl Kind {
+    /// Whether the line makes a component master.
+    pub fn master(self) -> bool {
+        matches!(self, Self::Comp | Self::Icon)
+    }
+}
+
+const KINDS: [(&str, Kind); 11] = [
     ("page", Kind::Page),
     ("frame", Kind::Frame),
     ("group", Kind::Group),
@@ -27,7 +38,9 @@ const KINDS: [(&str, Kind); 9] = [
     ("text", Kind::Text),
     ("image", Kind::Image),
     ("comp", Kind::Comp),
+    ("icon", Kind::Icon),
     ("use", Kind::Use),
+    ("vector", Kind::Vector),
 ];
 
 /// What follows the head, in source order (later parts win).
@@ -242,7 +255,7 @@ fn split_head(head: &Token) -> Result<(Kind, Option<Token>, Option<Token>)> {
         .map(|(_, k)| *k);
     let kind = kind.ok_or_else(|| {
         head.error(format!(
-            "Unknown node kind `{word}`; use page, frame, group, rect, text, image, comp or use"
+            "Unknown node kind `{word}`; use page, frame, group, rect, text, image, vector, comp, icon or use"
         ))
     })?;
     let rest = &text[kind_len..];
@@ -364,7 +377,7 @@ fn unexpected(token: &Token) -> OcdError {
     token
         .error(format!(
             "Unexpected `{}`; expected key=value, a flag (row, col, free, wrap, clip), WxH, .style or a final \"text\"",
-            token.text
+            token.quoted()
         ))
         .suggest(flag)
 }

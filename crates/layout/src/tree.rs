@@ -55,6 +55,9 @@ pub(crate) fn build(
         style.flex_shrink = 1.0;
         style.flex_basis = length(0.0);
     }
+    if n.kind == "vector" {
+        crate::vector::style(&mut style, p, parent);
+    }
     if let Some(layout) = layout {
         // An inside stroke takes space in a stack like a CSS border; free children keep x/y.
         let insets = match (&p.stroke, mode) {
@@ -117,7 +120,7 @@ pub(crate) fn build(
     for child in children {
         child_ids.push(build(child, input, tree, ids, order, this, false)?);
     }
-    let id = if n.kind == "text" {
+    let id = if n.kind == "text" || n.kind == "vector" {
         tree.new_leaf_with_context(style, idx)
     } else {
         tree.new_with_children(style, &child_ids)

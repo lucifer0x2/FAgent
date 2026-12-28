@@ -25,7 +25,7 @@ fn independent_mistakes_come_together_phase_by_phase() {
         [
             "5:23 Unterminated string; close it with \" on the same line",
             "2:19 Unexpected `column`; expected key=value, a flag (row, col, free, wrap, clip), WxH, .style or a final \"text\"",
-            "3:5 Unknown node kind `txt`; use page, frame, group, rect, text, image, comp or use",
+            "3:5 Unknown node kind `txt`; use page, frame, group, rect, text, image, vector, comp, icon or use",
             "4:12 `fillx44` is no size: WxH takes two numbers; write w=fill h=44",
             "5:12 A quoted text must be the last item on its line",
             "4:20 Unknown key `colr`",

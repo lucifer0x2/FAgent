@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::vector::long_path, *};
 use serde_json::json;
 
 /// A page with two frames and an instance of an instance.
@@ -51,7 +51,7 @@ fn read(id: &str) -> Sheet {
 fn lines(rows: &[Row]) -> Vec<String> {
     let line = |row: &Row| match row {
         Row::Value { label, value } => format!("{label}={}", value.text),
-        Row::Paint { label, paint } => {
+        Row::Paint { label, paint } | Row::Entry { label, paint, .. } => {
             let opacity = paint.opacity.as_deref().unwrap_or("-");
             format!("{label}={} {opacity}", paint.shown.text)
         }
@@ -301,4 +301,278 @@ fn a_long_text_is_cut_but_can_be_copied_whole() {
     };
     assert_eq!(text.chars().count(), MAX_BLOCK + 1);
     assert_eq!(whole.unwrap(), long);
+}
+
+/// A page of icons and one that uses them: `search` is a component, and so is a button with an
+/// instance of it. `own` is on the vector `icon`.
+fn with_icon(own: Value) -> Document {
+    let node = |id: &str, parent: Option<&str>, kind: &str, props: Value| json!({"id":id,"parentId":parent,"sortKey":0,"kind":kind,"props":props});
+    let snapshot = json!({"projectId":"p","name":"x","revision":1,
+    "tokens":[{"id":"accent","name":"Accent","type":"color","value":"#2563eb"}],
+    "styles":[{"id":"sky","name":"Sky","kind":"fill","value":"#88bbff"}],
+    "nodes":[
+        node("library", None, "page", json!({})),
+        node("icons", Some("library"), "frame", json!({})),
+        node("search", Some("icons"), "vector", json!({"component":{"name":"Search"},
+            "path":"M0 0h24","stroke":{"color":"#111","width":2}})),
+        node("button", Some("library"), "frame", json!({"component":{"name":"Button"}})),
+        node("ic", Some("button"), "instance", json!({"name":"Icon","componentId":"search",
+            "width":20,"stroke":{"color":"#fff","cap":"butt"},
+            "states":{"hover":{"opacity":0.5,"stroke":{"color":"#eee"}}}})),
+        node("home", None, "page", json!({})),
+        node("screen", Some("home"), "frame", json!({})),
+        node("icon", Some("screen"), "vector", own),
+        node("use", Some("screen"), "instance", json!({"componentId":"search","width":16,
+            "height":16,"fill":"none","stroke":{"color":{"tokenId":"accent"},"width":1.5},
+            "states":{"hover":{"stroke":{"width":3}}}})),
+        node("form", Some("home"), "frame", json!({"component":{"name":"Form"}})),
+        node("send", Some("form"), "instance", json!({"componentId":"button",
+            "overrides":{"ic":{"stroke":{"width":3}}}})),
+        node("top", Some("screen"), "instance", json!({"componentId":"form","overrides":{
+            "send/ic":{"stroke":{"color":{"tokenId":"accent"}},
+                "states":{"hover":{"opacity":1}}}}})),
+    ]});
+    Document::parse(&snapshot.to_string()).unwrap()
+}
+
+/// What an author may write under a key of a vector.
+fn authored(key: &str) -> Value {
+    match key {
+        "component" => json!({"name":"Star"}),
+        "slotId" => json!("body"),
+        "visible" => json!(false),
+        "name" => json!("Star icon"),
+        "styleId" => json!("sky"),
+        "x" | "y" => json!(4),
+        "width" | "height" => json!(20),
+        "minWidth" | "minHeight" => json!(10),
+        "maxWidth" | "maxHeight" => json!(40),
+        "responsive" => json!([{"maxWidth":400,"props":{"width":16}}]),
+        "fill" => json!("none"),
+        "opacity" => json!(0.5),
+        "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
+            "dash":[2, 1]}),
+        "path" => json!([{"d":"M0 0h5"}, {"d":"M0 5h5","fill":"#f00","opacity":0.4}]),
+        "viewBox" => json!([0, -960, 960, 960]),
+        "fillRule" => json!("evenodd"),
+        "exportSettings" => json!([{"format":"svg"}]),
+        "links" => json!([{"to":"screen"}]),
+        "animations" => json!([{"name":"fade-in","duration":300,
+            "keyframes":[{"opacity":0},{"opacity":1}]}]),
+        "states" => json!({"hover":{"stroke":{"color":"#000"}}}),
+        other => panic!("say where the inspector shows {other}"),
+    }
+}
+
+/// Every line of a sheet, with the part it stands in.
+fn places(sheet: &Sheet) -> Vec<(&'static str, String)> {
+    let mut places = vec![("name", sheet.name.clone())];
+    for section in &sheet.sections {
+        let lines = lines(&section.rows).into_iter();
+        places.extend(lines.map(|line| (section.title, line)));
+    }
+    let motions = sheet.motions.iter();
+    places.extend(motions.map(|motion| ("motions", motion.name.text.clone())));
+    places.extend(lines(&sheet.more).into_iter().map(|line| ("more", line)));
+    places
+}
+
+#[test]
+fn every_key_of_a_vector_stands_in_one_place() {
+    let allowed = fagent_storage::allowed_props(&fagent_storage::NodeKind::Vector);
+    let of = |keys: &[&str]| {
+        let props = keys.iter().map(|key| (key.to_string(), authored(key)));
+        let document = with_icon(props.collect());
+        places(&sheet(&document, "icon", "default").unwrap())
+    };
+    let but = |keys: &[&'static str], left_out: &str| -> Vec<_> {
+        let keys = keys.iter().copied();
+        keys.filter(|key| *key != left_out).collect()
+    };
+    // A fill style is the fill where there is no other, so one of the two is left out.
+    for left_out in ["styleId", "fill"] {
+        let keys = but(&allowed, left_out);
+        let all = of(&keys);
+        for key in &keys {
+            // Each on its own as well: `x` and `y` share a row.
+            for (with, without) in [(&all, of(&but(&keys, key))), (&of(&[key]), of(&[]))] {
+                let mut parts: Vec<_> = with.iter().filter(|at| !without.contains(at)).collect();
+                assert!(!parts.is_empty(), "{key} is missing");
+                parts.dedup_by_key(|at| at.0);
+                assert_eq!(parts.len(), 1, "{key} is listed twice: {parts:?}");
+            }
+        }
+        let mut lines = all.clone();
+        lines.sort();
+        lines.dedup();
+        assert_eq!(lines.len(), all.len(), "{all:?}");
+    }
+    let all = of(&allowed);
+    let part = |part: &str| -> Vec<_> {
+        let lines = all.iter().filter(|line| line.0 == part);
+        lines.map(|(_, line)| &**line).collect()
+    };
+    assert_eq!(part("Layout").last(), Some(&"Fill=None -"));
+    assert_eq!(
+        part("Vector"),
+        [
+            "View box=960 × 960 at 0, -960",
+            "Fill rule=Even-odd",
+            "Stroke=Accent 100%",
+            "Width=1.5",
+            "Cap=Butt",
+            "Join=Bevel",
+            "Dash=2, 1",
+            // One row for each entry.
+            "Path 1=M0 0h5 -",
+            "Path 2=#FF0000 40%"
+        ]
+    );
+    let more = part("more").into_iter();
+    let more: Vec<_> = more.map(|line| line.split('=').next().unwrap()).collect();
+    // As on every other node.
+    assert_eq!(
+        more,
+        [
+            "component",
+            "exportSettings",
+            "links",
+            "responsive",
+            "slotId",
+            "states",
+            "styleId"
+        ]
+    );
+}
+
+#[test]
+fn a_long_path_shows_its_start_and_its_length() {
+    let data = long_path();
+    for list in [false, true] {
+        let path = match list {
+            false => json!(data),
+            true => json!([{"d":data}, {"d":"M0 0h5"}]),
+        };
+        let sheet = sheet(&with_icon(json!({"path":path})), "icon", "default").unwrap();
+        let (shown, whole) = match &sheet.sections[0].rows[0] {
+            Row::Block {
+                aside: Some(aside),
+                text,
+                whole: Some(whole),
+                ..
+            } => (format!("{text} {aside}"), whole),
+            Row::Entry { paint, data, .. } => (paint.shown.note.clone().unwrap(), data),
+            other => panic!("{other:?}"),
+        };
+        assert!(shown.contains("16384 characters") && shown.len() < 250);
+        assert_eq!(*whole, data);
+        assert!(sheet.more.is_empty());
+    }
+}
+
+#[test]
+fn an_icon_is_a_component_and_an_instance_of_it_has_its_words() {
+    let document = with_icon(json!({"path":"M0 0h5"}));
+    let read = |id: &str| sheet(&document, id, "default").unwrap();
+    assert_eq!(read("search").kind, "Component");
+    assert_eq!(read("icon").kind, "Vector");
+    let search = Some(Master {
+        id: "search".into(),
+        name: "Search".into(),
+    });
+    let placed = read("use");
+    assert_eq!((&*placed.kind, &placed.master), ("Instance", &search));
+    assert_eq!(
+        section(&placed, "Layout"),
+        ["Width=16 px", "Height=16 px", "Fill=None -"]
+    );
+    // In view box units, as on the icon.
+    assert_eq!(
+        section(&placed, "Vector"),
+        ["Stroke=Accent 100%", "Width=1.5"]
+    );
+    assert_eq!(placed.sections.len(), 2);
+    let more: Vec<_> = lines(&placed.more);
+    assert!(matches!(&more[..], [states] if states.starts_with("states=")));
+
+    // Changed from outside the button, and from outside the form around that.
+    assert_eq!(
+        section(&read("send"), CHANGED),
+        ["[instance] Icon", "Stroke width=3"]
+    );
+    let top = section(&read("top"), CHANGED);
+    assert_eq!(top[1..], ["Stroke=Accent 100%", "States=Changed"]);
+    let nested = read("top/send/ic");
+    assert_eq!(nested.master, search);
+    assert_eq!(
+        section(&nested, "Vector"),
+        ["Stroke=Accent 100%", "Width=3", "Cap=Butt"]
+    );
+    assert_eq!(
+        section(&nested, CHANGED),
+        ["Stroke=Accent 100%", "Width=3", "States=Changed"]
+    );
+    // Its own states under those from outside, as the board draws them.
+    let states = lines(&nested.more).concat();
+    assert!(
+        states.contains("\"opacity\": 1") && states.contains("#eee"),
+        "{states}"
+    );
+}
+
+/// A list of strokes takes no part of a stroke in: with one of them in the middle it matters what
+/// is merged first.
+#[test]
+fn changes_of_several_instances_are_merged_in_the_order_of_expansion() {
+    let node = |id: &str, parent: Option<&str>, kind: &str, props: Value| json!({"id":id,"parentId":parent,"sortKey":0,"kind":kind,"props":props});
+    let instance = |id: &str, parent: &str, of: &str, target: &str, stroke: Value| {
+        let props = json!({"componentId":of,"overrides":{target:{"stroke":stroke}}});
+        node(id, Some(parent), "instance", props)
+    };
+    let list = json!([{"color":"#f00","width":1}, {"color":"#0f0","width":3}]);
+    let snapshot = json!({"schemaVersion":1,"projectId":"p","slug":"p","name":"x","revision":1,
+    "tokens":[],"styles":[],"assets":[],"fonts":[],
+    "retention":{"oldestCommitRevision":1,"idempotencyPolicy":"retained"},
+    "nodes":[
+        node("home", None, "page", json!({})),
+        node("row", Some("home"), "frame", json!({"component":{"name":"Row"},"width":80,"height":8})),
+        node("bar", Some("row"), "rectangle", json!({"width":40,"height":4,
+            "stroke":{"color":"#111","width":2}})),
+        node("mid", Some("home"), "frame", json!({"component":{"name":"Mid"},"width":80,"height":8})),
+        instance("r", "mid", "row", "bar", json!({"color":"#222"})),
+        node("wide", Some("home"), "frame", json!({"component":{"name":"Wide"},"width":80,"height":8})),
+        instance("m", "wide", "mid", "r/bar", list.clone()),
+        node("screen", Some("home"), "frame", json!({"width":80,"height":40})),
+        instance("top", "screen", "wide", "m/r/bar", json!({"width":5})),
+        node("other", Some("home"), "frame", json!({"component":{"name":"Other"},"width":80,"height":8})),
+        instance("o", "other", "row", "bar", list),
+        instance("two", "screen", "other", "o/bar", json!({"width":5})),
+    ]});
+    let drawn: fagent_storage::Snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+    let drawn = fagent_storage::resolved_expanded_nodes(&drawn, "default").unwrap();
+    let document = Document::parse(&snapshot.to_string()).unwrap();
+    let read = |id: &str| sheet(&document, id, "default").unwrap();
+    for (id, color, hex) in [
+        ("top/m/r/bar", "#222", "#222222"),
+        ("two/o/bar", "#111", "#111111"),
+    ] {
+        let bar = drawn.iter().find(|node| node.id == id).unwrap();
+        assert_eq!(
+            bar.props["stroke"],
+            json!({"color":color,"width":5}),
+            "{id}"
+        );
+        let shown = section(&read(id), "Layout");
+        assert_eq!(
+            shown[2..],
+            [format!("Stroke={hex} 100%"), "Width=5 px".into()],
+            "{id}"
+        );
+        assert!(read(id).more.is_empty(), "{id}");
+    }
+    // The same for what is changed inside of an instance.
+    assert_eq!(
+        section(&read("top/m/r"), CHANGED),
+        ["[rectangle] Rectangle", "Stroke=#222222 100%", "Width=5 px"]
+    );
 }

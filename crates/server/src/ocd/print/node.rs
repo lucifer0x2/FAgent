@@ -86,17 +86,20 @@ fn plain(node: &Node, shown: &Map<String, Value>, first: &[String]) -> Option<St
     Some(line.join(" "))
 }
 
-/// `kind#id`, and the component of an instance, which is taken out of `rest`.
-fn head(node: &Node, rest: &mut Map<String, Value>, comp: bool) -> Option<Vec<String>> {
+/// `kind#id`, and the component of an instance, which is taken out of `rest`. `master` picks the
+/// kind that writes `component`.
+fn head(node: &Node, rest: &mut Map<String, Value>, master: bool) -> Option<Vec<String>> {
     let kind = match node.kind {
         NodeKind::Page => "page",
-        NodeKind::Frame if comp => "comp",
+        NodeKind::Frame if master => "comp",
         NodeKind::Frame => "frame",
         NodeKind::Group => "group",
         NodeKind::Rectangle => "rect",
         NodeKind::Text => "text",
         NodeKind::Image => "image",
         NodeKind::Instance => "use",
+        NodeKind::Vector if master => "icon",
+        NodeKind::Vector => "vector",
     };
     let mut line = vec![format!("{kind}#{}", node.id)];
     if node.kind == NodeKind::Instance {
@@ -106,11 +109,11 @@ fn head(node: &Node, rest: &mut Map<String, Value>, comp: bool) -> Option<Vec<St
     Some(line)
 }
 
-/// The name of a component frame whose `component` is exactly `{name}`.
+/// The name of a component frame or vector whose `component` is exactly `{name}`.
 fn component_name<'a>(kind: &NodeKind, shown: &'a Map<String, Value>) -> Option<&'a str> {
     let component = shown
         .get("component")
-        .filter(|_| *kind == NodeKind::Frame)?;
+        .filter(|_| matches!(kind, NodeKind::Frame | NodeKind::Vector))?;
     let fields = component.as_object().filter(|o| o.len() == 1)?;
     fields.get("name")?.as_str()
 }

@@ -23,6 +23,12 @@ const paths = {
     </>
   ),
   rect: <rect x="3" y="3" width="10" height="10" rx="1" />,
+  vector: (
+    <>
+      <path d="M5.75 2.5 9 8.5H2.5Z" />
+      <circle cx="10.5" cy="10.5" r="3" />
+    </>
+  ),
   chevron: <path d="m6 4 4 4-4 4" />,
   panelLeft: (
     <>

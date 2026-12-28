@@ -41,10 +41,16 @@ fn ms(since: Instant) -> f64 {
 }
 
 impl Bench {
-    pub fn open(dir: &Path, screens: usize, gpu: Gpu, format: wgpu::TextureFormat) -> Self {
+    pub fn open(
+        dir: &Path,
+        frames: &[serde_json::Value],
+        gpu: Gpu,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         let (config, root) = (dir.join("config"), dir.join("data"));
-        let (project, nodes) = project::seed(&Store::open(&root).unwrap().into(), screens);
-        println!("{screens} frames, {nodes} nodes, {}", gpu.describe());
+        let project = project::seed(&Store::open(&root).unwrap().into(), frames);
+        let roots = frames.iter().filter(|op| op["parentId"] == "home").count();
+        println!("{roots} frames, {} nodes, {}", frames.len(), gpu.describe());
         let settings = Settings {
             data_root: Some(root),
             ..Settings::default()

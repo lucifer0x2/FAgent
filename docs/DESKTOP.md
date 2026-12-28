@@ -88,10 +88,17 @@ title bar.
   opens the component's page and selects it. What an instance changes is told in the words of the
   other sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its
   JSON.
+- **A vector** has a section of its own (`inspector/vector.rs`) with its view box, fill rule, stroke
+  and path; its fill is under Layout as everywhere. Lengths there are in view box units, so they
+  have no unit and are not rounded. A path shows its first 200 characters and its length, and copies
+  whole. A list has a row for each entry with its own paint and opacity: a filled square is a fill, a
+  ring a stroke. Such a row copies the path data, and its tooltip has the rest of the entry. An icon
+  that is a component reads "Component", and its instances link to it inside its frame.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
-  feature. The hand is not one of them: `src/ui/hand.rs` draws the outline of Font Awesome's
-  `hand-paper`. Sources and licenses: `crates/desktop/assets/icons/README.md`.
+  feature. Two are not in it: `src/ui/outlines.rs` draws the outlines of Font Awesome's
+  `hand-paper` and of the `shapes` of Material Symbols, which stand for a vector in the layers and
+  the inspector. Sources and licenses: `crates/desktop/assets/icons/README.md`.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.

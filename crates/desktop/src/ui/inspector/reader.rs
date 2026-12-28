@@ -1,0 +1,290 @@
+//! Reads a node's authored properties into the rows of its sections, in plain words.
+use super::{
+    sheet::{Row, Section},
+    value::{decimal, words, Paint, Shown, Values},
+    vector,
+};
+use crate::board::Document;
+use serde_json::{Map, Value};
+
+/// Takes the properties it can show out of `props`; what stays there has no section.
+pub struct Reader<'a> {
+    pub props: Map<String, Value>,
+    values: Values<'a>,
+    rows: Vec<Row>,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(props: Map<String, Value>, values: Values<'a>) -> Self {
+        Self {
+            props,
+            values,
+            rows: Vec::new(),
+        }
+    }
+
+    /// The sections of a node of this kind; some may have no rows.
+    pub fn sections(&mut self, document: &Document, kind: &str) -> Vec<Section> {
+        let mut sections = vec![self.layout(kind)];
+        match kind {
+            "image" => sections.push(self.image(document)),
+            "text" => sections.push(self.text()),
+            "vector" => sections.push(self.vector()),
+            _ => {}
+        }
+        sections
+    }
+
+    pub fn take<T>(&mut self, key: &str, show: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+        let shown = show(self.props.get(key)?)?;
+        self.props.remove(key);
+        Some(shown)
+    }
+
+    fn row(&mut self, key: &str, label: &str, show: impl FnOnce(&Value) -> Option<Shown>) {
+        let value = self.take(key, show);
+        self.rows
+            .extend(value.map(|value| Row::value(label, value)));
+    }
+
+    fn section(&mut self, title: &'static str) -> Section {
+        Section {
+            title,
+            rows: std::mem::take(&mut self.rows),
+        }
+    }
+
+    fn layout(&mut self, kind: &str) -> Section {
+        let values = self.values;
+        self.row("width", "Width", |v| values.size(v));
+        self.row("height", "Height", |v| values.size(v));
+        self.row("radius", "Corner radius", |v| values.pixels(v));
+        self.row("clip", "Clip content", on_off);
+        self.position();
+        for (key, label) in [
+            ("minWidth", "Min width"),
+            ("maxWidth", "Max width"),
+            ("minHeight", "Min height"),
+            ("maxHeight", "Max height"),
+        ] {
+            self.row(key, label, |v| values.size(v));
+        }
+        self.row("opacity", "Opacity", |v| values.percent(v));
+        self.row("visible", "Visible", on_off);
+        self.arrangement();
+        if let Some(paint) = self.take("fill", |v| values.paint(v)) {
+            let label = "Fill".into();
+            self.rows.push(Row::Paint { label, paint });
+        }
+        // A vector's runs along its path, in other units.
+        if kind != "vector" {
+            let rows = self.take("stroke", |v| each(v, "Stroke", |v, l| stroke(values, v, l)));
+            self.rows.extend(rows.into_iter().flatten());
+        }
+        if let Some(rows) = self.take("shadow", |v| each(v, "Shadow", |v, l| shadow(values, v, l)))
+        {
+            self.rows.extend(rows);
+        }
+        self.section("Layout")
+    }
+
+    /// `x` and `y` in one row when both are authored.
+    fn position(&mut self) {
+        let values = self.values;
+        let at = |key: &str| values.number(self.props.get(key)?, "");
+        if let (Some(x), Some(y)) = (at("x"), at("y")) {
+            self.props.remove("x");
+            self.props.remove("y");
+            let position = Shown::list(&[x, y], " px");
+            return self.rows.push(Row::value("Position", position));
+        }
+        self.row("x", "X", |v| values.number(v, " px"));
+        self.row("y", "Y", |v| values.number(v, " px"));
+    }
+
+    /// `props.layout`: how a container places its children. Keys without a row
+    /// (`breakpoints`) stay as `layout.<key>`.
+    fn arrangement(&mut self) {
+        let Some(Value::Object(layout)) = self.props.get("layout") else {
+            return;
+        };
+        let values = self.values;
+        for (key, value) in layout.clone() {
+            self.props.insert(format!("layout.{key}"), value);
+        }
+        self.props.remove("layout");
+        let named = |v: &Value| Some(words(v.as_str()?).into());
+        // `free` places children by their own position, as no layout does: not a direction.
+        self.row("layout.mode", "Direction", |v| {
+            named(v).filter(|_| v != "free")
+        });
+        self.row("layout.gap", "Gap", |v| values.number(v, " px"));
+        self.row("layout.padding", "Padding", |v| values.pixels(v));
+        self.row("layout.align", "Align", named);
+        self.row("layout.justify", "Justify", named);
+        self.row("layout.wrap", "Wrap", on_off);
+    }
+
+    fn image(&mut self, document: &Document) -> Section {
+        let media = self.props.get("assetId").and_then(Value::as_str);
+        if let Some(media) = media.and_then(|id| document.media_type(id)) {
+            let format = media.trim_start_matches("image/").to_uppercase();
+            self.rows.push(Row::value("Format", format));
+        }
+        self.row("assetId", "Asset", |v| Some(v.as_str()?.into()));
+        self.row("fit", "Fit", |v| Some(words(v.as_str()?).into()));
+        self.row("crop", "Crop", |v| {
+            let side = |key: &str| Some(decimal(v.get(key)?.as_f64()? * 100.0) + "%");
+            let sides = [side("x")?, side("y")?, side("width")?, side("height")?];
+            Some(Shown {
+                note: Some(format!("x, y, width, height: {}", sides.join(", "))),
+                ..sides.join(", ").into()
+            })
+        });
+        self.section("Image")
+    }
+
+    fn vector(&mut self) -> Section {
+        let values = self.values;
+        self.row("viewBox", "View box", vector::view_box);
+        self.row("fillRule", "Fill rule", vector::fill_rule);
+        let stroke = self.take("stroke", |v| vector::stroke(values, v));
+        self.rows.extend(stroke.into_iter().flatten());
+        let path = self.take("path", |v| vector::path(values, v));
+        self.rows.extend(path.into_iter().flatten());
+        self.section("Vector")
+    }
+
+    fn text(&mut self) -> Section {
+        let values = self.values;
+        let content = self.take("text", |v| v.as_str().map(str::to_owned));
+        let content = content.filter(|text| !text.is_empty());
+        self.rows.extend(content.map(|text| Row::block(None, text)));
+        let registry = values.registry;
+        self.row("styleId", "Style", |v| {
+            Some(registry.style(v.as_str()?)?.name.as_str().into())
+        });
+        if let Some(font) = self.take("fontId", |v| registry.font(v.as_str()?)) {
+            self.rows.push(Row::value("Font", font.family.as_str()));
+            let slant = if font.style == "normal" {
+                ""
+            } else {
+                " italic"
+            };
+            let weight = format!("{}{slant}", font.weight);
+            self.rows.push(Row::value("Weight", weight));
+        }
+        let named = |v: &Value| Some(words(v.as_str()?).into());
+        self.row("fontFamily", "Font", |v| Some(v.as_str()?.into()));
+        self.row("fontWeight", "Weight", |v| values.number(v, ""));
+        self.row("fontStyle", "Font style", named);
+        self.row("fontSize", "Size", |v| values.number(v, " px"));
+        self.row("lineHeight", "Line height", |v| values.number(v, " px"));
+        self.row("letterSpacing", "Letter spacing", |v| {
+            values.number(v, " px")
+        });
+        self.row("textAlign", "Alignment", named);
+        self.row("textDecoration", "Decoration", named);
+        self.row("textTransform", "Case", named);
+        self.row("textWrap", "Wrap", named);
+        self.row("maxLines", "Max lines", |v| values.number(v, ""));
+        self.row("textOverflow", "Overflow", named);
+        self.section("Text")
+    }
+}
+
+/// The rows of one entry, or of each entry of a list with its number. `None` when an entry
+/// cannot be shown: the property then stays among the others.
+fn each(
+    value: &Value,
+    label: &str,
+    rows: impl Fn(&Map<String, Value>, String) -> Option<Vec<Row>>,
+) -> Option<Vec<Row>> {
+    let Some(list) = value.as_array() else {
+        return rows(value.as_object()?, label.into());
+    };
+    let mut out = Vec::new();
+    for (index, entry) in list.iter().enumerate() {
+        let label = numbered(label, index, list.len());
+        out.extend(rows(entry.as_object()?, label)?);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The label of an entry of a list: one alone needs no number.
+pub fn numbered(label: &str, index: usize, count: usize) -> String {
+    match count {
+        1 => label.to_owned(),
+        _ => format!("{label} {}", index + 1),
+    }
+}
+
+fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    let color = stroke.get("color")?;
+    let paint = match color.as_array() {
+        // One color per side.
+        Some(sides) => {
+            let sides: Option<Vec<_>> = sides.iter().map(|side| values.paint(side)).collect();
+            let sides = sides?;
+            let swatch = sides.first()?.swatch.clone();
+            let shown: Vec<_> = sides.into_iter().map(|side| side.shown).collect();
+            Paint {
+                swatch,
+                shown: Shown::list(&shown, ""),
+                opacity: None,
+            }
+        }
+        None => values.paint(color)?,
+    };
+    let mut rows = vec![Row::Paint { label, paint }];
+    let mut row = |label: &str, value: Option<Shown>| {
+        rows.extend(value.map(|value| Row::value(label, value)));
+    };
+    row("Width", stroke.get("width").and_then(|v| values.pixels(v)));
+    let align = stroke.get("align").and_then(Value::as_str);
+    row("Align", align.map(|align| words(align).into()));
+    let dash = stroke
+        .get("dash")
+        .filter(|dash| *dash != &Value::Array(Vec::new()));
+    row("Dash", dash.and_then(|v| values.pixels(v)));
+    Some(rows)
+}
+
+fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    let paint = values.paint(layer.get("color")?)?;
+    let mut rows = vec![Row::Paint { label, paint }];
+    let side = |key: &str| match layer.get(key) {
+        Some(value) => values.number(value, ""),
+        None => Some("0".into()),
+    };
+    if layer.contains_key("x") || layer.contains_key("y") {
+        let offset = Shown::list(&[side("x")?, side("y")?], " px");
+        rows.push(Row::value("Offset", offset));
+    }
+    for (key, label) in [("blur", "Blur"), ("spread", "Spread")] {
+        if let Some(value) = layer.get(key) {
+            rows.push(Row::value(label, values.number(value, " px")?));
+        }
+    }
+    if let Some(inset) = layer.get("inset") {
+        rows.push(Row::value("Inset", on_off(inset)?));
+    }
+    Some(rows)
+}
+
+fn on_off(value: &Value) -> Option<Shown> {
+    Some(if value.as_bool()? { "On" } else { "Off" }.into())
+}
+
+/// A property as authored, under its own name.
+pub fn raw(key: &str, value: &Value) -> Row {
+    match value {
+        Value::String(text) if !text.contains('\n') => Row::value(key, text.as_str()),
+        Value::String(text) => Row::block(Some(key), text.clone()),
+        Value::Array(_) | Value::Object(_) => {
+            let text = serde_json::to_string_pretty(value).unwrap_or_default();
+            Row::block(Some(key), text)
+        }
+        other => Row::value(key, other.to_string()),
+    }
+}

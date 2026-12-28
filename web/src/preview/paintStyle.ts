@@ -11,6 +11,14 @@ export type Declarations = Record<string, string>;
 const ALIGN: Record<string, number> = { inside: 0, center: 0.5, outside: 1 };
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 
+export function applyDeclarations(
+  element: HTMLElement | SVGElement,
+  declarations: Declarations,
+) {
+  for (const [key, value] of Object.entries(declarations))
+    element.style.setProperty(key, value);
+}
+
 /** Declarations of the node element: group opacity (CSS composites it like the renderer). */
 export function nodeDeclarations(node: SceneNode): Declarations {
   return { opacity: String(node.opacity ?? 1) };

@@ -14,7 +14,7 @@ mod merge_patch;
 mod model;
 mod props;
 pub mod slots;
-pub use props::NodeProps;
+pub use props::{is_component_master, NodeProps};
 mod props_catalog;
 mod props_suggest;
 #[path = "scoped/mod.rs"]

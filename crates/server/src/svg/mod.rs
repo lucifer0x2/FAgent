@@ -1,7 +1,7 @@
 //! SVG markup of a computed scene, without a browser. It follows the renderer's paint rules
 //! (`renderer/paint.ts`): scene order, fill then text or image, clip by every clipping ancestor,
 //! and CSS group opacity (`renderer/layers.ts`). Text keeps the scene's measured lines and is not
-//! outlined; images embed their original bytes.
+//! outlined; images embed their original bytes; vectors keep their path data.
 mod elements;
 mod geometry;
 mod image_meta;
@@ -13,7 +13,11 @@ mod tests;
 mod text;
 #[cfg(test)]
 mod text_tests;
+mod vector;
+#[cfg(test)]
+mod vector_tests;
 use crate::error::{ApiError, Result};
+use fagent_layout::SceneVector;
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -50,6 +54,7 @@ struct Node {
     crop: Option<Bounds>,
     #[serde(default)]
     hidden: bool,
+    vector: Option<SceneVector>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -116,8 +121,12 @@ pub fn scene_to_svg(
         }
     }
     let (w, h) = (num(root.bounds.width), num(root.bounds.height));
+    let view_box = match &root.vector {
+        Some(vector) => vector::view_box(vector),
+        None => format!("0 0 {w} {h}"),
+    };
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\">"
     );
     let mut writer = Writer {
         fonts: fonts.iter().map(|f| (f.id.as_str(), f)).collect(),
@@ -174,6 +183,7 @@ impl Writer<'_> {
         match node.kind.as_str() {
             "text" => self.text(out, node, opacity),
             "image" => self.image(out, node, opacity)?,
+            "vector" => self.vector(out, node, opacity, depth == 0),
             _ => {}
         }
         if let Some(children) = children.filter(|c| !c.is_empty()) {

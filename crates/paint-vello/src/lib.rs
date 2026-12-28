@@ -14,6 +14,7 @@ mod geometry;
 mod gpu;
 mod groups;
 mod image;
+mod lines;
 mod lod;
 mod missing;
 mod outlines;
@@ -24,6 +25,7 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod vector;
 
 pub use card::{card, CardShadow};
 pub use encode::{
@@ -32,6 +34,7 @@ pub use encode::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuPainter, GpuText};
+pub use lines::Lines;
 pub use lod::StandIn;
 pub use outlines::{Outline, Outlines};
 pub use painter::{Glyph, GlyphRun, Painter};

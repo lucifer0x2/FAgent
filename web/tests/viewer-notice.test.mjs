@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sceneModule } from "./scene-module.mjs";
+
+const { undrawnVectors } = await sceneModule("undrawnVectors");
+const { viewerNotice } = await sceneModule("../app/viewerNotice");
+
+const scene = (...kinds) => ({
+  nodes: kinds.map((kind, i) => ({
+    id: `n${i}`,
+    kind: kind.replace("hidden ", ""),
+    ...(kind.startsWith("hidden") ? { hidden: true } : {}),
+  })),
+});
+const VECTORS =
+  "VECTOR_NOT_DRAWN: 12 icons and shapes are not drawn by the Canvas2D fallback";
+const ENGINE = "Vello renderer unavailable; using Canvas2D: no GPU";
+const SERVER = "Browser scene unavailable; using server scene: no module";
+
+test("one notice counts the shown vectors of every scene; none without vectors", () => {
+  assert.deepEqual(undrawnVectors([]), []);
+  assert.deepEqual(undrawnVectors([undefined, scene("frame", "text")]), []);
+  assert.deepEqual(undrawnVectors([scene("frame", "hidden vector")]), []);
+  assert.deepEqual(undrawnVectors([scene("vector", "hidden vector")]), [
+    "VECTOR_NOT_DRAWN: 1 icon or shape is not drawn by the Canvas2D fallback",
+  ]);
+  const twelve = [
+    scene("frame", ...Array(7).fill("vector")),
+    undefined,
+    scene(...Array(5).fill("vector"), "image"),
+  ];
+  assert.deepEqual(undrawnVectors(twelve), [VECTORS]);
+});
+
+test("what is faded out is not missed, as in the server's note about its PNG", () => {
+  // The scene of `vector_diagnostics.rs`.
+  const node = (id, parentId, kind, more = {}) => ({ id, parentId, kind, opacity: 1, ...more });
+  const nodes = [
+    node("frame", null, "frame"),
+    node("hidden", "frame", "vector", { hidden: true }),
+    node("faded", "frame", "group", { opacity: 0 }),
+    node("under", "faded", "vector"),
+    node("bar", "frame", "frame"),
+    node("search", "bar", "vector"),
+    node("bell", "bar", "vector"),
+    node("ghost", "bar", "vector", { opacity: 0 }),
+    node("late", "frame", "vector"),
+  ];
+  assert.deepEqual(undrawnVectors([{ nodes }]), [
+    "VECTOR_NOT_DRAWN: 3 icons and shapes are not drawn by the Canvas2D fallback",
+  ]);
+});
+
+test("a scene is counted once, however often a board publishes", () => {
+  let reads = 0;
+  const counted = {
+    get nodes() {
+      reads++;
+      return [{ id: "a", kind: "vector" }];
+    },
+  };
+  undrawnVectors([counted]);
+  undrawnVectors([counted, scene("vector")]);
+  assert.equal(reads, 1);
+});
+
+test("vectors show with the bar off and beside a fallback; other notices stay opt-in", () => {
+  const notice = (diagnostics, optIn, missing = [], project = {}) =>
+    viewerNotice({ diagnostics, missing }, project, optIn);
+  const font = "Missing font: brand";
+  // Off: only what makes the canvas differ from the design.
+  assert.equal(notice(["TEXT_CLIPPED"], false, [font]), "");
+  assert.equal(notice(["TEXT_CLIPPED", VECTORS], false, [font]), VECTORS);
+  assert.equal(notice([ENGINE, "TEXT_CLIPPED"], false), ENGINE);
+  assert.equal(
+    notice([ENGINE, SERVER, VECTORS], false),
+    `${ENGINE} · ${VECTORS}`,
+  );
+  assert.equal(notice([SERVER, VECTORS], false), `${SERVER} · ${VECTORS}`);
+  // On: vectors never hide a missing resource or another diagnostic.
+  assert.equal(notice(["TEXT_CLIPPED", VECTORS], true, [font]), `${VECTORS} · ${font}`);
+  assert.equal(notice(["TEXT_CLIPPED", VECTORS], true), `${VECTORS} · TEXT_CLIPPED`);
+  assert.equal(notice([ENGINE, VECTORS], true, [font]), `${ENGINE} · ${VECTORS}`);
+  // Without vectors the order is the old one.
+  assert.equal(notice(["TEXT_CLIPPED"], true, [font]), font);
+  assert.equal(notice(["TEXT_CLIPPED"], true), "TEXT_CLIPPED");
+  assert.equal(notice([], true, [], { notice: "Page removed" }), "Page removed");
+  assert.equal(notice([], false, [], { error: "Offline", notice: "x" }), "");
+  assert.equal(notice([ENGINE], true, [font], { error: "Offline" }), "Offline");
+  assert.equal(
+    notice([VECTORS], false, [], { error: "Offline" }),
+    `Offline · ${VECTORS}`,
+  );
+});

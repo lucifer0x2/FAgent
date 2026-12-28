@@ -20,6 +20,10 @@ pub struct Gen<'a> {
     /// Also draw the delta-rule cases (`random_cases`): overrides, animation triggers,
     /// deep chains, sized tokens with themes, theme-scoped instances, master edits.
     pub cases: bool,
+    /// Also draw vectors (`random_vectors`).
+    pub vectors: bool,
+    /// Also draw vectors that are components and their instances (`random_icons`).
+    pub icons: bool,
 }
 
 /// Ids and kinds the generator picks from, refreshed per batch.
@@ -85,6 +89,12 @@ impl Gen<'_> {
     }
 
     pub(super) fn op(&mut self, pool: &mut Pool) -> Operation {
+        if self.icons && self.rng.chance(45) {
+            return self.icon(pool);
+        }
+        if self.vectors && self.rng.chance(40) {
+            return self.vector(pool);
+        }
         if self.cases && self.rng.chance(40) {
             return self.case(pool);
         }

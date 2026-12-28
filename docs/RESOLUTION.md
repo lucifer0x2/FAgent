@@ -207,6 +207,13 @@ adds only visual differences from resting values. Rendering applies them after
 measurement/layout, preserving resting bounds and lines. See the exact
 [state contract](INTERACTION-STATES.md) and [verification report](P27-REPORT.md).
 
+## Task 61: vectors
+
+The `fill` and `stroke` of a `vector` resolve like those of a box, and so do the references in the
+entries of its `path` (`fill`, `opacity`, `stroke.color`, `stroke.width`): per theme, checked in
+every theme at commit, and again when a token or style they name changes. A state's `stroke` is
+filled up with the resting one after both are resolved (`merge_state_strokes`).
+
 ## P10c: exact static font faces
 
 Text and text styles can select an imported `fontFamily`, integer `fontWeight`

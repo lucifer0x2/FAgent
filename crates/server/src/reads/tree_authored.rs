@@ -1,6 +1,8 @@
 //! Authored outline/subtree output borrows the persistent tree. Only instance
 //! child counts require an output-specific expansion; ordinary nodes are not copied.
-use super::{index::TreeIndex, instances, pagination, tree_ocd::Outline, NodeFormat, ReadRequest};
+use super::{
+    index::TreeIndex, instances, pagination, path_data, tree_ocd::Outline, NodeFormat, ReadRequest,
+};
 use crate::error::{ApiError, Result};
 use fagent_storage::{read_scope::ScopedSnapshot, Node, NodeKind};
 use serde_json::{json, Value};
@@ -56,6 +58,7 @@ pub(super) fn read(
                     .retain(|k, _| props.contains(k));
             }
             crate::text_escape::annotate(&mut value);
+            path_data::omit(&mut value, node, req.properties.as_ref());
             value
         };
         if node.kind == NodeKind::Instance {

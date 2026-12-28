@@ -100,6 +100,7 @@ impl Resolver<'_> {
                     let kind = parent.kind.as_str();
                     return Err(super::structural::not_container(&n.id, p, kind));
                 }
+                super::structural::placed(&n.id, &n.kind, &parent.kind)?;
                 let mut ancestors = BTreeSet::new();
                 let mut cursor = Some(n.id.as_str());
                 while let Some(k) = cursor {

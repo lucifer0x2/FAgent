@@ -70,7 +70,7 @@ fn with_text_font(system: Option<Blob>) -> FontDefinitions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::icons::Icon;
+    use super::super::icons::{Icon, Source};
     use egui::{
         epaint::text::{Fonts, TextOptions},
         text::LayoutJob,
@@ -94,8 +94,11 @@ mod tests {
                 }
             }
             for icon in Icon::ALL {
-                let has = |glyph: char| fonts.has_glyphs(&super::icons(16.0), &glyph.to_string());
-                assert!(icon.glyph().is_none_or(has), "{icon:?}");
+                let Source::Glyph(glyph) = icon.source() else {
+                    continue;
+                };
+                let has = fonts.has_glyphs(&super::icons(16.0), &glyph.to_string());
+                assert!(has, "{icon:?}");
             }
         }
     }
@@ -104,13 +107,36 @@ mod tests {
     #[test]
     fn icons_are_filled() {
         let mut fonts = Fonts::new(TextOptions::default(), super::definitions());
-        let text = Icon::Rectangle.glyph().unwrap().into();
+        let Source::Glyph(glyph) = Icon::Rectangle.source() else {
+            panic!("a glyph")
+        };
+        let text = glyph.into();
         let job = LayoutJob::simple_singleline(text, super::icons(32.0), Color32::WHITE);
         let galley = fonts.with_pixels_per_point(1.0).layout_job(job);
         let place = galley.rows[0].glyphs[0].uv_rect;
         assert!(!place.is_nothing());
         let middle = |axis: usize| usize::from(place.min[axis] + place.max[axis]) / 2;
         assert_eq!(fonts.image()[(middle(0), middle(1))], Color32::WHITE);
+    }
+
+    /// In pixels, at the size of a row of the layers.
+    #[test]
+    fn the_symbol_of_vectors_is_as_large_as_that_of_instances() {
+        use super::super::outlines::{self, SHAPES};
+        let mut fonts = Fonts::new(TextOptions::default(), super::definitions());
+        for pixels in [1.0, 2.0] {
+            let Source::Glyph(glyph) = Icon::GridView.source() else {
+                panic!("a glyph")
+            };
+            let font = super::icons(17.0);
+            let job = LayoutJob::simple_singleline(glyph.into(), font, Color32::WHITE);
+            let galley = fonts.with_pixels_per_point(pixels).layout_job(job);
+            let place = galley.rows[0].glyphs[0].uv_rect;
+            let glyph = place.max[1] - place.min[1];
+            let size = (17.0 * Icon::Shapes.share()).round() * pixels;
+            let drawn = outlines::height(&SHAPES, size as u16);
+            assert!(glyph.abs_diff(drawn) <= 1, "{glyph} {drawn} at {pixels}");
+        }
     }
 
     /// Widths AppKit's text layout gives this sentence.

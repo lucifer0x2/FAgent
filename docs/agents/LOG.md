@@ -269,14 +269,6 @@ Append-only. Rules for entries:
 - Codex CLI review of the whole branch (owner's request, read-only): 19 findings, each checked against the code before fixing. The worst: a database password with a raw `#` could reach `desktop.json`, a failed Apply could still switch and close the tabs, and quitting waited 3 s for a lock the app itself held.
 - Open: owner's choice of zoom options A–C, phase 5 measurements, manual checks (tray clicks, Cmd+Q, Telex, keychain, file dialogs, a real login); Linux/Windows not built. Stop point: pushed to PR #27 after the review fixes; not measured in a visible window.
 
-### MCP token use compared with another design MCP — 2026-12-24
-
-- Assignment (user): explain why a design session through our MCP used more tokens than one through another design tool. Analysis only, no product code changed; one run per tool, so small differences may be noise.
-- Result: the gap comes from the design round. Causes, largest first: long skill documents read in full, no vector path or icon node (the agent built an icon font by hand), more model calls, larger tool schemas. The design-to-code round used slightly fewer new tokens than the other tool; its higher total is context carried over.
-- Found: the client cut the server instructions at about 4 KB of 11.5 KB, so the inbox, asset import and design-to-code guidance never reached the agent. `create_project` returned an `inboxDir` that did not exist, and `export_nodes` returns only URLs, which costs an extra call per review.
-- Assignment (user): put the proposed fixes in one task file and push it to `main`.
-- Result and stop: [Task 60](../../tasks/60-mcp-session-tokens.md) with four phases: connect text, inbox and batch results; inline export preview; smaller documents; vector icons. It takes over the open parts of Task 22 (22b for exports, 22c). Phase 4 waits for scope approval. Nothing implemented yet.
-
 ### Task 60 phases 1–3 and a second round — 2026-12-25
 
 - Assignment (user): merge `main` into `feat/native-desktop`, build Task 60 there, then let a team of agents and Codex look for further savings without losing quality, build them and have Codex review the result.
@@ -320,3 +312,28 @@ Append-only. Rules for entries:
 - Assignment (user): review the desktop PR with the code-review skill, fix what is wrong; another icon for the menu bar.
 - Result: 20 findings, all real, 18 fixed. The heaviest: every `docker build` failed because the desktop spike is a workspace member that the image did not copy. The menu bar shows the FAgent mark in a frame instead of a ring.
 - Open: closing the window in macOS full screen may leave a black Space (to be tried by hand); whether the public viewer should tell visitors the server's exact version (user).
+
+### Task 61 plan, vector node — 2026-12-28
+
+- Assignment (user): a careful plan for the node kind `vector` (phase 4 of Task 60). Plan only; no code is approved.
+- Result: [Task 61](../../tasks/61-vector-node.md), five phases and a separate PR for the default PNG backend. The numbers come from a throwaway prototype that was not committed.
+- Changed against what the user was told: the vector itself is the component, without a frame around it, so an instance recolors it directly and costs one node.
+- Found on the way: a `vello` image would fail the Kubernetes probes, which run `node`; Vello draws small curves, letters included, with a tolerance of 0.25 px, which finer curves would fix at the price of changed exports.
+- The user approved all three decisions on 2026-12-28. The closed entry of 2026-12-24 about token use was removed; its findings are in Task 60.
+- Phase 1 done on 2026-12-28. Vello flattens curves coarsely, so icons missed the planned limit against Chromium. Chosen during the work, approved by the user on 2026-12-28: vectors reach Vello as fine lines (text stays as it is) and AC 4 measures against exact coverage.
+- AC 10 is at its limit on the web at 100 % zoom (median 1.50, single runs up to 1.52, limit 1.5); accepted by the user.
+- Open: `summary_matches_the_json_scene_the_canvas2d_path_receives` in `fagent-engine-wasm` fails, on the desktop branch without vectors too.
+- Phase 2 done on 2026-12-28: agents create and read vectors over MCP (OCD and JSON), AC 1–7 met. Not measured: AC 8, the speed of the desktop with 1,980 icons in view (command in the task). A server from before this branch cannot open a project that holds a vector.
+- Decided by the user on 2026-12-28, before phase 3: phase 1 stands as built; the SVG files of phase 4 and the symbol of phase 5 come from Google's icons (Material Symbols); this `vector` is the only one, and goes in before the visual effects work (Task 63); one branch, pushed after each reviewed phase, and one draft PR after phase 5.
+- Phase 3 done on 2026-12-28: a vector with `component` is its own component (`icon` in OCD), and an instance of it is one vector that its own keys recolor. AC 1–6 met. The differential tests found no difference between the two engines; a test of all read forms found path data in the resolved props of an instance inside a component definition, which is gone. 16 B are left in the discovery workflow, so the texts of phase 4 need a cut.
+- Not changed, true before vectors: a component frame with `fill` inside a hugging group commits, and then the frame around it fails to render (`LAYOUT_INVALID`). An icon there is refused at commit.
+- Phase 4 done on 2026-12-28: `svg` on a new vector or icon takes markup or an inbox file and is converted before storage; the batch result lists which key recolors each icon. AC 2–6 met. AC 1: 63 of 71 files are within the limits against the original in Chromium; the rest are explained in `spikes/vector-parity/README.md`.
+- Found on the way: kurbo leaves a hole in the stroke of a dot that is smaller than its width (fixed in `crates/vector`); one batch of legal markup could take 9.5 s (now under 1 s); a legal path of 16 KiB could take 574 ms to outline, not the 4 ms of the plan (now 14 ms, see below).
+- Corrected before the pull request: a solid icon that nobody gave a color stores `#182230`, so an instance with the wrong key does not vanish. Strokes have a counted budget per path and scene, beyond which they follow lines: 1 MiB of the slowest paths takes under 0.6 s instead of 37 s.
+- Taken back: kurbo does not stroke mirror-symmetric curves wrongly, as reported before. Only its `winding`, which the measurement used, is wrong for them; outlines and pictures are right and stay (Task 61, "What a stroke costs").
+- AC 8 of phase 2 met: pinching a board with 1,980 icons per sheet takes 10 to 13 ms a frame at p95, at most 1.0 ms more than with glyphs.
+- Decided by the user on 2026-12-28, after phase 5: the three two-tone icons over the limit of AC 1 are accepted as they are; a `clip-path` that cuts nothing, elements of other namespaces and a plain `<!DOCTYPE svg …>` are accepted in SVG files; `vello` becomes the default PNG backend in a PR of its own (Task 34).
+- Phase 5 done on 2026-12-28: the desktop's inspector has a section for vectors, with a row for each entry of a path, and the layers have a symbol for them (Google's `shapes`, drawn from its outline). All AC met by tests and pictures without a window; not tried in a real window.
+- Changed for every kind of node: what several instances change on one node is merged in the inspector as on the board, states included.
+- Files of drawing programs are read since 2026-12-28: a clip that cuts nothing, notes in other namespaces and a plain `<!DOCTYPE svg …>`. A vector is not cut at its view box, so what counts is the ink inside, not the size of the clip. Found on the way: a `<style>` inside `metadata` or a hidden group passed without a word; it is refused now. Still refused: Figma's `mask`, Illustrator's `<style>` classes, unused gradients of Inkscape. No real export has been tried.
+- Reviewed as a whole on 2026-12-28 by five reviewers (user's request), 28 findings fixed, none severe; the list is in Task 61, "Review of the whole change". Tests in a worktree need `PLAYWRIGHT_BROWSERS_PATH` of the main checkout; most of the failures "known on this machine" were only that.

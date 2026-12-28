@@ -105,10 +105,9 @@ impl Missing {
             debug_assert_eq!(*known, key);
             return Some(labels.clone());
         }
-        let (children, roots) = (&prepared.children, &prepared.roots);
         let missing = |n: &SceneNode| is_missing(n, resources);
-        let extents = cull::extents_with_labels(nodes, children, roots, missing);
-        let groups = groups::build(nodes, children, &extents, &prepared.lod);
+        let extents = cull::extents_with_labels(nodes, prepared, missing);
+        let groups = groups::build(nodes, &prepared.children, &extents, &prepared.lod);
         let new = Arc::new(Labels { extents, groups });
         *labels = Some((key, new.clone()));
         Some(new)

@@ -2,12 +2,12 @@
 
 Send `source` (OCD v1) alone or before `operations`: one atomic batch. An invalid one writes
 nothing: fix its `line`/`column` (JSON: `opIndex` in `operations`) and all `otherErrors`, then
-resend, same key. Big batches: `apply_batch_file` an inbox `x.ocd`.
+resend, same key.
 
 ```
 line  := indent (node | directive) [// comment]   indent = 2 spaces
 node  := kind[#id][.styleId] {attr | flag | WxH} ["text"]
-kind  := page | frame | group | rect | text | image | comp | use <componentId>
+kind  := page | frame | group | rect | text | image | vector | comp | icon | use <componentId>
 attr  := key=value   (no spaces outside quotes)
 value := number | fill | hug | 50% | #hex | $token | a,b,c | "json string" | {json} | [json]
 flag  := row | col | free | wrap | clip (clip=true)
@@ -27,7 +27,7 @@ flag  := row | col | free | wrap | clip (clip=true)
 | `.body`, `$ink` | `styleId`, `{"tokenId":"ink"}` |
 | `stroke=#E5E7EB,2,inside` | `stroke {color,width,align}` |
 | `size=24/32`, `font=`, `family=`, `weight=` | `fontSize`/`lineHeight`, `fontId`, `fontFamily`, `fontWeight` |
-| `comp#input name=Input` | frame + `component {name}` (name: ID) |
+| `comp#input name=Input`, `icon#x` | frame, vector + `component {name}` (name: ID) |
 | `use#a input fill=$pri ph="x"`, `b/t="y"` | instance `componentId`, root `fill`, `overrides {ph:{text},b/t:{text}}` |
 | `key={json}`, `props={json}`, `index=2` | raw value; props merged last; create index |
 

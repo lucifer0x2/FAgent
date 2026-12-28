@@ -202,3 +202,28 @@ fn lines_under_a_use_fill_its_slots_without_size_defaults() {
     let framed = ops("page#p\n  frame#root 400x300 col\n    text#t \"Hi\"\n");
     assert_eq!(framed[2]["props"]["width"], "fill");
 }
+
+/// `svg` is text whatever it looks like. It is read when the operations are together
+/// (`vector::input`), so a line only refuses it where it can never be one.
+#[test]
+fn svg_is_a_literal_string() {
+    let svg = |value: &str| {
+        let made = ops(&format!(
+            "page#p\n  frame#f 1x1\n    vector#v svg={value}\n"
+        ));
+        made[2]["props"]["svg"].clone()
+    };
+    assert_eq!(svg("search.svg"), "search.svg");
+    assert_eq!(svg("24,8.svg"), "24,8.svg");
+    assert_eq!(svg("24"), "24");
+    let markup = "<svg viewBox='0 0 24 24'><path d='M0 0h5'/></svg> // no comment";
+    assert_eq!(svg(&format!("\"{markup}\"")), markup);
+    assert_eq!(
+        ops("@set v svg=search.svg"),
+        [json!({"op":"update_node","id":"v","props":{"svg":"search.svg"}})]
+    );
+    assert_eq!(
+        at("@in f\n  use#u m svg=search.svg\n"),
+        (2, 11, "Only a vector takes svg".into())
+    );
+}

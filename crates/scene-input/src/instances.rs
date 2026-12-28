@@ -273,12 +273,16 @@ impl<L: Lookup> Expander<'_, L> {
         let master = node.props["componentId"]
             .as_str()
             .and_then(|id| self.lookup.node(id))
-            .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
+            .filter(|n| n.is_component_master())
             .ok_or_else(|| {
-                StorageError::validation("props.componentId", "Expected a component frame")
+                StorageError::validation(
+                    "props.componentId",
+                    "Expected a component frame or vector",
+                )
             })?;
+        // An instance of an icon is one vector, not a frame around one.
         let mut root = node.clone();
-        root.kind = NodeKind::Frame;
+        root.kind = master.kind.clone();
         root.props = crate::instance_paint::instance_root_props(&master.props, &node.props)
             .ok_or_else(not_object)?;
         out.push(root);

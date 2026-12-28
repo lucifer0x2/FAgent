@@ -1,6 +1,6 @@
 use super::{
     animated, compact, diagnostics, index::TreeIndex, instances, navigation, notes, pagination,
-    sanitize_asset, tree_ocd, viewports::Computed, NodeFormat, ReadRequest,
+    path_data, sanitize_asset, tree_ocd, viewports::Computed, NodeFormat, ReadRequest,
 };
 use crate::error::{ApiError, Result};
 use crate::node_rows;
@@ -86,6 +86,7 @@ pub(super) fn read(
             &by_id,
             compact.is_some(),
             super::states::requested(&req),
+            req.properties.as_ref(),
         )
     } else {
         Vec::new()
@@ -132,6 +133,7 @@ pub(super) fn read(
                     value["computedBounds"] = json!(computed.bounds.get(&node.id));
                 }
             }
+            path_data::omit(&mut value, node, req.properties.as_ref());
             value
         };
         if !expand {

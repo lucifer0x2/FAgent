@@ -1,4 +1,4 @@
-use super::*;
+use super::{vector::long_path, *};
 use crate::{
     board::Document,
     service::Status,
@@ -51,6 +51,14 @@ impl Window {
                 node("part", Some("parts"), "frame", json!({"component":{"name":"Chip"},
                     "width":80,"height":40})),
                 node("part-label", Some("part"), "text", json!({"text":"Daily"})),
+                node("bar", Some("home"), "frame", json!({"width":80,"height":40})),
+                node("look", Some("bar"), "instance", json!({"componentId":"search",
+                    "stroke":{"color":{"tokenId":"edge"}}})),
+                node("flag", Some("bar"), "vector", json!({"path":[{"d":"M4 2h2v20H4z"},
+                    {"d":"M6 3h14v10H6z","fill":{"tokenId":"paper"},"opacity":0.4}]})),
+                node("icons", Some("parts"), "frame", json!({"width":80,"height":40})),
+                node("search", Some("icons"), "vector", json!({"component":{"name":"Search"},
+                    "path":long_path(),"stroke":{"color":"#17324d","width":2}})),
             ],
             "tokens":[color("paper", PAPER, "#fffaf0"), color("edge", "Edge", "#17324d66"),
                 {"id":"round","name":ROUND,"type":"dimension","value":{"default":28,"themes":{}}}],
@@ -216,6 +224,51 @@ fn the_component_of_an_instance_is_a_link_to_it() {
     assert_eq!(card.tab.page().unwrap().id, "parts");
     assert_eq!(card.tab.selection(), Some("part"));
     assert_eq!(card.tab.focused(), Some("part"));
+}
+
+#[test]
+fn the_link_of_an_icon_leads_into_the_frame_that_holds_it() {
+    let mut card = Window::open("look");
+    assert!(card.shows("Instance of ") && card.shows("Search"));
+    assert_eq!(card.click("Copy Stroke: Edge"), "#17324D66");
+    card.press_on("Go to component Search");
+    assert_eq!(card.tab.page().unwrap().id, "parts");
+    assert_eq!(card.tab.selection(), Some("search"));
+    assert_eq!(card.tab.focused(), Some("search"));
+    fixture::load(&mut card.tab);
+    assert_eq!(card.tab.frame_error("icons"), None);
+    assert_eq!(card.tab.selected_bounds().unwrap().width, 24.0);
+    assert!(card.shows("Component"));
+    // The layers open down to it.
+    let row = card.tab.reveal_layer().unwrap();
+    assert_eq!(card.tab.layers.rows()[row].id, "search");
+}
+
+#[test]
+fn a_path_is_copied_whole_and_never_laid_out_whole() {
+    let mut card = Window::open("search");
+    assert!(card.shows("16384 characters"));
+    assert_eq!(card.click("Copy Path, 16384 characters"), long_path());
+    assert!(card.shows("Copied") && !card.shows("16384 characters"));
+    let longest = card.texts.iter().map(|(text, _)| text.len()).max();
+    assert!(longest.unwrap() < 250, "{longest:?}");
+    let longest = card.named.iter().map(|(name, _)| name.len()).max();
+    assert!(longest.unwrap() < 250, "{longest:?}");
+
+    let mut card = Window::open("flag");
+    assert_eq!(card.click("Copy Path 1: M4 2h2v20H4z"), "M4 2h2v20H4z");
+    let second = format!("Copy Path 2: {PAPER} 40%");
+    assert_eq!(card.click(&second), "M6 3h14v10H6z");
+    // Its tooltip says what a click copies, after a moment.
+    let place = card.named.iter().find(|(name, _)| *name == second);
+    let over = place.unwrap().1.center();
+    card.pass(0.1, vec![Event::PointerMoved(over)]);
+    card.pass(2.0, Vec::new());
+    card.pass(0.1, Vec::new());
+    let mut texts = card.texts.iter();
+    let tip = texts.find(|(text, _)| text.ends_with("Click to copy the path data"));
+    let tip = &tip.unwrap_or_else(|| panic!("{:?}", card.texts)).0;
+    assert!(tip.contains("Opacity: 40%"), "{tip}");
 }
 
 #[test]
