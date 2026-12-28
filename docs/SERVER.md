@@ -363,7 +363,8 @@ project is still created and `create_project` returns no `inboxDir`. `list_proje
 nothing, so a client creates the directory if it is absent (a PostgreSQL project from before
 this), and leaves `inboxDir` out where the server would refuse to create it: behind a symlink
 or a file, or below a directory it may not write. The HTTP API and the public viewer listener
-never return it.
+never return it. Both engines may use one data root: for SQLite a slug whose directory holds
+nothing but an inbox is free, and a project made there keeps the files in it.
 `apply_batch_file {projectId, idempotencyKey, path, expectedRevision?, strict?, pageIds?, dryRun?}`
 reads one file from that inbox: `path` is inbox-relative or absolute inside the inbox;
 traversal, symlinks and special files are rejected (`PATH_REJECTED`), and the file is capped

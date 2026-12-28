@@ -79,7 +79,8 @@ impl Store {
         self.root.check_path()?;
         let destination = self.root.path.join(slug);
         no_symlink(&destination)?;
-        if destination.exists() {
+        let has_inbox = holds_only_an_inbox(&destination);
+        if destination.exists() && !has_inbox {
             return Err(StorageError::new(
                 "PROJECT_EXISTS",
                 "A project with this slug already exists",
@@ -95,6 +96,11 @@ impl Store {
                 "PROJECT_EXISTS",
                 "The source project identity already exists in this data root",
             ));
+        }
+        if has_inbox {
+            // Only an empty directory can be replaced.
+            fs::rename(destination.join("inbox"), staging.path().join("inbox"))?;
+            fs::remove_dir(&destination)?;
         }
         fs::rename(staging.path(), &destination)?;
         sync_dir(&self.root.path)?;
