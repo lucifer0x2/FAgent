@@ -34,6 +34,18 @@ native/comparison error or probe failure; infrastructure errors exit **1**.
 Text is always **REVIEW_TEXT**, even when its numeric fraction is below 0.5%.
 All commands leave product defaults and other workers' sources unchanged.
 
+`board.mjs` compares whole frames instead of single features: the 12-frame board of
+`web/tests/repaint-fixture.mjs`, rendered through jobs of a `chromium` and a `vello` server
+with temporary data roots. It has no gate; it reports the share of differing pixels per frame
+and per kind of node, and leaves the PNGs and difference images under `out/board-<time>/`.
+Results: [PURE-RUST-EXPORT.md § Phase 4 step 1](../../docs/PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
+
+```sh
+cargo build --release --locked --offline -p fagent-layout --bin layout-step -p fagent-server
+npm run build:renderer
+node spikes/native-paint-parity/board.mjs
+```
+
 Captures, copied original fonts/licenses, generated image bytes, requests, Cargo
 lock/build output, PNGs and report JSON stay ignored under `out/<timestamp>/`.
 `out/latest.json` points to the latest run. Runs never overwrite old evidence.
