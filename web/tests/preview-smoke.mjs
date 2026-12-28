@@ -1,5 +1,5 @@
 // Browser smoke test of /preview against a temporary production server and data root.
-// Requires target/debug/fagent-server + layout-step, renderer/dist and web/dist.
+// Requires target/debug/fagent-server and web/dist; a chromium build also layout-step and renderer/dist.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -88,15 +88,15 @@ try {
     "load animation plays from its offset-0 keyframe with fill both and ends at rest",
   );
 
-  // At rest the DOM matches the worker PNG of the same scene (text antialiasing aside).
+  // At rest the DOM matches the server's PNG of the same scene (text antialiasing aside).
   await settle(
     "resting animations",
     "Promise.all(document.getAnimations().map((a) => a.finished))",
   );
   const mismatch = await frameParity(page, server.base, projectId, "home");
-  assert.ok(mismatch < 0.01, `DOM vs worker PNG mismatch ${mismatch}`);
+  assert.ok(mismatch < 0.01, `DOM vs server PNG mismatch ${mismatch}`);
   step(
-    `resting DOM matches the worker PNG (${(mismatch * 100).toFixed(3)}% pixels differ > 48/255)`,
+    `resting DOM matches the server's PNG (${(mismatch * 100).toFixed(3)}% pixels differ > 48/255)`,
   );
 
   // Hover: transition to the keyframe and stay; the state fill wins over the resting fill.

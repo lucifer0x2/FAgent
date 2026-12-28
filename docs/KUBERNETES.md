@@ -98,8 +98,8 @@ database-query check.
 The app is nonroot, drops capabilities, disables privilege escalation and runs
 with a read-only root filesystem. `/tmp` and `/data` are bounded writable
 emptyDirs; PostgreSQL holds all authored state/resource bytes, so app scratch
-does not need a PVC. A `chromium` image gets a 512 MiB memory-backed `/dev/shm`, counted
-within the app's 1536 MiB memory limit; `vello` does not use it. Both workloads have CPU/memory requests
+does not need a PVC. The app gets a 512 MiB memory-backed `/dev/shm`, counted within its
+1536 MiB memory limit; only a `chromium` image uses it. Both workloads have CPU/memory requests
 and limits and disable service-account token mounts.
 
 The image has `STOPSIGNAL SIGINT`, which the verified OrbStack/Docker runtime

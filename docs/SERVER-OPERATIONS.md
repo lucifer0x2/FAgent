@@ -181,7 +181,7 @@ JSON read back; defaults are omitted:
 
 ## Verification and backup scope
 
-The server integration tests use raw MCP JSONRPC clients against the official `rmcp` transport and the real Axum HTTP/SSE router. `render.rs` launches actual Chromium through the worker and HTTP manifests. `failures.rs` uses a deterministic protocol process to test crash/timeout/restart and queue behavior independently of browser timing. These fixtures write only temporary projects:
+The server integration tests use raw MCP JSONRPC clients against the official `rmcp` transport and the real Axum HTTP/SSE router. `render.rs` and others launch actual Chromium through the worker and HTTP manifests, whatever the build's default backend is; without the worker's files they fail. `FAGENT_RENDER_BACKEND=chromium npm run build` builds those files, and `PLAYWRIGHT_BROWSERS_PATH` has to name the installed browser (see [Build and launch](SERVER.md#build-and-launch)). `failures.rs` uses a deterministic protocol process to test crash/timeout/restart and queue behavior independently of browser timing. These fixtures write only temporary projects:
 
 ```sh
 cargo test --offline -p fagent-server --tests -- --test-threads=1

@@ -56,7 +56,11 @@ test("the Kubernetes probes need no Node and tell a healthy server from others",
     if (answer) response.writeHead(answer).end("body");
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => server.closeAllConnections());
+  // Also after a failed assertion: a listening server would keep the test run alive.
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
   const { port } = server.address();
   const run = () =>
     Promise.all(commands.map(([, command]) => probe(command, port)));

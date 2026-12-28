@@ -58,7 +58,8 @@ Replace the example HTTPS origins with your own. The installer requires
 It writes these caller-provided values as quoted shell assignments in private
 `config/server.env`, with no hostname defaults. The trusted proxy remains loopback.
 
-`prepare-runtime.sh` archives the exact Git revision, builds only native Rust
+`prepare-runtime.sh` needs a container of a `chromium` image, whose worker it copies; it refuses a
+`vello` one. It archives the exact Git revision, builds only native Rust
 server/layout binaries offline under `.runtime/native/target`, and copies the
 portable viewer, scene WASM, renderer, worker and Playwright JavaScript from the
 same running image. Native Node24.21.0 and the installed macOS browser are copied

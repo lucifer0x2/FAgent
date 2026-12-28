@@ -7,7 +7,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HEIGHTS, seedProject, startBackend } from "../../web/tests/repaint-fixture.mjs";
+import { HEIGHTS, killBackends, seedProject, startBackend } from "../../web/tests/repaint-fixture.mjs";
 import { connectMcp } from "../e2e/protocol.mjs";
 import { compare, gate } from "./compare.mjs";
 import { decodePNG, encodePNG } from "./png.mjs";
@@ -56,8 +56,11 @@ function byKind(scene, a, b, kinds) {
   }
 }
 
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]])
+  process.once(signal, () => { killBackends(); process.exit(code); });
 await mkdir(out, { recursive: true });
-const [chromium, vello] = await Promise.all([renderBoard("chromium"), renderBoard("vello")]);
+// When one server fails, the other one would outlive this script.
+const [chromium, vello] = await Promise.all([renderBoard("chromium"), renderBoard("vello")]).finally(killBackends);
 const frames = [], kinds = {};
 for (const [i, height] of HEIGHTS.entries()) {
   const a = chromium[i].image, b = vello[i].image;

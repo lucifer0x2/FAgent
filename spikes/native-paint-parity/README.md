@@ -41,7 +41,7 @@ and per kind of node, and leaves the PNGs and difference images under `out/board
 Results: [PURE-RUST-EXPORT.md § Phase 4 step 1](../../docs/PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
 
 ```sh
-cargo build --release --locked --offline -p fagent-layout --bin layout-step -p fagent-server
+cargo build --release --locked --offline -p fagent-layout --bin layout-step -p fagent-server --bin fagent-server
 npm run build:renderer
 node spikes/native-paint-parity/board.mjs
 ```
