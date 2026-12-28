@@ -56,12 +56,16 @@ pub fn seed(storage: &Storage, screens: usize) -> String {
         let heading = format!("Crème brûlée, screen {}", screen + 1);
         operations.push(text(&format!("{id}-title"), &id, &heading, 28, "#1267d6"));
         for card in 0..3 {
+            let mut overrides = json!({"card-title":{"text":format!("Product {}", card + 1)}});
+            if card == 1 {
+                overrides["card-body"] =
+                    json!({"text":"The last one in stock, so be quick.","fill":"#b4541f"});
+            }
             operations.push(node(
                 &format!("{id}-card-{card}"),
                 "instance",
                 Some(&id),
-                json!({"componentId":"card",
-                    "overrides":{"card-title":{"text":format!("Product {}", card + 1)}}}),
+                json!({"componentId":"card","overrides":overrides}),
             ));
         }
     }

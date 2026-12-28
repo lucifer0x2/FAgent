@@ -1557,6 +1557,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "axum",
+ "block2 0.6.2",
  "directories",
  "egui",
  "egui-wgpu",
@@ -1571,6 +1572,9 @@ dependencies = [
  "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "png",
  "pollster 1.0.3",
  "postgres",
@@ -3677,6 +3681,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
 ]
 
 [[package]]
@@ -3838,6 +3843,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 

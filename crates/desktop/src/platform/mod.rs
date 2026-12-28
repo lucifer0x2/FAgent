@@ -1,6 +1,10 @@
 //! Platform-specific calls, each behind `cfg(target_os)`; other targets get no-ops.
 #[cfg(target_os = "macos")]
+mod clock;
+#[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use clock::ScreenClock;
 #[cfg(target_os = "macos")]
 pub use macos::{
     keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, tray_icon, ui_font,
@@ -9,6 +13,21 @@ pub use macos::{
 
 #[cfg(not(target_os = "macos"))]
 use winit::window::{Window, WindowAttributes};
+
+/// Elsewhere there is none yet: the window is drawn as soon as a frame is wanted.
+#[cfg(not(target_os = "macos"))]
+pub enum ScreenClock {}
+
+#[cfg(not(target_os = "macos"))]
+impl ScreenClock {
+    pub fn new(_window: &Window, _on_beat: impl Fn() -> bool + 'static) -> Option<Self> {
+        None
+    }
+
+    pub fn start(&self) {
+        match *self {}
+    }
+}
 
 /// No dock/taskbar change outside macOS.
 #[cfg(not(target_os = "macos"))]

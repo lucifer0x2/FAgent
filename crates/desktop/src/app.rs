@@ -5,6 +5,7 @@ pub use crate::tray::AppCommand;
 use crate::{
     backend::Message,
     core::Core,
+    pace::Pace,
     platform,
     render::{self, Gpu, Painter},
     scroll::Trackpad,
@@ -59,8 +60,18 @@ impl From<accesskit_winit::Event> for UserEvent {
     }
 }
 
+/// Follows the app from outside, to measure it.
+pub struct Watch {
+    /// Called for every frame, with the state it shows, before it goes to the screen.
+    pub frame: Box<dyn FnMut(&Core)>,
+    /// Whether the window follows the screen's clock; without, it is drawn as on systems that
+    /// have none.
+    pub clock: bool,
+}
+
 struct AppWindow {
     window: Arc<Window>,
+    pace: Pace,
     surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     egui: egui_winit::State,
@@ -131,6 +142,7 @@ pub struct App {
     repaint_at: Option<Instant>,
     /// Why the app could not start or go on; `main` reports it.
     failure: Option<String>,
+    watch: Option<Watch>,
 }
 
 pub fn event_loop(launch: Launch) -> Result<EventLoop<UserEvent>, String> {
@@ -143,6 +155,16 @@ pub fn event_loop(launch: Launch) -> Result<EventLoop<UserEvent>, String> {
 
 /// Runs the app until it quits; returns its last state.
 pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Result<Core, String> {
+    run_watched(event_loop, core, launch, None)
+}
+
+/// [`run`], followed by `watch`.
+pub fn run_watched(
+    event_loop: EventLoop<UserEvent>,
+    core: Core,
+    launch: Launch,
+    watch: Option<Watch>,
+) -> Result<Core, String> {
     let proxy = event_loop.create_proxy();
     let menu = proxy.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
@@ -164,6 +186,7 @@ pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Resu
         revivals: Vec::new(),
         repaint_at: None,
         failure: None,
+        watch,
     };
     event_loop
         .run_app(&mut app)
@@ -209,7 +232,9 @@ impl App {
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
         self.graphics = Some(graphics);
+        let clock = self.watch.as_ref().is_none_or(|watch| watch.clock);
         self.window = Some(AppWindow {
+            pace: Pace::new(&window, clock),
             window,
             surface: Some(surface),
             config,
@@ -257,7 +282,7 @@ impl App {
         win.window.set_visible(true);
         win.window.set_minimized(false);
         win.window.focus_window();
-        win.window.request_redraw();
+        win.pace.want();
         self.hidden = false;
     }
 
@@ -267,7 +292,7 @@ impl App {
 
     fn request_redraw(&self) {
         if let Some(win) = self.window.as_ref().filter(|_| !self.hidden) {
-            win.window.request_redraw();
+            win.pace.want();
         }
     }
 
@@ -370,7 +395,7 @@ impl App {
                 self.graphics = Some(graphics);
                 self.core.gpu_replaced();
                 ui::resend_textures(&self.context);
-                win.window.request_redraw();
+                win.pace.want();
             }
             Err(error) => {
                 eprintln!("GPU: {error}");
@@ -380,6 +405,9 @@ impl App {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(win) = &self.window {
+            win.pace.begin();
+        }
         if self.hidden {
             return;
         }
@@ -425,6 +453,9 @@ impl App {
                 monitor.size().into()
             });
         let jobs = self.context.tessellate(output.shapes, ppp);
+        if let Some(watch) = &mut self.watch {
+            (watch.frame)(&self.core);
+        }
         let drawn = gpu.draw(|| {
             if let Some(canvas) = canvas {
                 self.core
@@ -467,7 +498,7 @@ impl App {
             .map(|viewport| viewport.repaint_delay);
         self.repaint_at = None;
         if more || shown != Shown::Yes || acted || delay.is_some_and(|delay| delay.is_zero()) {
-            win.window.request_redraw();
+            win.pace.want();
         } else if let Some(delay) = delay {
             // Later (cursor blink, tooltips); `Duration::MAX` is never.
             self.repaint_at = Instant::now().checked_add(delay);
@@ -631,17 +662,28 @@ impl ApplicationHandler<UserEvent> for App {
             self.core.window = Some([logical.width, logical.height]);
         }
         let response = win.egui.on_window_event(&win.window, &event);
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+        ) {
+            win.pace.step();
+        }
         if response.repaint {
             self.request_redraw();
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.repaint_at.is_some_and(|at| at <= Instant::now()) {
+        let now = Instant::now();
+        if self.repaint_at.is_some_and(|at| at <= now) {
             self.repaint_at = None;
             self.request_redraw();
         }
-        event_loop.set_control_flow(match self.repaint_at.filter(|_| !self.hidden) {
+        let due = self.window.as_ref().and_then(|win| win.pace.wake());
+        let wake = self.repaint_at.into_iter().chain(due).min();
+        event_loop.set_control_flow(match wake.filter(|_| !self.hidden) {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });

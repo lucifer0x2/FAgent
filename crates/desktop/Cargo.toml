@@ -52,8 +52,18 @@ winit = "=0.30.13"
 # The system's UI font, mapped instead of read.
 memmap2 = "=0.9.12"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+# The screen's clock (src/platform/clock.rs); both are built in through wgpu and winit.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSObjCRuntime", "NSRunLoop", "NSString"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CADisplayLink"] }
 
 [dev-dependencies]
 axum = "0.8.8"
 postgres = "0.19"
+
+# examples/delay_check.rs: sends the pointer's events and asks when frames were shown.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+block2 = "=0.6.2"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSEvent", "NSGraphicsContext"] }
+objc2-metal = { version = "=0.3.2", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CABase", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }

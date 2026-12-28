@@ -1,9 +1,12 @@
-//! The frames of the bench in a real window, paced by the screen.
+//! The frames of the bench in a real window, paced as the app's.
 use super::{
     bench::{fingers, touch, Bench, Cost, Hand},
-    load_average, spread, Args, SIZE, TICK,
+    load_average, pointer, screen, spread, Args, SIZE, TICK,
 };
-use fagent_desktop::render::{instance, Gpu};
+use fagent_desktop::{
+    pace::Pace,
+    render::{instance, Gpu},
+};
 use std::{
     path::Path,
     sync::Arc,
@@ -13,19 +16,20 @@ use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
     event::WindowEvent,
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
-/// Opens the window, pans at every zoom and closes it.
+/// Opens the window, pans and pinches at every zoom, and closes it.
 pub fn run(args: &Args, dir: &Path) {
+    screen::watch();
     let mut live = Live {
         args,
         dir,
         window: None,
         hand: Hand::default(),
-        zoom: 0,
-        shown: Vec::new(),
+        turn: 0,
+        presented: Vec::new(),
         costs: Vec::new(),
         unseen: 0,
     };
@@ -35,11 +39,12 @@ pub fn run(args: &Args, dir: &Path) {
 struct Live<'a> {
     args: &'a Args,
     dir: &'a Path,
-    window: Option<(Arc<Window>, wgpu::Surface<'static>, Bench)>,
+    window: Option<(Pace, wgpu::Surface<'static>, Bench)>,
     hand: Hand,
-    zoom: usize,
-    /// When each frame of this zoom was presented.
-    shown: Vec<Instant>,
+    /// Panning at the first zoom, pinching there, panning at the second, and so on.
+    turn: usize,
+    /// When each frame of this turn was handed to the system.
+    presented: Vec<Instant>,
     /// CPU time of each frame before it was presented.
     costs: Vec<Cost>,
     /// Frames that could not be presented: another window or a locked screen is in front.
@@ -48,21 +53,35 @@ struct Live<'a> {
 
 impl Live<'_> {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let Some((window, surface, bench)) = &mut self.window else {
+        let Some((pace, surface, bench)) = &mut self.window else {
             return;
         };
-        window.request_redraw();
+        pace.begin();
+        pace.want();
+        let zoom = &self.args.zooms[self.turn / 2];
+        let pinching = self.turn % 2 == 1;
         use wgpu::CurrentSurfaceTexture as Current;
         let measuring = bench.loaded();
-        let events = match (measuring, self.shown.len()) {
+        let events = match (measuring, self.presented.len()) {
             (false, _) => vec![],
             (true, 0) => {
-                bench.look(&self.args.zooms[self.zoom]);
+                bench.look(zoom);
                 self.hand = Hand::default();
                 touch()
             }
+            // In and out, each step smaller than the one before it.
+            (true, frame) if pinching => {
+                let step = 0.036 * (1.0 - (frame % 40) as f32 / 40.0);
+                let step = if (frame / 40).is_multiple_of(2) {
+                    step
+                } else {
+                    -step
+                };
+                vec![pointer(), egui::Event::Zoom(step.exp())]
+            }
             _ => fingers(self.hand.step()),
         };
+        screen::note(self.turn as f64);
         let mut frame = None;
         let cost = bench.frame(events, || match surface.get_current_texture() {
             Current::Success(next) | Current::Suboptimal(next) => {
@@ -76,39 +95,49 @@ impl Live<'_> {
         match frame {
             Some(frame) => bench.gpu.queue.present(frame),
             None => {
-                self.unseen += 1;
+                // The first ones come before the window is there.
+                self.unseen += usize::from(measuring);
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
         if !measuring {
             return;
         }
-        self.shown.push(Instant::now());
+        self.presented.push(Instant::now());
         self.costs.push(cost);
-        if (self.shown.len() as f64) < self.args.seconds / TICK {
+        if (self.presented.len() as f64) < self.args.seconds / TICK {
             return;
         }
-        // The first frames draw the new zoom.
-        let gaps: Vec<f64> = self.shown[3..]
+        // The first frames draw the new zoom. Where the screen does not tell, a frame counts from
+        // when the system had it.
+        let mut shown = screen::take();
+        // The last frames of the turn before came to the screen in this one.
+        shown.retain(|shown| shown.1 == self.turn as f64);
+        let mut shown: Vec<f64> = shown.iter().map(|shown| shown.0).collect();
+        if shown.is_empty() {
+            let since = |at: &Instant| at.duration_since(self.presented[0]).as_secs_f64();
+            shown = self.presented.iter().map(since).collect();
+        }
+        let gaps: Vec<f64> = shown[3.min(shown.len())..]
             .windows(2)
-            .map(|pair| (pair[1] - pair[0]).as_secs_f64() * 1e3)
+            .map(|pair| (pair[1] - pair[0]) * 1e3)
             .collect();
         let share = |over: f64| {
             let late = gaps.iter().filter(|gap| **gap > over).count();
             100.0 * late as f64 / gaps.len() as f64
         };
         println!(
-            "zoom {:<11} | {} | {:4.1} % | {:4.1} % | {}",
-            self.args.zooms[self.zoom],
+            "{:<5} at {zoom:<7} | {} | {:4.1} % | {:4.1} % | {}",
+            if pinching { "pinch" } else { "pan" },
             spread(gaps.iter().copied()),
             share(1.5e3 * TICK),
             share(2.5e3 * TICK),
             spread(self.costs[3..].iter().map(|c| c.ui + c.board + c.paint)),
         );
-        self.shown.clear();
+        self.presented.clear();
         self.costs.clear();
-        self.zoom += 1;
-        if self.zoom == self.args.zooms.len() {
+        self.turn += 1;
+        if self.turn == 2 * self.args.zooms.len() {
             println!("load average {}", load_average());
             if self.unseen > 0 {
                 println!("NOT VALID: {} frames were not on screen", self.unseen);
@@ -140,8 +169,9 @@ impl ApplicationHandler for Live<'_> {
         let bench = Bench::open(self.dir, self.args.screens, gpu, config.format);
         println!("load average {}", load_average());
         println!("ms, p50 p95 max  | between frames   | > 25   | > 42   | CPU per frame");
-        window.request_redraw();
-        self.window = Some((window, surface, bench));
+        let pace = Pace::new(&window, true);
+        pace.want();
+        self.window = Some((pace, surface, bench));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -150,5 +180,13 @@ impl ApplicationHandler for Live<'_> {
             WindowEvent::CloseRequested => event_loop.exit(),
             _ => {}
         }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let pace = self.window.as_ref().map(|window| &window.0);
+        event_loop.set_control_flow(match pace.and_then(Pace::wake) {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
     }
 }

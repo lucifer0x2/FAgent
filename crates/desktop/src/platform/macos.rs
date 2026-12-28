@@ -186,7 +186,7 @@ fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     ns_view(window)?.window()
 }
 
-fn ns_view(window: &Window) -> Option<&NSView> {
+pub(super) fn ns_view(window: &Window) -> Option<&NSView> {
     MainThreadMarker::new()?;
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {

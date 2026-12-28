@@ -7,10 +7,12 @@
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
-//! prints the time between presented frames; the window has to stay in sight. With `--threads` it
+//! prints the time between the frames on the screen; the window has to stay in sight. With `--threads` it
 //! compares these numbers of strip threads, in turns within one process.
 mod bench;
 mod project;
+#[path = "../support/screen.rs"]
+mod screen;
 mod window;
 
 use bench::{pointer, Bench, Cost, Hand};
