@@ -22,8 +22,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # The fork of vello_gpu that Cargo.toml patches in.
 COPY vendor vendor
-# A workspace member outside crates/ (Task 29 spike): cargo loads every member manifest.
+# Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
+COPY spikes/desktop-shell spikes/desktop-shell
 COPY scripts/build-scene-wasm.sh scripts/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target/scene-wasm \
@@ -45,8 +46,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # The fork of vello_gpu that Cargo.toml patches in.
 COPY vendor vendor
-# A workspace member outside crates/ (Task 29 spike): cargo loads every member manifest.
+# Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
+COPY spikes/desktop-shell spikes/desktop-shell
 # fagent-storage embeds the bundled font and its licence (include_bytes!).
 COPY renderer/fonts renderer/fonts
 # The server reads FAGENT_RENDER_BACKEND at compile time as its default backend.
