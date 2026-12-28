@@ -2,7 +2,7 @@
 
 **Priority (2026-11-18):** backlog, not placed in the order 34 → 36 → 37 → 31/35 → 33. Requested by the user to get a
 glass material close to Apple's Liquid Glass.
-**Status:** Not assigned. Phase 0 (spike) needs no approval; phases 1–3 each need the user's go-ahead after the previous
+**Status:** Replaced by [Task 65](65-figma-effects.md) (2026-12-28), which needs no custom shader pass: packages P2 and P11. Kept for its description of the look. Before: not assigned. Phase 0 (spike) needs no approval; phases 1–3 each need the user's go-ahead after the previous
 phase's report.
 **Depends on:** Task 30 (Vello viewer) and Task 34 (`vello_cpu` export). Touches the same tile margins as Task 31; if 31
 lands first, glass must respect its tile margin rules.

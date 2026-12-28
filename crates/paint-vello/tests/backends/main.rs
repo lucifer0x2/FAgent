@@ -1,6 +1,6 @@
 //! What both Vello backends draw alike: exports use `vello_cpu`, the boards `vello_gpu`.
 //!
-//! [`means`] holds what the effects of Task 63 are built from, as calls to a backend. An effect
+//! [`means`] holds what the effects of Task 65 are built from, as calls to a backend. An effect
 //! itself belongs in a module of its own, as a scene ([`support::Drawn`]) that both draw.
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
 mod fills;

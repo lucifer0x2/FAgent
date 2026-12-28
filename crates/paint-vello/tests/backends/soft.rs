@@ -1,5 +1,5 @@
 //! A blurred picture has nothing finer than its blur, so it can be made small, once, on the CPU
-//! and drawn as an image at every zoom. Task 63 blurs layers and backdrops this way: a filter layer
+//! and drawn as an image at every zoom. Task 65 blurs layers and backdrops this way: a filter layer
 //! for each would be made again in every frame, and at a far zoom be larger than a texture can be.
 use crate::means::{blur, fill, ground, rgba, round};
 use crate::support::{both, cpu, Picture, PARITY};

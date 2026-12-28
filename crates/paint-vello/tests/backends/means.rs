@@ -1,4 +1,4 @@
-//! What the effects of Task 63 are made of. Each test is an assumption that its design rests on:
+//! What the effects of Task 65 are made of. Each test is an assumption that its design rests on:
 //! that the backends can do it, and that they do it alike.
 use crate::support::{both, cpu, Picture, PARITY};
 use fagent_paint_vello::vello_common::color::DynamicColor;
