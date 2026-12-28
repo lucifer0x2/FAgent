@@ -49,6 +49,11 @@ impl Rounds {
         self.rounds.iter()
     }
 
+    /// How many rounds draw into the root target.
+    pub(super) fn root_draws(&self) -> usize {
+        self.iter().filter(|round| round.draws_root()).count()
+    }
+
     /// Derive the required page count for the even and odd texture groups.
     pub(super) fn required_layer_pages(&self) -> [usize; 2] {
         let mut page_counts = [0; 2];
@@ -189,12 +194,16 @@ impl Round {
             })
     }
 
+    fn draws_root(&self) -> bool {
+        self.root_draw.strip_ranges.len() != 0
+    }
+
     pub(super) fn root_draw_pass<'a>(
         &'a self,
         buffers: &'a ScheduleBuffers,
         target: RootTarget,
     ) -> Option<DrawPass<'a>> {
-        if self.root_draw.strip_ranges.len() == 0 {
+        if !self.draws_root() {
             return None;
         }
 

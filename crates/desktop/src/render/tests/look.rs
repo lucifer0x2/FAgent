@@ -207,6 +207,25 @@ fn the_board_looks_as_its_layers_do() {
     }
 }
 
+/// A depth texture that takes memory, as a GPU without other ones gives the board.
+fn stored_depth(gpu: &Gpu, (width, height): (u32, u32)) -> wgpu::TextureView {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
+}
+
 #[test]
 fn a_depth_texture_changes_no_pixel() {
     let Some(gpu) = gpu() else { return };
@@ -216,6 +235,10 @@ fn a_depth_texture_changes_no_pixel() {
         // Makes the textures, which stay while the size does.
         without.draw(&mut tab);
         assert!(without.painter.board.vello.depth.take().is_some());
+        let mut stored = Window::open(&gpu);
+        stored.draw(&mut tab);
+        let vello = &mut stored.painter.board.vello;
+        vello.depth = Some(stored_depth(&gpu, vello.size().unwrap()));
         for zoom in [0.09, 0.3, 1.0, 2.7] {
             tab.camera = Camera {
                 zoom,
@@ -223,10 +246,54 @@ fn a_depth_texture_changes_no_pixel() {
                 y: 7.77,
             };
             without.draw(&mut tab);
+            stored.draw(&mut tab);
             let now = Window::first_look(&gpu, &mut tab);
             assert!(without.pixels() == now, "{zoom}");
+            assert!(stored.pixels() == now, "{zoom}, stored");
         }
     }
+}
+
+/// Filtered shadows make Vello draw into the board's texture several times.
+#[test]
+fn a_depth_texture_takes_memory_only_while_it_has_to() {
+    let Some(gpu) = gpu() else { return };
+    let mut window = Window::open(&gpu);
+    let mut shadows = board(true);
+    let mut plain = board(false);
+    for tab in [&mut shadows, &mut plain] {
+        tab.set_pixels_per_point(SCALE.into());
+    }
+    window.draw(&mut plain);
+    let vello = &window.painter.board.vello;
+    let usage = vello.depth.as_ref().unwrap().texture().usage();
+    let saves = gpu.adapter.get_info().transient_saves_memory == Some(true);
+    assert_eq!(
+        usage.contains(wgpu::TextureUsages::TRANSIENT_ATTACHMENT),
+        saves
+    );
+    assert_eq!(vello.depth_bytes(), 0);
+    if !saves {
+        return;
+    }
+    for frame in 0..35 {
+        shadows.camera.zoom = 1.0 + 0.001 * f64::from(frame);
+        window.draw(&mut shadows);
+    }
+    let (width, height) = window.painter.board.vello.size().unwrap();
+    let whole = u64::from(width) * u64::from(height) * 4;
+    assert_eq!(window.painter.board.vello.depth_bytes(), whole);
+    // It stays for a while, so that a pinch does not make it again and again.
+    for frame in 1..=40 {
+        plain.camera.zoom = 1.0 + 0.001 * f64::from(frame);
+        window.draw(&mut plain);
+        let bytes = window.painter.board.vello.depth_bytes();
+        assert_eq!(bytes, if frame <= 30 { whole } else { 0 }, "frame {frame}");
+    }
+    window.draw(&mut shadows);
+    assert_eq!(window.painter.board.vello.depth_bytes(), whole);
+    window.painter.release_board(&gpu);
+    assert_eq!(window.painter.board.vello.depth_bytes(), 0, "hidden");
 }
 
 /// The GPU refuses a depth texture of another size than the board's, if it gets one.
@@ -242,22 +309,7 @@ fn only_whole_draws_use_the_depth_texture() {
     };
     let mut window = Window::open(&gpu);
     window.draw(&mut tab);
-    let small = wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d {
-            width: 8,
-            height: 8,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth24Plus,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    };
-    let depth = gpu.device.create_texture(&small);
-    window.painter.board.vello.depth = Some(depth.create_view(&Default::default()));
+    window.painter.board.vello.depth = Some(stored_depth(&gpu, (8, 8)));
     let refused = |window: &mut Window<'_>, tab: &mut Tab| {
         let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         window.draw(tab);

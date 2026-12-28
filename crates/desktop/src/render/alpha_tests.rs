@@ -1,6 +1,6 @@
 //! Scenes with so much coverage that the GPU loses its place in it.
 use super::{
-    tests::{board, difference, gpu, rendered, Window, SCALE},
+    tests::{board, difference, gpu, rendered, Depth, Window, SCALE},
     vello_target::COVERAGE_MAX,
 };
 use crate::board::Camera;
@@ -38,7 +38,8 @@ fn draw(gpu: &super::Gpu, padding: usize) -> (Vec<u8>, usize) {
     }
     scene.set_paint(Color::BLACK);
     scene.fill_path(&bars);
-    let lower = rendered(gpu, &scene, false).split_off((TOP * WIDTH * 4) as usize);
+    let (mut pixels, _) = rendered(gpu, &scene, Depth::None);
+    let lower = pixels.split_off((TOP * WIDTH * 4) as usize);
     (lower, scene.coverage_bytes())
 }
 

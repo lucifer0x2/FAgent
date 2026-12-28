@@ -199,8 +199,18 @@ pub(super) fn read(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
         .collect()
 }
 
-/// `scene` in a texture of its own, as RGBA rows.
-pub(super) fn rendered(gpu: &Gpu, scene: &vello_gpu::Scene, depth: bool) -> Vec<u8> {
+/// Which depth texture a scene is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Depth {
+    None,
+    Stored,
+    /// Without memory. Panics where the GPU has no such textures.
+    Transient,
+}
+
+/// `scene` in a texture of its own, as RGBA rows, and the bytes of the depth texture that the
+/// renderer needed besides the given one.
+pub(super) fn rendered(gpu: &Gpu, scene: &vello_gpu::Scene, depth: Depth) -> (Vec<u8>, u64) {
     let (width, height) = (scene.width(), scene.height());
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -223,7 +233,15 @@ pub(super) fn rendered(gpu: &Gpu, scene: &vello_gpu::Scene, depth: bool) -> Vec<
     };
     let (mut renderer, mut resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
     let size = vello_gpu::RenderSize { width, height };
-    let depth = depth.then(|| renderer.create_depth_texture_view(&size));
+    let depth = match depth {
+        Depth::None => None,
+        Depth::Stored => Some(renderer.create_depth_texture_view(&size)),
+        Depth::Transient => Some(
+            renderer
+                .create_transient_depth_texture_view(&size)
+                .expect("the GPU has transient textures"),
+        ),
+    };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     renderer
         .render(
@@ -239,7 +257,7 @@ pub(super) fn rendered(gpu: &Gpu, scene: &vello_gpu::Scene, depth: bool) -> Vec<
         )
         .unwrap();
     gpu.queue.submit([encoder.finish()]);
-    read(gpu, &texture)
+    (read(gpu, &texture), renderer.depth_memory().1)
 }
 
 /// How many pixels differ, and the largest difference of a channel.

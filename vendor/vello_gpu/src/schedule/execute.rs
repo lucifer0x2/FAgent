@@ -5,7 +5,7 @@
 
 use super::round::{BlendOp, Rounds};
 use super::{Schedule, ScheduleBuffers, ScheduleStorage};
-use crate::draw::ExternalTextureRun;
+use crate::draw::{ExternalTextureRun, OpaqueDraw};
 use crate::filter::FilterPassPlan;
 use crate::target::{
     BlendPassBindings, DrawPassBindings, DrawPassTarget, FilterPassBindings, LayerTextureId,
@@ -20,6 +20,10 @@ pub(crate) trait Backend {
     /// The error returned while executing a render pass.
     type Error;
 
+    /// Whether [`Self::root_pass`] is called instead of the opaque pass and the first draw pass of
+    /// the root target. Between two passes a GPU may have to store and load the target.
+    const ONE_ROOT_PASS: bool = false;
+
     /// Execute the opaque pass against the root target with the given strips. If this method is
     /// ever called, it's called before any of the other ones and only once.
     ///
@@ -29,6 +33,19 @@ pub(crate) trait Backend {
         strips: &[GpuStrip],
         external_texture_runs: &[ExternalTextureRun],
     ) -> Result<(), Self::Error>;
+
+    /// Execute the opaque pass and the first draw pass against the root target as one.
+    ///
+    /// The strips of both are guaranteed to be non-empty.
+    fn root_pass(
+        &mut self,
+        _opaque: &OpaqueDraw,
+        _strips: RangedSlice<'_, GpuStrip>,
+        _external_texture_runs: &[ExternalTextureRun],
+        _bindings: DrawPassBindings,
+    ) -> Result<(), Self::Error> {
+        unreachable!("only for backends with `ONE_ROOT_PASS`")
+    }
 
     /// Execute a draw pass against the given target.
     ///
@@ -88,13 +105,12 @@ impl Schedule {
         buffers: &ScheduleBuffers,
         filter_plan: &mut FilterPassPlan,
     ) -> Result<(), R::Error> {
-        if DrawPassTarget::Root(root_output_target).enable_opaque()
-            && !buffers.draw_buffers.opaque.is_empty()
-        {
-            renderer.opaque_draw_pass(
-                buffers.draw_buffers.opaque.strips(),
-                buffers.draw_buffers.opaque.external_texture_runs(),
-            )?;
+        let opaque = Some(&buffers.draw_buffers.opaque).filter(|opaque| {
+            DrawPassTarget::Root(root_output_target).enable_opaque() && !opaque.is_empty()
+        });
+        let with_draws = R::ONE_ROOT_PASS && self.rounds.root_draws() > 0;
+        if let Some(opaque) = opaque.filter(|_| !with_draws) {
+            renderer.opaque_draw_pass(opaque.strips(), opaque.external_texture_runs())?;
         }
 
         self.rounds.execute(
@@ -103,7 +119,14 @@ impl Schedule {
             buffers,
             filter_plan,
             self.intermediate_textures.size,
+            opaque.filter(|_| with_draws),
         )
+    }
+
+    /// How many passes a backend with [`Backend::ONE_ROOT_PASS`] draws into the root target with.
+    pub(crate) fn root_passes(&self, buffers: &ScheduleBuffers) -> usize {
+        let opaque = usize::from(!buffers.draw_buffers.opaque.is_empty());
+        self.rounds.root_draws().max(opaque)
     }
 }
 
@@ -115,6 +138,8 @@ impl Rounds {
         buffers: &ScheduleBuffers,
         filter_plan: &mut FilterPassPlan,
         texture_size: SizeU16,
+        // What the first draw pass against the root target has to draw as well.
+        mut opaque: Option<&OpaqueDraw>,
     ) -> Result<(), R::Error> {
         // This is the core loop that ties everything together.
 
@@ -151,7 +176,16 @@ impl Rounds {
 
             // Once layers are done, we perform draws against the root target.
             if let Some(pass) = round.root_draw_pass(buffers, root_output_target) {
-                backend.draw_pass(pass.strips, pass.external_texture_runs, pass.bindings)?;
+                if let Some(opaque) = opaque.take() {
+                    backend.root_pass(
+                        opaque,
+                        pass.strips,
+                        pass.external_texture_runs,
+                        pass.bindings,
+                    )?;
+                } else {
+                    backend.draw_pass(pass.strips, pass.external_texture_runs, pass.bindings)?;
+                }
             }
 
             // And in the end, clear all layer regions that are deallocated in this round.
@@ -176,6 +210,7 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Call {
         Opaque,
+        Root(Option<LayerTextureId>),
         Draw(DrawPassTarget, Option<LayerTextureId>),
         Filter(LayerTextureId),
         Blend(TextureParity),
@@ -185,6 +220,7 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Stage {
         Opaque,
+        Root,
         EvenDraw,
         EvenFilter,
         EvenBlend,
@@ -200,6 +236,7 @@ mod tests {
         fn stage(self) -> Stage {
             match self {
                 Self::Opaque => Stage::Opaque,
+                Self::Root(_) => Stage::Root,
                 Self::Draw(DrawPassTarget::Layer(id), _) => match id.texture_parity {
                     TextureParity::Even => Stage::EvenDraw,
                     TextureParity::Odd => Stage::OddDraw,
@@ -219,13 +256,32 @@ mod tests {
         }
     }
 
+    /// With [`Backend::ONE_ROOT_PASS`] or without.
     #[derive(Default)]
-    struct Recorder {
+    struct Recorder<const ONE: bool> {
         calls: Vec<Call>,
     }
 
-    impl Backend for Recorder {
+    impl<const ONE: bool> Backend for Recorder<ONE> {
         type Error = core::convert::Infallible;
+        const ONE_ROOT_PASS: bool = ONE;
+
+        fn root_pass(
+            &mut self,
+            opaque: &OpaqueDraw,
+            strips: RangedSlice<'_, GpuStrip>,
+            _external_texture_runs: &[ExternalTextureRun],
+            bindings: DrawPassBindings,
+        ) -> Result<(), Self::Error> {
+            assert!(!opaque.is_empty() && strips.len() > 0);
+            assert_eq!(
+                bindings.target,
+                DrawPassTarget::Root(RootTarget::UserSurface)
+            );
+            self.calls.push(Call::Root(bindings.child));
+
+            Ok(())
+        }
 
         fn opaque_draw_pass(
             &mut self,
@@ -341,7 +397,7 @@ mod tests {
 
     #[test]
     fn round_order() {
-        let mut recorder = Recorder::default();
+        let mut recorder = Recorder::<false>::default();
         round_order_case().execute(&mut recorder);
 
         assert_eq!(
@@ -371,9 +427,74 @@ mod tests {
         );
     }
 
+    fn calls_in_one_root_pass(case: ScheduledCase) -> (usize, Vec<Call>) {
+        let passes = case.schedule.root_passes(&case.storage.buffers);
+        let mut recorder = Recorder::<true>::default();
+        case.execute(&mut recorder);
+        let to_root = recorder.calls.iter().filter(|call| {
+            matches!(
+                call,
+                Call::Opaque | Call::Root(_) | Call::Draw(DrawPassTarget::Root(_), _)
+            )
+        });
+        assert_eq!(passes, to_root.count());
+
+        (passes, recorder.calls)
+    }
+
+    #[test]
+    fn round_order_in_one_root_pass() {
+        let (passes, calls) = calls_in_one_root_pass(round_order_case());
+
+        assert_eq!(passes, 2);
+        assert_eq!(
+            calls.into_iter().map(Call::stage).collect::<Vec<_>>(),
+            [
+                // First round.
+                Stage::EvenDraw,
+                Stage::EvenFilter,
+                Stage::OddDraw,
+                Stage::OddFilter,
+                Stage::OddBlend,
+                Stage::Root,
+                Stage::EvenClear,
+                Stage::OddClear,
+                // Second round.
+                Stage::EvenBlend,
+                Stage::OddDraw,
+                Stage::RootDraw,
+                Stage::EvenClear,
+                Stage::OddClear,
+            ]
+        );
+    }
+
+    #[test]
+    fn one_root_pass_has_the_layers() {
+        let (passes, calls) = calls_in_one_root_pass(execution_case(RootTarget::UserSurface, 2));
+
+        assert_eq!(passes, 1);
+        assert!(calls.contains(&Call::Root(Some(layer_id(TextureParity::Odd)))));
+    }
+
+    #[test]
+    fn root_passes_without_both_kinds_of_strips() {
+        let case = |alphas: &[f32]| {
+            let mut case = SceneCase::new(16, 8);
+            alphas.iter().for_each(|alpha| case.draw_at(0.0, *alpha));
+            calls_in_one_root_pass(case.schedule_root(true))
+        };
+
+        assert_eq!(case(&[]), (0, Vec::new()));
+        assert_eq!(case(&[1.0]), (1, [Call::Opaque].into()));
+        let root = DrawPassTarget::Root(RootTarget::UserSurface);
+        assert_eq!(case(&[0.5]), (1, [Call::Draw(root, None)].into()));
+        assert_eq!(case(&[1.0, 0.5]), (1, [Call::Root(None)].into()));
+    }
+
     #[test]
     fn child_bindings() {
-        let mut recorder = Recorder::default();
+        let mut recorder = Recorder::<false>::default();
         execution_case(RootTarget::UserSurface, 2).execute(&mut recorder);
 
         let draws = recorder
@@ -403,7 +524,7 @@ mod tests {
 
     #[test]
     fn atlas_skips_opaque() {
-        let mut recorder = Recorder::default();
+        let mut recorder = Recorder::<false>::default();
         execution_case(RootTarget::AtlasLayer, 2).execute(&mut recorder);
 
         assert!(!recorder.calls.contains(&Call::Opaque));
@@ -411,7 +532,7 @@ mod tests {
 
     #[test]
     fn empty_passes_are_skipped() {
-        let mut recorder = Recorder::default();
+        let mut recorder = Recorder::<false>::default();
         SceneCase::new(16, 8)
             .schedule_root(true)
             .execute(&mut recorder);
