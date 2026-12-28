@@ -49,14 +49,14 @@ that did not happen.
    `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
    Send it directly: an invalid batch commits nothing and leaves its key unused. The
    error names the node, field and current value; `otherErrors` has the failures it does
-   not cause (`alsoLines`: where one repeats; `moreErrors`: there are more). Fix them
+   not cause (`alsoLines`: where one repeats; `moreErrors`: there may be more). Fix them
    all, then resend without rereading. After a lost response replay the exact body;
    never change a body under a key that committed.
 5. After success the result and `committedRevision` are enough: do not read back what
    you wrote. Above 20 changed IDs, `changedCount` and `collateralIds` replace
    `changedIds`: the latter are changed nodes no operation targets or creates (at most
-   20 of `collateralCount`; none when absent). `dryRun:true` returns the same for a
-   destructive or uncertain edit, without committing or reserving anything.
+   20 of `collateralCount`; none when absent). `dryRun:true` returns the same minus
+   `concurrent` for a destructive or uncertain edit, committing and reserving nothing.
 6. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
    after your revision wrote and this batch overwrote (`key`: a props key, `placement`,
    `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;

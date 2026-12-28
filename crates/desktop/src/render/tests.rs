@@ -272,11 +272,62 @@ fn shadows_of_a_panned_board_are_as_close_as_two_first_looks() {
 }
 
 #[test]
+fn an_image_nothing_uses_any_more_leaves_the_gpu_and_the_board_goes_on() {
+    let Some(gpu) = gpu() else { return };
+    let mut window = Window::open(&gpu);
+    let card = |asset: &str| {
+        let look = json!({"width":300,"height":200,"fill":"#ff0000"});
+        let image = json!({"assetId":asset,"x":100,"y":50,"width":90,"height":60});
+        json!([
+            node("home", None, "page", json!({})),
+            node("card", Some("home"), "frame", look),
+            node("image", Some("card"), "image", image)
+        ])
+    };
+    let blue = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: vec![0, 0, 255, 255],
+        reversed: [false; 2],
+    };
+    let mut tab = fixture::tab(card("photo"));
+    let mut uploaded = Vec::new();
+    for (revision, asset) in [(1, "photo"), (2, "logo")] {
+        fixture::receive(&mut tab, revision, card(asset));
+        while tab.has_work() {
+            fixture::step(&mut tab);
+        }
+        for request in tab.take_requests() {
+            let (image, id) = window.painter.upload(&gpu, &blue);
+            uploaded.push(id);
+            tab.image(request, Some(image));
+        }
+        fixture::load(&mut tab);
+        window.draw(&mut tab);
+        let pixels = window.pixels();
+        let frame = &tab.board().frames[0];
+        let at = |x: f64, y: f64| {
+            let (x, y) = (frame.x + x, frame.y + y + f64::from(TOP));
+            let [x, y] = [x, y].map(|at| (at * f64::from(SCALE)) as usize);
+            pixels[4 * (y * SIZE[0] as usize + x)..][..3].to_vec()
+        };
+        assert_eq!(
+            (at(20.0, 20.0), at(140.0, 80.0)),
+            (vec![255, 0, 0], vec![0, 0, 255])
+        );
+    }
+    let there = uploaded
+        .iter()
+        .map(|&id| window.painter.board.vello.take_image(id));
+    assert_eq!(there.collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
 fn new_content_a_new_size_and_a_new_window_are_drawn_whole() {
     let Some(gpu) = gpu() else { return };
     let mut tab = board(false);
     tab.set_pixels_per_point(SCALE.into());
-    tab.camera.pan(-40.0, -30.0);
+    (tab.camera.x, tab.camera.y) = (-40.0, -30.0);
     let mut window = Window::open(&gpu);
     window.draw(&mut tab);
     tab.pan(-90.5, -41.0);

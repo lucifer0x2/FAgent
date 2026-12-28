@@ -81,10 +81,7 @@ impl Store {
         no_symlink(&destination)?;
         let has_inbox = holds_only_an_inbox(&destination);
         if destination.exists() && !has_inbox {
-            return Err(StorageError::new(
-                "PROJECT_EXISTS",
-                "A project with this slug already exists",
-            ));
+            return Err(exists());
         }
         if restore
             && self
@@ -98,15 +95,39 @@ impl Store {
             ));
         }
         if has_inbox {
-            // Only an empty directory can be replaced.
-            fs::rename(destination.join("inbox"), staging.path().join("inbox"))?;
-            fs::remove_dir(&destination)?;
+            move_beside_inbox(staging.path(), &destination)?;
+        } else {
+            fs::rename(staging.path(), &destination)?;
         }
-        fs::rename(staging.path(), &destination)?;
         sync_dir(&self.root.path)?;
         drop(registry);
         self.open_project(slug)
     }
+}
+
+/// Moves the project in `staging` into the directory of a slug that has an inbox already. The
+/// inbox is its owner's: it stays where it is, so nothing that fails here can lose it. A
+/// directory without `db.sql` is no project, so that file comes last.
+fn move_beside_inbox(staging: &Path, destination: &Path) -> Result<()> {
+    let [from, to] = [staging, destination].map(|directory| directory.join("assets"));
+    fs::rename(&from, &to)?;
+    let moved = sync_dir(destination).and_then(|()| {
+        let db = destination.join("db.sql");
+        if fs::symlink_metadata(&db).is_ok() {
+            return Err(exists());
+        }
+        Ok(fs::rename(staging.join("db.sql"), db)?)
+    });
+    if moved.is_err() {
+        // The slug stays free.
+        let _ = fs::rename(&to, &from);
+        return moved;
+    }
+    sync_dir(destination)
+}
+
+fn exists() -> StorageError {
+    StorageError::new("PROJECT_EXISTS", "A project with this slug already exists")
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -115,3 +136,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_all()?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "bundle_import_tests.rs"]
+mod tests;

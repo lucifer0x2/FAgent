@@ -29,13 +29,11 @@ impl Keychain {
     }
 }
 
-fn failed(error: &keyring::Error) -> String {
-    // `BadEncoding` carries the secret's bytes: name the kind only.
-    match error {
-        keyring::Error::NoStorageAccess(_) => "The system keychain is locked or denied access",
-        _ => "The system keychain failed",
-    }
-    .into()
+/// One text for every failure: macOS answers a click on Deny, a locked keychain and a broken one
+/// with the same kind of error. The error itself is not shown, `BadEncoding` carries the secret's
+/// bytes.
+fn failed(_: &keyring::Error) -> String {
+    "The system keychain is locked, denied access or failed".into()
 }
 
 impl SecretStore for Keychain {

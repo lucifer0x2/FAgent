@@ -29,6 +29,8 @@ struct App {
     size: egui::Vec2,
     /// Paths the page asked for.
     picks: Vec<Pick>,
+    /// The name of what the keyboard is on.
+    focused: Option<String>,
 }
 
 impl App {
@@ -55,6 +57,7 @@ impl App {
             time: 0.0,
             size: egui::vec2(1440.0, 900.0),
             picks: Vec::new(),
+            focused: None,
         };
         app.until("the database is open", Core::is_local);
         app
@@ -81,7 +84,7 @@ impl App {
         };
         let mut actions = Vec::new();
         let mut output = self.context.run_ui(input, |ui| {
-            self.core.build(ui, "test", &mut actions);
+            self.core.build(ui, &mut actions);
         });
         // Nothing is painted here.
         output.textures_delta.clear();
@@ -92,6 +95,8 @@ impl App {
             }
         }
         let tree = output.platform_output.accesskit_update.unwrap();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+        self.focused = focused.and_then(|(_, node)| Some(node.label()?.to_owned()));
         let named = tree.nodes.iter().filter_map(|(_, node)| {
             let bounds = node.bounds()?;
             let center = pos2(
@@ -279,8 +284,9 @@ fn the_keyboard_reaches_every_control_in_the_smallest_window() {
     app.size = egui::vec2(980.0, 600.0);
     app.core.show_settings(Section::Connection);
     let page = Rect::from_min_max(pos2(0.0, 58.0), pos2(980.0, 564.0));
-    let mut below_the_fold = 0;
-    for _ in 0..20 {
+    let mut stops: Vec<String> = Vec::new();
+    // Once around: each of the window's stops, those outside the page as well.
+    for _ in 0..60 {
         app.key(Key::Tab);
         // The page scrolls to it.
         for _ in 0..10 {
@@ -288,16 +294,36 @@ fn the_keyboard_reaches_every_control_in_the_smallest_window() {
         }
         let focused = app.context.memory(|memory| memory.focused());
         let response = focused.and_then(|id| app.context.read_response(id));
-        let Some(rect) = response.map(|response| response.rect) else {
-            continue;
-        };
-        let outside_the_page = rect.bottom() <= page.top() || rect.top() >= page.bottom();
-        assert!(outside_the_page || page.contains_rect(rect), "{rect:?}");
-        if !outside_the_page && rect.top() > 400.0 {
-            below_the_fold += 1;
+        if let Some(rect) = response.map(|response| response.rect) {
+            let outside_the_page = rect.bottom() <= page.top() || rect.top() >= page.bottom();
+            assert!(outside_the_page || page.contains_rect(rect), "{rect:?}");
+        }
+        match app.focused.clone() {
+            Some(name) if stops.first() == Some(&name) => break,
+            Some(name) => stops.push(name),
+            None => {}
         }
     }
-    assert!(below_the_fold >= 4, "the page scrolled {below_the_fold}");
+    let first = stops.iter().position(|name| name == "Local");
+    assert_eq!(
+        stops[first.expect("the page's first control")..],
+        [
+            "Local",
+            "External server",
+            "MCP server",
+            "Port",
+            "Test port",
+            "SQLite",
+            "PostgreSQL",
+            "Data folder",
+            "Browse…",
+            "Test connection",
+            "Launch FAgent at login",
+            "Restore open tabs and views on launch",
+            "Cancel",
+            "Apply changes",
+        ]
+    );
     app.core.quit();
 }
 
@@ -311,7 +337,7 @@ fn the_level_of_detail_changed_during_an_apply_is_kept() {
     let before = app.core.settings.detail;
     let other = Preset::ALL.into_iter().find(|preset| *preset != before);
     app.core.act(Action::Select(None), None);
-    app.core.settings.detail = other.unwrap();
+    app.core.act(Action::Detail(other.unwrap()), None);
     app.until("the settings are saved", |core| {
         !core.settings.restore_session
     });

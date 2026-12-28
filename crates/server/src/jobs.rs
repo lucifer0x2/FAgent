@@ -31,7 +31,8 @@ use admission::Reuse;
 use axum::body::Bytes;
 pub use export::{ExportSetting, ExportSpec};
 pub use export_store::ExportRetention;
-use fagent_storage::{Snapshot, Storage};
+use fagent_storage::Storage;
+pub(crate) use prepared::Prepared;
 use queue::{Priority, Queue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,7 +93,8 @@ pub struct Jobs {
     /// Wakes the render loop; dropping it with `Jobs` ends the loop.
     doorbell: mpsc::Sender<()>,
     config: Arc<Config>,
-    /// Bumped after every job leaves `pending`; `wait` parks on it.
+    /// Bumped after every job leaves `pending`, and when one leaves the queue to run; `wait`
+    /// and `room` park on it.
     done: watch::Sender<u64>,
     /// Set by `stop`: nothing more is admitted and the runner exits after its current job.
     stopping: AtomicBool,
@@ -128,41 +130,9 @@ impl Jobs {
         );
         jobs
     }
-    pub async fn enqueue(&self, snapshot: Snapshot, request: SceneRequest) -> Result<Value> {
-        self.enqueue_inner(snapshot, request, Reuse::Clean, Priority::Direct, None)
-            .await
-    }
-    /// A requested export of one node, laid out in its root frame (`request`) at scale 1.
-    #[cfg(test)]
-    pub(crate) async fn export(
-        &self,
-        snapshot: Snapshot,
-        request: SceneRequest,
-        spec: ExportSpec,
-    ) -> Result<Value> {
-        self.enqueue_inner(
-            snapshot,
-            request,
-            Reuse::Clean,
-            Priority::Direct,
-            Some(spec),
-        )
-        .await
-    }
-    async fn enqueue_inner(
-        &self,
-        snapshot: Snapshot,
-        request: SceneRequest,
-        reuse: Reuse,
-        priority: Priority,
-        export: Option<ExportSpec>,
-    ) -> Result<Value> {
-        let prepared = prepared::Prepared::new(&snapshot, request, &self.config, export)?;
-        self.admit_one(prepared, reuse, priority).await
-    }
     async fn admit_one(
         &self,
-        prepared: prepared::Prepared,
+        prepared: Prepared,
         reuse: Reuse,
         priority: Priority,
     ) -> Result<Value> {

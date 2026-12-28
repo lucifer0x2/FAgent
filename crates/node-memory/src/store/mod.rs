@@ -2,9 +2,10 @@
 //! keyed by interned ids. Cloning a [`Store`] is O(1) (a handful of `Arc` bumps); a
 //! batch writes on its clone, copying only the trie paths and nodes it touches, and
 //! is either kept whole or dropped whole, so no undo log exists. Reads live here;
-//! mutations in `mutate`, sibling order in `order`, the props-derived reference
-//! indexes in `refs`, resources in `resources` and per-property write revisions in
-//! `stamps`.
+//! mutations in `mutate`, compaction in `compact`, sibling order in `order`, the
+//! props-derived reference indexes in `refs`, resources in `resources` and
+//! per-property write revisions in `stamps`.
+mod compact;
 mod derive;
 mod intern;
 mod lookup;
@@ -82,13 +83,6 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn len(&self) -> usize {
         self.slots.len()
-    }
-
-    /// Whether the interned node ids greatly outnumber the live nodes. Ids are never
-    /// reused, so create and delete churn with fresh ids grows the interner and the
-    /// trie leaves; a reload from live rows compacts both.
-    pub(crate) fn sparse(&self) -> bool {
-        self.ids.len() > 2 * self.len() + SPARSE_SLACK
     }
 
     /// Estimated bytes of this version, counting shared parts in full.
@@ -222,8 +216,4 @@ pub(crate) fn string_bytes(s: &str) -> usize {
 }
 
 /// Bytes of one trie slot.
-/// Interned ids beyond twice the live nodes a project may carry before it counts as
-/// sparse (see [`Store::sparse`]).
-pub(crate) const SPARSE_SLACK: usize = 4096;
-
 pub(crate) const SLOT_SIZE: usize = std::mem::size_of::<Option<Slot>>();

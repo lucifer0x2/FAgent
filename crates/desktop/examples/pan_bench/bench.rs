@@ -106,7 +106,7 @@ impl Bench {
         viewport.native_pixels_per_point = Some(SCALE);
         let (mut actions, mut canvas) = (Vec::new(), None);
         let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, "bench", &mut actions);
+            canvas = self.core.build(ui, &mut actions);
         });
         let mut cost = Cost {
             ui: ms(start),

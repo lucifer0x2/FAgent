@@ -20,10 +20,10 @@ pub fn parse(token: &Token) -> Result<Value> {
 }
 
 /// A value read as a string unless it is quoted, JSON, a `$token` or `null`: names and text
-/// stay literal even when they look like numbers.
+/// stay literal even when they look like numbers. An empty text is written `""`.
 pub fn literal(token: &Token) -> Result<Value> {
     match token.text.chars().next() {
-        Some('"' | '{' | '[' | '$') => scalar(token),
+        None | Some('"' | '{' | '[' | '$') => scalar(token),
         _ if is_null(token) => Ok(Value::Null),
         _ => Ok(Value::String(token.text.clone())),
     }

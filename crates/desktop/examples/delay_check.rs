@@ -8,6 +8,9 @@
 //! With `free` the window is drawn without the screen's clock, as before there was one. The window
 //! has to stay in sight; it takes about 20 seconds.
 #[cfg(target_os = "macos")]
+#[path = "support/quit.rs"]
+mod quit;
+#[cfg(target_os = "macos")]
 #[path = "support/screen.rs"]
 mod screen;
 #[cfg(target_os = "macos")]
@@ -25,9 +28,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{screen, support};
+    use super::{quit::Script, screen, support};
     use fagent_desktop::{
-        app::{self, AppCommand, Launch, UserEvent, Watch},
+        app::{self, Launch, UserEvent, Watch},
         backend::{Backend, Notify},
         board::Camera,
         core::Core,
@@ -278,7 +281,7 @@ mod mac {
         screen::watch();
 
         let event_loop = app::event_loop(Launch::Window).unwrap();
-        let (proxy, quit) = (event_loop.create_proxy(), event_loop.create_proxy());
+        let (proxy, end) = (event_loop.create_proxy(), event_loop.create_proxy());
         let notify: Notify = Arc::new(move |message| {
             let _ = proxy.send_event(UserEvent::Backend(Box::new(message)));
         });
@@ -287,8 +290,8 @@ mod mac {
         let backend = Backend::spawn(service, secrets, config.clone(), notify).unwrap();
         let core = Core::new(backend, config, settings);
         let steps = thread::spawn(move || {
+            let _end = Script(end);
             script();
-            let _ = quit.send_event(UserEvent::Command(AppCommand::Quit));
         });
         let watch = Watch {
             frame: Box::new(|core| {
@@ -302,7 +305,7 @@ mod mac {
         };
         let clock = if free { "without" } else { "with" };
         println!("{clock} the screen's clock");
-        app::run_watched(event_loop, core, Launch::Window, Some(watch)).unwrap();
+        app::run_watched(event_loop, core, Launch::Window, None, Some(watch)).unwrap();
         steps.join().unwrap();
     }
 }

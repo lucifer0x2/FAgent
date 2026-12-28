@@ -2,9 +2,12 @@
 use super::{
     admission::Reuse, input, prepared::Prepared, queue::Priority, ExportSpec, Jobs, SceneRequest,
 };
-use crate::{error::Result, state::Config};
+use crate::{
+    error::{ApiError, Result},
+    state::Config,
+};
 use fagent_scene_input::{scene_diagnostics::Intent, SceneOptions};
-use fagent_storage::SharedSnapshot;
+use fagent_storage::{read_scope::ScopedSnapshot, SharedSnapshot};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -12,7 +15,7 @@ use serde_json::Value;
 mod tests;
 
 impl Prepared {
-    pub(super) fn shared(
+    pub(crate) fn shared(
         shared: &SharedSnapshot,
         request: SceneRequest,
         config: &Config,
@@ -20,9 +23,22 @@ impl Prepared {
     ) -> Result<Self> {
         let snapshot = &shared.snapshot;
         input::check_request(snapshot, &request)?;
-        let Some(scoped) = shared.trusted_scoped()? else {
-            return Self::new(snapshot, request, config, export);
-        };
+        match shared.trusted_scoped()? {
+            Some(scoped) => Self::scoped(&scoped, request, config, export),
+            None => Self::new(snapshot, request, config, export),
+        }
+    }
+
+    /// From a view several frames can share. A revision that is not trusted is validated as a
+    /// whole when the view is made, and each frame then takes only what it needs.
+    pub(crate) fn scoped(
+        scoped: &ScopedSnapshot<'_>,
+        request: SceneRequest,
+        config: &Config,
+        export: Option<ExportSpec>,
+    ) -> Result<Self> {
+        let snapshot = scoped.snapshot();
+        input::check_request(snapshot, &request)?;
         let options = SceneOptions {
             frame_id: request.frame_id.clone(),
             width: request.width,
@@ -48,23 +64,45 @@ impl Prepared {
 }
 
 impl Jobs {
-    pub(crate) async fn enqueue_shared(
+    /// Takes the project over: once the job is prepared nothing holds it, so a caller can wait
+    /// for the job. For a past revision it is a copy of its own.
+    pub async fn enqueue_shared(
         &self,
-        snapshot: &SharedSnapshot,
+        shared: SharedSnapshot,
         request: SceneRequest,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, Reuse::Clean, Priority::Direct, None)
+        self.admit_owned(shared, request, Reuse::Clean).await
+    }
+
+    /// A job holding the computed scene of `request`, whatever its output scale was. Takes the
+    /// project over like [`Jobs::enqueue_shared`].
+    pub(crate) async fn scene_shared(
+        &self,
+        shared: SharedSnapshot,
+        request: SceneRequest,
+    ) -> Result<Value> {
+        self.admit_owned(shared, request, Reuse::Scene).await
+    }
+
+    /// A requested render that is prepared already.
+    pub(crate) async fn enqueue_prepared(&self, prepared: Prepared) -> Result<Value> {
+        self.admit_one(prepared, Reuse::Clean, Priority::Direct)
             .await
     }
 
-    /// A job holding the computed scene of `request`, whatever its output scale was.
-    pub(crate) async fn scene_shared(
+    /// Prepares off the async threads: a past revision is resolved as a whole.
+    async fn admit_owned(
         &self,
-        snapshot: &SharedSnapshot,
+        shared: SharedSnapshot,
         request: SceneRequest,
+        reuse: Reuse,
     ) -> Result<Value> {
-        self.admit_shared(snapshot, request, Reuse::Scene, Priority::Direct, None)
+        let config = self.config.clone();
+        let prepare = move || Prepared::shared(&shared, request, &config, None);
+        let prepared = tokio::task::spawn_blocking(prepare)
             .await
+            .map_err(|_| ApiError::new("INTERNAL_ERROR", "Render preparation failed"))??;
+        self.admit_one(prepared, reuse, Priority::Direct).await
     }
 
     pub(crate) async fn context_shared(

@@ -98,6 +98,35 @@ fn cold_loads_then_serves_a_view_at_the_probed_revision() {
     assert_eq!((stats.read_loads, stats.memory.loads), (1, 1));
 }
 
+/// A viewer that keeps the view holds the project once with memory, from its first read on.
+#[test]
+fn a_view_read_hands_out_the_copy_memory_has() {
+    let f = Fixture::new();
+    let read = |revision: u64, parent: Option<&str>| {
+        let of = identity(revision, "i");
+        let load = || {
+            f.loads.set(f.loads.get() + 1);
+            Ok((Arc::new(snapshot(revision, parent)), Some(of.clone())))
+        };
+        f.memory.view_read(|| Ok(Some(of.clone())), load).unwrap()
+    };
+    let (cold, of) = read(3, None);
+    assert_eq!(of, Some(identity(3, "i")));
+    let (warm, _) = read(3, None);
+    assert!(Arc::ptr_eq(&cold, &warm));
+    let published = f.memory.engine().project("proj").unwrap().view();
+    assert!(Arc::ptr_eq(&cold, &published));
+    assert_eq!(f.loads.get(), 1);
+    assert_eq!(
+        cold.to_snapshot().nodes.len(),
+        snapshot(3, None).nodes.len()
+    );
+    // Rows the engine refuses can still be looked at, through a view of their own.
+    let (broken, _) = read(4, Some("a"));
+    assert_eq!(broken.metadata().revision, 4);
+    assert!(f.memory.failed("proj") && broken.node("frame").is_some());
+}
+
 /// A commit evicts memory, but a read may have loaded an older revision meanwhile:
 /// the read never serves it, falls back and reloads.
 #[test]

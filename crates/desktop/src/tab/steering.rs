@@ -149,7 +149,9 @@ impl Tab {
     /// Brings the camera to where it belongs at `now` (seconds of one clock). `area` is the
     /// part of the canvas nothing covers.
     pub fn steer(&mut self, now: f64, area: Area) {
-        if !self.placed && self.document.is_some() {
+        // A page without frames waits for them: there is nothing to look at.
+        let has_frames = self.page().is_some_and(|page| !page.frames.is_empty());
+        if !self.placed && has_frames {
             self.camera = self.camera_for(Aim::Fit(self.board.extent()), area);
             self.placed = true;
             if self.steering.pending.is_none() {
@@ -208,17 +210,18 @@ impl Tab {
         if frame.id == *node {
             return Some((whole, still));
         }
-        if let Some(shape) = self.shape(node) {
-            return Some((Aim::Reveal(shape.rect), still));
-        }
-        // Not drawn: its frame is not computed yet, or draws nothing for it.
+        // The latest revision may have it at another place.
         let revision = self.model.snapshot_revision();
         let computed = self
             .model
             .frame(&frame.id)
             .is_some_and(|shown| Some(shown.revision) == revision);
-        let known = computed || self.frame_error(&frame.id).is_some();
-        Some((whole, still && known))
+        let known = still && (computed || self.frame_error(&frame.id).is_some());
+        // Not drawn: its frame is not computed yet, or draws nothing for it.
+        let aim = self
+            .shape(node)
+            .map_or(whole, |shape| Aim::Reveal(shape.rect));
+        Some((aim, known))
     }
 
     fn camera_for(&self, aim: Aim, area: Area) -> Camera {

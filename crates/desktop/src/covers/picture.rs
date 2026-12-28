@@ -2,7 +2,10 @@
 //! the engine and drawn by the CPU renderer. All of it is synchronous work for a blocking
 //! thread; between its steps the backend fetches what a [`Sketch`] asks for.
 use super::{Cover, Picture, SCALE, SIZE};
-use crate::board::{Document, FrameSpec, Loader, Resource};
+use crate::{
+    board::{Document, FrameSpec, Loader, Resource},
+    source::Design,
+};
 use fagent_engine_wasm::{Model, View};
 use fagent_paint_core::DecodedImage;
 use fagent_paint_vello::{
@@ -13,17 +16,21 @@ use fagent_paint_vello::{
     },
     PaintScene, Prepared, Resources,
 };
-use fagent_server::ApiError;
+use fagent_storage::StorageError;
 use serde::{de::IgnoredAny, Deserialize};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vello_cpu::{Pixmap, RenderContext};
 
 /// Frames on one cover.
 const FRAMES: usize = 3;
-/// A larger snapshot is not parsed for a cover: its model would take several times that.
+/// A larger snapshot of another server is not parsed for a cover: that takes several times as
+/// much memory. In local mode node memory has the project anyway.
 const MAX_SNAPSHOT: usize = 48 * 1024 * 1024;
-/// Time the frames of one cover may take to compute.
-const MAX_COMPUTE: Duration = Duration::from_secs(5);
+/// Time the frames of one cover may take to compute, unless a test says otherwise.
+pub const MAX_COMPUTE: Duration = Duration::from_secs(5);
 /// Decoded images one cover may hold; its frames are drawn without the ones over it.
 const MAX_IMAGES: usize = 256 * 1024 * 1024;
 
@@ -48,6 +55,7 @@ pub struct Sketch {
     model: Model,
     loader: Loader,
     computed: Duration,
+    max_compute: Duration,
     images: usize,
 }
 
@@ -66,11 +74,13 @@ struct OutlineNode {
 }
 
 impl Sketch {
-    pub fn start(json: &str) -> Result<Start, ApiError> {
-        if json.len() > MAX_SNAPSHOT {
-            return outline(json).map(Start::Done);
+    pub fn start(design: Design, max_compute: Duration) -> Result<Start, StorageError> {
+        if let Design::Json(json) = &design {
+            if json.len() > MAX_SNAPSHOT {
+                return outline(json).map(Start::Done);
+            }
         }
-        let document = Document::parse(json)?;
+        let document = Document::read(design)?;
         // The page a new tab opens on.
         let page = document.pages.iter().find(|page| !page.frames.is_empty());
         let frames: Vec<FrameSpec> = page
@@ -85,7 +95,7 @@ impl Sketch {
             }));
         }
         let mut model = Model::new();
-        model.load_snapshot(json)?;
+        model.load_view(Arc::clone(document.view()));
         let mut loader = Loader::default();
         loader.begin(&mut model, &frames);
         Ok(Start::Sketch(Box::new(Self {
@@ -94,16 +104,17 @@ impl Sketch {
             model,
             loader,
             computed: Duration::ZERO,
+            max_compute,
             images: 0,
         })))
     }
 
     pub fn advance(&mut self) -> Step {
         let started = Instant::now();
-        let left = MAX_COMPUTE.saturating_sub(self.computed);
+        let left = self.max_compute.saturating_sub(self.computed);
         self.loader.run(&mut self.model, started + left);
         self.computed += started.elapsed();
-        if self.computed > MAX_COMPUTE {
+        if self.computed > self.max_compute {
             return Step::TooSlow;
         }
         let wanted = self.loader.take_requests();
@@ -168,7 +179,7 @@ impl Sketch {
     }
 }
 
-fn outline(json: &str) -> Result<Cover, ApiError> {
+fn outline(json: &str) -> Result<Cover, StorageError> {
     let outline: Outline = serde_json::from_str(json)?;
     let is_page = |node: &&OutlineNode| node.kind == "page" && node.parent_id.is_none();
     Ok(Cover {

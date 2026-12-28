@@ -172,6 +172,12 @@ impl VelloTarget {
         self.bindings.remove(id);
     }
 
+    /// Releases the image; whether it was there.
+    #[cfg(test)]
+    pub fn take_image(&mut self, id: TextureId) -> bool {
+        self.bindings.remove(id).is_some()
+    }
+
     /// Size of the current target texture in device px.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.texture.as_ref().map(|t| (t.width(), t.height()))

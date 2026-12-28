@@ -39,7 +39,7 @@ struct Overrides<'a> {
 }
 
 /// Where the node of a failed operation is: itself and the IDs above it, none when its parent
-/// does not exist.
+/// does not exist or that is uncertain.
 type Place = HashSet<String>;
 
 /// Up to [`MAX_FAILURES`] failures of `ops` on `base` besides `first`, the one the batch was
@@ -62,6 +62,10 @@ pub(crate) fn others(
     if first.op_index.is_none() {
         others.uncertain.missing(first);
     }
+    // What a failure goes back to, and the operations applied since. A clone for each
+    // operation would copy the maps of tokens, styles and notes at each write to them.
+    let mut saved = store.clone();
+    let mut since: Vec<&Operation> = Vec::new();
     for (index, op) in ops.iter().enumerate() {
         if others.full() {
             break;
@@ -70,21 +74,33 @@ pub(crate) fn others(
         let error = if others.uncertain.hopeless(&store, op, &direct) {
             placed(&store, op).err()
         } else {
-            let saved = store.clone();
+            let carried = others.uncertain.carried(&store, op);
             match Txn::new(&mut store, max_nodes, 0).apply(op) {
                 Ok(()) => {
-                    others.uncertain.applied(&store, op);
+                    others.uncertain.applied(carried);
+                    since.push(op);
                     others.overrides(&store, index, None);
                     continue;
                 }
                 Err(rejection) => {
                     store = saved;
+                    for op in since.drain(..) {
+                        let again = Txn::new(&mut store, max_nodes, 0).apply(op);
+                        debug_assert!(again.is_ok(), "applied before");
+                    }
+                    saved = store.clone();
                     Some(rejection.into_error())
                 }
             }
         };
         let caused = |error: &StorageError| others.uncertain.caused(&store, op, error);
         let own = error.as_ref().is_some_and(|error| !caused(error));
+        // An uncertain one may be anywhere.
+        let known = above(op).is_none_or(|id| !others.uncertain.node(&store, id));
+        let place = match known {
+            true => place(&store, op),
+            false => Place::new(),
+        };
         others.uncertain.skip(&store, op);
         if let Some(error) = error {
             others.uncertain.missing(&error);
@@ -95,7 +111,7 @@ pub(crate) fn others(
         for key in direct {
             others.reference(&store, index, &key);
         }
-        others.overrides(&store, index, Some(place(&store, op)));
+        others.overrides(&store, index, Some(place));
     }
     others.missing_overrides(&store);
     others.found.sort_by_key(|e| e.op_index);
@@ -120,13 +136,20 @@ fn placed(store: &Store, op: &Operation) -> Result<()> {
     }
 }
 
+/// The node that `op` writes in or on.
+fn above(op: &Operation) -> Option<&str> {
+    match op {
+        Operation::CreateNode { parent_id, .. } => parent_id.as_deref(),
+        Operation::UpdateNode { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
 fn place(store: &Store, op: &Operation) -> Place {
-    let (id, above) = match op {
-        Operation::CreateNode { id, parent_id, .. } => (id, parent_id.as_ref()),
-        Operation::UpdateNode { id, .. } => (id, Some(id)),
-        _ => return Place::new(),
+    let (Operation::CreateNode { id, .. } | Operation::UpdateNode { id, .. }) = op else {
+        return Place::new();
     };
-    let above = above.and_then(|above| store.key(above));
+    let above = above(op).and_then(|above| store.key(above));
     let chain = above.into_iter().flat_map(|key| {
         let keys = std::iter::once(key).chain(store.ancestors(key));
         keys.map(|key| store.node(key).id.clone())
@@ -152,16 +175,21 @@ impl<'a> Others<'a> {
     /// Reports `key`, written by operation `index`, when `store` lacks it: once, whoever else
     /// refers to it.
     fn reference(&mut self, store: &Store, index: usize, key: &str) {
-        if self.full() || self.uncertain.reference(key) {
+        if self.full() || self.uncertain.reference(key) || !is_missing(store, key) {
             return;
         }
-        let Some(mut error) = missing_reference(store, key) else {
+        // Neither the token that is written nor a component around the node can be meant.
+        let op = &self.ops[index];
+        let without: Vec<String> = match op {
+            Operation::UpsertToken { token } => vec![token.id.clone()],
+            _ => place(store, op).into_iter().collect(),
+        };
+        let without: Vec<&str> = without.iter().map(String::as_str).collect();
+        let Some(mut error) = missing_reference(store, key, &without) else {
             return;
         };
         self.uncertain.missing(&error);
-        if let Operation::CreateNode { id, .. } | Operation::UpdateNode { id, .. } =
-            &self.ops[index]
-        {
+        if let Operation::CreateNode { id, .. } | Operation::UpdateNode { id, .. } = op {
             error.node_context().node_id = Some(id.clone());
         }
         self.found.push(error.at(index));

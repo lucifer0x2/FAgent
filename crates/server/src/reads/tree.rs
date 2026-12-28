@@ -104,15 +104,15 @@ pub(super) fn read_scoped(
     };
     let compact = (context && (ocd || req.compact == Some(true)))
         .then(|| {
+            let masters = instances::definition_nodes_indexed(&authored_index, &ordered);
+            let pages = tree_ocd::pages(&authored_index, ordered[0].0, &masters, &req);
             compact::Referenced::collect_scoped(
                 s,
                 full_scope
                     .iter()
                     .map(|(n, _)| *n)
-                    .chain(instances::definition_nodes_indexed(
-                        &authored_index,
-                        &ordered,
-                    )),
+                    .chain(masters)
+                    .chain(pages),
                 full_scope
                     .iter()
                     .filter_map(|(n, _)| by_id.get(n.id.as_str()))

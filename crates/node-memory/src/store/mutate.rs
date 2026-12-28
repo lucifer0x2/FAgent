@@ -29,7 +29,7 @@ impl Store {
     }
 
     /// Adds a slot under its interned id without linking it.
-    fn allocate(&mut self, slot: Slot) -> Key {
+    pub(super) fn allocate(&mut self, slot: Slot) -> Key {
         let key = Key(self.ids.intern(&slot.node.id));
         self.bytes += slot_bytes(&slot);
         let node = slot.node.clone();

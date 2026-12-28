@@ -63,12 +63,15 @@ pub(super) fn read(
     let full_scope = expanded_ordered.as_deref().unwrap_or(&ordered);
     let compact = (context && (ocd || req.compact == Some(true)))
         .then(|| {
+            let masters = instances::definition_nodes(s, &ordered);
+            let pages = tree_ocd::pages(&TreeIndex::new(&s.nodes), ordered[0].0, &masters, &req);
             compact::Referenced::collect(
                 s,
                 full_scope
                     .iter()
                     .map(|(n, _)| *n)
-                    .chain(instances::definition_nodes(s, &ordered)),
+                    .chain(masters)
+                    .chain(pages),
                 full_scope
                     .iter()
                     .filter_map(|(n, _)| by_id.get(n.id.as_str()))

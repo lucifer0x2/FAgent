@@ -2,12 +2,15 @@
 //! result. It is drawn from the finished export files, so a first, repeated or cached export
 //! previews the same, and it never changes what was exported.
 use crate::{
-    error::Result,
+    error::{ApiError, Result},
+    jobs::MAX_WAIT_MS,
     preview::{self, File, Picture, Preview},
     state::AppState,
 };
 use rmcp::model::CallToolResult;
 use serde_json::Value;
+use std::time::Duration;
+use tokio::time::timeout;
 
 /// The MCP `export_nodes` call: the exports, plus the image when `preview` asks for one.
 pub(crate) async fn call(state: &AppState, mut args: Value) -> Result<CallToolResult> {
@@ -16,7 +19,7 @@ pub(crate) async fn call(state: &AppState, mut args: Value) -> Result<CallToolRe
     let mut png = None;
     if let Some(edge) = edge.as_ref().and_then(Value::as_u64) {
         // The exports are done and stay the deliverable, so a preview never fails the call.
-        match look(state, &answer["exports"], edge as u32).await {
+        match look(state, &answer["exports"], edge as u32, TURN).await {
             Ok(Some(preview)) => {
                 answer["preview"] = preview.about;
                 png = Some(preview.png);
@@ -28,12 +31,24 @@ pub(crate) async fn call(state: &AppState, mut args: Value) -> Result<CallToolRe
     Ok(preview::result(answer, png))
 }
 
-async fn look(state: &AppState, exports: &Value, edge: u32) -> Result<Option<Preview>> {
+/// How long a call waits for its turn once its exports are done.
+const TURN: Duration = Duration::from_millis(MAX_WAIT_MS);
+
+async fn look(
+    state: &AppState,
+    exports: &Value,
+    edge: u32,
+    turn: Duration,
+) -> Result<Option<Preview>> {
     let ready = |item: &Value| item["status"] == "ready";
     if !exports.as_array().is_some_and(|all| all.iter().any(ready)) {
         return Ok(None);
     }
-    let turn = preview::turn().await;
+    let turn = timeout(turn, preview::turn()).await;
+    let turn = turn.map_err(|_| ApiError::new(
+        "PREVIEW_UNAVAILABLE",
+        "Other previews took all the time this one could wait; repeat the same call: its exports are ready",
+    ))?;
     let pictures = pictures(state, exports).await;
     if pictures.is_empty() {
         return Ok(None);
@@ -70,4 +85,29 @@ async fn pictures(state: &AppState, exports: &Value) -> Vec<Picture> {
         }
     }
     pictures
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Config;
+    use fagent_storage::Store;
+    use serde_json::json;
+
+    /// Others are drawing for longer than the call may wait: the exports it has are not held
+    /// back for the picture.
+    #[tokio::test]
+    async fn a_preview_does_not_wait_for_its_turn_without_an_end() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let state = AppState::new(store, Config::new(root.path().into(), 0));
+        let exports = json!([{"nodeId":"a","jobId":"job_gone","status":"ready","files":[]}]);
+        let others = preview::turn().await;
+        let short = Duration::from_millis(50);
+        let error = look(&state, &exports, 256, short).await.err().unwrap();
+        assert_eq!(error.0.code, "PREVIEW_UNAVAILABLE");
+        drop(others);
+        // In its turn it finds that there is nothing to draw.
+        assert!(look(&state, &exports, 256, TURN).await.unwrap().is_none());
+    }
 }

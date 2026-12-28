@@ -16,6 +16,10 @@ pub fn node(
     parent: Option<&Node>,
     index: Option<usize>,
 ) -> Option<String> {
+    #[cfg(test)]
+    if super::UNSAYABLE.with_borrow(|ids| ids.contains(&node.id)) {
+        return None;
+    }
     let complete = node
         .props
         .as_object()

@@ -61,10 +61,15 @@ impl Window {
         })
         .to_string();
         let mut tab = Tab::new("p".into(), "P".into());
-        tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+        tab.receive(Arc::new(Document::parse(&json).unwrap()));
         fixture::load(&mut tab);
         assert_eq!(tab.frame_error("card"), None);
         tab.select(Some(selected.into()));
+        Self::around(tab)
+    }
+
+    /// The card beside `tab`, which has a selection.
+    fn around(tab: Tab) -> Self {
         let context = egui::Context::default();
         crate::ui::install(&context);
         context.enable_accesskit();
@@ -106,7 +111,7 @@ impl Window {
                 problem: None,
                 settings: &Settings::default(),
                 state: &mut self.state,
-                renderer: "",
+                memory: None,
             };
             show(ui, &cards, 0, &mut shell, &mut self.actions);
         });
@@ -188,7 +193,7 @@ impl Window {
         }
     }
 
-    /// The name of what has the keyboard; the card itself has none.
+    /// The name of what has the keyboard.
     fn focused(&self) -> &str {
         let id = self.context.memory(|memory| memory.focused());
         let rect = id.and_then(|id| self.context.read_response(id)).unwrap();
@@ -313,12 +318,11 @@ fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
     let mut window = Window::open("card");
     let plain = Modifiers::NONE;
     let mut stops = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..7 {
         window.press(Key::Tab, plain);
         stops.push(window.focused().to_owned());
     }
     let expected = [
-        "",
         "Hide inspector",
         "Copy ID card",
         "Copy link",
@@ -346,7 +350,7 @@ fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
     // Another node starts at its first row.
     window.tab.select(Some("sky".into()));
     window.pass(0.1, Vec::new());
-    for _ in 0..7 {
+    for _ in 0..6 {
         window.press(Key::Tab, plain);
     }
     assert_eq!(window.focused(), "Copy Width: 294 px");
@@ -413,4 +417,227 @@ fn every_tab_keeps_its_own_inspector() {
     window.pass(0.1, Vec::new());
     assert_eq!(place(&window), scrolled);
     assert!(other.inspector_hidden && !window.tab.inspector_hidden);
+}
+
+/// A page with a frame `screen` that holds `inside`, and a component `chip` that holds `parts`.
+fn with_component(inside: serde_json::Value, parts: serde_json::Value) -> serde_json::Value {
+    let mut nodes = vec![
+        node("home", None, "page", json!({})),
+        node(
+            "screen",
+            Some("home"),
+            "frame",
+            json!({"width":300,"height":200}),
+        ),
+        node("chips", None, "page", json!({})),
+        node(
+            "chip",
+            Some("chips"),
+            "frame",
+            json!({"component":{"name":"Chip"},"width":80,"height":40}),
+        ),
+    ];
+    nodes.extend(inside.as_array().unwrap().clone());
+    nodes.extend(parts.as_array().unwrap().clone());
+    json!(nodes)
+}
+
+fn use_of(overrides: serde_json::Value) -> serde_json::Value {
+    node(
+        "use",
+        Some("screen"),
+        "instance",
+        json!({"componentId":"chip","width":80,"height":40,"overrides":overrides}),
+    )
+}
+
+#[test]
+fn a_selection_that_is_nowhere_leaves_no_empty_card() {
+    let part = node(
+        "part",
+        Some("chip"),
+        "rectangle",
+        json!({"width":10,"height":10}),
+    );
+    let with = |parts| with_component(json!([use_of(json!({}))]), parts);
+    let mut tab = fixture::tab(with(json!([part])));
+    fixture::load(&mut tab);
+    tab.select(Some("use/part".into()));
+    let mut window = Window::around(tab);
+    assert!(window.shows("Rectangle"));
+    // An agent deletes the part; the tab may still have it selected.
+    fixture::receive(&mut window.tab, 2, with(json!([])));
+    fixture::load(&mut window.tab);
+    window.tab.select(Some("use/part".into()));
+    window.pass(0.1, Vec::new());
+    assert!(window.shows("Nothing selected"), "{:?}", window.texts);
+}
+
+/// A project with a token "Ink" that is light under the theme `dark`.
+fn themed(nodes: serde_json::Value) -> Tab {
+    let json = fixture::snapshot("p", "P", 1, nodes);
+    let mut json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    json["tokens"] = json!([{"id":"ink","name":"Ink","type":"color",
+        "value":{"default":"#111111","themes":{"dark":"#eeeeee"}}}]);
+    let mut tab = Tab::new("p".into(), "P".into());
+    tab.receive(Arc::new(Document::parse(&json.to_string()).unwrap()));
+    fixture::load(&mut tab);
+    tab
+}
+
+#[test]
+fn a_frame_without_a_picture_has_its_own_theme() {
+    let ink = json!({"tokenId":"ink"});
+    let frame = json!({"width":300,"height":200,"theme":"dark","fill":ink});
+    let broken = json!({"text":"a","fontId":"gone","fontSize":10,"lineHeight":12,"fill":ink});
+    let mut tab = themed(json!([
+        node("home", None, "page", json!({})),
+        node("f", Some("home"), "frame", frame),
+        node("t", Some("f"), "text", broken),
+    ]));
+    assert!(tab.frame_error("f").is_some() && tab.model.frame("f").is_none());
+    for id in ["f", "t"] {
+        tab.select(Some(id.into()));
+        let mut window = Window::around(tab);
+        assert_eq!(window.click("Copy Fill"), "#EEEEEE", "{id}");
+        tab = window.tab;
+    }
+}
+
+#[test]
+fn what_an_instance_changes_has_the_theme_of_the_place_it_changes() {
+    let mut tab = themed(with_component(
+        json!([use_of(json!({
+            "deep":{"fill":{"tokenId":"ink"}},
+            "flat":{"stroke":{"color":{"tokenId":"ink"}}},
+        }))]),
+        json!([
+            node(
+                "night",
+                Some("chip"),
+                "frame",
+                json!({"theme":"dark","width":9,"height":9})
+            ),
+            node(
+                "deep",
+                Some("night"),
+                "rectangle",
+                json!({"width":9,"height":9})
+            ),
+            node(
+                "flat",
+                Some("chip"),
+                "rectangle",
+                json!({"width":9,"height":9})
+            ),
+        ]),
+    ));
+    assert_eq!(tab.frame_error("screen"), None);
+    tab.select(Some("use".into()));
+    let mut window = Window::around(tab);
+    assert_eq!(window.click("Copy Fill"), "#EEEEEE");
+    assert_eq!(window.click("Copy Stroke"), "#111111");
+}
+
+impl Window {
+    /// The texts painted on the row of this control, from left to right.
+    fn on_the_row_of(&self, name: &str) -> Vec<(&str, Rect)> {
+        let row = self.named.iter().find(|(label, _)| label.starts_with(name));
+        let row = row.unwrap_or_else(|| panic!("no {name:?}")).1;
+        let on = |rect: &Rect| row.y_range().contains(rect.center().y);
+        let mut texts: Vec<_> = self.texts.iter().filter(|(_, at)| on(at)).collect();
+        texts.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        texts
+            .iter()
+            .map(|(text, at)| (text.as_str(), *at))
+            .collect()
+    }
+}
+
+#[test]
+fn an_animation_whose_last_value_is_too_long_shows_its_start() {
+    let window = Window::open("card");
+    let row = window.on_the_row_of("Copy Fill: #FFFFFF00");
+    let [(name, left), (value, right)] = row[..] else {
+        panic!("{row:?}")
+    };
+    assert_eq!(name, "Fill");
+    assert!(
+        value.starts_with("Surface/raised") && value.ends_with('…'),
+        "{value}"
+    );
+    let others = window.on_the_row_of("Copy Opacity: 0% to 100%");
+    let end = others.last().unwrap().1.right();
+    assert!(right.left() > left.right() && right.right() <= end + 1.0);
+}
+
+#[test]
+fn a_long_name_leaves_a_changed_text_its_room() {
+    let name = "Primary call to action button label of the first card";
+    let text = |id: &str, name: &str| node(id, Some("chip"), "text", json!({"name":name}));
+    let mut tab = fixture::tab(with_component(
+        json!([use_of(json!({
+            "a":{"text":"Pay"}, "b":{"text":"A text of twenty-four c"}, "c":{"text":"Pay"},
+        }))]),
+        json!([text("a", name), text("b", name), text("c", "Label")]),
+    ));
+    fixture::load(&mut tab);
+    tab.select(Some("use".into()));
+    let window = Window::around(tab);
+    let row = window.on_the_row_of(&format!("Copy {name}: Pay"));
+    assert_eq!(row.last().unwrap().0, "Pay");
+    assert!(row[0].0.ends_with('…') && row[0].1.right() < row[1].1.left());
+    // Both are long: the name keeps half of the row at least.
+    let row = window.on_the_row_of(&format!("Copy {name}: A text"));
+    assert!(
+        row[0].1.width() > 100.0 && row[1].1.width() > 100.0,
+        "{row:?}"
+    );
+    let row = window.on_the_row_of("Copy Label: Pay");
+    assert_eq!((row[0].0, row[1].0), ("Label", "Pay"));
+}
+
+#[test]
+fn rows_out_of_view_are_not_painted_and_still_there_for_the_keyboard() {
+    let mut overrides = serde_json::Map::new();
+    let parts = (0..200).map(|number| {
+        let id = format!("part-{number:03}");
+        overrides.insert(id.clone(), json!({"fill":"#123456","opacity":0.5}));
+        node(
+            &id,
+            Some("chip"),
+            "rectangle",
+            json!({"width":10,"height":10}),
+        )
+    });
+    let parts: Vec<_> = parts.collect();
+    let inside = json!([use_of(json!(overrides))]);
+    let mut tab = fixture::tab(with_component(inside, json!(parts)));
+    fixture::load(&mut tab);
+    tab.select(Some("use".into()));
+    let mut window = Window::around(tab);
+    assert!(window.texts.len() < 150, "{} texts", window.texts.len());
+    let rows = window
+        .named
+        .iter()
+        .filter(|(name, _)| name.starts_with("Copy Opacity"));
+    assert_eq!(rows.count(), 200, "a screen reader has all of them");
+
+    window.press(Key::Tab, Modifiers::NONE);
+    while !window.focused().starts_with("Copy Width") {
+        window.press(Key::Tab, Modifiers::NONE);
+    }
+    for _ in 0..80 {
+        window.press(Key::ArrowDown, Modifiers::NONE);
+    }
+    for _ in 0..60 {
+        window.pass(0.05, Vec::new());
+    }
+    let id = window.context.memory(|memory| memory.focused());
+    let row = window.context.read_response(id.unwrap()).unwrap().rect;
+    let mut texts = window.texts.iter();
+    assert!(
+        row.bottom() < window.height && texts.any(|(_, at)| row.contains_rect(*at)),
+        "the row that has the focus came into view"
+    );
 }

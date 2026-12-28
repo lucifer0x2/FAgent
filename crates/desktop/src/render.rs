@@ -66,8 +66,11 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`.
+    /// Draws what changed of `tab` in `view`, and frees the images it has no more.
     pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
+        for image in tab.take_released() {
+            self.release_image(image);
+        }
         let (board, picture) = self.board();
         board.draw(gpu, picture, tab, view);
     }

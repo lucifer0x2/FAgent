@@ -14,6 +14,7 @@ mod inspect;
 mod instructions;
 mod jobs;
 mod mcp;
+mod memory_sweep;
 mod node_rows;
 mod ocd;
 mod preview;

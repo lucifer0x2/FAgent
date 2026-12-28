@@ -118,3 +118,15 @@ fn sessions_put_the_configured_schema_first_on_the_search_path() {
         "{public}"
     );
 }
+
+#[test]
+#[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
+fn postgres_projects_leave_an_hour_after_their_last_view() {
+    use crate::memory::{residency_tests, Memory};
+    let url = std::env::var("TASK19_POSTGRES_URL").expect("run scripts/task19-check.sh");
+    let clock = Arc::new(fagent_node_memory::ManualClock::default());
+    let mut backend = PostgresBackend::with_config(PostgresConfig::new(url)).unwrap();
+    backend.memory = Memory::new(clock.clone());
+    let storage = crate::Storage::new(backend);
+    residency_tests::a_project_leaves_an_hour_after_its_last_view(storage, &clock);
+}

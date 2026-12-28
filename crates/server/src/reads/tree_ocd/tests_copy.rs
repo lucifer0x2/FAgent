@@ -123,6 +123,47 @@ fn copied(s: &Snapshot, frame: &str) -> String {
     source(&pages(s, &json!({"frameId":frame,"nodeFormat":"ocd"})))
 }
 
+/// A page stands above the first node on it with all its props, so the source also has what
+/// those name. The object forms show no page.
+#[test]
+fn a_printed_page_brings_the_tokens_and_styles_it_names() {
+    let project = Project::empty();
+    let token = |id: &str, value: Value| json!({"op":"upsert_token","token":{"id":id,"name":id,"type":"color","value":value}});
+    let page = |id: &str, props: Value| json!({"op":"create_node","id":id,"kind":"page","parentId":null,"props":props});
+    project.apply(json!([
+        token("cream", json!({"default":"#FFF8E7","themes":{"night":"#101010"}})),
+        token("paper", json!({"aliasId":"cream"})),
+        token("dots", json!("#EEEEEE")),
+        token("other", json!("#ABCDEF")),
+        {"op":"upsert_style","style":{"id":"canvas","name":"canvas","kind":"fill","value":{"tokenId":"dots"}}},
+        page("home", json!({"name":"Home","fill":{"tokenId":"paper"}})),
+        page("library", json!({"styleId":"canvas"})),
+        page("unused", json!({"fill":{"tokenId":"other"}})),
+        master("m", "library", 0),
+        rect("m-b", "m"),
+        node("f", "frame", "home", json!({"width":9,"height":9})),
+        instance("i", "m", "f", "#fff"),
+    ]));
+    let s = project.snapshot();
+    let text = copied(&s, "f");
+    let printed = |text: &str| -> Vec<_> {
+        let lines = text.lines().filter(|line| line.starts_with('@'));
+        lines
+            .map(|line| line.split(' ').nth(1).unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(printed(&text), ["cream", "dots", "paper", "canvas"]);
+    // Expanded, no master is printed, so neither is its page.
+    let expanded = json!({"frameId":"f","nodeFormat":"ocd","instances":"expand"});
+    let expanded = source(&pages(&s, &expanded));
+    assert_eq!(printed(&expanded), ["cream", "paper"]);
+    let compact = pages(&s, &json!({"frameId":"f","compact":true})).remove(0);
+    assert_eq!(
+        (&compact["tokens"], &compact["styles"]),
+        (&json!([]), &json!([]))
+    );
+}
+
 fn page(id: &str) -> Value {
     json!({"op":"create_node","id":id,"kind":"page","parentId":null,"props":{}})
 }

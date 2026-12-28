@@ -62,6 +62,7 @@ pub fn lines(source: &str, issues: &mut Issues) -> Vec<Line> {
         }
         if open && !starts_statement(raw) {
             issues.lines.insert(line);
+            issues.unread.insert(line);
             // It may also have been a parent of the lines below.
             issues.nesting = true;
             continue;

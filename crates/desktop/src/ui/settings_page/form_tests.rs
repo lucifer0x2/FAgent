@@ -59,6 +59,50 @@ fn the_data_folder_reads_and_shows_the_home_directory_as_a_tilde() {
     assert_eq!(form.folder(), Path::new("/srv/people/someone/.fagent"));
 }
 
+/// A field cannot show every name, and what is typed is trimmed.
+#[test]
+fn a_folder_that_was_picked_is_the_one_that_opens() {
+    let saved = Settings::default();
+    let mut form = form(&saved);
+    let folder = Path::new("/srv/people/someone/Designs ");
+    form.choose_folder(folder);
+    let custom = form.draft(&saved).unwrap().settings;
+    assert_eq!(custom.data_root.as_deref(), Some(folder));
+    assert_eq!(form.folder(), folder);
+    // So is one that is saved, until it is edited.
+    let mut form = self::form(&custom);
+    assert_eq!(form.draft(&custom).unwrap().settings, custom);
+    form.data_root.push_str("2 ");
+    let typed = form.draft(&custom).unwrap().settings.data_root;
+    assert_eq!(typed, Some("/srv/people/someone/Designs 2".into()));
+}
+
+/// Both folders are looked up on their disk for it, which may be a network volume.
+#[cfg(unix)]
+#[test]
+fn the_folders_are_compared_once_for_every_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, link) = (dir.path().join("root"), dir.path().join("link"));
+    std::fs::create_dir(&root).unwrap();
+    let saved = Settings {
+        data_root: Some(root.clone()),
+        ..Settings::default()
+    };
+    let mut form = form(&saved);
+    form.choose_folder(&link);
+    let closes = |note: String| note.contains("will close");
+    assert!(closes(form.note(&saved, 1)));
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    assert!(closes(form.note(&saved, 1)), "it was not looked up again");
+    form.port = "4000".into();
+    assert!(!closes(form.note(&saved, 1)));
+    // The press on Apply does not go by an old answer.
+    std::fs::remove_file(&link).unwrap();
+    assert!(!closes(form.note(&saved, 1)));
+    assert!(form.submit(&saved, 1).is_none(), "it asks");
+    assert!(closes(form.note(&saved, 1)));
+}
+
 #[test]
 fn an_unchanged_form_is_the_saved_settings_with_the_boards_level_of_detail() {
     let saved = Settings::default();
@@ -227,4 +271,39 @@ fn an_address_left_behind_in_the_other_mode_is_saved_only_when_it_is_one() {
     assert_eq!(draft.settings.external_url, "http://127.0.0.1:4000");
     form.settings.external_url.clear();
     assert_eq!(form.draft(&saved).unwrap().settings.external_url, "");
+}
+
+#[test]
+fn a_section_of_local_mode_opens_there() {
+    let saved = Settings {
+        mode: Mode::External,
+        external_url: "https://viewer.example".into(),
+        ..Settings::default()
+    };
+    let open = |section| {
+        let home = Some(HOME.into());
+        SettingsForm::with_folders(&saved, State::Off, section, home, None)
+    };
+    for section in [Section::Mcp, Section::Database] {
+        let mut form = open(section);
+        assert_eq!(
+            (form.settings.mode, form.scroll),
+            (Mode::Local, Some(section))
+        );
+        // The page was open already, in the other mode.
+        form.settings.mode = Mode::External;
+        form.scroll = None;
+        form.focus(section);
+        assert_eq!(
+            (form.settings.mode, form.scroll),
+            (Mode::Local, Some(section))
+        );
+        // An Apply that runs is what the page shows.
+        form.settings.mode = Mode::External;
+        form.scroll = None;
+        form.wait();
+        form.focus(section);
+        assert_eq!((form.settings.mode, form.scroll), (Mode::External, None));
+    }
+    assert_eq!(open(Section::Connection).settings.mode, Mode::External);
 }

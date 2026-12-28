@@ -115,11 +115,6 @@ impl Camera {
         self.zoom * if closer { ZOOM_STEP } else { 1.0 / ZOOM_STEP }
     }
 
-    pub fn pan(&mut self, dx: f64, dy: f64) {
-        self.x += dx;
-        self.y += dy;
-    }
-
     /// Multiplies the zoom by `factor`, keeping canvas point `(px, py)` fixed.
     pub fn zoom_at(&mut self, factor: f64, px: f64, py: f64) {
         let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);

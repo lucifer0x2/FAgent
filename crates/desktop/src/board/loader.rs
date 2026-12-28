@@ -6,9 +6,11 @@
 //! What it needs is asked for through [`Loader::take_requests`] and answered by the host.
 use super::FrameSpec;
 use fagent_engine_wasm::{AssetRef, Model};
-use fagent_paint_vello::Image;
+use fagent_paint_vello::{
+    vello_common::{paint::ImageSource, TextureId},
+    Image,
+};
 use serde::Deserialize;
-use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     time::{Duration, Instant},
@@ -52,6 +54,8 @@ pub struct Pass {
     pub shown: usize,
     /// `compute` calls made.
     pub computed: usize,
+    /// Images the model got that frames were shown without.
+    pub images: usize,
     /// A hug frame's height changed: place the board again.
     pub resized: bool,
 }
@@ -65,6 +69,8 @@ pub struct Loader {
     ready: Vec<FrameSpec>,
     /// Images the model gets with the frames that wait for them.
     images: Vec<(String, Image)>,
+    /// Images the model has, by asset ID.
+    held: HashMap<String, Image>,
     shown_at: Option<Instant>,
     resources: HashMap<Resource, State>,
     requests: Vec<Resource>,
@@ -79,18 +85,17 @@ struct Manifest {
     hash: String,
 }
 
-#[derive(Deserialize)]
-struct Key {
-    digest: Option<String>,
-}
-
 impl Loader {
     /// Starts over with `frames` at the revision the model has loaded. Frames the model
     /// already shows stay on screen until their replacement is ready.
     pub fn begin(&mut self, model: &mut Model, frames: &[FrameSpec]) {
-        for (step, _) in self.waiting.drain(..) {
-            if let Step::Staged(frame) = step {
-                model.discard(&frame.id);
+        let waiting = self.waiting.drain(..).map(|(step, _)| step);
+        // What a step waited for may have come: it is in the queue again.
+        for step in self.queue.drain(..).chain(waiting) {
+            match step {
+                Step::Staged(frame) => model.discard(&frame.id),
+                // It kept its nodes for the font it waited for.
+                Step::Frame(frame) => model.forget_resolved(&frame.id),
             }
         }
         self.revision = model.snapshot_revision().unwrap_or_default();
@@ -109,6 +114,7 @@ impl Loader {
     /// Every image the model has is gone: [`Loader::begin`] asks for them again.
     pub fn forget_images(&mut self, model: &mut Model) {
         self.images.clear();
+        self.held.clear();
         model.paint.clear_images();
         let gone = |resource: &Resource, state: &State| {
             resource.kind == ResourceKind::Image && *state == State::Ready
@@ -117,9 +123,36 @@ impl Loader {
             .retain(|resource, state| !gone(resource, state));
     }
 
+    /// Takes the images from the model that no frame on the board has and `is_used` denies.
+    /// Their textures can be freed.
+    pub fn release(&mut self, model: &mut Model, is_used: impl Fn(&str) -> bool) -> Vec<TextureId> {
+        // A frame that cannot be computed shows an older revision.
+        let is_drawn = |id: &str| model.placed().any(|frame| names(&frame.summary.assets, id));
+        let unused = |id: &&String| !is_used(id) && !is_drawn(id);
+        let unused: Vec<String> = self.held.keys().filter(unused).cloned().collect();
+        if unused.is_empty() {
+            return Vec::new();
+        }
+        self.resources.retain(|resource, _| {
+            resource.kind != ResourceKind::Image || !unused.contains(&resource.id)
+        });
+        let released = unused.iter().filter_map(|id| self.held.remove(id));
+        let released = released.filter_map(|image| match image.source {
+            ImageSource::ExternalTexture { id, .. } => Some(id),
+            _ => None,
+        });
+        let released = released.collect();
+        // The model forgets all images or none.
+        model.paint.clear_images();
+        for (id, image) in &self.held {
+            model.add_image(id, same(image));
+        }
+        released
+    }
+
     /// Work that `run` can do now or soon (not only waiting for resources).
     pub fn has_work(&self) -> bool {
-        !self.queue.is_empty() || !self.ready.is_empty()
+        !self.queue.is_empty() || !self.ready.is_empty() || !self.images.is_empty()
     }
 
     /// Frames not shown yet at this revision.
@@ -145,14 +178,17 @@ impl Loader {
     }
 
     /// Verified font bytes for the model (it checks the hash), or `None` when the fetch failed.
-    pub fn font(&mut self, model: &mut Model, font: Resource, bytes: Option<&[u8]>) {
+    /// Returns whether frames failed for want of it before: [`Loader::begin`] computes them.
+    pub fn font(&mut self, model: &mut Model, font: Resource, bytes: Option<&[u8]>) -> bool {
         let loaded = bytes.is_some_and(|bytes| {
             model
                 .load_font(&font.id, &font.hash, bytes)
                 .inspect_err(|error| eprintln!("font {}: {}", font.id, error.message))
                 .is_ok()
         });
+        let failed = self.resources.get(&font) == Some(&State::Failed);
         self.arrived(font, loaded);
+        failed && loaded
     }
 
     /// A decoded and uploaded image, or `None` when it is unavailable: the frame is then shown
@@ -195,7 +231,12 @@ impl Loader {
             let id = frame.id.clone();
             if let Err(error) = self.advance(model, step, &mut pass) {
                 model.discard(&id);
-                self.errors.insert(id, error);
+                self.errors.insert(id.clone(), error);
+            }
+            // Only a frame that waits for its fonts is computed from them later.
+            let waits = |(step, _): &(Step, _)| matches!(step, Step::Frame(f) if f.id == id);
+            if !self.waiting.last().is_some_and(waits) {
+                model.forget_resolved(&id);
             }
             if Instant::now() >= deadline {
                 break;
@@ -218,7 +259,10 @@ impl Loader {
             Step::Frame(frame) => frame,
         };
         let revision = self.revision;
-        let digest = digest(model, revision, &frame);
+        // An empty digest is never reused.
+        let size = [frame.width, frame.height];
+        let digest = model.frame_digest(revision, &frame.id, size);
+        let digest = digest.unwrap_or_default();
         if model.reuse(&frame.id, &digest, revision) {
             // It may be shown without an image that failed to load.
             let images = model
@@ -240,7 +284,14 @@ impl Loader {
             .into_iter()
             .filter(|font| !model.has_font(&font.id, &font.hash))
             .map(|font| (ResourceKind::Font, font.id, font.hash))
-            .collect();
+            .collect::<Vec<_>>();
+        for (kind, id, hash) in fonts.iter().cloned() {
+            let font = Resource { kind, id, hash };
+            // The model has one file for each ID, and another one took the place of this.
+            if self.resources.get(&font) == Some(&State::Ready) {
+                self.resources.remove(&font);
+            }
+        }
         let needs = self.need(fonts);
         if !needs.is_empty() {
             self.waiting.push((Step::Frame(frame), needs));
@@ -279,12 +330,13 @@ impl Loader {
 
     /// Puts what is ready into the model. The board has to be drawn whole after it.
     pub fn show(&mut self, model: &mut Model, pass: &mut Pass) {
-        if self.ready.is_empty() {
-            return;
-        }
-        self.shown_at = Some(Instant::now());
         for (id, image) in self.images.drain(..) {
-            model.add_image(&id, image);
+            // A frame can be on the board without it and not wait for it: it failed before, or a
+            // new revision began since.
+            let is_late = (model.placed()).any(|frame| names(&frame.summary.assets, &id));
+            pass.images += usize::from(is_late);
+            model.add_image(&id, same(&image));
+            self.held.insert(id, image);
         }
         for frame in self.ready.drain(..) {
             // Without a staged scene the frame is there already and got an image.
@@ -298,21 +350,26 @@ impl Loader {
                 pass.resized |= self.heights.insert(frame.id, height) != Some(height);
             }
         }
+        if pass.shown + pass.images > 0 {
+            self.shown_at = Some(Instant::now());
+        }
+    }
+}
+
+fn names(images: &[AssetRef], id: &str) -> bool {
+    images.iter().any(|image| image.id == id)
+}
+
+/// The same picture; its pixels are not copied.
+fn same(image: &Image) -> Image {
+    Image {
+        source: image.source.clone(),
+        width: image.width,
+        height: image.height,
     }
 }
 
 fn manifests(images: &[AssetRef]) -> Vec<(ResourceKind, String, String)> {
     let manifest = |image: &AssetRef| (ResourceKind::Image, image.id.clone(), image.hash.clone());
     images.iter().map(manifest).collect()
-}
-
-/// The frame's content digest, or an empty one (never reused) when it has none.
-fn digest(model: &Model, revision: u64, frame: &FrameSpec) -> String {
-    let request = json!([{"frameId":frame.id,"width":frame.width,"height":frame.height}]);
-    model
-        .frame_keys(revision, &request.to_string())
-        .ok()
-        .and_then(|keys| serde_json::from_str::<Vec<Key>>(&keys).ok())
-        .and_then(|keys| keys.into_iter().next()?.digest)
-        .unwrap_or_default()
 }

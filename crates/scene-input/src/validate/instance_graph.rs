@@ -110,10 +110,10 @@ impl<'l> Walk<'l> {
             return Ok(*height);
         }
         if !path.insert(id.to_owned()) {
-            return Err(StorageError::new(
-                "INSTANCE_CYCLE",
-                "Component reference cycle detected",
-            ));
+            return Err(
+                StorageError::new("INSTANCE_CYCLE", "Component reference cycle detected")
+                    .on_node(id, "frame"),
+            );
         }
         if path.len() > 8 {
             return Err(depth());

@@ -1,9 +1,9 @@
 //! Compares the OCD form of a read with its object form, and a copy made from it with storage.
-use super::tests_decode::{all, read, Read};
+use super::tests_decode::{all, read, Read, ELSEWHERE};
 use crate::reads::{index::TreeIndex, pagination, viewports::Computed};
 use crate::reads::{tree, tree_authored, tree_legacy, ReadRequest};
 use fagent_storage::read_scope::{ReadView, ScopedSnapshot};
-use fagent_storage::Snapshot;
+use fagent_storage::{NodeKind, Snapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -149,7 +149,7 @@ pub fn same_as_objects(s: &Snapshot, args: Value) {
 
     same_nodes(&objects, &actual, &args);
     same_order(s, &actual, &args);
-    same_resources(&compact, &ocd, &actual);
+    same_resources(s, &objects, &compact, &ocd, &actual);
     for field in ["notes", "assets", "fonts"] {
         assert_eq!(all(&ocd, field), all(&compact, field), "{field}");
     }
@@ -200,7 +200,11 @@ pub fn same_outline(s: &Snapshot, mut args: Value) {
             assert_eq!(props[key], *value, "{key} {args}");
         }
     }
-    assert!(lines[0].get("nodes").is_none() && lines[0].get("limits").is_none());
+    for page in &lines {
+        let elsewhere = page["source"].as_str().unwrap().contains(ELSEWHERE);
+        assert_eq!(page.get("nodes").is_some(), elsewhere);
+        assert!(page.get("limits").is_none());
+    }
 }
 
 /// Every listed node and every node of a needed master once, and nothing else. A node of a
@@ -256,7 +260,8 @@ fn same_order(s: &Snapshot, actual: &Read, args: &Value) {
     let index = TreeIndex::new(&s.nodes);
     for (parent, children) in &actual.children {
         // Virtual parents have the order of the lines, compared with the object form.
-        if index.get(parent).is_none() || args["instances"] == "expand" {
+        let known = index.get(parent).is_some() && !actual.incomplete.contains(parent);
+        if !known || args["instances"] == "expand" {
             continue;
         }
         let stored = index.children(parent).into_iter().map(|n| n.id.as_str());
@@ -267,10 +272,37 @@ fn same_order(s: &Snapshot, actual: &Read, args: &Value) {
     }
 }
 
-fn same_resources(compact: &[Value], ocd: &[Value], actual: &Read) {
+/// The resources of the compact form and those the printed pages name, which the object forms
+/// do not show.
+fn same_resources(
+    s: &Snapshot,
+    objects: &[Value],
+    compact: &[Value],
+    ocd: &[Value],
+    actual: &Read,
+) {
+    let pages = || s.nodes.iter().filter(|n| n.kind == NodeKind::Page);
+    let above = pages().filter(|n| actual.pages.contains(&n.id));
+    let shown = actual.nodes.iter().map(|n| &n["props"]);
+    let needed = named(s, above.map(|n| &n.props).chain(shown).collect());
+    // A read cut by `depth` names those of masters it does not reach, as the compact form does.
+    let possible = named(s, pages().map(|n| &n.props).collect());
     for (field, printed) in [("tokens", &actual.tokens), ("styles", &actual.styles)] {
-        let expected = all(compact, field);
         let elsewhere = all(ocd, field);
+        let kept = all(compact, field);
+        let kept: BTreeSet<_> = kept.iter().map(id).collect();
+        let items = || printed.values().chain(&elsewhere);
+        let mut expected = all(objects, field);
+        expected.retain(|item| {
+            let key = (field, id(item).to_owned());
+            let there = items().any(|x| id(x) == id(item));
+            let kept = kept.contains(id(item));
+            match there {
+                true => assert!(kept || possible.contains(&key), "{key:?} is not named"),
+                false => assert!(!needed.contains(&key), "no {key:?}"),
+            }
+            there
+        });
         assert_eq!(printed.len() + elsewhere.len(), expected.len(), "{field}");
         for mut item in expected {
             let Some(printed) = printed.get(id(&item)) else {
@@ -285,6 +317,48 @@ fn same_resources(compact: &[Value], ocd: &[Value], actual: &Read) {
             }
         }
     }
+    // A theme in use has a token that declares it, when there is one: in the compact form it may
+    // be one that nothing names.
+    let tokens = |pages| all(pages, "tokens").into_iter();
+    let printed: Vec<_> = tokens(ocd).chain(actual.tokens.values().cloned()).collect();
+    for node in &actual.nodes {
+        let theme = node["effectiveTheme"].as_str().unwrap();
+        let declares = |token: &Value| token["value"]["themes"].get(theme).is_some();
+        let declared = printed.iter().any(declares);
+        assert!(
+            declared || !tokens(objects).any(|t| declares(&t)),
+            "{theme}"
+        );
+    }
+}
+
+/// The tokens and styles `props` name, directly or through each other.
+fn named<'a>(s: &'a Snapshot, mut pending: Vec<&'a Value>) -> BTreeSet<(&'static str, String)> {
+    let mut found = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        for (key, inner) in value.as_object().into_iter().flatten() {
+            let id = inner.as_str().unwrap_or_default();
+            let (field, target) = match key.as_str() {
+                "tokenId" | "aliasId" => {
+                    let token = s.tokens.iter().find(|t| t.id == id);
+                    ("tokens", token.map(|t| &t.value))
+                }
+                "styleId" => {
+                    let style = s.styles.iter().find(|x| x.id == id);
+                    ("styles", style.map(|x| &x.value))
+                }
+                _ => {
+                    pending.push(inner);
+                    continue;
+                }
+            };
+            if found.insert((field, id.to_owned())) {
+                pending.extend(target);
+            }
+        }
+        pending.extend(value.as_array().into_iter().flatten());
+    }
+    found
 }
 
 /// Measurements of virtual children, which the object form keeps on their instance.

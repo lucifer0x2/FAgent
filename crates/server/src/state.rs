@@ -77,11 +77,21 @@ pub struct AppState {
 }
 impl AppState {
     pub fn new(store: impl Into<Storage>, config: Config) -> Self {
-        let store = store.into();
-        let (events, _) = broadcast::channel(128);
+        Self::over(store.into(), config, broadcast::channel(128).0)
+    }
+    /// The state that follows `old` over the same storage, for a host that changes the `Config`
+    /// or the listener. A tool call that outlives the stop of `old` still commits
+    /// (`ServerHandle::stop`): both send their events to one channel, so whoever follows a
+    /// project here learns of that commit too. Stop `old` first; its streams end with it.
+    pub fn replacing(old: &Self, config: Config) -> Self {
+        Self::over(old.store.clone(), config, old.events.clone())
+    }
+    fn over(store: Storage, config: Config, events: broadcast::Sender<Value>) -> Self {
         let config = Arc::new(config);
         let jobs = Jobs::start(config.clone(), events.clone(), store.clone());
         let url_fetcher = Arc::new(crate::url_fetch::Fetcher::new(config.url_import.clone()));
+        let (shutdown, stop) = watch::channel(false);
+        crate::memory_sweep::spawn(&store, stop);
         Self {
             store,
             config,
@@ -90,12 +100,12 @@ impl AppState {
             snapshot_representations: SnapshotRepresentations::new(),
             viewer_auth_limits: Arc::new(crate::viewer_auth::limits::Limits::new()),
             url_fetcher,
-            shutdown: Arc::new(watch::channel(false).0),
+            shutdown: Arc::new(shutdown),
             mcp_cancel: CancellationToken::new(),
             mcp_sessions: Arc::default(),
         }
     }
-    /// Tells long-lived streams to finish. Without it an open event stream holds a graceful
+    /// Tells long-lived streams, and the timer of node memory, to finish. Without it an open event stream holds a graceful
     /// shutdown open for as long as its client stays connected. `send_replace` sets the flag even
     /// while no stream is subscribed, so a stream opened later still sees it. MCP streams are
     /// not affected, so an MCP tool call in flight still gets its answer.

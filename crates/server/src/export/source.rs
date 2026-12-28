@@ -2,7 +2,8 @@
 use super::target::{self, Nodes};
 use crate::{
     error::{ApiError, Result},
-    jobs::{ExportSpec, SceneRequest},
+    jobs::{ExportSpec, Prepared, SceneRequest},
+    state::Config,
 };
 use fagent_storage::{
     read_scope::{ReadScope, ScopedSnapshot},
@@ -34,6 +35,26 @@ impl<'a> Source<'a> {
             scoped,
             legacy,
         })
+    }
+
+    /// With a view of the whole project whether it is trusted or not: making one validates a
+    /// past revision once, where [`Source::new`] resolves all of it.
+    pub fn viewed(shared: &'a SharedSnapshot, theme: &str) -> Result<Self> {
+        let scoped = shared.scoped()?;
+        scoped.check_theme(theme)?;
+        Ok(Self {
+            shared,
+            scoped: Some(scoped),
+            legacy: None,
+        })
+    }
+
+    /// The render of a frame that [`Source::resolve`] gave.
+    pub fn prepare(&self, request: SceneRequest, config: &Config) -> Result<Prepared> {
+        match &self.scoped {
+            Some(scoped) => Prepared::scoped(scoped, request, config, None),
+            None => Prepared::shared(self.shared, request, config, None),
+        }
     }
 
     pub fn resolve(

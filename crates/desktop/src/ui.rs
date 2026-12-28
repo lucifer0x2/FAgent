@@ -8,6 +8,7 @@ use crate::{
     backend::Command,
     covers::Covers,
     lod::Preset,
+    memory::Usage,
     recent::Opened,
     service::{ApplyError, Status},
     settings::{Draft, Settings},
@@ -28,8 +29,11 @@ mod layers;
 mod layout;
 mod library;
 mod list;
+mod memory;
 mod notices;
 mod pages;
+mod press;
+mod prose;
 mod settings_page;
 mod statusbar;
 mod theme;
@@ -41,6 +45,7 @@ pub const TITLE_BAR: f64 = layout::TOP_BAR as f64;
 
 pub use crate::source::{Export, ExportFormat};
 pub use library::Order;
+pub use memory::MemoryState;
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -51,6 +56,8 @@ pub enum Action {
     Select(Option<usize>),
     Close(usize),
     Reload(usize),
+    /// Take a project out of RAM; its tabs close.
+    Unload(String),
     Send(Command),
     /// Run and save what the settings page holds; `login` changes launch at login.
     Apply {
@@ -119,11 +126,15 @@ pub struct UiState {
     pub settings: Option<SettingsForm>,
     /// One-line messages shown until dismissed.
     pub notices: Vec<String>,
+    /// The last one was.
+    dismissed: press::Change,
     pub tool: Tool,
     /// The window fills the screen, without title bar buttons.
     pub fullscreen: bool,
     /// The export that is running; one at a time.
     pub exporting: Option<Export>,
+    /// The list of the projects in memory, and the question before one is unloaded.
+    pub memory: MemoryState,
 }
 
 pub struct Shell<'a> {
@@ -136,13 +147,14 @@ pub struct Shell<'a> {
     pub running: bool,
     pub problem: Option<&'a Problem>,
     pub settings: &'a Settings,
+    /// The projects in this process's RAM; `None` while they are in another one, and before the
+    /// first word of the backend.
+    pub memory: Option<&'a Usage>,
     pub state: &'a mut UiState,
-    /// For example `Metal Apple M5`.
-    pub renderer: &'a str,
 }
 
 /// For a new GPU: egui sends its textures once, and the last one had them. The library's covers
-/// are its own (`Covers::clear`).
+/// are its own (`Covers::forget_pictures`).
 pub fn resend_textures(context: &egui::Context) {
     // The app has no font providers. Setting none again is egui's way to a new font atlas.
     context.set_font_providers(Vec::new());
@@ -167,8 +179,9 @@ pub fn build(ui: &mut egui::Ui, shell: Shell<'_>, actions: &mut Vec<Action>) -> 
 }
 
 fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> Option<Rect> {
+    let asked = memory::question(ui, &mut shell, actions);
     topbar::show(ui, &shell, actions);
-    statusbar::show(ui, &shell, actions);
+    let item = statusbar::show(ui, &shell, actions);
     let page = egui::CentralPanel::no_frame().show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 0.0, theme::BOARD);
@@ -189,5 +202,6 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         Some(rect)
     });
     notices::show(ui, page.response.rect, shell.state);
+    memory::popover(ui, item.as_ref(), asked, &mut shell, actions);
     page.inner
 }

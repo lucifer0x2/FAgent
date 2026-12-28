@@ -213,7 +213,7 @@ fn row(ui: &mut egui::Ui, card: Rect, rect: Rect, index: usize, tab: &Tab) -> Op
     widgets::icon(
         &painter,
         center,
-        Icon::of_kind(&node.kind),
+        Icon::of_kind(node.kind()),
         GLYPH,
         shade(glyph),
     );
@@ -307,9 +307,8 @@ mod tests {
                 "nodes":nodes,"tokens":[],"styles":[],"assets":[],"fonts":[],
                 "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
             });
-            let json = snapshot.to_string();
             let mut tab = Tab::new("p".into(), "P".into());
-            tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+            tab.receive(Arc::new(Document::parse(&snapshot.to_string()).unwrap()));
             tab.run(Instant::now());
             assert_eq!(tab.error, None);
             let context = egui::Context::default();

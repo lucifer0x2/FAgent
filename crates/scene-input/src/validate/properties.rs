@@ -19,7 +19,7 @@ impl Resolver<'_> {
             let master = id
                 .and_then(|id| self.find(id))
                 .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
-                .ok_or_else(|| self.missing_component(id))?;
+                .ok_or_else(|| self.missing_component(n))?;
             let mut placed = n.clone();
             placed.kind = NodeKind::Frame;
             placed.props = crate::instance_paint::instance_root_props(&master.props, &n.props)
@@ -104,13 +104,15 @@ impl Resolver<'_> {
                     }
                 }
                 "fontId" => {
-                    let id = v.as_str().unwrap_or("");
+                    let id = v.as_str().ok_or_else(missing::no_font_id)?;
                     if self.lookup.font(id).is_none() {
                         return Err(missing::font(self.lookup, id));
                     }
                 }
                 "assetId" => {
-                    let id = v.as_str().unwrap_or("");
+                    let id = v.as_str().ok_or_else(|| {
+                        StorageError::validation("assetId", "assetId takes an asset ID")
+                    })?;
                     if self.lookup.asset(id).is_none() {
                         return Err(missing::asset(id));
                     }

@@ -9,9 +9,12 @@ use fagent_desktop::{
 use fagent_server::embed::{PortStatus, SqliteProbe};
 use fagent_storage::Store;
 use futures_util::StreamExt;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 use support::{free_port, local, next, service, started, Mcp};
 
@@ -70,6 +73,29 @@ async fn mcp_changes_restart_the_app_state_over_the_same_storage() {
     assert_eq!(stats.memory.loads, loads, "the node memory was kept");
     let same = service.apply(local(root.path(), Some(other))).await;
     assert_eq!(same, Ok(Applied::Unchanged));
+}
+
+/// Every tab is closed and no agent works: idle projects still leave the RAM, with and without
+/// a listener, and one timer runs at a time.
+#[tokio::test]
+async fn node_memory_is_swept_once_a_minute_with_mcp_on_and_off() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = started(root.path(), None).await;
+    let mut before = 0;
+    for mcp in [None, Some(0), None] {
+        let applied = service.apply(local(root.path(), mcp)).await;
+        assert!(applied.is_ok(), "{applied:?}");
+        // Only while nothing but timers runs: a stopping listener waits for real time.
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(5 * 60 + 30)).await;
+        tokio::time::resume();
+        let storage = service.storage().unwrap().1;
+        let sweeps = storage.memory_stats().memory.sweeps;
+        assert_eq!(sweeps - before, 5, "MCP {mcp:?}");
+        before = sweeps;
+    }
+    service.close().await;
+    Store::open(root.path()).expect("the lock is free");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -260,6 +286,75 @@ async fn the_apps_own_server_is_no_external_one() {
         password: None,
     };
     assert_eq!(service.apply(theirs).await, Ok(Applied::Switched));
+}
+
+/// The user moves the data folder in Finder, and then says where it is now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_data_folder_that_was_moved_opens_at_its_new_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    let port = free_port();
+    let mut service = started(&before, Some(port)).await;
+    let mcp = Mcp::connect(&service).await;
+    let project = mcp.project("moved").await;
+    std::fs::rename(&before, &after).unwrap();
+    let applied = service.apply(local(&after, Some(port))).await;
+    assert_eq!(applied, Ok(Applied::Switched));
+    let projects = service.source().unwrap().projects().await.unwrap();
+    assert_eq!(projects[0].project_id, project);
+    assert!(!before.exists(), "nothing is made at the old place");
+
+    // Another folder that somebody else holds is no reason to close this one.
+    let other = tempfile::tempdir().unwrap();
+    let _held = Store::open(other.path()).unwrap();
+    std::fs::rename(&after, &before).unwrap();
+    let error = service.apply(local(other.path(), None)).await.unwrap_err();
+    assert!(matches!(error, ApplyError::Locked { .. }), "{error:?}");
+    std::fs::rename(&before, &after).unwrap();
+    assert!(service.source().unwrap().projects().await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_that_does_not_open_is_told_in_words_of_this_app() {
+    use fagent_desktop::settings::{Draft, Engine, Settings};
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = Settings {
+        engine: Engine::Postgresql,
+        data_root: Some(dir.path().into()),
+        ..Settings::default()
+    };
+    settings.postgres.url = format!("postgresql://design@127.0.0.1:{}/fagent", free_port());
+    let secrets = fagent_desktop::secrets::MemorySecrets::default();
+    let target = Draft::new(settings).target(&secrets).unwrap();
+    let error = service().apply(target).await.unwrap_err();
+    let ApplyError::Database(message) = error else {
+        panic!("{error:?}")
+    };
+    assert!(message.starts_with("PostgreSQL"), "{message}");
+    assert!(!message.contains("DATABASE_URL"), "{message}");
+}
+
+/// The clock stands still until the server has the connection, and then goes only as fast as
+/// somebody waits for it.
+#[tokio::test]
+async fn a_server_that_takes_the_connection_has_15_seconds_to_answer() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let connecting = tokio::spawn(async move {
+        let password = None;
+        service().apply(Target::External { url, password }).await
+    });
+    let (_connection, _) = silent.accept().await.unwrap();
+    // The app's side has it as well.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let Err(ApplyError::External(error)) = connecting.await.unwrap() else {
+        panic!("nobody answered")
+    };
+    assert_eq!(error.message, "The server did not answer in time");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(16), "{took:?}");
 }
 
 #[test]

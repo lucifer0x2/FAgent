@@ -44,6 +44,64 @@ fn load_get_list_remove() {
     assert_eq!(a.read().revision(), 1);
 }
 
+/// Dropping a project whose current view somebody keeps frees nothing, and the next read would
+/// load it a second time.
+#[test]
+fn a_project_whose_view_is_held_stays() {
+    let one = registry(10, usize::MAX).0.load(project("x")).unwrap().0;
+    let (registry, clock) = registry(10, one.estimated_bytes());
+    let held = registry.load(project("a")).unwrap().0.read_view();
+    clock.advance(Duration::from_secs(20));
+    assert!(registry.evict().is_empty(), "it is idle for too long");
+    // Nor does it push others out, which would then be loaded again at every access.
+    let evicted = registry.load(project("b")).unwrap().1;
+    assert!(evicted.is_empty(), "both together are over the budget");
+    assert!(registry.evict().is_empty(), "`b` alone is within it");
+    let evicted = registry.load(project("c")).unwrap().1;
+    assert_eq!(evicted, [Eviction::OverBudget("b".into())]);
+    // Let go, it counts against the budget again; its idle time only starts.
+    drop(held);
+    assert_eq!(registry.evict(), [Eviction::OverBudget("a".into())]);
+}
+
+/// The idle time of a project that was open starts when the last holder of its view lets go,
+/// give or take one sweep, however long it was open without a read or a write.
+#[test]
+fn the_idle_time_starts_when_the_last_view_is_let_go() {
+    let minute = Duration::from_secs(60);
+    let (registry, clock) = registry(3600, usize::MAX);
+    let first = registry.load(project("a")).unwrap().0.read_view();
+    let second = first.clone();
+    let sweep = |minutes: usize| {
+        for passed in 0..minutes {
+            clock.advance(minute);
+            assert!(registry.evict().is_empty(), "dropped after {passed} min");
+        }
+    };
+    sweep(180);
+    drop(first);
+    sweep(180);
+    clock.advance(minute / 2);
+    drop(second);
+    // Half a minute after the last sweep that saw it: 59.5 minutes later it still is there.
+    clock.advance(minute / 2);
+    sweep(58);
+    clock.advance(minute);
+    assert_eq!(registry.evict(), [Eviction::Expired("a".into())]);
+}
+
+/// Asking what is resident must not keep it so.
+#[test]
+fn listing_does_not_refresh_the_access_time() {
+    let (registry, clock) = registry(10, usize::MAX);
+    registry.load(project("a")).unwrap();
+    for _ in 0..10 {
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(registry.list().len(), 1);
+    }
+    assert_eq!(registry.evict(), [Eviction::Expired("a".into())]);
+}
+
 #[test]
 fn ttl_evicts_idle_projects_only() {
     let (registry, clock) = registry(10, usize::MAX);

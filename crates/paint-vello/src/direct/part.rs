@@ -41,6 +41,14 @@ impl Part {
     /// It may be fainter in places than its alpha says.
     pub fn uneven(self) -> Self {
         Self {
+            steps: self.steps.max(UNEVEN),
+            ..self
+        }
+    }
+
+    /// Its strength changes from pixel to pixel, as that of a blur does.
+    pub fn blurred(self) -> Self {
+        Self {
             steps: UNEVEN,
             ..self
         }

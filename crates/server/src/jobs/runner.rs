@@ -47,6 +47,7 @@ pub(super) fn spawn(
                 let Some(work) = owner.table.lock().await.queue.pop() else {
                     break;
                 };
+                owner.done.send_modify(|n| *n = n.wrapping_add(1));
                 drop(owner);
                 let started = Instant::now();
                 let deadline = started + config.job_timeout;

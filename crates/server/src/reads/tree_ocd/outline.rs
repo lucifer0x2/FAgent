@@ -55,18 +55,32 @@ impl<F: Fn(&Node) -> Result<usize>> Entries for Outline<'_, F> {
         let Some((node, depth)) = self.ordered.get(offset) else {
             return Ok(None);
         };
-        let mut facts = Vec::new();
+        let mut counts = Vec::new();
         if node.kind == NodeKind::Instance {
-            facts.push(format!("childCount={}", (self.virtual_nodes)(node)?));
+            counts.push(("childCount", (self.virtual_nodes)(node)?));
         }
         let children = self.index.child_count(&node.id);
         if self.req.depth == Some(*depth) && children > 0 {
-            facts.push(format!("omittedChildren={children}"));
+            counts.push(("omittedChildren", children));
         }
-        let (text, item) = match print::node(node, &self.shown(node), None, None) {
-            Some(line) => (commented(line, facts), None),
+        let shown = self.shown(node);
+        let (text, item) = match print::node(node, &shown, None, None) {
+            Some(line) => {
+                let facts = counts.iter().map(|(key, count)| format!("{key}={count}"));
+                (commented(line, facts.collect()), None)
+            }
             None => {
-                let item = outline_entry(node, self.req.properties.as_ref());
+                let mut item = outline_entry(node, self.req.properties.as_ref());
+                for (key, count) in counts {
+                    item[key] = count.into();
+                }
+                if node.kind == NodeKind::Instance {
+                    for key in ["componentId", "overrides"] {
+                        if let Some(value) = shown.get(key) {
+                            item[key] = value.clone();
+                        }
+                    }
+                }
                 (super::elsewhere(&node.id), Some(("nodes".to_owned(), item)))
             }
         };

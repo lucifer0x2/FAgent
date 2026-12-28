@@ -225,7 +225,7 @@ pub(super) fn is_hand(ui: &Ui, tool: Tool) -> bool {
 }
 
 /// The board's keys, while no text field and no menu has them. The zoom keys also work with
-/// Cmd/Ctrl, where egui would scale the whole shell instead.
+/// Cmd/Ctrl.
 pub(super) fn keys(ui: &Ui, tab: &mut Tab, tool: &mut Tool, aim: Area, now: f64) {
     if ui.text_edit_focused() || Popup::is_any_open(ui) {
         return;

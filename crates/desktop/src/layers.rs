@@ -2,7 +2,7 @@
 //!
 //! The rows on show are the whole state. A node is open only while its children have rows, so
 //! closing a row forgets what was open below it.
-use crate::board::Document;
+use crate::board::{Document, Node};
 use std::{collections::HashSet, sync::Arc};
 
 /// One line of the tree.
@@ -35,7 +35,7 @@ impl Layers {
         let frames = document.page(page).map_or(&[][..], |page| &page.frames);
         let frames = frames.iter().rev();
         let mut left: Vec<Row> = frames
-            .map(|frame| row(&document, &frame.id, 0, false))
+            .filter_map(|frame| Some(row(&document, document.node(&frame.id)?, 0, false)))
             .collect();
         while let Some(mut row) = left.pop() {
             // Taken out of the set: a node that a broken project lists twice opens once.
@@ -100,10 +100,10 @@ impl Layers {
         let path = document.path(selection?)?;
         let (node, around) = path.split_last()?;
         for ancestor in around {
-            let index = self.position(&ancestor.id)?;
+            let index = self.position(ancestor.id())?;
             self.open(index);
         }
-        self.position(&node.id)
+        self.position(node.id())
     }
 
     /// Takes a selection made in the tree itself: no row opens and nothing scrolls.
@@ -121,7 +121,7 @@ impl Layers {
     /// the closest node around it.
     pub fn current(&self) -> Option<usize> {
         let path = self.document.as_ref()?.path(self.selected()?)?;
-        path.iter().rev().find_map(|node| self.position(&node.id))
+        path.iter().rev().find_map(|node| self.position(node.id()))
     }
 
     pub fn parent(&self, index: usize) -> Option<usize> {
@@ -135,25 +135,26 @@ impl Layers {
 }
 
 /// A closed row.
-fn row(document: &Document, id: &str, depth: usize, hidden: bool) -> Row {
+fn row(document: &Document, node: Node<'_>, depth: usize, hidden: bool) -> Row {
     Row {
-        id: id.to_owned(),
+        id: node.id().to_owned(),
         depth,
-        expandable: !document.children(id).is_empty(),
+        expandable: document.has_children(node.id()),
         open: false,
-        hidden: hidden || document.node(id).is_some_and(|node| !node.is_visible()),
+        hidden: hidden || !node.is_visible(),
     }
 }
 
 fn children<'a>(document: &'a Document, parent: &Row) -> impl DoubleEndedIterator<Item = Row> + 'a {
     let (depth, hidden) = (parent.depth + 1, parent.hidden);
-    let ids = document.children(&parent.id).iter();
-    ids.map(move |id| row(document, id, depth, hidden))
+    let nodes = document.children(&parent.id).into_iter();
+    nodes.map(move |node| row(document, node, depth, hidden))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tab::fixture;
     use serde_json::{json, Value};
 
     /// `(id, parent, kind, visible)`, siblings in list order.
@@ -186,8 +187,7 @@ mod tests {
             json!({"id":id,"parentId":parent,"sortKey":at,"kind":kind,"props":props})
         };
         let nodes: Vec<Value> = nodes.iter().enumerate().map(node).collect();
-        let snapshot = json!({"projectId":"p","name":"P","revision":1,"nodes":nodes});
-        Arc::new(Document::parse(&snapshot.to_string()).unwrap())
+        Arc::new(fixture::document(json!({"nodes":nodes})))
     }
 
     fn layers() -> Layers {

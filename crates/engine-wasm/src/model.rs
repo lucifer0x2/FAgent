@@ -1,6 +1,7 @@
-//! Engine state that does not depend on a GPU: the accepted snapshot (parsed once per
-//! revision), verified font bytes, computed frame scenes (never serialized back to the
-//! page) and their board placement. Hit testing and bounds read the same scenes.
+//! Engine state that does not depend on a GPU: the accepted project revision (parsed once,
+//! or a view shared with a native host), verified font bytes, computed frame scenes (never
+//! serialized back to the page) and their board placement. Hit testing and bounds read the
+//! same scenes.
 //!
 //! A committed frame can be written as a persistent record (`export_record`) for the
 //! Worker's own store, and a record staged again on a later load (`import_record`) exactly
@@ -49,16 +50,17 @@ impl Model {
     /// unplaced, so nothing was drawn once the skeletons were gone.
     pub fn load_snapshot(&mut self, json: &str) -> Result<()> {
         let snapshot: Snapshot = serde_json::from_str(json)?;
-        if self
-            .accepted
-            .as_ref()
-            .is_some_and(|a| a.project_id != snapshot.project_id)
-        {
+        self.accept(Accepted::new(snapshot));
+        Ok(())
+    }
+
+    fn accept(&mut self, accepted: Accepted) {
+        let project = &accepted.project_id;
+        if (self.accepted.as_ref()).is_some_and(|a| a.project_id != *project) {
             self.frames.clear();
             self.staged.clear();
         }
-        self.accepted = Some(Accepted::new(snapshot));
-        Ok(())
+        self.accepted = Some(accepted);
     }
 
     pub fn snapshot_revision(&self) -> Option<u64> {
@@ -91,7 +93,7 @@ impl Model {
     pub fn frame_keys(&self, revision: u64, frames_json: &str) -> Result<String> {
         let accepted = self.accepted(revision)?;
         let frames: Vec<fagent_scene_wasm::FrameKeyRequest> = serde_json::from_str(frames_json)?;
-        let keys = fagent_scene_wasm::frame_keys_with(&accepted.snapshot, &frames, THEME, |id| {
+        let keys = fagent_scene_wasm::frame_keys_with(accepted.header(), &frames, THEME, |id| {
             accepted.resolved(id)
         })?;
         Ok(serde_json::to_string(&keys)?)
@@ -109,7 +111,7 @@ impl Model {
         let options = Self::options(frame_id, width, height);
         check_viewport(width, height, 1.0)?;
         let resolved = accepted.resolved(frame_id)?;
-        (self.scenes).required_fonts_resolved(&accepted.snapshot, &resolved, &options)
+        (self.scenes).required_fonts_resolved(accepted.header(), &resolved, &options)
     }
 
     /// Hash-checked by the scene engine before anything is replaced.
@@ -140,7 +142,7 @@ impl Model {
         check_viewport(width, height, 1.0)?;
         let resolved = accepted.resolved(frame_id)?;
         let (scene, diagnostics) = self.scenes.compute_with_diagnostics_resolved(
-            &accepted.snapshot,
+            accepted.header(),
             &resolved,
             &Self::options(frame_id, width, height),
         )?;

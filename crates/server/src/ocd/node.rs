@@ -45,6 +45,8 @@ pub struct Batch {
     partial: HashSet<String>,
     /// The masters each node of this source is in, itself included; none has no entry.
     around: HashMap<String, Vec<String>>,
+    /// Nothing is kept of masters any more (see `forget_masters`).
+    forgotten: bool,
     pub auto_ids: Vec<(usize, String)>,
 }
 
@@ -88,6 +90,12 @@ impl Batch {
     /// Registers `id`, created on `line` under `stack`; without one, the masters above miss a
     /// descendant this source does not name.
     fn created(&mut self, id: Option<&str>, comp: bool, line: usize, stack: &[Open]) {
+        if self.forgotten {
+            if let Some(id) = id {
+                self.ids.entry(id.to_owned()).or_insert(line);
+            }
+            return;
+        }
         // What is above an `@in` line is not above its children.
         let start = stack.iter().rposition(|open| open.within.is_some());
         let mut around: Vec<String> = Vec::new();
@@ -105,6 +113,25 @@ impl Batch {
         if !around.is_empty() {
             self.around.insert(id.to_owned(), around);
         }
+    }
+
+    /// Which descendants a master has is unknown once any nesting is wrong. Nothing is kept of
+    /// them from then on: a line may be in very many masters, and lines with an error have no
+    /// limit of their own.
+    pub fn forget_masters(&mut self) {
+        if !self.forgotten {
+            self.forgotten = true;
+            self.masters.clear();
+            self.partial.clear();
+            self.around.clear();
+        }
+    }
+
+    /// The IDs held for masters.
+    #[cfg(test)]
+    pub fn kept(&self) -> usize {
+        let lists = self.masters.values().chain(self.around.values());
+        lists.map(Vec::len).sum()
     }
 
     /// Notes that a node with descendants of its own came to stand in or beside `id`.

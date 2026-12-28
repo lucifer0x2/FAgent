@@ -79,7 +79,7 @@ pub(super) fn page(
 }
 
 /// `line` with its indentation under the open lines, and what is open after it.
-fn place(line: &Line, open: &[String]) -> (String, Vec<String>) {
+pub(super) fn place(line: &Line, open: &[String]) -> (String, Vec<String>) {
     let mut text = String::new();
     let mut nested = match &line.parent {
         None => Vec::new(),

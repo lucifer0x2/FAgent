@@ -32,6 +32,8 @@ struct Window {
     time: f64,
     /// Everything with an accessible name.
     named: Vec<(accesskit::Role, String, Rect)>,
+    /// The name of what has the focus.
+    focus: Option<String>,
     moves: Vec<WindowAction>,
 }
 
@@ -51,6 +53,7 @@ impl Window {
             reloads: Vec::new(),
             time: 0.0,
             named: Vec::new(),
+            focus: None,
             moves: Vec::new(),
         };
         window.settle();
@@ -78,13 +81,15 @@ impl Window {
                 settings: &self.settings,
                 opened: &Default::default(),
                 state: &mut self.state,
-                renderer: "",
+                memory: None,
             };
             build(ui, shell, &mut actions);
         });
         // Nothing is painted here.
         output.textures_delta.clear();
         let tree = output.platform_output.accesskit_update.unwrap();
+        let focus = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+        self.focus = focus.and_then(|(_, node)| node.label().map(str::to_owned));
         let named = tree.nodes.iter().filter_map(|(_, node)| {
             let at = node.bounds()?;
             let [x0, y0, x1, y1] = [at.x0, at.y0, at.x1, at.y1].map(|side| side as f32);
@@ -263,6 +268,38 @@ fn no_control_moves_or_zooms_the_window() {
             assert_eq!(window.moves, [], "two clicks on {name:?}");
         }
     }
+}
+
+#[test]
+fn the_tab_key_walks_over_the_tabs_and_leaves_them() {
+    let mut window = Window::open(3);
+    let mut order = Vec::new();
+    for _ in 0..40 {
+        window.pass(vec![Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        window.settle();
+        let focused = window.context.memory(|memory| memory.focused());
+        assert!(
+            focused.is_none() || window.focus.is_some(),
+            "stop {} has no name",
+            order.len() + 1
+        );
+        order.extend(focused.filter(|id| order.last() != Some(id)));
+    }
+    let mut once = order.clone();
+    once.dedup();
+    let before = once.len();
+    let once: std::collections::HashSet<_> = once.into_iter().collect();
+    assert!(
+        once.len() >= 15,
+        "it stays among {} of {before}",
+        once.len()
+    );
 }
 
 #[test]

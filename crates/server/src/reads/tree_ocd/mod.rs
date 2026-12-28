@@ -30,10 +30,11 @@ mod tests_random;
 mod tests_values;
 
 use super::{
-    animated, compact::Referenced, index::TreeIndex, pagination, viewports::Computed, ReadRequest,
+    animated, compact::Referenced, index::TreeIndex, pagination, viewports::Computed, NodeFormat,
+    ReadRequest,
 };
 use crate::error::Result;
-use fagent_storage::{Node, Snapshot};
+use fagent_storage::{Node, NodeKind, Snapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
@@ -127,7 +128,8 @@ impl<'a> Writer<'a> {
         })
     }
 
-    /// The entry at `offset` as a page item, for measuring what must fit beside it.
+    /// The entry at `offset` as a page item, for measuring what must fit beside it: no smaller
+    /// than what `page` writes for it when it is the first.
     fn item(&self, offset: usize) -> Result<Option<(String, Value)>> {
         let Some(entry) = self.entry(offset)? else {
             return Ok(None);
@@ -135,13 +137,30 @@ impl<'a> Writer<'a> {
         let Some(line) = entry.line else {
             return Ok(entry.item);
         };
-        let open = line.parent.map_or(String::new(), |parent| parent.open);
-        let item = entry.item.map_or(Value::Null, |(_, item)| item);
-        Ok(Some(("source".into(), json!([open, line.text, item]))))
+        let mut parts = vec![json!(page::place(&line, &[]).0)];
+        parts.extend(entry.item.map(|(field, item)| json!({ field: [item] })));
+        Ok(Some(("source".into(), Value::Array(parts))))
     }
 }
 
 pub(super) use outline::Outline;
+
+/// The pages this form prints above the scope and above the `masters` it needs, none for
+/// another form. A page stands there with all its props, so what they name is referenced too.
+pub(super) fn pages<'a>(
+    index: &TreeIndex<'a>,
+    scope: &Node,
+    masters: &[&Node],
+    req: &ReadRequest,
+) -> Vec<&'a Node> {
+    if !matches!(req.node_format, Some(NodeFormat::Ocd)) {
+        return Vec::new();
+    }
+    let expand = req.instances.as_deref() == Some("expand");
+    let printed = masters.iter().copied().filter(|_| !expand).chain([scope]);
+    let above = printed.filter_map(|node| index.get(node.parent_id.as_deref()?));
+    above.filter(|node| node.kind == NodeKind::Page).collect()
+}
 
 /// Turns the start of a response into this form: `source` instead of the arrays it replaces,
 /// and no echo of request fields.

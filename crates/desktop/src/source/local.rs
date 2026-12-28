@@ -1,24 +1,30 @@
 //! The in-process source: no HTTP, no SSE, no second copy of the design in storage.
-use super::{Change, Export, ProjectRef, Result, SnapshotRead, Source, SourceError};
+use super::{Change, Design, Export, ProjectRef, Result, SnapshotRead, Source, SourceError};
 use fagent_server::{
-    embed::{self, LocalViewer, ProjectChange},
+    embed::{LocalViewer, ProjectChange, ResidentMemory, ViewRead},
     AppState,
 };
 use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
 use std::time::Duration;
+
+mod reads;
+pub use reads::Reads;
 
 /// Before a project is followed again after the database could not answer.
 const RETRY: Duration = Duration::from_secs(1);
 
 pub struct LocalSource {
     viewer: LocalViewer,
+    reads: Reads,
 }
 
 impl LocalSource {
-    /// Reads through `state`; a host that replaces its `AppState` builds a new source.
-    pub fn new(state: AppState) -> Self {
+    /// Reads through `state`; a host that replaces its `AppState` builds a new source, with the
+    /// same `reads` while the storage is the same.
+    pub fn new(state: AppState, reads: Reads) -> Self {
         Self {
             viewer: LocalViewer::new(state),
+            reads,
         }
     }
 }
@@ -46,12 +52,22 @@ impl Source for LocalSource {
         etag: Option<&'a str>,
     ) -> BoxFuture<'a, Result<SnapshotRead>> {
         async move {
-            Ok(match self.viewer.snapshot(project, etag).await? {
-                embed::SnapshotRead::Unchanged => SnapshotRead::Unchanged,
-                embed::SnapshotRead::Snapshot { json, etag } => SnapshotRead::Snapshot {
-                    json: String::from_utf8(json.into())
-                        .map_err(|_| SourceError::new("INVALID_RESPONSE", "Invalid snapshot"))?,
-                    etag,
+            let reading = self.reads.enter(project).await;
+            let viewer = self.viewer.clone();
+            let (project, etag) = (project.to_owned(), etag.map(str::to_owned));
+            // On a task of its own: the read goes on when its reader is stopped, and only the
+            // end of it may let an unload through.
+            let read = tokio::spawn(async move {
+                let read = viewer.view(&project, etag.as_deref()).await;
+                drop(reading);
+                read
+            });
+            let stopped = |_| SourceError::new("INTERNAL_ERROR", "The project could not be read");
+            Ok(match read.await.map_err(stopped)?? {
+                ViewRead::Unchanged => SnapshotRead::Unchanged,
+                ViewRead::View { view, version } => SnapshotRead::Snapshot {
+                    design: Design::Shared(view),
+                    etag: version,
                 },
             })
         }
@@ -68,6 +84,8 @@ impl Source for LocalSource {
 
     fn export<'a>(&'a self, export: &'a Export) -> BoxFuture<'a, Result<Vec<u8>>> {
         async move {
+            // Nothing stops an export.
+            let _reading = self.reads.enter(&export.project).await;
             let format = export.format.extension();
             let bytes = self
                 .viewer
@@ -127,5 +145,26 @@ impl Source for LocalSource {
 
     fn workspace(&self) -> BoxStream<'static, ()> {
         self.viewer.workspace().boxed()
+    }
+
+    fn memory(&self) -> Option<ResidentMemory> {
+        Some(self.viewer.resident_memory())
+    }
+
+    fn unload<'a>(&'a self, project: &'a str) -> BoxFuture<'a, ()> {
+        async move {
+            let alone = self.reads.end(project).await;
+            let (viewer, project) = (self.viewer.clone(), project.to_owned());
+            // It frees the project, which takes a moment. Whoever stops waiting for it stops
+            // nothing: the next read still waits for `alone`.
+            let unload = tokio::task::spawn_blocking(move || {
+                viewer.unload_project(&project);
+                drop(alone);
+            });
+            if let Err(error) = unload.await {
+                eprintln!("unload: {error}");
+            }
+        }
+        .boxed()
     }
 }

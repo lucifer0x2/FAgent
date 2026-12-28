@@ -5,11 +5,12 @@ use super::{
     parts::{connect_buttons, connect_width, take_right, text, wrapped},
 };
 use crate::ui::{
+    press::Change,
     theme,
     widgets::{self, bold, regular, Button, Look},
     Action, Shell,
 };
-use egui::{pos2, vec2, Key, Rect, Sense, Ui};
+use egui::{pos2, vec2, Event, Key, Popup, Rect, Sense, Ui};
 
 const ROW: f32 = 42.0;
 const MARGIN: f32 = 16.0;
@@ -43,7 +44,7 @@ pub fn show(
     if let Some(bar) = place.bar {
         // Also keeps the pointer from the cards below.
         let id = ui.scope_id().with("settings-bar");
-        ui.interact(bar, id, Sense::click_and_drag());
+        ui.interact(bar, id, Sense::CLICK | Sense::DRAG);
         ui.painter().rect_filled(bar, 0.0, theme::BOARD);
         widgets::line(ui.painter(), bar.min, bar.width());
     }
@@ -60,23 +61,33 @@ pub fn show(
     let wide = widgets::width(ui.painter(), label, &bold(theme::TEXT, theme::INK)) + 32.0;
     let apply = take_right(&mut row, wide.ceil().max(142.0), 10.0);
     let cancel = take_right(&mut row, 94.0, 16.0);
+    // The question changes what both buttons do: the press that raised or withdrew it is no
+    // answer to what stands there now, neither as a double click nor as a key that is held.
+    let turned = form.turned;
     let mut button = Button::new(
         if confirming { "Keep tabs" } else { "Cancel" },
         Look::Outlined,
     );
+    button.id = Some("cancel");
     button.enabled = !applying;
-    let escape = !applying && ui.input(|input| input.key_pressed(Key::Escape));
+    // An open popover takes the key for itself.
+    let free = !applying && !Popup::is_any_open(ui);
+    let escape = free && ui.input(|input| input.events.iter().any(is_escape));
     let mut close = false;
-    if button.show(ui, cancel).clicked() || escape {
+    let button = button.show(ui, cancel);
+    if turned.clicked(ui, &button) || escape {
         close = !confirming;
-        form.keep_tabs();
+        if confirming {
+            form.keep_tabs();
+            form.turned = Change::now(ui);
+        }
     }
     let mut button = Button::new(label, Look::Primary);
+    button.id = Some("apply");
     button.enabled = !applying;
-    let pressed = button.show(ui, apply);
-    // The second press of a double click must not answer the question the first one raised.
-    if pressed.clicked() && !(confirming && pressed.double_clicked()) {
-        submit(form, shell, actions);
+    let button = button.show(ui, apply);
+    if turned.clicked(ui, &button) {
+        submit(ui, form, shell, actions);
     }
 
     if let Some(failure) = &form.error {
@@ -86,7 +97,7 @@ pub fn show(
         let chosen = connect_buttons(ui, &mut row, &servers);
         text(ui, row, galley);
         if let Some(port) = chosen {
-            connect(form, port, shell, actions);
+            connect(ui, form, port, shell, actions);
         }
     } else {
         if applying {
@@ -108,18 +119,39 @@ pub fn show(
     close
 }
 
-fn submit(form: &mut SettingsForm, shell: &Shell<'_>, actions: &mut Vec<Action>) {
+/// Escape went down. While it is held it only repeats itself.
+fn is_escape(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key {
+            key: Key::Escape,
+            pressed: true,
+            repeat: false,
+            ..
+        }
+    )
+}
+
+fn submit(ui: &Ui, form: &mut SettingsForm, shell: &Shell<'_>, actions: &mut Vec<Action>) {
     if let Some(sent) = form.submit(shell.settings, shell.tabs.len()) {
         actions.push(Action::Apply {
             draft: sent.draft,
             login: sent.login,
         });
+    } else if form.is_confirming() {
+        form.turned = Change::now(ui);
     }
 }
 
 /// "Connect to it": the FAgent server on this loopback port, applied at once unless tabs would
 /// close.
-pub fn connect(form: &mut SettingsForm, port: u16, shell: &Shell<'_>, actions: &mut Vec<Action>) {
+pub fn connect(
+    ui: &Ui,
+    form: &mut SettingsForm,
+    port: u16,
+    shell: &Shell<'_>,
+    actions: &mut Vec<Action>,
+) {
     form.point_at(port);
-    submit(form, shell, actions);
+    submit(ui, form, shell, actions);
 }

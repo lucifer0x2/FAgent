@@ -1,7 +1,7 @@
 //! Inspection depends only on its immutable retained job, never current storage.
 use super::*;
 use crate::{jobs::SceneRequest, state::Config};
-use fagent_storage::{Snapshot, Store};
+use fagent_storage::{SharedSnapshot, Snapshot, Store};
 
 #[tokio::test]
 async fn inspecting_retained_job_does_not_load_a_project_snapshot() {
@@ -22,8 +22,8 @@ async fn inspecting_retained_job_does_not_load_a_project_snapshot() {
     })).unwrap();
     let job = state
         .jobs
-        .enqueue(
-            snapshot,
+        .enqueue_shared(
+            SharedSnapshot::past(snapshot),
             SceneRequest {
                 frame_id: "frame".into(),
                 revision: 9,

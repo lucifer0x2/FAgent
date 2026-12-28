@@ -52,7 +52,7 @@ pub fn welcome(ui: &mut Ui, page: Rect, shell: &Shell<'_>, actions: &mut Vec<Act
     }
     let button = place([170.0, 384.0, 172.0, 44.0]);
     let Some(url) = url else {
-        if main_button(ui, button, Icon::Settings, "Open settings").clicked() {
+        if main_button(ui, button, Icon::Settings, "Open settings", None).clicked() {
             actions.push(Action::Settings(Section::Mcp));
         }
         return;
@@ -68,7 +68,7 @@ pub fn welcome(ui: &mut Ui, page: Rect, shell: &Shell<'_>, actions: &mut Vec<Act
         }
         None => "Copy MCP URL",
     };
-    let response = main_button(ui, button, Icon::ContentCopy, text);
+    let response = main_button(ui, button, Icon::ContentCopy, text, Some("copy-mcp-url"));
     if response.on_hover_text(url).clicked() {
         ui.data_mut(|data| data.insert_temp(copied, now + 2.0));
         actions.push(Action::CopyMcpUrl);
@@ -101,8 +101,14 @@ fn check(painter: &Painter, center: Pos2) {
     painter.line(points, Stroke::new(2.0, theme::OK));
 }
 
-/// The blue button with an icon.
-fn main_button(ui: &mut Ui, rect: Rect, icon: Icon, text: &str) -> egui::Response {
+/// The blue button with an icon. `id` as in [`Button`].
+fn main_button(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: Icon,
+    text: &str,
+    id: Option<&'static str>,
+) -> egui::Response {
     let shadow = Shadow {
         offset: [0, 2],
         blur: 6,
@@ -115,6 +121,7 @@ fn main_button(ui: &mut Ui, rect: Rect, icon: Icon, text: &str) -> egui::Respons
         gap: 9.0,
         size: theme::LARGE,
         radius: 10.0,
+        id,
         ..Button::new(text, Look::Primary)
     };
     button.show(ui, rect)
@@ -417,4 +424,60 @@ fn say(ui: &Ui, rect: Rect, text: &str) {
     let id = ui.scope_id().with(("text", text));
     let response = ui.interact(rect, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{service::Status, settings::Settings, ui::UiState};
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn the_copy_button_keeps_the_focus_while_it_says_copied() {
+        let context = Context::default();
+        crate::ui::install(&context);
+        let status = Status {
+            listener: Some("http://127.0.0.1:4000".into()),
+            ..Status::default()
+        };
+        let mut actions = Vec::new();
+        let mut pass = |key: Key, pressed: bool| {
+            let input = RawInput {
+                events: vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..RawInput::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                let shell = Shell {
+                    tabs: &mut [],
+                    active: None,
+                    projects: None,
+                    opened: &Default::default(),
+                    status: &status,
+                    running: true,
+                    problem: None,
+                    settings: &Settings::default(),
+                    memory: None,
+                    state: &mut UiState::default(),
+                };
+                let page = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+                welcome(ui, page, &shell, &mut actions);
+            });
+            output.textures_delta.clear();
+            context.memory(|memory| memory.focused())
+        };
+        pass(Key::Tab, true);
+        let button = pass(Key::Tab, false);
+        assert!(button.is_some());
+        pass(Key::Space, true);
+        for _ in 0..3 {
+            assert_eq!(pass(Key::Space, false), button);
+        }
+        assert!(matches!(actions[..], [Action::CopyMcpUrl]));
+    }
 }

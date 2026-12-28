@@ -113,6 +113,36 @@ async fn frames_that_take_too_long_are_pending_and_the_commit_stands() {
     assert_eq!(refused["error"]["code"], "REVISION_UNAVAILABLE");
 }
 
+/// The queue is full of what others asked for before the batch comes, so none of its frames has
+/// a place at first: the call waits for one instead of answering at once without a picture.
+#[tokio::test]
+async fn a_batch_waits_for_places_in_a_queue_that_is_full() {
+    let (_dir, s, p) = server().await;
+    // The first is computed while the queue behind it fills.
+    s.batch(&p, 0, "slow", screens(&["slow"])).await;
+    let mut brief = screens(&["brief"]);
+    brief.as_array_mut().unwrap().remove(0);
+    s.batch(&p, 1, "brief", brief).await;
+    let mut asked = 0;
+    loop {
+        asked += 1;
+        let args = json!({"projectId":p,"revision":2,"frameId":"brief","viewport":{"width":asked,"height":10}});
+        let job = s.call("render_frame", args).await;
+        if job["error"]["code"] == "QUEUE_FULL" {
+            break;
+        }
+        assert_eq!(job["status"], "pending", "{job}");
+        assert!(asked < 12);
+    }
+    let ids = ["f0", "f1", "f2"];
+    let mut operations = screens(&ids);
+    operations.as_array_mut().unwrap().remove(0);
+    let (done, image) = apply(&s, &p, 2, operations).await;
+    assert_eq!(done["preview"]["nodeIds"], json!(ids), "{done}");
+    assert!(done["preview"].get("pending").is_none(), "{done}");
+    assert!(image.is_some());
+}
+
 /// Five other renders and the first four frames fill the queue, so the last four are refused
 /// at first; they are asked for again once the frames before them are done.
 #[tokio::test]

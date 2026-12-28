@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme/motion-preview.gif" width="100%" alt="An FAgent frame playing its load animation: render tiles light up in a diagonal wave, a scan beam sweeps down and the FAGENT wordmark assembles letter by letter.">
+  <img src="docs/assets/readme/desktop-canvas.png" width="100%" alt="The FAgent desktop app: three screens of a hiking app on the canvas, the pages and layers on the left, and the inspector with the size, fill and animation of the selected frame on the right.">
 </p>
 
 <h1 align="center">FAgent</h1>
@@ -25,11 +25,12 @@
 </p>
 
 FAgent gives AI agents a real design surface. Agents create, read and edit designs through
-[MCP](https://modelcontextprotocol.io); you watch the result live in a read-only browser viewer,
-inspect any node, play its motion and share it. There is no mouse editor, chat or terminal inside
-the product: **the agent is the author, and the viewer is where you review its work.**
+[MCP](https://modelcontextprotocol.io); you watch the result live in a browser or in the native
+desktop app, inspect any node, play its motion and share it. There is no mouse editor, chat or
+terminal inside the product: **the agent is the author, and the viewer is where you review its work.**
 
-Every frame on this page was authored by an agent through FAgent's own MCP tools.
+Every frame on this page was authored by an agent through FAgent's own MCP tools. That includes the
+pictures of the desktop app: they are its design, not screenshots.
 
 ## How it works
 
@@ -47,19 +48,19 @@ Every frame on this page was authored by an agent through FAgent's own MCP tools
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/readme/viewer-frame.png" alt="The FAgent viewer showing a frame with the FAGENT wordmark over a tile grid, with the Layers panel on the left."></td>
-    <td width="50%"><img src="docs/assets/readme/viewer-inspector.png" alt="The viewer with the agent core node selected on an orbit diagram; the Inspect panel lists its authored animations and gradient fill."></td>
+    <td width="50%"><img src="docs/assets/readme/desktop-library.png" alt="The project library of the desktop app: six projects, each with a cover, its number of pages, its revision and when it was last opened."></td>
+    <td width="50%"><img src="docs/assets/readme/desktop-settings.png" alt="The settings of the desktop app: local or external server, the MCP server with its port, and SQLite or PostgreSQL."></td>
   </tr>
   <tr>
-    <td><b>Live viewer.</b> Frames render on the GPU and update as the agent commits.</td>
-    <td><b>Inspect anything.</b> Authored props sit next to the tokens and styles behind them.</td>
+    <td><b>Every project at a glance.</b> Open several in tabs; each one follows its agent live.</td>
+    <td><b>One switch for agents.</b> The desktop app runs the MCP server itself, or connects to yours.</td>
   </tr>
   <tr>
-    <td><img src="docs/assets/readme/all-pages-board.png" alt="The All pages board: an Effects page with one frame and a Motion page with three frames, each in a tinted section."></td>
-    <td><img src="docs/assets/readme/motion-orbit.gif" alt="Motion preview of an orbit diagram: tool pills circle a pulsing MCP core on counter-rotating rings."></td>
+    <td><img src="docs/assets/readme/all-pages-board.png" alt="The All pages board in the browser: an Effects page with one frame and a Motion page with three frames, each in a tinted section."></td>
+    <td><img src="docs/assets/readme/motion-preview.gif" alt="An FAgent frame playing its load animation: render tiles light up in a diagonal wave, a scan beam sweeps down and the FAGENT wordmark assembles letter by letter."></td>
   </tr>
   <tr>
-    <td><b>All pages board.</b> Every root frame of every page on one canvas.</td>
+    <td><b>All pages in the browser.</b> Every root frame of every page on one canvas.</td>
     <td><b>Motion preview.</b> Declared animations, states and links play in the browser.</td>
   </tr>
 </table>
@@ -72,12 +73,14 @@ Every frame on this page was authored by an agent through FAgent's own MCP tools
 - **Token-efficient by design** — depth-limited outlines, `find_nodes`, compact scoped context,
   inbox file imports instead of base64, and renders that omit the scene unless asked.
 - **Design-system building blocks** — color, dimension and number tokens with aliases and
-  themes, styles, components with instance overrides (sizes, layout, nested instances), interaction states, prototype links
-  and animations. [Tokens →](docs/RESOLUTION.md) · [Components →](docs/COMPONENTS.md)
+  themes, styles, components with instance overrides (sizes, layout, nested instances), interaction
+  states, prototype links and animations. [Tokens →](docs/RESOLUTION.md) · [Components →](docs/COMPONENTS.md)
 - **Built to be implemented** — `get_design_context` returns authored references beside resolved
   values, so code is written against tokens, not raw colors.
 - **GPU viewer** — one WASM engine in a Worker computes scenes with the server's Rust core and
   paints with Vello: WebGPU, then WebGL2, `vello_cpu`, Canvas2D. [Viewer →](docs/VIEWER.md)
+- **Native desktop app** (macOS, in development) — the same Rust core and Vello without a browser:
+  tabs, a project library, and storage, MCP and viewer in one process. [Desktop →](docs/DESKTOP.md)
 - **Live, linkable, shareable** — Server-Sent Events updates, **Follow agent**, deep links to any
   node, and an opt-in read-only public viewer (optional password) for projects marked `public`.
 - **Exports and fonts** — PNG/SVG from the Inspector or `export_nodes` (SVG embeds the exact
@@ -108,6 +111,18 @@ npm start
 Open the viewer at <http://127.0.0.1:3847>. Starting the server creates no demo project; your
 agent creates the first one. Build profiles, storage, Docker volumes, PostgreSQL and Kubernetes
 are covered in the [getting started guide](docs/GETTING-STARTED.md).
+
+**Desktop app** — in development, and **only for macOS for now**; Windows and Linux are neither built
+nor tested:
+
+```sh
+cargo build --release -p fagent-desktop && target/release/fagent-desktop   # docs/DESKTOP.md
+```
+
+> **Activity Monitor can show more memory than FAgent uses.** The app frees a project's memory at
+> once when the project is unloaded, but macOS keeps those pages counted for the app and gives them to
+> the next project it loads. The number can therefore stay high after you unload a project. This is
+> not a leak: the status bar shows an estimate of what the loaded projects take.
 
 ## Connect an agent
 
@@ -149,12 +164,10 @@ database remains the source of truth. On a 200k-node project (PostgreSQL, releas
 | First access to a cold project (load + full validation once) | – | **1.2–1.4 s** |
 | RAM per authored node | – | **~1.25 KB** |
 
-Since [Task41](tasks/41-node-memory-engine.md) a commit validates only the batch's delta and the nodes that depend on
-it, the whole project is validated once when it is loaded, and every latest-revision read (scoped or full) is served
-from memory; there is no separate snapshot cache. Medians on a generated fixture under moderate machine load, recorded
-in the repository; read them as orders of magnitude. Measured on `bf4beaf`, before the CodeRabbit review fixes of
-PR #5 (not rerun since). Method and the backend and viewer benchmarks:
-[Performance](docs/PERFORMANCE.md).
+A commit validates only what it changes and what depends on that, and every read of the latest
+revision comes from memory. The numbers are medians on a generated fixture under moderate load,
+measured on `bf4beaf` and not rerun since: read them as orders of magnitude. Method, and the backend
+and viewer benchmarks: [Performance](docs/PERFORMANCE.md).
 
 ## Documentation
 
@@ -166,7 +179,7 @@ PR #5 (not rerun since). Method and the backend and viewer benchmarks:
 | MCP tools, HTTP API, jobs, SSE, public viewer | [docs/SERVER.md](docs/SERVER.md) |
 | Viewer ↔ HTTP API contract and data types | [docs/CONTRACT.md](docs/CONTRACT.md) |
 | Browser viewer, Vello engine, All pages, motion preview | [docs/VIEWER.md](docs/VIEWER.md) |
-| Native desktop app (macOS, in development) | [docs/DESKTOP.md](docs/DESKTOP.md) |
+| Native desktop app (in development; macOS only for now) | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | Tokens, aliases and themes | [docs/RESOLUTION.md](docs/RESOLUTION.md) |
 | Components and instances | [docs/COMPONENTS.md](docs/COMPONENTS.md) |
 | Fonts | [docs/FONTS.md](docs/FONTS.md) |
@@ -177,10 +190,10 @@ PR #5 (not rerun since). Method and the backend and viewer benchmarks:
 ## Contributing
 
 Read [PLAN.md](PLAN.md) for the product requirements and [AGENTS.md](AGENTS.md) for the working
-rules. Enable the public-content hook with `git config core.hooksPath .githooks` and install
-[gitleaks](https://github.com/gitleaks/gitleaks) so commits are scanned for private data and
-secrets. Tests and the live E2E run are described under
-[Verification](docs/GETTING-STARTED.md#verification).
+rules. Enable the hooks with `git config core.hooksPath .githooks` and install
+[gitleaks](https://github.com/gitleaks/gitleaks): commits are then scanned for private data and
+secrets, and lose the lines AI tools add about themselves. Tests and the live E2E run are described
+under [Verification](docs/GETTING-STARTED.md#verification).
 
 ## License
 

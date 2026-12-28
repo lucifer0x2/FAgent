@@ -1,9 +1,10 @@
 //! What is unknown after some operations of a batch were skipped: everything they would have
-//! written, and everything that depends on it. The rules err towards "uncertain": a missed
-//! report costs a caller one more attempt, a false one sends it after a fault that is none.
+//! written, and everything that depends on it, down to what an applied operation did that would
+//! fail after them. The rules err towards "uncertain": a missed report costs a caller one more
+//! attempt, a false one sends it after a fault that is none.
 use crate::store::{Key, Store};
 use fagent_scene_input::validate::{alias_targets, is_missing, reference_keys};
-use fagent_scene_input::{Operation, StorageError};
+use fagent_scene_input::{Node, NodeKind, Operation, StorageError};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
@@ -23,6 +24,8 @@ pub(super) struct Uncertain {
     /// `reference_keys` of skipped tokens and styles, and of everything reported missing.
     references: HashSet<String>,
     notes: HashSet<String>,
+    /// Components of the instances that may exist besides those that do.
+    used: HashSet<String>,
     /// A token write was skipped: themes and alias paths may differ.
     tokens: bool,
     /// What failed deletes and copies have read: such an operation reads its whole subtree.
@@ -165,8 +168,8 @@ impl Uncertain {
                 ..
             } => {
                 let parent = parent_id.as_deref();
-                self.id(id)
-                    || self.notes.contains(id)
+                self.node(store, id)
+                    || self.note(store, id)
                     || index(parent)
                     || parent.is_some_and(|p| self.context(store, p))
                     || self.references(store, [props])
@@ -213,7 +216,7 @@ impl Uncertain {
             }
             Operation::UpsertStyle { style } => self.references(store, [&style.value]),
             Operation::CreateNote { id, node_id, .. } => {
-                self.notes.contains(id) || self.id(id) || self.anchor(store, node_id)
+                self.note(store, id) || self.node(store, id) || self.anchor(store, node_id)
             }
             Operation::UpdateNote { id, node_id, .. } => {
                 self.note(store, id) || node_id.as_ref().is_some_and(|n| self.anchor(store, n))
@@ -222,10 +225,10 @@ impl Uncertain {
         }
     }
 
-    /// A note's node; a virtual one also depends on the instance's master.
+    /// A note's node; a virtual one also depends on every instance and master on its path.
     fn anchor(&self, store: &Store, node: &str) -> bool {
         match node.contains('/') {
-            true => self.context(store, node.split('/').next().unwrap_or(node)),
+            true => node.split('/').any(|step| self.context(store, step)),
             false => self.node(store, node),
         }
     }
@@ -247,17 +250,91 @@ impl Uncertain {
         self.references.insert(key);
     }
 
-    /// Marks what `op`, applied on `store`, copied from something uncertain.
-    pub(super) fn applied(&mut self, store: &Store, op: &Operation) {
-        if let Operation::DuplicateSubtree { id, prefix, .. } = op {
-            if self.inside.contains(id) || self.node(store, id) {
-                self.prefixes.push(prefix.clone());
+    /// What stays uncertain of `op` when it is applied on `store`: nodes and notes that are so
+    /// only for where they are, wherever it moves or copies them, and when it deletes them. A
+    /// failed move would have saved them from a later delete.
+    pub(super) fn carried(&self, store: &Store, op: &Operation) -> Self {
+        let mut carried = Self::default();
+        match op {
+            // If it fails, an instance goes on using the component it has.
+            Operation::UpdateNode { id, props, .. } => {
+                if let Some(slot) = store.get(id).filter(|s| s.node.kind == NodeKind::Instance) {
+                    if self.context(store, id) || self.references(store, [props]) {
+                        carried.used.extend(components(&slot.node.props));
+                    }
+                }
             }
+            Operation::CreateNote { id, node_id, .. }
+            | Operation::UpdateNote {
+                id,
+                node_id: Some(node_id),
+                ..
+            } => {
+                if self.anchor(store, node_id) {
+                    carried.notes.insert(id.clone());
+                }
+            }
+            Operation::ReparentNode { id, parent_id, .. } => {
+                let uncertain = self.node(store, id);
+                if uncertain {
+                    carried.nodes.insert(id.clone());
+                }
+                if uncertain || self.inside.contains(id) {
+                    carried.placed(store, Some(parent_id));
+                }
+            }
+            Operation::DuplicateSubtree { id, prefix, .. } => {
+                if self.inside.contains(id) || self.node(store, id) {
+                    carried.prefixes.push(prefix.clone());
+                }
+            }
+            Operation::DeleteSubtree { id } => {
+                let root = store.key(id).into_iter();
+                let removed: Vec<Key> = root.flat_map(|key| store.subtree_keys(key)).collect();
+                // It may fail: for what would be in there, or for an instance elsewhere.
+                if self.node(store, id)
+                    || self.inside.contains(id)
+                    || removed.iter().any(|key| self.used(store.node(*key)))
+                {
+                    carried.changed(store, id);
+                    for key in removed {
+                        carried.gone(store, store.node(key));
+                    }
+                }
+            }
+            _ => {}
         }
+        carried
+    }
+
+    /// Marks what an operation that was applied has [`carried`](Self::carried).
+    pub(super) fn applied(&mut self, carried: Self) {
+        self.nodes.extend(carried.nodes);
+        self.inside.extend(carried.inside);
+        self.prefixes.extend(carried.prefixes);
+        self.notes.extend(carried.notes);
+        self.used.extend(carried.used);
+    }
+
+    /// Whether `node` may have an instance that is not there now.
+    fn used(&self, node: &Node) -> bool {
+        self.used.contains(&node.id)
+            || (!self.prefixes.is_empty() && node.props.get("component").is_some())
+    }
+
+    /// `node` may or may not exist, and with it the notes on it.
+    fn gone(&mut self, store: &Store, node: &Node) {
+        let id = &node.id;
+        self.nodes.insert(id.to_owned());
+        self.used.extend(components(&node.props));
+        self.notes.extend(store.res.notes_on(id).map(str::to_owned));
     }
 
     /// Marks what the skipped `op` would have written on `store`.
     pub(super) fn skip(&mut self, store: &Store, op: &Operation) {
+        if let Operation::CreateNode { props, .. } | Operation::UpdateNode { props, .. } = op {
+            self.used.extend(components(props));
+        }
         match op {
             Operation::CreateNode { id, parent_id, .. } => {
                 self.nodes.insert(id.clone());
@@ -279,7 +356,7 @@ impl Uncertain {
                 while let Some(key) = pending.pop() {
                     let slot = store.slot(key);
                     if !self.deleted.roots.contains(&slot.node.id) {
-                        self.nodes.insert(slot.node.id.clone());
+                        self.gone(store, &slot.node);
                         pending.extend(slot.children.iter());
                     }
                 }
@@ -332,6 +409,12 @@ impl Uncertain {
         let above = chain(store, parent).map(|key| store.node(key).id.clone());
         self.inside.extend(above);
     }
+}
+
+/// The components `props` name.
+fn components(props: &Value) -> impl Iterator<Item = String> {
+    let keys = reference_keys(props).into_iter();
+    keys.filter_map(|key| key.strip_prefix("component:").map(str::to_owned))
 }
 
 /// `id` (when it exists) and its ancestors, nearest first.

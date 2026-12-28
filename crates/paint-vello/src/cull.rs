@@ -24,13 +24,17 @@ pub(crate) fn own(n: &SceneNode) -> Rect {
         r = r.union(b.inflate(w, w));
     }
     if n.kind == "text" {
-        let pad = f64::from(n.font_size.max(n.line_height).max(0.0));
+        let size = f64::from(n.font_size.max(0.0));
+        let pad = size.max(f64::from(n.line_height));
+        // Letters with two marks on top are taller than the font size (Ẫ is in Noto Sans), and a
+        // tight line height leaves no room for them. No font is known here to measure them with.
+        let over = pad.max(1.5 * size);
         for l in &n.lines {
             let x = b.x0 + f64::from(l.x);
             let y = b.y0 + f64::from(l.y);
             r = r.union(Rect::new(
                 x - pad,
-                y - pad,
+                y - over,
                 x + f64::from(l.width) + pad,
                 y + 2.0 * pad,
             ));

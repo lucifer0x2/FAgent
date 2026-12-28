@@ -1,18 +1,19 @@
-//! What runs, at the bottom: `Local`, `SQLite`, `MCP on` with its address, and the renderer.
-//! Every item opens its settings section.
+//! What runs, at the bottom: `Local`, `SQLite`, `MCP on` with its address, each of which opens
+//! its settings section, and the RAM of the projects in memory (`memory`).
 use super::{
     icons::Icon,
-    layout, theme,
+    layout, memory, theme,
     widgets::{bar, bold, hit, icon, icon_button, label, regular, width},
     Action, Section, Shell,
 };
-use egui::{pos2, vec2, Align, Rect, Role, Sense, Ui};
+use egui::{pos2, vec2, Align, Rect, Response, Role, Ui};
 
 /// From the end of an item's text to the divider, and from there to the next icon.
 const BEFORE_BAR: f32 = 24.0;
 const AFTER_BAR: f32 = 17.0;
 
-pub(super) fn show(ui: &mut Ui, shell: &Shell<'_>, actions: &mut Vec<Action>) {
+/// Returns the item that opens the list of the projects in memory.
+pub(super) fn show(ui: &mut Ui, shell: &Shell<'_>, actions: &mut Vec<Action>) -> Option<Response> {
     egui::Panel::bottom("status")
         .frame(egui::Frame::NONE.fill(theme::CARD))
         .show_separator_line(false)
@@ -21,8 +22,14 @@ pub(super) fn show(ui: &mut Ui, shell: &Shell<'_>, actions: &mut Vec<Action>) {
             let rect = ui.max_rect();
             super::widgets::line(ui.painter(), rect.min, rect.width());
             let end = connection(ui, rect, shell, actions);
-            renderer(ui, rect, end, shell);
-        });
+            let item = memory::item(ui, rect, end, shell.memory);
+            let right = item
+                .as_ref()
+                .map_or(rect.right() - 20.0, |item| item.rect.left() - 16.0);
+            loading(ui, rect, (end, right), shell);
+            item
+        })
+        .inner
 }
 
 /// Returns where the items end.
@@ -96,26 +103,8 @@ fn connection(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Acti
     left
 }
 
-/// The GPU backend, and before it the frames still loading.
-fn renderer(ui: &mut Ui, rect: Rect, end: f32, shell: &Shell<'_>) {
-    let backend = shell.renderer.split_whitespace().next().unwrap_or_default();
-    let name = format!("wgpu {backend}");
-    let style = bold(theme::SMALL, theme::ICON);
-    let side = width(ui.painter(), &name, &style).max(96.0) + 1.0;
-    let line = Rect::from_min_size(
-        pos2(rect.right() - 16.0 - side, rect.top() + 9.0),
-        vec2(side, 18.0),
-    );
-    let mut left = line.left() - 23.0;
-    if left > end {
-        label(ui.painter(), line, Align::Min, &name, &style);
-        let center = pos2(left + 8.0, line.center().y);
-        icon(ui.painter(), center, Icon::Memory, 16.0, theme::MUTED);
-        let area = Rect::from_min_max(pos2(left, line.top()), line.max);
-        ui.interact(area, ui.scope_id().with("renderer"), Sense::hover())
-            .on_hover_text(shell.renderer);
-    }
-
+/// The frames still loading, up to `right`, if they fit.
+fn loading(ui: &Ui, rect: Rect, (end, right): (f32, f32), shell: &Shell<'_>) {
     let front = shell.active.and_then(|index| shell.tabs.get(index));
     let Some(tab) = front.filter(|tab| tab.remaining() > 0) else {
         return;
@@ -127,9 +116,9 @@ fn renderer(ui: &mut Ui, rect: Rect, end: f32, shell: &Shell<'_>) {
     );
     let style = regular(theme::SMALL, theme::MUTED);
     let side = width(ui.painter(), &text, &style) + 1.0;
-    left -= 24.0 + side;
+    let left = right - side;
     if left - 24.0 > end {
-        let line = Rect::from_min_size(pos2(left, line.top()), vec2(side, 18.0));
+        let line = Rect::from_min_size(pos2(left, rect.top() + 9.0), vec2(side, 18.0));
         label(ui.painter(), line, Align::Min, &text, &style);
         let spinner = Rect::from_center_size(pos2(left - 14.0, line.center().y), vec2(12.0, 12.0));
         egui::Spinner::new()

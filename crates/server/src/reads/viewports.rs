@@ -9,6 +9,7 @@ use fagent_storage::{
     read_scope::{ReadScope, ScopedSnapshot},
     NodeKind, SharedSnapshot, Snapshot,
 };
+use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -184,22 +185,28 @@ async fn jobs(
     deadline: Option<Instant>,
 ) -> Result<Vec<Value>> {
     let viewports = req.viewports.as_deref().unwrap_or_default();
-    let mut jobs = Vec::new();
+    let mut jobs = Vec::with_capacity(viewports.len());
     for viewport in viewports {
         jobs.push(enqueue(state, shared, req, frame, viewport).await?);
     }
     let Some(deadline) = deadline else {
         return Ok(jobs);
     };
-    for (viewport, job) in viewports.iter().zip(&mut jobs) {
-        let enqueue = || enqueue(state, shared, req, frame, viewport);
-        // The jobs waited for so far have left room in the queue.
-        if job["error"]["code"] == "QUEUE_FULL" {
-            *job = enqueue().await?;
-        }
-        *job = settle_until(state, deadline, job.take(), enqueue).await?;
-    }
-    Ok(jobs)
+    let settled = viewports
+        .iter()
+        .zip(jobs)
+        .map(|(viewport, mut job)| async move {
+            let enqueue = || enqueue(state, shared, req, frame, viewport);
+            loop {
+                job = settle_until(state, deadline, job, enqueue).await?;
+                let full = job["error"]["code"] == "QUEUE_FULL";
+                if !full || !state.jobs.room(deadline, state.shutting_down()).await {
+                    return Ok(job);
+                }
+                job = enqueue().await?;
+            }
+        });
+    try_join_all(settled).await
 }
 
 async fn enqueue(

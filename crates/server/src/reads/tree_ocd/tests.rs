@@ -2,7 +2,7 @@
 use super::tests_compare::{pages, same_as_objects, same_outline};
 use super::tests_fixture::{design, node, Project};
 use crate::reads::{index::TreeIndex, pagination, scoped_tree_fixture, tree_legacy, ReadRequest};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[test]
@@ -151,6 +151,36 @@ fn a_line_larger_than_the_budget_is_an_error_that_names_the_node() {
         .as_str()
         .unwrap()
         .contains("pass properties"));
+}
+
+/// The summary of what is animated takes only room the first entry of a page leaves, counted as
+/// the page writes it: each line of an instance's measured children is indented.
+#[test]
+fn an_optional_summary_never_keeps_an_entry_from_its_page() {
+    let project = Project::empty();
+    let create = |id: String, parent: &str, props: Value| node(&id, "rectangle", parent, props);
+    let size = json!({"width":5,"height":5});
+    let page = json!({"op":"create_node","id":"p","kind":"page","parentId":null,"props":{}});
+    let master = json!({"component":{"name":"m"},"width":9,"height":9});
+    let mut ops = vec![page, node("m", "frame", "p", master)];
+    ops.extend((0..100).map(|i| create(format!("c{i}"), "m", size.clone())));
+    ops.push(node("f", "frame", "p", size.clone()));
+    ops.push(node("i", "instance", "f", json!({"componentId":"m"})));
+    ops.extend((0..60).map(|i| create(format!("t{i}"), "f", size.clone())));
+    project.apply(json!(ops));
+    let still = project.snapshot();
+    let fade = json!([{"name":"fade","duration":200,"keyframes":[{"opacity":0.5}]}]);
+    let animate = |i| json!({"op":"update_node","id":format!("t{i}"),"props":{"animations":fade}});
+    project.apply((0..60).map(animate).collect());
+    let moving = project.snapshot();
+    let viewports = json!([{"width":390,"height":800},{"width":320,"height":800}]);
+    for budget in (7_000..11_000).step_by(250) {
+        let args = json!({"frameId":"f","nodeFormat":"ocd","viewports":viewports,"budget":budget});
+        // `pages` fails on the error of an entry that is too large.
+        assert!(pages(&still, &args)[0].get("animated").is_none());
+        let some = |page: &Value| !page["animated"].is_null();
+        assert!(pages(&moving, &args).iter().any(some), "{budget}");
+    }
 }
 
 /// `get_outline` lines hold the entries of the object form, in the same order.

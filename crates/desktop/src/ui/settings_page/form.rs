@@ -1,11 +1,13 @@
 //! What the settings page holds until Apply: a copy of the settings, the fields as typed, and
 //! where Apply is. No drawing.
+use super::secrets::Secrets;
 use crate::{
     backend::Test,
     login,
     paths::{self, abbreviate, expand},
     settings::{Draft, Engine, Mode, Settings},
     source::parse_origin,
+    ui::press::Change,
 };
 use std::{
     path::{Path, PathBuf},
@@ -24,6 +26,8 @@ pub struct SettingsForm {
     pub(super) settings: Settings,
     pub(super) port: String,
     pub(super) data_root: String,
+    /// The folder that was picked or saved, and `data_root` as it was written for it.
+    written: Option<(String, PathBuf)>,
     /// The database URL as typed; the saved one is shown without its password.
     pub(super) postgres_url: String,
     /// The numbers of [`LIMITS`] as typed.
@@ -31,6 +35,7 @@ pub struct SettingsForm {
     pub(super) limits_open: bool,
     pub(super) viewer_password: String,
     pub(super) password_shown: bool,
+    pub(super) secrets: Secrets,
     login: login::State,
     pub(super) launch_at_login: bool,
     /// The section to scroll to once.
@@ -41,7 +46,12 @@ pub struct SettingsForm {
     /// When "Copy MCP URL" was pressed, in egui's time.
     pub(super) copied: Option<f64>,
     phase: Phase,
+    /// The question about the open tabs last came or went by a press.
+    pub(super) turned: Change,
     pub(super) error: Option<Failure>,
+    /// The last answer of [`Draft::switches`] and what it was about. It looks both folders up on
+    /// their disk, and the page asks in every pass.
+    switches: Option<(Draft, Settings, bool)>,
     home: Option<PathBuf>,
     default_root: Option<PathBuf>,
 }
@@ -115,11 +125,12 @@ impl SettingsForm {
         home: Option<PathBuf>,
         default_root: Option<PathBuf>,
     ) -> Self {
-        let root = settings.data_root.as_ref().or(default_root.as_ref());
+        let root = settings.data_root.clone().or(default_root.clone());
         let postgres = &settings.postgres;
-        Self {
+        let mut form = Self {
             port: settings.mcp.port.to_string(),
-            data_root: root.map_or_else(String::new, |root| abbreviate(root, home.as_deref())),
+            data_root: String::new(),
+            written: None,
             postgres_url: postgres.url.clone(),
             limits: [
                 postgres.pool_size as u64,
@@ -132,22 +143,38 @@ impl SettingsForm {
             limits_open: false,
             viewer_password: String::new(),
             password_shown: false,
+            secrets: Secrets::default(),
             launch_at_login: login == login::State::On,
             login,
             settings: settings.clone(),
-            scroll: Some(section),
+            scroll: None,
             port_test: Tested::No,
             database_test: Tested::No,
             external_test: Tested::No,
             copied: None,
             phase: Phase::Editing,
+            turned: Change::default(),
             error: None,
+            switches: None,
             home,
             default_root,
+        };
+        if let Some(root) = root {
+            form.write_folder(&root);
         }
+        form.focus(section);
+        form
     }
 
+    /// Goes to a section, in the mode that has it.
     pub fn focus(&mut self, section: Section) {
+        if section != Section::Connection && self.settings.mode != Mode::Local {
+            if self.is_applying() {
+                // What was sent stays on the page until its answer.
+                return;
+            }
+            self.settings.mode = Mode::Local;
+        }
         self.scroll = Some(section);
     }
 
@@ -175,6 +202,12 @@ impl SettingsForm {
         self.error = Some(Failure { text, servers });
     }
 
+    /// The Apply of an earlier page is still on its way: this one shares its answer, and nothing
+    /// can be typed into it before.
+    pub fn wait(&mut self) {
+        self.phase = Phase::Applying;
+    }
+
     pub fn is_applying(&self) -> bool {
         matches!(self.phase, Phase::Applying)
     }
@@ -185,13 +218,27 @@ impl SettingsForm {
 
     /// The folder picked in the system's dialog.
     pub fn choose_folder(&mut self, folder: &Path) {
-        self.data_root = abbreviate(folder, self.home.as_deref());
+        self.write_folder(folder);
         self.database_test = Tested::No;
+    }
+
+    fn write_folder(&mut self, folder: &Path) {
+        self.data_root = abbreviate(folder, self.home.as_deref());
+        self.written = Some((self.data_root.clone(), folder.into()));
+    }
+
+    /// The folder on the page. While its text is not edited it is the one it was written for: a
+    /// text does not show every name, and one that is typed is trimmed.
+    fn root(&self) -> PathBuf {
+        match &self.written {
+            Some((text, folder)) if *text == self.data_root => folder.clone(),
+            _ => expand(&self.data_root, self.home.as_deref()),
+        }
     }
 
     /// Where the folder dialog starts.
     pub(super) fn folder(&self) -> PathBuf {
-        let typed = expand(&self.data_root, self.home.as_deref());
+        let typed = self.root();
         match &self.default_root {
             Some(root) if !typed.is_absolute() => root.clone(),
             _ => typed,
@@ -265,7 +312,7 @@ impl SettingsForm {
 
     /// The default folder stays unsaved, so it keeps following `FAGENT_DATA_ROOT`.
     fn data_root(&self) -> Result<Option<PathBuf>, String> {
-        let typed = expand(&self.data_root, self.home.as_deref());
+        let typed = self.root();
         if typed.as_os_str().is_empty() || self.default_root.as_ref() == Some(&typed) {
             Ok(None)
         } else if typed.is_absolute() {
@@ -308,7 +355,9 @@ impl SettingsForm {
             }
         };
         let agreed = matches!(&self.phase, Phase::Confirming(asked) if *asked == draft);
-        if tabs > 0 && !agreed && draft.switches(saved) {
+        // The folders may have changed on their disk since the page was drawn.
+        self.switches = None;
+        if tabs > 0 && !agreed && self.switches(&draft, saved) {
             self.phase = Phase::Confirming(draft);
             return None;
         }
@@ -316,6 +365,17 @@ impl SettingsForm {
         let login = (self.launch_at_login != (self.login == login::State::On))
             .then_some(self.launch_at_login);
         Some(Submission { draft, login })
+    }
+
+    fn switches(&mut self, draft: &Draft, saved: &Settings) -> bool {
+        match &self.switches {
+            Some((about, over, switches)) if about == draft && over == saved => *switches,
+            _ => {
+                let switches = draft.switches(saved);
+                self.switches = Some((draft.clone(), saved.clone(), switches));
+                switches
+            }
+        }
     }
 
     /// Withdraws the question about the open tabs.
@@ -336,7 +396,8 @@ impl SettingsForm {
         if self.is_applying() {
             return "Applying the changes…".into();
         }
-        let Some(draft) = draft.filter(|draft| tabs > 0 && draft.switches(saved)) else {
+        let closing = draft.filter(|draft| tabs > 0 && self.switches(draft, saved));
+        let Some(draft) = closing else {
             let tray = if cfg!(target_os = "macos") {
                 "menu bar"
             } else {

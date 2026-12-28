@@ -19,12 +19,12 @@ pub struct MemoryStats {
     pub admission_micros: u64,
     /// Projects dropped by `evict`.
     pub evictions: u64,
+    /// Passes of the TTL and the byte budget over all projects.
+    pub sweeps: u64,
     /// Projects dropped by the TTL.
     pub expired: u64,
     /// Projects dropped by the byte budget.
     pub over_budget: u64,
-    /// Projects dropped to compact the ids of deleted nodes.
-    pub sparse: u64,
     /// Batches kept.
     pub commits: u64,
     /// Prepared batches dropped without commit.
@@ -42,9 +42,9 @@ pub(crate) struct Stats {
     pub(crate) admission_failures: AtomicU64,
     pub(crate) admission_micros: AtomicU64,
     pub(crate) evictions: AtomicU64,
+    pub(crate) sweeps: AtomicU64,
     pub(crate) expired: AtomicU64,
     pub(crate) over_budget: AtomicU64,
-    pub(crate) sparse: AtomicU64,
     pub(crate) commits: AtomicU64,
     pub(crate) rollbacks: AtomicU64,
     pub(crate) rejected: AtomicU64,
@@ -65,9 +65,9 @@ impl Stats {
             admission_failures: get(&self.admission_failures),
             admission_micros: get(&self.admission_micros),
             evictions: get(&self.evictions),
+            sweeps: get(&self.sweeps),
             expired: get(&self.expired),
             over_budget: get(&self.over_budget),
-            sparse: get(&self.sparse),
             commits: get(&self.commits),
             rollbacks: get(&self.rollbacks),
             rejected: get(&self.rejected),

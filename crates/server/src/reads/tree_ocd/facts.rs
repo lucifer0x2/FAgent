@@ -188,11 +188,16 @@ impl Writer<'_> {
                 ));
             }
         }
-        if states::requested(self.source.req) {
-            let states = states::differing(&resolved.props, &node.kind);
-            facts.extend(states.map(|s| format!("resolvedStates={}", text_escape::json(&s))));
-        }
+        let states = self.states(node);
+        facts.extend(states.map(|s| format!("resolvedStates={}", text_escape::json(&s))));
         facts
+    }
+
+    fn states(&self, node: &Node) -> Option<Value> {
+        let resolved = self.source.resolved.get(node.id.as_str())?;
+        states::requested(self.source.req)
+            .then(|| states::differing(&resolved.props, &node.kind))
+            .flatten()
     }
 
     /// One comment line under a reference instance for each virtual child with a measurement.
@@ -221,7 +226,7 @@ impl Writer<'_> {
         }
     }
 
-    /// The object form of a node that OCD cannot say.
+    /// The object form of a node that OCD cannot say, with all that would follow its line.
     fn json(&self, placed: &Placed) -> Value {
         let node = placed.node;
         let mut value = json!(node);
@@ -236,6 +241,15 @@ impl Writer<'_> {
                 props.remove("effectiveTheme");
             }
             value["resolvedProps"] = compact::resolved_props(true, &node.props, props);
+        }
+        if let Some(states) = self.states(node) {
+            value["resolvedStates"] = states;
+        }
+        if placed.omitted > 0 {
+            value["omittedChildren"] = json!(placed.omitted);
+        }
+        if let Some(computed) = self.source.computed.filter(|_| !placed.definition) {
+            value["computedBounds"] = json!(computed.bounds.get(&node.id));
         }
         value
     }

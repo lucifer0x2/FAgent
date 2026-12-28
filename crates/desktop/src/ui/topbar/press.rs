@@ -10,7 +10,7 @@ pub fn title_bar(ui: &Ui, rect: Rect, actions: &mut Vec<Action>) {
         return;
     }
     let id = ui.scope_id().with("title-bar");
-    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let response = ui.interact(rect, id, Sense::CLICK | Sense::DRAG);
     if ui.input(|input| input.pointer.primary_clicked()) {
         // egui counts clicks by place and time only: the first of two may have closed the tab
         // that was here.

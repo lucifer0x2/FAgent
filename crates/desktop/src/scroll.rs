@@ -398,10 +398,12 @@ mod tests {
 
     #[test]
     fn momentum_goes_on_the_way_the_fingers_left() {
+        const SHIFTED: Vec2 = vec2(-1.0, 0.0);
+        const STRAIGHT: Vec2 = vec2(0.0, -1.0);
         // Shift is let go with the fingers, before the system carries on, and pressed later.
         for (fingers, later, way) in [
-            (SHIFT, Modifiers::NONE, vec2(-1.0, 0.0)),
-            (Modifiers::NONE, SHIFT, vec2(0.0, -1.0)),
+            (SHIFT, Modifiers::NONE, SHIFTED),
+            (Modifiers::NONE, SHIFT, STRAIGHT),
         ] {
             let mut list = List::new(true);
             list.frame_with(&[(Start, Fingers, 0.0), (Move, Fingers, 30.0)], fingers);
@@ -413,11 +415,8 @@ mod tests {
             }
             list.frame_with(&[(End, Momentum, 0.0)], later);
             list.frame_with(&[(Start, Fingers, 5.0)], later);
-            assert_ne!(
-                list.pan * way,
-                way * 5.0,
-                "the next gesture goes by the key"
-            );
+            let next = if later.shift { SHIFTED } else { STRAIGHT };
+            assert_eq!(list.pan, next * 5.0, "the next gesture goes by the key");
         }
     }
 

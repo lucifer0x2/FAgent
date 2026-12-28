@@ -7,7 +7,8 @@
 //! point leaves the previous configuration running and saved.
 use crate::settings::DEFAULT_PORT;
 use crate::source::{
-    is_same_listener, parse_origin, LocalSource, RemoteInfo, RemoteSource, Source, SourceError,
+    is_same_listener, parse_origin, LocalSource, Reads, RemoteInfo, RemoteSource, Source,
+    SourceError,
 };
 use fagent_server::{
     embed::{
@@ -103,14 +104,28 @@ impl DatabaseTarget {
         })
     }
 
-    /// The storage `self` opened also serves `next`. A SQLite root compares by the directory
-    /// it names, because this process holds its lock under every spelling.
+    /// The storage `self` opened also serves `next`. A root compares by the directory it names:
+    /// this process holds the lock of a SQLite one under every spelling.
     fn serves(&self, next: &Self) -> bool {
+        let same = |a: &Path, b: &Path| {
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        };
         match (self, next) {
-            (Self::Sqlite { root: a }, Self::Sqlite { root: b }) => {
-                a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
-            }
-            _ => self == next,
+            (Self::Sqlite { root: a }, Self::Sqlite { root: b }) => same(a, b),
+            (
+                Self::Postgres { config, root },
+                Self::Postgres {
+                    config: next_config,
+                    root: next_root,
+                },
+            ) => config == next_config && same(root, next_root),
+            _ => false,
+        }
+    }
+
+    fn root(&self) -> &Path {
+        match self {
+            Self::Sqlite { root } | Self::Postgres { root, .. } => root,
         }
     }
 
@@ -196,9 +211,13 @@ pub struct Status {
 }
 
 impl Status {
+    pub fn is_running(&self) -> bool {
+        !self.mode.is_empty() && self.mode != NOT_CONNECTED
+    }
+
     /// `Local · SQLite · MCP On 127.0.0.1:3847`, for the tray.
     pub fn line(&self) -> String {
-        if self.mode.is_empty() {
+        if !self.is_running() {
             return NOT_CONNECTED.into();
         }
         let mut line = self.mode.clone();
@@ -223,8 +242,12 @@ impl Status {
 
 struct Local {
     database: DatabaseTarget,
+    /// The folder of a SQLite database, wherever it is by now.
+    folder: Option<Folder>,
     options: StorageOptions,
     storage: Storage,
+    /// Of every source over `storage`.
+    reads: Reads,
     state: AppState,
     listener: Option<ServerHandle>,
     /// The socket `listener` serves. The next configuration can serve it too, so a port that
@@ -325,7 +348,10 @@ impl Service {
     pub fn source(&self) -> Option<Arc<dyn Source>> {
         match &self.active {
             Active::None => None,
-            Active::Local(local) => Some(Arc::new(LocalSource::new(local.state.clone()))),
+            Active::Local(local) => {
+                let (state, reads) = (local.state.clone(), local.reads.clone());
+                Some(Arc::new(LocalSource::new(state, reads)))
+            }
             Active::Remote(remote) => Some(Arc::new(remote.source.clone())),
         }
     }
@@ -378,11 +404,32 @@ impl Service {
         Ok(self.install(prepared).await)
     }
 
-    /// Gets `target` ready to run beside what runs now.
+    /// The user has moved the folder of the running database to where `target` is. The database
+    /// cannot read there any more, but still has it locked.
+    pub fn has_moved_to(&self, target: &Target) -> bool {
+        let Target::Local { database, .. } = target else {
+            return false;
+        };
+        match (&self.active, database) {
+            (Active::Local(local), DatabaseTarget::Sqlite { root }) => {
+                let same = local.folder.is_some() && local.folder == folder(root);
+                same && !local.database.serves(database)
+            }
+            _ => false,
+        }
+    }
+
+    /// Gets `target` ready to run beside what runs now. Only a database whose folder
+    /// [has moved](Self::has_moved_to) there is closed for it; a caller drops its sources first.
     pub async fn prepare(&mut self, target: Target) -> Result<Prepared, ApplyError> {
+        let moved = self.has_moved_to(&target);
         let change = match target {
             Target::External { url, password } => self.connect(url, password).await?,
             Target::Local { database, mcp } => {
+                if moved {
+                    self.close().await;
+                    released(database.root()).await;
+                }
                 self.configure().await?;
                 match &self.active {
                     Active::Local(local) if local.database.serves(&database) => {
@@ -416,11 +463,18 @@ impl Service {
                     port,
                     mcp,
                 } = *opened;
-                let (state, listener, socket) = self.serve(storage.clone(), port);
+                let new = |config| AppState::new(storage.clone(), config);
+                let (state, listener, socket) = self.serve(new, port);
+                let folder = match &database {
+                    DatabaseTarget::Sqlite { root } => folder(root),
+                    DatabaseTarget::Postgres { .. } => None,
+                };
                 self.active = Active::Local(Box::new(Local {
                     database,
+                    folder,
                     options,
                     storage,
+                    reads: Reads::default(),
                     state,
                     listener,
                     socket,
@@ -507,7 +561,15 @@ impl Service {
                 })
             }
             Some(error) => Err(ApplyError::Database(error.message.clone())),
-            None => Err(ApplyError::Database(error.to_string())),
+            None => Err(ApplyError::Database(match options {
+                StorageOptions::Sqlite { .. } => error.to_string(),
+                // Its own text names the variable `fagent-server` reads.
+                StorageOptions::Postgres { .. } => {
+                    "PostgreSQL could not be opened. Check the connection URL and access to the \
+                     database"
+                        .into()
+                }
+            })),
         }
     }
 
@@ -524,7 +586,9 @@ impl Service {
             unreachable!("only a local configuration restarts");
         };
         retire(local.listener.take(), &local.state).await;
-        (local.state, local.listener, local.socket) = self.serve(local.storage.clone(), port);
+        // An agent's call that was still running commits all the same: the tabs hear of it.
+        let next = |config| AppState::replacing(&local.state, config);
+        (local.state, local.listener, local.socket) = self.serve(next, port);
         local.mcp = mcp;
         self.active = Active::Local(local);
     }
@@ -544,17 +608,17 @@ impl Service {
         Ok(())
     }
 
-    /// A new `AppState` over `storage`, serving `port` when there is one.
+    /// The `state` for the configuration, serving `port` when there is one.
     fn serve(
         &self,
-        storage: Storage,
+        state: impl FnOnce(Config) -> AppState,
         port: Option<Port>,
     ) -> (AppState, Option<ServerHandle>, Option<TcpListener>) {
         let address = port.as_ref().and_then(|port| port.socket.local_addr().ok());
         let mut config = self.config.clone().expect("prepared before it is served");
         let number = address.map_or(0, |address| address.port());
         config.base_url = format!("http://127.0.0.1:{number}");
-        let state = AppState::new(storage, config);
+        let state = state(config);
         let (handle, socket) = port
             .map(|port| {
                 let handle = ServerHandle::serve(port.listener, state.clone());
@@ -594,6 +658,21 @@ async fn retire(listener: Option<ServerHandle>, state: &AppState) {
     state.stop_jobs(JOBS_GRACE).await;
 }
 
+/// Tells a folder from every other one, also after it was moved within its disk.
+type Folder = (u64, u64);
+
+#[cfg(unix)]
+fn folder(root: &Path) -> Option<Folder> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = root.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn folder(_: &Path) -> Option<Folder> {
+    None
+}
+
 /// Waits until this process's own lock on `root` is gone, within [`RELEASE_WAIT`]. It is not
 /// a retry on somebody else's lock: that one is reported at the next open.
 async fn released(root: &Path) {
@@ -620,5 +699,38 @@ fn host(url: &str) -> String {
             _ => url.to_string(),
         },
         Err(_) => "?".into(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The settings page asks about open tabs by the same rule (`Draft::switches`).
+    #[test]
+    fn a_folder_written_differently_is_the_same_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, link) = (dir.path().join("root"), dir.path().join("link"));
+        std::fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let postgres = |url: &str, root: &Path| DatabaseTarget::Postgres {
+            config: PostgresTarget {
+                url: url.into(),
+                schema: "s".into(),
+                pool_size: 1,
+                connect_timeout: Duration::ZERO,
+                statement_timeout: Duration::ZERO,
+                lock_timeout: Duration::ZERO,
+                operation_timeout: Duration::ZERO,
+            },
+            root: root.into(),
+        };
+        let sqlite = |root: &Path| DatabaseTarget::Sqlite { root: root.into() };
+        let one = postgres("postgresql://one/fagent", &root);
+        assert!(sqlite(&root).serves(&sqlite(&link)));
+        assert!(one.serves(&postgres("postgresql://one/fagent", &link)));
+        assert!(!one.serves(&postgres("postgresql://two/fagent", &root)));
+        assert!(!one.serves(&postgres("postgresql://one/fagent", dir.path())));
+        assert!(!one.serves(&sqlite(&root)) && !sqlite(&root).serves(&one));
     }
 }

@@ -29,7 +29,10 @@ pub fn operations(lines: Vec<Read>, issues: &mut Issues) -> Compiled {
         }
         expansion.line(line);
     }
-    expansion.close(0);
+    // Of a source that is too long the lines under an open `@in` may not have been read.
+    if !expansion.full() {
+        expansion.close(0);
+    }
     expansion.out.auto_ids = expansion.batch.auto_ids;
     expansion.out
 }
@@ -78,6 +81,7 @@ impl<'a> Expansion<'a> {
     fn line(&mut self, line: Read) {
         let at = (line.line, line.depth * 2 + 1);
         self.nest(line.depth, at, line.statement.is_some());
+        self.check_nesting();
         let mut cut = line.cut;
         self.previous = Some(None);
         match line.statement {
@@ -119,6 +123,12 @@ impl<'a> Expansion<'a> {
         // a million of them.
         if depth > node::depth(&self.stack) {
             self.stack.push(Open::unknown(depth - 1));
+        }
+    }
+
+    fn check_nesting(&mut self) {
+        if self.issues.nesting {
+            self.batch.forget_masters();
         }
     }
 
@@ -191,19 +201,18 @@ impl<'a> Expansion<'a> {
     }
 
     fn node(&mut self, mut node: NodeStmt, cut: &mut bool, at: (usize, usize)) {
-        let (issues, batch) = (&mut *self.issues, &self.batch);
         settle(
             &mut node,
             |n| &mut n.parts,
             cut,
-            issues,
+            self.issues,
             |n| no_null(node::without_text_sizes(n), &[]),
         );
         let placed = node::placement(&node, self.stack.last());
-        let placed = placed.map_err(|error| issues.add(error, *cut)).is_ok();
-        // Which descendants a master has is unknown once any nesting is wrong.
-        let unknown = Batch::default();
-        let batch = if issues.nesting { &unknown } else { batch };
+        let placed = placed.map_err(|error| self.issues.add(error, *cut));
+        let placed = placed.is_ok();
+        self.check_nesting();
+        let (issues, batch) = (&mut *self.issues, &self.batch);
         let written = settle(
             &mut node,
             |n| &mut n.parts,
@@ -211,13 +220,17 @@ impl<'a> Expansion<'a> {
             issues,
             |n| node::read(n, batch),
         );
-        let unused = node::unused(&node, &self.batch);
+        let unused = node::unused(&node, batch);
         let unused = unused.map_err(|error| issues.add(error, *cut)).is_ok();
         if let Some(written) = written.filter(|_| placed && unused) {
             match node::create(&node, written, &mut self.stack, &mut self.batch) {
                 Ok(op) => return self.emit(op, at),
                 Err(error) => self.issues.add(error, *cut),
             }
+        }
+        // `frame#cardw=10`: where the ID ends is not known.
+        if node.id.as_ref().is_some_and(|id| value::id(id).is_err()) {
+            self.issues.unread.insert(at.0);
         }
         node::recover(Some(&node), at.0, &mut self.stack, &mut self.batch);
     }
@@ -253,6 +266,35 @@ fn within(d: &DirectiveStmt) -> Result<(String, Token)> {
 mod tests {
     use super::super::{lexer, parser};
     use super::*;
+
+    /// Every line under `@in` is in all the masters around it, and one with a mistake writes no
+    /// operation that would count toward the limit: what is known of masters stops growing once
+    /// the nesting is wrong, since nothing asks for it any more.
+    #[test]
+    fn wrong_nesting_ends_what_is_kept_of_masters() {
+        let mut source = String::from("page#p\n");
+        for n in 0..100 {
+            source += &format!("{}comp#c{n} 1x1\n", "  ".repeat(n + 1));
+        }
+        source += "@in c99\n";
+        let before = kept(&source);
+        assert!(before > 100, "{before}");
+        for n in 0..1_000 {
+            source += &format!("  page#q{n}\n");
+        }
+        assert_eq!(kept(&source), 0);
+        // Also when the lines before were wrong already.
+        assert_eq!(kept(&format!("\tpage#t\n{source}")), 0);
+    }
+
+    fn kept(source: &str) -> usize {
+        let mut issues = Issues::default();
+        let lines = lexer::lines(source, &mut issues).into_iter();
+        let read: Vec<_> = lines.map(|line| parser::read(line, &mut issues)).collect();
+        let mut expansion = Expansion::new(&mut issues);
+        read.into_iter().for_each(|line| expansion.line(line));
+        expansion.batch.kept()
+    }
 
     /// A jump to the right opens the parent of its line, not every level between.
     #[test]

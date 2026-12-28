@@ -1,7 +1,9 @@
 //! The two directories the app uses, its own config dir and the shared data root, and how the
 //! settings page writes paths.
 use std::{
-    env, io,
+    env,
+    ffi::OsString,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -10,8 +12,8 @@ pub const CONFIG_DIR_ENV: &str = "FAGENT_DESKTOP_CONFIG_DIR";
 
 /// `FAGENT_DESKTOP_CONFIG_DIR`, else the OS config directory of FAgent.
 pub fn config_dir() -> io::Result<PathBuf> {
-    if let Some(dir) = env::var_os(CONFIG_DIR_ENV).filter(|dir| !dir.is_empty()) {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = chosen(env::var_os(CONFIG_DIR_ENV)) {
+        return Ok(dir);
     }
     directories::ProjectDirs::from("", "", "FAgent")
         .map(|dirs| dirs.config_dir().to_path_buf())
@@ -21,15 +23,17 @@ pub fn config_dir() -> io::Result<PathBuf> {
 /// A run for a test or a measurement: it must not touch the user's keychain or login items, and
 /// nobody is there to close a dialog.
 pub fn is_isolated() -> bool {
-    env::var_os(CONFIG_DIR_ENV).is_some()
+    chosen(env::var_os(CONFIG_DIR_ENV)).is_some()
+}
+
+/// The path an environment variable names. An empty one is as good as none.
+fn chosen(value: Option<OsString>) -> Option<PathBuf> {
+    value.filter(|path| !path.is_empty()).map(PathBuf::from)
 }
 
 /// The data root `fagent-server` uses by default: `FAGENT_DATA_ROOT`, else `~/.fagent`.
 pub fn default_data_root() -> Option<PathBuf> {
-    env::var_os("FAGENT_DATA_ROOT")
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".fagent")))
+    chosen(env::var_os("FAGENT_DATA_ROOT")).or_else(|| home().map(|home| home.join(".fagent")))
 }
 
 pub fn home() -> Option<PathBuf> {
@@ -63,6 +67,14 @@ pub fn expand(text: &str, home: Option<&Path>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With an empty variable the app would take the user's own files for those of a test.
+    #[test]
+    fn an_empty_variable_chooses_no_directory() {
+        assert_eq!(chosen(Some("".into())), None);
+        assert_eq!(chosen(None), None);
+        assert_eq!(chosen(Some("dir".into())), Some("dir".into()));
+    }
 
     #[test]
     fn the_home_directory_is_a_tilde_both_ways() {

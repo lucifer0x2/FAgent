@@ -2,7 +2,7 @@
 //! until Apply, and a failed Apply leaves what runs as it is.
 //!
 //! `form` holds the copy, `connection`, `database` and `startup` are the cards, `footer` has
-//! Cancel and Apply, and `parts` what the cards share.
+//! Cancel and Apply, `parts` what the cards share, and `secrets` forgets typed passwords.
 use super::{theme, widgets::bold, Action, Shell};
 use egui::{pos2, text::LayoutJob, vec2, Align, Rect, ScrollArea, Sense, Ui};
 
@@ -11,7 +11,10 @@ mod database;
 mod footer;
 mod form;
 mod parts;
+mod secrets;
 mod startup;
+#[cfg(test)]
+mod tests;
 
 pub use form::{Section, SettingsForm};
 

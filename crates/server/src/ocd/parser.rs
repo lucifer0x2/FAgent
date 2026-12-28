@@ -134,6 +134,9 @@ pub fn read(line: Line, issues: &mut Issues) -> Read {
             Err(error) => issues.add(error, read.cut),
         }
     }
+    if read.statement.is_none() {
+        issues.unread.insert(read.line);
+    }
     read
 }
 

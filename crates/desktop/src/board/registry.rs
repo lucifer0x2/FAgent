@@ -1,69 +1,47 @@
 //! What the references in a node's properties name: the project's tokens, styles and fonts.
-use serde::Deserialize;
+use fagent_storage::{Font, Snapshot, Style, Token};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// The longest alias chain storage accepts.
 const MAX_ALIASES: usize = 32;
 
-#[derive(Debug, Default)]
 pub struct Registry {
-    tokens: HashMap<String, Token>,
-    styles: HashMap<String, Style>,
-    fonts: HashMap<String, Font>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Token {
-    id: String,
-    pub name: String,
-    value: Value,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Style {
-    id: String,
-    pub name: String,
-    /// `fill` (a color or gradient) or `text` (an object of text properties).
-    pub kind: String,
-    pub value: Value,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Font {
-    id: String,
-    pub family: String,
-    pub weight: u16,
-    /// `normal` or `italic`.
-    pub style: String,
+    /// The project's resources, without its nodes.
+    header: Arc<Snapshot>,
+    /// Places in the lists of `header`, by ID.
+    tokens: HashMap<String, usize>,
+    styles: HashMap<String, usize>,
+    fonts: HashMap<String, usize>,
 }
 
 impl Registry {
-    pub fn new(tokens: Vec<Token>, styles: Vec<Style>, fonts: Vec<Font>) -> Self {
+    pub fn new(header: Arc<Snapshot>) -> Self {
         Self {
-            tokens: tokens.into_iter().map(|t| (t.id.clone(), t)).collect(),
-            styles: styles.into_iter().map(|s| (s.id.clone(), s)).collect(),
-            fonts: fonts.into_iter().map(|f| (f.id.clone(), f)).collect(),
+            tokens: places(&header.tokens, |token| &token.id),
+            styles: places(&header.styles, |style| &style.id),
+            fonts: places(&header.fonts, |font| &font.id),
+            header,
         }
     }
 
     pub fn token(&self, id: &str) -> Option<&Token> {
-        self.tokens.get(id)
+        Some(&self.header.tokens[*self.tokens.get(id)?])
     }
 
     pub fn style(&self, id: &str) -> Option<&Style> {
-        self.styles.get(id)
+        Some(&self.header.styles[*self.styles.get(id)?])
     }
 
     pub fn font(&self, id: &str) -> Option<&Font> {
-        self.fonts.get(id)
+        Some(&self.header.fonts[*self.fonts.get(id)?])
     }
 
     /// The literal a token has under `theme`, through its aliases (`docs/RESOLUTION.md`).
     pub fn literal(&self, token: &str, theme: &str) -> Option<&Value> {
         let mut id = token;
         for _ in 0..=MAX_ALIASES {
-            let value = &self.tokens.get(id)?.value;
+            let value = &self.token(id)?.value;
             let themed = value.get("themes").and_then(|themes| themes.get(theme));
             let value = themed.or_else(|| value.get("default")).unwrap_or(value);
             match value.get("aliasId").and_then(Value::as_str) {
@@ -75,32 +53,30 @@ impl Registry {
     }
 }
 
+fn places<T>(list: &[T], id: impl Fn(&T) -> &String) -> HashMap<String, usize> {
+    let places = list.iter().enumerate();
+    places.map(|(at, item)| (id(item).clone(), at)).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use crate::tab::fixture;
+    use serde_json::{json, Value};
 
     #[test]
     fn a_token_resolves_through_aliases_under_its_theme() {
-        let token = |id: &str, value: Value| Token {
-            id: id.into(),
-            name: id.into(),
-            value,
-        };
-        let registry = Registry::new(
-            vec![
-                token("ink", json!("#111111")),
-                token("paper", json!("#ffffff")),
-                token(
-                    "text",
-                    json!({"default":{"aliasId":"ink"},"themes":{"dark":{"aliasId":"paper"}}}),
-                ),
-                token("title", json!({"aliasId":"text"})),
-                token("loop", json!({"aliasId":"loop"})),
-            ],
-            Vec::new(),
-            Vec::new(),
-        );
+        let token = |id: &str, value: Value| json!({"id":id,"name":id,"value":value});
+        let document = fixture::document(json!({"tokens":[
+            token("ink", json!("#111111")),
+            token("paper", json!("#ffffff")),
+            token(
+                "text",
+                json!({"default":{"aliasId":"ink"},"themes":{"dark":{"aliasId":"paper"}}}),
+            ),
+            token("title", json!({"aliasId":"text"})),
+            token("loop", json!({"aliasId":"loop"})),
+        ]}));
+        let registry = document.registry();
         assert_eq!(registry.literal("title", "default").unwrap(), "#111111");
         assert_eq!(registry.literal("title", "dark").unwrap(), "#ffffff");
         assert_eq!(registry.literal("title", "unknown").unwrap(), "#111111");

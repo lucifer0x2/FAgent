@@ -1,7 +1,8 @@
 # Native desktop app (Task 47)
 
 `fagent-desktop` (`crates/desktop`) is the FAgent viewer as a native app, with an optional MCP
-server in the same process. Status (2026-12-24): phases 0–4 are built and checked on macOS, with
+server in the same process. **Only macOS is supported for now**: Windows and Linux are neither built
+nor tested (see "Not done yet"). Status (2026-12-24): phases 0–4 are built and checked on macOS, with
 a shell that follows the owner's design; phase 5 (memory comparison with the browser viewer) and
 the items under "Not done yet" are open. Design, cases C0–C5 and acceptance criteria:
 [`tasks/47-native-desktop-app.md`](../tasks/47-native-desktop-app.md).
@@ -35,14 +36,16 @@ environment variables:
 - **One process per SQLite root.** The app and `fagent-server` share `~/.fagent`, and SQLite's
   `.instance.lock` lets one of them open it. If a server has the root, the app says so and offers
   to connect to it; while the app has it, `fagent-server` fails with `DATA_ROOT_LOCKED`. The
-  app's own MCP switch replaces running `fagent-server` on that root.
+  app's own MCP switch replaces running `fagent-server` on that root. A root that was moved while
+  the app has it open can be chosen at its new place.
 - **Changing MCP or its port** restarts the server part over the same storage: tabs stay open and
   continue from their last revision. **Changing the database or mode** closes the tabs, after a
   confirmation.
 - **Apply** gets the new configuration ready beside the old one, saves the settings and the
   password, and only then switches. If any step fails, also a denied keychain or a settings file
   that cannot be written, the old connection, its tabs and the saved settings stay. An MCP port
-  that does not change stays open during a switch.
+  that does not change stays open during a switch. A launch that still waits for its server ends
+  for an Apply, and begins again if that fails.
 - **PostgreSQL is yours to manage.** Apply opens it as `fagent-server` does (it creates the
   runtime schema when missing); only "Test connection" is read-only. Commits made by other
   servers on the same database appear when a tab reloads, not live: a click on "Live" in the top
@@ -51,8 +54,13 @@ environment variables:
   forward to a `127.0.0.1` URL or through its public viewer (with its password). Without live
   updates the top bar offers Reload, and the project list is read again whenever the library
   comes to the front. The app's own MCP address is refused, because External mode would close it.
-- **A server or database that cannot answer for a moment** (busy, restarting) loses nothing: tabs
-  try again by themselves, and so do single fonts and images, three times within a few seconds.
+  A server that takes the connection has 15 s to say what it is.
+- **A server or database that cannot answer for a moment** (busy, restarting, also when a proxy
+  answers in its place) loses nothing: tabs try again by themselves, and so do single fonts and
+  images, three times within a few seconds.
+- **Downloads** from an external server take as long as a slow link needs; one has failed after 60 s
+  of silence. The app reads at most 256 MiB for a snapshot, 64 MiB for a font or an exported file,
+  24 MiB for an image, 4 MiB for any other answer, and 100 pages of the project list.
 
 ## Window, tabs and tray
 
@@ -84,10 +92,10 @@ title bar.
 - **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
   stop and the arrow keys walk them. Every tab keeps its own scroll position and whether the card
   is put away. A token or style shows its name and copies its value: colors
-  as `#RRGGBB` or `#RRGGBBAA`, gradients as text. The name of an instance's component is a link that
-  opens the component's page and selects it. What an instance changes is told in the words of the
-  other sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its
-  JSON.
+  as `#RRGGBB` or `#RRGGBBAA`, gradients as text. A number with more than two decimals is
+  shown rounded and copied whole. The name of an instance's component is a link that opens the
+  component's page and selects it. What an instance changes is told in the words of the other
+  sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its JSON.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
   feature. The hand is not one of them: `src/ui/hand.rs` draws the outline of Font Awesome's
@@ -106,14 +114,33 @@ title bar.
   viewer, so there the link only names the node for an agent.
 - **PNG and SVG** export through the server's own export code; the backend is the one the build
   uses for exports.
+- **The status bar** says what runs: mode, database and MCP, each of which opens its settings
+  section, and at the right the RAM of all projects in node memory (`src/ui/memory.rs`). A click on
+  it lists them, the largest first, with a square button that unloads one: at once, or after a
+  question that names the tabs that close with it. Nothing below the question reacts until it is
+  answered, Cmd/Ctrl + W included, and it goes away by itself when the project or its last tab does.
+  Amounts are node memory's estimate in whole MB, 1 at least, and from 1024 MB on in GB with one
+  decimal. The total is the sum of the amounts as shown (`src/memory.rs`), so the rows always add up
+  to it; it can be off by half a MB for each project below 1 GB, a little more for tiny ones, by a
+  twentieth of a GB for each larger one, and by as much again once it is in GB itself. With an
+  external server the item is absent: the projects are in that server's memory.
+- **An unloaded project stays out** until somebody asks for it: a tab, or an agent, whose next call
+  loads it without a word. The library alone does not: the card shows the cover on disk, also an
+  older one or none, until the project has a newer revision or is opened.
 - **The library** shows up to three frames of a project's first page. Pictures are made one at a
   time in the background; projects over 48 MB, or whose frames take over 5 s, keep a drawn cover.
+  One that took too long, or lacks a font or image that could not be read, is not kept on disk: the
+  next launch tries again. After a failure the app waits 15 s, then longer each time, up to 10
+  minutes.
 
 Closing the window hides it: the process, the MCP port and every tab stay. Changes that arrive
 meanwhile are computed when the window is shown again, only for the frames that changed. Quit is
 in the tray menu and the app menu; it stops the port, releases the storage and saves the open
-tabs for the next launch. A second launch brings the running window to the front. An app that
-cannot start, for example because `desktop.json` is damaged, says why in a dialog.
+tabs for the next launch. It gives an export that is still running 2 s, and an Apply as long for
+each step: one that still waits then, for the keychain's answer for example, was not made. A
+second launch brings the running window to the front, unless it is one with `--hidden`; while the
+app quits, it waits for that and starts. An app that cannot start, for example because
+`desktop.json` is damaged, says why in a dialog.
 
 The icon in the menu bar or tray is the `#` of the FAgent mark in a rounded frame, drawn at two
 pixels per point with every straight edge on a whole pixel (`src/tray/mark.rs`).
@@ -137,14 +164,35 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
 
 - `source`: the `Source` trait. `LocalSource` calls `fagent_server::embed::LocalViewer` (no HTTP,
   one `NodeMemory` for MCP and viewer); `RemoteSource` speaks the documented HTTP API and SSE.
+- One copy of a project: `board::Document` and the engine's `Model` read the same immutable
+  `ReadView`. In local mode it is the one node memory publishes, so an open tab adds only its pages
+  and drawn frames, and the next revision shares every node that did not change. With an external
+  server the app builds one view from the JSON it gets. Neither the idle time nor the memory budget
+  drops a project whose current view is held: that would free nothing, and the next MCP read would
+  load a second copy. Its 60 minutes start when the last tab lets go, and are checked once a
+  minute, with MCP on or off. An asset or font import, or unloading the project, still drops it;
+  the tab then keeps its copy until it reads the next revision or closes. The loader lets the
+  resolved nodes of a frame go once the frame is computed; its digest is kept for the revision.
 - `service`: opens, restarts and switches configurations; `backend`: the tokio thread that owns it
-  and follows open projects. The UI thread never waits for I/O.
+  and follows open projects. The UI thread waits for no server, database or keychain. It does read
+  and write small files of its own, and the settings page looks both data folders up on their disk
+  when it is edited while tabs are open.
+- **Unloading** closes the tabs, ends what follows the project, and only then drops it from node
+  memory (`Core::unload`, `Worker::unload`). Stopping a follower or a cover does not stop its read,
+  which would load the project again: `source/local/reads.rs` counts the reads on their way, the
+  unload waits for them and later ones wait for the unload. Opening the project meanwhile calls the
+  unload off.
+- **The amounts** come from `backend/memory.rs`: after an event that can change them (a snapshot, a
+  commit, a cover, an export, an unload), every second while the list is open, else every 15 s, and
+  never while the window is hidden. A message is sent only when what is on screen would look
+  different, so an idle app stays idle.
 - `tab`, `board`: one project without GPU or window types. The loader computes frames on the UI
   thread for at most 8 ms per redraw (4 ms while the board moves), reusing every frame whose
   content digest is unchanged. New frames and their images enter the model together, at most every
   100 ms while more are on their way, and the board is drawn whole when they do. In between the
   model is exactly what the board shows, so a pan can add strips to it. A reload, or a connection
-  that comes back, asks again for images that failed, without computing anything. The
+  that comes back, asks again for images that failed, without computing anything. Images that the
+  latest revision uses on no page are freed on the GPU; those of pages that were left stay. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
   `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
@@ -312,8 +360,7 @@ phase 5 comparison.
   [native zoom options](research/native-zoom-options.md)), but the UI thread still waits for them,
   then schedules and submits the frame. Options A and C wait for the owner.
 - **Phase 5**: memory for C0/C1/C2 with 1 and 5 tabs against `fagent-server` with the browser
-  viewer on one fixture, and whether a typed shared snapshot is worth it. The snapshot is parsed
-  twice today (document and engine).
+  viewer on one fixture.
 - **By hand on macOS**: tray menu clicks, Cmd+Q and logout saving the session, Vietnamese Telex in
   the settings fields, a real keychain entry.
 - **Launch at login**: not on Windows (the switch says so). The login item was checked as a file,

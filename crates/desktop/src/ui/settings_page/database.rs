@@ -75,7 +75,7 @@ pub fn show(
     }
     let owners = owners(form, shell).to_vec();
     if let Some(port) = answer_row(ui, &mut card, &form.database_test, &owners) {
-        footer::connect(form, port, shell, actions);
+        footer::connect(ui, form, port, shell, actions);
     }
     if postgres {
         card.space(10.0);
@@ -114,7 +114,8 @@ fn url(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
         hint: "postgresql://user:password@host/database",
         ..Field::default()
     };
-    let changed = field(ui, row, "Connection URL", &mut form.postgres_url, hint).changed();
+    let url = field(ui, row, "Connection URL", &mut form.postgres_url, hint);
+    form.secrets.hold(&url);
     card.space(8.0);
     note(
         ui,
@@ -123,7 +124,7 @@ fn url(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
          servers make in this database appear when a tab reloads, not live.",
     );
     card.space(16.0);
-    changed
+    url.changed()
 }
 
 /// The limits behind a header that opens them. Returns true when one was edited.

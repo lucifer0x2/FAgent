@@ -1,7 +1,7 @@
 //! `props.animations` (docs/SERVER-OPERATIONS.md, "Declared animations") as rows.
 use super::{
     sheet::Row,
-    value::{decimal, words, Shown, Values},
+    value::{decimal, only, rounded, words, Shown, Values},
 };
 use crate::board::Document;
 use serde_json::{json, Map, Value};
@@ -24,7 +24,31 @@ const TRACKS: [(&str, &str, f64); 5] = [
     ("rotate", "Rotate", 0.0),
 ];
 
-/// `None` when the value is not a list of animations.
+/// What an animation and a keyframe may say.
+const KEYS: [&str; 10] = [
+    "name",
+    "on",
+    "triggerNodeId",
+    "duration",
+    "delay",
+    "easing",
+    "iterations",
+    "direction",
+    "fillMode",
+    "keyframes",
+];
+const FRAME_KEYS: [&str; 8] = [
+    "offset",
+    "easing",
+    "fill",
+    "opacity",
+    "translateX",
+    "translateY",
+    "scale",
+    "rotate",
+];
+
+/// `None` when the value is not a list of animations, or says something that is not known here.
 pub fn motions(
     value: &Value,
     props: &Map<String, Value>,
@@ -44,6 +68,10 @@ fn motion(
     let text = |key: &str| animation.get(key).and_then(Value::as_str);
     let name = text("name")?;
     let frames = animation.get("keyframes")?.as_array()?;
+    only(animation.as_object()?, &KEYS)?;
+    for frame in frames {
+        only(frame.as_object()?, &FRAME_KEYS)?;
+    }
     let mut rows = Vec::new();
     let mut row = |label: &str, value: Option<Shown>| {
         rows.extend(value.map(|value| Row::value(label, value)));
@@ -180,7 +208,7 @@ fn repeat(value: &Value) -> Option<Shown> {
     }
     let count = value.as_f64()?;
     let times = if count == 1.0 { "time" } else { "times" };
-    Some(format!("{} {times}", decimal(count)).into())
+    Some(rounded(count, &format!(" {times}")))
 }
 
 #[cfg(test)]
@@ -188,7 +216,7 @@ mod tests {
     use super::*;
 
     fn read(animations: Value, props: Value) -> Vec<Motion> {
-        let document = Document::default();
+        let document = crate::tab::fixture::document(serde_json::json!({}));
         let values = Values {
             registry: document.registry(),
             theme: "default",

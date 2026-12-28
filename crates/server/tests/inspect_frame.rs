@@ -154,6 +154,7 @@ async fn one_call_says_what_render_poll_and_inspect_said() {
     let job = s.call("render_frame", frame(&p, 1, json!({}))).await;
     assert_eq!(job["jobId"], first["jobId"]);
     assert_eq!(job["imageUrl"], first["imageUrl"]);
+    assert!(first.get("image").is_none(), "{}", first["image"]);
     let by_job = json!({"projectId":p,"jobId":job["jobId"],"sceneKey":job["sceneKey"]});
     let old = pages(&s, by_job).await;
     assert_eq!((old.len(), one.len()), (2, 2));
@@ -248,6 +249,8 @@ async fn a_scene_is_reused_at_any_scale_and_never_across_scenes() {
     let seen = settled(&s, frame(&p, 1, json!({}))).await;
     assert_eq!(seen["jobId"], large["jobId"]);
     assert_eq!(seen["sceneKey"], large["sceneKey"]);
+    // The rows are in frame pixels, its picture is not.
+    assert_eq!(seen["image"], json!({"width":200,"height":210}));
     // A frame that is all in its own theme says so once, not on every row.
     let night = json!({"frameId":"night","viewport":{"width":81,"height":40}});
     let night = settled(&s, frame(&p, 1, night)).await;

@@ -384,6 +384,113 @@ fn many_parts_on_one_spot_look_alike() {
     }
 }
 
+/// Many parts that are faint by the opacity of their node, or of one around it, round in the same
+/// direction as those that are by their fill.
+#[test]
+fn faint_nodes_on_one_spot_add_up() {
+    let mut resources = resources();
+    let spot = |i: usize| {
+        [
+            60.0 - i as f32,
+            60.0 - i as f32,
+            40.0 + 2.0 * i as f32,
+            30.0,
+        ]
+    };
+    let text = json!({"fill": "#8d22ca", "fontId": "noto", "fontSize": 60, "lineHeight": 70,
+        "opacity": 0.01, "lines": [{"text": "MMM", "x": 0, "y": 40, "width": 100}]});
+    let image = json!({"assetId": "white", "fit": "fill", "opacity": 0.01});
+    let fill = json!({"fill": "#8d22ca", "opacity": 0.01});
+    let stroke = json!({"fill": "transparent", "opacity": 0.01, "stroke": {"align": "inside",
+        "color": ["#8d22ca", "#8d22ca", "#8d22ca", "#8d22ca"], "width": [9, 9, 9, 9]}});
+    let kinds = [
+        ("rectangle", fill.clone()),
+        ("rectangle", stroke),
+        ("text", text),
+        ("image", image),
+    ];
+    let mut designs: Vec<(String, Vec<Value>)> = Vec::new();
+    for (kind, look) in kinds {
+        let one = |i: usize| node(&format!("n{i}"), Some("card"), kind, spot(i), look.clone());
+        designs.push((format!("{kind} {look}"), (0..30).map(one).collect()));
+    }
+    // It goes on to the only child, without a layer.
+    let inherited = (0..30).flat_map(|i| {
+        let group = json!({"fill": "transparent", "opacity": 0.01});
+        let (id, inner) = (format!("g{i}"), json!({"fill": "#8d22ca"}));
+        [
+            node(&id, Some("card"), "frame", spot(i), group),
+            node(&format!("n{i}"), Some(&id), "rectangle", spot(i), inner),
+        ]
+    });
+    designs.push(("inherited".into(), inherited.collect()));
+    for (name, parts) in designs {
+        let look = json!({"fill": "#583b01", "clip": true});
+        let mut nodes = vec![node(
+            "card",
+            None,
+            "frame",
+            [20.0, 20.0, 200.0, 120.0],
+            look,
+        )];
+        nodes.extend(parts);
+        let bar = json!({"fill": "#2456d6"});
+        nodes.push(child("bar", [180.0, 120.0, 80.0, 10.0], bar));
+        let pair = pair(nodes, Affine::IDENTITY, &mut resources);
+        assert!(most(&pair) <= 8, "{name}: {}", most(&pair));
+    }
+}
+
+/// Radii that are the same but for a rounding error, until the spread makes more of it.
+#[test]
+fn a_shadow_that_is_computed_stays_so_whatever_its_spread() {
+    for radius in [8.0, 8.0005, 8.0009, 8.01] {
+        for (scale, spread) in [(0.7, 40), (1.0, 12), (1.0, 40), (1.4, 40)] {
+            let shadow = json!({"x": 0, "y": 30, "blur": 24, "spread": spread,
+                "color": "#00000022"});
+            let look = json!({"fill": "#ffffff", "radius": [8, radius, 8, 8],
+                "shadow": [shadow]});
+            let bounds = [80.0, 60.0, 80.0, 60.0];
+            let nodes = vec![card(0.0), child("s", bounds, look)];
+            let camera = Affine::translate((0.3, 0.3)) * Affine::scale(scale);
+            let pair = pair(nodes, camera, &mut Resources::new());
+            assert!(
+                most(&pair) <= 8,
+                "{radius}, {scale}, {spread}: {}",
+                most(&pair)
+            );
+        }
+    }
+}
+
+/// How far a computed shadow is off counts where it is, in whatever order they are listed.
+#[test]
+fn the_order_of_shadows_does_not_change_what_needs_a_layer() {
+    let small = json!({"x": 0, "y": 0, "blur": 2, "spread": 0, "color": "#0000001a"});
+    let mut kept = 0;
+    for (blur, alpha) in [(24, "33"), (24, "66"), (40, "80"), (60, "4d")] {
+        for gap in [2.0, 6.0, 12.0, 20.0] {
+            let large = json!({"x": 0, "y": 8, "blur": blur, "spread": 0,
+                "color": format!("#000000{alpha}")});
+            let layers = [[&small, &large], [&large, &small]].map(|shadows| {
+                let look = json!({"fill": "#ffffff", "shadow": shadows});
+                let over = json!({"fill": "#00000080"});
+                let nodes = vec![
+                    card(0.0),
+                    child("s", [60.0, 60.0, 80.0, 80.0 - gap], look),
+                    child("o", [40.0, 120.0, 120.0, 60.0], over),
+                ];
+                let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
+                assert!(most(&pair) <= 8, "{}", most(&pair));
+                pair.direct.layers
+            });
+            assert_eq!(layers[0], layers[1], "{blur}, {alpha}, {gap}");
+            kept += layers[0];
+        }
+    }
+    println!("layers for two shadows: {kept}");
+}
+
 /// The label of a missing image is wider than the image, and reaches into the next part of a view.
 #[test]
 fn labels_of_what_is_missing_are_whole_in_every_part() {

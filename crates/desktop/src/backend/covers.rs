@@ -6,12 +6,17 @@ use crate::{
     board::ResourceKind,
     covers::{
         cache::{Cache, Key},
-        picture::{Sketch, Start, Step},
+        picture::{Sketch, Start, Step, MAX_COMPUTE},
         Cover, Request,
     },
     source::{SnapshotRead, Source, SourceError},
 };
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{
     sync::Semaphore,
     task::{spawn_blocking, JoinHandle},
@@ -25,6 +30,11 @@ pub(super) struct Covers {
     /// Held by every blocking step, also of a stopped job: two never compute at once.
     slot: Arc<Semaphore>,
     job: Option<JoinHandle<()>>,
+    /// The projects the user unloaded, with the revision each left RAM at once that is known. The
+    /// window can only guess it, from a list that may be older.
+    left: HashMap<String, Arc<OnceLock<u64>>>,
+    /// [`MAX_COMPUTE`], shorter in tests.
+    max_compute: Duration,
 }
 
 impl Drop for Covers {
@@ -39,6 +49,8 @@ impl Covers {
             cache: Cache::new(config_dir),
             slot: Arc::new(Semaphore::new(1)),
             job: None,
+            left: HashMap::new(),
+            max_compute: MAX_COMPUTE,
         }
     }
 
@@ -48,15 +60,19 @@ impl Covers {
         &mut self,
         source: Arc<dyn Source>,
         connection: &str,
-        request: Request,
+        mut request: Request,
         notify: Notify,
     ) {
         self.stop();
+        if let Some(left) = self.left.get(&request.project) {
+            request.kept_only |= left.get().is_none_or(|at| request.revision <= *at);
+        }
         let job = Job {
             source,
             key: Key::new(connection, &request.project),
             cache: self.cache.clone(),
             slot: self.slot.clone(),
+            max_compute: self.max_compute,
             request,
             notify,
         };
@@ -68,6 +84,24 @@ impl Covers {
             job.abort();
         }
     }
+
+    /// The user unloads `project`: until it is opened, only a commit from after it has left makes
+    /// a cover that loads it. The caller sets the revision it left at.
+    pub(super) fn unloaded(&mut self, project: &str) -> Arc<OnceLock<u64>> {
+        let left = Arc::default();
+        self.left.insert(project.to_owned(), Arc::clone(&left));
+        left
+    }
+
+    pub(super) fn opened(&mut self, project: &str) {
+        self.left.remove(project);
+    }
+
+    /// Another database or server: nothing here belongs to it.
+    pub(super) fn clear(&mut self) {
+        self.stop();
+        self.left.clear();
+    }
 }
 
 struct Job {
@@ -75,6 +109,7 @@ struct Job {
     key: Key,
     cache: Cache,
     slot: Arc<Semaphore>,
+    max_compute: Duration,
     request: Request,
     notify: Notify,
 }
@@ -90,7 +125,7 @@ impl Job {
         });
         let cover = made
             .inspect_err(|error| eprintln!("cover of {}: {error}", self.request.project))
-            .ok();
+            .unwrap_or_default();
         self.send(cover, true);
     }
 
@@ -102,36 +137,51 @@ impl Job {
         });
     }
 
-    async fn make(&self) -> Result<Cover, SourceError> {
+    /// `None` when there is no cover on disk and none may be drawn.
+    async fn make(&self) -> Result<Option<Cover>, SourceError> {
         let (cache, key) = (self.cache.clone(), self.key.clone());
-        if let Some(cover) = self.step(move || cache.read(&key)).await? {
+        let kept = self.step(move || cache.read(&key)).await?;
+        if self.request.kept_only {
+            return Ok(kept);
+        }
+        if let Some(cover) = kept {
             if cover.revision == self.request.revision {
-                return Ok(cover);
+                return Ok(Some(cover));
             }
             if self.request.shown != Some(cover.revision) {
                 self.send(Some(cover), false);
             }
         }
-        let cover = self.draw().await?;
+        let (cover, lasting) = self.draw().await?;
+        if !lasting {
+            return Ok(Some(cover));
+        }
         let (cache, key) = (self.cache.clone(), self.key.clone());
         self.step(move || {
             if let Err(error) = cache.write(&key, &cover) {
                 eprintln!("covers: {error}");
             }
-            cover
+            Some(cover)
         })
         .await
     }
 
-    async fn draw(&self) -> Result<Cover, SourceError> {
+    /// The cover, and whether the revision always has this one: not when it lacks a font or image
+    /// that could not be read, or when it took too long. On disk such a cover would stay until the
+    /// next commit, also after what was missing is back or the machine is no longer busy.
+    async fn draw(&self) -> Result<(Cover, bool), SourceError> {
         let project = &self.request.project;
-        let SnapshotRead::Snapshot { json, .. } = self.source.snapshot(project, None).await? else {
+        let SnapshotRead::Snapshot { design, .. } = self.source.snapshot(project, None).await?
+        else {
             return Err(SourceError::new("INVALID_RESPONSE", "No snapshot was sent"));
         };
-        let mut sketch = match self.step(move || Sketch::start(&json)).await?? {
-            Start::Done(cover) => return Ok(cover),
+        let max_compute = self.max_compute;
+        let start = self.step(move || Sketch::start(design, max_compute));
+        let mut sketch = match start.await?? {
+            Start::Done(cover) => return Ok((cover, true)),
             Start::Sketch(sketch) => sketch,
         };
+        let mut complete = true;
         loop {
             let step;
             (sketch, step) = self
@@ -142,7 +192,7 @@ impl Job {
                 .await?;
             let wanted = match step {
                 Step::Ready => break,
-                Step::TooSlow => return Ok(sketch.skip()),
+                Step::TooSlow => return Ok((sketch.skip(), false)),
                 Step::Fetch(wanted) => wanted,
             };
             for (resource, media) in wanted {
@@ -151,10 +201,11 @@ impl Job {
                     ResourceKind::Image => self.source.asset(project, &resource.id).await,
                 };
                 let bytes = match bytes {
-                    // Not drawn without it: the cover would be kept for this revision.
+                    // Asked for again soon, and not drawn without it until then.
                     Err(error) if error.is_temporary() => return Err(error),
                     bytes => bytes.ok(),
                 };
+                complete &= bytes.is_some();
                 sketch = self
                     .step(move || {
                         match resource.kind {
@@ -171,7 +222,8 @@ impl Job {
                     .await?;
             }
         }
-        self.step(move || sketch.finish()).await
+        let cover = self.step(move || sketch.finish()).await?;
+        Ok((cover, complete))
     }
 
     /// Runs `work` on a blocking thread, one step of any job at a time.
@@ -190,3 +242,6 @@ impl Job {
         .map_err(|_| stopped())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -109,6 +109,18 @@ impl StorageBackend for SqliteBackend {
         self.store.root.memory.stats()
     }
 
+    fn resident_memory(&self) -> crate::ResidentMemory {
+        self.store.root.memory.resident_memory()
+    }
+
+    fn unload_project(&self, project_id: &str) -> bool {
+        self.store.root.memory.evict(project_id)
+    }
+
+    fn expire_memory(&self) {
+        self.store.root.memory.expire()
+    }
+
     fn memory_read_failed(&self) {
         self.store.root.memory.read_failed()
     }
@@ -118,6 +130,16 @@ impl StorageBackend for SqliteBackend {
         project: &str,
     ) -> Result<(Arc<Snapshot>, Option<SnapshotCacheIdentity>)> {
         self.store.root.memory.full_read(
+            || self.snapshot_cache_identity(project),
+            || self.database_snapshot(project),
+        )
+    }
+
+    fn latest_view(
+        &self,
+        project: &str,
+    ) -> Result<(Arc<crate::ReadView>, Option<SnapshotCacheIdentity>)> {
+        self.store.root.memory.view_read(
             || self.snapshot_cache_identity(project),
             || self.database_snapshot(project),
         )

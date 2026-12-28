@@ -4,119 +4,27 @@
 mod support;
 
 use fagent_desktop::{
-    backend::{Backend, Message, Notify},
+    backend::Message,
     core::Core,
     lod::Preset,
     secrets::{MemorySecrets, SecretStore},
     service::ApplyError,
     session::Session,
     settings::{Draft, Mode, Settings},
-    ui::{self, Action, Export, ExportFormat, Pick, Problem, Section},
+    ui::{Action, Export, ExportFormat, Pick, Problem, Section},
 };
 use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc, Mutex,
+        Arc,
     },
     time::{Duration, Instant},
 };
-use support::{free_port, service, started, Mcp};
-
-struct App {
-    core: Core,
-    context: egui::Context,
-    messages: mpsc::Receiver<Message>,
-}
-
-impl App {
-    /// `known`: ports looked at when the root is locked.
-    fn launch(config: &Path, settings: Option<Settings>, known: Vec<u16>) -> Self {
-        Self::launch_with(config, settings, known, Arc::new(MemorySecrets::default()))
-    }
-
-    fn launch_with(
-        config: &Path,
-        settings: Option<Settings>,
-        known: Vec<u16>,
-        secrets: Arc<dyn SecretStore>,
-    ) -> Self {
-        let (sender, messages) = mpsc::channel();
-        let sender = Mutex::new(sender);
-        let notify: Notify = Arc::new(move |message| {
-            let _ = sender.lock().unwrap().send(message);
-        });
-        let service = service().with_known_ports(known);
-        let backend = Backend::spawn(service, secrets, config.into(), notify).unwrap();
-        let settings = settings.unwrap_or_else(|| Settings::load(config).unwrap());
-        let context = egui::Context::default();
-        ui::install(&context);
-        Self {
-            core: Core::new(backend, config.into(), settings),
-            context,
-            messages,
-        }
-    }
-
-    fn until(&mut self, what: &str, done: impl Fn(&Core) -> bool) {
-        let started = Instant::now();
-        while !done(&self.core) {
-            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(20)) {
-                self.core.receive(message, None);
-            }
-            self.core.load();
-        }
-    }
-
-    /// Clicks at a point of a 1440 × 900 window and returns what the shell asks for.
-    fn click(&mut self, x: f32, y: f32) -> Vec<Action> {
-        let pos = egui::pos2(x, y);
-        let press = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let mut actions = Vec::new();
-        for event in [egui::Event::PointerMoved(pos), press(true), press(false)] {
-            let size = egui::vec2(1440.0, 900.0);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events: vec![event],
-                ..Default::default()
-            };
-            let output = self.context.run_ui(input, |ui| {
-                self.core.build(ui, "none", &mut actions);
-            });
-            // Nothing is drawn here.
-            output.drop_without_applying_deltas();
-        }
-        actions
-    }
-
-    fn open_first(&mut self) {
-        self.until(
-            "the project is listed",
-            |core| matches!(core.projects(), Some(Ok(projects)) if !projects.is_empty()),
-        );
-        let Some(Ok(projects)) = self.core.projects() else {
-            unreachable!()
-        };
-        let project = projects[0].clone();
-        self.core.act(Action::Open(project), None);
-        self.until("its board is loaded", |core| {
-            core.tabs[0].document().is_some() && core.tabs[0].remaining() == 0
-        });
-    }
-}
-
-fn on(root: &Path) -> Option<Settings> {
-    Some(Settings {
-        data_root: Some(root.to_path_buf()),
-        ..Settings::default()
-    })
-}
+use support::{
+    app::{on, App},
+    free_port, started, Mcp,
+};
 
 #[test]
 fn a_locked_root_connects_to_its_owner_and_the_next_launch_goes_back_there() {
@@ -201,14 +109,16 @@ fn the_level_of_detail_is_saved_without_touching_what_runs() {
     assert_eq!(app.core.settings.detail, Preset::Fast);
     let saved = Settings::load(config.path()).unwrap();
     assert_eq!(saved, app.core.settings);
-    let quiet = Duration::from_millis(200);
-    assert!(
-        !matches!(
-            app.messages.recv_timeout(quiet),
-            Ok(Message::Applied { .. })
-        ),
-        "nothing was applied again"
-    );
+    // The project list and the memory are on their way from the launch.
+    let settled = Instant::now() + Duration::from_millis(500);
+    while let Some(left) = settled.checked_duration_since(Instant::now()) {
+        let Ok(message) = app.messages.recv_timeout(left) else {
+            break;
+        };
+        let applied = matches!(message, Message::Applied { .. });
+        assert!(!applied, "nothing was applied again");
+        app.core.receive(message, None);
+    }
     assert_eq!(app.core.status, status);
     app.core.quit();
 }
@@ -452,6 +362,241 @@ fn quit_does_not_wait_for_a_server_that_does_not_answer() {
     assert!(quit < Duration::from_secs(5), "{quit:?}");
 }
 
+/// A port forward whose far end is gone takes the connection, too.
+#[test]
+fn an_apply_does_not_wait_for_a_launch_without_an_answer() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let mut app = App::launch(config.path(), at(url), Vec::new());
+    let (_first, _) = silent.accept().unwrap();
+    let apply = |port: Option<u16>| {
+        let mut settings = on(root.path()).unwrap();
+        settings.mcp.enabled = port.is_some();
+        settings.mcp.port = port.unwrap_or(settings.mcp.port);
+        Action::Apply {
+            draft: Box::new(Draft::new(settings)),
+            login: None,
+        }
+    };
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = taken.local_addr().unwrap().port();
+    let started = Instant::now();
+    app.core.act(apply(Some(taken)), None);
+    app.until("the port is refused", |core| !core.ui.notices.is_empty());
+    let notice = app.core.ui.notices.pop().unwrap();
+    assert!(
+        notice.starts_with(&format!("Port {taken} is in use")),
+        "{notice}"
+    );
+    // What is saved is tried again: the server may only be slow.
+    let (_second, _) = silent.accept().unwrap();
+    assert!(!app.core.is_blocked());
+    app.core.act(apply(None), None);
+    app.until("the database is open", Core::is_local);
+    // Each of the two launches would have waited 15 s.
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(28), "{took:?}");
+    assert!(app.core.ui.notices.is_empty(), "{:?}", app.core.ui.notices);
+    app.core.quit();
+}
+
+/// A keychain that asks the user before it stores anything, and waits for the answer.
+#[derive(Default)]
+struct Asks {
+    asked: AtomicBool,
+    answered: AtomicBool,
+}
+
+impl SecretStore for Asks {
+    fn get(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        self.asked.store(true, Ordering::Relaxed);
+        let started = Instant::now();
+        while !self.answered.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(20)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn quit_does_not_wait_for_the_keychain_and_the_apply_was_not_made() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let other = tempfile::tempdir().unwrap();
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let owner = agent.block_on(started(other.path(), Some(0)));
+    let before = on(root.path()).unwrap();
+    before.save(config.path()).unwrap();
+    let keychain = Arc::new(Asks::default());
+    let mut app = App::launch_with(config.path(), None, Vec::new(), keychain.clone());
+    app.until("the database is open", Core::is_local);
+    let draft = Draft {
+        viewer_password: Some("typed".into()),
+        ..Draft::new(at(owner.status().listener.unwrap()).unwrap())
+    };
+    let draft = Box::new(draft);
+    app.core.act(Action::Apply { draft, login: None }, None);
+    let asking = keychain.clone();
+    app.until("the keychain asks", |_| {
+        asking.asked.load(Ordering::Relaxed)
+    });
+    let started = Instant::now();
+    app.core.quit();
+    let quit = started.elapsed();
+    assert!(quit < Duration::from_secs(5), "{quit:?}");
+    assert_eq!(Settings::load(config.path()).unwrap(), before);
+    fagent_storage::Store::open(root.path()).expect("quit released the root");
+    // An answer that comes too late changes nothing.
+    keychain.answered.store(true, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(Settings::load(config.path()).unwrap(), before);
+}
+
+#[test]
+fn quit_waits_for_an_export_as_long_as_for_an_apply() {
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    for (seconds, saved) in [(1, true), (60, false)] {
+        let (config, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let origin = agent.block_on(quiet_viewer(Duration::from_secs(seconds)));
+        let mut app = App::launch(config.path(), at(origin), Vec::new());
+        app.until("the project is listed", |core| core.projects().is_some());
+        let export = Export {
+            project: "p".into(),
+            node: "frame".into(),
+            revision: 1,
+            format: ExportFormat::Png,
+            file_name: "Card.png".into(),
+        };
+        let path = folder.path().join("Card.png");
+        app.core.picked(Pick::Export(export), Some(path.clone()));
+        let started = Instant::now();
+        app.core.quit();
+        let quit = started.elapsed();
+        assert!(quit < Duration::from_secs(5), "{quit:?}");
+        let files = std::fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!((path.exists(), files), (saved, usize::from(saved)));
+    }
+}
+
+/// A copy of a data root has the same projects under the same IDs.
+#[test]
+fn a_project_opened_during_a_switch_can_be_opened_again_after_it() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let copy = tempfile::tempdir().unwrap();
+    project_in(root.path());
+    copy_dir(root.path(), copy.path());
+    let mut app = App::launch(config.path(), on(root.path()), Vec::new());
+    let listed =
+        |core: &Core| matches!(core.projects(), Some(Ok(projects)) if !projects.is_empty());
+    app.until("the project is listed", listed);
+    let project = app.core.projects().unwrap().as_ref().unwrap()[0].clone();
+    let draft = Box::new(Draft::new(on(copy.path()).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    app.core.act(Action::Open(project), None);
+    app.until("the copy is open", |core| {
+        core.settings.data_root.as_deref() == Some(copy.path())
+    });
+    assert!(app.core.tabs.is_empty());
+    // What was opened on the new connection has been read by now.
+    let settled = Instant::now() + Duration::from_secs(1);
+    app.until("a pause", |_| Instant::now() > settled);
+    app.open_first();
+    app.core.quit();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            std::fs::create_dir_all(&target).unwrap();
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// With a tab on it, whose reads hold the folder, too.
+#[test]
+fn a_moved_data_folder_can_be_chosen_again() {
+    let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    project_in(&before);
+    let mut app = App::launch(config.path(), on(&before), Vec::new());
+    app.open_first();
+    std::fs::rename(&before, &after).unwrap();
+    let draft = Box::new(Draft::new(on(&after).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    app.until("the folder is open again", |core| {
+        core.settings.data_root.as_ref() == Some(&after)
+    });
+    assert!(app.core.ui.notices.is_empty(), "{:?}", app.core.ui.notices);
+    app.open_first();
+    app.core.quit();
+}
+
+/// Its folder is gone and what it became cannot be opened: nothing runs, and that is said.
+#[cfg(unix)]
+#[test]
+fn a_moved_data_folder_that_does_not_open_leaves_nothing_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    project_in(&before);
+    let mut app = App::launch(config.path(), on(&before), Vec::new());
+    app.open_first();
+    std::fs::rename(&before, &after).unwrap();
+    let writable = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(after.join(".instance.lock"), mode).unwrap();
+    };
+    writable(0o000);
+    let draft = Box::new(Draft::new(on(&after).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    app.until("the failure is shown", Core::is_blocked);
+    writable(0o600);
+    assert!(app.core.tabs.is_empty() && !app.core.is_local());
+    assert!(app.core.projects().is_none());
+    let draft = Box::new(Draft::new(on(&after).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    app.open_first();
+    app.core.quit();
+}
+
+/// The next one would find the folder locked by a launch that was given up while it opened it.
+#[test]
+fn an_apply_to_the_folder_that_the_launch_still_opens_waits_for_it() {
+    let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = dir.path().join("root");
+    let mut app = App::launch(config.path(), on(&root), Vec::new());
+    // It makes the folder first.
+    while !root.exists() {
+        std::thread::yield_now();
+    }
+    let mut settings = on(&root).unwrap();
+    (settings.mcp.enabled, settings.mcp.port) = (true, free_port());
+    let draft = Box::new(Draft::new(settings));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    let mut answers = 0;
+    while answers < 2 {
+        let message = app.messages.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(!matches!(message, Message::GivenUp));
+        answers += u32::from(matches!(message, Message::Applied { .. }));
+        app.core.receive(message, None);
+    }
+    assert!(app.core.status.listener.is_some());
+    assert!(app.core.ui.notices.is_empty(), "{:?}", app.core.ui.notices);
+    app.core.quit();
+}
+
 #[test]
 fn an_apply_right_before_quit_is_not_lost() {
     let config = tempfile::tempdir().unwrap();
@@ -520,8 +665,13 @@ fn closing_goes_from_the_settings_page_to_the_tab_behind_it() {
 }
 
 /// A public viewer without live updates, whose one project moves on with every read of the list.
-async fn quiet_viewer() -> String {
-    use axum::{http::StatusCode, routing::get, Json, Router};
+/// An export takes it as long as asked.
+async fn quiet_viewer(export: Duration) -> String {
+    use axum::{
+        http::StatusCode,
+        routing::{get, post},
+        Json, Router,
+    };
     use serde_json::json;
     let revision = Arc::new(AtomicU64::new(0));
     let viewer = json!({"readOnly":true,"liveUpdates":false,
@@ -539,6 +689,14 @@ async fn quiet_viewer() -> String {
             get(|| async { Json(json!({"required":false})) }),
         )
         .route("/api/v1/projects", get(projects))
+        .route(
+            "/api/v1/projects/p/exports",
+            post(move || async move {
+                tokio::time::sleep(export).await;
+                Json(json!({"exports":[{"jobId":"j","status":"ready"}]}))
+            }),
+        )
+        .route("/api/v1/jobs/j/files/0", get(|| async { "an image" }))
         .fallback(|| async { (StatusCode::FORBIDDEN, Json(refused)) });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -550,7 +708,7 @@ async fn quiet_viewer() -> String {
 fn the_library_reads_its_list_again_where_no_server_tells_of_changes() {
     let config = tempfile::tempdir().unwrap();
     let agent = tokio::runtime::Runtime::new().unwrap();
-    let origin = agent.block_on(quiet_viewer());
+    let origin = agent.block_on(quiet_viewer(Duration::ZERO));
     let mut app = App::launch(config.path(), at(origin), Vec::new());
     let revision = |core: &Core| match core.projects() {
         Some(Ok(projects)) => projects[0].revision,

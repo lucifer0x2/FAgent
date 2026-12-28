@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+pub mod app;
+
 pub fn local(root: &Path, mcp: Option<u16>) -> Target {
     Target::Local {
         database: DatabaseTarget::Sqlite {

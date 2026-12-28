@@ -120,13 +120,6 @@ Append-only. Rules for entries:
 - Code review (subagent, `code-review` skill): no blocking findings. Fixed the OCD error for a path whose first segment spells a prop shorthand (`w/label`); documented that a master breakpoint rule still wins over an instance `layout` patch and that `@set overrides={}` changes nothing (`overrides=null` clears); a bare `use` key equal to a layout shorthand now patches the instance root, like other instance keys (left as is).
 - PR #12 CodeRabbit round 1 (2026-11-30): `@set x overrides=null` is now a whole write, so descendant writes in the same statement replace the stored overrides instead of merging into them (OCD and server tests). Log trimmed to point at the task's "Result". `fagent-server` tests: the same 41 failures as on `4eddb1c`; clippy `-D warnings`, fmt, public-content check pass. Round 2: restored the task file heading that a scripted edit had broken.
 
-### Task 48 (conflict keys, export retention config) — 2026-11-30
-
-- Assignment: Task 46 item 9 as [Task 48](../../tasks/48-feedback-conflict-keys-export-config.md) on `feat/feedback-conflict-keys` (PR base `fix/feedback-overrides`); a paused worker's WIP commit was finished by a subagent.
-- Decisions, decided while the user was away (orchestrator acting for the user; open to revision): `conflictKeys` inside `changedSince`, computed by the server from storage `conflict_keys`, capped at 200 with the shared `truncated`, "our" writes from the request (no descendant expansion); retention in whole seconds and MiB with ranges.
-- Result: FB-6 and FB-11 done; `tools/list` 32,756 B (cap 32,768) after trimming the `export_nodes` description; details in the task's "Result".
-- Verified: storage `concurrent` and `guard`, the server conflict/scoped/OCD/notes/batch/authoring, `startup_env`, `export_retention`, `tools_budget`, `skill_layer`, `discovery_workflow` tests, the bin and `export_store` unit tests, clippy `-D warnings`, fmt, public-content check. Only the prerender note test and two PostgreSQL `startup_env` tests fail, the same on `e13f74e`.
-
 ### Task 45 (agent feedback, phase 3) — 2026-11-30
 
 - Assignment: implement [Task 45](../../tasks/45-feedback-phase3-semantic-changes.md), all four items. Decisions: the task's recommended option for each item, applied while the user was away; open to revision. FB-18 hidden takes no space; FB-36/47 (a) authored-clip info and (b) ink tolerance max(1.5 px, 0.1 em); FB-44 shadow in states; FB-34 option (a), document plus `TEXT_SPACE_COLLAPSED`.
@@ -134,26 +127,6 @@ Append-only. Rules for entries:
 - Process: a plan, implementation and two code-review rounds per item by subagents; one PR per item against `main`, plus CodeRabbit.
 - Result: per-item table and open points in the task's "Result". No scene or renderer version bump (additive optional fields).
 - Verified: per-crate tests, clippy `-D warnings`, fmt, web `npm test`/typecheck, `test:renderer` and the public-content check pass. Failures that also fail on `main`: storage `instances_override_readonly_inuse_and_atomic_errors`, `multi_viewport`, `native_layout_parity` (missing font fixture), and Chromium tests without a built renderer.
-
-### Task 51 (duplicate_subtree) — 2026-11-30
-
-- Assignment (orchestrator, user away): implement FB-41 as [Task 51](../../tasks/51-duplicate-subtree.md) on `feat/duplicate-subtree` from `fix/feedback-overrides` (rebased onto `d840235`).
-- Decisions (orchestrator acting for the user; open to revision): one apply-time planner shared by `Candidate` and node-memory; ids `prefix + id`; links and hover triggers inside the copy remapped, `flowStart` dropped, no notes; masters copied as new masters; result `idMap` per operation index; 10,000 nodes per op; scoped mode rejects page and root-frame copies.
-- Result: JSON op, OCD `@dup`, `idMap` on commit/dry run/replay, scoped guard and same-batch-delete fix done; details and verification in the task's "Result". `tools/list` fits its cap by dropping the redundant `minLength: 1` of the shared id schemas (32,752 B to 32,400 B).
-- Review round 1 fixes: scoped guard covers in-batch root frames, per-op node-cap, note-id and outside-trigger checks in the planner, `placement` for beside-the-source copies, OCD `idMap` keys documented; see the task's "Result".
-
-### Task 49 (dashed strokes) — 2026-11-30
-
-- Assignment (orchestrator acting for the user): implement FB-39 as [Task 49](../../tasks/49-dashed-strokes.md) on `feat/dashed-strokes` from `main`; decisions (`dash:[on, off]`, uniform width/color, Vello only, no version bump) are in the task file.
-- Result: validation, scene model, `paint-core` check, Vello `dash.rs`, state scenes, HTML preview and docs done; deviations and open items in the task's "Result".
-- Verified: crate tests for scene-input, layout, paint-core, paint-vello (`export`), engine-wasm, storage stroke/instance tests, `fagent-server` lib and the stroke/state/instance/budget/native integration tests pass (Chromium tests with `PLAYWRIGHT_BROWSERS_PATH`); clippy `-D warnings`, fmt, web `npm test`/typecheck, `check:renderer`, `test:renderer`, `test:pipeline`, public-content check.
-- Review round 1: `dash: []` is solid (merge patches delete `null`), dash corners and positions no longer depend on the device scale, and all validators check dash lengths as `f32`; tests added, see the task's "Result".
-
-### Task 50 (text maxLines and ellipsis) — 2026-11-30
-
-- Assignment (orchestrator for the user): implement FB-15 as [Task 50](../../tasks/50-text-max-lines-ellipsis.md) on `feat/text-ellipsis`; decisions and the result are in the task file.
-- Result: `maxLines` and `textOverflow` validate, lay out and render with a measurer-side ellipsis in every Rust-measured scene; the Chromium export backend clips with `TEXT_ELLIPSIS_UNAVAILABLE`; no version bump.
-- Verified: text/layout/scene-input crates, storage `text_props`, scene-wasm `advisories`, server budget, skill and props tests, clippy `-D warnings`, fmt, renderer and web checks, public-content check (commands and results in the task's Result).
 
 ### Task 36 rest (Suspense delay, parallel fonts/images, re-measure) — 2026-11-30
 
@@ -174,57 +147,11 @@ Append-only. Rules for entries:
 - Baseline on `a8fb805` (docs only over `96367eb`): paint-vello tests, clippy, fmt, `build:engine-wasm`, web `npm test`/typecheck, `test:engine` and `test:engine-board` (installed Chrome, `FAGENT_TEST_CHANNEL=chrome`) and the public-content check pass; engine-wasm `summary_matches_the_json_scene_the_canvas2d_path_receives` fails as on earlier bases; `web/tests/engine-lod.mjs` does not exist yet; `parity.mjs --gpu` cannot run here (pinned Chromium missing from `.runtime/browsers`).
 - Phase 0 result: `paint_bench --split`; strips are the largest part of a Fit encode, so phase 1 proceeds (split in `docs/VIEWER.md` "Measurements — 2026-11-30 (Fit draw split, Task 52 phase 0)"); not started in this run.
 
-### Task 52 phase 1, Rust side (node LOD in paint-vello and the engine) — 2026-11-30
-
-- Assignment (orchestrator): decisions A1–A8 on `perf/zoom-node-lod` (not A9 grouping); the web half (B, C, worker `set_lod` call) runs in parallel in a separate worktree.
-- Result: `EncodeOptions` `collapse_below_px`/`lod_scale`/`stand_in`/`elide_clips`; stand-ins in `crates/paint-vello/src/lod.rs` (f32 rects and longest sides, coverage color, own-fill variant); policy (√2 bands, 4-band ramp, 0.5 gate, backdrop shadow skip) in `crates/engine-wasm/src/draw.rs`; wasm `Engine.set_lod(collapse_below_px: f32)`, default off; stats `visited`/`collapsed`, image clip layers counted in `layers`. Measurements in `docs/VIEWER.md` "Measurements — 2026-11-30 (node LOD, Task 52 phase 1)".
-- Verified: LOD-off `paint_bench --frames 400` hashes equal the phase 0 baseline; with LOD on, `dpr2_frame1` and export hashes unchanged; paint-vello (also `--features export`) and engine-wasm tests (only the known `summary_matches_the_json_scene_the_canvas2d_path_receives` failure), clippy, fmt, `build:engine-wasm`, public-content check.
-- Experiment: clip elision with the gate off changes all three CPU hashes (numbers in the task's Result), so it stays gated. `parity.mjs --gpu` not run: pinned Chromium missing.
-
-### Task 52 phase 1 integration (wasm `set_lod` in the web viewer) — 2026-11-30
-
-- Result: rebuilt module; `set_lod` is required in `engineApi.ts` and called directly (the pre-Task 52 fallback and `status().lod.supported` are gone); `RenderStats` matches the render report (`width`/`height`/`scale`, `visited`, `layers`, `collapsed`). `test:engine-board` now checks Fit with `?lodPx=` 0/20/32 and fails under `--strict` unless 32 collapses and 0 does not: at Fit (device scale 0.189) the ramp halves N, so 20 collapses nothing on that board. `docs/VIEWER.md`: collapse rule, bands/ramp/gate, gated clip elision and shadow skip, stats, known limit, and "Measurements — 2026-11-30 (node LOD, Task 52 phase 1)".
-- Verified: as the baseline (only the known engine-wasm `summary_matches_…` failure, `engine-lod.mjs` absent, `parity.mjs --gpu` blocked by the missing pinned Chromium); LOD-off `paint_bench --frames 400` hashes equal the baseline; `test:engine` and `test:engine-board` pass with installed Chrome.
-
-### Task 52 web side (draw cap, dynamic threshold) and review fixes — 2026-11-30
-
-- Result (B, C): `10e6918` 60/s draw cap (`DrawCap` in `web/src/engine/drawPacing.ts`, `VITE_FAGENT_MAX_DRAW_HZ`, `?maxDrawHz=`); `349cec2` screen-based collapse threshold (`lodSetting.ts`, `fagent.viewer.lod`, `?lodPx=`) and the Level of detail select. Details in `docs/VIEWER.md` "Level of detail"; deviations in the task's draft Result.
-- Review fixes (branch `perf/zoom-node-lod-webfix`): a camera held by the cap during a load waits out the budget on a timer and draws before the next frame computes; worker tests for urgent draws within 8 ms of a camera draw at 120 Hz; docs say only camera redraws are capped (layout is urgent) and list the rule's rates (since replaced by the accumulator cap, `0446d5b`); the select is named "Level of detail: <value>" and shows a pinned `?lodPx=`; `vite-env.d.ts` only extends `ImportMetaEnv`.
-- Verified: web `npm test`, typecheck, `test:engine` and `test:engine-board --strict` (installed Chrome, `FAGENT_TEST_CHANNEL=chrome`; the board checks the pinned select labels) and the public-content check pass. Not run: crates (other worktree), `parity.mjs --gpu` (pinned Chromium missing).
-
-### Task 52 review fixes (rounds 1–2) — 2026-11-30
-
-- Result: `774c119`, `da24a95` (zero-area strokes, placeholder clips, opacity-0, full op-order test, layer counting), plus this round: the worker asks the draw cap again after its wait (no second draw within one budget; the worker's delay rounds up), a non-clipping opacity-0 parent test, `docs/VIEWER.md` stand-in and layer-count notes, and `web/tests/engine-runtime.test.ts` split into a support module and `engine-runtime-pacing.test.ts`. LOD-off `paint_bench --frames 400` hashes unchanged.
-
 ### Task 52 clip elision at every scale (user decision) — 2026-11-30
 
 - Assignment (orchestrator): the user approved installing the pinned Chromium 156 and decided clip elision runs at every scale while LOD is on; collapse keeps its scale < 0.5 gate; export, `vello_cpu` PNG and the parity worker (`set_lod(0)`) stay exact.
 - Result: `View::options()` in `crates/engine-wasm/src/draw.rs` elides clips whenever `set_lod(n)` has n > 0; the bench flag `--elide-clips-always` sets `View::elide_clips_always`. Property tests: LOD off equals the plain encoder at every scale; LOD on at scale ≥ 0.5 collapses nothing and differs only by clip elision. Decision and numbers in the task's A5 and Result.
 - Verified: `parity.mjs --gpu` PNG digests all equal on `main` (`96367eb`), branch HEAD and after the change (details in the task's Result). LOD-off `paint_bench --frames 400` hashes equal the baseline; with LOD on, `dpr2_frame1` now differs from `main` by clip elision.
-
-### Task 52 review fixes (round 3) — 2026-11-30
-
-- Result: `a17351d` the worker loops on the draw cap's wait until a held camera may draw (a shorter interval measured during the wait, or an early timer, no longer defers it past the next frame computation; regression test in `engine-runtime-pacing.test.ts`); `b2fcae8` `engine-smoke.mjs` waits for draws to settle before the overscan hold check (fixes the "worker did not redraw" race); `089c34d` a web test guards the paint bench's copies of the LOD auto-N constants.
-- Verified: web `npm test`, typecheck, `cargo fmt --check`, clippy (`fagent-engine-wasm`), public-content check. `test:engine` (pinned Chromium) on a heavily loaded machine: the overscan check passed in every run; the other failures were the main-thread long-task limit.
-- Review fix (round 4): the cap-wait loop has a deadline (`DrawCap.maxWait`: one budget and one frame interval; a wait starts only before it), so animation frames that keep drawing a camera stream no longer stall the next frame computation; regression test in `engine-runtime-pacing.test.ts`. Verified: web `npm test`, typecheck, public-content check.
-- Review fix (phase 3 groups): `fcead1d` group colors are coverage sums (Σ area × premultiplied color over the rect, clamped; numbers in `docs/VIEWER.md`), `192be9d` node stand-ins add up side-by-side children the same way, `84b1fed` hash-bucket heap bytes and RGBA8 error wording, `79310b4` `paint_bench --scale` asserts grouped = ungrouped LOD-off pixels on the flat fixtures. Verified: paint-vello tests (+export), engine-wasm (known canvas2d summary failure only), clippy, fmt, `--frames 400` hashes equal, scale counts unchanged.
-- Stop point (2026-11-30): phases 0–3 pushed on `perf/zoom-node-lod` (PR 1) and `perf/zoom-node-lod-scale` (PR 2), not merged; the task's Result has the AC table and open items (AC 5 partial, phase 2 defaults pending the user's approval after regenerating the images that `192be9d` changed).
-
-### Task 52 PR #24 review fixes — 2026-11-30
-
-- Fixed (PR #24's own code): `6cff1bf` `repaint-fixture.mjs` keeps a backend's forced cleanup registered until `stop()` has removed the data root (a signal during the exit wait left the backend running); `4923163` `engine-lod.mjs` fails a row whose worker draw history no longer reaches back before the gesture (truncated percentiles). The phase 3 log entry no longer repeats the group-color numbers from `docs/VIEWER.md`.
-- Declined: judging the single gesture-end latency (`lastEventMs`) against 50 ms; AC 6's bound is the per-image latency p95, already judged, and one sample cannot carry a p95.
-- Left to PR #25 (code from `perf/zoom-node-lod`): ancestor collapse ignoring a never-collapse descendant (`lod.rs`, a real defect), early exit in `units`, the zero-length threshold in `lod_tests.rs`, `paint_bench` compare/PNG error handling, the cap-wait deadline, the LOD set-before-call advisory and the phase-0 log entry.
-- Verified: `node --check` on both harness files; a fake-server repro shows `killBackends()` during `stop()` now removes the data root and kills the child (the old fixture hangs); public-content check. The browser bench itself was not run.
-
-### Task 52 PR #25 review fixes — 2026-11-30
-
-- Result (PR #25 review plus the PR #24 findings on this branch's code): `lod.rs` marks a node never-collapsed when an unclipped child is (a clipping ancestor still collapses); `paint_bench` sheets and `paint-vello-png` call `Writer::finish`; the opacity-layer test stops at two paint units; the LOD pixel test ignores zero-length stand-ins, so LOD stays on; the worker records the LOD threshold only after `set_lod` succeeds; task 52 decision C and Result describe the shipped accumulator draw cap; `docs/VIEWER.md` lists the `paint_bench` LOD flags; earlier Task 52 log entries point to reports instead of repeating numbers.
-- Declined: native-export LOD metadata cost (advisory, bounded by the 2,048-node cap); typed errors in the dev-only `paint_bench --compare` (panics already name the path and error); clamping the cap wait to the deadline (by design one wait may start before it, tested bound; clamping would hold the camera through the next frame computation). Open for the user: the `png` dev-dependency of `fagent-engine-wasm` (task Result). PR #24 is stacked on this branch and needs a rebase.
-- Verified: `cargo test -p fagent-paint-vello` (also `--features export`), `cargo test -p fagent-engine-wasm` (only the known `summary_matches_…` failure), clippy `-D warnings` (also `--features cli`), `cargo fmt --all --check`, web `npm test` and typecheck, public-content check. New tests were checked to fail without their fixes.
-- Decision (user, 2026-11-30): the `png = "=0.18.1"` dev-dependency of `fagent-engine-wasm` is approved as an exception to "no new dependency" (task 52 Authority and Result updated). PR #24 took this branch by merge, not rebase (its history has merge commits).
-- Follow-up (CodeRabbit advisories on `4d35d22`): `startBackend()` kills the child and removes the data root when readiness fails (a never-ready fake server left both before, none now); `engine-lod.mjs` builds and reports into its own `artifacts/engine-lod/run-*` directory, so concurrent runs no longer share the bundle or `summary.json`. Verified: `node --check`, the fake-server repro; the browser bench was not run.
-- Follow-up (CodeRabbit advisory on `49365ce`): the bench's final cleanup runs every step (browser, viewer, backend with its forced teardown on failure, temporary files) and reports failures instead of stopping at the first. Verified with injected browser/viewer shutdown errors: backend killed, data root and run directory removed, the run's own error still reported.
 
 ### Task 53 packaged — 2026-11-30
 
@@ -320,3 +247,45 @@ Append-only. Rules for entries:
 - Assignment (user): review the desktop PR with the code-review skill, fix what is wrong; another icon for the menu bar.
 - Result: 20 findings, all real, 18 fixed. The heaviest: every `docker build` failed because the desktop spike is a workspace member that the image did not copy. The menu bar shows the FAgent mark in a frame instead of a ring.
 - Open: closing the window in macOS full screen may leave a black Space (to be tried by hand); whether the public viewer should tell visitors the server's exact version (user).
+
+### Task 47 one copy of a project — 2026-12-28
+
+- Assignment (user): less memory before the desktop PR is merged; the panels, the engine and node memory share one copy.
+- Result: `ReadView` goes from node memory to `Document` and `Model` (`LocalViewer::view`, `Storage::latest_view`, `Model::load_view`); JSON stays for external servers, parsed once. Node memory keeps a project while its view is held. The loader drops resolved nodes after a frame is computed.
+- Measured on a synthetic project of 44k nodes with one tab (32 frames), three runs in turn: 355–364 MB at rest instead of 601–697 MB; about 160 MB of it is the app with a small project. The peak while opening stays at about 805 MB: that is the full validation at load, which is a decision of its own.
+- Checks: tests of the changed crates, PostgreSQL tests on a temporary cluster, clippy, fmt. Failing before this change too: `summary_matches_the_json_scene_the_canvas2d_path_receives`, `instances_override_readonly_inuse_and_atomic_errors`, and with PostgreSQL 16+ from Homebrew `invalidated_cached_statements_fail_once_then_reprepare_without_retrying_writes`. Not run: `warm_memory_cannot_mask_a_paused_postgres_authority`, which needs the Docker container of `scripts/task19-check.sh`.
+
+### Task 63 plan, load without the full validation — 2026-12-28
+
+- Assignment (user): a task for dropping the full validation at load, with a switch in Settings (off by default), after the app is safe against broken projects; a project carries the version it was written with.
+- Result: [Task 63](../../tasks/63-load-without-full-validation.md), three phases. Plan only; two decisions of phase 3 wait for the user. A signature of the data was looked into and dropped by the user.
+
+### Task 64 plan, overlay frames — 2026-12-28
+
+- Assignment (user): find out how a popover or modal can be designed without a copy of the screen behind it, and how many tokens that saves.
+- Result: [Task 64](../../tasks/64-overlay-frames.md), four phases; phase 1 also shortens all MCP texts for Claude Opus 5.6 (user). The frame holds what is new and names the frame behind it (`over`); viewers draw that one under it. On the real case the copies cost about 4 % of the designing session, but a modal is 69 KB to read as a copy and 4 KB as its own frame.
+- Open: drawing times are not measured (the user's machine was busy; the benchmark is written, never run); five decisions of the user.
+
+### Task 47 memory in use, shown and unloaded — 2026-12-28
+
+- Assignment (user): the 60 minutes without use also count from the last closed tab; the top bar shows the memory of the loaded projects instead of the graphics backend; its list unloads a project, and asks first when tabs are open. Designed on FAgent, then written.
+- Result: [`docs/DESKTOP.md`](../DESKTOP.md) (window), node memory swept every minute by every server and the app, `Storage::resident_memory` and `unload_project`. An unload waits for the reads of its project. The Tab key no longer gets stuck in the tab strip.
+- Measured on 44k synthetic nodes: the item shows 88.6 MB, 85.4 MB are in use. macOS keeps freed pages with the process, so Activity Monitor does not go down after an unload; the README says so, and `MallocLargeCache=0` stays off (user).
+- Also: README with pictures of the desktop app exported from its design; `.githooks/commit-msg` drops attribution lines of coding assistants (user).
+- Checks: tests of node memory, storage, server and desktop, clippy, fmt, public content, release build. Failing before this work too: `instances_override_readonly_inuse_and_atomic_errors`, `actual_samples_compare_complete_scope_and_paginate_complete_bounds`, `complete_scene_geometry_is_exact_between_real_chromium_and_node_free_native`.
+- Tried in a real window with three synthetic projects: the list and its total, unloading with and without a tab, the question (Cmd + W and Cmd + comma do nothing while it asks and work again after it), closing the window while it asks, bringing it back with a second launch, a covered window that draws at once when it comes forward.
+- Open: the window cannot be moved by its title bar while the question is open, as nothing below it reacts (user to say whether it should).
+
+### Task 47 review of the memory work — 2026-12-28
+
+- Assignment (user): two agents review what was not reviewed yet, one part each, fix it, review again when there were findings, then push.
+- Result: two rounds with the code-review skill; 11 findings in the first and 5 in the second, all fixed with tests where one was possible. The heaviest: a cover, a double click or a held key could load or unload a project the user did not mean; the commit hook dropped people who only look like a tool. No wrong read, lost write or deadlock in node memory, also with the ids compacted at every write.
+- Open: a list that fails right after an unload keeps the card's old cover until the next commit or opening; a click beside the open list on the settings page also acts on what is below it; with the library's sort menu open a click on a card opens the project (older).
+
+### Task 47 final review of the whole branch — 2026-12-28
+
+- Assignment (user): 15 agents review the branch with the code-review skill, each a part of its own (app 8, server and tests 4, shared crates 3); fix by the same three areas; one commit for everything after "read the URL import line in the overscan test too", then merge.
+- Result: 117 findings, none heavy, 41 medium, 76 light; none in our changes to the vendored `vello_gpu`. Fixed with a test where one was possible.
+- Behavior that changed: `text=` or `name=` without a value in an OCD source is an error; external sources are limited to 256 MiB for a snapshot, 64 MiB for a font or an export, 24 MiB for an image; a new launch waits up to 20 s for the old one to quit. An app from before this change does not answer a new one: quit it first.
+- Checks: every test of the workspace (1,960 passed), PostgreSQL tests on a temporary PostgreSQL 17 container, clippy, fmt, public content, commit hook, release build. Failing before the branch's last part too: `instances_override_readonly_inuse_and_atomic_errors`, `actual_samples_compare_complete_scope_and_paginate_complete_bounds`, `complete_scene_geometry_is_exact_between_real_chromium_and_node_free_native`, `summary_matches_the_json_scene_the_canvas2d_path_receives`. `render_and_export_budget_errors_state_the_numbers` times out next to other test groups and passes alone.
+- Open: none of the fixes of this review was tried in a real window yet (the screen was locked). For the user to decide: whether the inspector shows authored or applied values under a breakpoint, whether an instance shows the look of its component, whether images of pages that were left stay on the GPU, whether "saved to" notices go away, search without accents, removing a stored password.

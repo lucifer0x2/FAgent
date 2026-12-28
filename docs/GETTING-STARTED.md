@@ -47,7 +47,7 @@ By default, open [the local viewer](http://127.0.0.1:3847); with `--port 0`, use
 
 `PORT` selects the local listener (default 3847), and `--port NUMBER` takes precedence. Both accept 0 to bind an available port and print it at startup.
 
-Contributors: enable the public-content hook with `git config core.hooksPath .githooks` and install [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`) so commits are also scanned for secrets.
+Contributors: enable the hooks with `git config core.hooksPath .githooks`. One checks commits for private data, and for secrets too once [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`) is installed; the other drops the lines that AI tools add about themselves (co-author trailers, "Generated with", session links) from commit messages, also with `git commit --amend`, but not in a plain rebase or cherry-pick.
 
 For optional frontend hot reload, keep the backend running and run `npm --prefix web run dev` separately. Its `/api` proxy defaults to port 3847; set `FAGENT_API_URL` for another backend URL. See [viewer behavior](VIEWER.md) and the [HTTP contract](CONTRACT.md).
 

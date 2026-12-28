@@ -184,3 +184,47 @@ fn what_a_copy_would_have_held_is_not_missing() {
     let found = failures(&[], &ops);
     assert_eq!(found.len(), 1, "{found:?}");
 }
+
+/// Where the instance would be deleted in the end, had an earlier operation not failed.
+#[test]
+fn overrides_in_an_uncertain_place_are_not_judged_when_something_is_deleted() {
+    let moved = reparent_at("f1", "p2", Some(9));
+    let props = json!({"componentId": "m1", "opacity": 2, "overrides": fill("nope")});
+    let bad = create("i3", NodeKind::Instance, "g", props);
+    let ops = [moved, bad, delete("p2")];
+    assert_eq!(missing(&[], &ops), NONE);
+    assert_eq!(missing(&[], &ops[..2]), at(1, "token:nope"));
+}
+
+/// Following the suggestion would make an alias of itself, or a component inside itself.
+#[test]
+fn what_is_being_written_is_not_suggested() {
+    let master = json!({"width": 10, "height": 10, "component": {"name": "Card"}});
+    let prefix = [
+        token("brand-600", "color", json!("#000")),
+        create("card", NodeKind::Frame, "f1", master),
+    ];
+    let bad = create("bad", NodeKind::Group, "f1", json!({"opacity": 2}));
+    let instance = |id: &str, parent: &str| {
+        let props = json!({"componentId": "cards", "opacity": 2});
+        create(id, NodeKind::Instance, parent, props)
+    };
+    for (op, near) in [
+        (
+            token("brand-600", "color", json!({"aliasId": "brand-500"})),
+            None,
+        ),
+        (instance("i3", "card"), None),
+        (instance("i3", "f2"), Some("card")),
+    ] {
+        let ops = [bad.clone(), op];
+        let error = base(&prefix).apply(&ops).expect_err("rejected");
+        let others = error.node.expect("context").others;
+        let missing = others.into_iter().filter_map(|error| error.node);
+        let missing: Vec<_> = missing.filter(|node| node.missing.is_some()).collect();
+        let [node] = missing.as_slice() else {
+            panic!("{missing:?}");
+        };
+        assert_eq!(node.suggestion.as_deref(), near, "{node:?}");
+    }
+}

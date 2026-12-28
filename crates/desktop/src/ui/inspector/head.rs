@@ -26,7 +26,7 @@ pub(super) fn show(
     let tile = at(16.0, 68.0, 38.0, 38.0);
     painter.rect_filled(tile, 10.0, theme::ACCENT_SOFT);
     let kind = tab.document().and_then(|document| document.node(id));
-    let glyph = kind.map_or(Icon::Tag, |node| Icon::of_kind(&node.kind));
+    let glyph = kind.map_or(Icon::Tag, |node| Icon::of_kind(node.kind()));
     icon(painter, tile.center(), glyph, 20.0, theme::ACCENT);
     let name = at(65.0, 66.0, 199.0, 20.0);
     let style = bold(theme::LARGE, theme::INK);

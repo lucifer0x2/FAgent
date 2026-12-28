@@ -39,11 +39,15 @@ pub struct Queue {
 impl Queue {
     /// Returns false, dropping the work, when the requested tier is full.
     pub fn push_direct(&mut self, work: Work) -> bool {
-        if self.direct.len() >= DIRECT_CAP {
+        if !self.has_room() {
             return false;
         }
         self.direct.push_back(work);
         true
+    }
+    /// Whether one more requested render can join.
+    pub fn has_room(&self) -> bool {
+        self.direct.len() < DIRECT_CAP
     }
     /// Queued requested renders, not counting the running job.
     pub fn direct_len(&self) -> usize {
@@ -77,7 +81,7 @@ impl Queue {
     /// job is not a queued prerender (already requested, running or finished) or that tier is
     /// full.
     pub fn promote(&mut self, id: &str) -> bool {
-        if self.direct.len() >= DIRECT_CAP {
+        if !self.has_room() {
             return false;
         }
         let Some(index) = self.background.iter().position(|w| w.id == id) else {

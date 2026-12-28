@@ -18,6 +18,7 @@ mod head;
 mod link;
 mod motion;
 mod rows;
+mod scope;
 mod sheet;
 mod swatch;
 mod value;
@@ -47,11 +48,11 @@ pub(super) fn show(
     let mut ui = widgets::card_ui(ui, card, "Inspect");
     header(&ui, card, hidden);
     let tab = &shell.tabs[index];
-    let Some(id) = tab.selection() else {
+    // The project may be without the node: not read yet, or an agent has just removed it.
+    let selected = tab.selection();
+    let selected = selected.and_then(|id| Some((id, sheet_of(&ui, tab, id)?)));
+    let Some((id, sheet)) = selected else {
         return nothing_selected(&ui, card);
-    };
-    let Some(sheet) = sheet_of(&ui, tab, id) else {
-        return;
     };
     let body = Rect::from_min_max(card.min + vec2(0.0, HEADER), card.max);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -193,25 +194,35 @@ fn nothing_selected(ui: &Ui, card: Rect) {
     }
 }
 
-/// What a [`Sheet`] was made from: project, node, revision and theme.
-type Source = (String, String, u64, String);
+/// What a [`Sheet`] was made from: project, node, revision, and whether that has a scene.
+type Source = (String, String, u64, bool);
 
 /// The sheet of the selected node, made again only when its source changes.
 fn sheet_of(ui: &Ui, tab: &Tab, id: &str) -> Option<Arc<Sheet>> {
     let document = tab.document()?;
-    let theme = tab.selected_frame().and_then(|frame| {
-        let scene = &tab.model.frame(&frame.id)?.scene;
-        let node = scene.nodes.iter().find(|node| node.id == id)?;
-        Some(node.effective_theme.clone())
-    });
-    let theme = theme.unwrap_or_else(|| "default".into());
-    let source: Source = (tab.project.clone(), id.into(), document.revision, theme);
+    let frame = tab.selected_frame();
+    let scene = frame.and_then(|frame| tab.model.frame(&frame.id));
+    // An older one may have been computed under another theme.
+    let scene = scene.filter(|scene| scene.revision == document.revision);
+    let source: Source = (
+        tab.project.clone(),
+        id.into(),
+        document.revision,
+        scene.is_some(),
+    );
     let slot = ui.scope_id().with("sheet");
     let kept: Option<Arc<(Source, Arc<Sheet>)>> = ui.data(|data| data.get_temp(slot));
     if let Some(kept) = kept.filter(|kept| kept.0 == source) {
         return Some(kept.1.clone());
     }
-    let sheet = Arc::new(sheet::sheet(document, id, &source.3)?);
+    let theme = |id: &str| {
+        let node = scene.and_then(|scene| scene.node(id));
+        let theme = node.map(|node| node.effective_theme.as_str());
+        theme
+            .unwrap_or_else(|| scope::theme(document, id))
+            .to_owned()
+    };
+    let sheet = Arc::new(sheet::sheet(document, id, &theme)?);
     ui.data_mut(|data| data.insert_temp(slot, Arc::new((source, sheet.clone()))));
     Some(sheet)
 }

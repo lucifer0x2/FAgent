@@ -21,6 +21,9 @@ pub struct Issues {
     pub nesting: bool,
     /// Lines with an error, whether it was added or left out.
     pub lines: BTreeSet<usize>,
+    /// Those of them that could not be read as a statement, or whose ID could not: where their
+    /// words end is a guess.
+    pub unread: BTreeSet<usize>,
 }
 
 impl Issues {

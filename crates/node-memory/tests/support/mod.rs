@@ -11,6 +11,7 @@ pub mod random_extra;
 pub mod random_ops;
 pub mod random_props;
 pub mod random_resources;
+pub mod random_restructure;
 pub mod random_scripted;
 pub mod scenario;
 

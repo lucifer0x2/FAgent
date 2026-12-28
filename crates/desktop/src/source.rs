@@ -3,16 +3,17 @@
 //!
 //! - [`LocalSource`]: this process's own `Storage`, through `fagent_server::embed::LocalViewer`.
 //! - [`RemoteSource`]: another FAgent server over its HTTP API and SSE.
-use fagent_server::ApiError;
+use fagent_server::{embed::ResidentMemory, ApiError};
+use fagent_storage::{ReadView, StorageError};
 use futures_util::{future::BoxFuture, stream::BoxStream};
 use serde::Deserialize;
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 mod local;
 mod remote;
 mod sse;
 
-pub use local::LocalSource;
+pub use local::{LocalSource, Reads};
 pub use remote::{
     is_exposed, is_loopback, is_same_listener, parse_origin, RemoteInfo, RemoteSource,
 };
@@ -40,7 +41,11 @@ impl SourceError {
     pub fn is_temporary(&self) -> bool {
         matches!(
             self.code.as_str(),
-            "SERVER_UNREACHABLE" | "STORAGE_UNAVAILABLE" | "STORAGE_BUSY" | "HTTP_ERROR"
+            "SERVER_UNREACHABLE"
+                | "STORAGE_UNAVAILABLE"
+                | "STORAGE_BUSY"
+                | "HTTP_ERROR"
+                | "LOGIN_THROTTLED"
         )
     }
 }
@@ -54,6 +59,12 @@ impl fmt::Display for SourceError {
 impl From<ApiError> for SourceError {
     fn from(error: ApiError) -> Self {
         Self::new(error.code(), error.message())
+    }
+}
+
+impl From<StorageError> for SourceError {
+    fn from(error: StorageError) -> Self {
+        Self::new(&error.code, error.message)
     }
 }
 
@@ -102,11 +113,29 @@ impl ExportFormat {
     }
 }
 
+/// A project at one revision, as its source has it.
+#[derive(Clone)]
+pub enum Design {
+    /// The view this process's node memory publishes.
+    Shared(Arc<ReadView>),
+    /// The object format of a server's snapshot route.
+    Json(String),
+}
+
+impl fmt::Debug for Design {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shared(view) => write!(f, "Shared(revision {})", view.metadata().revision),
+            Self::Json(json) => write!(f, "Json({} bytes)", json.len()),
+        }
+    }
+}
+
 /// A snapshot read that named the validator it already holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum SnapshotRead {
     Unchanged,
-    Snapshot { json: String, etag: String },
+    Snapshot { design: Design, etag: String },
 }
 
 /// One message of a followed project.
@@ -129,7 +158,7 @@ pub trait Source: Send + Sync {
     /// Every project this source shows, in slug order.
     fn projects(&self) -> BoxFuture<'_, Result<Vec<ProjectRef>>>;
 
-    /// The latest snapshot (object format) of a project ID, unless it still has `etag`.
+    /// The latest revision of a project ID, unless it still has `etag`.
     fn snapshot<'a>(
         &'a self,
         project: &'a str,
@@ -152,4 +181,16 @@ pub trait Source: Send + Sync {
 
     /// One item whenever the project list may have changed.
     fn workspace(&self) -> BoxStream<'static, ()>;
+
+    /// The projects in this process's RAM; `None` when another process has them. It only reads
+    /// counters and never waits.
+    fn memory(&self) -> Option<ResidentMemory> {
+        None
+    }
+
+    /// Drops a project from RAM, once every read of it by this app is over: none of them loads
+    /// it again afterwards. The next one does.
+    fn unload<'a>(&'a self, _project: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }

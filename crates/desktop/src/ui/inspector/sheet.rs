@@ -3,11 +3,11 @@
 use super::{
     changes::changes,
     motion::{motions, Motion},
-    value::{decimal, words, Paint, Shown, Values},
+    value::{only, words, Paint, Shown, Values},
 };
 use crate::board::{Document, Node};
+use fagent_storage::instance_paint::merge_props;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 
 /// Longest text one block shows; the rest is reached by copying it.
 const MAX_BLOCK: usize = 2_000;
@@ -91,12 +91,16 @@ pub struct Master {
     pub name: String,
 }
 
-/// `theme` is the one in effect at the node. `None` when the document has no such node.
-pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
+/// Tells the theme in effect at a node, by its ID.
+pub type Themes<'a> = &'a dyn Fn(&str) -> String;
+
+/// `None` when the document has no such node.
+pub fn sheet(document: &Document, id: &str, themes: Themes<'_>) -> Option<Sheet> {
     let node = document.node(id)?;
+    let theme = themes(id);
     let values = Values {
         registry: document.registry(),
-        theme,
+        theme: &theme,
     };
     let patches = patches(document, id);
     let mut reader = Reader::new(effective(document, node, &patches), values);
@@ -108,26 +112,23 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     if motions.is_some() {
         reader.props.remove("animations");
     }
-    let master = (node.kind == "instance").then(|| master(document, &mut reader.props));
+    let master = (node.kind() == "instance").then(|| master(document, &mut reader.props));
     let mut sections = vec![reader.layout()];
-    match node.kind.as_str() {
+    match node.kind() {
         "image" => sections.push(reader.image(document)),
         "text" => sections.push(reader.text()),
         _ => {}
     }
-    // Of two instances that change the same property, the outer one wins.
-    let overridden: BTreeMap<_, _> = patches.iter().flat_map(|patch| patch.iter()).collect();
-    let overridden = overridden.into_iter();
-    let overridden = overridden.map(|(key, value)| (key.clone(), value.clone()));
+    let overridden = patched(&Map::new(), &patches);
     let own = reader.take("overrides", |value| value.as_object().cloned());
     let inside = inside(document, id, own.unwrap_or_default());
     sections.push(Section {
         title: "Changed from the component",
-        rows: changes(document, values, node, overridden.collect(), &inside),
+        rows: changes(document, id, overridden, &inside, themes),
     });
     sections.retain(|section| !section.rows.is_empty());
     Some(Sheet {
-        name: name.unwrap_or_else(|| node.id.clone()),
+        name: name.unwrap_or_else(|| node.id().to_owned()),
         kind: kind(node),
         master: master.flatten(),
         sections,
@@ -140,9 +141,9 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     })
 }
 
-pub fn kind(node: &Node) -> String {
-    match node.kind.as_str() {
-        "frame" if node.props.contains_key("component") => "Component".into(),
+pub fn kind(node: Node<'_>) -> String {
+    match node.kind() {
+        "frame" if node.props().contains_key("component") => "Component".into(),
         kind => words(kind),
     }
 }
@@ -150,14 +151,14 @@ pub fn kind(node: &Node) -> String {
 /// Takes `componentId` when it leads somewhere.
 fn master(document: &Document, props: &mut Map<String, Value>) -> Option<Master> {
     let master = document.node(props.get("componentId")?.as_str()?)?;
-    document.locate(&master.id)?;
+    document.locate(master.id())?;
     props.remove("componentId");
     // A component has a name of its own, which its frame may lack.
-    let own = master.props.get("name");
-    let name = own.or_else(|| master.props.get("component")?.get("name"));
+    let own = master.props().get("name");
+    let name = own.or_else(|| master.props().get("component")?.get("name"));
     Some(Master {
-        id: master.id.clone(),
-        name: name.and_then(Value::as_str).unwrap_or(&master.id).into(),
+        id: master.id().to_owned(),
+        name: name.and_then(Value::as_str).unwrap_or(master.id()).into(),
     })
 }
 
@@ -169,13 +170,13 @@ fn around<'a>(
     id: &'a str,
 ) -> impl Iterator<Item = (&'a Map<String, Value>, &'a str)> {
     id.rmatch_indices('/').filter_map(move |(at, _)| {
-        let overrides = document.node(&id[..at])?.props.get("overrides")?;
+        let overrides = document.node(&id[..at])?.props().get("overrides")?;
         Some((overrides.as_object()?, &id[at + 1..]))
     })
 }
 
 /// What the instances around a virtual child change on it, the innermost first.
-fn patches<'a>(document: &'a Document, id: &'a str) -> Vec<&'a Map<String, Value>> {
+pub fn patches<'a>(document: &'a Document, id: &'a str) -> Vec<&'a Map<String, Value>> {
     around(document, id)
         .filter_map(|(overrides, path)| overrides.get(path)?.as_object())
         .collect()
@@ -191,8 +192,10 @@ fn inside(document: &Document, id: &str, own: Map<String, Value>) -> Map<String,
             let Some(below) = below else {
                 continue;
             };
-            match (inside.get_mut(below).and_then(Value::as_object_mut), patch) {
-                (Some(props), Value::Object(patch)) => merge(props, patch),
+            match (inside.get_mut(below), patch) {
+                (Some(props), Value::Object(patch)) if props.is_object() => {
+                    merge_props(props, patch);
+                }
                 _ => {
                     inside.insert(below.to_owned(), patch.clone());
                 }
@@ -202,46 +205,53 @@ fn inside(document: &Document, id: &str, own: Map<String, Value>) -> Map<String,
     inside
 }
 
-/// Patches `props` as expansion does: these two key by key, and the rest is replaced.
-fn merge(props: &mut Map<String, Value>, patch: &Map<String, Value>) {
-    for (key, value) in patch {
-        let merged = matches!(key.as_str(), "stroke" | "layout");
-        match (props.get_mut(key).and_then(Value::as_object_mut), value) {
-            (Some(base), Value::Object(patch)) if merged => base.extend(patch.clone()),
-            _ => {
-                props.insert(key.clone(), value.clone());
-            }
-        }
+/// `props` as expansion patches them. Where two instances change the same, the outer one wins.
+pub fn patched(props: &Map<String, Value>, patches: &[&Map<String, Value>]) -> Map<String, Value> {
+    let mut patched = Value::Object(props.clone());
+    for patch in patches {
+        merge_props(&mut patched, patch);
+    }
+    match patched {
+        Value::Object(props) => props,
+        _ => Map::new(),
     }
 }
 
 /// The node's own properties over its style's, under the overrides of its instances.
 fn effective(
     document: &Document,
-    node: &Node,
+    node: Node<'_>,
     patches: &[&Map<String, Value>],
 ) -> Map<String, Value> {
-    let mut props = node.props.clone();
-    for patch in patches {
-        merge(&mut props, patch);
+    let mut props = patched(node.props(), patches);
+    if !props.contains_key("fill") {
+        style_as_fill(document, &mut props);
     }
     let id = props.get("styleId").and_then(Value::as_str);
-    let Some(style) = id.and_then(|id| document.registry().style(id)) else {
+    let style = id.and_then(|id| document.registry().style(id));
+    let style = style.filter(|style| style.kind == "text");
+    let Some(Value::Object(styled)) = style.map(|style| &style.value) else {
         return props;
     };
-    match (style.kind.as_str(), &style.value) {
-        ("text", Value::Object(styled)) => {
-            for (key, value) in styled {
-                props.entry(key.clone()).or_insert_with(|| value.clone());
-            }
+    // A font of its own replaces the style's, whichever of the two keys each of them has.
+    let is_font = |key: &String| matches!(key.as_str(), "fontId" | "fontFamily");
+    let has_font = props.keys().any(is_font);
+    for (key, value) in styled {
+        if !(has_font && is_font(key)) {
+            props.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        ("fill", _) if !props.contains_key("fill") => {
-            let id = props.remove("styleId").unwrap_or_default();
-            props.insert("fill".into(), serde_json::json!({"styleId":id}));
-        }
-        _ => {}
     }
     props
+}
+
+/// A fill style is the fill of a node that has none of its own.
+pub fn style_as_fill(document: &Document, props: &mut Map<String, Value>) {
+    let id = props.get("styleId").and_then(Value::as_str);
+    let style = id.and_then(|id| document.registry().style(id));
+    if style.is_some_and(|style| style.kind == "fill") {
+        let id = props.remove("styleId").unwrap_or_default();
+        props.insert("fill".into(), serde_json::json!({"styleId":id}));
+    }
 }
 
 /// Takes the properties it can show out of `props`; what stays there has no section.
@@ -361,6 +371,7 @@ impl<'a> Reader<'a> {
     }
 
     fn image(&mut self, document: &Document) -> Section {
+        let values = self.values;
         let media = self.props.get("assetId").and_then(Value::as_str);
         if let Some(media) = media.and_then(|id| document.media_type(id)) {
             let format = media.trim_start_matches("image/").to_uppercase();
@@ -369,11 +380,14 @@ impl<'a> Reader<'a> {
         self.row("assetId", "Asset", |v| Some(v.as_str()?.into()));
         self.row("fit", "Fit", |v| Some(words(v.as_str()?).into()));
         self.row("crop", "Crop", |v| {
-            let side = |key: &str| Some(decimal(v.get(key)?.as_f64()? * 100.0) + "%");
-            let sides = [side("x")?, side("y")?, side("width")?, side("height")?];
+            let sides = ["x", "y", "width", "height"];
+            only(v.as_object()?, &sides)?;
+            let sides = sides.iter().map(|key| values.percent(v.get(key)?));
+            let sides: Option<Vec<_>> = sides.collect();
+            let sides = Shown::list(&sides?, "");
             Some(Shown {
-                note: Some(format!("x, y, width, height: {}", sides.join(", "))),
-                ..sides.join(", ").into()
+                note: Some(format!("x, y, width, height: {}", sides.copied())),
+                ..sides
             })
         });
         self.section("Image")
@@ -388,19 +402,23 @@ impl<'a> Reader<'a> {
         self.row("styleId", "Style", |v| {
             Some(registry.style(v.as_str()?)?.name.as_str().into())
         });
-        if let Some(font) = self.take("fontId", |v| registry.font(v.as_str()?)) {
-            self.rows.push(Row::value("Font", font.family.as_str()));
-            let slant = if font.style == "normal" {
-                ""
-            } else {
-                " italic"
-            };
-            let weight = format!("{}{slant}", font.weight);
-            self.rows.push(Row::value("Weight", weight));
-        }
         let named = |v: &Value| Some(words(v.as_str()?).into());
-        self.row("fontFamily", "Font", |v| Some(v.as_str()?.into()));
-        self.row("fontWeight", "Weight", |v| values.number(v, ""));
+        let font = self.take("fontId", |v| registry.font(v.as_str()?));
+        match font {
+            Some(font) => self.rows.push(Row::value("Font", font.family.as_str())),
+            None => self.row("fontFamily", "Font", |v| Some(v.as_str()?.into())),
+        }
+        // A weight or style beside the font wins over the font's own.
+        let weight = self.take("fontWeight", |v| values.number(v, ""));
+        let weight = weight.or_else(|| Some(font?.weight.to_string().into()));
+        let is_slanted = font.is_some_and(|font| font.style != "normal");
+        let slant = match is_slanted && !self.props.contains_key("fontStyle") {
+            true => " italic",
+            false => "",
+        };
+        let weight = weight.map(|weight| Shown::list(&[weight], slant));
+        self.rows
+            .extend(weight.map(|weight| Row::value("Weight", weight)));
         self.row("fontStyle", "Font style", named);
         self.row("fontSize", "Size", |v| values.number(v, " px"));
         self.row("lineHeight", "Line height", |v| values.number(v, " px"));
@@ -439,6 +457,7 @@ fn each(
 }
 
 fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    only(stroke, &["color", "width", "align", "dash"])?;
     let color = stroke.get("color")?;
     let paint = match color.as_array() {
         // One color per side.
@@ -456,20 +475,23 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
         None => values.paint(color)?,
     };
     let mut rows = vec![Row::Paint { label, paint }];
-    let mut row = |label: &str, value: Option<Shown>| {
-        rows.extend(value.map(|value| Row::value(label, value)));
-    };
-    row("Width", stroke.get("width").and_then(|v| values.pixels(v)));
-    let align = stroke.get("align").and_then(Value::as_str);
-    row("Align", align.map(|align| words(align).into()));
+    if let Some(width) = stroke.get("width") {
+        rows.push(Row::value("Width", values.pixels(width)?));
+    }
+    if let Some(align) = stroke.get("align") {
+        rows.push(Row::value("Align", words(align.as_str()?)));
+    }
     let dash = stroke
         .get("dash")
         .filter(|dash| *dash != &Value::Array(Vec::new()));
-    row("Dash", dash.and_then(|v| values.pixels(v)));
+    if let Some(dash) = dash {
+        rows.push(Row::value("Dash", values.pixels(dash)?));
+    }
     Some(rows)
 }
 
 fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    only(layer, &["color", "x", "y", "blur", "spread", "inset"])?;
     let paint = values.paint(layer.get("color")?)?;
     let mut rows = vec![Row::Paint { label, paint }];
     let side = |key: &str| match layer.get(key) {

@@ -4,12 +4,13 @@
 //! error message.
 use super::{
     sse::{Event, Parser},
-    Change, Export, ProjectRef, Result, SnapshotRead, Source, SourceError,
+    Change, Design, Export, ProjectRef, Result, SnapshotRead, Source, SourceError,
 };
 use fagent_server::embed::fagent_info;
+use fagent_storage::MAX_ASSET_BYTES;
 use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
 use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url};
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -21,13 +22,22 @@ mod export;
 
 const COOKIE: &str = "__Host-fagent_viewer";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bound on one ordinary request, a large snapshot included. Event streams have none.
+/// How long the server may stay silent, before an answer and within it. A large download on a slow
+/// link takes as long as it takes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Bound on opening an event stream, a new sign-in and a refusal's text included: the server
-/// answers at once and then keeps the stream open.
+/// answers at once and then keeps the stream open. Also on connecting, which asks for as little.
 const STREAM_OPEN: Duration = Duration::from_secs(15);
 /// The server sends a heartbeat every 10 s: a stream silent for longer than this is dead.
 const STREAM_SILENCE: Duration = Duration::from_secs(35);
+/// Pages of the project list that are read: 10,000 projects of a FAgent server.
+const MAX_PAGES: usize = 100;
+/// The largest snapshot.
+const MAX_SNAPSHOT: usize = 256 * 1024 * 1024;
+/// The largest font or exported file. Images have [`MAX_ASSET_BYTES`].
+const MAX_FILE: usize = 64 * 1024 * 1024;
+/// The largest of all other answers, errors included.
+const MAX_JSON: usize = 4 * 1024 * 1024;
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 
@@ -55,6 +65,8 @@ struct Inner {
     origin: Url,
     password: Option<String>,
     session: Mutex<Option<String>>,
+    /// Held while one request signs in for all of them.
+    signing_in: tokio::sync::Mutex<()>,
     /// [`STREAM_OPEN`], shorter in tests.
     stream_open: Duration,
 }
@@ -129,6 +141,7 @@ impl RemoteSource {
         let origin = parse_origin(origin)?;
         let mut builder = Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(REQUEST_TIMEOUT)
             // A redirect could carry the session to another host.
             .redirect(reqwest::redirect::Policy::none());
         if is_loopback(&origin) {
@@ -143,10 +156,12 @@ impl RemoteSource {
                 origin,
                 password: password.filter(|password| !password.is_empty()),
                 session: Mutex::new(None),
+                signing_in: Default::default(),
                 stream_open: STREAM_OPEN,
             }),
         };
-        let info = source.inner.identify().await?;
+        let info = tokio::time::timeout(STREAM_OPEN, source.inner.identify());
+        let info = info.await.map_err(|_| silent())??;
         Ok((source, info))
     }
 }
@@ -187,14 +202,12 @@ impl Inner {
                 _ => error,
             });
         }
-        let viewer: Value = response.json().await.map_err(|_| not_fagent())?;
+        let viewer: Value = read_json(response).await.map_err(|_| not_fagent())?;
         let server = fagent_info(&viewer).ok_or_else(not_fagent)?;
-        let auth: Value = self
+        let auth = self
             .send(|| self.request(Method::GET, self.url(&["viewer", "auth"])))
-            .await?
-            .json()
-            .await
-            .map_err(|_| not_fagent())?;
+            .await?;
+        let auth: Value = read_json(auth).await.map_err(|_| not_fagent())?;
         let password_required = auth["required"] == true;
         if password_required && auth["authenticated"] != true {
             self.sign_in().await?;
@@ -253,19 +266,33 @@ impl Inner {
         Ok(())
     }
 
+    fn session(&self) -> Option<String> {
+        self.session.lock().expect("session lock").clone()
+    }
+
+    /// Signs in after the server refused a request with the session `refused`. Of the requests
+    /// that meet the end of one session, only the first does it: a public viewer allows few
+    /// attempts.
+    async fn renew(&self, refused: Option<String>) -> Result<()> {
+        let _first = self.signing_in.lock().await;
+        if self.session() != refused {
+            return Ok(());
+        }
+        // The others wait for it.
+        let signed_in = tokio::time::timeout(self.stream_open, self.sign_in());
+        signed_in.await.unwrap_or_else(|_| Err(silent()))
+    }
+
     /// Sends the request, signing in once more when the session has expired or was revoked.
     async fn send(&self, request: impl Fn() -> RequestBuilder) -> Result<Response> {
         let mut signed_in = false;
         loop {
-            let response = request()
-                .timeout(REQUEST_TIMEOUT)
-                .send()
-                .await
-                .map_err(unreachable)?;
+            let session = self.session();
+            let response = request().send().await.map_err(unreachable)?;
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED && self.password.is_some() && !signed_in {
                 signed_in = true;
-                self.sign_in().await?;
+                self.renew(session).await?;
                 continue;
             }
             if status.is_success() || status == StatusCode::NOT_MODIFIED {
@@ -275,11 +302,11 @@ impl Inner {
         }
     }
 
-    async fn bytes(&self, segments: &[&str]) -> Result<Vec<u8>> {
+    async fn bytes(&self, segments: &[&str], limit: usize) -> Result<Vec<u8>> {
         let response = self
             .send(|| self.request(Method::GET, self.url(segments)))
             .await?;
-        Ok(response.bytes().await.map_err(unreachable)?.into())
+        body(response, limit).await
     }
 
     /// Opens an event stream. A server that takes the connection and does not answer is as
@@ -295,9 +322,10 @@ impl Inner {
             self.request(Method::GET, url.clone())
                 .header(header::ACCEPT, "text/event-stream")
         };
+        let session = self.session();
         let mut response = request().send().await.map_err(|_| Lost::Retry)?;
         if response.status() == StatusCode::UNAUTHORIZED && self.password.is_some() {
-            match self.sign_in().await {
+            match self.renew(session).await {
                 Ok(()) => response = request().send().await.map_err(|_| Lost::Retry)?,
                 Err(error) if error.code == AUTH_REQUIRED => return Err(Lost::Refused(error)),
                 Err(_) => return Err(Lost::Retry),
@@ -307,13 +335,15 @@ impl Inner {
         if status.is_success() {
             return Ok(response);
         }
-        Err(
-            if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
-                Lost::Refused(failure(response).await)
-            } else {
-                Lost::Retry
-            },
-        )
+        if !status.is_client_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(Lost::Retry);
+        }
+        let error = failure(response).await;
+        // A proxy answers with a page of its own while the server behind it restarts.
+        Err(match error.is_temporary() {
+            true => Lost::Retry,
+            false => Lost::Refused(error),
+        })
     }
 }
 
@@ -323,20 +353,46 @@ enum Lost {
     Retry,
 }
 
+fn silent() -> SourceError {
+    SourceError::new("SERVER_UNREACHABLE", "The server did not answer in time")
+}
+
 /// The transport failed. The message never includes the URL (reqwest's own text does).
 fn unreachable(error: reqwest::Error) -> SourceError {
-    let message = if error.is_timeout() {
-        "The server did not answer in time"
-    } else {
-        "The server cannot be reached"
-    };
-    SourceError::new("SERVER_UNREACHABLE", message)
+    if error.is_timeout() {
+        return silent();
+    }
+    SourceError::new("SERVER_UNREACHABLE", "The server cannot be reached")
+}
+
+/// The whole body of an answer, unless it is longer than `limit`: a server that is broken or
+/// hostile must not fill this app's memory.
+async fn body(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let too_long = || SourceError::new("INVALID_RESPONSE", "The server's answer is too large");
+    let length = response.content_length().unwrap_or_default();
+    if length > limit as u64 {
+        return Err(too_long());
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+        if chunk.len() > limit - bytes.len() {
+            return Err(too_long());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn read_json<T: DeserializeOwned>(response: Response) -> Result<T> {
+    let body = body(response, MAX_JSON).await?;
+    serde_json::from_slice(&body)
+        .map_err(|_| SourceError::new("INVALID_RESPONSE", "The server's answer cannot be read"))
 }
 
 /// The server's own error of a failed response, or `HTTP_ERROR` for a foreign body.
 async fn failure(response: Response) -> SourceError {
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or_default();
+    let body: Value = read_json(response).await.unwrap_or_default();
     let error = &body["error"];
     match (error["code"].as_str(), error["message"].as_str()) {
         (Some(code), Some(message)) => SourceError::new(code, message),
@@ -363,27 +419,26 @@ impl Source for RemoteSource {
         async {
             let mut projects = Vec::new();
             let mut cursor: Option<String> = None;
-            loop {
+            for _ in 0..MAX_PAGES {
                 let mut url = self.inner.url(&["projects"]);
                 if let Some(cursor) = &cursor {
                     url.query_pairs_mut().append_pair("cursor", cursor);
                 }
-                let page: ProjectPage = self
+                let page = self
                     .inner
                     .send(|| self.inner.request(Method::GET, url.clone()))
-                    .await?
-                    .json()
-                    .await
-                    .map_err(|_| SourceError::new("INVALID_RESPONSE", "Invalid project list"))?;
+                    .await?;
+                let page: ProjectPage = read_json(page).await?;
                 projects.extend(page.projects);
                 match page.next_cursor {
                     // The list is ordered by slug, so a cursor that does not advance is a loop.
                     Some(next) if cursor.as_ref().is_none_or(|last| next > *last) => {
                         cursor = Some(next)
                     }
-                    _ => return Ok(projects),
+                    _ => break,
                 }
             }
+            Ok(projects)
         }
         .boxed()
     }
@@ -417,8 +472,10 @@ impl Source for RemoteSource {
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default()
                 .to_owned();
-            let json = response.text().await.map_err(unreachable)?;
-            Ok(SnapshotRead::Snapshot { json, etag })
+            let json = String::from_utf8(body(response, MAX_SNAPSHOT).await?)
+                .map_err(|_| SourceError::new("INVALID_RESPONSE", "The snapshot is no text"))?;
+            let design = Design::Json(json);
+            Ok(SnapshotRead::Snapshot { design, etag })
         }
         .boxed()
     }
@@ -426,7 +483,7 @@ impl Source for RemoteSource {
     fn font<'a>(&'a self, project: &'a str, font: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
         async move {
             self.inner
-                .bytes(&["projects", project, "fonts", font, "download"])
+                .bytes(&["projects", project, "fonts", font, "download"], MAX_FILE)
                 .await
         }
         .boxed()
@@ -435,7 +492,7 @@ impl Source for RemoteSource {
     fn asset<'a>(&'a self, project: &'a str, asset: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
         async move {
             self.inner
-                .bytes(&["projects", project, "assets", asset])
+                .bytes(&["projects", project, "assets", asset], MAX_ASSET_BYTES)
                 .await
         }
         .boxed()
@@ -527,6 +584,9 @@ impl Source for RemoteSource {
 }
 
 #[cfg(test)]
+#[path = "remote/answer_tests.rs"]
+mod answer_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::{
@@ -554,6 +614,7 @@ mod tests {
                 origin: parse_origin(&origin).unwrap(),
                 password: Some("typed".into()),
                 session: Mutex::new(None),
+                signing_in: Default::default(),
                 stream_open: Duration::from_millis(200),
             }),
         }
@@ -564,8 +625,14 @@ mod tests {
         const NOTHING: &str = "";
         const SIGN_IN: &str = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n";
         const NO_REASON: &str = "HTTP/1.1 403 Forbidden\r\ncontent-length: 99\r\n\r\n{";
+        const FOREIGN: &str = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
         const STREAM: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
-        for stalled in [&[NOTHING][..], &[SIGN_IN, NOTHING], &[NO_REASON]] {
+        for stalled in [
+            &[NOTHING][..],
+            &[SIGN_IN, NOTHING],
+            &[NO_REASON],
+            &[FOREIGN],
+        ] {
             let source = stalling(stalled).await;
             let mut changes = source.follow("p", 1);
             for _ in 0..2 {

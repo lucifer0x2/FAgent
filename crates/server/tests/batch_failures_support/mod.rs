@@ -87,6 +87,9 @@ impl<C: Call> Case<'_, C> {
         self.stored_failures().await;
         self.schema_failures().await;
         self.mixed_inputs().await;
+        self.copies_and_joined_words().await;
+        self.the_same_mistake_in_both_inputs().await;
+        self.instances_are_named().await;
         // Nothing was written, and the key of every rejected batch is still free.
         let outline = json!({"projectId":self.project});
         let outline = self.client.call("get_outline", outline).await;
@@ -156,6 +159,100 @@ impl<C: Call> Case<'_, C> {
             let message = error["message"].as_str().unwrap();
             assert_eq!(message, "Root frames require a numeric width");
         }
+    }
+
+    /// What a wrong line would have made may be missing under another ID too: under the prefix
+    /// of a copy, or cut out of a word that holds more.
+    async fn copies_and_joined_words(&self) {
+        let made = "@in card\n  frame#box 10x10\n    text#in colr=1 \"x\"\n";
+        let alone = |error: &Value, line: u64| {
+            assert_eq!(error["line"], line, "{error:#}");
+            assert!(error.get("otherErrors").is_none(), "{error:#}");
+        };
+        let error = self
+            .source(&format!("{made}@dup box copy-\n@set copy-in fill=#fff\n"))
+            .await;
+        alone(&error, 3);
+        // The line that is missing explains it.
+        assert!(error.get("moreErrors").is_none(), "{error:#}");
+        let copy = json!([{"op":"duplicate_subtree","id":"box","prefix":"copy-"},
+            {"op":"update_node","id":"copy-in","props":{"fill":"#fff"}}]);
+        let mixed = json!({"source":made,"operations":copy});
+        alone(&self.rejected(mixed, None).await, 3);
+        // Nothing explains these for sure: they may be mistakes of their own.
+        for (source, line) in [
+            (
+                "@in card\n  frame#box 10x10\n    text#in colr=1 \"x\"\n@dup box copy-\n@set copy-inn fill=#fff\n",
+                3,
+            ),
+            ("@copy card copy-\n@set copy-title fill=#fff\n", 1),
+            ("page#q\n  comp#row2w=300 h=10\n  use#r row2\n", 2),
+            (
+                "page#q\n  framesecond 390x844\n@in second\n  rect#r 1x1\n",
+                2,
+            ),
+            (
+                "@tokenblue #111827\n@set title fill=$blue\n",
+                1,
+            ),
+        ] {
+            let error = self.source(source).await;
+            alone(&error, line);
+            assert_eq!(error["moreErrors"], true, "{source}{error:#}");
+        }
+    }
+
+    /// Instances are checked when the whole batch has run: the error still says which one.
+    async fn instances_are_named(&self) {
+        for (attribute, field) in [
+            ("ph.opacity=7", "props.overrides.ph.opacity"),
+            ("ph.w=bogus", "props.overrides.ph.width"),
+            ("ph.fill=$typo", "props.overrides.ph.tokenId"),
+            ("ph.colr=1", "source"),
+        ] {
+            let source = format!(
+                "@in card\n  use#u input ph=\"a\"\n  use#v input {attribute}\n  use#w input ph=\"b\"\n"
+            );
+            let error = self.source(&source).await;
+            assert_eq!(error["field"], field, "{error:#}");
+            assert_eq!(error["line"], 3, "{error:#}");
+            if field != "source" {
+                assert_eq!(error["nodeId"], "v", "{error:#}");
+            }
+        }
+        let error = self
+            .source("@in card\n  rect#r 1x1\n  comp#c 1x1 name=\"\"\n")
+            .await;
+        assert_eq!(
+            (&error["field"], &error["line"], &error["nodeId"]),
+            (&json!("props.component"), &json!(3), &json!("c")),
+            "{error:#}"
+        );
+        let used = |id: &str, opacity: u64| {
+            let props = json!({"componentId":"input","overrides":{"ph":{"opacity":opacity}}});
+            json!({"op":"create_node","id":id,"kind":"instance","parentId":"card","props":props})
+        };
+        let error = self
+            .operations(json!([used("u", 1), used("v", 7), used("w", 0)]))
+            .await;
+        assert_eq!(error["nodeId"], "v", "{error:#}");
+    }
+
+    /// The index of a source line's operation and that of a JSON operation count two lists.
+    async fn the_same_mistake_in_both_inputs(&self) {
+        let mixed = json!({"source":"@in card\n  rect#a 1x1 opacity=2\n  rect#b 1x1 opacity=2\n",
+            "operations":[{"op":"update_node","id":"title","props":{"x":1}},
+                {"op":"create_node","id":"c","kind":"rectangle","parentId":"card",
+                 "props":{"width":1,"height":1,"opacity":2}}]});
+        let error = self.rejected(mixed, None).await;
+        assert_eq!(error["line"], 2, "{error:#}");
+        let others = error["otherErrors"].as_array().unwrap();
+        assert_eq!(others.len(), 1, "{error:#}");
+        assert_eq!(
+            (&others[0]["line"], &others[0]["alsoOpIndexes"]),
+            (&json!(3), &json!([1])),
+            "{error:#}"
+        );
     }
 
     async fn schema_failures(&self) {

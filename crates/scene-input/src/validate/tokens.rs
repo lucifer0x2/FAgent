@@ -106,7 +106,7 @@ pub(super) fn check_token<'a>(
     for (_, value) in &branches {
         if let Some(target_id) = alias(value)? {
             let target = (lookup.token(target_id))
-                .ok_or_else(|| missing::alias(lookup, target_id, &token.token_type))?;
+                .ok_or_else(|| missing::alias(lookup, target_id, token))?;
             if target.token_type != token.token_type {
                 return Err(StorageError::validation(
                     "token.aliasId",

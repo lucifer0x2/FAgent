@@ -372,6 +372,7 @@ fn an_instance_of_the_same_master_in_slot_content_is_no_cycle() {
     )])
     .unwrap_err();
     assert_eq!(e.code, "INSTANCE_CYCLE");
+    assert_eq!(e.node.unwrap().node_id.as_deref(), Some("dlg"));
 }
 
 #[test]

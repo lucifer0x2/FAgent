@@ -2,6 +2,7 @@
 //! tries more of them than the test does by itself, `SHOW=1` names the ones that are far apart.
 use crate::direct_tests::assert_close;
 use crate::lod_tests::Rng;
+use crate::nesting_tests::Nesting;
 use crate::tests::{node, scene};
 use crate::{encode_prepared, pixmap_source};
 use crate::{EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, Shadows};
@@ -39,6 +40,8 @@ struct Design<'a> {
     faint: Vec<Value>,
     /// Also with texts that run over themselves, and boxes that meet near the corner of a clip.
     tight: bool,
+    /// Also with nodes that are faint by their opacity, and in frames with [`Design::add_case`].
+    wide: bool,
 }
 
 impl Design<'_> {
@@ -178,6 +181,9 @@ impl Design<'_> {
             let line = size * self.pick(&[1.3, 1.3, 1.0, 0.6, 0.1]);
             look["lines"][1]["y"] = json!(size + line);
         }
+        if self.wide && self.rng.chance(0.2) {
+            look["opacity"] = json!(self.pick(&[0.01, 0.02, 0.05, 0.12, 0.3]));
+        }
         let id = self.nodes.len();
         let name = parent.map(|(parent, _)| format!("n{parent}"));
         let bounds = [x, y, w, h].map(|v| v as f32);
@@ -200,11 +206,78 @@ impl Design<'_> {
         if self.tight && kind == "frame" && self.rng.chance(0.3) {
             self.add_meeting(id, [x, y, w, h]);
         }
+        if self.wide && kind == "frame" && self.rng.chance(0.5) {
+            self.add_case(id, [x, y, w, h]);
+        }
         if kind == "frame" && depth < 5 {
             for _ in 0..self.pick(&[1, 2, 2, 3, 4]) {
                 if self.nodes.len() < 40 {
                     self.add(Some((id, [x, y, w, h])), depth + 1);
                 }
+            }
+        }
+    }
+
+    /// In frame `parent`: many nodes on one spot that are faint by their opacity, letters that are
+    /// taller than their line under its upper edge, or a card at its lower one with corners that are
+    /// almost the same and with a small and a large shadow in either order.
+    fn add_case(&mut self, parent: usize, [x, y, w, h]: [f64; 4]) {
+        let any = |rng: &mut Rng| format!("#{:06x}", rng.next() >> 40);
+        let (at, step) = (
+            self.rng.range(0.1, 0.6),
+            self.rng.range(0.0, 6.0) * self.pixel,
+        );
+        let mut add = |part: usize, kind: &str, bounds: [f64; 4], look: Value| {
+            let (id, parent) = (format!("c{parent}-{part}"), format!("n{parent}"));
+            let bounds = bounds.map(|v| v as f32);
+            self.faint
+                .push(node(&id, Some(&parent), kind, bounds, look));
+        };
+        match self.rng.next() % 3 {
+            0 => {
+                let opacity = 0.01 * (1 + self.rng.next() % 12) as f64;
+                let look = json!({"fill": any(self.rng), "opacity": opacity});
+                let count = [14, 20, 30][self.rng.next() as usize % 3];
+                for part in 0..count {
+                    let less = 0.01 * part as f64;
+                    let (left, top) = (x + (at + less) * w, y + (at + less) * h);
+                    let bounds = [left, top, (0.9 - at - 2.0 * less) * w, (0.4 - less) * h];
+                    add(part, "rectangle", bounds, look.clone());
+                }
+            }
+            1 => {
+                // All that culling takes it to cover is in the frame, but not always its marks.
+                let size = self.rng.range(0.3, 1.0) * (0.2 * w).min(0.3 * h);
+                let line = size * self.rng.range(0.9, 1.05);
+                let under = y + self.rng.range(0.0, 0.08) * size;
+                let letters = ["ẪM Ỗ", "Ỗ Ẫ", "Ễ"][self.rng.next() as usize % 3];
+                let lines = json!([{"text": letters, "x": 0, "y": size, "width": 2.0 * size}]);
+                let look = json!({"fill": any(self.rng), "fontId": "noto", "fontSize": size,
+                    "lineHeight": line, "lines": lines});
+                let bounds = [x + 1.2 * size, under, 2.0 * size, line];
+                add(0, "text", bounds, look);
+            }
+            _ => {
+                let of = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+                let alpha = ["12", "1f", "33"][self.rng.next() as usize % 3];
+                let color = format!("{}{alpha}", any(self.rng));
+                let small = json!({"x": 0, "y": 1, "blur": of(self.rng, &[0.0, 0.0, 3.0]),
+                    "spread": 0, "color": color});
+                let large = json!({"x": 0, "y": of(self.rng, &[4.0, 12.0, 30.0]),
+                    "blur": of(self.rng, &[12.0, 24.0, 60.0]),
+                    "spread": of(self.rng, &[0.0, -4.0, 12.0, 40.0]), "color": color});
+                let shadow = match self.rng.chance(0.5) {
+                    true => json!([small, large]),
+                    false => json!([large, small]),
+                };
+                let (r, more) = (
+                    of(self.rng, &[4.0, 8.0]),
+                    of(self.rng, &[0.0, 0.0005, 0.0009]),
+                );
+                let look = json!({"fill": any(self.rng), "radius": [r, r + more, r, r],
+                    "shadow": shadow});
+                let bounds = [x + at * w, y + 0.6 * h - step, 0.3 * w, 0.4 * h];
+                add(0, "rectangle", bounds, look);
             }
         }
     }
@@ -233,15 +306,16 @@ impl Design<'_> {
     }
 }
 
-/// `tight` ones have cases that were added later. The others are still what they were, for the seeds
-/// that found something.
-pub(crate) fn design(rng: &mut Rng, scale: f64, tight: bool) -> Vec<Value> {
+/// `tight` and `wide` ones have cases that were added later. The others are still what they were, for
+/// the seeds that found something.
+fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool) -> Vec<Value> {
     let mut design = Design {
         rng,
         nodes: Vec::new(),
         pixel: 1.0 / scale,
         faint: Vec::new(),
         tight,
+        wide,
     };
     design.add(None, 0);
     design.nodes.extend(design.faint);
@@ -302,6 +376,19 @@ impl Look<'_> {
         context.render(&mut pixmap, &mut vello_cpu::Resources::new());
         (stats, pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied))
     }
+
+    /// Fails when a layer is inside a clip path.
+    fn check_nesting(&self, resources: &mut Resources) {
+        let options = EncodeOptions {
+            viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
+            direct: true,
+            ..self.options
+        };
+        let mut nesting = Nesting::default();
+        let (scene, prepared, camera) = (self.scene, self.prepared, self.camera);
+        encode_prepared(&mut nesting, scene, prepared, resources, camera, options);
+        nesting.finish();
+    }
 }
 
 /// By how much the furthest channel of each pixel differs.
@@ -314,6 +401,9 @@ fn apart(a: &[u8], b: &[u8]) -> impl Iterator<Item = u8> {
 /// Designs from this seed on are tight ([`design`]).
 const TIGHT: u64 = 1_000_000;
 
+/// From here on they are tight and wide.
+const WIDE: u64 = 2_000_000;
+
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
         // Those named were off once.
@@ -321,6 +411,8 @@ fn seeds() -> Vec<u64> {
             .chain([5250, 15615, 38650, 85421, 196447, 258699])
             .chain(TIGHT..TIGHT + 100)
             .chain([498, 2004, 2549, 5841, 6131, 7114, 7744].map(|seed| TIGHT + seed))
+            .chain(WIDE..WIDE + 60)
+            .chain([307, 381, 480, 542].map(|seed| WIDE + seed))
             .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
@@ -338,7 +430,7 @@ fn random_designs_look_the_same_whole_and_in_parts() {
     for &seed in &seeds {
         let mut rng = Rng::new(50_000 + seed);
         let scale = 0.06 * (16.0_f64 / 0.06).powf(rng.range(0.0, 1.0));
-        let nodes = design(&mut rng, scale, seed >= TIGHT);
+        let nodes = design(&mut rng, scale, seed >= TIGHT, seed >= WIDE);
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",
@@ -369,6 +461,7 @@ fn random_designs_look_the_same_whole_and_in_parts() {
             camera,
             options: as_the_board(scale),
         };
+        look.check_nesting(&mut resources);
         let whole = [0, 0, SIZE.0, SIZE.1];
         let (layered, exact) = look.draw(false, whole, &mut resources);
         let (direct, now) = look.draw(true, whole, &mut resources);

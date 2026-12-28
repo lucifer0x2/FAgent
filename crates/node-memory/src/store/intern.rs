@@ -1,9 +1,10 @@
 //! Append-only string interner shared by every version of one project's state. Keys
 //! are dense `u32`s, so a version can look up an id interned after it was taken (it
-//! simply has no entry for that key). Interned names stay until the project is
-//! evicted and reloaded, except the names a discarded batch added: [`Interner::close`]
-//! removes them again when no other batch staged meanwhile and the caller knows that
-//! no version holding them is alive, so a removed key is never visible to anyone.
+//! simply has no entry for that key). Interned names stay until a compaction gives the
+//! project a new interner (`compact`), except the names a discarded batch added:
+//! [`Interner::close`] removes them again when no other batch staged meanwhile and the
+//! caller knows that no version holding them is alive, so a removed key is never visible
+//! to anyone.
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
