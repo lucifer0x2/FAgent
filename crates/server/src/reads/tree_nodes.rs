@@ -1,5 +1,7 @@
 //! Authored/resolved node entries; pagination and frame metadata are separate.
-use super::{compact, index::TreeIndex, instances, viewports::Computed, NodeFormat, ReadRequest};
+use super::{
+    compact, index::TreeIndex, instances, path_data, viewports::Computed, NodeFormat, ReadRequest,
+};
 use crate::node_rows;
 use fagent_storage::Node;
 use serde_json::{json, Value};
@@ -20,6 +22,7 @@ pub(super) fn outline_entry(node: &Node, properties: Option<&Vec<String>>) -> Va
             .collect();
         value["props"] = Value::Object(props);
     }
+    path_data::omit(&mut value, node, properties);
     value
 }
 
@@ -84,6 +87,7 @@ impl Source<'_> {
                         value["computedBounds"] = json!(computed.bounds.get(&node.id));
                     }
                 }
+                path_data::omit(&mut value, node, req.properties.as_ref());
                 value
             };
             if !expand {

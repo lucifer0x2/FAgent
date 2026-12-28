@@ -182,6 +182,18 @@ fn component_and_instance() {
         json!({"component":{"name":"Button"}})
     );
     assert_eq!(
+        props("icon#search stroke=$ink,2 path=M0,0h9"),
+        json!({"component":{"name":"search"},"path":"M0,0h9",
+            "stroke":{"color":{"tokenId":"ink"},"width":2}})
+    );
+    assert_eq!(
+        props("icon#search name=\"Search it\" path=M0,0h9 \"Lens\""),
+        json!({"component":{"name":"Search it"},"path":"M0,0h9","name":"Lens"})
+    );
+    let icon = &ops("page#p\n  frame#f 9x9\n    icon path=M0,0h9\n")[2];
+    assert_eq!(icon["kind"], "vector");
+    assert_eq!(icon["props"]["component"]["name"], icon["id"]);
+    assert_eq!(
         props("use#a btn label=\"Go\" label.fill=$pri icon={\"visible\":false} w=120 name=Primary"),
         json!({"componentId":"btn","width":120,"name":"Primary",
             "overrides":{"label":{"text":"Go","fill":{"tokenId":"pri"}},"icon":{"visible":false}}})

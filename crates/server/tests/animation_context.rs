@@ -162,10 +162,7 @@ async fn props_reference_instructions_and_skills_declare_animations() {
         .lines()
         .find(|l| l.starts_with("| `animations` |"))
         .unwrap();
-    let kinds: Vec<&str> = row.split('|').nth(2).unwrap().trim().split(", ").collect();
-    for kind in ["page", "frame", "group", "rectangle", "text", "image"] {
-        assert_eq!(kinds.contains(&kind), kind != "page", "{kind}: {row}");
-    }
+    assert_eq!(row.split('|').nth(2).unwrap().trim(), "all but page");
     assert!(animations.contains("## Animations"));
     assert!(animations.contains("| `translateY` |"));
     assert!(animations.contains("| `triggerNodeId` |"));

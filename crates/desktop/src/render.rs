@@ -9,7 +9,7 @@ mod gpu;
 mod picture;
 mod sheet;
 mod shrink;
-mod threads;
+pub mod threads;
 mod vello_target;
 
 pub use board::{BoardView, Draws};

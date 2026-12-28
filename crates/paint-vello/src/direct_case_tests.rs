@@ -403,11 +403,14 @@ fn faint_nodes_on_one_spot_add_up() {
     let fill = json!({"fill": "#8d22ca", "opacity": 0.01});
     let stroke = json!({"fill": "transparent", "opacity": 0.01, "stroke": {"align": "inside",
         "color": ["#8d22ca", "#8d22ca", "#8d22ca", "#8d22ca"], "width": [9, 9, 9, 9]}});
+    let vector = json!({"opacity": 0.01, "vector": {"viewBox": [0, 0, 24, 24],
+        "fill": "#8d22ca", "parts": [{"d": "M0 0h24v24H0z"}]}});
     let kinds = [
         ("rectangle", fill.clone()),
         ("rectangle", stroke),
         ("text", text),
         ("image", image),
+        ("vector", vector),
     ];
     let mut designs: Vec<(String, Vec<Value>)> = Vec::new();
     for (kind, look) in kinds {

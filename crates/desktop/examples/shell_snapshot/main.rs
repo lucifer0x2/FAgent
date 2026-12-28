@@ -37,6 +37,12 @@ const SHOTS: &[&str] = &[
     "component",
     "layers",
     "frames",
+    "vector",
+    "vector-parts",
+    "vector-component",
+    "vector-instance",
+    "vector-changes",
+    "vector-file",
     "tabs",
     "tabs-end",
     "tabs-small",
@@ -126,6 +132,9 @@ fn main() {
 
     if wanted("inspector-names") || wanted("inspector-copied") {
         stories::token_names(&dir.path().join("tokens"), &wanted, &path);
+    }
+    if SHOTS.iter().any(|n| n.starts_with("vector") && wanted(n)) {
+        stories::icons(&dir.path().join("icons"), &wanted, &path);
     }
     if wanted("library-long") {
         stories::long_library(&dir.path().join("long"), path("library-long"));

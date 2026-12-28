@@ -26,6 +26,7 @@ mod fonts;
 mod image_size;
 pub use image_size::image_size;
 mod inbox;
+pub use inbox::MAX_SVG_BYTES;
 mod memory;
 mod revision_indexes;
 mod root_probe;

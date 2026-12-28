@@ -161,7 +161,13 @@ async fn png_file(
             e
         }
     })?;
-    let meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
+    let mut meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
+    if let Painter::Chromium(_) = painter {
+        let root = scene["nodes"][0]["id"].as_str().unwrap_or_default();
+        if let Some(missing) = crate::vector_diagnostics::not_drawn(scene, root) {
+            meta["diagnostics"] = json!([missing]);
+        }
+    }
     Ok(StoredFile {
         meta,
         bytes: result.bytes,
@@ -200,6 +206,10 @@ fn fail(entry: &mut Entry, error: ApiError) {
     entry.value["status"] = json!("failed");
     entry.value["error"] = error.value()["error"].clone();
 }
+
+#[cfg(test)]
+#[path = "export_vector_tests.rs"]
+mod vector_tests;
 
 #[cfg(test)]
 mod budget_tests {

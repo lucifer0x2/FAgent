@@ -3,16 +3,18 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--seconds N] [--zoom fit,0.16,1] [--threads 0,3]`
+//! [--sheet vector|text|rect] [--seconds N] [--zoom fit,0.16,1] [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
 //! prints the time between the frames on the screen; the window has to stay in sight. With `--threads` it
-//! compares these numbers of strip threads, in turns within one process.
+//! compares these numbers of strip threads, in turns within one process. With `--sheet` the board
+//! has sheets of small nodes instead of screens (`sheets`), looked at from 100 % and 50 %.
 mod bench;
 mod project;
 #[path = "../support/screen.rs"]
 mod screen;
+mod sheets;
 mod window;
 
 use bench::{pointer, Bench, Cost, Hand};
@@ -30,16 +32,29 @@ const TICK: f64 = 1.0 / 60.0;
 struct Args {
     window: bool,
     screens: usize,
+    /// The kind of the nodes on the sheets, when the board has sheets.
+    sheet: Option<String>,
     seconds: f64,
     zooms: Vec<String>,
     /// Numbers of strip threads to compare.
     threads: Vec<usize>,
 }
 
+impl Args {
+    /// What makes the frames of the board.
+    fn operations(&self) -> Vec<serde_json::Value> {
+        match &self.sheet {
+            Some(kind) => sheets::operations(kind),
+            None => project::operations(self.screens),
+        }
+    }
+}
+
 fn args() -> Args {
     let mut args = Args {
         window: false,
         screens: 240,
+        sheet: None,
         seconds: 6.0,
         zooms: ["fit", "0.13", "0.16", "0.2", "0.5", "1"]
             .map(String::from)
@@ -56,6 +71,10 @@ fn args() -> Args {
         match word.as_str() {
             "--window" => args.window = true,
             "--screens" => args.screens = value().parse().unwrap(),
+            "--sheet" => {
+                args.sheet = Some(value());
+                args.zooms = vec!["1".into(), "0.5".into()];
+            }
             "--seconds" => args.seconds = value().parse().unwrap(),
             "--zoom" => args.zooms = value().split(',').map(String::from).collect(),
             "--threads" => {
@@ -187,7 +206,7 @@ fn offscreen(args: &Args, dir: &Path) {
         view_formats: &[],
     });
     let target = target.create_view(&Default::default());
-    let mut bench = Bench::open(dir, args.screens, gpu, FORMAT);
+    let mut bench = Bench::open(dir, &args.operations(), gpu, FORMAT);
     println!("load average {}", load_average());
     println!(
         "ms, p50 p95 max   | ui and loading   | board            | paint            \

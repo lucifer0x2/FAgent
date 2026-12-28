@@ -101,7 +101,8 @@ fn partial(part: &Part) -> Result<Option<Map<String, Value>>> {
             }
         }
         Part::Attr(key, raw) => match key.text.split_once('.') {
-            Some((prefix, field)) => match effective_key(prefix) {
+            // `svg` has no fields: with one it can only be the ID of a descendant.
+            Some((prefix, field)) => match effective_key(prefix).filter(|key| *key != "svg") {
                 Some(prop) => field_patch(key, prefix, prop, field, raw).map(Some),
                 // `ph.fill=` overrides instance descendant `ph`, read like a `use` attribute.
                 None => single(Target::Instance),

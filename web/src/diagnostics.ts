@@ -1,3 +1,11 @@
+/**
+ * Display texts of a server scene's diagnostics for a page that draws the scene itself. The
+ * server's note that its Chromium PNG lacks vectors is about that file only: the preview draws
+ * them, and the viewer reports what its own canvas leaves out.
+ */
+export const pageDiagnostics = (values: unknown[]): string[] =>
+  values.map(diagnosticLabel).filter((label) => !/^VECTOR_NOT_DRAWN\b/.test(label));
+
 /** Compact display text; the structured evidence stays in the scene/job response. */
 export function diagnosticLabel(value: unknown): string {
   if (typeof value === "string") return value;

@@ -80,6 +80,8 @@ fn random_batches_on_generated_fixture_match_candidate() {
         extended: false,
         invalid: false,
         cases: false,
+        vectors: false,
+        icons: false,
     };
     let mut tally = Tally::default();
     for n in 0..120 {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { diagnosticLabel } from "../src/diagnostics.ts";
+import { diagnosticLabel, pageDiagnostics } from "../src/diagnostics.ts";
 
 test("viewer labels mixed legacy and structured diagnostics without exposing evidence", () => {
   const labels = [
@@ -30,4 +30,15 @@ test("viewer labels mixed legacy and structured diagnostics without exposing evi
   ]);
   assert.ok(labels.every((label) => !label.includes("[object Object]")));
   assert.ok(labels.every((label) => !label.includes("do not display")));
+});
+
+test("a page that draws the scene itself drops the server's note about its PNG only", () => {
+  assert.deepEqual(
+    pageDiagnostics([
+      "VECTOR_NOT_DRAWN node=search 12 vector nodes are missing from this PNG",
+      "VECTOR_OUTSIDE_VIEW_BOX node=search",
+      { code: "FONT_MISSING", nodeId: "title" },
+    ]),
+    ["VECTOR_OUTSIDE_VIEW_BOX node=search", "FONT_MISSING (title)"],
+  );
 });

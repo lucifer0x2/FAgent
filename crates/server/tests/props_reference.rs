@@ -12,12 +12,16 @@ const PROPS: [&str; 4] = [
     "skill://fagent/states.md",
 ];
 
-/// The keys whose published row lists `kind`; `all` is every kind but `instance`.
+/// The keys whose published row lists `kind`; `all` is every kind but `instance`, `all but page`
+/// leaves out one more.
 fn published_keys(doc: &str, kind: &str) -> BTreeSet<String> {
     let rows = doc.lines().filter(|line| line.starts_with("| `"));
     rows.filter_map(|row| {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        let listed = cells[2] == "all" || cells[2].split(", ").any(|k| k == kind);
+        let listed = match cells[2].strip_prefix("all but ") {
+            Some(other) => other != kind,
+            None => cells[2] == "all" || cells[2].split(", ").any(|k| k == kind),
+        };
         listed.then(|| cells[1].trim_matches('`').to_owned())
     })
     .collect()
@@ -60,6 +64,13 @@ async fn unsupported_prop_error_matches_published_reference() {
             json!({"width":10,"height":10,"assetId":"x"}),
             "assetId",
             None,
+        ),
+        ("vector", json!({"path":"M0 0h9","clip":true}), "clip", None),
+        (
+            "vector",
+            json!({"path":"M0 0h9","svgPath":"M0 0h9"}),
+            "svgPath",
+            Some("path"),
         ),
     ];
     for (index, (kind, props, key, suggestion)) in cases.into_iter().enumerate() {

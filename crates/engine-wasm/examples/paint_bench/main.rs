@@ -2,7 +2,7 @@
 //! viewer worker's own path (`Model` → `compute` → `draw` → `vello_cpu`). Run:
 //! `cargo run --release -p fagent-engine-wasm --example paint_bench -- [--runs R] [--frames N]
 //! [--split] [--scale [--fixture NAME]] [--lod PX] [--own-fill] [--elide-clips-always]
-//! [--compare DIR]`.
+//! [--compare DIR] [--sheets [--write DIR]]`.
 //!
 //! - `--split` (Task 52 phase 0) builds the board and measures only the Fit draw's walk /
 //!   strips / layers split (`split.rs`) instead of the load, compute, view and export
@@ -20,12 +20,17 @@
 //!   contact sheets and `summary.json`/`summary.md` into DIR (`compare.rs`); keep DIR
 //!   outside the repository.
 //!
+//! - `--sheets` (Task 61) measures three frames of 1,980 small nodes, vectors, glyphs and boxes
+//!   (`icons.rs`); `--write DIR` also writes their scenes; `--frames` and `--lod` do not apply.
+//!
 //! One line per result: `metric <name> p50_ms=… min_ms=… max_ms=… runs=…`,
 //! `info <name> <key>=<value>…` and `sha256 <name> <hex>` (pixel oracle: straight RGBA8,
-//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare`.
+//! byte-identical output keeps the hash). Writes nothing to disk except with `--compare` and
+//! `--write`.
 mod board;
 mod compare;
 mod fixture;
+mod icons;
 mod scale;
 mod scale_fixture;
 mod sheet;
@@ -38,7 +43,7 @@ use vello_cpu::RenderContext;
 
 const USAGE: &str =
     "usage: paint_bench [--runs R] [--frames N] [--split] [--scale [--fixture NAME]] \
-                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR]";
+                     [--lod PX] [--own-fill] [--elide-clips-always] [--compare DIR] [--sheets [--write DIR]]";
 
 struct Args {
     runs: usize,
@@ -46,6 +51,8 @@ struct Args {
     split: bool,
     scale: bool,
     only: Option<String>,
+    sheets: bool,
+    write: Option<std::path::PathBuf>,
     compare: Option<std::path::PathBuf>,
     lod: board::Lod,
 }
@@ -58,6 +65,8 @@ fn args() -> Args {
         split: false,
         scale: false,
         only: None,
+        sheets: false,
+        write: None,
         compare: None,
         lod: board::Lod::default(),
     };
@@ -68,6 +77,8 @@ fn args() -> Args {
             "--split" => args.split = true,
             "--scale" => args.scale = true,
             "--fixture" => args.only = Some(value()),
+            "--sheets" => args.sheets = true,
+            "--write" => args.write = Some(value().into()),
             "--own-fill" => args.lod.own_fill = true,
             "--elide-clips-always" => args.lod.elide_always = true,
             "--compare" => args.compare = Some(value().into()),
@@ -252,6 +263,11 @@ fn main() {
     let started = Instant::now();
     if args.scale {
         scale::run(args.runs, args.only.as_deref());
+        println!("info wall total_ms={:.0}", ms(started));
+        return;
+    }
+    if args.sheets {
+        icons::run(args.runs, args.write.as_deref());
         println!("info wall total_ms={:.0}", ms(started));
         return;
     }

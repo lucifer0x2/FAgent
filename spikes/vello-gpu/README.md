@@ -18,6 +18,7 @@ All output (`out/`, `pkg/`) is ignored; do not commit measurement PNG/JSON.
 | `export-board.mjs` | Exports the 12-frame / 4 944-node board of `web/tests/repaint-fixture.mjs` as one world-space scene (frames left → right, 200 px apart) + fonts/images → `out/board/`. |
 | `parity.mjs`, `gpu-capture.mjs`, `resources.mjs` | Parity of Canvas2D (Chromium) ↔ `vello_cpu` ↔ `vello_gpu` WebGPU/WebGL2 on the `spikes/native-paint-parity` fixtures. |
 | `run.mjs` | Board measurements: encode/submit/GPU-complete at Fit and 100%, rAF pan, init; native `vello_cpu` through the CLI. |
+| `icon-sheets.mjs` | Task 61: encode and submit time of the web engine for sheets of 1,980 vectors, glyphs and boxes, on WebGPU, WebGL2 and `vello_cpu`. `--engine DIR` measures another build of the engine, `--scenes DIR` takes sheets written before. |
 | `export-bench.mjs` | Task 34: export time/peak RSS of the 12 frames through a real server job (`render_frame`) for `vello`/`rust`/`chromium`, cold/warm p50/p95, PNG hashes across starts, comparing compute geometry against `chromium`. |
 
 ## Re-run
@@ -38,6 +39,7 @@ node spikes/vello-gpu/parity.mjs --gpu                 # cpu (= the server's `ve
 node spikes/vello-gpu/parity.mjs --gpu --analytic      # shadow via blurred rounded rect
 node spikes/vello-gpu/parity.mjs --gpu --atlas         # GPU text via glyph atlas
 node spikes/vello-gpu/run.mjs                          # board measurements → out/run-*/summary.json
+node spikes/vello-gpu/icon-sheets.mjs --runs 60        # Task 61: needs web/public/engine-wasm; quiet machine only
 node spikes/vello-gpu/export-bench.mjs                 # Task 34: export through the server (release) → out/bench-*/summary.json
 
 node spikes/vello-gpu/serve.mjs                        # prints the demo URL to open by hand

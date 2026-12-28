@@ -189,7 +189,8 @@ pub fn same_outline(s: &Snapshot, mut args: Value) {
     assert_eq!(actual.len(), objects.len(), "{args}");
     for (line, object) in actual.iter().zip(&objects) {
         let props = line["props"].as_object().unwrap();
-        for key in ["id", "parentId", "kind", "childCount", "omittedChildren"] {
+        let counts = ["childCount", "omittedChildren", "pathBytes", "pathParts"];
+        for key in ["id", "parentId", "kind"].into_iter().chain(counts) {
             assert_eq!(line[key], object[key], "{key} {args} {line}");
         }
         for key in ["name", "componentId", "overrides"] {

@@ -183,6 +183,35 @@ async fn warnings_are_those_of_the_picture_on_the_chromium_backend() {
     check_cuts(&s, &p, 1).await;
 }
 
+/// Vectors, which this backend leaves out, are told for each picture that lacks one, also where the
+/// whole frame would not show it.
+#[tokio::test]
+async fn missing_vectors_are_told_for_the_picture_that_lacks_them() {
+    let workspace = fake_worker::workspace();
+    let s = Server::configured(RenderBackend::Chromium, |config| {
+        config.workspace = workspace.path().into();
+    })
+    .await;
+    let p = s.project().await;
+    let source =
+        "page#page\n  frame#frame 300x60\n    group#unseen 150x40 x=0 y=0 opacity=0\n      \
+        vector#icon 24x24 x=0 y=0 path=M0,0h9";
+    let ask = json!({"projectId":p,"idempotencyKey":"icon","source":source,"preview":256});
+    let written = s.call("apply_batch", ask).await;
+    assert_eq!(written["preview"]["warnings"]["total"], 0, "{written}");
+    for (node, told) in [("unseen", 0), ("icon", 1)] {
+        let shown = export(&s, &p, json!([node])).await;
+        let warnings = &shown["preview"]["warnings"];
+        assert_eq!(warnings["total"], told, "{node}: {shown}");
+        let file = &shown["exports"][0]["files"][0];
+        assert_eq!(file.get("diagnostics").is_some(), told == 1, "{shown}");
+        if told == 1 {
+            assert_eq!(warnings["items"][0]["code"], "VECTOR_NOT_DRAWN");
+            assert_eq!(warnings["items"][0]["nodeId"], "icon");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 async fn warnings_are_those_of_the_picture_on_postgres() {

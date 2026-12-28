@@ -2,9 +2,10 @@ use super::{
     animations::check_animations,
     links::check_links,
     missing,
-    prop_keys::{check_keys, check_required},
+    prop_keys::{check_instance_of, check_keys, check_required},
     scope::Resolver,
     stroke::validate_stroke,
+    structural::placed,
     values::*,
 };
 use crate::{error::*, model::*};
@@ -18,13 +19,18 @@ impl Resolver<'_> {
             let id = n.props["componentId"].as_str();
             let master = id
                 .and_then(|id| self.find(id))
-                .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
+                .filter(|n| n.is_component_master())
                 .ok_or_else(|| self.missing_component(n))?;
-            let mut placed = n.clone();
-            placed.kind = NodeKind::Frame;
-            placed.props = crate::instance_paint::instance_root_props(&master.props, &n.props)
+            // It is drawn as its master is, so it stands only where that could.
+            if let Some(parent) = n.parent_id.as_ref().and_then(|id| self.find(id)) {
+                placed(&n.id, &master.kind, &parent.kind)?;
+            }
+            check_instance_of(master, n)?;
+            let mut root = n.clone();
+            root.kind = master.kind.clone();
+            root.props = crate::instance_paint::instance_root_props(&master.props, &n.props)
                 .ok_or_else(|| StorageError::validation("props", "Properties must be an object"))?;
-            return self.properties(&placed);
+            return self.properties(&root);
         }
         let props = self.resolve_scoped_props(n)?;
         let p = props.as_object().unwrap();
@@ -43,6 +49,16 @@ impl Resolver<'_> {
             true => super::root_size::in_root_words(e, p),
             false => e,
         })?;
+        let vector = n.kind == NodeKind::Vector;
+        // Where an instance puts `n`, its path is that of the master, which is checked by itself.
+        let by_instance = || {
+            let own = self.lookup.node(&n.id);
+            n.id.contains('/') || own.is_some_and(|own| own.kind == NodeKind::Instance)
+        };
+        // First, since its states take over whatever is wrong with it.
+        if let Some(stroke) = p.get("stroke").filter(|_| vector) {
+            super::vector::stroke(stroke, "props.stroke")?;
+        }
         for (k, v) in p {
             match k.as_str() {
                 "name" => {
@@ -59,10 +75,15 @@ impl Resolver<'_> {
                 "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform"
                 | "maxLines" | "textOverflow" => super::text_props::text_property(k, v)?,
                 "opacity" => number(v, 0., 1., k)?,
+                "fill" if vector => super::vector::fill(v)?,
                 "fill" => super::paint::paint(v, &n.kind)?,
                 "shadow" => super::shadow::shadow(v)?,
                 "exportSettings" => crate::check_export_settings(v, "exportSettings")?,
+                "stroke" if vector => {}
                 "stroke" => validate_stroke(v)?,
+                "path" => super::vector::path(v, !by_instance())?,
+                "viewBox" => super::vector::view_box(v)?,
+                "fillRule" => super::vector::fill_rule(v, "props.fillRule")?,
                 "links" => check_links(v)?,
                 "flowStart" => self.check_flow_start(n, v)?,
                 "animations" => check_animations(v)?,
@@ -126,6 +147,9 @@ impl Resolver<'_> {
                 }
                 _ => {}
             }
+        }
+        if vector {
+            super::vector::stroke_colors(p)?;
         }
         super::animated_fill::check_animated_fill(p)?;
         check_required(&n.kind, p)?;

@@ -5,7 +5,7 @@ use super::facts::commented;
 use super::{declare, page, Entries, Entry, Line, Parent};
 use crate::error::Result;
 use crate::ocd::print;
-use crate::reads::{index::TreeIndex, tree_nodes::outline_entry, ReadRequest};
+use crate::reads::{index::TreeIndex, path_data, tree_nodes::outline_entry, ReadRequest};
 use fagent_storage::{Node, NodeKind};
 use serde_json::{Map, Value};
 
@@ -66,8 +66,12 @@ impl<F: Fn(&Node) -> Result<usize>> Entries for Outline<'_, F> {
         let shown = self.shown(node);
         let (text, item) = match print::node(node, &shown, None, None) {
             Some(line) => {
-                let facts = counts.iter().map(|(key, count)| format!("{key}={count}"));
-                (commented(line, facts.collect()), None)
+                let path = path_data::fact(node, self.req.properties.as_ref());
+                let counts = counts.iter().map(|(key, count)| format!("{key}={count}"));
+                (
+                    commented(line, path.into_iter().chain(counts).collect()),
+                    None,
+                )
             }
             None => {
                 let mut item = outline_entry(node, self.req.properties.as_ref());

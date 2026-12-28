@@ -68,9 +68,34 @@ async function shot({ scene, scale }) {
   return { ok: true, png: base64(await blob.arrayBuffer()) };
 }
 
+/**
+ * Draws all `scenes` in turn, `runs` times and moved a little each time, so that whatever else the
+ * machine does slows all of them. The engine's own times in ms, by scene.
+ */
+async function bench({ scenes, scale, runs, size: [width, height] }) {
+  for (const scene of scenes) {
+    engine.insert_scene(JSON.stringify(scene));
+    engine.commit(scene.provenance.frameId);
+  }
+  // Side by side, much further apart than the screen is wide.
+  const step = 100_000;
+  engine.set_layout(JSON.stringify(scenes.map(({ provenance: { frameId, viewport } }, i) =>
+    ({ id: frameId, x: i * step, y: 0, width: viewport.width, height: viewport.height }))));
+  const times = scenes.map(() => []);
+  for (let run = 0; run <= runs; run++)
+    for (const [i, { provenance: { viewport } }] of scenes.entries()) {
+      engine.set_camera(scale, (width - viewport.width * scale) / 2 + 0.37 * run - i * step * scale, 0, width, height);
+      const { encodeMs, submitMs, nodes } = JSON.parse(engine.render());
+      while (!engine.gpu_idle()) await new Promise((r) => setTimeout(r, 0));
+      times[i].push({ encodeMs, submitMs, nodes });
+    }
+  return { ok: true, scenes: times.map(([first, ...times]) => ({ first, times })) };
+}
+
+const actions = { init, shot, bench };
 self.onmessage = async ({ data }) => {
   try {
-    const value = data.type === "init" ? await init(data) : await shot(data);
+    const value = await actions[data.type](data);
     self.postMessage({ id: data.id, ...value });
   } catch (error) {
     self.postMessage({ id: data.id, ok: false, error: String(error?.message ?? error), message: String(error?.message ?? error) });

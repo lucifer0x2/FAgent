@@ -1,6 +1,7 @@
 //! Key-level checks of authored properties against the shared property catalog.
 use crate::{
     error::*,
+    instances::INSTANCE_KEYS,
     model::*,
     props_catalog::{allowed_props, prop_spec, required_props, PropScope},
     props_suggest::suggest_prop,
@@ -18,8 +19,8 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
             return Err(e);
         }
         if *kind == NodeKind::Instance {
-            // `INSTANCE_KEYS` is the instance's list; the expanded root (a frame) is
-            // checked against the catalog scopes, `layout` included.
+            // `INSTANCE_KEYS` is the instance's list; the expanded root (of its master's
+            // kind) is checked against the catalog scopes, `layout` included.
             continue;
         }
         match prop_spec(key) {
@@ -38,7 +39,8 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
             }
             Some(spec) if !spec.scope.allows(kind) => {
                 if key == "shadow" {
-                    return Err(key_error(kind, key, "Shadow requires a frame, group, rectangle or image node; wrap text in a frame to give it a box shadow"));
+                    let message = super::shadow::needs_box("Shadow", kind);
+                    return Err(key_error(kind, key, &message));
                 }
                 let message = format!(
                     "{} ('{key}' on {} node)",
@@ -51,6 +53,28 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
         }
     }
     Ok(())
+}
+
+/// The props of an instance patch the root of its master, so it takes only what that kind has: an
+/// instance of a vector has no layout, theme, clip, corners or shadow.
+pub(super) fn check_instance_of(master: &Node, instance: &Node) -> Result<()> {
+    let applies = |key: &str| {
+        prop_spec(key)
+            .is_none_or(|spec| spec.scope == PropScope::Instance || spec.scope.allows(&master.kind))
+    };
+    let mut keys = instance.props.as_object().into_iter().flat_map(Map::keys);
+    let Some(key) = keys.find(|key| !applies(key)) else {
+        return Ok(());
+    };
+    let message = format!(
+        "'{key}' does not apply to an instance of `{}`, which is a {}; put the instance in a frame for that",
+        master.id,
+        master.kind.as_str()
+    );
+    let mut e = StorageError::validation(&format!("props.{key}"), &message);
+    let allowed = INSTANCE_KEYS.iter().filter(|key| applies(key));
+    e.node_context().allowed_keys = Some(allowed.map(|key| (*key).into()).collect());
+    Err(e)
 }
 
 /// Required keys (text content and metrics, image asset) must be present.
@@ -66,6 +90,12 @@ pub(super) fn check_required(kind: &NodeKind, props: &Map<String, Value>) -> Res
             let message = match prop_spec(key).map(|spec| spec.scope) {
                 Some(PropScope::Image) => "Image requires an existing asset",
                 Some(PropScope::Instance) => "Instance requires a componentId",
+                Some(PropScope::Vector) => {
+                    return Err(StorageError::validation(
+                        "props.path",
+                        super::vector::PATH_REQUIRED,
+                    ))
+                }
                 _ => {
                     "Text requires explicit text, fontId, fontSize and lineHeight (or a text style)"
                 }

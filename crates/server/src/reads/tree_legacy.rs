@@ -1,6 +1,6 @@
 use super::{
     animated, compact, diagnostics, index::TreeIndex, instances, navigation, notes, pagination,
-    sanitize_asset, tree_ocd, viewports::Computed, NodeFormat, ReadRequest,
+    path_data, sanitize_asset, tree_ocd, viewports::Computed, NodeFormat, ReadRequest,
 };
 use crate::error::{ApiError, Result};
 use crate::node_rows;
@@ -65,16 +65,14 @@ pub(super) fn read(
         .then(|| {
             let masters = instances::definition_nodes(s, &ordered);
             let pages = tree_ocd::pages(&TreeIndex::new(&s.nodes), ordered[0].0, &masters, &req);
+            let shown = full_scope.iter().map(|(n, _)| *n).chain(masters);
+            let shown: Vec<_> = shown.collect();
             compact::Referenced::collect(
                 s,
-                full_scope
+                shown.iter().copied().chain(pages),
+                shown
                     .iter()
-                    .map(|(n, _)| *n)
-                    .chain(masters)
-                    .chain(pages),
-                full_scope
-                    .iter()
-                    .filter_map(|(n, _)| by_id.get(n.id.as_str()))
+                    .filter_map(|n| by_id.get(n.id.as_str()))
                     .filter_map(|n| n.props["effectiveTheme"].as_str())
                     .chain(std::iter::once(theme)),
             )
@@ -89,6 +87,7 @@ pub(super) fn read(
             &by_id,
             compact.is_some(),
             super::states::requested(&req),
+            req.properties.as_ref(),
         )
     } else {
         Vec::new()
@@ -135,6 +134,7 @@ pub(super) fn read(
                     value["computedBounds"] = json!(computed.bounds.get(&node.id));
                 }
             }
+            path_data::omit(&mut value, node, req.properties.as_ref());
             value
         };
         if !expand {

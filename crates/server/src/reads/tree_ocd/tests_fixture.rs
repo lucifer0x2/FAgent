@@ -259,6 +259,20 @@ fn screen(image: &str) -> Vec<Value> {
             json!({"x":40,"y":0,"width":24,"height":24,"stroke":[{"color":"#000","width":2,"dash":[4,2]},{"color":{"styleId":"accent"}}],"fill":{"type":"radial","center":[0.5,0.25],"stops":[[0,"#fff"],[1,{"tokenId":"ink"}]]},
             "animations":[{"name":"lift","on":"hover","triggerNodeId":"panel","duration":300,"delay":50,"keyframes":[{"scale":1.1}]},{"name":"pulse","duration":300,"iterations":2,"keyframes":keyframes}]}),
         ),
+        // Two paints of its own, and a stroke whose width the state keeps.
+        node(
+            "lens",
+            "vector",
+            "panel",
+            json!({"name":"Search","x":70,"y":4,"width":24,"path":[{"d":"m21 21-4-4","fill":"none"},{"d":"M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0","fill":{"tokenId":"brand"},"stroke":{"width":1},"opacity":{"tokenId":"half"}}],
+            "stroke":{"color":{"tokenId":"ink"},"width":2,"cap":"butt"},"states":{"hover":{"stroke":{"color":{"styleId":"accent"}}}}}),
+        ),
+        node(
+            "home-icon",
+            "vector",
+            "panel",
+            json!({"path":"M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z","viewBox":[0,0,24,24],"fillRule":"evenodd","fill":{"tokenId":"brand"},"height":20}),
+        ),
         // Hidden, with an opacity of its own.
         node(
             "ghost",

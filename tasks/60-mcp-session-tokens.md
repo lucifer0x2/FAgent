@@ -1,9 +1,9 @@
 # Task 60 — Fewer tokens per MCP design session
 
-**Status:** Phases 1–3 and a second round done on 2026-12-25 (PR #27, see "Results"). Open: phase 4 (needs the user's scope approval), the benchmark with 3–5 real runs, and the phase 2 check in Claude Code.
+**Status:** Phases 1–3 and a second round done on 2026-12-25 (PR #27, see "Results"). Open: phase 4 ([Task 61](61-vector-node.md), in progress), the benchmark with 3–5 real runs, and the phase 2 check in Claude Code.
 **Replaces:** items 22b (only the size cap, for exports) and 22c of [Task 22](22-design-token-efficiency.md).
 **Order:** phases 1 → 2 → 3 → 4, one PR per phase. Phases 1 and 3 edit the same texts, so never run them at once.
-**Owned scope:** `crates/server` (`instructions.rs`, `projects.rs`, `export/`, `mcp.rs`, `schemas/`, `ocd/apply.rs`, `props_doc*`, `capabilities.rs`, `resources.rs`, `skills/`), `crates/storage/src/backend/handle/inbox.rs`, tests, `docs/SERVER.md`, `docs/NATIVE-RUNTIME.md`. Phase 4 lists its own scope once approved.
+**Owned scope:** `crates/server` (`instructions.rs`, `projects.rs`, `export/`, `mcp.rs`, `schemas/`, `ocd/apply.rs`, `props_doc*`, `capabilities.rs`, `resources.rs`, `skills/`), `crates/storage/src/backend/handle/inbox.rs`, tests, `docs/SERVER.md`, `docs/NATIVE-RUNTIME.md`. Phase 4 has its own scope in Task 61.
 **Authority:** code, tests and docs on a branch from `main`; temporary data roots and databases only; no new dependency, deploy or restart of a running server.
 
 ## Why
@@ -79,21 +79,15 @@ AC:
 3. `author-frame.md`, `ocd.md` and `props.md` together drop by at least 40 %; the result lists each removed sentence and where it is still said.
 4. The `discovery_workflow` cap is lowered to the new total plus the same headroom.
 
-## Phase 4 — Vector icons (L, needs scope approval)
+## Phase 4 — Vector icons (moved to Task 61)
 
 Finding: there is no vector node, so the agent wrote a script that builds an icon font, then rebuilt
 it once. Those two calls produced about 10 K output tokens, as much as the whole output gap and
 roughly half of the cost gap.
 
-To approve before any code:
-- **Recommended:** a node kind `vector` with SVG path data, a view box, `fill` and `stroke` (tokens
-  included), drawn by the Vello paths, SVG export, HTML preview and design context. The Canvas2D and
-  Chromium paths are frozen and report a diagnostic. It is a drawing primitive; the path editor that
-  `PLAN.md` excludes stays excluded.
-- **Alternatives:** import SVG files as assets (no token colors, needs a sanitizer), or only document
-  how to import a ready icon font (cheap, but needs a font at hand).
-
-After approval, split this phase into its own plan with scope, limits and AC.
+On 2026-12-28 the user chose the node kind `vector` over importing SVG files as assets or only
+documenting icon fonts. The plan, with scope, limits, measurements and AC, is
+[Task 61](61-vector-node.md), which the user approved.
 
 ## Budgets and verification (every phase)
 

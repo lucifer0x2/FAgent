@@ -115,6 +115,17 @@ fn descendant_keys_merge_one_override() {
     assert_eq!((e.line, e.column), (1, 18), "{}", e.message);
 }
 
+/// A node with the ID `svg` is overridden as the `use` line of a read writes it: the key that makes
+/// a vector has no fields.
+#[test]
+fn svg_with_a_field_is_a_descendant() {
+    let expected = json!({"overrides":{"svg":{"text":"x","fill":{"tokenId":"pri"}}}});
+    let set = ops("@set card svg.text=\"x\" svg.fill=$pri");
+    assert_eq!(set, merged(expected.clone()));
+    let made = ops("@in f\n  use#u m svg.text=\"x\" svg.fill=$pri");
+    assert_eq!(made[0]["props"]["overrides"], expected["overrides"]);
+}
+
 /// FB-17, FB-35: `@set` takes the bare descendant forms of `use` (`ph="x"`, `ph={…}`).
 #[test]
 fn bare_descendant_keys_match_the_dotted_form() {

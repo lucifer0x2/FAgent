@@ -3,7 +3,7 @@
 //! (`check_node` on the working state), and keep usage/link indexes and, when
 //! component status flips, the subtree's master index current. A master losing its
 //! status while used is not an operation error: `Candidate` finds it in full
-//! validation, as an instance whose `componentId` names no component frame.
+//! validation, as an instance whose `componentId` names no component master.
 use super::Txn;
 use crate::checks;
 use crate::props::{self, is_master};

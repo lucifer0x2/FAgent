@@ -20,7 +20,7 @@ const LAYOUT: [(&str, &str); 4] = [
     ("justify", "justify"),
 ];
 /// Keys whose bare value stays a string even when it looks like a number.
-const LITERAL: [&str; 10] = [
+const LITERAL: [&str; 12] = [
     "text",
     "name",
     "theme",
@@ -31,6 +31,10 @@ const LITERAL: [&str; 10] = [
     "componentId",
     "flowStart",
     "slotId",
+    // `path=M0,0h5`: commas belong to the path.
+    "path",
+    // The name of a file.
+    "svg",
 ];
 /// Names authors try for OCD shorthands; catalog aliases are covered by `suggest_prop`.
 const ALIASES: [(&str, &str); 4] = [
@@ -40,7 +44,8 @@ const ALIASES: [(&str, &str); 4] = [
     ("justifyContent", "justify"),
 ];
 
-/// The catalog key an attribute key writes, or `None` when it is unknown.
+/// The catalog key an attribute key writes, or `None` when it is unknown. `svg` is in no
+/// catalog: `vector::input` replaces it before the operations are stored.
 pub fn effective_key(key: &str) -> Option<&'static str> {
     if let Some((_, to)) = RENAMES.iter().find(|(from, _)| *from == key) {
         return Some(to);
@@ -50,6 +55,7 @@ pub fn effective_key(key: &str) -> Option<&'static str> {
     }
     match key {
         "size" => Some("fontSize"),
+        "svg" => Some("svg"),
         _ => prop_spec(key).map(|spec| spec.key),
     }
 }

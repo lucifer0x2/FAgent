@@ -4,16 +4,16 @@
 //! [`crate::Prepared`]; the policy (zoom bands, ramp, gate) lives in the engine.
 //!
 //! The rect is the union of the node's own bounds and its visible descendants' rects
-//! (no shadow, stroke or text growth), each clipped by clipping ancestors; a zero-area
-//! box uses its stroke's outer rect, and one that may still paint without any rect is
-//! never collapsed, nor are its ancestors below the nearest clipping one. Rects and
-//! their longest sides are kept as contiguous `f32` arrays: the collapse test reads one
-//! `f32` per visited node before any other cache.
+//! (no shadow, stroke or text growth, but all that a vector paints), each clipped by
+//! clipping ancestors; a zero-area box uses its stroke's outer rect, and one that may
+//! still paint without any rect is never collapsed, nor are its ancestors below the
+//! nearest clipping one. Rects and their longest sides are kept as contiguous `f32`
+//! arrays: the collapse test reads one `f32` per visited node before any other cache.
 //!
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
 //! in paint order like the encoder draws: the own fill (a gradient as the mean of its
 //! stops), text as its greek bars (0.55 × font size per line at 40% alpha), an image as
-//! a neutral gray, then the children's stand-ins composited source-over as one layer
+//! a neutral gray, a vector as its colors over the area each one covers, then the children's stand-ins composited source-over as one layer
 //! ([`children`]: side by side they add up by area, as child groups do, and a child over
 //! a full-size one composites over it), then the stroke ring by its area; the node
 //! opacity is applied last.
@@ -22,6 +22,7 @@ use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
+use crate::vector::Vector;
 use crate::{cull, stroke};
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
@@ -167,7 +168,7 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     let mut colors: Vec<Premul> = vec![[0.0; 4]; nodes.len()];
     let mut clip_free = vec![false; nodes.len()];
     let mut never = vec![false; nodes.len()];
-    let paint_extents = cull::clip_extents(nodes, &prepared.children, &prepared.roots);
+    let paint_extents = cull::clip_extents(nodes, prepared);
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = prepared.roots.iter().map(|&i| (i, false)).collect();
     let mut seen = vec![false; nodes.len()];
@@ -191,6 +192,10 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             let rings: Vec<_> = n.strokes().map(|s| stroke::edges(n, s)).collect();
             let outer = rings.iter().flatten().map(|e| e.outer);
             let mut r = non_empty(b).or_else(|| outer.reduce(|a, b| a.union(b)));
+            // A path drawn for another view box may be many times as large as its node.
+            if let Some(ink) = prepared.vectors.ink(i) {
+                r = Some(r.map_or(ink, |r| r.union(ink)));
+            }
             for &c in kids {
                 if let Some(child) = clipped(c) {
                     r = Some(r.map_or(child, |r| r.union(child)));
@@ -214,6 +219,11 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             let lookup = prepared.cached(i, n);
             let c = lookup.get();
             let mut p = own(n, c, b, r, total);
+            if let Some(vector) = prepared.vectors.get(i) {
+                for (color, covered) in vector.coverage() {
+                    p = over(p, color, covered / total);
+                }
+            }
             let parts = kids
                 .iter()
                 .filter_map(|&k| clipped(k).map(|child| (area(child), colors[k])));
@@ -362,6 +372,7 @@ pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
     let fill = match n.kind.as_str() {
         "text" => None,
         "image" => Some(IMAGE_STAND_IN),
+        "vector" => prepared.vectors.get(i).and_then(Vector::top_color),
         _ => box_fill(lookup.get()),
     };
     fill.unwrap_or(Color::TRANSPARENT)
@@ -370,7 +381,7 @@ pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
 
 /// Premultiplied mean of `colors`; `None` when one does not parse (the painter then
 /// drops the whole gradient too).
-fn mean(colors: &[Option<Color>]) -> Option<Color> {
+pub(crate) fn mean(colors: &[Option<Color>]) -> Option<Color> {
     let mut sum = [0.0f32; 4];
     for c in colors {
         let p = premul((*c)?);

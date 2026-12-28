@@ -97,7 +97,7 @@ fn color_stops(
         .collect()
 }
 
-fn gradient(
+pub(crate) fn gradient(
     g: &Gradient,
     colors: &[Option<Color>],
     b: Rect,

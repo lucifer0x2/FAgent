@@ -1,6 +1,6 @@
 //! CSS box-shadow layers, in authored top-to-bottom order.
 use super::{scope::Resolver, values::*};
-use crate::error::*;
+use crate::{error::*, model::NodeKind};
 use serde_json::Value;
 
 impl Resolver<'_> {
@@ -22,6 +22,14 @@ impl Resolver<'_> {
         }
         Ok(())
     }
+}
+/// Why a node of `kind`, which paints no box, takes no `subject`.
+pub(super) fn needs_box(subject: &str, kind: &NodeKind) -> String {
+    let what = match kind {
+        NodeKind::Vector => "the vector",
+        _ => "text",
+    };
+    format!("{subject} requires a frame, group, rectangle or image node; wrap {what} in a frame to give it a box shadow")
 }
 pub(super) fn shadow(v: &Value) -> Result<()> {
     let layers = v.as_array().filter(|a| a.len() <= 8).ok_or_else(|| StorageError::validation("shadow", "Shadow is an array of up to 8 layers [{x, y, blur, spread, color, inset}], first on top like CSS box-shadow"))?;

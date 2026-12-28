@@ -7,6 +7,7 @@
 //! - no component master lies inside slot content;
 //! - an instance inside a master has no children (slot content of nested instances is
 //!   not supported yet);
+//! - an instance of a vector has no slots, so no children;
 //! - an instance rechecks its children, so a master edit that deletes or unmarks a
 //!   filled slot fails that commit naming the child.
 use super::{instance_checks::in_component, override_targets::master_of, Lookup};
@@ -92,6 +93,13 @@ fn check_placement(lookup: &dyn Lookup, node: &Node) -> Result<()> {
     let Some(master) = master_of(lookup, instance) else {
         return Ok(());
     };
+    if master.kind == NodeKind::Vector {
+        let message = format!(
+            "Instance `{}` takes no children: its master `{}` is a vector, which has no slots",
+            instance.id, master.id
+        );
+        return Err(error(node, "parentId", &message));
+    }
     let slot = slot_id(node);
     if slot.is_some_and(|slot| slot_master(|id| lookup.node(id), slot) == Some(&master.id)) {
         return Ok(());

@@ -25,8 +25,7 @@ pub(super) fn check(
         let master = node.props["componentId"]
             .as_str()
             .and_then(|m| after.node(m));
-        if !master.is_some_and(|m| m.kind == NodeKind::Frame && m.props.get("component").is_some())
-        {
+        if !master.is_some_and(Node::is_component_master) {
             continue;
         }
         let prune = prune(after, id, members);

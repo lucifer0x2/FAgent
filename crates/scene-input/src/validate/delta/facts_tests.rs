@@ -25,11 +25,15 @@ fn candidate() -> Candidate {
             node("ba", "instance", Some("b"), json!({"componentId":"a"})),
             node("c", "frame", Some("lib"), master("C")),
             node("cb", "instance", Some("c"), json!({"componentId":"b"})),
+            node("icons", "frame", Some("lib"), json!({"width":10,"height":10})),
+            node("v", "vector", Some("icons"), json!({"path":"M0 0h5","component":{"name":"V"}})),
+            node("cv", "instance", Some("c"), json!({"componentId":"v"})),
             node("p", "page", None, json!({})),
             node("f", "frame", Some("p"), json!({"width":100,"height":100})),
             node("ia", "instance", Some("f"), json!({"componentId":"a"})),
             node("ib", "instance", Some("f"), json!({"componentId":"b"})),
             node("ic", "instance", Some("f"), json!({"componentId":"c"})),
+            node("iv", "instance", Some("f"), json!({"componentId":"v"})),
         ]
     }))
     .unwrap();
@@ -100,6 +104,11 @@ fn per_master_counters_match_a_full_expansion() {
         vec![
             json!({"op":"update_node","id":"cb","props":{"componentId":"a"},"merge":true}),
             create("ic2", "instance", "f", json!({"componentId":"c"})),
+        ],
+        // An instance of an icon, which adds no node below it, turns into one of a frame.
+        vec![
+            json!({"op":"update_node","id":"cv","props":{"componentId":"a"},"merge":true}),
+            create("iv2", "instance", "a2", json!({"componentId":"v"})),
         ],
         // A master subtree and an instance are deleted.
         vec![

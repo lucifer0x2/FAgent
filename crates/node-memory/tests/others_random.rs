@@ -217,6 +217,8 @@ fn others_hold_whatever_becomes_of_the_failing_operations() {
             extended: true,
             invalid: true,
             cases: seed % 2 == 0,
+            vectors: seed % 3 == 0,
+            icons: seed % 2 == 1,
         };
         let mut state = load(small());
         let size = json!({"width": 10, "height": 10, "component": {"name": "Other"}});

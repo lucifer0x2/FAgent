@@ -52,7 +52,7 @@ pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
 
 /// Merges two override sets of one master: per descendant, `outer` patches on top of
 /// `inner` with [`merge_props`], so the outer instance wins key by key.
-pub(crate) fn merge_overrides(inner: &mut Map<String, Value>, outer: Map<String, Value>) {
+pub fn merge_overrides(inner: &mut Map<String, Value>, outer: Map<String, Value>) {
     for (target, patch) in outer {
         match (inner.get_mut(&target), patch) {
             (Some(base @ Value::Object(_)), Value::Object(patch)) => merge_props(base, &patch),

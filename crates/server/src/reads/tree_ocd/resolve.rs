@@ -1,6 +1,7 @@
 //! What a reader works out from the source alone: a node's style and tokens replaced by their
 //! values. Storage's resolver has the last word, so any other value it gives is reported.
-use fagent_storage::{Font, Node, NodeKind, Snapshot, Style};
+use crate::reads::path_data;
+use fagent_storage::{validate::merge_state_strokes, Font, Node, NodeKind, Snapshot, Style};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -30,6 +31,9 @@ pub(super) fn unexplained(
     }
     let mut actual = resolved.props.as_object().cloned().unwrap_or_default();
     actual.remove("effectiveTheme");
+    // The line says whether it leaves path data out, and shows every reference in it if not.
+    read.remove(path_data::KEY);
+    actual.remove(path_data::KEY);
     let unset = read.keys().filter(|key| !actual.contains_key(*key));
     let unset: Vec<_> = unset.map(|key| (key.clone(), Value::Null)).collect();
     actual.retain(|key, value| read.get(key) != Some(value));
@@ -73,9 +77,13 @@ fn values(
     props.extend(shown.clone());
     props.remove("styleId");
     let values = props.into_iter();
-    values
+    let mut values = values
         .map(|(key, value)| (key, literal(&value, styles, tokens)))
-        .collect()
+        .collect();
+    if *kind == NodeKind::Vector {
+        merge_state_strokes(&mut values);
+    }
+    values
 }
 
 /// `value` with every token and fill style reference replaced by what it names.

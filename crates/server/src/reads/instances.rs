@@ -1,6 +1,6 @@
 //! Reference contexts keep definitions once, and authored instances as references whose
 //! only authored children are their slot content.
-use super::{index::TreeIndex, viewports::Computed};
+use super::{index::TreeIndex, path_data, viewports::Computed};
 use fagent_storage::{Node, NodeKind, Snapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -45,6 +45,7 @@ pub(super) fn definitions(
     resolved: &HashMap<&str, &Node>,
     compact: bool,
     states: bool,
+    properties: Option<&Vec<String>>,
 ) -> Vec<(String, Value)> {
     definitions_indexed(
         &TreeIndex::new(&s.nodes),
@@ -53,13 +54,15 @@ pub(super) fn definitions(
         resolved,
         compact,
         states,
+        properties,
     )
 }
 
 /// One `components` page entry (`{name, rootId, nodes}`) per master a context needs, in root
 /// ID order. Needed are the masters of instances at most `depth` levels below the scope root
 /// (every instance without `depth`), plus every master nested inside those, because a
-/// definition's own instance leaves name them. Entries page with the read's cursor like nodes
+/// definition's own instance leaves name them. Definitions have every prop whatever `properties`
+/// asks for, only the path data of vectors needs it. Entries page with the read's cursor like nodes
 /// and resources, so no single response has to hold every definition.
 pub(super) fn definitions_indexed(
     index: &TreeIndex,
@@ -68,6 +71,7 @@ pub(super) fn definitions_indexed(
     resolved: &HashMap<&str, &Node>,
     compact: bool,
     states: bool,
+    properties: Option<&Vec<String>>,
 ) -> Vec<(String, Value)> {
     let within: Vec<_> = scope
         .iter()
@@ -98,6 +102,7 @@ pub(super) fn definitions_indexed(
                     value["resolvedProps"] =
                         super::compact::resolved_props(compact, &n.props, props);
                 }
+                path_data::omit(&mut value, n, properties);
                 value
             })
             .collect();

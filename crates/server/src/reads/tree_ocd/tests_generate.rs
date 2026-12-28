@@ -1,6 +1,7 @@
 //! Random committed projects for the OCD form: nested masters on pages, inside frames and
 //! inside each other, slots, overrides through nested instances, themes, breakpoints, hidden
-//! ancestors, links, notes and IDs that look like syntax. A project follows from its seed.
+//! ancestors, links, notes and IDs that look like syntax. A project follows from its seed and its
+//! [`Kinds`].
 use super::tests_fixture::Project;
 use super::tests_values::Random;
 use serde_json::{json, Map, Value};
@@ -52,6 +53,16 @@ struct Generator<'r> {
     image: String,
     /// Pages with props of their own, and IDs that pass 128 characters inside an instance.
     extras: bool,
+    kinds: Kinds,
+}
+
+/// The vectors in a project. A seed gives the project it gave before a value here existed.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub enum Kinds {
+    WithoutVectors,
+    Vectors,
+    /// Also vectors that are components, and their instances.
+    Icons,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -63,7 +74,7 @@ enum Place {
 
 /// A committed random project and the frames to read. Without `extras` a seed still gives the
 /// project it always did.
-pub fn project(r: &mut Random, extras: bool) -> (Project, Vec<String>) {
+pub fn project(r: &mut Random, kinds: Kinds, extras: bool) -> (Project, Vec<String>) {
     let project = Project::empty();
     let odd = ODD.to_vec();
     let mut g = Generator {
@@ -75,6 +86,7 @@ pub fn project(r: &mut Random, extras: bool) -> (Project, Vec<String>) {
         next: 0,
         image: project.image.clone(),
         extras,
+        kinds,
     };
     g.resources();
     for page in ["library", "home"] {
@@ -250,8 +262,19 @@ impl Generator<'_> {
         if depth > 4 {
             return;
         }
+        let choices = match self.kinds {
+            Kinds::WithoutVectors => 12,
+            Kinds::Vectors => 15,
+            Kinds::Icons => 18,
+        };
         for _ in 0..1 + self.r.below(5) {
-            match self.r.below(12) {
+            match self.r.below(choices) {
+                15.. => self.icon(parent),
+                12.. => {
+                    let id = self.id();
+                    let props = self.r.vector_props();
+                    self.create(&id, "vector", Some(parent), props);
+                }
                 0..=2 => {
                     let id = self.id();
                     let props = self.r.text_props();
@@ -284,6 +307,16 @@ impl Generator<'_> {
                 _ => self.instance(parent, place, depth),
             }
         }
+    }
+
+    /// A vector that is a component: nothing in it can be overridden or filled.
+    fn icon(&mut self, parent: &str) {
+        let id = self.id();
+        let mut props = self.r.vector_props();
+        props["component"] = json!({"name": self.r.pick(&["Search", "a b", &id])});
+        self.create(&id, "vector", Some(parent), props);
+        let (targets, slots) = (Vec::new(), Vec::new());
+        self.masters.push(Master { id, targets, slots });
     }
 
     fn instance(&mut self, parent: &str, place: Place, depth: usize) {
@@ -347,4 +380,12 @@ impl Generator<'_> {
     }
 }
 
-const KINDS: [&str; 6] = ["frame", "group", "rectangle", "text", "image", "instance"];
+const KINDS: [&str; 7] = [
+    "frame",
+    "group",
+    "rectangle",
+    "text",
+    "image",
+    "instance",
+    "vector",
+];

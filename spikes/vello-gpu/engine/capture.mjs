@@ -17,7 +17,7 @@ window.engineCapture = async function capture({ backend, resources, base, jobs, 
     const init = await call({ type: "init", canvas: offscreen, backend, resources, base, analytic }, [offscreen]);
     if (init.error) return { backend: null, error: init.error, shots: {} };
     const shots = {};
-    for (const job of jobs) shots[job.key] = await call({ type: "shot", ...job });
+    for (const job of jobs) shots[job.key] = await call({ type: job.runs ? "bench" : "shot", ...job });
     return { backend: init.backend, failed: init.failed, shots };
   } finally {
     worker.terminate();

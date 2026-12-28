@@ -13,6 +13,7 @@ fagent-scene-input = { path = "../scene-input" }
 fagent-storage = { path = "../storage" }
 fagent-layout = { path = "../layout" }
 fagent-text = { path = "../text" }
+fagent-vector = { path = "../vector" }
 fagent-paint-core = { path = "../paint-core" }
 fagent-paint-vello = { path = "../paint-vello", default-features = false, features = ["export"] }
 axum = "0.8.8"
@@ -36,6 +37,7 @@ tokio-util = "0.7"
 # Task 56 URL import: rustls with bundled webpki roots only (no native-tls/OpenSSL, no
 # decompression, HTTP/2, cookies or system proxy).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+roxmltree = "0.20"
 
 [dev-dependencies]
 brotli = "8"
@@ -46,7 +48,6 @@ tokio = { version = "1.48", features = ["test-util"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 rusqlite = "0.41.0"
 png = "0.18"
-roxmltree = "0.20"
 
 # Task24 benchmark: compiled only when its feature raises the node cap.
 [[test]]

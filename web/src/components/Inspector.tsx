@@ -2,6 +2,7 @@ import { memo } from "react";
 import { nodeName } from "../state";
 import type { DesignNode } from "../types";
 import { Icon, type IconName } from "./Icon";
+import { shownPath } from "./pathData";
 import { useNodeActions, useNodeActionBusy } from "./NodeActionsProvider";
 
 /** Frame-local computed geometry the Inspector shows for the selected node. */
@@ -77,7 +78,11 @@ export const Inspector = memo(function Inspector({
             <dl>
               <Property name="ID" value={node.id} />
               {Object.entries(node.props).map(([name, value]) => (
-                <Property key={name} name={name} value={value} />
+                <Property
+                  key={name}
+                  name={name}
+                  value={name === "path" ? shownPath(value) : value}
+                />
               ))}
             </dl>
           </section>

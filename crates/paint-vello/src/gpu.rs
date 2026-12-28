@@ -1,6 +1,7 @@
 //! `vello_gpu` painter with access to the renderer resources, so text can go
 //! through Vello's glyph pipeline (`Scene::glyph_run`, optionally its experimental
 //! glyph atlas) instead of one filled outline path per glyph.
+use crate::lines::Lines;
 use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
 use std::sync::Arc;
@@ -97,6 +98,9 @@ impl Painter for GpuPainter<'_> {
             .atlas_cache(self.text == GpuText::Atlas)
             .fill_glyphs(glyphs);
         true
+    }
+    fn fill_lines(&mut self, lines: &Arc<Lines>, transform: Affine) {
+        Painter::fill_lines(self.scene, lines, transform);
     }
     fn fill_outlines(
         &mut self,

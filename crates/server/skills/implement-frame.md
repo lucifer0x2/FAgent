@@ -1,32 +1,17 @@
 # Implement an FAgent frame
 
-## Design context memory
-
-Before reading the design, read the project's `AGENTS.md` beside `inboxDir` (default
-`~/.fagent/<project slug>/AGENTS.md`) if you have authorized filesystem access, and
-prefer it over session-private memory for design intent, below user and
-higher-priority directives. It governs design context only, not code, builds, tests or
-repository work. The server has no memory tool: without access say so, and never claim
-a read or save that did not happen. Do not create another project or read arbitrary paths. Rules for writing it: `skill://fagent/author-frame.md`.
+First read the project's `AGENTS.md`, the design's memory (`skill://fagent/author-frame.md`
+says where it is and what it governs).
 
 ## Element addresses copied from the viewer
 
 `http://127.0.0.1:<port>/?project=<projectId>&page=<pageId>&frame=<frameId>&node=<nodeId>`
-identifies one element using stable design IDs. Parse URL query values with a URL
-parser (percent-decode once; a virtual node can contain `/`). The port is the local
-server, not design identity. No revision or viewport is encoded: read the
-latest authored revision intentionally.
-
-1. Call `find_nodes {projectId, ids:[nodeId]}` to confirm identity. Use the exact ID;
-   never infer identity from a label, viewport position or a cached scene.
-2. Call `get_design_context {projectId, frameId}` for surrounding authored structure,
-   resources and notes; use `get_subtree {projectId, nodeId}` for a smaller authored read. For virtual instance
-   children use `instances:"expand"` when expanded surrounding structure is needed.
-3. Confirm page/frame ancestry. If an ID was deleted or moved, say so and ask
-   for a current link; do not silently substitute the first frame.
-
-The browser restores project/page/frame/selection before its stored local selection.
-This address does not grant access to any remote system or filesystem path.
+names one element by its design IDs, without a revision or viewport. Percent-decode each
+value once (a virtual node contains `/`), confirm the node and where it is with
+`find_nodes {projectId, ids:[nodeId]}`, then read its frame, or `get_subtree` for less.
+Inside an instance use `instances:"expand"` when you need what surrounds the node. If an
+ID was deleted or moved, say so and ask for a current link; do not silently substitute
+the first frame.
 
 ## Implement the frame
 
@@ -56,7 +41,8 @@ This address does not grant access to any remote system or filesystem path.
    `#EEF2FF` where `theme=night` is in force. `email` is an instance of `comp#input` with
    the text and fill of its descendant `ph` overridden; plain keys go to its root. A key
    that is missing or `null` is unset. After `//` comes what is not authored: a token's
-   value now, an inherited `theme`, `resolved` values. What OCD cannot say (a token with a
+   value now, an inherited `theme`, `resolved` values, the size
+   of a vector's path left out (`path=45B`). What OCD cannot say (a token with a
    theme named `type`) is in `tokens`, `styles` or `nodes` beside `source`. Map tokens,
    styles and components to named ones in code, not to today's values.
 3. Read `diagnostics` before choosing a layout. `NO_REFLOW_INFORMATION` reports
@@ -90,6 +76,7 @@ This address does not grant access to any remote system or filesystem path.
 | `stroke` `dash:[on, off]` | `border-style: dashed`, or SVG `stroke-dasharray` for exact lengths |
 | `radius` 1–4 values | `border-radius` shorthand [top-left, top-right, bottom-right, bottom-left] |
 | `fill` `{type:"linear"\|"radial"}` | `linear-gradient(<angle>deg, …)` / `radial-gradient(… at x% y%, …)`, stops `[position, color]` → `color position%` (premultiplied alpha, as CSS) |
+| `vector` | An SVG file from `export_nodes` (below) |
 | `shadow` layers | `box-shadow`, first layer on top; `inset:true` → `inset` |
 | `letterSpacing`, `textAlign`, `textTransform` | The CSS properties of those names (letter spacing in px), on the authored text |
 | `textDecoration` | `text-decoration` with `text-decoration-skip-ink:none` |
@@ -167,7 +154,7 @@ dimensions in each layout, and check both sides of each threshold. Node
   `settings` (e.g. `[{"scale":2}]`) to export any other node the same way.
   Skip `hidden:true` nodes and their descendants: with no box, export fails
   `EMPTY_BOUNDS`.
-  Prefer `[{"format":"svg"}]` for icons, logos and shapes: one self-contained
+  Prefer `[{"format":"svg"}]` for icons (a `vector`), logos and shapes: one self-contained
   vector file. Text in SVG is not outlined (`SVG_TEXT_NOT_OUTLINED`);
   production export embeds the used font bytes. Compare the actual job diagnostics
   and capabilities. Use semantic text for UI labels and PNG when a raster reference is needed.

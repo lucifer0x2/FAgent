@@ -306,7 +306,7 @@ When `animatedTruncated:true`, the page can carry a shorter prefix or only
 the flag, depending on available bytes. For all declarations, use
 `find_nodes` with the same `frameId` and `revision`,
 `properties:["animations"]`, and known node `ids` or
-`kinds:["frame","group","rectangle","text","image"]`. Follow its `nextCursor`
+`kinds:["frame","group","rectangle","text","image","vector"]`. Follow its `nextCursor`
 and use each match's authored `props.animations`. A nested frame's summary
 can reference an ancestor outside that scope. Read such sources by ID at the
 same revision.

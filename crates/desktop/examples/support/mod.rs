@@ -2,6 +2,11 @@
 use fagent_storage::{BatchRequest, ImportAssetRequest, ProjectHandle, Storage};
 use serde_json::{json, Value};
 
+#[allow(dead_code)] // Only one of the examples draws it.
+mod icons;
+#[allow(unused_imports)]
+pub use icons::icons;
+
 /// Six projects. `storefront` has a phone app of three detailed screens on its first page, a
 /// page of `screens` instance screens with an image, and a components page; three are two plain
 /// screens and two have an empty page. Returns the ID of `storefront`.
@@ -224,6 +229,13 @@ pub fn tokens(storage: &Storage) {
             "group",
             Some("card"),
             json!({"name":"Group","width":294,"height":20}),
+        ),
+        node(
+            "sign",
+            "vector",
+            Some("card"),
+            json!({"name":"Icon","width":32,"path":"M4 12h16M12 4v16",
+                "stroke":{"color":color("edge"),"width":2}}),
         ),
     ];
     let request: BatchRequest = serde_json::from_value(json!({

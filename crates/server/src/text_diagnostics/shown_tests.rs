@@ -143,3 +143,71 @@ fn pictures_take_turns_and_unknown_ones_are_named() {
     );
     assert_eq!(report(vec![("d", None)]), json!({"notChecked":["d"]}));
 }
+
+#[test]
+fn vectors_are_reported_for_the_picture_that_shows_them() {
+    let vector =
+        |id: &str, parent: &str| json!({"id":id,"parentId":parent,"kind":"vector","opacity":1});
+    let nodes = vec![
+        frame("frame", None),
+        frame("bar", Some("frame")),
+        vector("search", "bar"),
+        frame("card", Some("frame")),
+        vector("bell", "card"),
+        vector("star", "card"),
+    ];
+    let mut scene = scene(
+        nodes,
+        vec![json!(
+            "VECTOR_OUTSIDE_VIEW_BOX node=star the path covers 120,-840,720,720"
+        )],
+    );
+    let codes =
+        |scene: &Value, root: &str| -> Vec<(String, String)> { warnings(scene, root, &[]).found };
+    let pair = |code: &str, node: &str| (code.to_owned(), node.to_owned());
+    let outside = pair("VECTOR_OUTSIDE_VIEW_BOX", "star");
+    assert_eq!(codes(&scene, "card"), std::slice::from_ref(&outside));
+    assert!(codes(&scene, "bar").is_empty());
+
+    // Chromium leaves them out: the scene names `search`, a picture names its own first one.
+    crate::vector_diagnostics::append(&mut scene, None);
+    assert_eq!(
+        codes(&scene, "card"),
+        [outside, pair("VECTOR_NOT_DRAWN", "bell")]
+    );
+    assert_eq!(codes(&scene, "bar"), [pair("VECTOR_NOT_DRAWN", "search")]);
+    let card = report(vec![("card", Some(&warnings(&scene, "card", &[])))]);
+    let message = card["items"][1]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("2 vector nodes are missing from this PNG"),
+        "{message}"
+    );
+    assert!(!message.contains("node="));
+}
+
+/// What a picture lacks is told however much else is wrong in it, or in the pictures beside it.
+#[test]
+fn missing_vectors_are_listed_past_other_warnings() {
+    let picture = |root: &str, vectors: usize| {
+        let ids: Vec<_> = (0..vectors).map(|i| format!("{root}{i}")).collect();
+        let vector = |id: &String| json!({"id":id,"parentId":root,"kind":"vector","opacity":1});
+        let outside = |id: &String| json!(format!("VECTOR_OUTSIDE_VIEW_BOX node={id} the path"));
+        let nodes = std::iter::once(frame(root, None)).chain(ids.iter().map(vector));
+        let mut scene = scene(nodes.collect(), ids.iter().map(outside).collect());
+        crate::vector_diagnostics::append(&mut scene, None);
+        warnings(&scene, root, &[])
+    };
+    let listed = |pictures: &[Warnings]| -> Vec<String> {
+        let shown = report(pictures.iter().map(|found| ("", Some(found))).collect());
+        let items = shown["items"].as_array().unwrap().iter();
+        items
+            .map(|item| format!("{} {}", item["code"], item["nodeId"]).replace('"', ""))
+            .collect()
+    };
+    let undrawn = "VECTOR_NOT_DRAWN a0".to_owned();
+    let one = listed(&[picture("a", LISTED + 1)]);
+    assert_eq!((one.len(), one.last()), (LISTED, Some(&undrawn)), "{one:?}");
+    let two = listed(&[picture("a", LISTED), picture("b", LISTED)]);
+    assert_eq!((two.len(), two.last()), (LISTED, Some(&undrawn)), "{two:?}");
+    assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
+}

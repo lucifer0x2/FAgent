@@ -23,7 +23,10 @@ fn keys_of(kind: &NodeKind) -> Vec<&'static str> {
     for (_, _, text) in resources() {
         for row in text.lines().filter(|line| line.starts_with("| `")) {
             let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-            let listed = cells[2] == "all" || cells[2].split(", ").any(|k| k == kind.as_str());
+            let listed = match cells[2].strip_prefix("all but ") {
+                Some(other) => other != kind.as_str(),
+                None => cells[2] == "all" || cells[2].split(", ").any(|k| k == kind.as_str()),
+            };
             if listed {
                 keys.push(cells[1].trim_matches('`'));
             }

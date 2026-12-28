@@ -93,6 +93,7 @@ impl Resolver<'_> {
         }
         out.extend(authored.clone());
         out.remove("styleId");
+        let vector = node.kind == NodeKind::Vector;
         for (k, v) in out.iter_mut() {
             if let Some(expected) = expected_kind(k) {
                 if v.is_object() {
@@ -103,9 +104,15 @@ impl Resolver<'_> {
                 self.resolve_responsive(v)?;
             }
             if k == "stroke" {
-                self.resolve_stroke(v)?;
+                match vector {
+                    true => self.resolve_vector_stroke(v, "props.stroke")?,
+                    false => self.resolve_stroke(v)?,
+                }
             }
-            if k == "fill" {
+            if k == "path" && vector {
+                self.resolve_path(v)?;
+            }
+            if k == "fill" && !(vector && super::vector::is_none(v)) {
                 *v = self.resolve_paint(v)?;
             }
             if k == "radius" {
@@ -123,6 +130,9 @@ impl Resolver<'_> {
             if k == "layout" {
                 self.resolve_layout_refs(v)?;
             }
+        }
+        if vector {
+            super::vector::merge_state_strokes(&mut out);
         }
         if node.kind == NodeKind::Text {
             self.select_font_face(&mut out, authored)?;

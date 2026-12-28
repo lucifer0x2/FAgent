@@ -1,0 +1,111 @@
+//! What a PNG of the Chromium backend lacks: it draws with Canvas2D, which knows no vectors.
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+pub(crate) const NOT_DRAWN: &str = "VECTOR_NOT_DRAWN";
+
+/// The one diagnostic for all vectors of the picture of `root` that would be seen, or `None`. It
+/// names the first of them. The web's own notice about a page begins with the code and a colon.
+pub(crate) fn not_drawn(scene: &Value, root: &str) -> Option<String> {
+    let shown = shown(scene, root);
+    let nodes = scene["nodes"].as_array().into_iter().flatten();
+    let mut vectors = nodes
+        .filter(|n| n["kind"] == "vector")
+        .filter_map(|n| n["id"].as_str())
+        .filter(|id| shown.contains(id));
+    let first = vectors.next()?;
+    let missing = match 1 + vectors.count() {
+        1 => "1 vector node is".to_owned(),
+        count => format!("{count} vector nodes are"),
+    };
+    Some(format!(
+        "{NOT_DRAWN} node={first} {missing} missing from this PNG: this server draws with Chromium. \
+         Start it with RENDER_BACKEND=vello, or export SVG"
+    ))
+}
+
+/// Adds [`not_drawn`] to the diagnostics of `scene`, for the picture of `exported` or else of the
+/// whole frame. Only for scenes that Chromium paints.
+pub(crate) fn append(scene: &mut Value, exported: Option<&str>) {
+    let nodes = scene["nodes"].as_array();
+    let frame = nodes.and_then(|nodes| nodes.first()?["id"].as_str());
+    let root = exported.or(frame);
+    let found = root.and_then(|root| not_drawn(scene, root));
+    if let (Some(found), Some(all)) = (found, scene["diagnostics"].as_array_mut()) {
+        all.push(json!(found));
+    }
+}
+
+/// `root` and its descendants that paint: not `visible:false`, not faded out by `opacity:0`.
+pub(crate) fn shown<'a>(scene: &'a Value, root: &str) -> HashSet<&'a str> {
+    let mut shown = HashSet::new();
+    // Scene nodes are in paint order, parents before children.
+    for node in scene["nodes"].as_array().into_iter().flatten() {
+        let Some(id) = node["id"].as_str() else {
+            continue;
+        };
+        let inside = id == root
+            || node["parentId"]
+                .as_str()
+                .is_some_and(|parent| shown.contains(parent));
+        if inside && node["hidden"] != true && node["opacity"].as_f64() != Some(0.0) {
+            shown.insert(id);
+        }
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str, parent: Option<&str>, kind: &str) -> Value {
+        json!({"id":id,"parentId":parent,"kind":kind,"opacity":1})
+    }
+
+    fn scene() -> Value {
+        let mut hidden = node("hidden", Some("frame"), "vector");
+        hidden["hidden"] = json!(true);
+        let mut faded = node("faded", Some("frame"), "group");
+        faded["opacity"] = json!(0);
+        let mut ghost = node("ghost", Some("bar"), "vector");
+        ghost["opacity"] = json!(0);
+        json!({"diagnostics":["STATE_NOT_DECLARED"],"nodes":[node("frame", None, "frame"), hidden,
+            faded, node("under", Some("faded"), "vector"), node("bar", Some("frame"), "frame"),
+            node("search", Some("bar"), "vector"), node("bell", Some("bar"), "vector"), ghost,
+            node("box", Some("frame"), "rectangle"), node("late", Some("frame"), "vector")]})
+    }
+
+    #[test]
+    fn a_scene_is_reported_once_with_the_vectors_that_would_be_seen() {
+        let mut scene = scene();
+        append(&mut scene, None);
+        assert_eq!(
+            scene["diagnostics"],
+            json!(["STATE_NOT_DECLARED",
+                "VECTOR_NOT_DRAWN node=search 3 vector nodes are missing from this PNG: this server \
+                 draws with Chromium. Start it with RENDER_BACKEND=vello, or export SVG"])
+        );
+        // An export draws a node without the faded group around it.
+        scene["diagnostics"] = json!([]);
+        append(&mut scene, Some("under"));
+        let under = scene["diagnostics"][0].as_str().unwrap();
+        assert!(under.starts_with("VECTOR_NOT_DRAWN node=under 1 vector node is"));
+        let bar = not_drawn(&scene, "bar").unwrap();
+        assert!(bar.starts_with("VECTOR_NOT_DRAWN node=search 2 vector nodes are"));
+        let late = not_drawn(&scene, "late").unwrap();
+        assert!(late.starts_with("VECTOR_NOT_DRAWN node=late 1 vector node is missing"));
+        for none in ["hidden", "faded", "ghost", "box", "gone"] {
+            assert_eq!(not_drawn(&scene, none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_scene_without_vectors_stays_as_it_is() {
+        for nodes in [json!([node("frame", None, "frame")]), json!([])] {
+            let mut scene = json!({"nodes":nodes,"diagnostics":[]});
+            append(&mut scene, None);
+            assert_eq!(scene["diagnostics"], json!([]));
+        }
+    }
+}

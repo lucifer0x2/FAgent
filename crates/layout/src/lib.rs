@@ -29,6 +29,9 @@ mod text_lines;
 mod tree;
 mod util;
 mod validation;
+mod vector;
+#[cfg(test)]
+mod vector_tests;
 #[cfg(test)]
 mod wrap_tests;
 pub use engine::{compute, compute_with_measurer};

@@ -4,11 +4,16 @@ mod layout;
 mod shadow;
 mod stroke;
 mod text;
+mod vector;
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
 pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
+pub use vector::{
+    FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
+    VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +102,13 @@ pub struct Props {
     /// `false` takes the node out of layout (`Display::None`) unless it is the scene root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathProp>,
+    /// `[width, height]` or `[x, y, width, height]`; 24×24 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_box: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_rule: Option<FillRule>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -174,6 +186,9 @@ pub struct SceneNode {
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// On nodes of kind `vector`, and only there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<Box<SceneVector>>,
 }
 impl SceneNode {
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
