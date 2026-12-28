@@ -56,7 +56,7 @@ fn connection(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Acti
             );
             left += BEFORE_BAR + AFTER_BAR;
         }
-        let style = bold(13.0, theme::ICON);
+        let style = bold(theme::SMALL, theme::ICON);
         let side = 23.0 + width(ui.painter(), text, &style);
         let area = Rect::from_min_size(pos2(left, rect.top() + 9.0), vec2(side, 18.0));
         let button = hit(
@@ -81,7 +81,7 @@ fn connection(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Acti
     }
     if let Some(origin) = &status.listener {
         let address = origin.trim_start_matches("http://");
-        let style = regular(13.0, theme::MUTED);
+        let style = regular(theme::SMALL, theme::MUTED);
         let side = width(ui.painter(), address, &style) + 1.0;
         left += 16.0;
         let line = Rect::from_min_size(pos2(left, rect.top() + 9.0), vec2(side, 18.0));
@@ -100,7 +100,7 @@ fn connection(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Acti
 fn renderer(ui: &mut Ui, rect: Rect, end: f32, shell: &Shell<'_>) {
     let backend = shell.renderer.split_whitespace().next().unwrap_or_default();
     let name = format!("wgpu {backend}");
-    let style = bold(13.0, theme::ICON);
+    let style = bold(theme::SMALL, theme::ICON);
     let side = width(ui.painter(), &name, &style).max(96.0) + 1.0;
     let line = Rect::from_min_size(
         pos2(rect.right() - 16.0 - side, rect.top() + 9.0),
@@ -125,7 +125,7 @@ fn renderer(ui: &mut Ui, rect: Rect, end: f32, shell: &Shell<'_>) {
         "Loading {} of {frames}",
         frames.saturating_sub(tab.remaining())
     );
-    let style = regular(13.0, theme::MUTED);
+    let style = regular(theme::SMALL, theme::MUTED);
     let side = width(ui.painter(), &text, &style) + 1.0;
     left -= 24.0 + side;
     if left - 24.0 > end {

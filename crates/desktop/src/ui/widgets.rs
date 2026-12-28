@@ -1,6 +1,6 @@
 //! The controls the design repeats, painted at exact rectangles. Every control that reacts goes
 //! through [`hit`], which gives it an accessible name, keyboard focus and a hand cursor.
-use super::{fonts, icons::Icon, theme};
+use super::{fonts, hand, icons::Icon, theme};
 use crate::platform;
 use egui::{
     epaint::{text::VariationCoords, RectShape},
@@ -95,8 +95,11 @@ pub fn width(painter: &Painter, text: &str, style: &Type) -> f32 {
 
 pub fn icon(painter: &Painter, center: Pos2, icon: Icon, size: f32, color: Color32) {
     // Whole sizes keep the glyph in the middle of its line.
-    let font = fonts::icons((size * icon.share()).round());
-    let galley = painter.layout_no_wrap(icon.glyph().into(), font, color);
+    let size = (size * icon.share()).round();
+    let Some(glyph) = icon.glyph() else {
+        return hand::show(painter, center, size, color);
+    };
+    let galley = painter.layout_no_wrap(glyph.into(), fonts::icons(size), color);
     painter.galley(center - galley.size() / 2.0, galley, color);
 }
 
@@ -221,7 +224,7 @@ impl<'a> Button<'a> {
             icon: None,
             gap: 5.0,
             look,
-            size: 14.0,
+            size: theme::TEXT,
             radius: 9.0,
             enabled: true,
         }
@@ -320,7 +323,7 @@ pub fn segmented(
             segment,
             Align::Center,
             option,
-            &bold(14.0, color),
+            &bold(theme::TEXT, color),
         );
         if response.clicked() && !front {
             clicked = Some(index);
@@ -359,7 +362,7 @@ pub fn text_field(
         .frame(egui::Frame::NONE)
         .hint_text(egui::RichText::new(options.hint).color(theme::FAINT))
         .password(options.password)
-        .font(FontId::proportional(14.0))
+        .font(FontId::proportional(theme::TEXT))
         .text_color(theme::INK)
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(inner.width());

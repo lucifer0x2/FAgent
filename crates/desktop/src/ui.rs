@@ -21,6 +21,7 @@ pub(crate) mod backdrop;
 mod canvas;
 mod controls;
 mod fonts;
+mod hand;
 mod icons;
 mod inspector;
 mod layers;
@@ -146,6 +147,7 @@ pub fn resend_textures(context: &egui::Context) {
     // The app has no font providers. Setting none again is egui's way to a new font atlas.
     context.set_font_providers(Vec::new());
     backdrop::forget(context);
+    hand::forget(context);
 }
 
 /// Runs `add`, and once more when a list in it scrolled: egui moves a list after painting it, so

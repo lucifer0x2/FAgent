@@ -58,7 +58,7 @@ fn project(ui: &egui::Ui, card: Rect, index: usize, shell: &Shell<'_>, actions: 
         ui.painter().rect_filled(button, 10.0, theme::TAB);
     }
     widgets::project_badge(ui.painter(), at(16.0, 17.0, BADGE, BADGE), &tab.project);
-    let style = bold(15.0, theme::INK);
+    let style = bold(theme::LARGE, theme::INK);
     let line = at(45.0, 16.0, 176.0, 22.0);
     widgets::label(ui.painter(), line, Align::Min, tab.name(), &style);
     let glyph = if open {
@@ -114,7 +114,7 @@ fn projects(
             Some(Ok(_)) => "There is no other project.",
         };
         let (rect, _) = ui.allocate_exact_size(vec2(width, 48.0), egui::Sense::hover());
-        let style = regular(14.0, theme::MUTED);
+        let style = regular(theme::TEXT, theme::MUTED);
         widgets::label(
             ui.painter(),
             rect.shrink2(vec2(16.0, 0.0)),
@@ -157,7 +157,7 @@ fn projects(
             if open {
                 dot(ui, rect);
             }
-            let style = regular(14.0, theme::INK);
+            let style = regular(theme::TEXT, theme::INK);
             text(ui, rect, badge.right() + PADDING, &project.name, &style);
             if response.clicked() {
                 chosen = Some(project.clone());
@@ -172,10 +172,10 @@ fn pages(ui: &mut egui::Ui, card: Rect, tab: &mut Tab) {
         return;
     };
     let line = Rect::from_min_size(card.min + vec2(16.0, 70.0), vec2(226.0, 18.0));
-    let title = bold(13.0, theme::MUTED);
+    let title = bold(theme::SMALL, theme::MUTED);
     widgets::label(ui.painter(), line, Align::Min, "Pages", &title);
     let count = document.pages.len();
-    let faint = bold(13.0, theme::FAINT);
+    let faint = bold(theme::SMALL, theme::FAINT);
     widgets::label(ui.painter(), line, Align::Max, &count.to_string(), &faint);
 
     let current = tab.page().map(|page| page.id.as_str());
@@ -203,11 +203,11 @@ fn pages(ui: &mut egui::Ui, card: Rect, tab: &mut Tab) {
         let response = hit(ui, rect, &page.id, Role::ListItem, &page.name);
         response.widget_info(|| WidgetInfo::selected(Role::ListItem, true, selected, &page.name));
         let (fill, glyph, style) = if selected {
-            let style = bold(14.0, theme::ACCENT);
+            let style = bold(theme::TEXT, theme::ACCENT);
             (Some(theme::ACCENT_SOFT), theme::ACCENT, style)
         } else {
             let fill = response.hovered().then_some(theme::TAB);
-            (fill, theme::FAINT, regular(14.0, theme::INK))
+            (fill, theme::FAINT, regular(theme::TEXT, theme::INK))
         };
         if let Some(fill) = fill {
             ui.painter().rect_filled(rect, RADIUS, fill);

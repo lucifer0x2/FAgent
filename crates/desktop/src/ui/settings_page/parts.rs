@@ -119,7 +119,7 @@ pub fn control(row: Rect) -> Rect {
 
 pub fn field_label(ui: &Ui, row: Rect, name: &str) {
     let line = Rect::from_min_size(row.min, vec2(row.width(), LINE));
-    let style = bold(13.0, theme::MUTED);
+    let style = bold(theme::SMALL, theme::MUTED);
     widgets::label(ui.painter(), line, Align::Min, name, &style);
 }
 
@@ -189,7 +189,7 @@ impl Answer {
             Tested::Done { ok: true, text } => (text.as_str(), theme::ICON, Some(theme::OK)),
             Tested::Done { ok: false, text } => (text.as_str(), theme::DANGER, Some(theme::DANGER)),
         };
-        let galley = wrapped(ui, text, &bold(14.0, ink), width - Self::TEXT, 3);
+        let galley = wrapped(ui, text, &bold(theme::TEXT, ink), width - Self::TEXT, 3);
         Some(Self { galley, dot })
     }
 
@@ -228,7 +228,7 @@ pub fn answer_row(ui: &mut Ui, card: &mut Card, tested: &Tested, servers: &[u16]
 
 pub fn note(ui: &Ui, card: &mut Card, content: &str) {
     let width = card.rect.width() - INDENT - PAD;
-    let galley = wrapped(ui, content, &regular(14.0, theme::MUTED), width, 4);
+    let galley = wrapped(ui, content, &regular(theme::TEXT, theme::MUTED), width, 4);
     let row = card.inner(INDENT, galley.size().y);
     text(ui, row, galley);
 }
@@ -242,7 +242,7 @@ fn connect_label(port: u16, only: bool) -> String {
 }
 
 fn connect_button_width(ui: &Ui, label: &str) -> f32 {
-    (widgets::width(ui.painter(), label, &bold(14.0, theme::INK)) + 32.0).ceil()
+    (widgets::width(ui.painter(), label, &bold(theme::TEXT, theme::INK)) + 32.0).ceil()
 }
 
 /// The room [`connect_buttons`] takes, with the gaps before them.

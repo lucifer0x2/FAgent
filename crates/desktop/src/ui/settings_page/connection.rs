@@ -71,7 +71,7 @@ fn mcp(
         pos2(row.left() + INDENT - PAD, row.top() + 18.0),
         pos2(switch.x - GAP, row.top() + 40.0),
     );
-    let title = bold(15.0, theme::INK);
+    let title = bold(theme::LARGE, theme::INK);
     widgets::label(ui.painter(), line, Align::Min, "MCP server", &title);
     line = Rect::from_min_size(
         line.left_bottom() + vec2(0.0, 3.0),
@@ -83,7 +83,7 @@ fn mcp(
         "this computer"
     };
     let info = format!("Agents on {machine} can connect without running a separate server.");
-    let style = regular(14.0, theme::MUTED);
+    let style = regular(theme::TEXT, theme::MUTED);
     widgets::label(ui.painter(), line, Align::Min, &info, &style);
 
     let mut row = card.inner(INDENT, FIELD);
@@ -116,7 +116,7 @@ fn fixed_field(ui: &Ui, row: Rect, name: &str, value: &str) {
     field_label(ui, row, name);
     let rect = control(row);
     ui.painter().rect_filled(rect, 8.0, theme::QUIET);
-    let style = regular(14.0, theme::MUTED);
+    let style = regular(theme::TEXT, theme::MUTED);
     let inner = rect.shrink2(vec2(12.0, 0.0));
     widgets::label(ui.painter(), inner, Align::Min, value, &style);
 }
@@ -162,7 +162,7 @@ fn copy_button(
             let icon = pos2(rect.left() + 21.0, rect.center().y);
             widgets::icon(painter, icon, Icon::ContentCopy, 16.0, ink);
             let text = Rect::from_min_max(rect.min + vec2(35.0, 0.0), rect.max - vec2(13.0, 0.0));
-            widgets::label(painter, text, Align::Center, label, &bold(14.0, ink));
+            widgets::label(painter, text, Align::Center, label, &bold(theme::TEXT, ink));
             if response.clicked() {
                 form.copied = Some(now);
                 actions.push(Action::CopyMcpUrl);
@@ -196,7 +196,7 @@ fn external(
         let warning = "This URL is not encrypted: others on the network can read your designs.";
         card.space(8.0);
         let row = card.inner(PAD, 0.0);
-        let style = regular(14.0, theme::DANGER);
+        let style = regular(theme::TEXT, theme::DANGER);
         let galley = wrapped(ui, warning, &style, row.width(), 2);
         let row = card.inner(PAD, galley.size().y);
         text(ui, row, galley);
@@ -219,11 +219,11 @@ fn external(
         pos2(row.left() + INDENT - PAD, row.top() + 9.0),
         vec2(row.width() - INDENT + PAD, 22.0),
     );
-    let style = bold(14.0, theme::INK);
+    let style = bold(theme::TEXT, theme::INK);
     let loopback = "The local API only accepts loopback connections.";
     widgets::label(ui.painter(), text, Align::Min, loopback, &style);
     let text = Rect::from_min_size(text.min + vec2(0.0, 26.0), vec2(text.width(), 20.0));
-    let style = regular(14.0, theme::MUTED);
+    let style = regular(theme::TEXT, theme::MUTED);
     let forward = "For another computer, use its public viewer or forward its port to 127.0.0.1.";
     widgets::label(ui.painter(), text, Align::Min, forward, &style);
     card.space(40.0);

@@ -32,14 +32,14 @@ pub(super) fn placeholder(painter: &Painter, rect: Rect, points: Vec<Pos2>, erro
     }
     let inner = rect.shrink2(vec2(16.0, 8.0));
     let Some(error) = error else {
-        let style = widgets::regular(13.0, theme::FAINT);
+        let style = widgets::regular(theme::SMALL, theme::FAINT);
         widgets::label(painter, inner, Align::Center, "Loading…", &style);
         return;
     };
-    let title = widgets::bold(14.0, theme::DANGER);
+    let title = widgets::bold(theme::TEXT, theme::DANGER);
     let title = paragraph(painter, "Not drawn", &title, inner.width(), 1);
     let room = ((inner.height() - title.size().y) / 18.0) as usize;
-    let text = widgets::regular(13.0, theme::MUTED);
+    let text = widgets::regular(theme::SMALL, theme::MUTED);
     let text = paragraph(painter, error, &text, inner.width(), room.clamp(1, 6));
     let height = title.size().y + 4.0 + text.size().y;
     let top = inner.center().y - height / 2.0;
@@ -111,9 +111,9 @@ pub(super) fn notice(ui: &mut Ui, free: Rect, tab: &Tab, index: usize, actions: 
     let width = CARD_WIDTH.min(free.width() - 16.0);
     let inner = width - 2.0 * CARD_PADDING;
     let color = if failed { theme::DANGER } else { theme::INK };
-    let title_style = widgets::bold(15.0, color);
+    let title_style = widgets::bold(theme::LARGE, color);
     let heading = paragraph(ui.painter(), title, &title_style, inner, 2);
-    let text_style = widgets::regular(14.0, theme::MUTED);
+    let text_style = widgets::regular(theme::TEXT, theme::MUTED);
     let text = paragraph(ui.painter(), &text, &text_style, inner, 8);
     let words = heading.size().y + 6.0 + text.size().y;
     let button = if failed { 18.0 + BUTTON.y } else { 0.0 };
@@ -153,7 +153,7 @@ fn loading(ui: &mut Ui, free: Rect) {
         egui::Spinner::new().size(18.0).color(theme::ACCENT),
     );
     let text = Rect::from_min_max(pos2(rect.left() + 46.0, rect.top()), rect.max);
-    let style = widgets::regular(14.0, theme::MUTED);
+    let style = widgets::regular(theme::TEXT, theme::MUTED);
     let name = "Loading the project…";
     widgets::label(card.painter(), text, Align::Min, name, &style);
 }

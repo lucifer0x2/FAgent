@@ -283,6 +283,21 @@ impl Tab {
         self.selection = node;
     }
 
+    /// Selects a node on whichever page it is and moves the camera to it. An ID that is nowhere
+    /// changes nothing.
+    pub fn reveal(&mut self, id: &str) {
+        let place = self
+            .document
+            .as_ref()
+            .and_then(|document| document.locate(id));
+        let Some(page) = place.map(|(page, _)| page.id.clone()) else {
+            return;
+        };
+        self.show_page(&page);
+        self.select(Some(id.to_owned()));
+        self.focus(id.to_owned());
+    }
+
     /// Opens the layers around a selection that was made outside their card. Returns the row to
     /// bring into view.
     pub fn reveal_layer(&mut self) -> Option<usize> {

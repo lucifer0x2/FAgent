@@ -27,8 +27,6 @@ const MAX_STEPS: usize = 8;
 const CHEVRON: f32 = 14.0;
 const GLYPH: f32 = 17.0;
 const GAP: f32 = 6.0;
-/// The names, a size below the rest of the shell: the tree is dense.
-const TEXT: f32 = 13.0;
 
 /// What the pointer did to a row.
 enum Pressed {
@@ -52,7 +50,7 @@ pub(super) fn show(ui: &mut egui::Ui, card: Rect, tab: &mut Tab) {
     };
     if page.frames.is_empty() {
         let line = Rect::from_min_size(body.min + vec2(16.0, 7.0), vec2(228.0, LIST.row));
-        let style = regular(TEXT, theme::FAINT);
+        let style = regular(theme::TEXT, theme::FAINT);
         let text = "This page has no frames.";
         widgets::label(ui.painter(), line, Align::Min, text, &style);
         return;
@@ -92,7 +90,7 @@ fn focus_id(ui: &egui::Ui) -> Id {
 /// Returns true when every layer is to be closed.
 fn header(ui: &egui::Ui, card: Rect) -> bool {
     let title = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(196.0, 22.0));
-    let style = bold(15.0, theme::INK);
+    let style = bold(theme::LARGE, theme::INK);
     widgets::label(ui.painter(), title, Align::Min, "Layers", &style);
     let button = Rect::from_center_size(card.min + vec2(234.0, 27.0), vec2(32.0, 32.0));
     let collapse = widgets::icon_button(ui, button, Icon::Layers, 18.0, "Collapse all layers");
@@ -220,8 +218,8 @@ fn row(ui: &mut egui::Ui, card: Rect, rect: Rect, index: usize, tab: &Tab) -> Op
         shade(glyph),
     );
     let style = match selected {
-        true => bold(TEXT, shade(ink)),
-        false => regular(TEXT, shade(ink)),
+        true => bold(theme::TEXT, shade(ink)),
+        false => regular(theme::TEXT, shade(ink)),
     };
     let text = Rect::from_min_max(
         pos2(left + GLYPH + GAP, rect.top()),

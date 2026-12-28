@@ -200,9 +200,9 @@ fn project(ui: &Ui, pill: Rect, tab: &Tab, front: bool) -> Used {
     project_badge(painter, badge, &tab.project);
     let text = Rect::from_min_max(pill.min + vec2(41.0, 0.0), close.left_bottom());
     let style = if front {
-        bold(14.0, theme::INK)
+        bold(theme::TEXT, theme::INK)
     } else {
-        regular(14.0, theme::MUTED)
+        regular(theme::TEXT, theme::MUTED)
     };
     label(painter, text, Align::Min, tab.name(), &style);
     let cross = pos2(pill.right() - 21.0, pill.center().y);

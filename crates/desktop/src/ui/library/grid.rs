@@ -197,7 +197,7 @@ fn card(ui: &Ui, rect: Rect, project: &ProjectRef, card: &Card) -> Response {
         place([20.0, 244.0, 320.0, 19.0]),
         Align::Min,
         &card.detail,
-        &widgets::regular(14.0, theme::MUTED),
+        &widgets::regular(theme::TEXT, theme::MUTED),
     );
     response
 }

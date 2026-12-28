@@ -20,7 +20,8 @@ pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState) {
     let mut top = page.top() + 16.0;
     let mut dismissed = None;
     for (index, notice) in state.notices.iter().enumerate().take(SHOWN) {
-        let mut job = LayoutJob::single_section(notice.clone(), regular(14.0, theme::INK).format());
+        let mut job =
+            LayoutJob::single_section(notice.clone(), regular(theme::TEXT, theme::INK).format());
         job.wrap = TextWrapping {
             max_width: side - 72.0,
             max_rows: 4,

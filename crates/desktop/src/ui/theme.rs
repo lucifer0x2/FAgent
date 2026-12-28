@@ -6,6 +6,12 @@ const fn rgb(value: u32) -> Color32 {
     Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
 }
 
+/// Text sizes, each a point below the design's: titles of cards and what stands alone, everything
+/// else, and notes. Only the large headings of the library and the settings have their own.
+pub const LARGE: f32 = 14.0;
+pub const TEXT: f32 = 13.0;
+pub const SMALL: f32 = 12.0;
+
 /// Titles, values and names.
 pub const INK: Color32 = rgb(0x20232c);
 /// Labels, secondary text and most icons.
@@ -101,9 +107,9 @@ pub fn install(context: &Context) {
         // hold them there while fingers rest on the trackpad.
         style.spacing.scroll.kinetic.rubber_band = false;
         for (text, font) in [
-            (TextStyle::Body, FontId::proportional(14.0)),
-            (TextStyle::Button, super::fonts::bold(14.0)),
-            (TextStyle::Small, FontId::proportional(13.0)),
+            (TextStyle::Body, FontId::proportional(TEXT)),
+            (TextStyle::Button, super::fonts::bold(TEXT)),
+            (TextStyle::Small, FontId::proportional(SMALL)),
             (TextStyle::Heading, super::fonts::bold(17.0)),
         ] {
             style.text_styles.insert(text, font);

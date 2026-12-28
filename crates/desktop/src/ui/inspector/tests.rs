@@ -10,7 +10,7 @@ use egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
 use serde_json::json;
 
 const ROUND: &str = "Radius/extra large card on a raised surface";
-const PAPER: &str = "Surface/raised card on warm paper";
+const PAPER: &str = "Surface/raised card on warm and slightly yellow paper";
 
 /// The card on its own, beside a tab with a frame `card` and a rectangle `sky` in it.
 struct Window {
@@ -45,6 +45,12 @@ impl Window {
                 node("sky", Some("card"), "rectangle", json!({"x":24.126,"y":16,
                     "width":294,"height":90,"fill":{"styleId":"dusk"},
                     "stroke":{"color":"#11223380","width":1}})),
+                node("use", Some("home"), "instance", json!({"componentId":"part","width":80,"height":40,
+                    "overrides":{"part-label":{"text":"Weekly"}}})),
+                node("parts", None, "page", json!({})),
+                node("part", Some("parts"), "frame", json!({"component":{"name":"Chip"},
+                    "width":80,"height":40})),
+                node("part-label", Some("part"), "text", json!({"text":"Daily"})),
             ],
             "tokens":[color("paper", PAPER, "#fffaf0"), color("edge", "Edge", "#17324d66"),
                 {"id":"round","name":ROUND,"type":"dimension","value":{"default":28,"themes":{}}}],
@@ -88,7 +94,7 @@ impl Window {
             events,
             ..RawInput::default()
         };
-        let cards = layout::cards(screen, true);
+        let cards = layout::cards(screen, !self.tab.inspector_hidden);
         let mut output = self.context.run_ui(input, |ui| {
             let mut shell = Shell {
                 tabs: std::slice::from_mut(&mut self.tab),
@@ -197,6 +203,49 @@ impl Window {
 }
 
 #[test]
+fn the_component_of_an_instance_is_a_link_to_it() {
+    let mut card = Window::open("use");
+    assert!(card.shows("Instance of ") && card.shows("Chip"));
+    assert_eq!(card.click("Copy Text: Weekly"), "Weekly");
+    assert!(
+        !card.shows("More properties"),
+        "its ID and its JSON are nowhere"
+    );
+    card.press_on("Go to component Chip");
+    assert!(card.actions.is_empty());
+    assert_eq!(card.tab.page().unwrap().id, "parts");
+    assert_eq!(card.tab.selection(), Some("part"));
+    assert_eq!(card.tab.focused(), Some("part"));
+}
+
+#[test]
+fn a_link_is_copied_without_a_server_by_button_and_by_key() {
+    let link = "http://127.0.0.1:3847/?project=p&page=home&frame=card&node=sky";
+    let mut card = Window::open("sky");
+    assert_eq!(card.click("Copy link"), link);
+    assert!(card.shows("Copied"));
+    card.pass(2.0, Vec::new());
+    assert!(!card.shows("Copied"));
+
+    card.pass(0.1, vec![Event::Copy]);
+    assert_eq!(card.copied(), link);
+    card.pass(0.1, Vec::new());
+    assert!(card.shows("Copied"));
+
+    // With the card put away, a note beside its button says it.
+    card.tab.inspector_hidden = true;
+    card.pass(2.0, Vec::new());
+    assert!(!card.shows("Link copied"));
+    card.pass(0.1, vec![Event::Copy]);
+    assert_eq!(card.copied(), link);
+    assert!(card.shows("Link copied"));
+
+    card.tab.select(None);
+    card.pass(0.1, vec![Event::Copy]);
+    assert!(card.actions.is_empty(), "nothing is selected");
+}
+
+#[test]
 fn a_click_copies_the_whole_value_of_a_row() {
     let mut card = Window::open("card");
     let widths = "1000.25, 2000.5, 3000.75, 4000.25 px";
@@ -264,7 +313,7 @@ fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
     let mut window = Window::open("card");
     let plain = Modifiers::NONE;
     let mut stops = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..8 {
         window.press(Key::Tab, plain);
         stops.push(window.focused().to_owned());
     }
@@ -272,6 +321,7 @@ fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
         "",
         "Hide inspector",
         "Copy ID card",
+        "Copy link",
         "Export PNG",
         "Export SVG",
         "Copy Width: 342 px",
@@ -296,7 +346,7 @@ fn the_rows_are_one_stop_for_the_tab_key_and_the_arrows_walk_them() {
     // Another node starts at its first row.
     window.tab.select(Some("sky".into()));
     window.pass(0.1, Vec::new());
-    for _ in 0..6 {
+    for _ in 0..7 {
         window.press(Key::Tab, plain);
     }
     assert_eq!(window.focused(), "Copy Width: 294 px");

@@ -313,6 +313,8 @@ const SHOTS: &[&str] = &[
     "inspector-names",
     "inspector-copied",
     "inspector-hidden",
+    "instance",
+    "component",
     "layers",
     "frames",
     "tabs",
@@ -474,6 +476,17 @@ fn main() {
         window.core.tabs[tab].show_page("home");
         window.until("the page loads", loaded);
         window.save(path("frames"));
+        window.core.tabs[tab].show_page(&page.unwrap());
+    }
+    if wanted("instance") || wanted("component") {
+        let page = window.core.tabs[tab].page().map(|page| page.id.clone());
+        window.core.tabs[tab].reveal("screen-1-card-1");
+        window.until("the page loads", loaded);
+        window.save_if(wanted("instance"), path("instance"));
+        // The link in the inspector, to a component on another page.
+        window.press("Go to component Card");
+        window.until("the page loads", loaded);
+        window.save_if(wanted("component"), path("component"));
         window.core.tabs[tab].show_page(&page.unwrap());
     }
     settings_page(&mut window, &settings, &wanted, &path);

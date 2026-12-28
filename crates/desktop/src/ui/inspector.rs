@@ -12,6 +12,7 @@ use egui::{pos2, vec2, Align, Color32, Id, Pos2, Rect, Shadow, Stroke, StrokeKin
 use sheet::Sheet;
 use std::{sync::Arc, time::Duration};
 
+mod changes;
 mod flow;
 mod head;
 mod link;
@@ -35,9 +36,13 @@ pub(super) fn show(
     shell: &mut Shell<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let tab = &shell.tabs[index];
+    link::key(ui, tab, shell, actions);
+    let link = tab.selection().map(|node| link::control(tab, node));
     let hidden = &mut shell.tabs[index].inspector_hidden;
     let Some(card) = cards.inspector else {
-        return put_away(ui, cards.free.right_top(), hidden);
+        let copied = link.is_some_and(|link| just_copied(ui, link));
+        return put_away(ui, cards.free.right_top(), hidden, copied);
     };
     let mut ui = widgets::card_ui(ui, card, "Inspect");
     header(&ui, card, hidden);
@@ -60,21 +65,25 @@ pub(super) fn show(
     if is_new(&ui, tab, id) {
         scroll = scroll.vertical_scroll_offset(0.0);
     }
-    scroll.show(&mut ui, |ui| {
+    let scrolled = scroll.show(&mut ui, |ui| {
         // Everything below is placed from the top left corner of the card, as in the design.
         let card = ui.max_rect().min - vec2(0.0, HEADER);
-        head::show(ui, card, tab, id, &sheet, shell, actions);
+        let open = head::show(ui, card, tab, id, &sheet, shell, actions);
         let bottom = view::show(ui, card, tab, &sheet, actions);
         let content = Rect::from_min_max(ui.max_rect().min, pos2(card.x + body.width(), bottom));
         ui.allocate_rect(content, egui::Sense::hover());
+        open
     });
+    if let Some(component) = scrolled.inner {
+        shell.tabs[index].reveal(&component);
+    }
 }
 
 fn header(ui: &Ui, card: Rect, hidden: &mut bool) {
     let painter = ui.painter();
     let at =
         |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(card.min + vec2(x, y), vec2(w, h));
-    let title = bold(15.0, theme::INK);
+    let title = bold(theme::LARGE, theme::INK);
     label(
         painter,
         at(17.0, 16.0, 133.0, 22.0),
@@ -82,7 +91,7 @@ fn header(ui: &Ui, card: Rect, hidden: &mut bool) {
         "Inspect",
         &title,
     );
-    let note = regular(13.0, theme::MUTED);
+    let note = regular(theme::SMALL, theme::MUTED);
     label(
         painter,
         at(158.0, 18.0, 75.0, 18.0),
@@ -97,13 +106,21 @@ fn header(ui: &Ui, card: Rect, hidden: &mut bool) {
     widgets::line(painter, card.min + vec2(0.0, HEADER - 1.0), card.width());
 }
 
-/// The button that brings the card back, where its corner was.
-fn put_away(ui: &Ui, corner: Pos2, hidden: &mut bool) {
+/// The button that brings the card back, where its corner was. It is all there is to say that
+/// Cmd + C `copied` a link.
+fn put_away(ui: &Ui, corner: Pos2, hidden: &mut bool, copied: bool) {
     let button = Rect::from_min_size(corner + vec2(-18.0 - 40.0, 20.0), vec2(40.0, 40.0));
     widgets::card(ui.painter(), button);
     let inner = button.shrink(6.0);
     if icon_button(ui, inner, Icon::DockToLeft, 18.0, "Show inspector").clicked() {
         *hidden = false;
+    }
+    if copied {
+        let note = Rect::from_min_max(button.min - vec2(108.0, 0.0), button.left_bottom());
+        let note = note.translate(vec2(-8.0, 0.0));
+        widgets::card(ui.painter(), note);
+        let style = bold(theme::SMALL, theme::ACCENT);
+        label(ui.painter(), note, Align::Center, "Link copied", &style);
     }
 }
 
@@ -159,7 +176,7 @@ fn nothing_selected(ui: &Ui, card: Rect) {
     icon(painter, cursor, Icon::Select, 28.0, theme::ACCENT);
     let line =
         |y: f32, height: f32| Rect::from_min_size(pos2(left, top + y), vec2(RIGHT - LEFT, height));
-    let title = bold(15.0, theme::INK);
+    let title = bold(theme::LARGE, theme::INK);
     label(
         painter,
         line(78.0, 22.0),
@@ -167,7 +184,7 @@ fn nothing_selected(ui: &Ui, card: Rect) {
         "Nothing selected",
         &title,
     );
-    let note = regular(13.0, theme::MUTED);
+    let note = regular(theme::SMALL, theme::MUTED);
     for (y, text) in [
         (106.0, "Select a frame or layer on the canvas"),
         (126.0, "or in Layers to inspect its properties."),

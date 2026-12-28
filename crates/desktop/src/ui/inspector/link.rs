@@ -4,25 +4,54 @@ use crate::{
     service::Status,
     settings::{Mode, Settings},
     source::{parse_origin, ExportFormat},
+    tab::Tab,
+    ui::{Action, Shell},
 };
+use egui::{Event, Id, Popup, Ui};
 use reqwest::Url;
 
 /// Bytes of a file name before its extension, the server's own bound.
 const MAX_STEM: usize = 100;
 
-/// The server that answers a link: the external one, else this app's listener while it runs.
-pub fn origin(running: bool, status: &Status, settings: &Settings) -> Option<Url> {
+/// The server a link names: the external one, else this app. While its MCP server is off, that is
+/// the port it would have: a link says which node is meant, whether or not anything answers.
+fn origin(running: bool, status: &Status, settings: &Settings) -> Option<Url> {
     let external = running && status.database.is_none() && settings.mode == Mode::External;
-    let origin = if external {
-        &settings.external_url
-    } else {
-        status.listener.as_ref()?
+    let origin = match &status.listener {
+        _ if external => settings.external_url.clone(),
+        Some(listener) => listener.clone(),
+        None => format!("http://127.0.0.1:{}", settings.mcp.port),
     };
-    parse_origin(origin).ok()
+    parse_origin(&origin).ok()
+}
+
+/// What says for a moment that the link to `node` was copied.
+pub fn control(tab: &Tab, node: &str) -> Id {
+    Id::unique(("node-link", &tab.project, node))
+}
+
+/// Cmd/Ctrl + C copies the link of the selected node, as in the web viewer.
+pub fn key(ui: &Ui, tab: &Tab, shell: &Shell<'_>, actions: &mut Vec<Action>) {
+    let pressed = ui.input(|input| input.events.contains(&Event::Copy));
+    if pressed && !ui.text_edit_focused() && !Popup::is_any_open(ui) {
+        if let Some(node) = tab.selection() {
+            copy(ui, tab, node, shell, actions);
+        }
+    }
+}
+
+pub fn copy(ui: &Ui, tab: &Tab, node: &str, shell: &Shell<'_>, actions: &mut Vec<Action>) {
+    let Some(origin) = origin(shell.running, shell.status, shell.settings) else {
+        return;
+    };
+    let place = tab.document().and_then(|document| document.locate(node));
+    let (page, frame) = place.map_or(("", ""), |(page, frame)| (&page.id, &frame.id));
+    let link = node_link(origin, &tab.project, page, frame, node);
+    super::copy(ui, control(tab, node), link, actions);
 }
 
 /// `page` and `frame` are left out when nothing is known about them.
-pub fn node_link(mut origin: Url, project: &str, page: &str, frame: &str, node: &str) -> String {
+fn node_link(mut origin: Url, project: &str, page: &str, frame: &str, node: &str) -> String {
     origin.query_pairs_mut().extend_pairs(
         [
             ("project", project),
@@ -71,14 +100,14 @@ mod tests {
             // As `URLSearchParams` writes it.
             "https://viewer.example.com/?project=p_1&page=home&frame=card&node=card%2Ftitle+%C3%A9"
         );
-        assert!(origin(false, &Status::default(), &settings).is_none());
 
         // The saved server does not matter while the app reads its own database.
         let mut local = Status {
             database: Some("SQLite".into()),
             ..Status::default()
         };
-        assert!(origin(true, &local, &settings).is_none(), "MCP is off");
+        let off = origin(true, &local, &settings).unwrap();
+        assert_eq!(off.as_str(), "http://127.0.0.1:3847/", "MCP is off");
         local.listener = Some("http://127.0.0.1:4000".into());
         let listener = origin(true, &local, &settings).unwrap();
         assert_eq!(

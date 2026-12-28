@@ -25,11 +25,11 @@ const BOTTOM: f32 = 26.0;
 const AROUND: egui::Vec2 = vec2(6.0, 3.0);
 
 pub(super) fn muted() -> Type {
-    regular(14.0, theme::MUTED)
+    regular(theme::TEXT, theme::MUTED)
 }
 
 pub(super) fn ink() -> Type {
-    bold(14.0, theme::INK)
+    bold(theme::TEXT, theme::INK)
 }
 
 pub(super) struct Flow<'u> {
@@ -44,7 +44,7 @@ pub(super) struct Flow<'u> {
     actions: &'u mut Vec<Action>,
     /// What the IDs of this node's rows start with; those of a section continue with its title.
     node: Id,
-    section: Id,
+    pub section: Id,
     /// Areas that copy in the sections before.
     before: usize,
     /// The areas that copy, from top to bottom.
@@ -146,7 +146,7 @@ impl<'u> Flow<'u> {
     /// One sentence in place of rows.
     pub fn note(&mut self, text: &str) {
         self.line();
-        let mut format = regular(13.0, theme::MUTED).format();
+        let mut format = regular(theme::SMALL, theme::MUTED).format();
         format.line_height = Some(LINE);
         let mut job = LayoutJob::single_section(text.into(), format);
         job.wrap.max_width = RIGHT - LEFT;

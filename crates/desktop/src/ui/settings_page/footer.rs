@@ -57,7 +57,7 @@ pub fn show(
     } else {
         "Apply changes"
     };
-    let wide = widgets::width(ui.painter(), label, &bold(14.0, theme::INK)) + 32.0;
+    let wide = widgets::width(ui.painter(), label, &bold(theme::TEXT, theme::INK)) + 32.0;
     let apply = take_right(&mut row, wide.ceil().max(142.0), 10.0);
     let cancel = take_right(&mut row, 94.0, 16.0);
     let mut button = Button::new(
@@ -82,7 +82,7 @@ pub fn show(
     if let Some(failure) = &form.error {
         let (message, servers) = (failure.text.clone(), failure.servers.clone());
         let room = row.width() - connect_width(ui, &servers);
-        let galley = wrapped(ui, &message, &bold(14.0, theme::DANGER), room, 2);
+        let galley = wrapped(ui, &message, &bold(theme::TEXT, theme::DANGER), room, 2);
         let chosen = connect_buttons(ui, &mut row, &servers);
         text(ui, row, galley);
         if let Some(port) = chosen {
@@ -98,9 +98,9 @@ pub fn show(
             row.min.x += 26.0;
         }
         let style = if confirming {
-            bold(14.0, theme::INK)
+            bold(theme::TEXT, theme::INK)
         } else {
-            regular(14.0, theme::MUTED)
+            regular(theme::TEXT, theme::MUTED)
         };
         let galley = wrapped(ui, &note, &style, row.width(), 2);
         text(ui, row, galley);

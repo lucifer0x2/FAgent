@@ -51,7 +51,7 @@ fn bounds(flow: &mut Flow<'_>, tab: &Tab) {
         return flow.note("Hidden: it takes no layout space.");
     }
     let unit = flow.at(220.0, 0.0, 44.0);
-    let style = regular(13.0, theme::MUTED);
+    let style = regular(theme::SMALL, theme::MUTED);
     label(flow.ui.painter(), unit, Align::Max, "px", &style);
     let sides = [
         [("X", bounds.x), ("Y", bounds.y)],

@@ -199,7 +199,7 @@ impl Label<'_> {
     /// `None` while the hand tool is in use: the name is then part of the board.
     fn show(self, ui: &Ui, id: &str, hand: bool) -> Option<Response> {
         let rect = self.rect;
-        let style = |color| widgets::bold(14.0, color);
+        let style = |color| widgets::bold(theme::TEXT, color);
         let text = rect.with_min_x(rect.left() + LABEL_TEXT);
         let width = widgets::width(ui.painter(), self.name, &style(theme::MUTED));
         let used = rect.with_max_x(rect.right().min(text.left() + width));

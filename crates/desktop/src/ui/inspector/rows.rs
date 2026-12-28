@@ -6,6 +6,7 @@ use super::{
     sheet::Row,
     swatch::swatch,
     value::{Paint, Shown},
+    view::describe,
     LEFT, RIGHT,
 };
 use crate::ui::{
@@ -38,11 +39,25 @@ impl Flow<'_> {
                 Row::Value { label, value } => self.value(label, value),
                 Row::Paint { label, paint } => self.paint(label, paint),
                 Row::Change { label, steps, note } => self.change(label, steps, note),
+                Row::Node { name, kind } => self.node(name, kind),
                 Row::Block { label, text, whole } => {
                     self.block(label.as_deref(), text, whole.as_deref().unwrap_or(text));
                 }
             }
         }
+    }
+
+    /// The name of a node with its icon, above the rows about it.
+    fn node(&mut self, name: &str, kind: &str) {
+        self.next = self.next.max(if self.next == ROW { GROUP } else { 0.0 });
+        self.line();
+        let row = self.row();
+        let center = row.min + vec2(7.0, 10.0);
+        let painter = self.ui.painter();
+        icon(painter, center, Icon::of_kind(kind), 15.0, theme::MUTED);
+        let text = row.with_min_x(row.left() + 20.0);
+        label(painter, text, Align::Min, name, &ink());
+        describe(self.ui, text, (self.section, self.y as i32), name, None);
     }
 
     pub fn value(&mut self, name: &str, value: &Shown) {
@@ -136,7 +151,7 @@ impl Flow<'_> {
             pos2(trigger.left() - 8.0, row.bottom()),
         );
         let text = if area.done { COPIED } else { &name.text };
-        let style = bold(14.0, theme::ACCENT);
+        let style = bold(theme::TEXT, theme::ACCENT);
         label(painter, room, Align::Min, text, &style);
         let hovered = area.response.hovered();
         let more = hovered.then(|| self.more(name, room.width())).flatten();
@@ -214,7 +229,7 @@ impl Flow<'_> {
             self.next = 22.0;
             self.line();
         }
-        let mut format = regular(13.0, theme::INK).format();
+        let mut format = regular(theme::SMALL, theme::INK).format();
         format.line_height = Some(LINE);
         let mut job = LayoutJob::single_section(text.into(), format);
         job.wrap = TextWrapping {

@@ -93,6 +93,28 @@ const MIDDLE: (f64, f64) = (710.0, 361.5);
 const UNDER_LABEL: (f64, f64) = (710.0, 377.5);
 
 #[test]
+fn revealing_a_node_of_another_page_opens_it_there() {
+    let mut tab = loaded();
+    tab.select(Some("copy".into()));
+    tab.reveal("nowhere");
+    assert_eq!((tab.selection(), tab.is_moving()), (Some("copy"), false));
+    tab.reveal("master");
+    assert_eq!(tab.page().unwrap().id, "masters");
+    assert_eq!(tab.selection(), Some("master"));
+    assert_eq!(tab.reveal_layer(), Some(0));
+    load(&mut tab);
+    for now in [0.0, LATER, 2.0 * LATER] {
+        tab.steer(now, AREA);
+    }
+    assert!(!tab.is_moving());
+    assert_centered(&tab, tab.board().extent(), UNDER_LABEL);
+    // On the page that is open, the camera moves without a new look at it.
+    tab.reveal("title");
+    assert_eq!(tab.selection(), Some("title"));
+    assert!(tab.is_moving() && tab.placed);
+}
+
+#[test]
 fn the_first_look_jumps_to_the_page_and_follows_it_while_it_loads() {
     let mut tab = tab();
     tab.steer(0.0, AREA);

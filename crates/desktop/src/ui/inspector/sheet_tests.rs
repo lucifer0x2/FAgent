@@ -59,6 +59,7 @@ fn lines(rows: &[Row]) -> Vec<String> {
             let steps: Vec<_> = steps.iter().map(|step| &*step.text).collect();
             format!("{label}={}", steps.join(">"))
         }
+        Row::Node { name, kind } => format!("[{kind}] {name}"),
         Row::Block { label, text, .. } => format!("{}={text}", label.as_deref().unwrap_or("")),
     };
     rows.iter().map(line).collect()
@@ -177,12 +178,88 @@ fn a_virtual_child_shows_what_its_instances_change() {
     assert_eq!(section(&sheet, "Text")[0], "=Pay");
     assert_eq!(section(&sheet, "Layout"), ["Fill=#222222 100%"]);
     assert_eq!(
-        section(&sheet, "Instance overrides"),
-        ["fill=#222", "text=Pay"]
+        section(&sheet, CHANGED),
+        ["Content=Pay", "Fill=#222222 100%"]
     );
-    assert_eq!(read("one").kind, "Instance of Card");
     assert_eq!(read("card").kind, "Component");
     assert!(sheet_is_missing("gone"));
+}
+
+const CHANGED: &str = "Changed from the component";
+
+#[test]
+fn an_instance_names_its_component_and_says_what_it_changes_in_words() {
+    let sheet = read("one");
+    let master = |id: &str, name: &str| {
+        Some(Master {
+            id: id.into(),
+            name: name.into(),
+        })
+    };
+    assert_eq!(
+        (&*sheet.kind, sheet.master),
+        ("Instance", master("card", "Card"))
+    );
+    // One changed text is one row, under the name of the text.
+    assert_eq!(section(&read("one"), CHANGED), ["Label=Pay"]);
+    let ok = read("ok");
+    // The frame has no name, but the component has.
+    assert_eq!(ok.master, master("button", "Button"));
+    assert_eq!(
+        section(&ok, CHANGED),
+        ["[text] Label", "Content=OK", "Fill=#222222 100%"]
+    );
+    assert!(ok.more.is_empty(), "no IDs and no JSON: {:?}", ok.more);
+    assert!(read("card").master.is_none());
+}
+
+#[test]
+fn changes_without_words_and_nodes_without_names_stay_readable() {
+    let node = |id: &str, parent: Option<&str>, kind: &str, props: Value| json!({"id":id,"parentId":parent,"sortKey":0,"kind":kind,"props":props});
+    let long = "A text that is much longer than its row";
+    let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[
+        node("home", None, "page", json!({})),
+        node("item", Some("home"), "frame", json!({"component":{}})),
+        node("item-lb", Some("item"), "text", json!({"text":"Daily"})),
+        node("item-note", Some("item"), "text", json!({"name":"Note"})),
+        node("use", Some("home"), "instance", json!({"componentId":"item","overrides":{
+            "gone":{"visible":false,"states":{"hover":{"opacity":1}},"future":2},
+            "item-lb":{"text":"Weekly"},"item-note":{"text":long}}})),
+        node("lost", Some("home"), "instance", json!({"componentId":"nowhere"}))
+    ]});
+    let document = Document::parse(&snapshot.to_string()).unwrap();
+    let read = |id: &str| sheet(&document, id, "default").unwrap();
+    let sheet = read("use");
+    assert_eq!(
+        sheet.master.as_ref().unwrap().name,
+        "item",
+        "its ID is all there is"
+    );
+    assert_eq!(
+        section(&sheet, CHANGED),
+        [
+            "Text=Weekly",
+            &format!("Note={long}"),
+            // The component has no such node any more.
+            "[] gone",
+            "Visible=Off",
+            "Future=2",
+            "States=Changed"
+        ]
+    );
+    let rows = &sheet.sections.last().unwrap().rows;
+    let Row::Value { value, .. } = &rows[0] else {
+        panic!("a value")
+    };
+    assert_eq!(value.note.as_deref(), Some("In the component: Daily"));
+    let Row::Value { value, .. } = rows.last().unwrap() else {
+        panic!("a value")
+    };
+    assert!(value.copied().contains("hover"), "the JSON can be copied");
+    // A component that is gone is no link; its ID stays among the other properties.
+    let lost = read("lost");
+    assert!(lost.master.is_none());
+    assert_eq!(lines(&lost.more), ["componentId=nowhere"]);
 }
 
 fn sheet_is_missing(id: &str) -> bool {

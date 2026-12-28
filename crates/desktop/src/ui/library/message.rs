@@ -84,12 +84,12 @@ fn step(ui: &Ui, row: Rect, number: usize, text: &str, done: bool) {
     } else {
         painter.circle_filled(center, 12.0, theme::ACCENT_SOFT);
         let disc = Rect::from_center_size(center, vec2(24.0, 24.0));
-        let style = widgets::bold(13.0, theme::ACCENT);
+        let style = widgets::bold(theme::SMALL, theme::ACCENT);
         widgets::label(painter, disc, Align::Center, &number.to_string(), &style);
     }
     let color = if done { theme::FAINT } else { TEXT };
     let line = Rect::from_min_max(row.min + vec2(36.0, 0.0), row.max);
-    let style = widgets::regular(16.0, color);
+    let style = widgets::regular(theme::LARGE, color);
     widgets::label(painter, line, Align::Min, text, &style);
     let state = if done { "Done: " } else { "" };
     say(ui, line, &format!("{state}{text}"));
@@ -113,7 +113,7 @@ fn main_button(ui: &mut Ui, rect: Rect, icon: Icon, text: &str) -> egui::Respons
     let button = Button {
         icon: Some((icon, 20.0)),
         gap: 9.0,
-        size: 16.0,
+        size: theme::LARGE,
         radius: 10.0,
         ..Button::new(text, Look::Primary)
     };
@@ -151,7 +151,7 @@ impl Notice<'_> {
         let text = wrapped(
             ui.painter(),
             self.text,
-            &widgets::regular(15.0, TEXT),
+            &widgets::regular(theme::LARGE, TEXT),
             400.0,
             6,
         );
@@ -184,7 +184,7 @@ impl Notice<'_> {
         y = paragraph(ui, pos2(middle, y), title, self.title);
         if let Some(subject) = &self.subject {
             let line = Rect::from_min_size(pos2(rect.left() + PAD, y + 8.0), vec2(inner, 22.0));
-            let style = widgets::regular(14.0, theme::MUTED);
+            let style = widgets::regular(theme::TEXT, theme::MUTED);
             let shown = tail(ui.painter(), subject, &style, inner);
             widgets::label(ui.painter(), line, Align::Center, &shown, &style);
             say(ui, line, subject);
@@ -202,7 +202,7 @@ impl Notice<'_> {
                 let button = Rect::from_min_size(pos2(x, y), vec2(width, BUTTON));
                 let button_look = std::mem::replace(&mut look, Look::Outlined);
                 let button_style = Button {
-                    size: 15.0,
+                    size: theme::LARGE,
                     radius: 10.0,
                     ..Button::new(&text, button_look)
                 };
@@ -356,7 +356,7 @@ pub fn no_match(ui: &mut Ui, area: Rect, search: &str) -> bool {
     widgets::label(&painter, line(98.0, 28.0), Align::Center, &title, &style);
     say(ui, line(98.0, 28.0), &title);
     let hint = "The search looks at names and slugs.";
-    let style = widgets::regular(15.0, theme::MUTED);
+    let style = widgets::regular(theme::LARGE, theme::MUTED);
     widgets::label(&painter, line(127.0, 22.0), Align::Center, hint, &style);
     let button = Rect::from_center_size(pos2(middle, top + 176.0), vec2(140.0, 38.0));
     Button {

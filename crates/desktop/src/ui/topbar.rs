@@ -70,7 +70,13 @@ fn home(ui: &mut Ui, rect: Rect, left: f32, shell: &Shell<'_>, actions: &mut Vec
         color,
     );
     let text = Rect::from_min_max(pill.min + vec2(35.0, 0.0), pill.max);
-    label(painter, text, Align::Min, "Projects", &bold(14.0, color));
+    label(
+        painter,
+        text,
+        Align::Min,
+        "Projects",
+        &bold(theme::TEXT, color),
+    );
     if pressed(ui, &response) {
         actions.push(Action::Select(None));
     }
@@ -111,7 +117,7 @@ fn state(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) 
         text,
         Align::Min,
         "Read only",
-        &regular(14.0, theme::MUTED),
+        &regular(theme::TEXT, theme::MUTED),
     );
     let eye = pos2(text.left() - 16.0, top + 29.0);
     icon(painter, eye, Icon::Visibility, 18.0, theme::MUTED);
@@ -148,8 +154,8 @@ fn live(
             Some(format!("{} Click to try again.", error.message)),
         ),
     };
-    let strong = bold(14.0, theme::INK);
-    let weak = regular(14.0, theme::MUTED);
+    let strong = bold(theme::TEXT, theme::INK);
+    let weak = regular(theme::TEXT, theme::MUTED);
     let revision = tab
         .document()
         .map(|document| format!("r{}", document.revision));

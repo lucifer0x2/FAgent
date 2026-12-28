@@ -145,7 +145,7 @@ fn limits(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
     let center = pos2(header.left() + 8.0, header.center().y);
     widgets::icon(ui.painter(), center, chevron, 18.0, ink);
     let label = header.with_min_x(header.left() + 22.0);
-    let style = bold(14.0, ink);
+    let style = bold(theme::TEXT, ink);
     widgets::label(ui.painter(), label, Align::Min, "Limits", &style);
     if response.clicked() {
         form.limits_open = !open;
@@ -168,7 +168,7 @@ fn limits(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
         };
         changed |= field(ui, rect, label, &mut form.limits[index], options).changed();
         let unit_at = control(rect).shrink2(vec2(12.0, 0.0));
-        let style = widgets::regular(14.0, theme::MUTED);
+        let style = widgets::regular(theme::TEXT, theme::MUTED);
         widgets::label(ui.painter(), unit_at, Align::Max, unit, &style);
     }
     changed

@@ -11,8 +11,7 @@ use crate::{
 };
 use egui::{pos2, vec2, Align, Pos2, Rect, Role, Ui};
 
-const NO_LINK: &str = "Links need a server: turn on MCP in Settings, or connect to one";
-
+/// Returns the component to go to when its name was clicked.
 pub(super) fn show(
     ui: &mut Ui,
     card: Pos2,
@@ -21,7 +20,7 @@ pub(super) fn show(
     sheet: &Sheet,
     shell: &Shell<'_>,
     actions: &mut Vec<Action>,
-) {
+) -> Option<String> {
     let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(card + vec2(x, y), vec2(w, h));
     let painter = ui.painter();
     let tile = at(16.0, 68.0, 38.0, 38.0);
@@ -29,39 +28,26 @@ pub(super) fn show(
     let kind = tab.document().and_then(|document| document.node(id));
     let glyph = kind.map_or(Icon::Tag, |node| Icon::of_kind(&node.kind));
     icon(painter, tile.center(), glyph, 20.0, theme::ACCENT);
-    let lines = [
-        (
-            "name",
-            at(65.0, 66.0, 199.0, 20.0),
-            &sheet.name,
-            bold(15.0, theme::INK),
-        ),
-        (
-            "kind",
-            at(65.0, 89.0, 199.0, 18.0),
-            &sheet.kind,
-            regular(13.0, theme::MUTED),
-        ),
-    ];
-    for (salt, rect, text, style) in lines {
-        label(painter, rect, Align::Min, text, &style);
-        let cut = width(painter, text, &style) > rect.width();
-        super::view::describe(ui, rect, salt, text, cut.then_some(text.as_str()));
-    }
+    let name = at(65.0, 66.0, 199.0, 20.0);
+    let style = bold(theme::LARGE, theme::INK);
+    label(painter, name, Align::Min, &sheet.name, &style);
+    let cut = width(painter, &sheet.name, &style) > name.width();
+    let tip = cut.then_some(sheet.name.as_str());
+    super::view::describe(ui, name, "name", &sheet.name, tip);
+    let open = kind_line(ui, at(65.0, 89.0, 199.0, 18.0), sheet);
     node_id(ui, card, id, actions);
 
-    let origin = link::origin(shell.running, shell.status, shell.settings);
-    let copied = ui.scope_id().with(("link", id));
+    let copied = link::control(tab, id);
     let done = just_copied(ui, copied);
     let button = Pill {
         text: if done { "Copied" } else { "Copy link" },
         name: "Copy link",
-        // The app's own listener serves agents, not web pages.
-        tip: match shell.status.listener {
+        // The app's own port serves agents, not web pages.
+        tip: match shell.status.database {
             Some(_) => "Copy a link that names this element, for your AI chat",
             None => "Copy a link that opens this element in the web viewer",
         },
-        disabled: origin.is_none().then_some(NO_LINK),
+        disabled: None,
         glyph: Icon::Link,
         size: 16.0,
         gap: 5.0,
@@ -69,12 +55,8 @@ pub(super) fn show(
         soft: true,
         busy: false,
     };
-    let pressed = button.clicked(ui, at(16.0, 145.0, 104.0, 32.0));
-    if let Some(origin) = origin.filter(|_| pressed) {
-        let place = tab.document().and_then(|document| document.locate(id));
-        let (page, frame) = place.map_or(("", ""), |(page, frame)| (&page.id, &frame.id));
-        let link = link::node_link(origin, &tab.project, page, frame, id);
-        copy(ui, copied, link, actions);
+    if button.clicked(ui, at(16.0, 145.0, 104.0, 32.0)) {
+        link::copy(ui, tab, id, shell, actions);
     }
 
     let running = shell.state.exporting.as_ref();
@@ -104,14 +86,49 @@ pub(super) fn show(
             })));
         }
     }
+    open
+}
+
+/// `Frame`, or `Instance of` and a link to the component.
+fn kind_line(ui: &Ui, line: Rect, sheet: &Sheet) -> Option<String> {
+    let painter = ui.painter();
+    let style = regular(theme::SMALL, theme::MUTED);
+    let text = match sheet.master {
+        Some(_) => format!("{} of ", sheet.kind),
+        None => sheet.kind.clone(),
+    };
+    let drawn = label(painter, line, Align::Min, &text, &style);
+    super::view::describe(ui, drawn, "kind", text.trim_end(), None);
+    let master = sheet.master.as_ref()?;
+    let style = bold(theme::SMALL, theme::ACCENT);
+    let room = line.with_min_x(drawn.right());
+    let name = label(painter, room, Align::Min, &master.name, &style);
+    let area = Rect::from_x_y_ranges(name.x_range(), line.y_range());
+    let spoken = format!("Go to component {}", master.name);
+    let response = hit(ui, area, "component", Role::Link, &spoken);
+    if response.hovered() {
+        let under = Rect::from_min_size(
+            pos2(name.left(), name.bottom() - 1.0),
+            vec2(name.width(), 1.0),
+        );
+        painter.rect_filled(under, 0.0, theme::ACCENT);
+    }
+    let response = response.on_hover_text(spoken);
+    response.clicked().then(|| master.id.clone())
 }
 
 /// The ID, cut in the middle: the start names the instance, the end the node inside it.
 fn node_id(ui: &Ui, card: Pos2, id: &str, actions: &mut Vec<Action>) {
     let row = Rect::from_min_max(card + vec2(LEFT, 116.0), card + vec2(RIGHT, 135.0));
     let painter = ui.painter();
-    label(painter, row, Align::Min, "ID", &regular(14.0, theme::MUTED));
-    let style = bold(14.0, theme::INK);
+    label(
+        painter,
+        row,
+        Align::Min,
+        "ID",
+        &regular(theme::TEXT, theme::MUTED),
+    );
+    let style = bold(theme::TEXT, theme::INK);
     let copied = ui.scope_id().with(("id", id));
     let shown = if just_copied(ui, copied) {
         "Copied".to_owned()
@@ -191,7 +208,7 @@ impl Pill<'_> {
             };
             let painter = ui.painter();
             painter.rect_filled(rect, 7.0, fill);
-            let style = bold(13.0, ink);
+            let style = bold(theme::SMALL, ink);
             let left = rect.center().x - (self.size + self.gap + self.room) / 2.0;
             let center = pos2(left + self.size / 2.0, rect.center().y);
             if self.busy {

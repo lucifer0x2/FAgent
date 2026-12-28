@@ -94,8 +94,8 @@ mod tests {
                 }
             }
             for icon in Icon::ALL {
-                let s = icon.glyph().to_string();
-                assert!(fonts.has_glyphs(&super::icons(16.0), &s), "{icon:?}");
+                let has = |glyph: char| fonts.has_glyphs(&super::icons(16.0), &glyph.to_string());
+                assert!(icon.glyph().is_none_or(has), "{icon:?}");
             }
         }
     }
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn icons_are_filled() {
         let mut fonts = Fonts::new(TextOptions::default(), super::definitions());
-        let text = Icon::Rectangle.glyph().into();
+        let text = Icon::Rectangle.glyph().unwrap().into();
         let job = LayoutJob::simple_singleline(text, super::icons(32.0), Color32::WHITE);
         let galley = fonts.with_pixels_per_point(1.0).layout_job(job);
         let place = galley.rows[0].glyphs[0].uv_rect;

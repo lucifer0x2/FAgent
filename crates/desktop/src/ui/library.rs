@@ -99,7 +99,7 @@ fn heading(ui: &Ui, rect: Rect, count: Option<usize>) {
     let Some(count) = count else {
         return;
     };
-    let (count, style) = (count.to_string(), widgets::bold(14.0, theme::MUTED));
+    let (count, style) = (count.to_string(), widgets::bold(theme::TEXT, theme::MUTED));
     let width = (widgets::width(painter, &count, &style) + 16.0).max(26.0);
     let left = rect.left() + (drawn.width() + 12.0).max(163.0);
     let pill = Rect::from_min_size(pos2(left, rect.top() + 10.0), vec2(width, 26.0));
@@ -143,10 +143,10 @@ fn search(ui: &mut Ui, rect: Rect, text: &mut String) {
         .margin(egui::Margin::ZERO)
         .hint_text(
             egui::RichText::new("Search projects")
-                .size(15.0)
+                .size(theme::LARGE)
                 .color(theme::MUTED),
         )
-        .font(FontId::proportional(15.0))
+        .font(FontId::proportional(theme::LARGE))
         .text_color(theme::INK)
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(214.0);
@@ -164,7 +164,7 @@ fn search(ui: &mut Ui, rect: Rect, text: &mut String) {
             let line = Stroke::new(1.0, theme::LINE);
             let fill = art::rgb(0xf5f6f8);
             ui.painter().rect(key, 5.0, fill, line, StrokeKind::Inside);
-            let style = widgets::bold(14.0, theme::MUTED);
+            let style = widgets::bold(theme::TEXT, theme::MUTED);
             widgets::label(ui.painter(), key, Align::Center, "/", &style);
         }
         return;
@@ -191,7 +191,7 @@ fn sort(ui: &mut Ui, rect: Rect, order: &mut Order) {
     };
     icon(23.0, Icon::Sort);
     icon(136.0, Icon::ExpandMore);
-    let style = widgets::bold(14.0, theme::INK);
+    let style = widgets::bold(theme::TEXT, theme::INK);
     let text = place([41.0, 11.0, 86.0, 20.0]);
     widgets::label(painter, text, Align::Min, order.text(), &style);
 
@@ -219,7 +219,7 @@ fn sort(ui: &mut Ui, rect: Rect, order: &mut Order) {
             };
             ui.painter().rect_filled(row, 7.0, fill);
             let text = Rect::from_min_max(row.min + vec2(10.0, 0.0), row.max);
-            let style = widgets::bold(14.0, ink);
+            let style = widgets::bold(theme::TEXT, ink);
             widgets::label(ui.painter(), text, Align::Min, option.text(), &style);
             if response.clicked() {
                 *order = option;

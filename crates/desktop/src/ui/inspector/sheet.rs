@@ -1,6 +1,7 @@
 //! Everything the inspector says about one node, as plain data: only what the project holds,
 //! with a place for every authored property.
 use super::{
+    changes::changes,
     motion::{motions, Motion},
     value::{decimal, words, Paint, Shown, Values},
 };
@@ -28,6 +29,11 @@ pub enum Row {
         steps: Vec<Shown>,
         note: String,
     },
+    /// The node inside a component that the rows below are about.
+    Node {
+        name: String,
+        kind: String,
+    },
     /// Text over several lines, under its label when it has one.
     Block {
         label: Option<String>,
@@ -45,7 +51,7 @@ impl Row {
         }
     }
 
-    fn block(label: Option<&str>, text: String) -> Self {
+    pub fn block(label: Option<&str>, text: String) -> Self {
         let cut = text.char_indices().nth(MAX_BLOCK).map(|(at, _)| at);
         let (text, whole) = match cut {
             Some(at) => (format!("{}…", &text[..at]), Some(text)),
@@ -68,13 +74,21 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
     pub name: String,
-    /// `Frame`, `Instance of Card`.
+    /// `Frame`, `Instance`.
     pub kind: String,
-    /// Layout, image, text and instance overrides; none is empty.
+    /// What an instance is made from, where the project still has it on a page.
+    pub master: Option<Master>,
+    /// Layout, image, text and what instances change; none is empty.
     pub sections: Vec<Section>,
     pub motions: Vec<Motion>,
     /// Authored properties no other part shows.
     pub more: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Master {
+    pub id: String,
+    pub name: String,
 }
 
 /// `theme` is the one in effect at the node. `None` when the document has no such node.
@@ -85,11 +99,7 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
         theme,
     };
     let patches = patches(document, id);
-    let mut reader = Reader {
-        props: effective(document, node, &patches),
-        values,
-        rows: Vec::new(),
-    };
+    let mut reader = Reader::new(effective(document, node, &patches), values);
     let name = reader.take("name", |value| value.as_str().map(str::to_owned));
     let motions = reader.props.get("animations").and_then(|value| {
         let motions = motions(value, &reader.props, document, values)?;
@@ -98,6 +108,7 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     if motions.is_some() {
         reader.props.remove("animations");
     }
+    let master = (node.kind == "instance").then(|| master(document, &mut reader.props));
     let mut sections = vec![reader.layout()];
     match node.kind.as_str() {
         "image" => sections.push(reader.image(document)),
@@ -106,16 +117,24 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     }
     // Of two instances that change the same property, the outer one wins.
     let overridden: BTreeMap<_, _> = patches.iter().flat_map(|patch| patch.iter()).collect();
+    let overridden = overridden.into_iter();
+    let overridden = overridden.map(|(key, value)| (key.clone(), value.clone()));
+    let inside = reader.take("overrides", |value| value.as_object().cloned());
     sections.push(Section {
-        title: "Instance overrides",
-        rows: (overridden.iter())
-            .map(|(key, value)| raw(key, value))
-            .collect(),
+        title: "Changed from the component",
+        rows: changes(
+            document,
+            values,
+            node,
+            overridden.collect(),
+            &inside.unwrap_or_default(),
+        ),
     });
     sections.retain(|section| !section.rows.is_empty());
     Some(Sheet {
         name: name.unwrap_or_else(|| node.id.clone()),
-        kind: kind(document, node),
+        kind: kind(node),
+        master: master.flatten(),
         sections,
         motions: motions.unwrap_or_default(),
         more: reader
@@ -126,18 +145,25 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     })
 }
 
-fn kind(document: &Document, node: &Node) -> String {
+pub fn kind(node: &Node) -> String {
     match node.kind.as_str() {
         "frame" if node.props.contains_key("component") => "Component".into(),
-        "instance" => {
-            let master = node.props.get("componentId").and_then(Value::as_str);
-            match master.and_then(|id| document.node(id)) {
-                Some(master) => format!("Instance of {}", master.name()),
-                None => "Instance".into(),
-            }
-        }
         kind => words(kind),
     }
+}
+
+/// Takes `componentId` when it leads somewhere.
+fn master(document: &Document, props: &mut Map<String, Value>) -> Option<Master> {
+    let master = document.node(props.get("componentId")?.as_str()?)?;
+    document.locate(&master.id)?;
+    props.remove("componentId");
+    // A component has a name of its own, which its frame may lack.
+    let own = master.props.get("name");
+    let name = own.or_else(|| master.props.get("component")?.get("name"));
+    Some(Master {
+        id: master.id.clone(),
+        name: name.and_then(Value::as_str).unwrap_or(&master.id).into(),
+    })
 }
 
 /// What the instances around a virtual child change on it, the innermost first. An override
@@ -190,14 +216,33 @@ fn effective(
 }
 
 /// Takes the properties it can show out of `props`; what stays there has no section.
-struct Reader<'a> {
-    props: Map<String, Value>,
+pub struct Reader<'a> {
+    pub props: Map<String, Value>,
     values: Values<'a>,
     rows: Vec<Row>,
 }
 
-impl Reader<'_> {
-    fn take<T>(&mut self, key: &str, show: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+impl<'a> Reader<'a> {
+    pub fn new(props: Map<String, Value>, values: Values<'a>) -> Self {
+        Self {
+            props,
+            values,
+            rows: Vec::new(),
+        }
+    }
+
+    /// The rows of a node's own sections, one after the other.
+    pub fn all(&mut self, document: &Document, kind: &str) -> Vec<Row> {
+        let mut rows = self.layout().rows;
+        match kind {
+            "image" => rows.extend(self.image(document).rows),
+            "text" => rows.extend(self.text().rows),
+            _ => {}
+        }
+        rows
+    }
+
+    pub fn take<T>(&mut self, key: &str, show: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
         let shown = show(self.props.get(key)?)?;
         self.props.remove(key);
         Some(shown)
@@ -422,7 +467,7 @@ fn on_off(value: &Value) -> Option<Shown> {
 }
 
 /// A property as authored, under its own name.
-fn raw(key: &str, value: &Value) -> Row {
+pub fn raw(key: &str, value: &Value) -> Row {
     match value {
         Value::String(text) if !text.contains('\n') => Row::value(key, text.as_str()),
         Value::String(text) => Row::block(Some(key), text.clone()),

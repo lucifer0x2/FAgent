@@ -1,17 +1,25 @@
-//! The Material Symbols the shell draws, by their code point in the bundled subset: the Rounded
-//! style, filled.
+//! The icons the shell draws: Material Symbols, by their code point in the bundled subset (the
+//! Rounded style, filled), and the hand.
 
 macro_rules! icons {
     ($($name:ident = $code:literal,)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Icon { $($name,)* }
+        pub enum Icon {
+            $($name,)*
+            /// Drawn by `hand`.
+            Hand,
+        }
 
         impl Icon {
             #[cfg(test)]
-            pub const ALL: &'static [Icon] = &[$(Icon::$name,)*];
+            pub const ALL: &'static [Icon] = &[$(Icon::$name,)* Icon::Hand];
 
-            pub fn glyph(self) -> char {
-                match self { $(Icon::$name => $code,)* }
+            /// `None` when the font does not have it.
+            pub fn glyph(self) -> Option<char> {
+                match self {
+                    $(Icon::$name => Some($code),)*
+                    Icon::Hand => None,
+                }
             }
         }
     };
@@ -39,7 +47,6 @@ icons! {
     Layers = '\u{e53b}',
     Link = '\u{e250}',
     Memory = '\u{e322}',
-    Pan = '\u{e925}',
     Rectangle = '\u{eb54}',
     Remove = '\u{e15b}',
     Search = '\u{ef7a}',
@@ -56,6 +63,8 @@ impl Icon {
     pub fn share(self) -> f32 {
         match self {
             Self::Rectangle => 0.84,
+            // Its outline has no room around it, as glyphs do.
+            Self::Hand => 0.8,
             _ => 1.0,
         }
     }

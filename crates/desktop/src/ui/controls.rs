@@ -37,7 +37,7 @@ pub(super) fn show(
     let hand = is_hand(ui, shell.state.tool);
     for (tool, x, glyph, size, name, key) in [
         (Tool::Select, 28.0, Icon::Select, 20.0, "Select tool", "V"),
-        (Tool::Hand, 74.0, Icon::Pan, 22.0, "Hand tool", "H"),
+        (Tool::Hand, 74.0, Icon::Hand, 22.0, "Hand tool", "H"),
     ] {
         let on = hand == (tool == Tool::Hand);
         let response = button(ui, square(x, 36.0), glyph, size, name, key, on);
@@ -156,7 +156,7 @@ fn zoom_menu(
     if response.hovered() || popup.is_open() {
         ui.painter().rect_filled(rect, 10.0, theme::TAB);
     }
-    let style = widgets::bold(15.0, theme::ICON);
+    let style = widgets::bold(theme::LARGE, theme::ICON);
     widgets::label(ui.painter(), rect, Align::Center, &shown, &style);
     popup.show(|ui| {
         let rows = (1 + ZOOMS.len() + Preset::ALL.len()) as f32;
@@ -175,7 +175,7 @@ fn zoom_menu(
         }
         widgets::line(ui.painter(), pos2(menu.left(), at.y + 6.0), menu.width());
         let title = Rect::from_min_size(at + vec2(10.0, 14.0), vec2(160.0, 22.0));
-        let style = widgets::bold(13.0, theme::MUTED);
+        let style = widgets::bold(theme::SMALL, theme::MUTED);
         widgets::label(ui.painter(), title, Align::Min, "Level of detail", &style);
         at.y += MENU_TITLE;
         for preset in Preset::ALL {
@@ -206,13 +206,13 @@ fn menu_row(ui: &Ui, at: &mut Pos2, name: &str, key: &str, on: Option<bool>) -> 
         painter.rect_filled(rect, 8.0, theme::TAB);
     }
     let style = if on {
-        widgets::bold(14.0, theme::ACCENT)
+        widgets::bold(theme::TEXT, theme::ACCENT)
     } else {
-        widgets::regular(14.0, theme::INK)
+        widgets::regular(theme::TEXT, theme::INK)
     };
     let text = rect.shrink2(vec2(10.0, 0.0));
     widgets::label(painter, text, Align::Min, name, &style);
-    let hint = widgets::regular(13.0, theme::FAINT);
+    let hint = widgets::regular(theme::SMALL, theme::FAINT);
     widgets::label(painter, text, Align::Max, key, &hint);
     response.clicked()
 }

@@ -47,9 +47,9 @@ fn row_switch(ui: &mut Ui, row: Rect, name: &str, on: &mut bool, unavailable: Op
         // The two lines of the MCP server row, in a lower row.
         let below = Rect::from_min_size(line.min + vec2(0.0, 27.0), vec2(line.width(), 18.0));
         line = Rect::from_min_size(line.min + vec2(0.0, 4.0), vec2(line.width(), 22.0));
-        let style = regular(13.0, theme::MUTED);
+        let style = regular(theme::SMALL, theme::MUTED);
         widgets::label(ui.painter(), below, Align::Min, reason, &style);
     }
-    let style = bold(15.0, theme::INK);
+    let style = bold(theme::LARGE, theme::INK);
     widgets::label(ui.painter(), line, Align::Min, name, &style);
 }
