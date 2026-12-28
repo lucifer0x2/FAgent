@@ -1,5 +1,6 @@
 //! Durable, per-project serialized SQLite storage. No network or render work runs
 //! inside a transaction. All public errors are safe for a client response.
+pub use fagent_scene_input::read_scope::ReadView;
 pub use fagent_scene_input::*;
 
 mod asset_import;
@@ -27,15 +28,20 @@ pub use image_size::image_size;
 mod inbox;
 mod memory;
 mod revision_indexes;
-pub use memory::{NodeMemoryStats, ScopedRead};
+mod root_probe;
+pub use memory::{MemorySweep, NodeMemoryStats, ResidentMemory, ResidentProject, ScopedRead};
 pub use revision_indexes::{RevisionIndexes, SharedSnapshot};
+pub use root_probe::{probe_root, RootProbe};
 mod migration;
 mod past;
 pub use past::{RevisionSnapshot, MAX_COMMIT_IMAGE_BYTES, MAX_REWIND_BYTES, MAX_REWIND_COMMITS};
 mod persistence;
 mod postgres;
 mod project;
-pub use postgres::{DatabaseSchema, PostgresBackend, PostgresConfig, DEFAULT_DATABASE_SCHEMA};
+pub use postgres::{
+    is_redacted_postgres_url, probe_postgres, DatabaseSchema, PostgresBackend, PostgresConfig,
+    PostgresProbe, DEFAULT_DATABASE_SCHEMA,
+};
 mod store;
 mod support;
 mod viewer_auth;

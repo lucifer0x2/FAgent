@@ -68,11 +68,14 @@ async fn render_frame_modes_are_still_exclusive_at_runtime() {
     assert_eq!(code(&s, enqueue.clone()).await, "REVISION_UNAVAILABLE");
     let full = json!({"projectId":p,"revision":7,"frameId":"frame","viewport":viewport,"theme":"night","state":"default","scale":2});
     assert_eq!(code(&s, full).await, "REVISION_UNAVAILABLE");
+    let mut waited = enqueue.clone();
+    waited["waitMs"] = json!(100);
+    assert_eq!(code(&s, waited).await, "REVISION_UNAVAILABLE");
     let poll = json!({"projectId":p,"jobId":"job_missing"});
     assert_eq!(code(&s, poll.clone()).await, "JOB_NOT_FOUND");
     let wait = json!({"projectId":p,"jobId":"job_missing","waitMs":100});
     assert_eq!(code(&s, wait).await, "JOB_NOT_FOUND");
-    // Mixed modes, waitMs without jobId, neither mode, unknown fields and bad values.
+    // Mixed modes, waitMs alone, neither mode, unknown fields and bad values.
     let mut rejected = vec![
         json!({"projectId":p,"jobId":"job_missing","frameId":"frame"}),
         json!({"projectId":p,"jobId":"job_missing","revision":7}),
@@ -88,7 +91,7 @@ async fn render_frame_modes_are_still_exclusive_at_runtime() {
     ];
     for extra in [
         json!({"jobId":"job_missing"}),
-        json!({"waitMs":100}),
+        json!({"waitMs":10_001}),
         json!({"extra":1}),
         json!({"scale":5}),
         json!({"state":"unknown"}),

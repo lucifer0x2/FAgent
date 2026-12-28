@@ -14,7 +14,8 @@ pub const DEFAULT_EXPIRE_EVERY: Duration = Duration::from_secs(60);
 pub struct MemoryConfig {
     /// A project idle for this long is dropped by `expire`.
     pub ttl: Duration,
-    /// Soft cap on the sum of estimated project bytes; least recently used first.
+    /// Soft cap on the sum of estimated project bytes, without projects whose view is held;
+    /// least recently used first.
     pub budget_bytes: usize,
     /// Minimum time between two `maybe_expire` sweeps.
     pub expire_every: Duration,

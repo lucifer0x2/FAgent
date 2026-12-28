@@ -149,6 +149,16 @@ impl Representation {
     }
 }
 
+async fn represent(state: &AppState, project: String, format: Format) -> Result<Representation> {
+    let cache = state.snapshot_representations.clone();
+    state
+        .db(move |store| {
+            let meta = store.project_meta(&project)?;
+            cache.read(&store, &meta.project_id, format, meta.privacy_status)
+        })
+        .await
+}
+
 pub(crate) async fn get(
     State(state): State<AppState>,
     Path(project): Path<String>,
@@ -159,12 +169,6 @@ pub(crate) async fn get(
         Some("rows") => Format::Rows,
         _ => Format::Objects,
     };
-    let cache = state.snapshot_representations.clone();
-    let representation = state
-        .db(move |store| {
-            let meta = store.project_meta(&project)?;
-            cache.read(&store, &meta.project_id, format, meta.privacy_status)
-        })
-        .await?;
+    let representation = represent(&state, project, format).await?;
     Ok(representation.response(&headers))
 }

@@ -31,7 +31,7 @@ async fn default_public_listener_refuses_event_streams_and_serves_the_latest_sna
         .to_owned();
     assert_eq!(
         public.get("/api/v1/viewer").await,
-        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0})
+        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0,"server":public_support::server_identity()})
     );
     for path in [
         "/api/v1/events".to_owned(),
@@ -71,7 +71,7 @@ async fn local_listener_keeps_live_updates_while_the_public_one_has_none() {
     set_privacy(&local, &project, "public").await;
     assert_eq!(
         local.get("/api/v1/viewer").await,
-        json!({"readOnly":false,"liveUpdates":true,"overscan":0.0})
+        json!({"readOnly":false,"liveUpdates":true,"overscan":0.0,"server":public_support::server_identity()})
     );
     for path in [
         "/api/v1/events".to_owned(),
@@ -96,7 +96,7 @@ async fn enabled_public_live_updates_serve_both_streams() {
     set_privacy(&local, &project, "public").await;
     assert_eq!(
         public.get("/api/v1/viewer").await,
-        json!({"readOnly":true,"liveUpdates":true,"overscan":0.0})
+        json!({"readOnly":true,"liveUpdates":true,"overscan":0.0,"server":public_support::server_identity()})
     );
     for path in [
         "/api/v1/events".to_owned(),

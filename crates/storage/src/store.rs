@@ -28,7 +28,7 @@ impl Store {
         version_check()?;
         fs::create_dir_all(data_root.as_ref())?;
         let path = fs::canonicalize(data_root.as_ref())?;
-        let lock_path = path.join(".instance.lock");
+        let lock_path = path.join(crate::root_probe::LOCK_FILE);
         no_symlink(&lock_path)?;
         let lock = OpenOptions::new()
             .read(true)
@@ -63,16 +63,21 @@ impl Store {
         let mut registry = self.root.projects.lock().map_err(|_| poisoned())?;
         let path = self.root.path.join(slug);
         no_symlink(&path)?;
-        fs::create_dir(&path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                StorageError::new("PROJECT_EXISTS", "A project with this slug already exists")
-            } else {
-                e.into()
-            }
-        })?;
+        let has_inbox = holds_only_an_inbox(&path);
+        if !has_inbox {
+            fs::create_dir(&path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    StorageError::new("PROJECT_EXISTS", "A project with this slug already exists")
+                } else {
+                    e.into()
+                }
+            })?;
+        }
         let path = guard(&path, &self.root.path)?;
         fs::create_dir(path.join("assets"))?;
-        fs::create_dir(path.join("inbox"))?;
+        if !has_inbox {
+            fs::create_dir(path.join("inbox"))?;
+        }
         sync_dir(&path)?;
         sync_dir(&self.root.path)?;
         let mut conn = Connection::open(path.join("db.sql"))?;
@@ -141,7 +146,10 @@ impl Store {
             existing.check_paths()?;
             return Ok(existing);
         }
-        let slug = if validate_slug(id_or_slug).is_ok() && self.root.path.join(id_or_slug).exists()
+        let directory = self.root.path.join(id_or_slug);
+        let slug = if validate_slug(id_or_slug).is_ok()
+            && directory.exists()
+            && !holds_only_an_inbox(&directory)
         {
             id_or_slug.to_string()
         } else {

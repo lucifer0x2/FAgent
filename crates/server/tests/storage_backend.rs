@@ -123,16 +123,19 @@ async fn backend_without_staging_reads_batch_files_from_the_inbox_root() {
         .call("create_project", json!({"slug":"staged","name":"Staged"}))
         .await;
     let id = created["projectId"].as_str().unwrap();
-    // MCP reports the absolute, canonical inbox; the server creates nothing there.
+    // MCP reports the absolute, canonical inbox, created with the project as on SQLite.
     let inbox = inbox_root
         .path()
         .canonicalize()
         .unwrap()
         .join("staged/inbox");
     assert_eq!(created["inboxDir"], inbox.to_str().unwrap(), "{created}");
-    assert!(!inbox.exists());
+    assert!(inbox.is_dir());
+    // Listing reports the inbox whether or not it exists, and creates nothing.
+    std::fs::remove_dir_all(inbox.parent().unwrap()).unwrap();
     let listed = server.call("list_projects", json!({})).await;
     assert_eq!(listed["projects"][0]["inboxDir"], created["inboxDir"]);
+    assert!(!inbox.exists());
     // The HTTP API (shared with the public viewer listener) never carries it.
     let http = server.get("/api/v1/projects").await;
     assert_eq!(http["projects"][0]["projectId"], id);
@@ -163,4 +166,89 @@ async fn backend_without_staging_reads_batch_files_from_the_inbox_root() {
         json!({"projectId":id,"expectedRevision":2,"idempotencyKey":"x","path":"../ops.json"});
     let error = server.call("apply_batch_file", args).await;
     assert_eq!(error["error"]["code"], "PATH_REJECTED", "{error}");
+}
+
+/// Creating a project makes its inbox for every engine, over MCP and HTTP. Symlinks below the
+/// root are not followed, and a root that cannot be written still creates the project, whose
+/// response then has no `inboxDir`. Neither has a listing: no client is told to make a
+/// directory the server refuses.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_project_is_created_without_an_inbox_dir_when_the_directory_cannot_be_made() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let start = |root: std::path::PathBuf| {
+        let backend = Arc::new(MemoryBackend::default());
+        Server::with_storage(fagent_storage::Storage::from_shared(backend).with_inbox_root(root))
+    };
+    let create = |slug: &str| json!({"slug":slug,"name":"Inbox"});
+
+    // An absent root is created, and the HTTP route makes the directory without reporting it.
+    let root = temp.path().join("data/root");
+    let server = start(root.clone()).await;
+    let http = server
+        .client
+        .post(format!("{}/api/v1/projects", server.url))
+        .json(&create("over-http"))
+        .send()
+        .await
+        .unwrap();
+    let http: serde_json::Value = http.json().await.unwrap();
+    assert!(http.get("inboxDir").is_none(), "{http}");
+    assert!(root.join("over-http/inbox").is_dir());
+
+    // A symlinked project directory, then a symlinked inbox: nothing appears behind either.
+    let root = temp.path().join("links");
+    std::fs::create_dir_all(root.join("inner")).unwrap();
+    symlink(outside.path(), root.join("outer")).unwrap();
+    symlink(outside.path(), root.join("inner/inbox")).unwrap();
+    for slug in ["outer", "inner"] {
+        let server = start(root.clone()).await;
+        let created = server.call("create_project", create(slug)).await;
+        assert!(created["projectId"].is_string(), "{created}");
+        assert!(created.get("inboxDir").is_none(), "{created}");
+        let listed = server.call("list_projects", json!({})).await;
+        assert_eq!(listed["projects"][0]["slug"], slug);
+        assert!(listed["projects"][0].get("inboxDir").is_none(), "{listed}");
+    }
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    // With the link gone the directory may be made, by the client: listing makes nothing.
+    std::fs::remove_file(root.join("inner/inbox")).unwrap();
+    let server = start(root.clone()).await;
+    let args = create("inner");
+    let created = server.call("create_project", args).await;
+    std::fs::remove_dir(root.join("inner/inbox")).unwrap();
+    let listed = server.call("list_projects", json!({})).await;
+    assert_eq!(listed["projects"][0]["inboxDir"], created["inboxDir"]);
+    assert!(created["inboxDir"].is_string() && !root.join("inner/inbox").exists());
+    // A file in its place cannot become a directory either.
+    std::fs::write(root.join("inner/inbox"), "").unwrap();
+    let listed = server.call("list_projects", json!({})).await;
+    assert!(listed["projects"][0].get("inboxDir").is_none(), "{listed}");
+
+    // Unwritable for any user: the root is a regular file. Then a read-only directory.
+    let file = temp.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let readonly = temp.path().join("readonly");
+    std::fs::create_dir(&readonly).unwrap();
+    std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o555)).unwrap();
+    for root in [file, readonly.clone()] {
+        let server = start(root.clone()).await;
+        let created = server.call("create_project", create("kept")).await;
+        assert!(created["projectId"].is_string(), "{created}");
+        // A process that ignores permissions (root) still creates the directory.
+        assert_eq!(
+            created.get("inboxDir").is_some(),
+            root.join("kept").exists(),
+            "{created}"
+        );
+        let listed = server.call("list_projects", json!({})).await;
+        assert_eq!(
+            listed["projects"][0]["projectId"], created["projectId"],
+            "{listed}"
+        );
+        assert_eq!(listed["projects"][0]["inboxDir"], created["inboxDir"]);
+    }
+    std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o755)).unwrap();
 }

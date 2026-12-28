@@ -106,10 +106,33 @@ pub trait StorageBackend: Send + Sync {
     fn reader_snapshot(&self, project: &str) -> Result<crate::ScopedRead> {
         self.scoped_snapshot(project, "")
     }
+    /// The latest revision as an immutable view, with the identity of the same read. Builtin
+    /// backends hand out the view node memory publishes, so a caller that keeps it holds no
+    /// second copy of the project.
+    fn latest_view(
+        &self,
+        project: &str,
+    ) -> Result<(Arc<crate::ReadView>, Option<SnapshotCacheIdentity>)> {
+        let (snapshot, identity) = self.snapshot_with_cache_identity(project)?;
+        let view = crate::ReadView::new(Arc::unwrap_or_clone(snapshot));
+        Ok((Arc::new(view), identity))
+    }
     /// Counters of the node-memory adapter; zero for backends without one.
     fn memory_stats(&self) -> crate::NodeMemoryStats {
         crate::NodeMemoryStats::default()
     }
+    /// The projects node memory holds, without touching the database; none for backends
+    /// without one.
+    fn resident_memory(&self) -> crate::ResidentMemory {
+        crate::ResidentMemory::default()
+    }
+    /// Drops a project from node memory and reports whether it was there. The next access
+    /// loads it again; whoever holds its view keeps that copy until they let go.
+    fn unload_project(&self, _project_id: &str) -> bool {
+        false
+    }
+    /// Drops the projects that were idle for too long or exceed the memory budget.
+    fn expire_memory(&self) {}
     /// A reader failed on a memory view and the read was served again from the
     /// database snapshot.
     fn memory_read_failed(&self) {}

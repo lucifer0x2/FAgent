@@ -16,8 +16,10 @@ committing it, add `"dryRun": true` to the same request:
 ```
 
 A successful preview returns `projectId`, `dryRun:true`, `baseRevision`, the
-would-be `changedIds`, and `diagnostics:[]`. Invalid candidates return the same
-validation error as a commit. Diagnostics are structural; preview does not render
+would-be `changedIds` (over MCP above 20 IDs, `changedCount` and `collateralIds`; see
+"Mutation responses" in `SERVER-OPERATIONS.md`), and `diagnostics:[]`. Invalid candidates return the same
+validation error as a commit, with the further independent failures in
+`error.otherErrors` (see "Several failures of one batch" in `SERVER.md`). Diagnostics are structural; preview does not render
 or measure text. It validates request bounds, existing key collisions, revision,
 the ordered candidate, references, and the final model under the project writer
 lock. It does not increment revision, write a commit/idempotency record, publish

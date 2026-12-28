@@ -26,9 +26,57 @@ use tokio::sync::broadcast::error::RecvError;
 pub(crate) enum Signal {
     /// A commit of the stream's own project: read the durable log.
     Replay,
-    /// A hint to forward, with scope information for public delivery.
-    Forward(LiveEvent),
+    /// A hint to forward.
+    Forward(Hint),
     Ignore,
+}
+
+/// A non-durable hint, before it becomes an SSE event.
+pub(crate) enum Hint {
+    /// Another project committed.
+    Activity {
+        project: String,
+        revision: Value,
+    },
+    /// `create_project` succeeded; the broadcast message.
+    Created(Value),
+    /// A scene of the stream's own project is ready; the broadcast message.
+    SceneReady {
+        project: String,
+        message: Value,
+    },
+    Visibility {
+        project: String,
+        public: bool,
+    },
+}
+
+impl Hint {
+    /// The SSE event, with scope information for public delivery.
+    pub(crate) fn live(self) -> LiveEvent {
+        match self {
+            Self::Activity { project, revision } => LiveEvent::Scoped(
+                hint(
+                    "project_activity",
+                    json!({"projectId":project,"revision":revision}),
+                ),
+                project,
+            ),
+            Self::Created(message) => LiveEvent::Created(hint(
+                "project_created",
+                json!({
+                    "projectId":message["projectId"],
+                    "slug":message["slug"],
+                    "name":message["name"],
+                    "revision":message["revision"],
+                }),
+            )),
+            Self::SceneReady { project, message } => {
+                LiveEvent::Scoped(hint("scene_ready", message), project)
+            }
+            Self::Visibility { project, public } => LiveEvent::Visibility { project, public },
+        }
+    }
 }
 
 /// Classifies a broadcast message for the stream of `own` (None for the workspace stream).
@@ -37,32 +85,20 @@ pub(crate) fn classify(message: &Value, own: Option<&str>) -> Signal {
         return Signal::Ignore;
     };
     let mine = own == Some(project);
+    let project = project.to_owned();
     match message["event"].as_str() {
         Some("commit") if mine => Signal::Replay,
-        Some("commit") => Signal::Forward(LiveEvent::Scoped(
-            hint(
-                "project_activity",
-                json!({"projectId":project,"revision":message["revision"]}),
-            ),
-            project.into(),
-        )),
-        Some("project_created") => Signal::Forward(LiveEvent::Created(hint(
-            "project_created",
-            json!({
-                "projectId":message["projectId"],
-                "slug":message["slug"],
-                "name":message["name"],
-                "revision":message["revision"],
-            }),
-        ))),
-        Some("scene_ready") if mine => Signal::Forward(LiveEvent::Scoped(
-            Event::default()
-                .event("scene_ready")
-                .data(message.to_string()),
-            project.into(),
-        )),
-        Some("project_visibility_changed") => Signal::Forward(LiveEvent::Visibility {
-            project: project.into(),
+        Some("commit") => Signal::Forward(Hint::Activity {
+            project,
+            revision: message["revision"].clone(),
+        }),
+        Some("project_created") => Signal::Forward(Hint::Created(message.clone())),
+        Some("scene_ready") if mine => Signal::Forward(Hint::SceneReady {
+            project,
+            message: message.clone(),
+        }),
+        Some("project_visibility_changed") => Signal::Forward(Hint::Visibility {
+            project,
             public: message["privacy_status"] == "public",
         }),
         _ => Signal::Ignore,
@@ -114,8 +150,8 @@ pub async fn events(
             };
             match next {
                 Ok(message) => {
-                    if let Signal::Forward(event) = classify(&message, None) {
-                        yield event;
+                    if let Signal::Forward(hint) = classify(&message, None) {
+                        yield hint.live();
                     }
                 }
                 Err(RecvError::Lagged(_)) => {

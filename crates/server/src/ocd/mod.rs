@@ -9,18 +9,23 @@ mod directives;
 mod error;
 mod expand;
 mod instance_keys;
+mod issues;
 mod keys;
 mod lexer;
 mod node;
 mod notes;
 mod parser;
+pub mod print;
 mod props;
+mod rejected;
 mod set;
 mod value;
 
-pub use apply::{compile_into, Positions};
+pub use apply::compile_into;
 pub use error::OcdError;
 use fagent_storage::MAX_BATCH_BYTES;
+use issues::Issues;
+pub use rejected::Rejected;
 use serde_json::Value;
 
 /// The `operations` limit of `apply_batch`; a longer source fails while parsing, at the line
@@ -37,22 +42,51 @@ pub struct Compiled {
     pub auto_ids: Vec<(usize, String)>,
 }
 
+/// A source with errors: the first is what a compiler that stops at once reports.
+#[derive(Debug)]
+pub struct Failed {
+    pub issues: Issues,
+    /// The operations of the lines without an error.
+    pub partial: Compiled,
+}
+
+impl Failed {
+    /// An error of the source as a whole.
+    fn only(error: OcdError) -> Box<Self> {
+        let mut issues = Issues::default();
+        issues.add(error, false);
+        Box::new(Self {
+            issues,
+            partial: Compiled::default(),
+        })
+    }
+}
+
 /// Compiles OCD source into operations.
-pub fn compile(source: &str) -> Result<Compiled, OcdError> {
+pub fn compile(source: &str) -> Result<Compiled, Box<Failed>> {
     if source.len() > MAX_BATCH_BYTES {
-        return Err(too_long(source));
+        return Err(Failed::only(too_long(source)));
     }
-    let lines = lexer::lines(source)?;
-    if lines.is_empty() {
-        return Err(OcdError::new(1, 1, "Source has no nodes or directives"));
+    let mut issues = Issues::default();
+    let lines = lexer::lines(source, &mut issues);
+    if lines.is_empty() && issues.none() {
+        let error = OcdError::new(1, 1, "Source has no nodes or directives");
+        return Err(Failed::only(error));
     }
-    let statements = lines
-        .into_iter()
-        .map(|line| Ok((line.depth, parser::statement(line)?)))
-        .collect::<Result<Vec<_>, OcdError>>()?;
-    let compiled = expand::operations(statements)?;
+    let mut read = Vec::with_capacity(lines.len());
+    for line in lines {
+        read.push(parser::read(line, &mut issues));
+    }
+    let compiled = expand::operations(read, &mut issues);
+    if !issues.none() {
+        return Err(Box::new(Failed {
+            issues,
+            partial: compiled,
+        }));
+    }
     if compiled.operations.is_empty() {
-        return Err(OcdError::new(1, 1, "Source compiles to no operations"));
+        let error = OcdError::new(1, 1, "Source compiles to no operations");
+        return Err(Failed::only(error));
     }
     Ok(compiled)
 }
@@ -83,11 +117,15 @@ fn too_long(source: &str) -> OcdError {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cost;
+#[cfg(test)]
 mod tests_edits;
 #[cfg(test)]
 mod tests_errors;
 #[cfg(test)]
 mod tests_feedback;
+#[cfg(test)]
+mod tests_issues;
 #[cfg(test)]
 mod tests_rules;
 #[cfg(test)]

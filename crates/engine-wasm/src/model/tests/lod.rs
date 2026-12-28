@@ -168,7 +168,7 @@ fn lod_off_draws_byte_identical_pixels_at_every_scale() {
         let mut rng = Rng(seed + 31);
         for _ in 0..4 {
             let view = View {
-                backdrop: false,
+                backdrop: Backdrop::None,
                 ..random_view(&mut rng, 0.02, 3.0)
             };
             let (off, stats) = pixels(&mut model, &view);

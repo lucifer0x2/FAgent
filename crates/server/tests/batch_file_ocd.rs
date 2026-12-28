@@ -1,6 +1,6 @@
 //! `apply_batch_file` with a `.ocd` file: the text is compiled exactly like inline `source`
-//! (same result, errors at the file's line and column, `autoIds`), replay hashes the compiled
-//! content rather than the filename, and the inbox guards still hold.
+//! (same result, errors at the file's line and column, `autoIds` or `autoIdCount`), replay hashes
+//! the compiled content rather than the filename, and the inbox guards still hold.
 #[allow(dead_code)]
 mod support;
 use serde_json::{json, Value};
@@ -113,6 +113,33 @@ async fn ocd_file_errors_point_at_the_file_line_and_column() {
     assert_eq!(outline["revision"], 0);
 }
 
+/// The published loop: an invalid batch commits nothing and leaves its key unused, so the
+/// corrected file or source commits under the same key.
+#[tokio::test]
+async fn a_failed_batch_leaves_its_key_for_the_corrected_one() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    // One batch fails in the compiler, the other in storage; both then commit.
+    for (index, bad) in ["  frame#f 100x100 gap\n", "  frame#f 100x100 r=-1\n"]
+        .into_iter()
+        .enumerate()
+    {
+        let revision = index as u64;
+        let source =
+            |frame: &str| format!("page#p{index}\n{frame}").replace("#f", &format!("#f{index}"));
+        fs::write(inbox(&s).join("loop.ocd"), source(bad)).unwrap();
+        let args = file(&p, revision, &format!("loop-{index}"), "loop.ocd");
+        let failed = s.call("apply_batch_file", args.clone()).await;
+        assert_eq!(failed["error"]["line"], 2, "{failed}");
+        let outline = s.call("get_outline", json!({"projectId":p})).await;
+        assert_eq!(outline["revision"], revision, "{outline}");
+        fs::write(inbox(&s).join("loop.ocd"), source("  frame#f 100x100\n")).unwrap();
+        let fixed = s.call("apply_batch_file", args).await;
+        assert_eq!(fixed["committedRevision"], revision + 1, "{fixed}");
+        assert_eq!(fixed["replayed"], false, "{fixed}");
+    }
+}
+
 #[tokio::test]
 async fn ocd_paths_keep_the_inbox_guards() {
     let s = Server::start().await;
@@ -161,4 +188,61 @@ async fn sqlite_reports_inbox_dir_and_accepts_absolute_paths_under_it() {
         .call("apply_batch_file", file(&p, 0, "abs", &absolute))
         .await;
     assert_eq!(committed["committedRevision"], 1, "{committed}");
+}
+
+/// Up to 20 generated IDs come back as the `autoIds` map; from 21 on only their number does,
+/// the same inline and from a file, for a dry run, a commit and its replay.
+#[tokio::test]
+async fn results_list_twenty_generated_ids_and_count_more() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let mut revision = 0;
+    for count in [20, 21] {
+        let rects: String = (0..count)
+            .map(|i| format!("  rect 1x1 \"r{i}\"\n"))
+            .collect();
+        let source = format!("page#p{count}\n{rects}");
+        let name = format!("many{count}.ocd");
+        fs::write(inbox(&s).join(&name), &source).unwrap();
+        let key = format!("many-{count}");
+        let by_file = file(&p, revision, &key, &name);
+        let by_source = inline(&p, revision, &key, &source);
+        let dry = |args: &Value| {
+            let mut args = args.clone();
+            args["dryRun"] = json!(true);
+            args
+        };
+        let results = [
+            s.call("apply_batch", dry(&by_source)).await,
+            s.call("apply_batch_file", dry(&by_file)).await,
+            s.call("apply_batch_file", by_file.clone()).await,
+            s.call("apply_batch_file", by_file).await,
+            s.call("apply_batch", by_source).await,
+        ];
+        assert_eq!(results[0]["dryRun"], true, "{}", results[0]);
+        assert_eq!(results[2]["replayed"], false, "{}", results[2]);
+        assert_eq!(results[3]["replayed"], true, "{}", results[3]);
+        assert_eq!(results[4]["replayed"], true, "{}", results[4]);
+        for result in &results {
+            if count == 20 {
+                assert_eq!(result["autoIds"].as_object().unwrap().len(), 20, "{result}");
+                assert!(result.get("autoIdCount").is_none(), "{result}");
+            } else {
+                assert_eq!(result["autoIdCount"], 21, "{result}");
+                assert!(result.get("autoIds").is_none(), "{result}");
+            }
+        }
+        // An inline commit under a new key answers like the file commit.
+        let edit = format!("page#q{count}\n{rects}");
+        let inline = s
+            .call(
+                "apply_batch",
+                inline(&p, revision + 1, &format!("in-{count}"), &edit),
+            )
+            .await;
+        assert_eq!(inline["replayed"], false, "{inline}");
+        assert_eq!(inline.get("autoIds").is_some(), count == 20, "{inline}");
+        assert_eq!(inline.get("autoIdCount").is_some(), count == 21, "{inline}");
+        revision += 2;
+    }
 }

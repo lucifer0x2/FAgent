@@ -7,7 +7,7 @@
 //! reaches through a nested instance), and `stroke=color[,width]`. `key=null` removes a prop or field, so nulls always go into the
 //! merge patch. A statement with both writes a replacing update for object values, then a
 //! merging one.
-use super::error::Result;
+use super::error::{Class, Result};
 use super::keys::{effective_key, layout_field};
 use super::lexer::Token;
 use super::parser::{DirectiveStmt, Part};
@@ -18,7 +18,8 @@ use serde_json::{json, Map, Value};
 
 pub fn update(d: &DirectiveStmt) -> Result<Vec<Value>> {
     if d.parts.is_empty() {
-        return Err(d.name.error("@set needs at least one attribute"));
+        let error = d.name.error("@set needs at least one attribute");
+        return Err(error.class(Class::Lacking));
     }
     let id = value::id(&d.positional[0])?;
     let (mut whole, mut patch) = (Vec::new(), Map::new());
@@ -116,6 +117,10 @@ fn partial(part: &Part) -> Result<Option<Map<String, Value>>> {
     }
 }
 
+/// Names in a field path; no prop nests as deep. Each makes an object in the one before, and
+/// those are read, written and dropped level by level.
+const MAX_FIELDS: usize = 16;
+
 /// `layout.gap=8`, `stroke.width=2`, `layout.padding=8,16`: one field of an object prop.
 fn field_patch(
     key: &Token,
@@ -125,6 +130,9 @@ fn field_patch(
     raw: &Token,
 ) -> Result<Map<String, Value>> {
     let at = key.slice(prefix.chars().count() + 1, None);
+    if field.split('.').nth(MAX_FIELDS).is_some() {
+        return Err(at.error(format!("No field of `{prop}` is that deep")));
+    }
     let mut value = value::parse(raw)?;
     for name in field.rsplit('.') {
         let valid = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());

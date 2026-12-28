@@ -1,33 +1,44 @@
 #[allow(dead_code)] // `get` and `wait_job` are unused here.
 mod support;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use support::{design, Server};
 
-const PROPS: &str = "skill://fagent/props.md";
+/// `props.md` and the resources it sends keys to.
+const PROPS: [&str; 4] = [
+    "skill://fagent/props.md",
+    "skill://fagent/instances.md",
+    "skill://fagent/animations.md",
+    "skill://fagent/states.md",
+];
 
-fn kind_line(kind: &str, keys: &Value) -> String {
-    let keys: Vec<String> = keys
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|key| format!("`{}`", key.as_str().unwrap()))
-        .collect();
-    format!("- `{kind}`: {}", keys.join(", "))
+/// The keys whose published row lists `kind`; `all` is every kind but `instance`.
+fn published_keys(doc: &str, kind: &str) -> BTreeSet<String> {
+    let rows = doc.lines().filter(|line| line.starts_with("| `"));
+    rows.filter_map(|row| {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        let listed = cells[2] == "all" || cells[2].split(", ").any(|k| k == kind);
+        listed.then(|| cells[1].trim_matches('`').to_owned())
+    })
+    .collect()
 }
 
 /// A wrong key names itself, its node and kind, the kind's keys and a suggestion, and
-/// the published props.md lists exactly those keys for that kind.
+/// the published property resources list exactly those keys for that kind.
 #[tokio::test]
 async fn unsupported_prop_error_matches_published_reference() {
     let s = Server::start().await;
     let listed = s.rpc("resources/list", json!({})).await;
-    assert!(listed["resources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r["uri"] == PROPS && r["mimeType"] == "text/markdown"));
-    let read = s.rpc("resources/read", json!({"uri": PROPS})).await;
-    let doc = read["contents"][0]["text"].as_str().unwrap().to_string();
+    let mut doc = String::new();
+    for uri in PROPS {
+        assert!(listed["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["uri"] == uri && r["mimeType"] == "text/markdown"));
+        let read = s.rpc("resources/read", json!({ "uri": uri })).await;
+        doc.push_str(read["contents"][0]["text"].as_str().unwrap());
+    }
 
     let p = s.project().await;
     s.batch(&p, 0, "design", design()).await;
@@ -62,7 +73,11 @@ async fn unsupported_prop_error_matches_published_reference() {
         assert_eq!(error["nodeId"], "probe");
         assert_eq!(error["nodeKind"], kind);
         assert_eq!(error.get("suggestion").and_then(Value::as_str), suggestion);
-        let line = kind_line(kind, &error["allowedKeys"]);
-        assert!(doc.contains(&line), "{line} missing from props.md");
+        let allowed = error["allowedKeys"].as_array().unwrap();
+        let allowed: BTreeSet<String> = allowed
+            .iter()
+            .map(|key| key.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(published_keys(&doc, kind), allowed, "{kind}");
     }
 }

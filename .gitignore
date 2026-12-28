@@ -23,5 +23,6 @@ CLAUDE.local.md
 .private-patterns
 AGENTS.local.md
 .claude/settings.local.json
+.claude/worktrees/
 .env
 .env.*

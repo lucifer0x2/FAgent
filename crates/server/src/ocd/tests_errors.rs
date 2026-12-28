@@ -1,5 +1,6 @@
 //! Parse errors name the right line and character column.
-use super::{compile, OcdError};
+use super::tests::compile;
+use super::OcdError;
 
 fn error(source: &str) -> OcdError {
     compile(source).expect_err(source)
@@ -22,6 +23,14 @@ fn unknown_key_reports_its_column_and_a_suggestion() {
         (e.line, e.column, e.suggestion.as_deref()),
         (2, 11, Some("p"))
     );
+    for (wrong, meant) in [
+        ("jsutify", "justify"),
+        ("famly", "family"),
+        ("sise", "size"),
+    ] {
+        let e = error(&format!("page#p\n  frame#a {wrong}=4\n"));
+        assert_eq!(e.suggestion.as_deref(), Some(meant));
+    }
     // A descendant's misspelled prop fails here. A bare unknown key on `@set` names an
     // instance descendant (FB-17) and fails in storage instead (tests/ocd_feedback.rs).
     let e = error("@set a ph.opacty=4");
@@ -63,14 +72,14 @@ fn duplicate_ids_point_at_the_second_use() {
     assert_eq!((e.line, e.column), (3, 9));
     assert_eq!(e.message, "Duplicate ID `a` (first used on line 2)");
     // An explicit ID may collide with an earlier generated one.
-    let generated = super::compile("page#p\n  frame 1x1\n").unwrap().auto_ids[0]
+    let generated = compile("page#p\n  frame 1x1\n").unwrap().auto_ids[0]
         .1
         .clone();
     let e = error(&format!("page#p\n  frame 1x1\n  frame#{generated} 1x1\n"));
     assert_eq!((e.line, e.column), (3, 9));
     // A generated ID never takes one written earlier.
     let source = format!("page#p\n  frame#{generated} 1x1\n  frame 1x1\n");
-    assert_ne!(super::compile(&source).unwrap().auto_ids[0].1, generated);
+    assert_ne!(compile(&source).unwrap().auto_ids[0].1, generated);
 }
 
 #[test]
@@ -102,4 +111,38 @@ fn more_than_500_operations_fail_at_the_crossing_line() {
     let source = "@del a\n".repeat(501);
     assert_eq!(at(&source), (501, 1));
     assert!(compile(&"@del a\n".repeat(500)).is_ok());
+    // The rest is not read, so the `@in` above it is not told to have no child.
+    let before = "@set r x=1\n".repeat(499);
+    let after = "@in f\n  @set r x=1\n  @set r x=1\n  rect#z 1x1\n";
+    let failed = super::compile(&format!("{before}{after}")).unwrap_err();
+    let errors = failed.issues.errors.iter();
+    let places: Vec<_> = errors.map(|e| (e.line, e.column)).collect();
+    assert_eq!(places, [(502, 3)]);
+}
+
+/// With a space after `=` the value is another word: a name or text left empty that way was
+/// stored empty, and the word became the name of the node.
+#[test]
+fn a_text_value_left_empty_is_missing() {
+    for (source, column) in [
+        ("page#p\n  use#a m ph= \"Email\"\n", 14),
+        ("page#p\n  use#a m ph.family= \"Lato\"\n", 21),
+        ("page#p\n  rect#a 1x1 name=\n", 19),
+        ("page#p\n  comp#a 1x1 name= \"Card\"\n", 19),
+        ("page#p\n  frame#a 1x1 theme=\n", 21),
+    ] {
+        let e = error(source);
+        assert_eq!((e.line, e.column), (2, column), "{source}");
+        assert_eq!(e.message, "Missing value", "{source}");
+    }
+    for (source, column) in [
+        ("@set t text=\n", 13),
+        ("@token ink #fff name=\n", 22),
+        ("@style s size=2 name=\n", 22),
+        ("@note n \"x\" author=\n", 20),
+    ] {
+        assert_eq!(at(source), (1, column), "{source}");
+    }
+    let empty = compile("@set t text=\"\"\n").unwrap();
+    assert_eq!(empty.operations[0]["props"]["text"], "");
 }

@@ -18,19 +18,21 @@ use std::{
     sync::{Arc, Weak},
     time::Instant,
 };
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 #[cfg(test)]
 #[path = "runner_tests.rs"]
 mod tests;
 
-/// Runs until `Jobs` is dropped, which closes the doorbell. A ring means "the queue may have
-/// work"; the loop drains the queue before parking on the doorbell again.
+/// Runs until `Jobs` is dropped, which closes the doorbell, or stopped (`Jobs::stop`), then
+/// reports its exit on `exited`. A ring means "the queue may have work"; the loop drains the
+/// queue before parking on the doorbell again.
 pub(super) fn spawn(
     jobs: Weak<Jobs>,
     mut doorbell: mpsc::Receiver<()>,
     config: Arc<Config>,
     events: broadcast::Sender<Value>,
     store: Storage,
+    exited: watch::Sender<bool>,
 ) {
     tokio::spawn(async move {
         let mut worker: Option<Worker> = None;
@@ -39,9 +41,13 @@ pub(super) fn spawn(
                 let Some(owner) = jobs.upgrade() else {
                     break 'rings;
                 };
+                if owner.is_stopping() {
+                    break 'rings;
+                }
                 let Some(work) = owner.table.lock().await.queue.pop() else {
                     break;
                 };
+                owner.done.send_modify(|n| *n = n.wrapping_add(1));
                 drop(owner);
                 let started = Instant::now();
                 let deadline = started + config.job_timeout;
@@ -61,6 +67,7 @@ pub(super) fn spawn(
         if let Some(mut w) = worker {
             w.stop().await;
         }
+        exited.send_replace(true);
     });
 }
 

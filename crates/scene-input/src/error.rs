@@ -35,7 +35,17 @@ pub struct NodeErrorContext {
     /// The supported key an unsupported one most likely meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
+    /// What a reference names and the project lacks, as a `validate::reference_keys` key
+    /// (`token:ink`; `node:card` for a node or parent). The message says it to callers.
+    #[serde(skip)]
+    pub missing: Option<String>,
+    /// Other failures of the same batch that no reported failure causes. The server
+    /// publishes them with their positions; they are never part of this error's own JSON.
+    #[serde(skip)]
+    pub others: Vec<StorageError>,
 }
+/// Most failures of one rejected batch a caller is told, the first included.
+pub const MAX_FAILURES: usize = 8;
 pub type Result<T> = std::result::Result<T, StorageError>;
 impl StorageError {
     pub fn new(code: &str, message: &str) -> Self {

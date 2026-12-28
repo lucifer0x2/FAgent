@@ -7,7 +7,7 @@ use super::Txn;
 use crate::checks;
 use crate::store::Stamps;
 use fagent_scene_input::validate::check_node;
-use fagent_scene_input::{Node, NodeKind, Result, StorageError};
+use fagent_scene_input::{Node, NodeKind, Result};
 use serde_json::Value;
 
 impl Txn<'_> {
@@ -19,19 +19,7 @@ impl Txn<'_> {
         props: &Value,
         index: Option<usize>,
     ) -> Result<()> {
-        checks::not_virtual(id, parent_id)?;
-        checks::valid(id)?;
-        if self.store.contains(id) {
-            return Err(fagent_scene_input::validate::structural::duplicate_node(id));
-        }
-        if self.store.res.notes.contains_key(id) {
-            return Err(StorageError::validation(
-                "id",
-                "ID already belongs to a note",
-            ));
-        }
-        let parent = checks::parent(self.store, id, kind, parent_id)?;
-        checks::depth(1 + parent.map_or(0, |p| checks::depth_of(self.store, p)))?;
+        let parent = checks::new_node(self.store, id, kind, parent_id)?;
         let node = Node {
             id: id.to_owned(),
             parent_id: parent_id.map(str::to_owned),

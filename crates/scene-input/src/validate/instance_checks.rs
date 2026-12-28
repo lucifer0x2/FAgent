@@ -10,8 +10,22 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One authored node's instance checks, in `Candidate::validate_instances`' order.
-/// `placed` holds the expansion of `node` when it is an instance (keyed by id).
+/// `placed` holds the expansion of `node` when it is an instance (keyed by id). These checks
+/// run when the whole batch has, so only the node an error names tells which operation it is.
 pub(super) fn check_instance_node(
+    lookup: &dyn Lookup,
+    node: &Node,
+    placed: &BTreeMap<String, Node>,
+    themes: &BTreeSet<String>,
+) -> Result<()> {
+    check_node(lookup, node, placed, themes).map_err(|mut error| {
+        let named = &mut error.node_context().node_id;
+        named.get_or_insert_with(|| node.id.clone());
+        error
+    })
+}
+
+fn check_node(
     lookup: &dyn Lookup,
     node: &Node,
     placed: &BTreeMap<String, Node>,
@@ -67,13 +81,11 @@ fn check_instance(
             ));
         }
     }
-    let master = node.props["componentId"]
-        .as_str()
-        .and_then(|id| lookup.node(id))
+    let id = node.props["componentId"].as_str();
+    let named = id.and_then(|id| lookup.node(id));
+    let master = named
         .filter(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
-        .ok_or_else(|| {
-            StorageError::validation("props.componentId", "Expected a component frame")
-        })?;
+        .ok_or_else(|| super::missing::component(lookup, id, named))?;
     let Some(value) = node.props.get("overrides") else {
         return Ok(());
     };

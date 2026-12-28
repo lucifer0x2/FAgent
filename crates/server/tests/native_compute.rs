@@ -72,11 +72,8 @@ async fn native_compute_and_png_without_node_preserve_states_advisories_and_cach
     let request = serde_json::from_value(json!({"frameId":"frame","revision":1,
         "width":320,"height":200}))
     .unwrap();
-    let different = other
-        .jobs
-        .enqueue(s.state.store.snapshot(&p).unwrap(), request)
-        .await
-        .unwrap();
+    let latest = s.state.store.reader_snapshot(&p).unwrap().shared;
+    let different = other.jobs.enqueue_shared(latest, request).await.unwrap();
     assert_ne!(different["sceneKey"], default["sceneKey"]);
 
     let s = Server::start().await;

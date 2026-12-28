@@ -89,7 +89,7 @@ async fn only_public_api_data_requires_the_cookie_and_login_is_origin_checked_an
     );
     assert_eq!(
         public.get("/api/v1/viewer").await,
-        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0})
+        json!({"readOnly":true,"liveUpdates":false,"overscan":0.0,"server":public_support::server_identity()})
     );
     assert_ne!(
         public

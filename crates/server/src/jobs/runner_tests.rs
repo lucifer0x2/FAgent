@@ -3,11 +3,11 @@
 use super::*;
 use crate::jobs::{ExportSetting, ExportSpec, SceneRequest, Table};
 use crate::RenderBackend;
-use fagent_storage::{Snapshot, Store};
+use fagent_storage::{SharedSnapshot, Store};
 use std::{future::pending, time::Duration};
 use tokio::sync::{watch, Mutex};
 
-fn fixture() -> (tempfile::TempDir, Storage, Snapshot) {
+fn fixture() -> (tempfile::TempDir, Storage, SharedSnapshot) {
     let root = tempfile::tempdir().unwrap();
     let store: Storage = Store::open(root.path().join("data")).unwrap().into();
     let project = store.create_project("deadline", "Deadline").unwrap();
@@ -19,7 +19,7 @@ fn fixture() -> (tempfile::TempDir, Storage, Snapshot) {
     ]}))
     .unwrap();
     project.apply_batch(request).unwrap();
-    let snapshot = project.snapshot().unwrap();
+    let snapshot = store.reader_snapshot(project.id()).unwrap().shared;
     (root, store, snapshot)
 }
 
@@ -60,6 +60,8 @@ async fn exercise_backend(
         doorbell,
         config: config.clone(),
         done: watch::channel(0).0,
+        stopping: Default::default(),
+        runner_exit: watch::channel(true).1,
     });
     let request = SceneRequest {
         frame_id: "frame".into(),
@@ -72,9 +74,9 @@ async fn exercise_backend(
     };
     let export = spec.is_some();
     let queued = if let Some(spec) = spec {
-        jobs.export(snapshot, request, spec).await.unwrap()
+        jobs.export_shared(&snapshot, request, spec).await.unwrap()
     } else {
-        jobs.enqueue(snapshot, request).await.unwrap()
+        jobs.enqueue_shared(snapshot, request).await.unwrap()
     };
     let id = queued["jobId"].as_str().unwrap().to_owned();
     let work = jobs.table.lock().await.queue.pop().unwrap();

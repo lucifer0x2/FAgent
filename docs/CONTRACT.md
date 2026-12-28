@@ -10,8 +10,11 @@ excluding MCP, POST project creation and POST font import for every Host. Its
 SSE (live updates) is off unless the server enables it.
 It accepts only GET/HEAD and POST to the exact login and exports paths. Encoded/ambiguous paths
 and other mutation methods are denied. `GET /api/v1/viewer` returns
-`{readOnly:false,liveUpdates:true,overscan:<ratio>}` locally and
-`{readOnly:true,liveUpdates:<bool>,overscan:<ratio>}` publicly, before sign-in. `overscan` is
+`{readOnly:false,liveUpdates:true,overscan:<ratio>,server:{name:"FAgent",version}}` locally and
+`{readOnly:true,liveUpdates:<bool>,overscan:<ratio>,server:{name:"FAgent",version}}` publicly,
+before sign-in. `server` names the server and its `fagent-server` crate version, so a client
+(for example the desktop app's port test) can tell a FAgent listener from another process; an
+older server omits it and is recognized by the boolean `readOnly`. `overscan` is
 the Vello engine's overscan ratio per side (`FAGENT_VIEWER_OVERSCAN` / 100, 0 to 0.5, default
 0); a missing or out-of-range value (older server) means 0. `readOnly` lets the font UI hide imports while retaining
 downloads. `liveUpdates:false` tells the viewer not to open an `EventSource`: it
@@ -59,7 +62,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
   no cursor ID when the visible list may change. The public listener suppresses
   private project hints and ends streams whose project becomes private.
 - `GET /projects/:projectId/scene?frameId=...&revision=...&width=...&height=...&theme=default&state=default` → RenderJob below. This is a read request for a computed representation and may enqueue bounded work. Scene revision must exactly match requested revision. Another revision returns `REVISION_UNAVAILABLE` with `currentRevision`: this route and `POST /projects/:projectId/exports` serve the latest revision only. MCP `render_frame` and explicit-revision reads rebuild an earlier revision within a bounded window (Task 39; `SERVER.md`); outside it the error also carries `oldestRevision`.
-- `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
+- `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId` and `preview`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` or `preview` (MCP only) in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
 - `GET /jobs/:jobId/files/:index` → one file of a ready export job (`export_nodes`) with its MIME type and an attachment `Content-Disposition`; `FILE_NOT_FOUND` 404 for a wrong index or a render job, `IMAGE_NOT_READY` 409 while pending/failed.
@@ -258,7 +261,9 @@ pixels. It is mutually exclusive with legacy `viewport`. Single `viewport` and
 no-viewport calls preserve the authored-only response and viewport echo.
 
 Multi-viewport context reuses immutable render jobs at scale 1/default state and
-the requested concrete theme, without awaiting Chromium. The additive fields are:
+the requested concrete theme. Without `waitMs` the read does not wait for them; `waitMs`
+(0–10,000, only with `viewports`) waits for all of them under one deadline. The additive
+fields are:
 
 ```json
 {
@@ -297,9 +302,9 @@ and byte-budget filters never reduce this comparison. False returns the existing
 `authoredSize` always preserves authored dimensions. True suppresses that code
 for the successful measured comparison. No breakpoint semantics are inferred.
 
-Poll jobs then repeat the same read from page one until ready before consuming
-continuations. Complete node bounds are indivisible pagination items; the normal
-64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
+While pending, poll the jobs or pass `waitMs`, and repeat the same read from page one
+until ready before consuming continuations. Complete node bounds are indivisible
+pagination items; the normal 64 KiB/200-entry/depth-8 limits, explicit truncated/nextCursor and
 `CONTEXT_ITEM_TOO_LARGE` errors apply, including to fixed metadata, except that
 measured overflow advisories (`TEXT_CONTENT_OUTSIDE_BOX` and `TEXT_CLIPPED_BY_ANCESTOR` items and their per-job
 `TEXT_OVERFLOW_SUMMARY`) never cause it on their own: they get at most a quarter

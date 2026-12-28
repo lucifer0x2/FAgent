@@ -16,6 +16,29 @@ fn invalid_database_configuration_is_client_safe() {
 }
 
 #[test]
+fn a_redacted_url_is_the_same_connection_without_a_password() {
+    let is_redacted = |url: &str, redacted: &str| is_redacted_postgres_url(url, redacted).unwrap();
+    let url = "postgres://user:DO_NOT_ECHO@db.example:5433/design?sslmode=require";
+    let redacted = "postgres://user@db.example:5433/design?sslmode=require";
+    assert!(is_redacted(url, redacted));
+    assert!(is_redacted(redacted, redacted));
+    for other in [
+        url,
+        "postgres://user@db.example/design?sslmode=require",
+        "postgres://other@db.example:5433/design?sslmode=require",
+        "postgres://user@db.example:5433/design",
+        "postgres://user@db.example:none/design",
+    ] {
+        assert!(!is_redacted(url, other), "{other}");
+    }
+    // The driver finds a password where the URL syntax ends the host.
+    let raw = "postgres://user:1#DO_NOT_ECHO@db.example/design";
+    assert!(!is_redacted(raw, raw));
+    let error = is_redacted_postgres_url("postgres://DO_NOT_ECHO@db?x=1", redacted).unwrap_err();
+    assert!(!error.to_string().contains("DO_NOT_ECHO"));
+}
+
+#[test]
 fn unresponsive_handshake_has_a_finite_operation_wait() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -94,4 +117,16 @@ fn sessions_put_the_configured_schema_first_on_the_search_path() {
         public.starts_with("-c search_path=\"public\",pg_catalog "),
         "{public}"
     );
+}
+
+#[test]
+#[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
+fn postgres_projects_leave_an_hour_after_their_last_view() {
+    use crate::memory::{residency_tests, Memory};
+    let url = std::env::var("TASK19_POSTGRES_URL").expect("run scripts/task19-check.sh");
+    let clock = Arc::new(fagent_node_memory::ManualClock::default());
+    let mut backend = PostgresBackend::with_config(PostgresConfig::new(url)).unwrap();
+    backend.memory = Memory::new(clock.clone());
+    let storage = crate::Storage::new(backend);
+    residency_tests::a_project_leaves_an_hour_after_its_last_view(storage, &clock);
 }

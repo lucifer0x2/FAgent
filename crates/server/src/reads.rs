@@ -23,7 +23,6 @@ mod states;
 #[cfg(test)]
 mod stored_corruption_tests;
 pub(crate) mod targets;
-mod text_escape;
 mod too_large;
 #[cfg(test)]
 mod traversal_tests;
@@ -32,13 +31,16 @@ mod tree_authored;
 mod tree_legacy;
 mod tree_navigation;
 mod tree_nodes;
+mod tree_ocd;
 mod tree_resources;
 #[cfg(test)]
 mod tree_work;
 mod viewports;
 use crate::{error::Result, state::AppState};
+use fagent_storage::SharedSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +67,9 @@ pub(super) struct ReadRequest {
     text_contains: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
+    // Shapes each match, never the list of matches, so a cursor does not bind it.
+    #[serde(default, skip_serializing)]
+    paths: Option<find::Paths>,
     // get_design_context only; false is normalized to absent so the default scope hash holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compact: Option<bool>,
@@ -78,12 +83,17 @@ pub(super) struct ReadRequest {
     instances: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     states_mode: Option<String>,
+    // get_design_context with viewports only. Never part of a cursor: it changes when a page
+    // answers, not what it holds.
+    #[serde(default, skip_serializing)]
+    wait_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 enum NodeFormat {
     Rows,
+    Ocd,
 }
 
 pub async fn read(state: &AppState, name: &str, args: Value) -> Result<Value> {
@@ -152,18 +162,71 @@ pub(crate) async fn snapshot_at<T>(
     latest: impl std::future::Future<Output = Result<T>>,
     revision_of: impl Fn(&T) -> u64,
 ) -> Result<At<T>> {
+    match latest_at(state, project, revision, latest, revision_of).await? {
+        Some(latest) => Ok(At::Latest(latest)),
+        None => past(state, project, revision).await.map(At::Past),
+    }
+}
+
+/// `latest` when `revision` is the latest one.
+async fn latest_at<T>(
+    state: &AppState,
+    project: &str,
+    revision: u64,
+    latest: impl std::future::Future<Output = Result<T>>,
+    revision_of: impl Fn(&T) -> u64,
+) -> Result<Option<T>> {
     let id = project.to_owned();
     let current = state
         .db(move |store| store.project_meta(&id))
         .await?
         .revision;
-    if current == revision {
-        let latest = latest.await?;
-        if revision_of(&latest) == revision {
-            return Ok(At::Latest(latest));
-        }
+    if current != revision {
+        return Ok(None);
     }
-    past(state, project, revision).await.map(At::Past)
+    let latest = latest.await?;
+    Ok((revision_of(&latest) == revision).then_some(latest))
+}
+
+/// Calls that hold a rebuilt revision for a render at a time. Each is a copy of the whole
+/// project, so concurrent ones must not add up. Whoever has a turn waits for nothing else in it.
+pub(crate) static REBUILDS: Semaphore = Semaphore::const_new(2);
+
+/// A revision and, when it was rebuilt, the turn that lasts as long as it is held.
+pub(crate) struct Held {
+    pub shared: SharedSnapshot,
+    pub turn: Option<SemaphorePermit<'static>>,
+}
+
+/// [`shared_at`], but a past revision is rebuilt only in a turn.
+pub(crate) async fn held_at(state: &AppState, project: &str, revision: u64) -> Result<Held> {
+    let id = project.to_owned();
+    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
+    let latest = latest_at(state, project, revision, latest, |s| s.snapshot.revision);
+    if let Some(shared) = latest.await? {
+        return Ok(Held { shared, turn: None });
+    }
+    let turn = REBUILDS.acquire().await;
+    let turn = Some(turn.expect("the turns are never closed"));
+    let shared = SharedSnapshot::past(past(state, project, revision).await?);
+    Ok(Held { shared, turn })
+}
+
+/// The read capability of exactly `revision` for a render: the reader view when it is the
+/// latest one, else the snapshot storage rebuilds within its window (Task 39). Both give
+/// the same job identity, so a past render reuses the job made when it was current.
+pub(crate) async fn shared_at(
+    state: &AppState,
+    project: &str,
+    revision: u64,
+) -> Result<SharedSnapshot> {
+    let id = project.to_owned();
+    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
+    let at = snapshot_at(state, project, revision, latest, |s| s.snapshot.revision);
+    Ok(match at.await? {
+        At::Latest(shared) => shared,
+        At::Past(snapshot) => SharedSnapshot::past(snapshot),
+    })
 }
 
 /// The full snapshot at `revision`, rebuilt by storage, or the error naming the usable
@@ -183,12 +246,15 @@ async fn past(state: &AppState, project: &str, revision: u64) -> Result<fagent_s
 
 fn request(name: &str, args: Value) -> Result<ReadRequest> {
     let mut req: ReadRequest = serde_json::from_value(args)?;
-    if req.node_format.is_some() && name != "get_design_context" {
+    let ocd = matches!(req.node_format, Some(NodeFormat::Ocd));
+    if req.node_format.is_some() && name != "get_design_context" && !(ocd && name == "get_outline")
+    {
         return Err(crate::ApiError::invalid(
-            "nodeFormat requires get_design_context",
+            "nodeFormat requires get_design_context, or get_outline for ocd",
         ));
     }
-    req.compact = req.compact.filter(|on| *on);
+    // OCD never repeats what the source already shows, so it has no other form than compact.
+    req.compact = req.compact.filter(|on| *on).or(ocd.then_some(true));
     req.notes = req.notes.filter(|f| *f != notes::Filter::Open);
     req.instances = req.instances.filter(|mode| mode != "reference");
     req.states_mode = req.states_mode.filter(|mode| mode != "none");

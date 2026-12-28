@@ -1,7 +1,7 @@
 # Task 47 — Native desktop app: viewer and optional in-process server
 
 **Priority (user, 2026-11-28):** new product track; not ordered against Tasks 31–46 yet.
-**Status:** Not assigned. Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
+**Status:** In progress (PR #27, branch `feat/native-desktop`). Phases 0–4 done (2026-12-24): toolkit egui 0.37, server embedding API, data sources, app shell, Task 52 level of detail; built and checked on macOS only. Zooming redraws faster since 2026-12-25 (strips on several threads, fewer layers; a fork of `vello_gpu` in `vendor/`). Open: phase 5 measurements, zoom options A and C (owner's choice), manual checks; list in `docs/DESKTOP.md` "Not done yet". Packaged 2026-11-28 from a read-only survey of `main` at `50bce86`; user decisions of 2026-11-28 are folded in (see "Decisions").
 **Depends on:** nothing merged first. Uses the Vello engine (Tasks 30/34/42) and node memory (Task 41) as they are on `main`.
 **Owned scope:**
 - New crate `crates/desktop` (binary `fagent-desktop`): window, tabs, tray, settings, bottom bar, viewer UI, native engine host, data sources.
@@ -84,12 +84,12 @@ One trait, two implementations, so the UI does not know which mode it is in:
 - **`LocalSource`:** holds the app's `Storage` and the current `AppState`. Snapshot (with the same ETag/revision semantics as `snapshot_http`), scoped reads, fonts, assets and change events come from the same functions the HTTP handlers call, exposed from the server crate as a small `embedded` module; no HTTP, no SSE. Events: subscribe to the in-process `events` broadcast and replay from the durable commit log, the same pattern as `events.rs`. After an `AppState` restart each tab resubscribes and replays from its last revision, so no commit is missed. With MCP off nothing in the process writes. Other processes are not watched: SQLite is single-process by its lock, and a PostgreSQL database is managed by the user (see below).
 - **`RemoteSource`:** base URL (+ optional public-viewer password) over the documented HTTP API and SSE (`docs/CONTRACT.md`), same payloads and ETag handling as `web/src/snapshotHttp.ts`. Works against a local listener (loopback URL) and a public viewer origin; handles `PUBLIC_LIVE_DISABLED` (no live updates: show "reload for latest").
 
-**Memory sharing, as it really is.** `LocalSource` reads come from the one `NodeMemory`: no second storage-side copy, no HTTP/JSON transport. Each open tab's engine `Model` still holds its accepted snapshot (it takes JSON today). Phase 1 keeps `load_snapshot(json)`; phase 6 measures whether handing the engine a typed, shared snapshot is worth it.
+**Memory sharing, as it really is.** `LocalSource` reads come from the one `NodeMemory`: no second storage-side copy, no HTTP/JSON transport. Each open tab's engine `Model` still holds its accepted snapshot (it takes JSON today). Phase 1 keeps `load_snapshot(json)`; phase 5 measures whether handing the engine a typed, shared snapshot is worth it.
 
 ### Native viewer and tabs
 
 - **Window:** `winit` + `wgpu` native (Metal / Vulkan / DX12), drawing through `paint-vello` (`gpu`) with `vello_cpu` fallback, reusing `engine-wasm`'s `Model` and `draw`.
-- **UI toolkit:** decided by the phase 0 spike (candidates: `egui` via `eframe`/`egui-wgpu`, `iced`, `slint`). Criteria: embeds a custom `wgpu` paint surface, tabs, IME/text input for settings, accessibility, binary size, RAM.
+- **UI toolkit:** egui 0.37 with `egui-winit` + `egui-wgpu` on our own winit loop (phase 0, see "Technology decision"). Criteria were: embeds a custom `wgpu` paint surface, tabs, IME/text input for settings, accessibility, binary size, RAM.
 - **Tabs (user decision):** one window with several tabs; each tab is one project view with its own engine `Model` and UI state (page, camera, selection, inspector, scroll). Opening a project that already has a tab focuses that tab (one tab per project in this task; two views of one project is a follow-up). Background tabs keep their `Model` and state but do not draw. Switching tabs draws without recompute when nothing changed. Changing the connection mode or the database closes all tabs after a confirmation.
 - **First UI scope (not parity with `web/`):** project list, tabs, page/frame board with pan/zoom, frame selection and hit test, node inspector (read-only props), live updates, bottom bar. Layers panel, notes, interaction states, motion and exports are follow-ups listed in `docs/DESKTOP.md`.
 
@@ -119,13 +119,28 @@ Bottom bar (always visible): mode (`Local` / `External <host:port>`), database (
 
 ## Work
 
-0. **Spike (decision gate, ≤ 2 days).** Native `winit` + `wgpu` window drawing one snapshot through `Model` + `paint-vello` `gpu`, embedded in each candidate toolkit at least as far as "custom paint surface + tabs + one text field". Measure idle RAM, a 229-frame fixture board draw, binary size. Confirm `vello_gpu` 0.4 with native `wgpu` backends builds and matches `vello_cpu` within the viewer's existing tolerance. Write results, the toolkit choice and every new dependency (tray, keychain, config dir, single instance) in `docs/DESKTOP.md` after checking `docs/REJECTED-APPROACHES.md`. Stop and report to the user if `vello_gpu` does not work natively.
-1. **Server embedding API:** library `StorageOptions`, probes, `ServerHandle`, `Jobs` stop, port probe, `/api/v1/viewer` `server` field; `main.rs` on top of it. Tests use temporary data roots; PostgreSQL tests `#[ignore]` like the existing ones.
-2. **Engine native host:** the target-neutral host boundary in `engine-wasm` (or the split crate), native surface + fallback in `crates/desktop`. The wasm build behaves identically.
-3. **Data sources:** `LocalSource` and `RemoteSource` behind one trait, with the same observable results for the same project (snapshot revision, frames, fonts, events).
-4. **App shell:** window, tabs, viewer UI scope, settings, bottom bar, tray hide/restore, session restore, single instance, settings persistence and keychain, the locked-root flow.
-5. **Docs:** `docs/DESKTOP.md` (modes and cases C0–C5, shared root and lock behavior, settings, security notes, build/run), architecture diagram, README section.
-6. **Measure:** idle and loaded RAM for C0/C1/C2 with 1 and 5 tabs, against `fagent-server` + browser viewer on the same fixture; hidden-window RAM; whether a typed shared snapshot for the engine is worth it (report numbers, implement only if the user agrees).
+Phases (2026-11-30; replaces the earlier 0–6 ordering). Measurements of the old step 6 belong to phase 5.
+
+| Phase | Content | Touches Task 52? |
+| --- | --- | --- |
+| 0a | Technology decision (see "Technology decision") | No |
+| 0b | Spike `spikes/desktop-shell`: gates 1–5 in `docs/DESKTOP.md` | No (public engine API only) |
+| 1 | Server embedding API: library `StorageOptions`, read-only probes, `ServerHandle`, `Jobs` stop, port probe, `/api/v1/viewer` `server` field; `main.rs` on top of it. Tests use temporary data roots; PostgreSQL tests `#[ignore]` like the existing ones. | No |
+| 2 | `LocalSource` / `RemoteSource` behind one trait (same snapshot revision, frames, fonts, events for the same project) + the server `embedded` module | No |
+| 3 | App shell on the existing engine API: window, tabs, project list, canvas pan/zoom + hit test + read-only inspector, settings and persistence, keychain, bottom bar, tray hide/restore, session restore, single instance, the locked-root flow | No |
+| 4 | After Task 52 PR 1 is on `main`: rebase, LOD fields in `View`, the native LOD threshold (port of `web/src/engine/lodSetting.ts`), any `engine-wasm` change (native host boundary or crate split; the wasm build stays identical) | **Yes**, so last |
+| 5 | `docs/DESKTOP.md` (modes and cases C0–C5, shared root and lock, settings, security notes, build/run), `docs/ARCHITECTURE.md`, README section; RAM for C0/C1/C2 with 1 and 5 tabs against `fagent-server` + browser viewer on the same fixture, hidden-window RAM, whether a typed shared snapshot is worth it (numbers only; implement only if the user agrees) | No |
+| Later | Linux/Windows port: CI matrix, Linux tray (GTK/appindicator or `ksni`), Wayland, DX12, packaging and signing | Separate task |
+
+**Task 52 boundary.** Until Task 52 PR 1 merges, phases 0–3 do not edit `crates/paint-vello/src/**`, `crates/engine-wasm/src/draw.rs`, `crates/engine-wasm/src/web/**`, `crates/engine-wasm/examples/paint_bench/**`, `web/src/engine/**`, `web/tests/**` or `docs/VIEWER.md`. They use only `fagent_engine_wasm::{Model, draw, View, DrawStats, …}` and `fagent_paint_vello::{Painter, GpuPainter}` (`gpu`), and build `View` with `..Default::default()` so new LOD fields keep their defaults.
+
+## Technology decision (phase 0a, 2026-11-30)
+
+- **UI: egui 0.37** through `egui-winit` + `egui-wgpu` on our own `winit 0.30` event loop (not `eframe`). `egui-wgpu` resolves to the workspace's `wgpu =30.0.2`, so Vello draws into a texture the UI shows on the same `Device`/`Queue` with no CPU copy; the own loop controls hide-on-close, surface release and single instance; pure Rust, MIT/Apache, AccessKit. Confirmed by the spike (`docs/DESKTOP.md`): gate 1 passes on the three headless views and at Fit in the window, with one window view at 0.74 device scale failing marginally (0.5046%, translucent shadow pixels only); tabs and the hide/show/quit paths pass; IME and tray clicks need a manual check.
+- Companions: `tray-icon 0.27` + `muda 0.22` (tray, menus), `directories` 6 (config dir); planned: `keyring` 4 (OS keychain), single instance through a lock in the config dir or a small crate.
+- **Fallback: Slint 1.19** (`unstable-wgpu-30`): wgpu API unstable across minors (pin `~1.19`); GPL-3 or royalty-free with attribution, against this MIT/Apache repo. Not needed by the spike.
+- **Eliminated:** iced 0.14 (wgpu 27; 0.15 still in development); gpui (not wgpu, crates.io lags Zed by ~11 months, Windows unclear); Xilem/Masonry and Dioxus Native (alpha); Tauri 2 (webview with JSON/IPC instead of an in-process engine, WebGPU in WKWebView uncertain, WebKitGTK weak on Linux).
+- **Portability (Linux and Windows come later; keep the path open):** platform-specific code only under `crates/desktop/src/platform/` behind `cfg(target_os)` (for example the macOS `Accessory` activation policy); no AppKit calls elsewhere and no shell-outs to OS tools; wgpu with Metal/Vulkan/DX12 backends only; paths through `directories`; board fonts from our `text` crate, never system fonts.
 
 ## Acceptance
 
@@ -172,6 +187,19 @@ Manual on macOS (record in `docs/DESKTOP.md`): C0 → C1 → C5 → C2 by hand, 
 - The desktop app shares `~/.fagent` with `fagent-server` (one of them at a time, enforced by the existing SQLite lock).
 - Turning MCP on or off, changing its port, or switching to/from External mode restarts `AppState`.
 - PostgreSQL is managed by the user: Apply opens it like `fagent-server`; no cross-process live updates.
+
+## Shell design (user, 2026-12-24)
+
+- The shell follows the owner's design; it replaces the first look of phase 3.
+- Floating cards have a fixed size in proportion to the window; what overflows scrolls inside the card.
+- No All pages view for now; a page shows all its frames, in rows in the authored order: packing them into free space is off for now.
+- Lists stop at their ends: no rubber-banding.
+- UI text in the web viewer's font (the system font on macOS), not the design's Lato.
+- Tabs keep their width and scroll sideways, also with a vertical scroll; a press on a control of the tab bar never moves the window.
+- Panning the board must not stutter; Shift turns a scroll as soon as it is pressed or released.
+- Icons are Material Symbols Rounded, filled; a click on a property in Inspect copies its value.
+- Layers open one level at a time. Selecting on the board opens the layers card to the node; clicking a layer moves the view there.
+- The selection outline is a plain rectangle on the node's edge, as in the web viewer.
 
 ## Open questions (do not block phases 0–3)
 

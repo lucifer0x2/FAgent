@@ -17,21 +17,19 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use rmcp::transport::streamable_http_server::{
-    session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
-};
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::{json, Value};
-use std::sync::Arc;
 
 pub fn router(state: AppState) -> Router {
     let mcp_state = state.clone();
     let config = StreamableHttpServerConfig::default()
         .with_max_request_body_bytes(15 * 1024 * 1024)
         .with_allowed_hosts(["127.0.0.1", "localhost"])
-        .with_allowed_origins([state.config.base_url.clone()]);
+        .with_allowed_origins([state.config.base_url.clone()])
+        .with_cancellation_token(state.mcp_token());
     let service = StreamableHttpService::new(
         move || Ok(Mcp(mcp_state.clone())),
-        Arc::new(LocalSessionManager::default()),
+        state.mcp_sessions.clone(),
         config,
     );
     viewer_routes(&state)
@@ -83,8 +81,9 @@ pub(crate) fn viewer_routes(state: &AppState) -> Router<AppState> {
         .fallback_service(crate::viewer_static::service(&dist))
         .layer(DefaultBodyLimit::max(15 * 1024 * 1024))
 }
-/// Listener capabilities the viewer reads before login: write access, live event streams and
-/// the engine's overscan ratio per side (`FAGENT_VIEWER_OVERSCAN`, 0 when off).
+/// Listener capabilities the viewer reads before login: write access, live event streams, the
+/// engine's overscan ratio per side (`FAGENT_VIEWER_OVERSCAN`, 0 when off) and the server's
+/// name and version, which identify a FAgent listener (`embed::port_probe`).
 async fn viewer_access(
     State(s): State<AppState>,
     origin: Origin,
@@ -94,6 +93,7 @@ async fn viewer_access(
         "readOnly": origin.is_some(),
         "liveUpdates": crate::public_viewer::live(&listener),
         "overscan": s.config.viewer_overscan,
+        "server": {"name": crate::embed::SERVER_NAME, "version": crate::embed::SERVER_VERSION},
     }))
 }
 async fn scene(
@@ -144,8 +144,8 @@ async fn font() -> Result<Response> {
         include_bytes!("../../../renderer/fonts/NotoSans.ttf").to_vec(),
     ))
 }
-fn binary(mime: &str, bytes: Vec<u8>) -> Response {
-    let mut response = Response::new(Body::from(bytes));
+fn binary(mime: &str, bytes: impl Into<Body>) -> Response {
+    let mut response = Response::new(bytes.into());
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),

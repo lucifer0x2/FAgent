@@ -1,6 +1,11 @@
 [workspace]
-members = ["crates/layout", "crates/storage", "crates/server", "crates/text", "crates/paint-core", "crates/scene-input", "crates/scene-wasm", "crates/node-memory", "crates/paint-vello", "crates/engine-wasm", "spikes/vello-gpu/wasm"]
+members = ["crates/layout", "crates/storage", "crates/server", "crates/text", "crates/paint-core", "crates/scene-input", "crates/scene-wasm", "crates/node-memory", "crates/paint-vello", "crates/engine-wasm", "crates/desktop", "spikes/vello-gpu/wasm", "spikes/desktop-shell"]
+exclude = ["vendor"]
 resolver = "2"
+
+# A fork: see vendor/README.md.
+[patch.crates-io]
+vello_gpu = { path = "vendor/vello_gpu" }
 
 [workspace.package]
 edition = "2021"

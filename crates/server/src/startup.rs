@@ -5,14 +5,13 @@ mod options;
 mod postgres_env;
 mod storage;
 
-use fagent_server::{ExportRetention, PublicViewer, RenderBackend};
+use fagent_server::{embed::StorageOptions, ExportRetention, PublicViewer, RenderBackend};
 use fagent_storage::NoteLimits;
 use options::{
     bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, url_import,
     viewer_overscan,
 };
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
-pub use storage::StorageOptions;
 
 pub const HELP: &str =
     "fagent-server [--data-root DIR] [--port NUMBER] [--workspace DIR] [--host 127.0.0.1|0.0.0.0]
@@ -26,7 +25,7 @@ needs the Node worker runtime (worker/, renderer/dist, layout-step) in the works
 made with FAGENT_RENDER_BACKEND=vello does not package it, and starting it with chromium fails.
 DATABASE_PROVIDER defaults to sqlite. Use postgresql with DATABASE_URL to enable PostgreSQL.
 PostgreSQL needs a data root too (--data-root, FAGENT_DATA_ROOT or ~/.fagent): it reads
-import_asset and apply_batch_file inputs from <data-root>/<slug>/inbox and creates nothing there.
+import_asset and apply_batch_file inputs from <data-root>/<slug>/inbox, created with each project.
 Optional PostgreSQL limits: DATABASE_POOL_SIZE (1-32, default 4) and, in milliseconds,
 DATABASE_CONNECT_TIMEOUT_MS (3000), DATABASE_STATEMENT_TIMEOUT_MS (15000),
 DATABASE_LOCK_TIMEOUT_MS (3000), DATABASE_OPERATION_TIMEOUT_MS (30000).
@@ -203,7 +202,7 @@ impl Startup {
             }
         };
 
-        let storage = StorageOptions::from_env(data_root)?;
+        let storage = storage::from_env(data_root)?;
         artifacts::check(render_backend, &workspace)?;
         Ok(Some(Self {
             storage,

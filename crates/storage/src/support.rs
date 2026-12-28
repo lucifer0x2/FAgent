@@ -33,6 +33,18 @@ pub(crate) fn no_symlink(path: &Path) -> Result<()> {
         Err(e) => Err(e.into()),
     }
 }
+/// The directory of a slug has an inbox and nothing else. PostgreSQL keeps the inboxes of its
+/// projects in the same data root: that is no SQLite project, and its slug is free here.
+pub(crate) fn holds_only_an_inbox(directory: &Path) -> bool {
+    let is_inbox = |entry: fs::DirEntry| {
+        entry.file_name() == "inbox" && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    };
+    let Ok(entries) = fs::read_dir(directory) else {
+        return false;
+    };
+    let mut entries = entries.peekable();
+    entries.peek().is_some() && entries.all(|entry| entry.is_ok_and(is_inbox))
+}
 pub(crate) fn guard(path: &Path, parent: &Path) -> Result<PathBuf> {
     no_symlink(path)?;
     let real = fs::canonicalize(path)?;

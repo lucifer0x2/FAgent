@@ -1,0 +1,36 @@
+[package]
+name = "fagent-desktop-shell"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Task 47 phase 0b spike: native window with egui and vello_gpu on one wgpu device, tabs, IME text field and tray."
+publish = false
+
+[[bin]]
+name = "desktop-shell"
+path = "src/main.rs"
+
+[dependencies]
+fagent-engine-wasm = { path = "../../crates/engine-wasm" }
+fagent-paint-vello = { path = "../../crates/paint-vello", default-features = false, features = ["cpu", "gpu"] }
+vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "text", "blurred_rounded_rect", "full_image_support"] }
+vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
+# Native backends only (Metal / Vulkan / DX12); no GLES, no WebGPU/WebGL.
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }
+winit = "=0.30.13"
+egui = "=0.37.0"
+egui-winit = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
+egui-wgpu = { version = "=0.37.0", default-features = false }
+tray-icon = "=0.27.0"
+directories = "=6.0.0"
+pollster = "=1.0.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+# The synthetic fixture (shared with the engine's paint_bench example) hashes its fonts.
+sha2 = "=0.10.9"
+png = "=0.18.1"
+
+# The activation policy switch (src/platform/macos.rs); same objc2 major as tray-icon.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }

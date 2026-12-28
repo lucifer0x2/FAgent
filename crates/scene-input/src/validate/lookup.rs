@@ -91,6 +91,17 @@ pub trait Lookup {
     fn component_users(&self, master: &str) -> Vec<&str>;
     /// Nodes with a `props.links[].to` equal to `target`, sorted by id.
     fn incoming_links(&self, target: &str) -> Vec<&str>;
+    /// Every component master, sorted by id. It reads the whole project.
+    fn masters(&self) -> Vec<&str> {
+        let is_master = |id: &&str| {
+            let node = self.node(id);
+            node.is_some_and(|n| n.kind == NodeKind::Frame && n.props.get("component").is_some())
+        };
+        let pages = self.pages().into_iter();
+        let nodes = pages.flat_map(|page| self.descendants(&page.id));
+        let masters: BTreeSet<&str> = nodes.filter(is_master).collect();
+        masters.into_iter().collect()
+    }
 }
 
 pub(super) fn sibling_order(nodes: &mut [&Node]) {

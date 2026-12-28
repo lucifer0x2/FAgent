@@ -4,7 +4,7 @@
 mod backend;
 mod webgpu;
 
-use crate::draw::View;
+use crate::draw::{Backdrop, View};
 use crate::frame::Placement;
 use crate::model::Model;
 use backend::{premultiply, Surface};
@@ -307,7 +307,11 @@ impl Engine {
     ) {
         self.view.greek_below_px = greek_below_px;
         self.view.analytic_shadows_below = analytic_shadows_below;
-        self.view.backdrop = backdrop;
+        self.view.backdrop = if backdrop {
+            Backdrop::Sheet
+        } else {
+            Backdrop::None
+        };
     }
 
     /// Node level of detail: below device scale 0.5, subtrees whose on-screen size is

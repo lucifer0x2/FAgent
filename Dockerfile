@@ -20,8 +20,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         --version 0.2.129 --locked --root /opt/wasm-bindgen
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# A workspace member outside crates/ (Task 29 spike): cargo loads every member manifest.
+# The fork of vello_gpu that Cargo.toml patches in.
+COPY vendor vendor
+# Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
+COPY spikes/desktop-shell spikes/desktop-shell
 COPY scripts/build-scene-wasm.sh scripts/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target/scene-wasm \
@@ -41,8 +44,11 @@ ARG FAGENT_RENDER_BACKEND
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# A workspace member outside crates/ (Task 29 spike): cargo loads every member manifest.
+# The fork of vello_gpu that Cargo.toml patches in.
+COPY vendor vendor
+# Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
+COPY spikes/desktop-shell spikes/desktop-shell
 # fagent-storage embeds the bundled font and its licence (include_bytes!).
 COPY renderer/fonts renderer/fonts
 # The server reads FAGENT_RENDER_BACKEND at compile time as its default backend.
@@ -74,6 +80,7 @@ COPY web web
 COPY --from=scene-wasm /out/scene-wasm web/public/scene-wasm
 COPY --from=engine-wasm /out/engine-wasm /tmp/engine-wasm
 COPY scripts/compress-scene-wasm.mjs scripts/package-engine-wasm.mjs scripts/
+COPY vendor/vello_gpu/LICENSE-MIT vendor/vello_gpu/
 RUN node scripts/package-engine-wasm.mjs /tmp/engine-wasm web/public/engine-wasm \
     && node scripts/compress-scene-wasm.mjs web/public/scene-wasm \
     && if [ "$FAGENT_RENDER_BACKEND" = chromium ]; then npm run build:renderer; fi \

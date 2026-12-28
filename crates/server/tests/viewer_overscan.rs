@@ -50,6 +50,8 @@ async fn capabilities(value: Option<&str>) -> (Value, Value) {
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let (local, public) = tokio::time::timeout(Duration::from_secs(10), async {
         let local = lines.next_line().await.unwrap().unwrap();
+        let import = lines.next_line().await.unwrap().unwrap();
+        assert_eq!(import, "URL import: on");
         let public = lines.next_line().await.unwrap().unwrap();
         (local, public)
     })
@@ -102,5 +104,13 @@ async fn overscan_defaults_to_zero_and_both_listeners_report_the_ratio() {
         );
         assert_eq!(local["readOnly"], false);
         assert_eq!(public["readOnly"], true);
+        for listener in [&local, &public] {
+            assert_eq!(listener["server"]["name"], "FAgent", "{listener}");
+            assert_eq!(
+                listener["server"]["version"],
+                env!("CARGO_PKG_VERSION"),
+                "{listener}"
+            );
+        }
     }
 }

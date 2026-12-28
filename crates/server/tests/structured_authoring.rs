@@ -19,7 +19,9 @@ async fn published_fewshots_discover_reuse_edit_dry_run_and_file() {
     assert_eq!(invoke(&s, &p, &calls[1]).await["committedRevision"], 2);
 
     let mut events = s.state.events.subscribe();
-    let dry = invoke(&s, &p, &calls[2]).await;
+    let mut preview = calls[2].clone();
+    preview["arguments"]["dryRun"] = json!(true);
+    let dry = invoke(&s, &p, &preview).await;
     assert_eq!(dry["dryRun"], true);
     assert_eq!(dry["baseRevision"], 2);
     assert_eq!(dry["diagnostics"], json!([]));
@@ -29,9 +31,7 @@ async fn published_fewshots_discover_reuse_edit_dry_run_and_file() {
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
     assert_eq!(subtree(&s, &p, "label").await["revision"], 2);
-    let mut commit = calls[2].clone();
-    commit["arguments"]["dryRun"] = json!(false);
-    let committed = invoke(&s, &p, &commit).await;
+    let committed = invoke(&s, &p, &calls[2]).await;
     assert_eq!(committed["committedRevision"], 3);
     assert_eq!(committed["changedIds"], dry["changedIds"]);
 
@@ -39,12 +39,13 @@ async fn published_fewshots_discover_reuse_edit_dry_run_and_file() {
     let inbox = s.root.path().join("test-project/inbox");
     std::fs::create_dir_all(&inbox).unwrap();
     std::fs::write(inbox.join("ops.json"), serde_json::to_vec(&ops).unwrap()).unwrap();
-    let mut file_call = example(&text, "structured-authoring-file-call");
-    let dry = invoke(&s, &p, &file_call).await;
+    let file_call = example(&text, "structured-authoring-file-call");
+    let mut preview = file_call.clone();
+    preview["arguments"]["dryRun"] = json!(true);
+    let dry = invoke(&s, &p, &preview).await;
     assert_eq!(dry["dryRun"], true);
     assert_eq!(dry["baseRevision"], 3);
     assert_eq!(subtree(&s, &p, "label").await["revision"], 3);
-    file_call["arguments"]["dryRun"] = json!(false);
     let committed = invoke(&s, &p, &file_call).await;
     assert_eq!(committed["committedRevision"], 4);
     assert_eq!(committed["changedIds"], dry["changedIds"]);
@@ -96,6 +97,21 @@ async fn explicit_conflict_reread_rebuild_and_valid_repetition() {
     assert_eq!(replay["replayed"], true);
     // Task28 I3: a stale base commits (last writer wins per props key) and lists
     // what it overwrote; untouched keys keep the later commit's values.
+    // A dry run does not look for that, and its description says so.
+    let mut dry = arguments(&calls[1], &p);
+    dry["dryRun"] = json!(true);
+    let dry = s.call("apply_batch", dry).await;
+    assert_eq!(dry["dryRun"], true, "{dry}");
+    let mut fields = dry.as_object().unwrap().keys();
+    assert!(!fields.any(|key| key.starts_with("concurrent")), "{dry}");
+    let tools = s.rpc("tools/list", json!({})).await;
+    let mut tools = tools["tools"].as_array().unwrap().iter();
+    let tool = tools.find(|tool| tool["name"] == "apply_batch").unwrap();
+    let text = tool["description"].as_str().unwrap();
+    assert!(
+        text.contains("dryRun:true returns the same minus concurrent"),
+        "{text}"
+    );
     let stale = s.call("apply_batch", arguments(&calls[1], &p)).await;
     assert_eq!(stale["committedRevision"], 3, "{stale}");
     let overwritten = json!([{"nodeId":"label","key":"text","revision":2}]);
