@@ -2,7 +2,7 @@
 //! `vello_gpu`'s own tests compare what they cover; here are the pixels, with every kind of paint
 //! and in every kind of place.
 use super::{
-    tests::{difference, gpu, rendered},
+    tests::{difference, gpu, rendered, Depth},
     Gpu,
 };
 use fagent_paint_vello::vello_common::{
@@ -140,7 +140,7 @@ fn record(place: &str, mut draw: impl FnMut(&mut Scene, &mut Random)) -> Scene {
 
 /// Compares the pixels of two scenes, and returns how many strips they have.
 fn compare(gpu: &Gpu, about: &str, [parts, whole]: [Scene; 2], limit: (usize, u8)) -> [usize; 2] {
-    let [now, before] = [&parts, &whole].map(|scene| rendered(gpu, scene, true));
+    let [now, before] = [&parts, &whole].map(|scene| rendered(gpu, scene, Depth::Stored).0);
     let (count, most) = difference(&now, &before);
     let strips = [&parts, &whole].map(|scene| scene.recorded().1.len());
     println!("{about}: {strips:?} strips, {count} pixels differ, by {most} of 255 at most");

@@ -239,8 +239,15 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   what is not found out by then keeps its layer or filter.
 - **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
   parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
-  without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
-  4K) and is released with the board's texture.
+  without: clearing all of it costs more than it saves there. Where the GPU can (Apple's chips), it is
+  a transient texture, which has no memory: its contents are gone when a render pass ends. So the
+  opaque parts and the others are drawn in one pass, unless layers in between need several: filtered
+  shadows, or layers in layers. The renderer then takes a depth texture of its own with 4 bytes per
+  pixel (32 MiB at 4K) and frees it after 30 frames that did not need it, or with the window hidden.
+  On other GPUs the depth texture always has that memory, and is released with the board's texture.
+  At 4K, `pan_bench` with 60 screens peaks at 396 MB instead of 431 to 438 (M3 Pro, three runs each,
+  2026-12-28). A pass with 8 million strips, 100 times those of the bench's boards, was drawn
+  right on the M3 Pro; other chips were not tried.
 - **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
   limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
   to 256 px, and a blur too wide even for that is computed, with layers as well as without: the four

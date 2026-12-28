@@ -23,7 +23,8 @@ bounds of paths, and for the boxes and blurs that `src/boxes.rs` makes rectangle
 | `src/boxes.rs` | New. Finds the straight part of a box with round corners, and rectangles in the areas of computed blurs, with tests. |
 | `src/scene.rs` | Hands commands to `parallel` if there are threads. `fill_path` and `fill_blurred_rounded_rect_in` record those parts as rectangles, without strips, where they cover the same pixels. New: `set_strip_threads`, `strip_threads`, `strip_batches`, `flush`, `fill_path_run`, `coverage_bytes`, `recorded` (for tests). A recorded path knows its bounds, with and without threads. Upstream computes them later, and only for paths in layers, so for all others this is one more pass over their strips. |
 | `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. Remembers the layer size a scene needed. |
-| `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). |
+| `src/schedule/execute.rs` | With wgpu, the opaque strips and the first other ones of the target are drawn in one pass (`Backend::ONE_ROOT_PASS`), not in two. WebGL keeps upstream's order. |
+| `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). New: `Renderer::create_transient_depth_texture_view`, a depth texture without memory where the GPU has such, and `Renderer::depth_memory` and `Renderer::release_depth_texture` for the one that takes its place in scenes with several passes over the target. The last pass discards the depth. |
 | `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
 
 Everything that is upstream's keeps upstream's formatting and lints; `cargo fmt` and `cargo clippy` of
@@ -38,7 +39,8 @@ diff -ru "$TMPDIR/vello_gpu-0.4.0" vendor/vello_gpu
 which compare scenes recorded with and without threads: commands, paints, strips and alphas. Those of
 `boxes` compare what boxes cover with and without strips.
 `cargo test -p fagent-desktop --lib strip_tests` does so for the board, and compares its pixels;
-`box_tests` there compares those of boxes and blurs.
+`box_tests` there compares those of boxes and blurs, and `depth_tests` those with every kind of depth
+texture.
 
 **License.** The MIT notice has to be in every copy of a program that contains the crate.
 `scripts/package-engine-wasm.mjs` puts it beside the web viewer's module, and so into Docker images
