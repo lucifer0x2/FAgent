@@ -10,3 +10,7 @@ vello_gpu = { path = "vendor/vello_gpu" }
 [workspace.package]
 edition = "2021"
 license = "MIT OR Apache-2.0"
+
+# A vello server hashes its own executable at startup; unoptimized that takes seconds for a debug build.
+[profile.dev.package.sha2]
+opt-level = 3
