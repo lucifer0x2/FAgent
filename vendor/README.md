@@ -12,15 +12,16 @@ outlines into sparse strips took most of that time, all of it on the UI thread. 
 this on several threads, `vello_gpu` cannot (0.5.0 neither). See "Zoom band" in
 [docs/DESKTOP.md](../docs/DESKTOP.md).
 
-**What is different.** Nearly all of it is for native callers that turn on the feature
-`multithreading`; without the feature, as in the web viewer, scenes are recorded the way upstream
-does, but for the bounds of paths.
+**What is different.** Most of it is for native callers that turn on the feature `multithreading`.
+Without the feature, as in the web viewer, scenes are recorded the way upstream does, but for the
+bounds of paths, and for the boxes and blurs that `src/boxes.rs` makes rectangles of.
 
 | Where | What |
 | --- | --- |
 | `src/parallel/` | New. Batches of commands, the threads that generate their strips and those of the clips around them, and the join in recording order, with tests. |
 | `src/path_run.rs` | New. `PathRun`: paths that are drawn together (a line of text), placed by whichever thread generates them. |
-| `src/scene.rs` | Hands commands to `parallel` if there are threads. New: `set_strip_threads`, `strip_threads`, `strip_batches`, `flush`, `fill_path_run`, `coverage_bytes`, `recorded` (for tests). A recorded path knows its bounds, with and without threads. Upstream computes them later, and only for paths in layers, so for all others this is one more pass over their strips. |
+| `src/boxes.rs` | New. Finds the straight part of a box with round corners, and rectangles in the areas of computed blurs, with tests. |
+| `src/scene.rs` | Hands commands to `parallel` if there are threads. `fill_path` and `fill_blurred_rounded_rect_in` record those parts as rectangles, without strips, where they cover the same pixels. New: `set_strip_threads`, `strip_threads`, `strip_batches`, `flush`, `fill_path_run`, `coverage_bytes`, `recorded` (for tests). A recorded path knows its bounds, with and without threads. Upstream computes them later, and only for paths in layers, so for all others this is one more pass over their strips. |
 | `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. Remembers the layer size a scene needed. |
 | `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). |
 | `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
@@ -34,8 +35,10 @@ diff -ru "$TMPDIR/vello_gpu-0.4.0" vendor/vello_gpu
 ```
 
 **Tests.** `cargo test --release -p vello_gpu` runs upstream's unit tests and those of `parallel`,
-which compare scenes recorded with and without threads: commands, paints, strips and alphas.
-`cargo test -p fagent-desktop --lib strip_tests` does so for the board, and compares its pixels.
+which compare scenes recorded with and without threads: commands, paints, strips and alphas. Those of
+`boxes` compare what boxes cover with and without strips.
+`cargo test -p fagent-desktop --lib strip_tests` does so for the board, and compares its pixels;
+`box_tests` there compares those of boxes and blurs.
 
 **License.** The MIT notice has to be in every copy of a program that contains the crate.
 `scripts/package-engine-wasm.mjs` puts it beside the web viewer's module, and so into Docker images

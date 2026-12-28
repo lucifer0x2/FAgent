@@ -1,6 +1,7 @@
 //! Scenes recorded with threads have to equal those recorded without, strip by strip.
 
 use super::{BATCH, WORTH_THREADS};
+use crate::boxes::tests::rounded;
 use crate::{PathRun, PathSize, Scene};
 use alloc::sync::Arc;
 use alloc::vec;
@@ -186,7 +187,12 @@ fn draw(scene: &mut Scene, seed: u64, commands: usize) {
                 let scale = Vec2::new(random.between(0.02, 1.5), -0.6);
                 scene.fill_path_run(line, random.transform(), random.point().to_vec2(), scale);
             }
-            10 => scene.fill_path(&BezPath::new()),
+            10 => {
+                scene.fill_path(&BezPath::new());
+                let rect = random.rect();
+                let radius = random.between(0.0, rect.width().min(rect.height()) / 2.0);
+                scene.fill_path(&rounded(rect, [(radius, radius); 4], false));
+            }
             11 => {
                 let width = random.between(0.1, 12.0);
                 let stroke = Stroke::new(width).with_caps(Cap::Round);
@@ -202,6 +208,8 @@ fn draw(scene: &mut Scene, seed: u64, commands: usize) {
                 let rect = random.rect();
                 scene.fill_blurred_rounded_rect(&rect, 6.0, 4.0);
                 scene.fill_blurred_rounded_rect_in(&random.path(), &rect, 3.0, 9.0, true);
+                let area = random.rect().to_path(0.1);
+                scene.fill_blurred_rounded_rect_in(&area, &rect, 3.0, 9.0, false);
             }
             15 => match random.below(5) {
                 0 => scene.set_fill_rule(Fill::EvenOdd),
