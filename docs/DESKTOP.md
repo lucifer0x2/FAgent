@@ -326,6 +326,15 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   than about half a millisecond, like most strips of a pan, wake no thread, and between scenes the
   threads sleep. They end with the renderer. If one panics, the UI thread does its batch again. On
   macOS they have the priority of the UI thread, which waits for them.
+- **Boxes without strips.** A path becomes strips: rows of 4 px, each with at least three parts. The
+  fork draws the straight part of a box with round corners as a rectangle, and a computed blur whose
+  area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
+  its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
+  instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
+  Solid boxes keep every pixel. Gradients and blurs may differ by 1/255 in a few, because the shader
+  looks them up from the corners of larger parts. Turned boxes and those in a clip of another shape
+  keep their strips. In the prototype a pinch frame took 4.2 ms instead of 5.0 at fit, and 4.9
+  instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
   next to it. On an M5 nothing was wrong at 62 MiB and half of the pixels were at 125. The bench's
