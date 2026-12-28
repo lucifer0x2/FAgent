@@ -220,6 +220,8 @@ about 2,600 frames came one refresh late, panning and pinching from fit to 200 %
 
 **When a frame is drawn** (`pace.rs`): on macOS 14 and later once per refresh, when the refresh
 begins (`platform/clock.rs`, a `CADisplayLink`). The clock stops after half a second without a frame.
+While it stands still although a frame is wanted (nobody sees the window), frames come every 100 ms,
+and one after the other as long as a board loads.
 Before, every event and every repaint egui asked for was drawn at once. The frames then queued up
 behind each other in the surface, each with the input of the moment it was begun, although none was
 late: a frame rate says nothing about this. In recordings of one screen, a board that was dragged

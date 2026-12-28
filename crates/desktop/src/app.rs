@@ -497,7 +497,9 @@ impl App {
             .get(&egui::ViewportId::ROOT)
             .map(|viewport| viewport.repaint_delay);
         self.repaint_at = None;
-        if more || shown != Shown::Yes || acted || delay.is_some_and(|delay| delay.is_zero()) {
+        if more {
+            win.pace.load();
+        } else if shown != Shown::Yes || acted || delay.is_some_and(|delay| delay.is_zero()) {
             win.pace.want();
         } else if let Some(delay) = delay {
             // Later (cursor blink, tooltips); `Duration::MAX` is never.

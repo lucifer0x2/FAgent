@@ -51,6 +51,10 @@ struct Beat {
     step: Cell<Option<(Instant, bool)>>,
     /// Until when the wanted frame waits for a step.
     held: Cell<Option<Instant>>,
+    /// The wanted frame loads more of a board.
+    loads: Cell<bool>,
+    /// A frame was wanted for [`LATE`] and no beat has come since.
+    stopped: Cell<bool>,
 }
 
 impl Beat {
@@ -69,6 +73,7 @@ impl Beat {
     }
 
     fn next(&self, now: Instant) -> Next {
+        self.stopped.set(false);
         if self.wanted.get().is_some() {
             let step = self.step.get();
             let missed = step.is_some_and(|(at, waits)| !waits && now - at < MOVING);
@@ -90,12 +95,24 @@ impl Beat {
     fn begin(&self) {
         self.wanted.set(None);
         self.held.set(None);
+        self.loads.set(false);
         self.step.set(self.step.get().map(|(at, _)| (at, false)));
     }
 
     fn due(&self) -> Option<Instant> {
-        let late = self.wanted.get()? + LATE;
+        // Nobody sees the frames then, and a board in steps of 8 ms every `LATE` takes minutes.
+        let at_once = self.stopped.get() && self.loads.get();
+        let late = self.wanted.get()? + if at_once { Duration::ZERO } else { LATE };
         Some(self.held.get().map_or(late, |held| held.min(late)))
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        let due = self.due().is_some_and(|due| due <= now);
+        // A frame that is held had a beat.
+        if due && self.held.get().is_none() {
+            self.stopped.set(true);
+        }
+        due
     }
 }
 
@@ -137,6 +154,13 @@ impl Pace {
         }
     }
 
+    /// [`Pace::want`] for a frame that loads more of a board: it goes on at full speed while the
+    /// clock stands still.
+    pub fn load(&self) {
+        self.beat.loads.set(true);
+        self.want();
+    }
+
     /// The pointer moved, or something was scrolled or pinched.
     pub fn step(&self) {
         if self.beat.step(Instant::now()) {
@@ -153,7 +177,7 @@ impl Pace {
     /// called whenever the event loop is about to wait.
     pub fn wake(&self) -> Option<Instant> {
         let due = self.beat.due()?;
-        if due <= Instant::now() {
+        if self.beat.is_due(Instant::now()) {
             self.window.request_redraw();
         }
         Some(due)
@@ -199,6 +223,32 @@ mod tests {
             assert_eq!(beat.next(now), Next::Wait);
         }
         assert!(!beat.want(now));
+    }
+
+    #[test]
+    fn a_board_goes_on_loading_while_the_clock_stands_still() {
+        let (beat, start) = (Beat::default(), Instant::now());
+        let load = |at| {
+            beat.loads.set(true);
+            beat.want(at);
+        };
+        load(start);
+        assert_eq!(beat.due(), Some(start + LATE), "a beat may still come");
+        assert!(!beat.is_due(start + ms(99)));
+        assert!(beat.is_due(start + LATE));
+        beat.begin();
+        // The window is covered: only a board that loads does not wait.
+        let covered = start + ms(110);
+        load(covered);
+        assert!(beat.is_due(covered));
+        beat.begin();
+        beat.want(covered);
+        assert_eq!(beat.due(), Some(covered + LATE));
+        beat.begin();
+        // It is seen again.
+        load(covered);
+        assert_eq!(beat.next(covered), Next::Draw);
+        assert_eq!(beat.due(), Some(covered + LATE));
     }
 
     #[test]
