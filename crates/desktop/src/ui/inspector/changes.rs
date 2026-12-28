@@ -81,6 +81,8 @@ fn content(text: String, before: Option<&str>) -> Row {
     Row::value(
         CONTENT,
         Shown {
+            // The word stands for no text, and a click copies none.
+            value: text.is_empty().then(String::new),
             note: before.map(|before| format!("In the component: {before}")),
             ..shown.into()
         },

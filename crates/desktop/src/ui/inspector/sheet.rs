@@ -119,16 +119,11 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     let overridden: BTreeMap<_, _> = patches.iter().flat_map(|patch| patch.iter()).collect();
     let overridden = overridden.into_iter();
     let overridden = overridden.map(|(key, value)| (key.clone(), value.clone()));
-    let inside = reader.take("overrides", |value| value.as_object().cloned());
+    let own = reader.take("overrides", |value| value.as_object().cloned());
+    let inside = inside(document, id, own.unwrap_or_default());
     sections.push(Section {
         title: "Changed from the component",
-        rows: changes(
-            document,
-            values,
-            node,
-            overridden.collect(),
-            &inside.unwrap_or_default(),
-        ),
+        rows: changes(document, values, node, overridden.collect(), &inside),
     });
     sections.retain(|section| !section.rows.is_empty());
     Some(Sheet {
@@ -166,17 +161,58 @@ fn master(document: &Document, props: &mut Map<String, Value>) -> Option<Master>
     })
 }
 
-/// What the instances around a virtual child change on it, the innermost first. An override
-/// key is the path below its instance (`button/label`).
-fn patches<'a>(document: &'a Document, id: &str) -> Vec<&'a Map<String, Value>> {
-    let mut patches = Vec::new();
-    for (at, _) in id.rmatch_indices('/') {
-        let instance = document.node(&id[..at]);
-        let overrides = instance.and_then(|node| node.props.get("overrides"));
-        let patch = overrides.and_then(|overrides| overrides.get(&id[at + 1..]));
-        patches.extend(patch.and_then(Value::as_object));
+/// The instances around a virtual child that change something, the innermost first: their
+/// overrides, and the path from there to the child. An override key is such a path
+/// (`button/label`).
+fn around<'a>(
+    document: &'a Document,
+    id: &'a str,
+) -> impl Iterator<Item = (&'a Map<String, Value>, &'a str)> {
+    id.rmatch_indices('/').filter_map(move |(at, _)| {
+        let overrides = document.node(&id[..at])?.props.get("overrides")?;
+        Some((overrides.as_object()?, &id[at + 1..]))
+    })
+}
+
+/// What the instances around a virtual child change on it, the innermost first.
+fn patches<'a>(document: &'a Document, id: &'a str) -> Vec<&'a Map<String, Value>> {
+    around(document, id)
+        .filter_map(|(overrides, path)| overrides.get(path)?.as_object())
+        .collect()
+}
+
+/// What an instance changes on the nodes of its component: its `own` overrides under those that
+/// the instances around it have for the same nodes.
+fn inside(document: &Document, id: &str, own: Map<String, Value>) -> Map<String, Value> {
+    let mut inside = own;
+    for (overrides, path) in around(document, id) {
+        for (key, patch) in overrides {
+            let below = key.strip_prefix(path).and_then(|key| key.strip_prefix('/'));
+            let Some(below) = below else {
+                continue;
+            };
+            match (inside.get_mut(below).and_then(Value::as_object_mut), patch) {
+                (Some(props), Value::Object(patch)) => merge(props, patch),
+                _ => {
+                    inside.insert(below.to_owned(), patch.clone());
+                }
+            }
+        }
     }
-    patches
+    inside
+}
+
+/// Patches `props` as expansion does: these two key by key, and the rest is replaced.
+fn merge(props: &mut Map<String, Value>, patch: &Map<String, Value>) {
+    for (key, value) in patch {
+        let merged = matches!(key.as_str(), "stroke" | "layout");
+        match (props.get_mut(key).and_then(Value::as_object_mut), value) {
+            (Some(base), Value::Object(patch)) if merged => base.extend(patch.clone()),
+            _ => {
+                props.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 /// The node's own properties over its style's, under the overrides of its instances.
@@ -186,15 +222,8 @@ fn effective(
     patches: &[&Map<String, Value>],
 ) -> Map<String, Value> {
     let mut props = node.props.clone();
-    for (key, value) in patches.iter().flat_map(|patch| patch.iter()) {
-        // Expansion merges these two key by key and replaces the rest.
-        let merged = matches!(key.as_str(), "stroke" | "layout");
-        match (props.get_mut(key).and_then(Value::as_object_mut), value) {
-            (Some(base), Value::Object(patch)) if merged => base.extend(patch.clone()),
-            _ => {
-                props.insert(key.clone(), value.clone());
-            }
-        }
+    for patch in patches {
+        merge(&mut props, patch);
     }
     let id = props.get("styleId").and_then(Value::as_str);
     let Some(style) = id.and_then(|id| document.registry().style(id)) else {

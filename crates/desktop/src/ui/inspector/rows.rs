@@ -85,7 +85,8 @@ impl Flow<'_> {
     /// What a value in `room` points does not say: the rest of it, and what is behind it.
     fn more(&self, value: &Shown, room: f32) -> Option<String> {
         let cut = width(self.ui.painter(), &value.text, &ink()) > room;
-        let more = value.note.as_ref().or(value.value.as_ref());
+        let whole = value.value.as_ref().filter(|whole| !whole.is_empty());
+        let more = value.note.as_ref().or(whole);
         match more {
             Some(more) if cut && !more.starts_with(&value.text) => {
                 Some(format!("{}\n{more}", value.text))

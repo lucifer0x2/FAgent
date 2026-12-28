@@ -23,6 +23,7 @@ impl Shown {
     /// All of it in one line: a name with its value.
     pub fn spelled(&self) -> String {
         match &self.value {
+            Some(value) if value.is_empty() => self.text.clone(),
             Some(value) if !value.starts_with(&self.text) => format!("{} ({value})", self.text),
             _ => self.copied().to_owned(),
         }

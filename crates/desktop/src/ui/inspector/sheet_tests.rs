@@ -210,6 +210,11 @@ fn an_instance_names_its_component_and_says_what_it_changes_in_words() {
         ["[text] Label", "Content=OK", "Fill=#222222 100%"]
     );
     assert!(ok.more.is_empty(), "no IDs and no JSON: {:?}", ok.more);
+    // Placed by another instance, which changes the same text: that is what the board draws.
+    assert_eq!(
+        section(&read("one/ok"), CHANGED),
+        ["[text] Label", "Content=Pay", "Fill=#222222 100%"]
+    );
     assert!(read("card").master.is_none());
 }
 
@@ -260,6 +265,28 @@ fn changes_without_words_and_nodes_without_names_stay_readable() {
     let lost = read("lost");
     assert!(lost.master.is_none());
     assert_eq!(lines(&lost.more), ["componentId=nowhere"]);
+}
+
+#[test]
+fn a_text_that_was_emptied_is_said_in_a_word_and_copied_as_it_is() {
+    let node = |id: &str, parent: Option<&str>, kind: &str, props: Value| json!({"id":id,"parentId":parent,"sortKey":0,"kind":kind,"props":props});
+    let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[
+        node("home", None, "page", json!({})),
+        node("item", Some("home"), "frame", json!({"component":{}})),
+        node("label", Some("item"), "text", json!({"name":"Label","text":"Daily"})),
+        node("outer", Some("home"), "frame", json!({"component":{}})),
+        node("use", Some("outer"), "instance", json!({"componentId":"item"})),
+        node("top", Some("home"), "instance", json!({"componentId":"outer",
+            "overrides":{"use/label":{"text":""},"used/label":{"text":"No"}}}))
+    ]});
+    let document = Document::parse(&snapshot.to_string()).unwrap();
+    // Only the instance around it changes anything here.
+    let sheet = sheet(&document, "top/use", "default").unwrap();
+    assert_eq!(section(&sheet, CHANGED), ["Label=Empty"]);
+    let Row::Value { value, .. } = &sheet.sections.last().unwrap().rows[0] else {
+        panic!("a value")
+    };
+    assert_eq!((value.copied(), &*value.spelled()), ("", "Empty"));
 }
 
 fn sheet_is_missing(id: &str) -> bool {
