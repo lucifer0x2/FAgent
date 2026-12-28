@@ -19,10 +19,10 @@ pub const HELP: &str =
 [--public-viewer-live-updates on|off]
 [--render-backend chromium|vello] [--export-ttl-secs SECONDS] [--export-budget-mib MIB]
 [--url-import on|off]
-RENDER_BACKEND defaults to the backend chosen at build time by FAGENT_RENDER_BACKEND (chromium
-unless the binary was built with vello). --render-backend overrides RENDER_BACKEND. chromium
-needs the Node worker runtime (worker/, renderer/dist, layout-step) in the workspace; a build
-made with FAGENT_RENDER_BACKEND=vello does not package it, and starting it with chromium fails.
+RENDER_BACKEND defaults to the backend chosen at build time by FAGENT_RENDER_BACKEND (vello
+unless the binary was built with chromium). --render-backend overrides RENDER_BACKEND. chromium
+needs the Node worker runtime (worker/, renderer/dist, layout-step) in the workspace; a vello
+build does not package it, and starting it with chromium fails.
 DATABASE_PROVIDER defaults to sqlite. Use postgresql with DATABASE_URL to enable PostgreSQL.
 PostgreSQL needs a data root too (--data-root, FAGENT_DATA_ROOT or ~/.fagent): it reads
 import_asset and apply_batch_file inputs from <data-root>/<slug>/inbox, created with each project.

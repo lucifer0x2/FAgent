@@ -14,9 +14,8 @@ export PATH="$FAGENT_RELEASE/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PLAYWRIGHT_BROWSERS_PATH="$FAGENT_RELEASE/.runtime/browsers"
 export FAGENT_LAYOUT_BIN="$FAGENT_RELEASE/bin/layout-step"
 # The release selects its render backend: build-release.sh writes FAGENT_RENDER_BACKEND
-# (chromium by default, vello for deploy.sh) to RENDER_BACKEND, and
-# the server binary also defaults to it. Older releases without the file keep the binary's
-# default or server.env.
+# (vello by default) to RENDER_BACKEND, and the server binary also defaults to it. Older
+# releases without the file keep the binary's default or server.env.
 if [[ -f "$FAGENT_RELEASE/RENDER_BACKEND" ]]; then
   RENDER_BACKEND=$(head -n 1 "$FAGENT_RELEASE/RENDER_BACKEND")
   export RENDER_BACKEND

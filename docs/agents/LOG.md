@@ -337,3 +337,12 @@ Append-only. Rules for entries:
 - Changed for every kind of node: what several instances change on one node is merged in the inspector as on the board, states included.
 - Files of drawing programs are read since 2026-12-28: a clip that cuts nothing, notes in other namespaces and a plain `<!DOCTYPE svg …>`. A vector is not cut at its view box, so what counts is the ink inside, not the size of the clip. Found on the way: a `<style>` inside `metadata` or a hidden group passed without a word; it is refused now. Still refused: Figma's `mask`, Illustrator's `<style>` classes, unused gradients of Inkscape. No real export has been tried.
 - Reviewed as a whole on 2026-12-28 by five reviewers (user's request), 28 findings fixed, none severe; the list is in Task 61, "Review of the whole change". Tests in a worktree need `PLAYWRIGHT_BROWSERS_PATH` of the main checkout; most of the failures "known on this machine" were only that.
+
+### Task 34 phase 4 step 1, `vello` by default — 2026-12-28
+
+- Assignment (user, through the session of Task 61): `vello` as the default PNG backend of Docker, Compose and dev builds, as a pull request of its own on top of `feat/vector-node`. Compare first; do not remove `chromium`.
+- Result: every build entry point defaults to `vello` (`web/tests/deploy-config.test.mjs` keeps them the same); `FAGENT_RENDER_BACKEND=chromium` goes back. The Kubernetes probes run `bash` instead of `node`. `npm run test:e2e` and the welcome-stacks sample compare with the worker's own PNGs and now ask for `chromium` themselves. `Config::new` still means `chromium`, which the tests of the worker use.
+- Found on the way: a `vello` start hashes the server's own binary, 4.6 s in a debug build, so `npm run dev` would have started slowly and tests with a 10 s limit failed under load. `Cargo.toml` optimizes `sha2` in debug builds: 0.3 s, as before.
+- Comparison ([PURE-RUST-EXPORT.md](../PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28)): single features as on 2026-11-17. Whole frames are 8.34 % off, more than the 6.6 % known for text: 3.37 % is text, 4.83 % one striped test image scaled down. A real screenshot is at most 0.04 % off down to half its size, 1.8 % at a third.
+- Not verified, no Docker or Kubernetes on the machine: `docker build` with either value, `docker/smoke.mjs` against the images, the probes in a cluster.
+- Open: the user's go-ahead to push and open the pull request.

@@ -26,10 +26,9 @@ Environment (optional):
                        target/scene-wasm/tools, then PATH)
   FAGENT_NODE      Node binary matching the Dockerfile pin (default nvm Node)
   FAGENT_RENDER_BACKEND
-                       chromium (default) or vello, baked into the server as its default.
+                       vello (default) or chromium, baked into the server as its default.
                        chromium also builds/copies the Node worker runtime and the Playwright
                        browser from FAGENT_BROWSERS (default <repo>/.runtime/browsers).
-                       deploy.sh builds vello.
 Builds run offline (cargo --offline, npm ci --offline); dependencies must be cached.
 EOF
 }
@@ -43,7 +42,7 @@ output=$2
 parent=$(dirname "$output")
 [[ -d "$parent" ]] || die "Output parent directory does not exist: $parent"
 sha=$(git -C "$NATIVE_REPO" rev-parse --verify --quiet "$ref^{commit}") || die "Unknown git ref: $ref"
-backend=${FAGENT_RENDER_BACKEND:-chromium}
+backend=${FAGENT_RENDER_BACKEND:-vello}
 [[ "$backend" == vello || "$backend" == chromium ]] ||
   die "FAGENT_RENDER_BACKEND must be chromium or vello"
 # The server reads it at compile time (its default render backend).

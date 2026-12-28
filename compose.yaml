@@ -1,15 +1,16 @@
 # FAgent in Docker: `docker compose up -d`, then open http://127.0.0.1:3847 (MCP: /mcp).
 # FAGENT_PORT (default 3847) sets the host and container port together, so the server's own
 # URLs (render imageUrl, Origin check) match the address the host uses.
-# FAGENT_RENDER_BACKEND (default chromium) picks the image's PNG export runtime at build time:
-# `FAGENT_RENDER_BACKEND=vello docker compose build` makes an image without Node or Chromium.
-# RENDER_BACKEND, when set in the shell or .env, overrides the image's default at startup.
+# FAGENT_RENDER_BACKEND (default vello) picks the image's PNG export runtime at build time:
+# `FAGENT_RENDER_BACKEND=chromium docker compose build` makes an image with Node and Chromium.
+# RENDER_BACKEND, when set in the shell or .env, overrides the image's default at startup;
+# a vello image cannot start chromium.
 services:
   fagent:
     build:
       context: .
       args:
-        FAGENT_RENDER_BACKEND: ${FAGENT_RENDER_BACKEND:-chromium}
+        FAGENT_RENDER_BACKEND: ${FAGENT_RENDER_BACKEND:-vello}
     image: fagent:local
     init: true
     restart: unless-stopped

@@ -3,12 +3,12 @@ use fagent_server::{Config, RenderBackend};
 #[test]
 fn backend_names_are_exact_and_default_is_the_build_choice() {
     assert_eq!(RenderBackend::default(), RenderBackend::BUILD_DEFAULT);
-    // FAGENT_RENDER_BACKEND unset or empty at build time keeps chromium.
+    // FAGENT_RENDER_BACKEND unset or empty at build time means vello.
     if option_env!("FAGENT_RENDER_BACKEND")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(RenderBackend::BUILD_DEFAULT, RenderBackend::Chromium);
+        assert_eq!(RenderBackend::BUILD_DEFAULT, RenderBackend::Vello);
     }
     assert_eq!("chromium".parse(), Ok(RenderBackend::Chromium));
     assert_eq!("vello".parse(), Ok(RenderBackend::Vello));

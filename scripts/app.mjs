@@ -14,10 +14,10 @@ const binary = (name) => path.join(target, profile, `${name}${suffix}`);
 const buildCommand = profile === "release" ? "build:release" : "build";
 
 // Build-time export backend (FAGENT_RENDER_BACKEND): baked into the server binary as its
-// default and deciding what is built. chromium (default) also builds the renderer bundle and
-// layout-step for the Node worker; vello builds neither, so the server needs no Node/Chromium.
+// default and deciding what is built. vello (default) needs only the server and the viewer;
+// chromium also builds the renderer bundle and layout-step for the Node worker.
 function buildBackend() {
-  const value = process.env.FAGENT_RENDER_BACKEND || "chromium";
+  const value = process.env.FAGENT_RENDER_BACKEND || "vello";
   if (!["chromium", "vello"].includes(value))
     throw new Error("FAGENT_RENDER_BACKEND must be chromium or vello");
   return value;
@@ -26,7 +26,7 @@ function buildBackend() {
 // `fagent-server --help` ends with "This build defaults to RENDER_BACKEND=<name>."
 function bakedBackend(server) {
   const help = spawnSync(server, ["--help"], { encoding: "utf8" }).stdout ?? "";
-  return /defaults to RENDER_BACKEND=(\w+)/.exec(help)?.[1] ?? "chromium";
+  return /defaults to RENDER_BACKEND=(\w+)/.exec(help)?.[1] ?? "vello";
 }
 
 // Run from the repository even when invoked by npm --prefix from another directory.

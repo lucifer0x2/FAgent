@@ -23,7 +23,7 @@ services:
       - "${FAGENT_PORT:-3857}"
     environment:
       # No value: passed through only when set, otherwise the image's build-time default
-      # (FAGENT_RENDER_BACKEND when the image was built, chromium unless vello) applies.
+      # (FAGENT_RENDER_BACKEND when the image was built, vello unless chromium) applies.
       RENDER_BACKEND:
       DATABASE_PROVIDER: postgresql
       DATABASE_URL: "postgresql://fagent:${FAGENT_DATABASE_PASSWORD:?Set a hexadecimal PostgreSQL password}@postgres:5432/fagent"

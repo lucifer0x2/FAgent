@@ -9,13 +9,18 @@ The verified development environment is Rust/Cargo 1.99.1, Node 24.21.0, npm 11.
 ```sh
 npm ci
 npm --prefix web ci
+```
+
+The browser tests and a `chromium` build (see below) also need Playwright's Chromium:
+
+```sh
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/.runtime/browsers"
 npx playwright install chromium
 ```
 
 The first installation needs registry/network access. Build and launch the whole app with either profile:
 
-| Profile | Build the renderer, Rust server/layout and viewer | Launch the existing build |
+| Profile | Build the Rust server and the viewer | Launch the existing build |
 | --- | --- | --- |
 | Debug | `npm run build` | `npm run dev` |
 | Release (optimized Rust binaries) | `npm run build:release` | `npm start` |
@@ -41,9 +46,11 @@ npm run build:release
 npm start -- --port 0 --data-root /path/to/separate-data
 ```
 
-By default, open [the local viewer](http://127.0.0.1:3847); with `--port 0`, use the URL printed at startup. Starting the server creates no demo project. The backend launches the Node/Chromium rendering worker when needed and listens only on loopback. Stop it with Ctrl-C: open event streams are told to end, and a second Ctrl-C (or three seconds) leaves immediately. Keep the repository's built renderer, layout binary, worker and browser installation available while running.
+By default, open [the local viewer](http://127.0.0.1:3847); with `--port 0`, use the URL printed at startup. Starting the server creates no demo project. It listens only on loopback. Stop it with Ctrl-C: open event streams are told to end, and a second Ctrl-C (or three seconds) leaves immediately.
 
-`CARGO_TARGET_DIR` selects the Cargo output directory for both building and launching; set it consistently for both commands. Relative values resolve from the repository root. Launchers select the server and layout worker from the same `debug` or `release` directory and pass the layout binary through `FAGENT_LAYOUT_BIN`. They default `PLAYWRIGHT_BROWSERS_PATH` to the repository's `.runtime/browsers`; an explicit environment value wins. The viewer and renderer bundles are shared by both profiles, so rebuilding either profile refreshes these bundles.
+The server draws PNGs itself. `FAGENT_RENDER_BACKEND=chromium npm run build` builds one that draws them in Chromium instead, through a Node worker; keep the repository's built renderer, layout binary, worker and browser installation available while it runs. See [render backends](SERVER.md#render-backends-render_backend).
+
+`CARGO_TARGET_DIR` selects the Cargo output directory for both building and launching; set it consistently for both commands. Relative values resolve from the repository root. Launchers select the server from the `debug` or `release` directory. For a `chromium` build they take the layout binary from the same directory, pass it through `FAGENT_LAYOUT_BIN` and default `PLAYWRIGHT_BROWSERS_PATH` to the repository's `.runtime/browsers`; an explicit environment value wins. The viewer (and renderer) bundles are shared by both profiles, so rebuilding either profile refreshes them.
 
 `PORT` selects the local listener (default 3847), and `--port NUMBER` takes precedence. Both accept 0 to bind an available port and print it at startup.
 
@@ -131,7 +138,7 @@ Compose). See [password and proxy setup](SERVER.md#public-viewer-password).
 
 ## Docker
 
-The default (`chromium`) image bundles the release server, layout-step, worker, renderer, viewer and Playwright's Chromium headless shell (Rust 1.99.1 and Node 24.21.0 on Debian trixie); no local toolchain is needed:
+The default (`vello`) image holds the release server and the viewer on `debian:trixie-slim`, without Node or Chromium; no local toolchain is needed:
 
 ```sh
 docker build -t fagent:local .
@@ -139,16 +146,16 @@ docker compose up -d
 node docker/smoke.mjs http://127.0.0.1:3847   # optional: creates a project smoke-<time>
 ```
 
-The viewer is at `http://127.0.0.1:3847` and MCP at `http://127.0.0.1:3847/mcp`. Projects live in the named volume `fagent-data` mounted at `/data`; the container never sees `~/.fagent`. To keep them in a host directory instead, replace `fagent-data:/data` in `compose.yaml` with a bind mount such as `./fagent-data:/data`, writable by uid 1000 (the `node` user of the chromium image, `fagent` of the vello image). `docker compose stop` sends SIGINT, which shuts the server down gracefully.
+The viewer is at `http://127.0.0.1:3847` and MCP at `http://127.0.0.1:3847/mcp`. Projects live in the named volume `fagent-data` mounted at `/data`; the container never sees `~/.fagent`. To keep them in a host directory instead, replace `fagent-data:/data` in `compose.yaml` with a bind mount such as `./fagent-data:/data`, writable by uid 1000 (`fagent` in the image, `node` in a chromium one). `docker compose stop` sends SIGINT, which shuts the server down gracefully.
 
-Inside the container the server listens on `0.0.0.0` (`--host 0.0.0.0`), and `compose.yaml` publishes it on `127.0.0.1` only. Keep it that way: the API has no authentication, and the loopback Host check stops browsers, not other machines. `FAGENT_PORT=3850 docker compose up -d` moves the host and container port together, so `imageUrl` and the Origin check match the address you use. With plain `docker run`, use `--init -p 127.0.0.1:3847:3847 -v fagent-data:/data --shm-size 512m`. Do not run the native server and the container on the same data root at the same time: the data-root lock is not guaranteed to work across a bind mount.
+Inside the container the server listens on `0.0.0.0` (`--host 0.0.0.0`), and `compose.yaml` publishes it on `127.0.0.1` only. Keep it that way: the API has no authentication, and the loopback Host check stops browsers, not other machines. `FAGENT_PORT=3850 docker compose up -d` moves the host and container port together, so `imageUrl` and the Origin check match the address you use. With plain `docker run`, use `--init -p 127.0.0.1:3847:3847 -v fagent-data:/data` (a chromium image also needs `--shm-size 512m`). Do not run the native server and the container on the same data root at the same time: the data-root lock is not guaranteed to work across a bind mount.
 
 The default Compose file runs SQLite. [Local PostgreSQL in Docker Compose](COMPOSE-POSTGRES.md) runs the app and PostgreSQL in two containers, with a separate data volume and the optional read-only viewer.
 
-The image's render backend is a build argument: `FAGENT_RENDER_BACKEND=vello docker compose build`
-(or `docker build --build-arg FAGENT_RENDER_BACKEND=vello`) makes an image without Node, Playwright
-or Chromium (a `debian:trixie-slim` runtime with the server and viewer only); the default build is
-`chromium`. Compose passes `RENDER_BACKEND` into the container only when it is set in the env
+The image's render backend is a build argument: `FAGENT_RENDER_BACKEND=chromium docker compose build`
+(or `docker build --build-arg FAGENT_RENDER_BACKEND=chromium`) makes an image that draws PNGs in
+Chromium, with the worker, renderer, layout-step and Playwright's headless shell on Node 24.21.0; the
+default is `vello`. Compose passes `RENDER_BACKEND` into the container only when it is set in the env
 file or shell, otherwise the image's default applies. The public-viewer overlay preserves this
 choice. Recreate the app container after changing it; the browser viewer is unaffected by this
 setting. The Compose healthchecks use bash, so they work with either image.

@@ -67,18 +67,17 @@ PNG rendering and exports run on the server with one of two render backends. `ch
 worker drives headless Chromium with the shared Canvas2D renderer. `vello`: the server computes
 in process and paints with `vello_cpu`, the viewer's encoder, without Node, Chromium or
 layout-step (pixels differ slightly from Chrome). The default is chosen **at build time** with
-`FAGENT_RENDER_BACKEND=chromium|vello` (default `chromium`), read by `npm run build`,
+`FAGENT_RENDER_BACKEND=chromium|vello` (default `vello`), read by `npm run build`,
 `npm run build:release`, `scripts/native/build-release.sh` and the Docker build:
 
 ```sh
-npm run build                                       # chromium: also renderer bundle + layout-step
-FAGENT_RENDER_BACKEND=vello npm run build:release   # vello: no renderer bundle or layout-step
+npm run build:release                                  # vello: server and viewer
+FAGENT_RENDER_BACKEND=chromium npm run build:release   # also renderer bundle + layout-step
 ```
 
 A `vello` build needs no Node or Chromium to run (Node still builds the viewer).
 `RENDER_BACKEND` or `--render-backend` overrides the default at startup; asking a `vello` build
-for `chromium` without its worker runtime fails at startup. The native release on this Mac uses
-`vello` (see [Native runtime](NATIVE-RUNTIME.md)). Details:
+for `chromium` without its worker runtime fails at startup. Details:
 [render backends](SERVER.md#render-backends-render_backend) and
 [Task 34](../tasks/34-vello-cpu-export-unify.md).
 
@@ -88,7 +87,7 @@ Numbers from the Task 34 measurements ([PURE-RUST-EXPORT.md § Task 34](PURE-RUS
 a 12-frame board (4 944 nodes) through real server jobs, on a moderately loaded machine, so they
 compare the two backends rather than set a baseline.
 
-| | `vello` (`FAGENT_RENDER_BACKEND=vello`; native release default) | `chromium` (default build, Docker/Compose) |
+| | `vello` (default) | `chromium` (`FAGENT_RENDER_BACKEND=chromium`) |
 | --- | --- | --- |
 | Runtime | One binary + `web/dist` + engine WASM; no Node, Playwright or Chromium | Node, Playwright Chromium, `worker/`, `renderer/dist`, `layout-step` |
 | Peak RAM (server process tree) | ~324 MiB | ~1.4 GiB (1 393 MiB) |

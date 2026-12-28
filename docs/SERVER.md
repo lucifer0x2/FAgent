@@ -14,16 +14,17 @@ The Rust process serves the official `rmcp` 3.4.0 Streamable HTTP endpoint at `/
 
 ## Build and launch
 
-From the repository root, install the locked Node dependencies and Chromium once, then build the app:
+From the repository root, install the locked Node dependencies once, then build the app:
 
 ```sh
 npm ci
 npm --prefix web ci
-PLAYWRIGHT_BROWSERS_PATH="$PWD/.runtime/browsers" npx playwright install chromium
 npm run build -- --offline
 ```
 
-`--offline` assumes Cargo dependencies were fetched already; omit it or use `cargo fetch` when setting up a new machine. `npm run build` builds renderer, debug server/layout and viewer; `npm run build:release` builds the optimized Rust profile with the same bundles. Rust, Node and Chromium are intentional dependencies. The worker is a persistent NDJSON Node child and launches one headless Chromium. The Rust layout-step executable handles layout; the shared renderer handles text measurement and pixels.
+`--offline` assumes Cargo dependencies were fetched already; omit it or use `cargo fetch` when setting up a new machine. `npm run build` builds the debug server and the viewer; `npm run build:release` builds the optimized Rust profile with the same viewer. The server computes layouts and draws PNGs in its own process and needs neither Node nor Chromium.
+
+With `FAGENT_RENDER_BACKEND=chromium` in the environment both commands also build the renderer bundle and `layout-step`, and the server renders through a worker instead: a persistent NDJSON Node child that launches one headless Chromium, which has to be installed once (`PLAYWRIGHT_BROWSERS_PATH="$PWD/.runtime/browsers" npx playwright install chromium`). There the Rust layout-step executable handles layout and the shared renderer handles text measurement and pixels. See [Render backends](#render-backends-render_backend).
 
 For an isolated project root:
 
@@ -108,25 +109,30 @@ startup with `RENDER_BACKEND must be chromium or vello`.
 ### Build-time default: `FAGENT_RENDER_BACKEND`
 
 The default backend is fixed when the server is built. `FAGENT_RENDER_BACKEND=chromium|vello`
-(unset or empty = `chromium`) is read by every build entry point and compiled into the binary
+(unset or empty = `vello`) is read by every build entry point and compiled into the binary
 (`RenderBackend::BUILD_DEFAULT`, `option_env!`); any other value fails the build.
 `fagent-server --help` ends with the build's default. It also decides what is built and
 packaged:
 
-| Entry point | `chromium` (default) | `vello` |
+| Entry point | `vello` (default) | `chromium` |
 | --- | --- | --- |
-| `npm run build` / `npm run build:release` (`scripts/app.mjs`) | `build:renderer`, `layout-step`, server, `web/` | server and `web/` only |
-| `scripts/native/build-release.sh` | also packages `worker/`, `renderer/`, Playwright, the browser, `layout-step` | none of them (Node only for `verify-runtime.mjs`) |
-| `Dockerfile` (build ARG, from `compose.yaml` `FAGENT_RENDER_BACKEND`) | Node runtime image with Playwright's headless shell | `debian:trixie-slim` runtime: server + `web/dist`, no Node or Chromium |
+| `npm run build` / `npm run build:release` (`scripts/app.mjs`) | server and `web/` only | also `build:renderer` and `layout-step` |
+| `scripts/native/build-release.sh` | server and viewer (Node only for `verify-runtime.mjs`) | also packages `worker/`, `renderer/`, Playwright, the browser, `layout-step` |
+| `Dockerfile` (build ARG, from `compose.yaml` `FAGENT_RENDER_BACKEND`) | `debian:trixie-slim` runtime: server + `web/dist`, no Node or Chromium | Node runtime image with Playwright's headless shell |
 
 Node is still needed to build `web/` in both cases. `RENDER_BACKEND`/`--render-backend` can
 still pick the other backend at startup: `vello` always works, while `chromium` needs its worker
 runtime. If `worker/cli.mjs`, `renderer/dist/index.js` or `layout-step` (`FAGENT_LAYOUT_BIN`, else
 `<workspace>/target/debug/layout-step`) is missing from the workspace, startup fails with a
 message naming `RENDER_BACKEND` and `FAGENT_RENDER_BACKEND` instead of failing at the first
-render. The native releases on this Mac (`deploy.sh`) build `vello`;
-dev, `npm run build`, Docker and Compose default to `chromium`. Compose passes `RENDER_BACKEND`
-through only when it is set.
+render. Compose passes `RENDER_BACKEND` through only when it is set.
+
+**`vello` is the default since 2026-12-28**; before, only the native release was built with it. To go
+back, build with the other value, for Docker `FAGENT_RENDER_BACKEND=chromium docker compose build`.
+Setting only `RENDER_BACKEND=chromium` is not enough on a `vello` image: that start fails as above.
+Nothing stored depends on the choice, since computed scenes and PNGs live in the server's memory.
+A `chromium` PNG leaves out vectors and dashes, draws only the first stroke of a list and holds at
+most 16,000,000 pixels.
 
 ### `vello`
 
@@ -144,7 +150,8 @@ parity cases pass the strict gate); see
 [PURE-RUST-EXPORT.md § Task 34](PURE-RUST-EXPORT.md#task-34--export-vello_cpu). The former
 `rust` backend (tiny-skia, `crates/render`) was removed on 2026-11-17.
 
-Native startup fingerprints compiled engine/lock/executable inputs without probing Node.
+Native startup fingerprints compiled engine/lock/executable inputs without probing Node. It reads
+the whole executable, which is why `Cargo.toml` optimizes `sha2` in debug builds too.
 Native compute, frame PNG and node PNG/SVG exports do not start the browser worker.
 Use a separate data root and the built binary, for example:
 

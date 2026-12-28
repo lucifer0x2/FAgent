@@ -1,6 +1,6 @@
 # Local Kubernetes (PostgreSQL)
 
-This deployment runs the actual PostgreSQL storage backend and Chromium worker
+This deployment runs the actual PostgreSQL storage backend
 on the existing local OrbStack cluster. It is separate from the native server,
 Docker Compose and `~/.fagent`; it does not migrate existing projects.
 
@@ -23,7 +23,8 @@ bash deploy/kubernetes/local.sh status
 
 All Kubernetes commands explicitly use context `orbstack` and namespace
 `fagent-local`. The app image is `fagent:kubernetes-local`, built from
-current source with the existing multi-stage Dockerfile. OrbStack shares its
+current source with the existing multi-stage Dockerfile, so it renders with
+`vello` and has no Node or Chromium. OrbStack shares its
 Docker image store with Kubernetes; `imagePullPolicy: Never` prevents fetching
 an unrelated registry image. `apply` always replaces the app Pod, so repeating
 build + apply uses the rebuilt tag and current ConfigMap.
@@ -86,7 +87,8 @@ restrict the app Pod's egress with a NetworkPolicy or set `FAGENT_URL_IMPORT: "o
 ## Lifecycle and resource limits
 
 The PostgreSQL startup gate allows about three minutes for first initialization.
-An app startup probe allows another three minutes for HTTP to open. Readiness
+An app startup probe allows another three minutes for HTTP to open. The app's
+probes run in `bash`, so they work in both images. Readiness
 executes a timed loopback `GET /api/v1/projects`, exercising real DB access while
 using a permitted Host. Liveness fetches viewer HTML without DB access, so a DB
 outage removes readiness without repeatedly restarting a healthy app process.
@@ -96,8 +98,8 @@ database-query check.
 The app is nonroot, drops capabilities, disables privilege escalation and runs
 with a read-only root filesystem. `/tmp` and `/data` are bounded writable
 emptyDirs; PostgreSQL holds all authored state/resource bytes, so app scratch
-does not need a PVC. Chromium gets a 512 MiB memory-backed `/dev/shm`, counted
-within the app's 1536 MiB memory limit. Both workloads have CPU/memory requests
+does not need a PVC. A `chromium` image gets a 512 MiB memory-backed `/dev/shm`, counted
+within the app's 1536 MiB memory limit; `vello` does not use it. Both workloads have CPU/memory requests
 and limits and disable service-account token mounts.
 
 The image has `STOPSIGNAL SIGINT`, which the verified OrbStack/Docker runtime
@@ -127,7 +129,7 @@ node docker/kubernetes-smoke.mjs check http://127.0.0.1:3857 "$state"
 
 The smoke uses real MCP initialize/notification/tool calls, creates one labelled
 `kubernetes-smoke-<time>` project, commits page/frame/text at revision 1, reads via
-HTTP and MCP, computes layout with Chromium and downloads a 320×200 PNG. It
+HTTP and MCP, computes the layout and downloads a 320×200 PNG. It
 checks the generated image URL unchanged, font download, scene revision and
 resource readiness. HTTP requests have timeouts and render polling is bounded.
 The state file contains only fixture identity/revision and is created mode 0600.
@@ -169,7 +171,8 @@ Native processes and data are outside this namespace and these manifests.
 
 ## Verification on 2026-11-03
 
-Verified on OrbStack Kubernetes `v1.35.6+orb1`, local arm64 Docker:
+Verified on OrbStack Kubernetes `v1.35.6+orb1`, local arm64 Docker, with a `chromium` image and probes that
+ran `node`. The `vello` image and the `bash` probes of 2026-12-28 have not run on a cluster yet.
 
 - Current-source image build passed, including Rust server/layout and viewer typecheck/build.
 - Bash/Node syntax, Kustomize rendering and server-side dry run passed.

@@ -185,11 +185,11 @@ There is no Docker step and no patch overlay.
 
 `FAGENT_RENDER_BACKEND=chromium|vello` selects the export backend at build time (see
 [SERVER.md](SERVER.md#render-backends-render_backend)); the server binary defaults to it and
-`run-server.sh` also exports the release's `RENDER_BACKEND` file. `build-release.sh` alone
-defaults to `chromium`: it also builds the renderer bundle and debug `layout-step` and copies
-`worker/`, `renderer/`, Playwright and `.runtime/browsers`. **`deploy.sh` builds `vello`** (override with `FAGENT_RENDER_BACKEND=chromium` in the
-environment): no worker, renderer bundle, `layout-step`, Playwright or browser, about 570 MB
-less per release, and the server needs no Node or Chromium. Its PNGs differ slightly from
+`run-server.sh` also exports the release's `RENDER_BACKEND` file. `build-release.sh` and
+`deploy.sh` build `vello`, so the server needs no Node or Chromium. With
+`FAGENT_RENDER_BACKEND=chromium` in the environment they also build the renderer bundle and debug
+`layout-step` and copy `worker/`, `renderer/`, Playwright and `.runtime/browsers`, about 570 MB
+more per release. The PNGs of `vello` differ slightly from
 Chrome's (accepted 2026-11-17, see
 [PURE-RUST-EXPORT.md § Task 34](PURE-RUST-EXPORT.md#task-34--export-vello_cpu)). Releases
 without the file, such as the overlay releases, keep the binary's default, Chromium; rolling

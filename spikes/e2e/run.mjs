@@ -21,6 +21,8 @@ import {
 } from "./browser.mjs";
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(workspace, ".runtime/browsers");
+// The viewer's Canvas2D frame is compared with the worker's PNG byte for byte.
+process.env.RENDER_BACKEND ??= "chromium";
 const { chromium } = await import("playwright");
 const artifacts = new URL("../../artifacts/e2e/", import.meta.url);
 await mkdir(artifacts, { recursive: true });

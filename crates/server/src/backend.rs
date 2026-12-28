@@ -9,21 +9,21 @@ pub enum RenderBackend {
     Vello,
 }
 
-/// Build-time selection: unset or empty is `chromium`; any other value fails compilation.
+/// Build-time selection: unset or empty is `vello`; any other value fails compilation.
 const fn build_default(value: Option<&str>) -> RenderBackend {
     let Some(value) = value else {
-        return RenderBackend::Chromium;
+        return RenderBackend::Vello;
     };
     match value.as_bytes() {
-        b"" | b"chromium" => RenderBackend::Chromium,
-        b"vello" => RenderBackend::Vello,
+        b"" | b"vello" => RenderBackend::Vello,
+        b"chromium" => RenderBackend::Chromium,
         _ => panic!("FAGENT_RENDER_BACKEND must be chromium or vello"),
     }
 }
 
 impl RenderBackend {
     /// The backend this binary uses when neither `RENDER_BACKEND` nor `--render-backend` is
-    /// given: `FAGENT_RENDER_BACKEND` at compile time, `chromium` when it was unset.
+    /// given: `FAGENT_RENDER_BACKEND` at compile time, `vello` when it was unset.
     pub const BUILD_DEFAULT: Self = build_default(option_env!("FAGENT_RENDER_BACKEND"));
 
     /// In-process compute and paint: no Node worker, Playwright or `layout-step`.
@@ -55,5 +55,18 @@ impl std::str::FromStr for RenderBackend {
             "vello" => Ok(Self::Vello),
             _ => Err("Render backend must be chromium or vello"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_default, RenderBackend};
+
+    #[test]
+    fn a_build_without_a_choice_uses_vello() {
+        for value in [None, Some(""), Some("vello")] {
+            assert_eq!(build_default(value), RenderBackend::Vello, "{value:?}");
+        }
+        assert_eq!(build_default(Some("chromium")), RenderBackend::Chromium);
     }
 }

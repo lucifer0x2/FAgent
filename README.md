@@ -88,7 +88,7 @@ Every frame on this page was authored by an agent through FAgent's own MCP tools
 
 ## Quick start
 
-**Docker** — no local toolchain; the image bundles the server, viewer and renderer:
+**Docker** — no local toolchain; the image holds the server and the viewer:
 
 ```sh
 docker build -t fagent:local .
@@ -99,7 +99,6 @@ docker compose up -d
 
 ```sh
 npm ci && npm --prefix web ci
-export PLAYWRIGHT_BROWSERS_PATH="$PWD/.runtime/browsers" && npx playwright install chromium
 npm run build:engine-wasm   # Vello viewer engine (needs wasm32-unknown-unknown + wasm-bindgen)
 npm run build:release
 npm start
