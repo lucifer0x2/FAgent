@@ -61,7 +61,8 @@ percentage opens a menu with the zooms and the level of detail, which is saved a
 Cmd/Ctrl + W closes the tab (or hides the window), Cmd/Ctrl + comma opens settings.
 
 The shell follows the owner's design of 2026-12-24; colors, type and card sizes are in
-`src/ui/{theme,fonts,layout}.rs`. It has a light theme only. On macOS the tab bar is the window's
+`src/ui/{theme,fonts,layout}.rs`. Text is a point smaller than in the design (owner, 2026-12-28):
+13 pt, 14 for titles of cards and 12 for notes. It has a light theme only. On macOS the tab bar is the window's
 title bar.
 
 - **Cards** keep a size that follows the window, never their content: what does not fit scrolls
@@ -79,10 +80,14 @@ title bar.
 - **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
   stop and the arrow keys walk them. Every tab keeps its own scroll position and whether the card
   is put away. A token or style shows its name and copies its value: colors
-  as `#RRGGBB` or `#RRGGBBAA`, gradients as text.
+  as `#RRGGBB` or `#RRGGBBAA`, gradients as text. The name of an instance's component is a link that
+  opens the component's page and selects it. What an instance changes is told in the words of the
+  other sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its
+  JSON.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
-  feature.
+  feature. The hand is not one of them: `src/ui/hand.rs` draws the outline of Font Awesome's
+  `hand-paper`. Sources and licenses: `crates/desktop/assets/icons/README.md`.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
@@ -92,9 +97,9 @@ title bar.
 - **Text** is in the font browsers show for the web viewer's CSS: on macOS the system's San
   Francisco, with its own spacing and optical sizes, elsewhere the bundled Noto Sans. Designs on
   the board never use a system font.
-- **Copy link** gives the web viewer's address of a node: on the external server, or on this
-  app's own port while MCP is on. The app serves no web viewer, so there the link only names the
-  node for an agent.
+- **Copy link**, or Cmd/Ctrl + C, gives the web viewer's address of the selected node: on the
+  external server, or on this app's own port, whether or not MCP is on. The app serves no web
+  viewer, so there the link only names the node for an agent.
 - **PNG and SVG** export through the server's own export code; the backend is the one the build
   uses for exports.
 - **The library** shows up to three frames of a project's first page. Pictures are made one at a
@@ -210,7 +215,26 @@ On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 202
 takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
 against up to 42 % of the frames at 100 % zoom. Not better than before: panning while a board loads,
 which draws the whole board every 100 ms. For zooming see below and "Zoom band". These are offscreen
-numbers; frame pacing in a visible window is not measured yet (`pan_bench -- --window`).
+numbers. In a visible window at the same size (60 screens, 2026-12-28, `pan_bench -- --window`), 3 of
+about 2,600 frames came one refresh late, panning and pinching from fit to 200 %.
+
+**When a frame is drawn** (`pace.rs`): on macOS 14 and later once per refresh, when the refresh
+begins (`platform/clock.rs`, a `CADisplayLink`). The clock stops after half a second without a frame.
+Before, every event and every repaint egui asked for was drawn at once. The frames then queued up
+behind each other in the surface, each with the input of the moment it was begun, although none was
+late: a frame rate says nothing about this. In recordings of one screen, a board that was dragged
+followed the pointer by 49 ms in the app and 33 ms in the web viewer. If a move has no new step when
+the refresh begins, the frame waits up to 4 ms for it, because trackpads and programs that smooth a
+mouse wheel send one step per refresh at about that time. `delay_check` measures both in the real
+app (60 Hz, M5, 2026-12-28), from an event in the app's queue to the screen:
+
+| | Drawn at once | On the clock |
+| --- | --- | --- |
+| Dragging: event to screen, median | 66 ms | 34 ms |
+| Refreshes without a move among the first 12 after a rest, mean of 8 | 0.9 | 0 |
+
+Windows, Linux and older systems still draw at once, which was not measured there. Screens of 120 Hz
+were not tried.
 
 **Zooming** draws the whole view in every frame. Before layers were left out and the depth texture
 was added, a frame at 100 % took 92 render passes: 30 million pixels into the board for the 7
@@ -260,6 +284,7 @@ scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignore
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app

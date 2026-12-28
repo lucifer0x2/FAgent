@@ -294,3 +294,23 @@ Append-only. Rules for entries:
 - Measured offscreen, 4K, 60 Hz pacing, before and now in turns: frames over 16.7 ms while pinching went from 8–13 % to 0–2 %.
 - Codex review, two rounds: 24 findings, all real; 23 fixed, one written down as a limit. The two parts slowed each other down at fit until clips belonged to paths. A generator of random designs, kept as a test, found further errors in the first fixes. Planning which layers to leave out was cubic and could freeze the UI; it has a budget now.
 - Open: a visible window was not measured (the screen was locked); zoom options A and C; Vulkan and DX12; nothing packages the app with its licenses yet.
+
+### Task 47 delay behind the pointer — 2026-12-28
+
+- Assignment (user): recordings show the board following the pointer later than in the web viewer, and stuttering; find out why and fix it. No more Codex reviews (user).
+- Cause: not the renderer. The window was drawn at once for every event, so frames with old input queued in the surface.
+- Result: drawn on the screen's clock (`crates/desktop/src/pace.rs`); 66 to 34 ms from event to screen, no still frames after a rest ([`docs/DESKTOP.md`](../DESKTOP.md) "When a frame is drawn").
+- Open: the user's own check with mouse and trackpad; 120 Hz; Windows and Linux still draw at once.
+
+### Task 47 inspector in plain words — 2026-12-28
+
+- Assignment (user): smaller text everywhere, another hand icon, overrides that people can read or none, and a link from an instance to its component.
+- Result: [`docs/DESKTOP.md`](../DESKTOP.md) "Window, tabs and tray"; the hand is Font Awesome Free 5 (CC BY 4.0), which whoever packages the app has to name.
+
+### Task 47 copy link without a server — 2026-12-28
+
+- Assignment (user): Copy link does nothing; also research read-only Dev Mode features for the Select tool and installing the MCP server into Claude Code and Codex.
+- Cause: the button was disabled while the app's own MCP server was off, with the reason only in its tooltip, and Cmd/Ctrl + C was never handled.
+- Result: both always copy; with MCP off the link carries the port the app would use. Checked by the inspector's tests, not yet by the user.
+- Open: in local mode the link names the node but opens no page.
+- Research packaged as [Task 62](../../tasks/62-desktop-dev-mode.md) with the user's changes; phase 4 (comparing versions) waits for three answers.
