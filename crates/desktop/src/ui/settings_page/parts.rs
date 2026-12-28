@@ -142,7 +142,7 @@ pub fn quiet_button(ui: &mut Ui, rect: Rect, text: &str) -> bool {
 /// A test's button; it waits while the test runs.
 pub fn test_button(ui: &mut Ui, rect: Rect, text: &str, tested: &Tested) -> bool {
     let mut button = Button::new(text, Look::Quiet);
-    button.enabled = *tested != Tested::Running;
+    button.enabled = !matches!(tested, Tested::Running(_));
     button.show(ui, rect).clicked()
 }
 
@@ -185,7 +185,7 @@ impl Answer {
     pub fn new(ui: &Ui, tested: &Tested, width: f32) -> Option<Self> {
         let (text, ink, dot) = match tested {
             Tested::No => return None,
-            Tested::Running => ("Testing…", theme::ICON, None),
+            Tested::Running(_) => ("Testing…", theme::ICON, None),
             Tested::Done { ok: true, text } => (text.as_str(), theme::ICON, Some(theme::OK)),
             Tested::Done { ok: false, text } => (text.as_str(), theme::DANGER, Some(theme::DANGER)),
         };

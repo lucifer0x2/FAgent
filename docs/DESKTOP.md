@@ -45,11 +45,14 @@ environment variables:
   that does not change stays open during a switch.
 - **PostgreSQL is yours to manage.** Apply opens it as `fagent-server` does (it creates the
   runtime schema when missing); only "Test connection" is read-only. Commits made by other
-  servers on the same database appear when a tab reloads, not live.
+  servers on the same database appear when a tab reloads, not live: a click on "Live" in the top
+  bar does that.
 - **External** servers answer only loopback hosts, so reach another machine through a port
   forward to a `127.0.0.1` URL or through its public viewer (with its password). Without live
-  updates the bottom bar offers Reload. The app's own MCP address is refused, because External
-  mode would close it.
+  updates the top bar offers Reload, and the project list is read again whenever the library
+  comes to the front. The app's own MCP address is refused, because External mode would close it.
+- **A server or database that cannot answer for a moment** (busy, restarting) loses nothing: tabs
+  try again by themselves, and so do single fonts and images, three times within a few seconds.
 
 ## Window, tabs and tray
 
@@ -58,7 +61,8 @@ to pan, pinch or Cmd/Ctrl + scroll to zoom, click to select, double-click to zoo
 The hand tool (H, or while the space bar is held) pans without selecting; V goes back to the
 select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the selection. The zoom
 percentage opens a menu with the zooms and the level of detail, which is saved at once.
-Cmd/Ctrl + W closes the tab (or hides the window), Cmd/Ctrl + comma opens settings.
+Cmd/Ctrl + W closes the settings page, else the tab (or hides the window), Cmd/Ctrl + comma opens
+settings.
 
 The shell follows the owner's design of 2026-12-24; colors, type and card sizes are in
 `src/ui/{theme,fonts,layout}.rs`. Text is a point smaller than in the design (owner, 2026-12-28):
@@ -108,7 +112,8 @@ title bar.
 Closing the window hides it: the process, the MCP port and every tab stay. Changes that arrive
 meanwhile are computed when the window is shown again, only for the frames that changed. Quit is
 in the tray menu and the app menu; it stops the port, releases the storage and saves the open
-tabs for the next launch. A second launch brings the running window to the front.
+tabs for the next launch. A second launch brings the running window to the front. An app that
+cannot start, for example because `desktop.json` is damaged, says why in a dialog.
 
 ## Files and passwords
 

@@ -3,7 +3,7 @@
 mod support;
 
 use fagent_desktop::{
-    service::{test_database, test_port, Applied, ApplyError, DatabaseReport, Target},
+    service::{test_database, test_port, Applied, ApplyError, DatabaseReport, Status, Target},
     source::{Change, SnapshotRead},
 };
 use fagent_server::embed::{PortStatus, SqliteProbe};
@@ -260,4 +260,11 @@ async fn the_apps_own_server_is_no_external_one() {
         password: None,
     };
     assert_eq!(service.apply(theirs).await, Ok(Applied::Switched));
+}
+
+#[test]
+fn the_tray_says_that_nothing_runs() {
+    // Also before anything was tried, as when the keychain refuses the first start.
+    assert_eq!(Status::default().line(), "Not connected");
+    assert_eq!(service().status().line(), "Not connected");
 }

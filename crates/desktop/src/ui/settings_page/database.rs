@@ -65,8 +65,10 @@ pub fn show(
     if test_button(ui, test, "Test connection", &form.database_test) {
         form.database_test = match form.connection(shell.settings) {
             Ok(draft) => {
-                actions.push(Action::Send(Command::TestDatabase(Box::new(draft))));
-                Tested::Running
+                let (id, running) = Tested::start();
+                let draft = Box::new(draft);
+                actions.push(Action::Send(Command::TestDatabase { id, draft }));
+                running
             }
             Err(text) => Tested::Done { ok: false, text },
         };

@@ -1,6 +1,12 @@
 use super::super::{build, SettingsForm, UiState, WindowAction};
 use super::*;
-use crate::{core::front_after, login, service::Status, settings::Settings, tab::fixture};
+use crate::{
+    core::front_after,
+    login,
+    service::Status,
+    settings::{Engine, Settings},
+    tab::fixture,
+};
 use egui::{
     accesskit, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase,
     Vec2,
@@ -20,6 +26,9 @@ struct Window {
     tabs: Vec<Tab>,
     active: Option<usize>,
     state: UiState,
+    settings: Settings,
+    status: Status,
+    reloads: Vec<usize>,
     time: f64,
     /// Everything with an accessible name.
     named: Vec<(accesskit::Role, String, Rect)>,
@@ -37,6 +46,9 @@ impl Window {
             tabs: (1..=count).map(tab).collect(),
             active: Some(0),
             state: UiState::default(),
+            settings: Settings::default(),
+            status: Status::default(),
+            reloads: Vec::new(),
             time: 0.0,
             named: Vec::new(),
             moves: Vec::new(),
@@ -60,10 +72,10 @@ impl Window {
                 tabs: &mut self.tabs,
                 active: self.active,
                 projects: None,
-                status: &Status::default(),
+                status: &self.status,
                 running: true,
                 problem: None,
-                settings: &Settings::default(),
+                settings: &self.settings,
                 opened: &Default::default(),
                 state: &mut self.state,
                 renderer: "",
@@ -89,6 +101,7 @@ impl Window {
                     self.active = front_after(self.active, index, self.tabs.len());
                 }
                 Action::Window(action) => self.moves.push(action),
+                Action::Reload(index) => self.reloads.push(index),
                 _ => {}
             }
         }
@@ -523,4 +536,18 @@ fn the_front_after_a_close_is_the_same_project_or_the_next_one() {
     ] {
         assert_eq!(front_after(front, closed, left), after);
     }
+}
+
+#[test]
+fn a_tab_reloads_by_hand_where_other_servers_may_write() {
+    let mut window = Window::open(2);
+    window.status.database = Some("SQLite".into());
+    window.settle();
+    let has = |window: &Window| window.named.iter().any(|(_, name, _)| name == "Reload");
+    assert!(!has(&window), "everything arrives by itself");
+    window.settings.engine = Engine::Postgresql;
+    window.settle();
+    assert!(has(&window));
+    window.click(window.at("Reload").center());
+    assert_eq!(window.reloads, [0]);
 }

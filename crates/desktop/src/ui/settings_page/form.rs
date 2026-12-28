@@ -7,7 +7,10 @@ use crate::{
     settings::{Draft, Engine, Mode, Settings},
     source::parse_origin,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -54,7 +57,8 @@ enum Phase {
 pub(super) enum Tested {
     #[default]
     No,
-    Running,
+    /// The test its answer comes from.
+    Running(u64),
     Done {
         ok: bool,
         text: String,
@@ -62,6 +66,14 @@ pub(super) enum Tested {
 }
 
 impl Tested {
+    /// A new test, and the ID to start it with. No other test of this launch has it, also not
+    /// one that a page closed since has started.
+    pub fn start() -> (u64, Self) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        (id, Self::Running(id))
+    }
+
     /// Another FAgent holds the port that was tested.
     pub fn held_by_fagent(&self) -> bool {
         matches!(self, Self::Done { ok: false, text } if text.contains("in use by FAgent"))
@@ -140,15 +152,20 @@ impl SettingsForm {
     }
 
     /// The answer of a "Test" button; dropped when the field changed since.
-    pub fn tested(&mut self, test: Test) {
+    pub fn tested(&mut self, id: u64, test: Test) {
         let (slot, ok, text) = match test {
             Test::Port { ok, text } => (&mut self.port_test, ok, text),
             Test::Database { ok, text } => (&mut self.database_test, ok, text),
             Test::External { ok, text } => (&mut self.external_test, ok, text),
         };
-        if *slot == Tested::Running {
+        if *slot == Tested::Running(id) {
             *slot = Tested::Done { ok, text };
         }
+    }
+
+    /// The tray turned the MCP server on or off while the page is open.
+    pub fn switched(&mut self, mcp: bool) {
+        self.settings.mcp.enabled = mcp;
     }
 
     /// Apply failed: the page stays open with the reason. `servers`: ports of the FAgent

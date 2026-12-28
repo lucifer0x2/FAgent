@@ -97,8 +97,9 @@ fn mcp(
     if test_button(ui, test, "Test port", &form.port_test) {
         form.port_test = match form.port() {
             Ok(port) => {
-                actions.push(Action::Send(Command::TestPort(port)));
-                Tested::Running
+                let (id, running) = Tested::start();
+                actions.push(Action::Send(Command::TestPort { id, port }));
+                running
             }
             Err(text) => Tested::Done { ok: false, text },
         };
@@ -286,8 +287,10 @@ fn probe(
     if test_button(ui, rect, "Test connection", &form.external_test) {
         form.external_test = match form.connection(shell.settings) {
             Ok(draft) => {
-                actions.push(Action::Send(Command::TestExternal(Box::new(draft))));
-                Tested::Running
+                let (id, running) = Tested::start();
+                let draft = Box::new(draft);
+                actions.push(Action::Send(Command::TestExternal { id, draft }));
+                running
             }
             Err(text) => Tested::Done { ok: false, text },
         };

@@ -4,7 +4,7 @@ use fagent_desktop::{
     app::{self, AppCommand, Launch, UserEvent},
     backend::{Backend, Notify},
     core::Core,
-    instance::{self, Claim},
+    instance::{self, Claim, Instance},
     login::{self, Login},
     paths,
     secrets::{Keychain, MemorySecrets, SecretStore},
@@ -12,6 +12,7 @@ use fagent_desktop::{
     settings::Settings,
 };
 use std::{error::Error, ffi::OsString, process::ExitCode, sync::Arc};
+use winit::event_loop::EventLoop;
 
 const HELP: &str = "fagent-desktop: the FAgent viewer, with an optional MCP server in process
 
@@ -65,6 +66,22 @@ fn parse(options: impl Iterator<Item = OsString>) -> Option<Asked> {
 }
 
 fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
+    let started = start(launch).inspect_err(|error| {
+        if !paths::is_isolated() {
+            app::explain(app::NO_START, &error.to_string());
+        }
+    })?;
+    let Some((event_loop, core, _instance)) = started else {
+        return Ok(());
+    };
+    app::run(event_loop, core, launch)?;
+    Ok(())
+}
+
+type Started = (EventLoop<UserEvent>, Core, Instance);
+
+/// `None` when the app runs already; its window is in front now.
+fn start(launch: Launch) -> Result<Option<Started>, Box<dyn Error>> {
     let config_dir = paths::config_dir()?;
     let event_loop = app::event_loop(launch)?;
     let proxy = event_loop.create_proxy();
@@ -72,9 +89,9 @@ fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     let claim = instance::claim(&config_dir, move || {
         let _ = focus.send_event(UserEvent::Command(AppCommand::Open));
     })?;
-    let _instance = match claim {
+    let instance = match claim {
         Claim::First(instance) => instance,
-        Claim::Running { focused: true } => return Ok(()),
+        Claim::Running { focused: true } => return Ok(None),
         Claim::Running { focused: false } => {
             return Err("FAgent already runs but does not answer".into())
         }
@@ -83,14 +100,12 @@ fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
         let file = config_dir.join(fagent_desktop::settings::FILE);
         format!("{} cannot be read: {error}", file.display())
     })?;
-    // An isolated run (tests, measurements) must not touch the user's keychain or login items.
-    let isolated = std::env::var_os(paths::CONFIG_DIR_ENV).is_some();
-    let secrets: Arc<dyn SecretStore> = if isolated {
+    let secrets: Arc<dyn SecretStore> = if paths::is_isolated() {
         Arc::new(MemorySecrets::default())
     } else {
         Arc::new(Keychain)
     };
-    let login = if isolated {
+    let login = if paths::is_isolated() {
         Login::unavailable(format!("Not available with {}", paths::CONFIG_DIR_ENV))
     } else {
         Login::system()
@@ -101,8 +116,7 @@ fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     let service = Service::new(config_dir.clone());
     let backend = Backend::spawn(service, secrets, config_dir.clone(), notify)?;
     let core = Core::new(backend, config_dir, settings).with_login(login);
-    app::run(event_loop, core, launch)?;
-    Ok(())
+    Ok(Some((event_loop, core, instance)))
 }
 
 #[cfg(test)]

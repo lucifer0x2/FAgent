@@ -37,6 +37,8 @@ const JOBS_GRACE: Duration = Duration::from_secs(5);
 /// running on a blocking thread keeps the storage until it returns.
 const RELEASE_WAIT: Duration = Duration::from_secs(3);
 
+const NOT_CONNECTED: &str = "Not connected";
+
 /// A complete configuration to run, with its secrets. Deliberately not `Debug`.
 #[derive(Clone, PartialEq)]
 pub enum Target {
@@ -196,6 +198,9 @@ pub struct Status {
 impl Status {
     /// `Local · SQLite · MCP On 127.0.0.1:3847`, for the tray.
     pub fn line(&self) -> String {
+        if self.mode.is_empty() {
+            return NOT_CONNECTED.into();
+        }
         let mut line = self.mode.clone();
         if let Some(database) = &self.database {
             line = format!("{line} · {database} · {}", self.mcp());
@@ -328,7 +333,7 @@ impl Service {
     pub fn status(&self) -> Status {
         match &self.active {
             Active::None => Status {
-                mode: "Not connected".into(),
+                mode: NOT_CONNECTED.into(),
                 ..Status::default()
             },
             Active::Local(local) => Status {

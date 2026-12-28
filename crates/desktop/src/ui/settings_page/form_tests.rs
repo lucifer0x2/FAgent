@@ -189,10 +189,17 @@ fn an_answer_for_a_port_that_was_edited_is_dropped() {
         ok: false,
         text: "Port 3847 is in use by FAgent 0.1.0".into(),
     };
-    form.tested(answer());
+    let (first, running) = Tested::start();
+    form.port_test = running;
+    form.port_test = Tested::No;
+    form.tested(first, answer());
     assert_eq!(form.port_test, Tested::No);
-    form.port_test = Tested::Running;
-    form.tested(answer());
+    // Also when the new port is being tested already.
+    let (second, running) = Tested::start();
+    form.port_test = running;
+    form.tested(first, answer());
+    assert_eq!(form.port_test, Tested::Running(second));
+    form.tested(second, answer());
     assert!(form.port_test.held_by_fagent());
 }
 

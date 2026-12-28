@@ -107,7 +107,10 @@ fn state(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) 
     bar(ui.painter(), pos2(right, top + 19.0), 20.0);
 
     if let Some(index) = shell.active.filter(|index| *index < shell.tabs.len()) {
-        right = live(ui, right, top, &shell.tabs[index], index, actions);
+        // Other servers may write to the same database, and nothing tells of it.
+        let shared = shell.status.database.is_some()
+            && shell.settings.engine == crate::settings::Engine::Postgresql;
+        right = live(ui, right, top, &shell.tabs[index], (index, shared), actions);
         bar(ui.painter(), pos2(right, top + 19.0), 20.0);
     }
     let text = Rect::from_min_size(pos2(right - 86.0, top + 19.0), vec2(74.0, 20.0));
@@ -124,17 +127,27 @@ fn state(ui: &mut Ui, rect: Rect, shell: &Shell<'_>, actions: &mut Vec<Action>) 
     eye.x - 24.0
 }
 
-/// The live state and revision of a tab, ending at `right`. Returns the divider's place.
+/// The live state and revision of a tab, ending at `right`; a click reads the project again,
+/// where that can bring something new. Returns the divider's place.
 fn live(
     ui: &mut Ui,
     right: f32,
     top: f32,
     tab: &Tab,
-    index: usize,
+    (index, shared): (usize, bool),
     actions: &mut Vec<Action>,
 ) -> f32 {
     let (text, dot, halo, why) = match &tab.live {
-        Live::On => ("Live", theme::OK, theme::OK_SOFT, None),
+        Live::On => (
+            "Live",
+            theme::OK,
+            theme::OK_SOFT,
+            shared.then(|| {
+                "Changes that other servers make in this database do not arrive by themselves. \
+                 Click to read the latest revision."
+                    .to_owned()
+            }),
+        ),
         Live::Reconnecting => (
             "Reconnecting…",
             theme::WARN,

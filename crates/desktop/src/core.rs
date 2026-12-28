@@ -46,6 +46,8 @@ pub struct Core {
     /// The camera of the last frame, and whether it moved there.
     looked: Option<Camera>,
     moving: bool,
+    /// The library was in front in the last frame.
+    in_library: bool,
     /// GPU images by project, released with the tab.
     images: HashMap<String, Vec<ImageId>>,
     /// Text for the system clipboard.
@@ -53,11 +55,13 @@ pub struct Core {
     /// The window's inner size, for the next launch.
     pub window: Option<[f64; 2]>,
     login: Login,
-    /// What the settings page's Apply still does once its settings run and are saved.
+    /// The Apply on its way, and what it still does once its settings run and are saved.
     applying: Option<Applying>,
 }
 
 struct Applying {
+    /// The settings page sent it, and closes with it.
+    page: bool,
     /// Launch at login, when it changes.
     login: Option<bool>,
     /// The level of detail that was sent; the board may change it meanwhile.
@@ -85,6 +89,7 @@ impl Core {
             settings,
             looked: None,
             moving: false,
+            in_library: false,
             images: HashMap::new(),
             clipboard: None,
             login: Login::unavailable("Not available in this run"),
@@ -182,9 +187,9 @@ impl Core {
                 });
                 self.tabs[index].image(resource, source);
             }
-            Message::Tested(test) => {
+            Message::Tested { id, test } => {
                 if let Some(form) = &mut self.ui.settings {
-                    form.tested(test);
+                    form.tested(id, test);
                 }
             }
             Message::Exported { export, result } => {
@@ -211,7 +216,12 @@ impl Core {
     fn saved(&mut self, settings: Settings) {
         let now = self.settings.detail;
         self.settings = settings;
-        let Some(Applying { login, detail }) = self.applying.take() else {
+        let Some(Applying {
+            page,
+            login,
+            detail,
+        }) = self.applying.take()
+        else {
             self.ui.settings = None;
             return;
         };
@@ -222,6 +232,8 @@ impl Core {
             // The settings run; only the login item is left to try again.
             (Some(Err(error)), Some(form)) => form.failed(error, Vec::new()),
             (Some(Err(error)), None) => self.ui.notices.push(error),
+            // The tray's switch: what is typed on the page stays.
+            (_, Some(form)) if !page => form.switched(self.settings.mcp.enabled),
             _ => self.ui.settings = None,
         }
     }
@@ -322,6 +334,18 @@ impl Core {
         self.active = front_after(self.active, index, self.tabs.len());
     }
 
+    /// Closes the settings page or the tab in front. False when that is the library.
+    pub fn close_front(&mut self, painter: Option<&mut Painter>) -> bool {
+        if self.ui.settings.take().is_some() {
+            return true;
+        }
+        let Some(index) = self.active else {
+            return false;
+        };
+        self.close(index, painter);
+        true
+    }
+
     fn close_all(&mut self, mut painter: Option<&mut Painter>) {
         for tab in std::mem::take(&mut self.tabs) {
             self.release(&tab.project, painter.as_deref_mut());
@@ -369,6 +393,7 @@ impl Core {
             Action::Settings(section) => self.show_settings(section),
             Action::Apply { draft, login } => {
                 self.applying = Some(Applying {
+                    page: true,
                     login,
                     detail: draft.settings.detail,
                 });
@@ -436,8 +461,12 @@ impl Core {
     }
 
     fn apply(&mut self, settings: Settings) {
-        // An Apply of the settings page may still be on its way, with its login switch.
-        self.applying.get_or_insert(Applying {
+        // `settings` are from before an Apply that is still on its way, and would undo it.
+        if self.applying.is_some() {
+            return;
+        }
+        self.applying = Some(Applying {
+            page: false,
             login: None,
             detail: settings.detail,
         });
@@ -524,6 +553,11 @@ impl Core {
         };
         let context = ui.ctx().clone();
         let canvas = ui::build(ui, shell, actions);
+        let in_library = self.active.is_none() && self.ui.settings.is_none();
+        if in_library && !self.in_library {
+            self.backend.send(Command::List);
+        }
+        self.in_library = in_library;
         self.make_covers(&context);
         canvas
     }

@@ -28,7 +28,7 @@ struct App {
     projects: Vec<ProjectRef>,
     tabs: Vec<Tab>,
     settings: Settings,
-    tested: Vec<Test>,
+    tested: Vec<(u64, Test)>,
     snapshots: usize,
 }
 
@@ -105,7 +105,7 @@ impl App {
             Message::Exported { .. } => panic!("nothing is exported"),
             Message::Cover { .. } => panic!("nothing asked for a cover"),
             Message::Rejected(message) => panic!("{message}"),
-            Message::Tested(test) => self.tested.push(test),
+            Message::Tested { id, test } => self.tested.push((id, test)),
             Message::Stopped => {}
         }
     }
@@ -302,20 +302,22 @@ fn test_buttons_answer_without_applying_anything() {
     let missing = root.path().join("another-root");
     let mut settings = app.settings.clone();
     settings.data_root = Some(missing.clone());
-    let database = Draft::new(settings);
+    let draft = Box::new(Draft::new(settings));
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = held.local_addr().unwrap().port();
-    app.backend.send(Command::TestDatabase(Box::new(database)));
-    app.backend.send(Command::TestPort(port));
+    app.backend.send(Command::TestDatabase { id: 1, draft });
+    app.backend.send(Command::TestPort { id: 2, port });
     app.until("both answers", |app| app.tested.len() == 2);
-    assert!(app.tested.contains(&Test::Database {
+    let database = Test::Database {
         ok: true,
-        text: "The folder does not exist; Apply creates it".into()
-    }));
-    assert!(app.tested.contains(&Test::Port {
+        text: "The folder does not exist; Apply creates it".into(),
+    };
+    assert!(app.tested.contains(&(1, database)));
+    let taken = Test::Port {
         ok: false,
-        text: format!("Port {port} is in use by another process")
-    }));
+        text: format!("Port {port} is in use by another process"),
+    };
+    assert!(app.tested.contains(&(2, taken)));
     assert!(!missing.exists());
     assert!(!config.path().join("desktop.json").exists());
     app.quit();

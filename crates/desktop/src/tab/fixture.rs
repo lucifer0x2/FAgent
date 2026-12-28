@@ -46,6 +46,12 @@ pub fn with_text(nodes: Value) -> Tab {
 
 /// The tab receives `nodes` as `revision` of its project.
 pub fn receive(tab: &mut Tab, revision: u64, nodes: Value) {
+    let json = snapshot(&tab.project, tab.name(), revision, nodes);
+    tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+}
+
+/// What a server sends for a project with `nodes`.
+pub fn snapshot(project: &str, name: &str, revision: u64, nodes: Value) -> String {
     static FONT_HASH: LazyLock<String> = LazyLock::new(|| {
         let hash = Sha256::digest(FONT_BYTES);
         hash.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -54,15 +60,14 @@ pub fn receive(tab: &mut Tab, revision: u64, nodes: Value) {
         json!({"id":id,"contentHash":format!("hash of {id}"),"mediaType":"image/png",
             "byteSize":1,"relativeKey":id,"width":3,"height":2,"status":"ready"})
     });
-    let json = json!({
-        "schemaVersion":4,"projectId":tab.project,"slug":"p","name":tab.name(),
+    json!({
+        "schemaVersion":4,"projectId":project,"slug":"p","name":name,
         "revision":revision,"nodes":nodes,"tokens":[],"styles":[],"assets":images,
         "fonts":[{"id":FONT,"family":"Noto Sans","weight":400,"style":"normal","assetId":null,
             "bundledId":FONT,"contentHash":*FONT_HASH,"license":"OFL","status":"ready"}],
         "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
     })
-    .to_string();
-    tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+    .to_string()
 }
 
 /// Computes one frame at most.

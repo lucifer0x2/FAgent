@@ -11,11 +11,14 @@ use fagent_desktop::{
     service::ApplyError,
     session::Session,
     settings::{Draft, Mode, Settings},
-    ui::{self, Action, Export, ExportFormat, Pick, Problem},
+    ui::{self, Action, Export, ExportFormat, Pick, Problem, Section},
 };
 use std::{
     path::Path,
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use support::{free_port, service, started, Mcp};
@@ -425,5 +428,148 @@ fn settings_that_cannot_be_written_are_not_run_either() {
     app.core.toggle_mcp();
     app.until("MCP is on", |core| core.status.listener.is_some());
     assert!(Settings::load(config.path()).unwrap().mcp.enabled);
+    app.core.quit();
+}
+
+fn at(url: String) -> Option<Settings> {
+    Some(Settings {
+        mode: Mode::External,
+        external_url: url,
+        ..Settings::default()
+    })
+}
+
+#[test]
+fn quit_does_not_wait_for_a_server_that_does_not_answer() {
+    let config = tempfile::tempdir().unwrap();
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let mut app = App::launch(config.path(), at(url), Vec::new());
+    let (_request, _) = silent.accept().unwrap();
+    let started = Instant::now();
+    app.core.quit();
+    let quit = started.elapsed();
+    assert!(quit < Duration::from_secs(5), "{quit:?}");
+}
+
+#[test]
+fn an_apply_right_before_quit_is_not_lost() {
+    let config = tempfile::tempdir().unwrap();
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = App::launch(config.path(), on(first.path()), Vec::new());
+    app.until("the database is open", Core::is_local);
+    let draft = Box::new(Draft::new(on(second.path()).unwrap()));
+    app.core.act(Action::Apply { draft, login: None }, None);
+    app.core.quit();
+    let saved = Settings::load(config.path()).unwrap();
+    assert_eq!(saved.data_root.as_deref(), Some(second.path()));
+}
+
+/// A keychain that the user locks.
+#[derive(Default)]
+struct Lockable(AtomicBool);
+
+impl SecretStore for Lockable {
+    fn get(&self, _: &str) -> Result<Option<String>, String> {
+        match self.0.load(Ordering::Relaxed) {
+            true => Err("The system keychain is locked or denied access".into()),
+            false => Ok(None),
+        }
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_retry_that_the_keychain_refuses_does_not_lose_the_list() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let owner = agent.block_on(started(root.path(), Some(0)));
+    let keychain = Arc::new(Lockable::default());
+    let settings = at(owner.status().listener.unwrap());
+    let mut app = App::launch_with(config.path(), settings, Vec::new(), keychain.clone());
+    app.until("the list is there", |core| core.projects().is_some());
+    // The stream of hints asks for it once more when it opens.
+    let settled = Instant::now() + Duration::from_secs(1);
+    app.until("a pause", |_| Instant::now() > settled);
+    keychain.0.store(true, Ordering::Relaxed);
+    app.core.act(Action::Retry, None);
+    app.until("the refusal is said", |core| !core.ui.notices.is_empty());
+    app.until("the list is back", |core| core.projects().is_some());
+    app.core.quit();
+}
+
+#[test]
+fn closing_goes_from_the_settings_page_to_the_tab_behind_it() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    project_in(root.path());
+    let mut app = App::launch(config.path(), on(root.path()), Vec::new());
+    app.open_first();
+    app.core.show_settings(Section::Connection);
+    assert!(app.core.close_front(None));
+    assert!(app.core.ui.settings.is_none());
+    assert_eq!(app.core.tabs.len(), 1, "the tab was out of sight");
+    assert!(app.core.close_front(None));
+    assert!(app.core.tabs.is_empty());
+    assert!(!app.core.close_front(None), "the library closes the window");
+    app.core.quit();
+}
+
+/// A public viewer without live updates, whose one project moves on with every read of the list.
+async fn quiet_viewer() -> String {
+    use axum::{http::StatusCode, routing::get, Json, Router};
+    use serde_json::json;
+    let revision = Arc::new(AtomicU64::new(0));
+    let viewer = json!({"readOnly":true,"liveUpdates":false,
+        "server":{"name":"FAgent","version":"1"}});
+    let refused = json!({"error":{"code":"PUBLIC_LIVE_DISABLED","message":"No live updates"}});
+    let projects = move || {
+        let revision = revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let project = json!({"projectId":"p","slug":"p","name":"P","revision":revision});
+        async move { Json(json!({"projects":[project],"nextCursor":null})) }
+    };
+    let router = Router::new()
+        .route("/api/v1/viewer", get(|| async { Json(viewer) }))
+        .route(
+            "/api/v1/viewer/auth",
+            get(|| async { Json(json!({"required":false})) }),
+        )
+        .route("/api/v1/projects", get(projects))
+        .fallback(|| async { (StatusCode::FORBIDDEN, Json(refused)) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    origin
+}
+
+#[test]
+fn the_library_reads_its_list_again_where_no_server_tells_of_changes() {
+    let config = tempfile::tempdir().unwrap();
+    let agent = tokio::runtime::Runtime::new().unwrap();
+    let origin = agent.block_on(quiet_viewer());
+    let mut app = App::launch(config.path(), at(origin), Vec::new());
+    let revision = |core: &Core| match core.projects() {
+        Some(Ok(projects)) => projects[0].revision,
+        _ => 0,
+    };
+    app.until("the project is listed", |core| revision(core) > 0);
+    let Some(Ok(projects)) = app.core.projects() else {
+        unreachable!()
+    };
+    let project = projects[0].clone();
+    app.click(700.0, 890.0);
+    app.core.act(Action::Open(project), None);
+    app.click(700.0, 890.0);
+    // What the first look at the library asked for has arrived.
+    let settled = Instant::now() + Duration::from_millis(300);
+    app.until("a pause", |_| Instant::now() > settled);
+    let before = revision(&app.core);
+    app.core.act(Action::Select(None), None);
+    app.click(700.0, 890.0);
+    app.until("the list is read again", |core| revision(core) > before);
     app.core.quit();
 }

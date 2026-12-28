@@ -6,7 +6,7 @@ use crate::{
     backend::Message,
     core::Core,
     pace::Pace,
-    platform,
+    paths, platform,
     render::{self, Gpu, Painter},
     scroll::Trackpad,
     tray::Tray,
@@ -134,6 +134,8 @@ pub struct App {
     tray: Option<Tray>,
     launch: Launch,
     hidden: bool,
+    /// The tray asked for a change that is on its way.
+    asked: bool,
     modifiers: ModifiersState,
     trackpad: Trackpad,
     /// When the GPU was made anew lately (see [`REVIVALS`]).
@@ -181,6 +183,7 @@ pub fn run_watched(
         tray: None,
         launch,
         hidden: false,
+        asked: false,
         modifiers: ModifiersState::default(),
         trackpad: Trackpad::default(),
         revivals: Vec::new(),
@@ -194,17 +197,29 @@ pub fn run_watched(
     match app.failure {
         None => Ok(app.core),
         Some(failure) => {
-            // A window that was open has closed by itself: say why where it can be read.
             if app.window.is_some() {
-                rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Error)
-                    .set_title("FAgent had to close")
-                    .set_description(format!("{failure}. Your tabs are saved."))
-                    .show();
+                // It has closed by itself.
+                let reason = format!("{failure}. Your tabs are saved.");
+                explain("FAgent had to close", &reason);
+            } else if app.watch.is_none() && !paths::is_isolated() {
+                explain(NO_START, &failure);
             }
             Err(failure)
         }
     }
+}
+
+/// The title of [`explain`] for an app that never opened its window.
+pub const NO_START: &str = "FAgent could not start";
+
+/// Says why the app does not run where it can be read: nobody sees the output of an app that was
+/// started from the desktop or at login.
+pub fn explain(title: &str, reason: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(title)
+        .set_description(reason)
+        .show();
 }
 
 impl App {
@@ -297,18 +312,19 @@ impl App {
     }
 
     fn receive(&mut self, message: Message) {
-        let status_changed = matches!(message, Message::Applied { .. });
+        let answered = matches!(message, Message::Applied { .. } | Message::Rejected(_));
         let gpu = self
             .graphics
             .as_mut()
             .map(|graphics| (&graphics.gpu, &mut graphics.painter));
         self.core.receive(message, gpu);
-        if status_changed {
+        if answered {
             if let Some(tray) = &self.tray {
                 tray.show(&self.core.status, self.core.is_local());
             }
             // "Turn MCP on" from the tray failed: say why where it can be read.
-            if self.hidden && self.core.port_problem() {
+            let failed = std::mem::take(&mut self.asked) && self.core.problem().is_some();
+            if self.hidden && (failed || self.core.port_problem()) {
                 self.show();
             }
         }
@@ -323,7 +339,10 @@ impl App {
                 self.core.act(ui::Action::CopyMcpUrl, None);
                 self.copy();
             }
-            AppCommand::ToggleMcp => self.core.toggle_mcp(),
+            AppCommand::ToggleMcp => {
+                self.asked = true;
+                self.core.toggle_mcp();
+            }
             AppCommand::Settings => {
                 self.core.show_settings(Section::Connection);
                 self.show();
@@ -352,13 +371,12 @@ impl App {
             return false;
         };
         match key.as_str() {
-            "w" => match self.core.active {
-                Some(index) => {
-                    let painter = self.graphics.as_mut().map(|g| &mut g.painter);
-                    self.core.close(index, painter);
+            "w" => {
+                let painter = self.graphics.as_mut().map(|g| &mut g.painter);
+                if !self.core.close_front(painter) {
+                    self.hide();
                 }
-                None => self.hide(),
-            },
+            }
             "," => self.core.show_settings(Section::Connection),
             _ => return false,
         }

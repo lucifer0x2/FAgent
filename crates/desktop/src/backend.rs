@@ -6,7 +6,7 @@ use crate::{
     secrets::SecretStore,
     service::{
         own_server, test_database, test_external, test_port, Applied, ApplyError, DatabaseReport,
-        Service, Status, Target,
+        Prepared, Service, Status, Target,
     },
     session::Session,
     settings::{Draft, Settings},
@@ -16,9 +16,9 @@ use fagent_paint_core::{decode_image, DecodedImage, RenderOptions};
 use fagent_server::embed::SqliteProbe;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{collections::HashMap, future::Future, path::PathBuf, sync::Arc, thread, time::Duration};
 use tokio::{
-    sync::{mpsc, Semaphore},
+    sync::{mpsc, watch as state, Semaphore},
     task::{JoinHandle, JoinSet},
 };
 
@@ -32,6 +32,11 @@ use watch::Watch;
 
 /// Fonts and images fetched at once.
 const FETCHES: usize = 6;
+/// Pauses before one is asked for again that the server could not send at that moment. Its frame
+/// waits meanwhile; what fails after that is asked for again by a reload or a new connection.
+const REFETCH: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+/// What an Apply that is on its way when the app quits may still take for each of its steps.
+const QUIT_GRACE: Duration = Duration::from_secs(2);
 /// Hints about the project list arrive in bursts while an agent works.
 const LIST_DEBOUNCE: Duration = Duration::from_millis(300);
 
@@ -59,9 +64,21 @@ pub enum Command {
     /// Makes a library cover, instead of the one on its way.
     Cover(Request),
     StopCover,
-    TestPort(u16),
-    TestDatabase(Box<Draft>),
-    TestExternal(Box<Draft>),
+    /// Reads the project list again where nothing follows it (a server without live updates).
+    List,
+    /// `id` comes back with the answer.
+    TestPort {
+        id: u64,
+        port: u16,
+    },
+    TestDatabase {
+        id: u64,
+        draft: Box<Draft>,
+    },
+    TestExternal {
+        id: u64,
+        draft: Box<Draft>,
+    },
     Quit,
 }
 
@@ -107,7 +124,10 @@ pub enum Message {
         cover: Option<Cover>,
         last: bool,
     },
-    Tested(Test),
+    Tested {
+        id: u64,
+        test: Test,
+    },
     /// The listener is closed and the storage released; the process may exit.
     Stopped,
 }
@@ -125,6 +145,8 @@ pub type Notify = Arc<dyn Fn(Message) + Send + Sync>;
 /// The sending side of the background thread.
 pub struct Backend {
     commands: mpsc::UnboundedSender<Command>,
+    /// `Quit` was sent; an `Apply` before it may still wait for its server.
+    quits: state::Sender<bool>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -137,6 +159,7 @@ impl Backend {
         notify: Notify,
     ) -> std::io::Result<Self> {
         let (commands, receiver) = mpsc::unbounded_channel();
+        let (quits, quit) = state::channel(false);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .thread_name("fagent-backend")
             .enable_all()
@@ -153,6 +176,7 @@ impl Backend {
             fetches: JoinSet::new(),
             slots: Arc::new(Semaphore::new(FETCHES)),
             list: None,
+            quit,
         };
         let thread = thread::Builder::new()
             .name("fagent-backend-main".into())
@@ -163,11 +187,15 @@ impl Backend {
             })?;
         Ok(Self {
             commands,
+            quits,
             thread: Some(thread),
         })
     }
 
     pub fn send(&self, command: Command) {
+        if matches!(command, Command::Quit) {
+            self.quits.send_replace(true);
+        }
         // The thread ends only after `Quit`; commands after it have no meaning.
         let _ = self.commands.send(command);
     }
@@ -193,6 +221,7 @@ struct Worker {
     fetches: JoinSet<()>,
     slots: Arc<Semaphore>,
     list: Option<JoinHandle<()>>,
+    quit: state::Receiver<bool>,
 }
 
 impl Worker {
@@ -221,9 +250,15 @@ impl Worker {
                     }
                 }
                 Command::StopCover => self.covers.stop(),
-                Command::TestPort(port) => self.test_port(port),
-                Command::TestDatabase(draft) => self.test_database(*draft),
-                Command::TestExternal(draft) => self.test_external(*draft),
+                Command::List => {
+                    let ended = |list: &JoinHandle<()>| list.is_finished();
+                    if self.list.as_ref().is_none_or(ended) {
+                        self.list_projects();
+                    }
+                }
+                Command::TestPort { id, port } => self.test_port(id, port),
+                Command::TestDatabase { id, draft } => self.test_database(id, *draft),
+                Command::TestExternal { id, draft } => self.test_external(id, *draft),
                 Command::Quit => break,
             }
         }
@@ -233,11 +268,25 @@ impl Worker {
     }
 
     async fn apply(&mut self, draft: Draft, save: bool) {
-        let target = match resolve(draft.clone(), self.secrets.clone()).await {
-            Ok(target) => target,
-            Err(message) => return (self.notify)(Message::Rejected(message)),
+        let quit = self.quit.clone();
+        let target = resolve(draft.clone(), self.secrets.clone());
+        let target = match unless(&quit, target).await {
+            Some(Ok(target)) => target,
+            Some(Err(message)) => {
+                (self.notify)(Message::Rejected(message));
+                // As below: the list that failed is still the one to show.
+                return self.list_projects();
+            }
+            None => return,
         };
-        let (result, saved) = match self.change(draft, target, save).await {
+        let Some(prepared) = unless(&quit, self.service.prepare(target)).await else {
+            return;
+        };
+        let changed = match prepared {
+            Ok(prepared) => self.change(draft, prepared, save).await,
+            Err(error) => Err(error),
+        };
+        let (result, saved) = match changed {
             Ok((applied, settings)) => (Ok(applied), save.then(|| Box::new(settings))),
             Err(error) => (Err(error), None),
         };
@@ -251,15 +300,14 @@ impl Worker {
         self.list_projects();
     }
 
-    /// Runs `target` and saves it. All that can fail comes before the first change to what
-    /// runs, so an error means that nothing changed.
+    /// Runs what was `prepared` and saves it. All that can fail comes before the first change to
+    /// what runs, so an error means that nothing changed.
     async fn change(
         &mut self,
         draft: Draft,
-        target: Target,
+        prepared: Prepared,
         save: bool,
     ) -> Result<(Applied, Settings), ApplyError> {
-        let prepared = self.service.prepare(target).await?;
         let settings = if save {
             self.save(draft).await
         } else {
@@ -342,14 +390,22 @@ impl Worker {
         };
         let (notify, slots) = (self.notify.clone(), self.slots.clone());
         self.fetches.spawn(async move {
-            let _slot = slots.acquire_owned().await;
-            let bytes = match resource.kind {
-                ResourceKind::Font => source.font(&project, &resource.id).await,
-                ResourceKind::Image => source.asset(&project, &resource.id).await,
+            let mut pauses = REFETCH.into_iter();
+            let (_slot, bytes) = loop {
+                let slot = slots.clone().acquire_owned().await;
+                let bytes = match resource.kind {
+                    ResourceKind::Font => source.font(&project, &resource.id).await,
+                    ResourceKind::Image => source.asset(&project, &resource.id).await,
+                };
+                let bytes = bytes
+                    .inspect_err(|error| eprintln!("{:?} {}: {error}", resource.kind, resource.id));
+                let again = bytes.as_ref().is_err_and(SourceError::is_temporary);
+                let Some(pause) = pauses.next().filter(|_| again) else {
+                    break (slot, bytes.ok());
+                };
+                drop(slot);
+                tokio::time::sleep(pause).await;
             };
-            let bytes = bytes
-                .inspect_err(|error| eprintln!("{:?} {}: {error}", resource.kind, resource.id))
-                .ok();
             notify(match resource.kind {
                 // The engine checks the hash when it loads the font.
                 ResourceKind::Font => Message::Font {
@@ -374,7 +430,7 @@ impl Worker {
         });
     }
 
-    fn test_port(&self, port: u16) {
+    fn test_port(&self, id: u64, port: u16) {
         let own = self.service.status().listener.and_then(|origin| {
             let (_, port) = origin.rsplit_once(':')?;
             port.parse().ok()
@@ -383,11 +439,12 @@ impl Worker {
         tokio::spawn(async move {
             let text = test_port(port, own).await;
             let ok = text == "Free" || own == Some(port);
-            notify(Message::Tested(Test::Port { ok, text }));
+            let test = Test::Port { ok, text };
+            notify(Message::Tested { id, test });
         });
     }
 
-    fn test_database(&self, draft: Draft) {
+    fn test_database(&self, id: u64, draft: Draft) {
         let open = self
             .service
             .storage()
@@ -406,11 +463,12 @@ impl Worker {
                 Ok(Target::External { .. }) => return,
                 Err(message) => (false, message),
             };
-            notify(Message::Tested(Test::Database { ok, text }));
+            let test = Test::Database { ok, text };
+            notify(Message::Tested { id, test });
         });
     }
 
-    fn test_external(&self, draft: Draft) {
+    fn test_external(&self, id: u64, draft: Draft) {
         let (notify, secrets) = (self.notify.clone(), self.secrets.clone());
         let own = self.service.is_own(&draft.settings.external_url);
         tokio::spawn(async move {
@@ -432,9 +490,23 @@ impl Worker {
                 }
                 Err(message) => (false, message),
             };
-            notify(Message::Tested(Test::External { ok, text }));
+            let test = Test::External { ok, text };
+            notify(Message::Tested { id, test });
         });
     }
+}
+
+/// `work`, or `None` when the app quits and it takes longer than [`QUIT_GRACE`] from then on: a
+/// server that does not answer, or a keychain that asks the user, must not hold that up.
+async fn unless<T>(quit: &state::Receiver<bool>, work: impl Future<Output = T>) -> Option<T> {
+    let mut quit = quit.clone();
+    let mut work = std::pin::pin!(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return Some(done),
+        _ = quit.wait_for(|quit| *quit) => {}
+    }
+    tokio::time::timeout(QUIT_GRACE, work).await.ok()
 }
 
 /// The keychain may ask the user for access, so it is read off the runtime's threads.
@@ -477,3 +549,6 @@ fn decode(bytes: &[u8], hash: &str, media: &str) -> Option<DecodedImage> {
         .inspect_err(|error| eprintln!("image: {error:?}"))
         .ok()
 }
+
+#[cfg(test)]
+mod tests;

@@ -168,6 +168,23 @@ fn login(config: &Path) -> Login {
 }
 
 #[test]
+fn the_trays_mcp_switch_leaves_an_open_page_as_it_is() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = App::launch(config.path(), root.path());
+    app.core.settings.mcp.port = free_port();
+    app.core.show_settings(Section::Connection);
+    let typed = root.path().join("typed");
+    app.enter("Data folder", typed.to_str().unwrap());
+    app.core.toggle_mcp();
+    app.until("MCP is on", |core| core.status.listener.is_some());
+    assert!(app.page_is_open());
+    app.click("Apply changes");
+    app.until("the settings are saved", |core| core.ui.settings.is_none());
+    assert_eq!(app.core.settings.data_root, Some(typed));
+    assert!(app.core.settings.mcp.enabled, "the page knew of the switch");
+}
+
+#[test]
 fn launch_at_login_and_the_folder_change_on_apply_and_not_before() {
     let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut app = App::launch(config.path(), root.path());

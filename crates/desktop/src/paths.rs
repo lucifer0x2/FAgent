@@ -18,6 +18,12 @@ pub fn config_dir() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No home directory"))
 }
 
+/// A run for a test or a measurement: it must not touch the user's keychain or login items, and
+/// nobody is there to close a dialog.
+pub fn is_isolated() -> bool {
+    env::var_os(CONFIG_DIR_ENV).is_some()
+}
+
 /// The data root `fagent-server` uses by default: `FAGENT_DATA_ROOT`, else `~/.fagent`.
 pub fn default_data_root() -> Option<PathBuf> {
     env::var_os("FAGENT_DATA_ROOT")
