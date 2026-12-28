@@ -115,6 +115,9 @@ in the tray menu and the app menu; it stops the port, releases the storage and s
 tabs for the next launch. A second launch brings the running window to the front. An app that
 cannot start, for example because `desktop.json` is damaged, says why in a dialog.
 
+The icon in the menu bar or tray is the `#` of the FAgent mark in a rounded frame, drawn at two
+pixels per point with every straight edge on a whole pixel (`src/tray/mark.rs`).
+
 ## Files and passwords
 
 | Where | What |

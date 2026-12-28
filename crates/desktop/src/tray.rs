@@ -2,8 +2,10 @@
 use crate::{platform, service::Status};
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
-    Icon, TrayIcon, TrayIconBuilder,
+    TrayIcon, TrayIconBuilder,
 };
+
+mod mark;
 
 /// What the tray, a second launch or a check can ask of the running app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +60,7 @@ impl Tray {
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("FAgent");
-        let icon = platform::tray_icon(tray, icon()?)
+        let icon = platform::tray_icon(tray, mark::icon()?)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -84,19 +86,4 @@ impl Tray {
         self.toggle
             .set_text(if on { "Turn MCP off" } else { "Turn MCP on" });
     }
-}
-
-/// A 32 px ring drawn in code (a template image: only alpha matters on macOS).
-fn icon() -> Result<Icon, String> {
-    const SIDE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-            let radius = (dx * dx + dy * dy).sqrt();
-            let on = (9.0..14.0).contains(&radius) || radius < 4.0;
-            rgba.extend_from_slice(&[0, 0, 0, if on { 255 } else { 0 }]);
-        }
-    }
-    Icon::from_rgba(rgba, SIDE, SIDE).map_err(|error| error.to_string())
 }

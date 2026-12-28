@@ -314,3 +314,9 @@ Append-only. Rules for entries:
 - Result: both always copy; with MCP off the link carries the port the app would use. Checked by the inspector's tests, not yet by the user.
 - Open: in local mode the link names the node but opens no page.
 - Research packaged as [Task 62](../../tasks/62-desktop-dev-mode.md) with the user's changes; phase 4 (comparing versions) waits for three answers.
+
+### Task 47 review before the merge — 2026-12-28
+
+- Assignment (user): review the desktop PR with the code-review skill, fix what is wrong; another icon for the menu bar.
+- Result: 20 findings, all real, 18 fixed. The heaviest: every `docker build` failed because the desktop spike is a workspace member that the image did not copy. The menu bar shows the FAgent mark in a frame instead of a ring.
+- Open: closing the window in macOS full screen may leave a black Space (to be tried by hand); whether the public viewer should tell visitors the server's exact version (user).
