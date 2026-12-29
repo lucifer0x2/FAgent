@@ -15,6 +15,9 @@ impl Resolver<'_> {
                         "Style aliases are not supported",
                     ));
                 }
+                if style.value["type"] == "solid" {
+                    super::paint::no_alias(&style.value["color"])?;
+                }
                 let entries = style.value.as_array().into_iter().flatten();
                 if entries.clone().any(|paint| paint.get("styleId").is_some()) {
                     return Err(StorageError::validation(

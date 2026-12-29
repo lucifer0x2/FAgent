@@ -589,3 +589,34 @@ fn a_shadow_of_a_text_takes_a_mode_and_is_always_behind() {
         "{message}"
     );
 }
+
+/// A style that is one color names no other, so that none can lead back to itself; not even one that is
+/// stored like that.
+#[test]
+fn a_style_does_not_need_itself() {
+    let solid = |color: Value| json!({"type":"solid","color":color,"opacity":0.5});
+    let named = |id: &str| json!({ "styleId": id });
+    let first = style("one", json!("#ffffff"));
+    for id in ["one", "two"] {
+        let (at, message) = refused(&[first.clone(), style(id, solid(named("one")))]);
+        assert_eq!(at, "style.value");
+        assert!(message.starts_with("Style aliases"), "{message}");
+    }
+    let speckled = json!({"type":"noise","colors":[named("one")]});
+    commit(&[first.clone(), style("two", speckled)]).unwrap();
+
+    let mut stored = project();
+    for (id, other) in [("one", "two"), ("two", "one"), ("self", "self")] {
+        let style = json!({"id":id,"name":id,"kind":"fill","value":solid(named(other))});
+        stored.styles.push(serde_json::from_value(style).unwrap());
+    }
+    for fill in [
+        named("one"),
+        solid(named("self")),
+        json!({"type":"noise","colors":[named("two")]}),
+    ] {
+        let mut candidate = Candidate::from_snapshot(&stored);
+        let write = merge("box", json!({ "fill": fill }));
+        assert!(candidate.apply(&write, &mut BTreeSet::new()).is_err());
+    }
+}

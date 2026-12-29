@@ -117,6 +117,8 @@ impl Resolver<'_> {
     pub(super) fn style_color(&self, style: &Style) -> Result<Value> {
         let kind = style.value.get("type").and_then(Value::as_str);
         if kind == Some("solid") {
+            // Its color is none of another style, which could lead back to this one without an end.
+            no_alias(&style.value["color"])?;
             let paint = self.resolve_paint(&style.value, "color")?;
             check_paint(&paint, "color")?;
             // Its opacity is in the alpha of that.
@@ -133,6 +135,17 @@ impl Resolver<'_> {
             return Err(StorageError::validation("color", &message));
         }
         self.resolve_value(&style.value, "color")
+    }
+}
+
+/// Fails for a color in a fill style that names a style.
+pub(super) fn no_alias(color: &Value) -> Result<()> {
+    match color.get("styleId") {
+        Some(_) => Err(StorageError::validation(
+            "style.value",
+            "Style aliases are not supported: the color of a solid paint in a style is a hex color or a color token",
+        )),
+        None => Ok(()),
     }
 }
 
