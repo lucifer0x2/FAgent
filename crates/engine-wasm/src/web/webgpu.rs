@@ -191,9 +191,14 @@ impl WebGpu {
         ImageSource::external_texture(id, TextureRegion::Full, true)
     }
 
-    /// Frees the texture bound to `id`.
+    /// Frees the texture bound to `id`, which no scene that is still to be presented may draw. Frames that were
+    /// submitted are finished with it.
     pub(crate) fn forget(&mut self, id: TextureId) {
-        self.bindings.remove(id);
+        let binding = self.bindings.remove(id);
+        if let Some(vello_gpu::TextureBinding::TextureView(view)) = binding {
+            // To drop it frees nothing in a browser before that collects its garbage.
+            view.texture().destroy();
+        }
     }
 
     /// Renders `scene` into the canvas's current texture and submits it.
