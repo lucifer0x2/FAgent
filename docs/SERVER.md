@@ -979,6 +979,7 @@ and is annotated read-only and idempotent. Another URI fails with `GUIDE_NOT_FOU
 | --- | --- |
 | `NO_REFLOW_INFORMATION` | Every node in the scoped frame uses `free`, explicitly or by default. `frameId` identifies the scope; `authoredSize` preserves the authored width/height, independent of the requested viewport; `message` explains that reflow information is absent and asks the agent to state assumptions or ask the user. |
 | `NO_REFLOW_INFORMATION`, `reason: "UNCHANGED_BOUNDS"` | A successful multi-viewport comparison found identical descendant bounds in a scope containing stacks. The message reports this observation without claiming that the scope is all-free. `frameId` and `authoredSize` have the same meaning. |
+| `MASK_IN_LAYOUT` | A row or column gives the masks in `nodeIds` (first 20 of `count`) a place beside what they mask. |
 | `EFFECT_HIDDEN` | The opaque fill of the boxes in `nodeIds` (first 20 of `count`) hides their backdrop effect. |
 
 The diagnostic examines the full frame scope at the read revision before depth,

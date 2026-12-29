@@ -437,6 +437,47 @@ fn what_is_masked_is_a_group() {
             }
         }
     }
+    // What blends in a node with a mask, and a bar in it, meet that node alone.
+    let fade = json!({"type":"linear","angle":90,"stops":[[0,"#000"],[1,"#0002"]]});
+    let inside = |look: Value| {
+        let ink = json!({"fill":"#38c5b0","blendMode":"multiply"});
+        let mut nodes = vec![node(
+            "layer",
+            Some("frame"),
+            "frame",
+            [10.0, 10.0, 130.0, 90.0],
+            look,
+        )];
+        let place = [30.0, 5.0, 70.0, 80.0];
+        nodes.extend(list("layer"));
+        nodes.push(node("ink", Some("layer"), "rectangle", place, ink));
+        let bar = json!({"fill":"#ffffff40","effects":[{"type":"backdrop-blur","radius":5}]});
+        nodes.push(node(
+            "bar",
+            Some("layer"),
+            "frame",
+            [10.0, 60.0, 130.0, 25.0],
+            bar,
+        ));
+        nodes
+    };
+    let below = cpu(&at(&ground, 1.0, false), SIZE);
+    let content = alone(&inside(json!({"clip":true})), 1.0);
+    let paint = node(
+        "paint",
+        Some("frame"),
+        "rectangle",
+        [10.0, 10.0, 130.0, 90.0],
+        json!({"fill":fade}),
+    );
+    let expected = put(&content, Some((&alone(&[paint], 1.0), alpha)), &below);
+    for direct in [false, true] {
+        let mut nodes = ground.to_vec();
+        nodes.extend(inside(json!({"clip":true,"mask":fade})));
+        let name = format!("masked-inside-{direct}");
+        let drawn = both(&name, &at(&nodes, 1.0, direct), SIZE, PARITY);
+        near(&name, &drawn, &expected, most(direct) + 2.0, 0);
+    }
     // The other way round: the masked node blends as a whole.
     let look = |mode: &str| {
         json!({"fill":"#f0a030","radius":9,"blendMode":mode,"clip":true,
@@ -463,6 +504,73 @@ fn what_is_masked_is_a_group() {
         let pairs = pixels(&below).into_iter().zip(pixels(&only_alone));
         let expected = pairs.map(|(b, s)| bytes(blend("difference", straight(b), straight(s))));
         near(&name, &drawn, &expected.collect::<Vec<_>>(), 4.0, 0);
+    }
+}
+
+/// A picture of a blur is made of more than what a mask leaves to be seen: of a layer whose children are
+/// larger than it, and of a mask much larger than what it masks.
+#[test]
+fn blurs_take_in_what_a_mask_hides() {
+    let soft = |radius: f64| json!([{"type":"blur","radius":radius}]);
+    let ground = [frame(json!({"fill":"#e8edf6"})), field("frame")];
+    let below = cpu(&at(&ground, 1.0, false), SIZE);
+    let place = [50.0, 30.0, 60.0, 50.0];
+    let layer = |look: Value| {
+        // One lies beside the box, and only what is blurred of it reaches in.
+        let part = |id: &str, bounds: [f64; 4]| {
+            let look = json!({"fill":"#d02060"});
+            node(id, Some("layer"), "rectangle", bounds, look)
+        };
+        vec![
+            node("layer", Some("frame"), "frame", place, look),
+            part("over", [70.0, 10.0, 12.0, 40.0]),
+            part("beside", [112.0, 20.0, 30.0, 80.0]),
+        ]
+    };
+    let blurred = json!({"effects":soft(6.0)});
+    let mut masked = blurred.clone();
+    masked["mask"] = json!("#000000b0");
+    let paint = node(
+        "p",
+        Some("frame"),
+        "rectangle",
+        place,
+        json!({"fill":"#000000b0"}),
+    );
+
+    let by = node(
+        "mask",
+        Some("frame"),
+        "rectangle",
+        [10.0, 10.0, 140.0, 100.0],
+        json!({"fill":"#000","radius":30,"effects":soft(8.0),"isMask":"alpha"}),
+    );
+    let small = node(
+        "small",
+        Some("frame"),
+        "rectangle",
+        [30.0, 0.0, 30.0, 50.0],
+        json!({"fill":"#2f49d1"}),
+    );
+    for (name, content, mask, all) in [
+        ("layer", layer(blurred), paint, layer(masked)),
+        (
+            "mask",
+            vec![small.clone()],
+            plain(by.clone()),
+            vec![by, small],
+        ),
+    ] {
+        let (content, mask) = (alone(&content, 1.0), alone(&[mask], 1.0));
+        let expected = put(&content, Some((&mask, alpha)), &below);
+        for direct in [false, true] {
+            let mut nodes = ground.to_vec();
+            nodes.extend(all.clone());
+            let name = format!("blurred-{name}-{direct}");
+            let drawn = both(&name, &at(&nodes, 1.0, direct), SIZE, PARITY);
+            // The pictures begin elsewhere, and so do their pixels.
+            near(&name, &drawn, &expected, most(direct) + 2.0, 0);
+        }
     }
 }
 

@@ -144,33 +144,6 @@ fn screen(index: usize, bars: Option<&str>) -> Vec<Value> {
             );
             return screen.operations;
         }
-        // The first card fades out.
-        Some("fade") => {
-            let first = first.expect("every screen has cards");
-            let made = |op: &&mut Value| op["id"] == *first;
-            let card = screen.operations.iter_mut().find(made).expect("made above");
-            card["props"]["mask"] =
-                json!({"type":"linear","stops":[[0.4,"#000000"],[1,"#00000000"]]});
-            return screen.operations;
-        }
-        // A picture and a line of text seen through a sibling: an opaque shape, or one that fades.
-        Some(kind @ ("shape" | "soft")) => {
-            let at = [24, height - 330, width - 48, 200];
-            let frame = screen.node(&root, "frame", at, json!({"layout":{"mode":"free"}}));
-            let faded = json!({"type":"linear","stops":[[0.4,"#000000"],[1,"#00000000"]]});
-            let fill = if kind == "soft" {
-                faded
-            } else {
-                json!("#000000")
-            };
-            let place = [0, 0, 340, 200];
-            let mask = json!({"fill":fill,"radius":100,"isMask":true});
-            screen.node(&frame, "rectangle", place, mask);
-            let sky = json!({"type":"linear","angle":120,"stops":[[0,"#ffd36b"],[1,"#1d3f8f"]]});
-            screen.node(&frame, "rectangle", place, json!({"fill":sky}));
-            screen.text(&frame, [40, 80, 260, 40], 28, "#ffffff", "Seen through it");
-            return screen.operations;
-        }
         Some("plain") => json!({"fill":"#ffffff99"}),
         Some("blur") => json!({"fill":"#ffffff99","effects":blur}),
         Some("blend") => multiply("#ffe08099"),

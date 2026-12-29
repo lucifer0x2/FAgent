@@ -119,10 +119,8 @@ fn siblings_are_in_a_group_behind_the_node_that_masks_them() {
         "there is nothing to blend a mask with"
     );
     // The clip of the frame is around all of it: what is masked is a group, so nothing opens it.
-    let clip = first[0]
-        .ancestors()
-        .filter(|n| n.has_attribute("clip-path"));
-    assert_eq!(clip.count(), 1);
+    let clips = doc.descendants().filter(|n| n.has_attribute("clip-path"));
+    assert_eq!(clips.count(), 1);
 
     // With nothing after it, a mask leaves nothing.
     nodes.truncate(3);

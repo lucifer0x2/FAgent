@@ -513,3 +513,33 @@ override and in components. Names in other spellings and Figma's own (`Plus dark
   with all below it 8.0 and 8.9, of which 3 ms are the GPU's, as the screen is one layer; with a badge that blends with a card 6.7 and 7.5.
 - **Bytes.** Engine WASM (brotli q11) 1,470,162 → 1,495,211 B, + 25.0 KB; raw 6,584,222 → 6,714,270 B. Scene module 749,920 → 756,132 B.
   `effects.md` 3,950 → 4,386 B of 6,000, `props.md` 8,544 → 8,655 of 9,000, `tools/list` 32,225 of 32,768.
+
+### P7 Masks and image adjustments (rows 11, 17; 2026-12-29)
+
+`"mask":{"type":"linear","stops":[[0.8,"#000"],[1,"#0000"]]}` on every layer, `"isMask":true` or `"luminance"` on a layer that masks its
+later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and in `image` paints. As value, with tokens, as override and in components.
+
+- **Masks.** `paint-vello/src/mask.rs` explains them. A mask and the siblings behind it are one entry of `Prepared::children`, at the index of
+  the mask, so culling, stand-ins, child groups, pictures and plans need nothing of their own; `Prepared::below` and `before` say what is in a
+  node, and `encode/masked.rs` has the `DestIn` layer. A node with a `mask` is in `blend::isolates`. An opaque box masks as a clip layer.
+- **Luminance** without a picture where that is the same: a single fill, also a gradient, is drawn in white with its luminance as alpha, and what is white
+  all over by its alpha. Other masks are made pictures of 2 pixels per px, soft along their edges beyond 200 %.
+- **Decided.** A hidden mask is none, also for the mask before it; Figma's help does not say, and it could not be tried in Figma. A mask without its image is its
+  placeholder's box and hides nothing there. A `mask` ends at the corners of its box, as in CSS, not only at its sides. `"none"` takes away
+  the mask of a component.
+- **Left the contract.** Child groups work with masks. `MASK_IN_LAYOUT` is said by `get_design_context`, beside `EFFECT_HIDDEN`. In the preview browsers
+  draw no HTML in an SVG `<mask>`: the boxes of a mask are paths there, without inset shadows, and its own states and animations do not play.
+- **Adjusted images** are images of their own, named by asset and sliders (`fagent_layout::image_key`), changed once after decoding. The
+  engine keeps the pixels of every image in WASM already, so nothing special was needed there; values that no frame has any more are
+  dropped. Formulas: `layout/src/model/adjust.rs`, their own, as Figma publishes none. `fixtures/adjust.json` holds Rust and the preview together.
+- **Accuracy.** Content × mask, drawn apart: at most 2.4/255 layered and 3.1 with `direct`; `vello_cpu` and `vello_gpu` within 5/255. 6,000 random designs with masks,
+  `direct` against layered: at most 5/255. Export bands: 1/255 in 2 pixels. In Chromium WebGPU and WebGL2 alike to the bit, `vello_cpu` within
+  8/255. Adjusted pixels are the same to the bit in exports and as the desktop decodes them; preview and SVG files within 2/255, 3 on a few
+  translucent pixels. PNG, SVG file and preview: `web/tests/mask-smoke.mjs`, `adjust-smoke.mjs`.
+- **Without the new keys** 600 random designs, four ways each, give the same calls to Vello and the same counts as before, and 400 scenes the same
+  bytes and `sourceSceneKey`.
+- **Speed** (M3 Pro). `pan_bench --sheet cards|fade|shape|soft --zoom 1`: 200 cards that fill a 4K board, plain, fading, or each behind an opaque or a fading
+  sibling. Best of six rounds in turns, load 3 to 6: panning 2.3, 2.8, 3.7 and 2.6 ms per frame, less apart than the rounds are; a whole
+  redraw 4.5, 6.6, 7.2 and 7.3 ms, of which 1 to 2 more are the GPU's.
+- **Bytes.** Engine WASM (brotli q11) 1,494,286 → 1,520,009 B, + 25.7 KB, half of it for masks; raw 6,714,078 → 6,847,962 B. Scene module 756,013 → 760,567 B.
+  `effects.md` 4,386 → 4,782 B of 6,000, `props.md` 8,655 → 8,683 of 9,000, `instances.md` 3,917 of 4,000, `tools/list` as before.

@@ -1,6 +1,6 @@
 // One design in all three pictures: the server's PNG, drawn by Vello, against its SVG file and the
 // HTML preview in a real Chromium, at rest and hovered. Requires target/debug/fagent-server and
-// web/dist. `KEEP=<folder>` writes the pictures there.
+// web/dist. `KEEP=<folder>` writes the pictures there, and the hovered scene.
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -137,6 +137,7 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
     if (folder)
       for (const [kind, picture] of Object.entries({ ...pictures, vello: png, hover }))
         await writeFile(join(folder, `${name}-${kind}.png`), picture);
+    if (folder) await writeFile(join(folder, `${name}-scene.json`), JSON.stringify(job.scene));
 
     const failures = [];
     const check = (picture, found, wanted, list) => {
