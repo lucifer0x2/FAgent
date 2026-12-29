@@ -10,6 +10,9 @@ mod elements;
 mod geometry;
 mod image_meta;
 mod markup;
+mod mask;
+#[cfg(test)]
+mod mask_tests;
 mod paint;
 mod stops;
 #[cfg(test)]
@@ -23,7 +26,7 @@ mod vector_tests;
 use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
-    BlendMode, Effect, Fill, Paint, SceneDecoration, SceneVector, Tags, TextStroke,
+    BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags, TextStroke,
 };
 use geometry::{shape, Radius};
 pub use image_meta::Image;
@@ -59,6 +62,8 @@ struct Node {
     effects: Vec<Effect>,
     #[serde(default)]
     blend_mode: BlendMode,
+    mask: Option<Paint>,
+    is_mask: Option<MaskKind>,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
@@ -82,6 +87,11 @@ impl Node {
             Effect::Blur { radius } if *radius > 0.0 => Some(f64::from(*radius)),
             _ => None,
         })
+    }
+
+    /// How it masks the siblings after it, when it does.
+    fn masks(&self) -> Option<MaskKind> {
+        self.is_mask.filter(|_| !self.hidden)
     }
 }
 
@@ -165,6 +175,7 @@ pub fn scene_to_svg(
     let alone = root.vector.as_ref();
     let alone = alone.and_then(|vector| vector::in_its_units(vector, root.bounds));
     let (picture, unit) = alone.unwrap_or((root.bounds, 1.0));
+    let blur = nodes.iter().filter_map(Node::blur).fold(0.0, f64::max);
     let mut writer = Writer {
         fonts: fonts.iter().map(|f| (f.id.as_str(), f)).collect(),
         children,
@@ -175,6 +186,7 @@ pub fn scene_to_svg(
         open: Vec::new(),
         picture,
         unit,
+        reach: 3.0 * blur * unit,
         has_text: false,
         depth: nodes.len(),
     };
@@ -199,6 +211,8 @@ struct Writer<'a> {
     picture: Bounds,
     /// Units of the file for one px.
     unit: f64,
+    /// How far from what it shows something may be and still be seen, for a blur.
+    reach: f64,
     has_text: bool,
     depth: usize,
 }
@@ -219,6 +233,7 @@ impl Writer<'_> {
         let fills = usize::from(node.fill != "transparent") + node.extra_fills.len();
         let blur = node.blur();
         let group = blur.is_some()
+            || node.mask.is_some()
             || node.opacity < 1.0
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
                     || fills > 1
@@ -228,9 +243,9 @@ impl Writer<'_> {
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
         }
-        // Blending ends at the root, which has nothing behind it.
-        let mode = match depth {
-            0 => BlendMode::Normal,
+        // Blending ends at the root, which has nothing behind it, and neither has a mask.
+        let mode = match (depth, node.masks()) {
+            (0, _) | (_, Some(_)) => BlendMode::Normal,
             _ => node.blend_mode,
         };
         if group || !mode.is_normal() {
@@ -238,10 +253,14 @@ impl Writer<'_> {
             let around = std::mem::take(&mut self.open);
             let mut content = String::new();
             let filter = blur.map(|radius| self.blur_filter(&mut content, radius));
+            let mask = self.paint_mask(&mut content, node, depth)?;
             if group {
                 content.push_str("<g");
-                if let Some(id) = &filter {
-                    let _ = write!(content, " filter=\"url(#{id})\"");
+                // In the order in which a browser applies them, whatever that of the attributes is.
+                for (attribute, id) in [("filter", &filter), ("mask", &mask)] {
+                    if let Some(id) = id {
+                        let _ = write!(content, " {attribute}=\"url(#{id})\"");
+                    }
                 }
                 if node.opacity < 1.0 {
                     let _ = write!(content, " opacity=\"{}\"", num(node.opacity));
@@ -299,18 +318,18 @@ impl Writer<'_> {
             return Ok(());
         };
         if !node.clip {
-            return self.children(out, &children, depth + 1);
+            return self.masked_children(out, &children, depth + 1);
         }
         let clip = self.clip_path(out, node.bounds, node.radius);
         if self.blends.opens(node) {
             self.open.push(clip);
-            self.children(out, &children, depth + 1)?;
+            self.masked_children(out, &children, depth + 1)?;
             self.open.pop();
             return Ok(());
         }
         let around = std::mem::take(&mut self.open);
         let mut content = format!("<g clip-path=\"url(#{clip})\">");
-        self.children(&mut content, &children, depth + 1)?;
+        self.masked_children(&mut content, &children, depth + 1)?;
         content.push_str("</g>");
         self.open = around;
         self.part(out, BlendMode::Normal, &content);

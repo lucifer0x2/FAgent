@@ -153,6 +153,13 @@ pub(crate) fn build(
                 true => BlendMode::Normal,
                 false => p.blend_mode.unwrap_or_default(),
             },
+            mask: (p.mask.clone())
+                .filter(|mask| !mask.is_none())
+                .map(Box::new),
+            is_mask: p
+                .is_mask
+                .filter(|_| idx != root_idx)
+                .and_then(|mask| mask.0),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,

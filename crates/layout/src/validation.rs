@@ -66,6 +66,12 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if n.kind == "page" && p.blend_mode.is_some() {
             return Err(err("A page has no blend mode"));
         }
+        if n.kind == "page" && (p.mask.is_some() || p.is_mask.is_some()) {
+            return Err(err("A page has no mask and is none"));
+        }
+        if let Some(mask) = p.mask.as_ref().filter(|mask| !mask.is_none()) {
+            mask.check()?;
+        }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {
             match d {

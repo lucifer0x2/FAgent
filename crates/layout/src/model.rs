@@ -3,6 +3,7 @@ mod blend;
 mod decoration;
 mod effects;
 mod layout;
+mod mask;
 mod paint;
 mod shadow;
 mod stroke;
@@ -16,6 +17,7 @@ pub use effects::{
     Effect, MAX_BACKDROPS, MAX_BLUR, backdrops_beyond_limit, shown_effects, valid_effects,
 };
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
+pub use mask::{IsMask, MaskKind, luminance};
 pub use paint::{Fill, Fills, Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
 pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
@@ -135,6 +137,11 @@ pub struct Props {
     /// `normal` is as good as none, also for the scene's key.
     #[serde(default, skip_serializing_if = "none_or_normal")]
     pub blend_mode: Option<BlendMode>,
+    /// `"none"` is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "mask::no_mask")]
+    pub mask: Option<Paint>,
+    #[serde(default, skip_serializing_if = "IsMask::is_none")]
+    pub is_mask: Option<IsMask>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeProp>,
@@ -237,6 +244,14 @@ pub struct SceneNode {
     /// HTML preview). Omitted when normal and on the root: there is nothing behind that.
     #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
     pub blend_mode: BlendMode,
+    /// The node with everything in it is seen through the alpha of this paint, over its box, and not at
+    /// all beside that (Vello, SVG and the HTML preview).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<Box<Paint>>,
+    /// The node is not drawn: its later siblings, up to the next mask, are one group seen through it
+    /// (Vello, SVG and the HTML preview). Omitted on the root, which has no siblings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_mask: Option<MaskKind>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,
@@ -271,7 +286,10 @@ impl SceneNode {
         let fills = self.fills().chain(vector).map(|(paint, _)| paint);
         let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
         let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
-        let paints = fills.chain(strokes).chain(outline);
+        let paints = fills
+            .chain(strokes)
+            .chain(outline)
+            .chain(self.mask.as_deref());
         paints.filter_map(Paint::asset_id)
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.

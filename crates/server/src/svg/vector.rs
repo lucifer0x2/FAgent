@@ -39,6 +39,20 @@ pub(super) fn in_its_units(vector: &SceneVector, bounds: Bounds) -> Option<(Boun
     Some((bounds, unit))
 }
 
+/// The transform from scene px to the units of the paths in the box `bounds`.
+pub(super) fn units(vector: &SceneVector, bounds: Bounds) -> Option<String> {
+    let Bounds {
+        x,
+        y,
+        width,
+        height,
+    } = bounds;
+    let at = vector
+        .view()?
+        .place(Rect::new(x, y, x + width, y + height))?;
+    Some(matrix(at.inverse()))
+}
+
 /// The digits that make it this `f32`, not those of the `f64` next to it.
 fn short(value: f32) -> f64 {
     value.to_string().parse().unwrap_or(value.into())

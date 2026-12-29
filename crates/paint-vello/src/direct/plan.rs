@@ -186,6 +186,43 @@ impl Walk<'_> {
             parts.push(Part::filled(Rect::new(x0, y0, x1, y1), 0.0, alpha));
             return;
         }
+        if let Some(run) = prepared.masks.run(i) {
+            self.masked(i, run, alpha, depth, parts);
+            return;
+        }
+        self.itself(i, alpha, depth, parts);
+    }
+
+    /// The siblings `run`, seen through node `i`: one part in a layer, which is off by what is off in them
+    /// and in the mask.
+    fn masked(&mut self, i: usize, run: &[usize], alpha: f64, depth: usize, parts: &mut Vec<Part>) {
+        let open = self.enter(true);
+        let mut own = Vec::new();
+        for &k in run {
+            self.node(k, 1.0, depth + 1, &mut own);
+        }
+        let mut error = self.settle(&own);
+        own.clear();
+        if !self
+            .prepared
+            .masks
+            .is_clip(i, &self.nodes[i], self.prepared)
+        {
+            self.itself(i, 1.0, depth, &mut own);
+            error += self.settle(&own);
+        }
+        self.open = open;
+        let area = self.prepared.extents[i];
+        if !is_empty(area) {
+            let layer = Part::solid(area, 0.999 * alpha).uneven();
+            parts.push(Part { error, ..layer });
+        }
+    }
+
+    /// What node `i` with all that is in it draws.
+    fn itself(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
+        let (nodes, prepared) = (self.nodes, self.prepared);
+        let n = &nodes[i];
         let start = parts.len();
         let all = alpha * f64::from(n.opacity);
         let (lookup, detail) = (prepared.cached(i, n), self.band.detail());
@@ -207,8 +244,8 @@ impl Walk<'_> {
             self.open = open;
             self.layer(parts, start, all);
         }
-        // How strong something is that blends cannot be told from its alpha.
-        if effect || prepared.blends.mode(i).is_some() {
+        // How strong something is that blends or is masked cannot be told from its alpha.
+        if effect || n.mask.is_some() || prepared.blends.mode(i).is_some() {
             for layer in &mut parts[start..] {
                 *layer = Part {
                     area: prepared.extents[i],

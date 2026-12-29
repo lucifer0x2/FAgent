@@ -26,16 +26,28 @@ impl<'a> Blends<'a> {
     /// `nodes` in the order of a scene: a parent comes before its children.
     pub fn new(nodes: &'a [Node]) -> Self {
         let mut found = Self::default();
+        // What masks its siblings, and what of them it masks, is a group for the parent.
+        let mut masking: HashSet<&str> = HashSet::new();
+        let mut masked: HashSet<&str> = HashSet::new();
+        for node in nodes {
+            let parent = node.parent_id.as_deref().unwrap_or_default();
+            if node.masks().is_some() {
+                masking.insert(parent);
+            }
+            if masking.contains(parent) {
+                masked.insert(&node.id);
+            }
+        }
         for node in nodes.iter().rev().filter(|node| !node.hidden) {
             let id = node.id.as_str();
             let own = fills(node).any(|mode| !mode.is_normal());
             if own || found.open.contains(id) {
                 found.holding.insert(id);
             }
-            let group = node.opacity < 1.0 || node.blur().is_some();
+            let group = node.opacity < 1.0 || node.blur().is_some() || node.mask.is_some();
             let within = found.holding.contains(id) && !group;
             // There is nothing behind the root.
-            if let Some(parent) = &node.parent_id {
+            if let Some(parent) = node.parent_id.as_ref().filter(|_| !masked.contains(id)) {
                 if !node.blend_mode.is_normal() || within {
                     found.reaching.insert(id);
                     found.open.insert(parent);

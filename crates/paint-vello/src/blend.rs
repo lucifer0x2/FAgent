@@ -50,9 +50,10 @@ pub(crate) fn layer_mode(mode: BlendMode) -> Option<peniko::BlendMode> {
 
 /// Whether `n` is a group: what is in it only meets what is in it, for blend modes and for effects on
 /// what is behind a node, as in CSS. Whatever makes a node one picture that is not just put over what
-/// is there belongs here. A root frame is a group as well.
+/// is there belongs here. A root frame is a group as well, and so are siblings behind a mask
+/// ([`crate::mask`]).
 pub(crate) fn isolates(n: &SceneNode) -> bool {
-    n.opacity < 1.0 || n.layer_effect().is_some() || !n.blend_mode.is_normal()
+    n.opacity < 1.0 || n.layer_effect().is_some() || !n.blend_mode.is_normal() || n.mask.is_some()
 }
 
 /// How small a subtree has to be to be drawn as its stand-in, which blends with nothing.
@@ -137,7 +138,7 @@ impl Blends {
             if !done && !seen[i] {
                 seen[i] = true;
                 stack.push((i, true));
-                stack.extend(prepared.children[i].iter().map(|&c| (c, false)));
+                stack.extend(prepared.below(i).map(|c| (c, false)));
             }
             if !done {
                 continue;
@@ -146,10 +147,11 @@ impl Blends {
             let vector = prepared.vectors.get(i);
             let (own, base) = own(n, lookup.get(), vector);
             let size = prepared.lod.longest(i);
-            let kids = prepared.children[i].iter();
-            let kids = kids.filter(|&&k| lod::paints(&nodes[k]));
-            let deep = kids
-                .clone()
+            let is_there = |&&k: &&usize| lod::paints(&nodes[k]);
+            let kids = prepared.children[i].iter().filter(is_there);
+            let run = prepared.masks.run(i);
+            let masked = run.unwrap_or_default().iter().filter(is_there);
+            let deep = (kids.clone().chain(masked))
                 .any(|&k| marks[k].deep || blends(&nodes[k], &marks[k]));
             let inner = kids.map(|&k| marks[k].reach).fold(0.0, f32::max);
             let shadows = n.shadow.iter().filter(|s| !s.inset).chain(&n.text_shadow);
@@ -159,14 +161,18 @@ impl Blends {
                 if through { size } else { 0.0 },
                 if seals { 0.0 } else { inner },
             );
-            let group = isolates(n);
+            // What masks others is painted on nothing, and they are a group.
+            let group = isolates(n) || run.is_some();
             marks[i] = Mark {
-                mode: n.blend_mode,
+                mode: match run {
+                    Some(_) => BlendMode::Normal,
+                    None => n.blend_mode,
+                },
                 own,
                 base,
                 inner,
                 through,
-                reach: match (n.blend_mode.is_normal(), group) {
+                reach: match (n.blend_mode.is_normal() || run.is_some(), group) {
                     (false, _) => size,
                     (true, true) => 0.0,
                     (true, false) => through,

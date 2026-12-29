@@ -5,7 +5,7 @@ use crate::effects::{Item, Recipe};
 use crate::encode::{EncodeOptions, Encoder};
 use crate::prepared::Prepared;
 use crate::resources::{pixmap_source, Resources};
-use fagent_layout::SceneNode;
+use fagent_layout::{luminance, SceneNode};
 use std::sync::Arc;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Rect};
@@ -135,11 +135,14 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
     ) -> Option<(Vec<u8>, (u32, u32), Rect)> {
-        let (Recipe::Blur(sigma) | Recipe::BackdropBlur(sigma)) = item.recipe;
+        let sigma = match item.recipe {
+            Recipe::Blur(sigma) | Recipe::BackdropBlur(sigma) => sigma,
+            Recipe::Luminance => return self.luminance(nodes, resources, item),
+        };
         let mut from = item.source();
         if !item.recipe.is_backdrop() {
             // Nothing is around the layer.
-            from = from.intersect(self.extents[item.node]);
+            from = from.intersect(self.painted(item.node));
         }
         let scale = scale(from, FINENESS / sigma);
         let from = Canvas::over(from, scale);
@@ -193,6 +196,38 @@ impl Prepared {
             fill(&mut rgba, fills);
         }
         Some((rgba, size, area))
+    }
+
+    /// [`Prepared::picture`] of a mask, whose alpha is its luminance: as sharp as a picture can be.
+    fn luminance(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        item: &Item,
+    ) -> Option<(Vec<u8>, (u32, u32), Rect)> {
+        let from = item.source();
+        let scale = scale(from, FINEST);
+        // Its pixels are those of the frame where that is drawn at the same scale.
+        let whole = |v: f64| (v * scale).floor() / scale;
+        let canvas = Canvas::over(
+            Rect::new(whole(from.x0), whole(from.y0), from.x1, from.y1),
+            scale,
+        );
+        resources.picture_begins(scale);
+        let mut context = canvas.context();
+        let options = EncodeOptions {
+            viewport: Some(canvas.device()),
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::new(nodes, self, resources, canvas.camera(), options);
+        encoder.on_cpu = true;
+        encoder.picture_of(&mut context, item);
+        let mut rgba = canvas.pixels(context);
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let [r, g, b, _] = pixel.map(f32::from);
+            *pixel = [0, 0, 0, luminance([r, g, b]).round() as u8];
+        }
+        canvas.cut(&rgba, item.display)
     }
 }
 

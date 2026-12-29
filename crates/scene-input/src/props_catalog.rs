@@ -163,6 +163,8 @@ pub const PROPS: &[PropSpec] = &[
     prop("shadow", PropScope::Shadowed, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false,blendMode?,showBehind?}; first layer on top; numbers or tokens, limits in effects.md. On text up to 4 of its glyphs; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "elevation", "textShadow", "text-shadow"]),
     prop("effects", Layer, false, "list of {type, …}, one of each type, [] none", &["filter", "backdropFilter", "backdrop-filter", "blur", "layerBlur", "backdropBlur", "backgroundBlur", "glass"]),
     prop("blendMode", Layer, false, "as CSS `mix-blend-mode`: `normal` to `luminosity`, `plus-lighter`", &["mixBlendMode", "mix-blend-mode", "blend", "blending", "layerBlendMode", "compositing"]),
+    prop("mask", Layer, false, "a paint as in fill; the layer shows where that is opaque, in its box (effects.md)", &["maskImage", "mask-image", "fade", "alphaMask", "opacityMask"]),
+    prop("isMask", Layer, false, "true or \"luminance\": not drawn, later siblings show through it (effects.md)", &["maskType", "clipPath", "clip-path", "maskLayer", "clippingMask"]),
     prop("path", Vector, true, "SVG path data, or a list of 1..64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first; a paint left out is the node's, \"none\" draws nothing", &["d", "paths", "pathData", "svg", "svgPath"]),
     prop("viewBox", Vector, false, "[width, height] or [x, y, width, height]; default [24, 24]; shown whole and centered; unset width/height follow it", &["view_box", "view-box"]),
     prop("fillRule", Vector, false, "nonzero (default) or evenodd", &["fill-rule", "fill_rule", "clipRule", "windingRule"]),

@@ -24,6 +24,9 @@ const CANVAS: &[(&str, &str)] = &[
     ("decoration/color", "textDecoration"),
     ("lines/gaps", "textDecoration"),
     ("blendMode", "blendMode"),
+    ("mask", "mask"),
+    // It draws the mask like any other node, and all of what that masks.
+    ("isMask", "isMask"),
 ];
 
 /// Whether `node` has what `field` names. A gradient is no news to that painter, but it fills boxes
@@ -56,8 +59,9 @@ pub fn left_out_by_canvas(scene: &Value) -> impl Iterator<Item = (&'static str, 
         let nodes = scene["nodes"].as_array().into_iter().flatten();
         let fields = || CANVAS.iter().filter(|(_, of)| *of == property);
         let left_out = |n: &Value| fields().any(|(field, _)| has(n, field));
-        // Of a vector it draws nothing at all, which has a code of its own.
-        let ids = nodes.filter(|n| n["hidden"] != true && n["kind"] != "vector");
+        // Of a vector it draws nothing at all, which has a code of its own. What that masks it draws.
+        let drawn = |n: &&Value| n["kind"] != "vector" || property == "isMask";
+        let ids = nodes.filter(|n| n["hidden"] != true).filter(drawn);
         let ids = ids.filter(|n| left_out(n));
         let ids: Vec<&Value> = ids.map(|n| &n["id"]).collect();
         (!ids.is_empty()).then_some((property, ids))
@@ -161,6 +165,23 @@ mod tests {
         assert_eq!(
             json!(found),
             json!([["shadow", ["c", "d"]], ["blendMode", ["a", "d"]]])
+        );
+    }
+
+    #[test]
+    fn masks_are_named_and_a_vector_that_masks_as_well() {
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            {"id":"a","mask":{"type":"linear"}},
+            {"id":"b","isMask":"alpha"},
+            {"id":"c","kind":"vector","mask":"#000","isMask":"luminance"},
+            {"id":"d","isMask":"alpha","hidden":true},
+        ]});
+        report_canvas(&mut scene);
+        let found = scene["diagnostics"].as_array().unwrap().iter();
+        let found: Vec<_> = found.map(|d| (&d["property"], &d["nodeIds"])).collect();
+        assert_eq!(
+            json!(found),
+            json!([["mask", ["a"]], ["isMask", ["b", "c"]]])
         );
     }
 

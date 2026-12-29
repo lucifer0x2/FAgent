@@ -8,6 +8,7 @@ mod blur;
 mod corners;
 mod css_blending;
 mod fills;
+mod masks;
 mod means;
 mod paints;
 mod soft;

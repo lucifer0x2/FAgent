@@ -21,6 +21,7 @@ mod image;
 mod lines;
 mod lod;
 mod made;
+mod mask;
 mod missing;
 mod outlines;
 mod paint;
@@ -78,6 +79,8 @@ mod lod_edge_tests;
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod made_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod mask_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod nesting_tests;
 #[cfg(all(test, feature = "cpu"))]

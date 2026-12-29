@@ -87,6 +87,18 @@ const LOOKS: &[Look] = &[
         check: |v, _| super::blend::blend_mode(v, "blendMode"),
         states: true,
     },
+    Look {
+        key: "mask",
+        resolve: |r, v, _| r.resolve_mask(v),
+        check: |v, _| super::mask::mask(v),
+        states: false,
+    },
+    Look {
+        key: "isMask",
+        resolve: |_, _, _| Ok(()),
+        check: |v, _| super::mask::is_mask(v),
+        states: false,
+    },
 ];
 
 /// The row of `key`, when it is about paint alone.

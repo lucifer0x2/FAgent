@@ -284,6 +284,7 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     if !valid_effects(&n.effects, &n.kind) {
         return Err(invalid());
     }
+    n.mask.as_deref().map_or(Ok(()), paint::check)?;
     // Text has one fill until a scene can say how several share its glyphs. A box without a bottom one
     // that every painter knows has it among the others.
     let bottom = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent");

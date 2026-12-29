@@ -1,7 +1,7 @@
 //! Effects while encoding: where their pictures are drawn, and what goes into the pictures
 //! ([`crate::made`]), which is what the encoder draws up to a node, or of it.
 use super::Encoder;
-use crate::effects::{ends_within, Item};
+use crate::effects::{ends_within, Item, Recipe};
 use crate::geometry;
 use crate::made::Picture;
 use crate::painter::Painter;
@@ -57,6 +57,24 @@ impl Encoder<'_> {
         true
     }
 
+    /// Draws the luminance of mask `i` as alpha; false when its own alpha has to do, because it needs no
+    /// picture or that is still to be made.
+    pub(super) fn with_luminance<P: Painter>(&self, p: &mut P, i: usize) -> bool {
+        let effects = &self.prepared.effects;
+        let Some(item) = effects.mask(i) else {
+            return false;
+        };
+        let Some(picture) = effects.made.get(item) else {
+            return false;
+        };
+        let (paint, at) = picture.paint(1.0, self.on_cpu);
+        p.set_paint(paint);
+        p.set_paint_transform(at);
+        p.fill_rect(&effects.items[item].display);
+        p.reset_paint_transform();
+        true
+    }
+
     /// Draws what is behind node `i` into its shape, if it has an effect on that. True when its
     /// fills are drawn with it.
     pub(super) fn backdrop<P: Painter>(
@@ -99,6 +117,11 @@ impl Encoder<'_> {
             self.behind(p, &item.path[item.group..], item.group);
             return;
         }
+        if item.recipe == Recipe::Luminance {
+            let opacity = self.nodes[item.node].opacity;
+            self.itself(p, item.node, opacity, item.path.len() - 1);
+            return;
+        }
         self.pictured = Some(item.node);
         let prepared = self.prepared;
         let lookup = prepared.cached(item.node, &self.nodes[item.node]);
@@ -113,6 +136,14 @@ impl Encoder<'_> {
             return;
         };
         let (nodes, prepared) = (self.nodes, self.prepared);
+        if prepared.masks(i, next) {
+            // The group begins with what is seen through the mask.
+            for k in prepared.before(i, next) {
+                self.draw(p, k, 1.0, depth + 1);
+            }
+            self.behind(p, &path[1..], depth + 1);
+            return;
+        }
         let n = &nodes[i];
         let lookup = prepared.cached(i, n);
         let (mut c, corners) = (lookup.get(), OnceLock::new());
@@ -124,8 +155,7 @@ impl Encoder<'_> {
             c = c.shaped(&corners);
         }
         let before = |e: &mut Self, p: &mut P| {
-            let kids = prepared.children[i].iter();
-            for &k in kids.take_while(|&&k| k != next) {
+            for k in prepared.before(i, next) {
                 e.draw(p, k, 1.0, depth + 1);
             }
             e.behind(p, &path[1..], depth + 1);
