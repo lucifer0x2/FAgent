@@ -213,7 +213,8 @@ The user chose (in chat): **default `chromium` via a build variable**, the nativ
 (kept as is). The differences of `vello` from Chrome were accepted (text up to ~6.6%, 44/75 cases without text).
 Phase 5 skipped (section above).
 
-- `FAGENT_RENDER_BACKEND=chromium|vello` (default `chromium`) is read at build time by `scripts/app.mjs`
+- `FAGENT_RENDER_BACKEND=chromium|vello` (default `chromium` until
+  [2026-12-28](#phase-4-step-1--vello-by-default-2026-12-28)) is read at build time by `scripts/app.mjs`
   (`npm run build`, `build:release`), `scripts/native/build-release.sh` and the `Dockerfile` (ARG, passed by
   `compose.yaml`); the server embeds it as the default (`RenderBackend::BUILD_DEFAULT`, `option_env!`), and
   `RENDER_BACKEND` / `--render-backend` still override it. `vello` does not build `renderer/dist` or `layout-step` and
@@ -239,6 +240,39 @@ Not checked: `docker build` (both ARG values; needs pulling images), a real `bui
 `release-smoke.sh` on a `vello` release (needs a separate PostgreSQL runtime); the k8s probe (`deploy/kubernetes`) still
 uses `node`, which only suits the default `chromium` image.
 
+### Phase 4 step 1 — `vello` by default (2026-12-28)
+
+The user approved `vello` as the default of Docker, Compose and dev builds, because a `chromium` PNG
+leaves out the vectors of [Task 61](../tasks/61-vector-node.md). `FAGENT_RENDER_BACKEND=chromium` still
+builds the other one; nothing was removed. Compared first, on an Apple M3 Pro with Chromium 156.0.8078.4:
+
+**Single features** (`run.mjs --vello --without-inter`): 44 PASS, 31 FAIL, 8 text reviews and 7/7 probes
+rejected, as on 2026-11-17. The largest share of every group is that of the
+[table above](#parity-by-feature-group) to within 0.01 points (text 6.63 % and 6.07 % over white).
+
+**Whole frames** (`board.mjs`): 8.34 % of the pixels of the 12-frame board are off by more than 8/255, from
+6.25 % (frame 3) to 10.26 % (frame 6, the worst), at most by 169.
+
+| Topmost node | Covers | Off, of all pixels | Off, of what it covers |
+| --- | ---: | ---: | ---: |
+| Image | 5.70 % | 4.83 % | 84.72 % |
+| Text | 20.90 % | 3.37 % | 16.11 % |
+| Frame (with shadows and borders) | 60.07 % | 0.07 % | 0.12 % |
+| Rectangle | 13.33 % | 0.07 % | 0.53 % |
+
+- *Images.* The board's only image is a test pattern of 2 px stripes, drawn at less than half its size.
+  Both backends turn it into moiré, each into another one. A screenshot of the viewer instead is
+  equal at 100 %, 0.04 % off at 75 %, 0.00 % at 50 %, 1.80 % at 33 % and 5.17 % at 20 % of its size: only
+  images scaled down a lot look different, because neither backend averages all the pixels it skips.
+- *Text* has the same lines at the same places with softer or lighter edges, as accepted on 2026-11-17.
+- Everything else, shadows and borders included, is practically equal.
+
+Not checked, because the machine has no Docker or Kubernetes: `docker build` with either value,
+`docker/smoke.mjs` against the images, and the `bash` probes in a cluster. The probes ran against a local
+server and against ones that refuse, fail or do not answer (`web/tests/deploy-config.test.mjs`). In place of
+the images, both release builds ran in a workspace that holds what the image holds: `docker/smoke.mjs` 7/7 and
+all three probes, `vello` without `node` on the PATH.
+
 ### Re-run
 
 ```sh
@@ -249,6 +283,7 @@ FAGENT_LAYOUT_BIN=$PWD/target/release/layout-step cargo test -p fagent-paint-vel
 # fagent-server native tests now always run on vello (FAGENT_TEST_NATIVE_BACKEND was removed)
 cargo test -p fagent-paint-vello --features export
 node spikes/native-paint-parity/run.mjs --vello --without-inter        # the tiny-skia column was removed
+node spikes/native-paint-parity/board.mjs                # whole frames; needs renderer/dist as well
 node spikes/vello-gpu/build.mjs --profile speed          # needs wasm-bindgen 0.2.129 (WASM_BINDGEN)
 node spikes/vello-gpu/parity.mjs --gpu
 node spikes/vello-gpu/export-bench.mjs --backends chromium,vello --starts 3 --warm 2 --breakdown

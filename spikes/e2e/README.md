@@ -65,4 +65,4 @@ counters. `run.mjs` only calls it and records `liveWorkspace` evidence. See
 starts its own temporary server, exports one text-free frame (fills, clipped group
 with opacity, cropped rounded image) as 1x PNG and SVG, rasterizes the SVG through
 `<img>` in Chromium and fails when more than 0.5 % of pixels differ by more than 16
-in any channel. Build `renderer/dist` first (`npm run build:renderer`).
+in any channel. A `chromium` build of the server also needs `renderer/dist` (`npm run build:renderer`).

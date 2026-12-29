@@ -2,7 +2,7 @@
 
 Pure Rust, caller-owned bytes. No filesystem/network access, system font discovery,
 thread spawning, Tokio, or implicit fallback. Layout is used **only for wire types**;
-layout does not depend on this crate. Nothing changes the default Chromium backend.
+layout does not depend on this crate.
 
 ## Integration API
 

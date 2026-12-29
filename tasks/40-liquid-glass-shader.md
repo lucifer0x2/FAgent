@@ -30,8 +30,8 @@ Checked against the code of 2026-11-18:
   `ImageSource::external_texture` (`webgpu.rs:157-192`). This is the hook for a custom WGSL pass.
 - Paint order per node is outer shadow → fill → content → inset shadow → children (`crates/paint-vello/src/encode.rs`
   `contents`). The glass pass must slot in before the node's fill.
-- Export runs either on Chromium/Canvas2D (`renderer/`, default backend) or on `vello_cpu`
-  (`FAGENT_RENDER_BACKEND=vello`). The viewer keeps `?renderer=canvas2d`. SVG export is built in Rust
+- Export runs either on `vello_cpu` (default backend) or on Chromium/Canvas2D (`renderer/`,
+  `FAGENT_RENDER_BACKEND=chromium`). The viewer keeps `?renderer=canvas2d`. SVG export is built in Rust
   (`crates/server/src/jobs/export_svg.rs`).
 - `docs/REJECTED-APPROACHES.md` has no entry about custom shaders or post-processing passes; re-read it before adding any
   dependency.

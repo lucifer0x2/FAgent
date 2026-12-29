@@ -25,7 +25,8 @@ export function killBackends() {
   for (const kill of live) kill();
 }
 
-export async function startBackend() {
+/** `settings`: more environment for the server, such as another RENDER_BACKEND than vello. */
+export async function startBackend(settings = {}) {
   const dataRoot = await mkdtemp(join(tmpdir(), "fagent-repaint-"));
   const binary =
     process.env.REPAINT_SERVER_BIN ?? join(ROOT, "target/debug/fagent-server");
@@ -36,6 +37,7 @@ export async function startBackend() {
     TMPDIR: process.env.TMPDIR ?? "",
     DATABASE_PROVIDER: "sqlite",
     RENDER_BACKEND: "vello",
+    ...settings,
   };
   const child = spawn(
     binary,

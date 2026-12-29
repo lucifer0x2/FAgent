@@ -15,6 +15,8 @@ await mkdir(artifacts, { recursive: true });
 await writeFile(new URL("threshold.json", artifacts), JSON.stringify(THRESHOLD, null, 2));
 console.log("Predeclared desktop comparison threshold", THRESHOLD);
 const root = await mkdtemp(join(tmpdir(), "fagent-stacks-"));
+// The recorded images and the threshold come from the Chromium worker.
+process.env.RENDER_BACKEND ??= "chromium";
 let server, mcp;
 const summary = { temporaryData: true, threshold: THRESHOLD, viewports: [], success: false, cleanup: false };
 try {

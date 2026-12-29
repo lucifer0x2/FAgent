@@ -11,7 +11,7 @@ Append-only. Rules for entries:
 ### Open points left by closed entries — 2026-12-29
 
 - Viewer (Task 30): the `npm run test:e2e` harness is broken (`compareViewer`). Safari draws blank with WebGPU and falls back to WebGL2; the cause is unconfirmed and nothing was tried on real Safari or iOS. The gesture fixes were not tried with Mac Mouse Fix or on a real touch screen.
-- Export (Task 34): the user decided on 2026-12-28 that `vello` becomes the default PNG backend, in a PR of its own. The Kubernetes probes run `node`, which a `vello` image does not have. Waiting for the user: whether to drop the runtime `RENDER_BACKEND` override.
+- Export (Task 34): waiting for the user: whether to drop the runtime `RENDER_BACKEND` override.
 - Server: `navigation.out` of `get_design_context` with `instances:"expand"` lists links in slot content in another order in the full read than in the scoped one. A component frame with `fill` inside a hugging group commits, and then the frame around it fails to render (`LAYOUT_INVALID`).
 - Tests that failed before the desktop and vector work too: `summary_matches_the_json_scene_the_canvas2d_path_receives`, `instances_override_readonly_inuse_and_atomic_errors`, `actual_samples_compare_complete_scope_and_paginate_complete_bounds`, `complete_scene_geometry_is_exact_between_real_chromium_and_node_free_native`. Chromium tests in a worktree need `PLAYWRIGHT_BROWSERS_PATH` of the main checkout.
 
@@ -27,6 +27,12 @@ Append-only. Rules for entries:
 
 - Phases 1–5 are merged (PR #32). Decisions, results and what SVG files may hold: [Task 61](../../tasks/61-vector-node.md).
 - Open: not tried in a real window, nor with a real export of a drawing program. [Task 63](../../tasks/63-load-without-full-validation.md) wants its phase 3, the version of the data, done before `vector` is released.
+
+### Task 34 phase 4 step 1 (`vello` by default) — 2026-12-28
+
+- Decided by the user: `vello` is the default PNG backend of Docker, Compose and dev builds; `chromium` stays as `FAGENT_RENDER_BACKEND=chromium`. The Kubernetes probes run `bash`, because a `vello` image has no Node.
+- Whole frames of the two backends differ in 8.34 % of the pixels, nearly all of it text and images scaled down a lot: [the comparison](../PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
+- Open, not run yet: `docker build` with either value, `docker/smoke.mjs` against the images, the probes in a cluster. `scripts/native/prepare-runtime.sh`, which now refuses a `vello` image, was tried with stand-ins for `docker` and `cargo` only.
 
 ### Plans waiting for the user — 2026-12-29
 

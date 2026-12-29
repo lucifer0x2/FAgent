@@ -1502,7 +1502,7 @@ spans the node's box. Elements are created with `createElementNS`, never parsed,
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
-down to fit the window. At rest it differs from the worker PNG in under 1% of pixels (text
+down to fit the window. At rest it differs from the server's PNG in under 1% of pixels (text
 antialiasing) on the smoke fixture.
 
 **Motion semantics** (`web/src/preview/keyframes.ts`, unit tested):
@@ -1561,5 +1561,6 @@ Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint u
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
 hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
-(`target/debug` binaries, `renderer/dist`, `web/dist` must be built) with a temporary data root,
+(`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`
+and `renderer/dist`) with a temporary data root,
 which creates its fixture through MCP and removes everything afterwards.

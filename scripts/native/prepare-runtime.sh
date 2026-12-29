@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build macOS binaries from the live image revision; preserve its web/worker artifacts.
+# Only for a chromium image: a vello one has no worker to copy, use build-release.sh instead.
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -11,9 +12,13 @@ docker=(docker --context orbstack)
 actual=$("${docker[@]}" inspect "$container" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
 [[ "$actual" == "$revision" ]] || { echo 'Source image revision mismatch' >&2; exit 1; }
 [[ ! -e "$output" ]] || { echo 'Output already exists' >&2; exit 1; }
+"${docker[@]}" cp "$container:/app/worker/cli.mjs" - >/dev/null 2>&1 ||
+  { echo 'The source image has no worker (a vello image?); use build-release.sh' >&2; exit 1; }
 mkdir -p "$source_dir" "$output/bin" "$output/node_modules" "$output/renderer" "$output/web" "$output/.runtime"
 git -C "$repo" archive "$revision" | tar -x -C "$source_dir"
 export CARGO_TARGET_DIR="$repo/.runtime/native/target"
+# The release gets the worker runtime of the image, so its server defaults to it.
+export FAGENT_RENDER_BACKEND=chromium
 cargo build --offline --locked --manifest-path "$source_dir/Cargo.toml" -p fagent-layout --bin layout-step
 cargo build --offline --locked --release --manifest-path "$source_dir/Cargo.toml" -p fagent-server --bin fagent-server
 cp "$CARGO_TARGET_DIR/debug/layout-step" "$output/bin/layout-step"
@@ -24,6 +29,7 @@ for item in worker renderer/fonts renderer/dist web/dist node_modules/playwright
 done
 cp -R "$repo/.runtime/browsers" "$output/.runtime/browsers"
 printf '%s\n' "$revision" > "$output/REVISION"
+printf '%s\n' "$FAGENT_RENDER_BACKEND" > "$output/RENDER_BACKEND"
 printf '%s\n' "$("${docker[@]}" inspect "$container" --format '{{.Image}}')" > "$output/SOURCE_IMAGE"
 (cd "$output" && find bin worker renderer web node_modules -type f -exec shasum -a 256 {} + > SHA256SUMS)
 echo "Native release prepared: $output"

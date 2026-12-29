@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
 # FAgent in one image: Rust server and viewer, plus the PNG export runtime chosen by the build
 # argument FAGENT_RENDER_BACKEND (baked into the server as its default backend):
-#   chromium (default): layout-step, Node render worker with Playwright Chromium, renderer bundle.
-#   vello: none of those; the runtime image has no Node or Chromium (vello_cpu in the server).
-# Build: docker build -t fagent:local .  (or --build-arg FAGENT_RENDER_BACKEND=vello)
+#   vello (default): nothing else; the server draws with vello_cpu, without Node or Chromium.
+#   chromium: layout-step, Node render worker with Playwright Chromium, renderer bundle.
+# Build: docker build -t fagent:local .  (or --build-arg FAGENT_RENDER_BACKEND=chromium)
 ARG RUST_IMAGE=rust:1.99.1-slim-trixie
 ARG NODE_IMAGE=node:24.21.0-trixie-slim
 # Same Debian release as RUST_IMAGE, so the release server's glibc matches.
 ARG RUNTIME_IMAGE=debian:trixie-slim
-ARG FAGENT_RENDER_BACKEND=chromium
+ARG FAGENT_RENDER_BACKEND=vello
 
 FROM ${RUST_IMAGE} AS scene-wasm
 WORKDIR /src

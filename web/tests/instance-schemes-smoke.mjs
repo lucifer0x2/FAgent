@@ -1,5 +1,5 @@
 // Real preview checks for scoped motion and state declarations introduced only by an override.
-// Requires synchronized debug server/layout-step, renderer/dist and web/dist.
+// Requires a current debug server and web/dist; a chromium build also layout-step and renderer/dist.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

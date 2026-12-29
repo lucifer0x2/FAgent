@@ -95,21 +95,23 @@ spec:
               memory: 1536Mi
           # OrbStack/Docker honors the image's STOPSIGNAL SIGINT. Do not
           # replace the image stop signal with SIGTERM for this server.
+          # The probes use bash /dev/tcp like compose.yaml, because a vello image has no Node.
+          # read -t gives up before timeoutSeconds, so no check stays behind in the container.
           startupProbe:
             exec:
               command:
-                - node
-                - -e
-                - "fetch('http://127.0.0.1:'+process.env.PORT+'/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+                - bash
+                - -c
+                - 'exec 3<>"/dev/tcp/127.0.0.1/$PORT" && printf "GET / HTTP/1.0\r\nHost: 127.0.0.1:$PORT\r\n\r\n" >&3 && read -rt 2 status <&3 && [[ $status == *" 200 "* ]]'
             periodSeconds: 2
             timeoutSeconds: 3
             failureThreshold: 90
           readinessProbe:
             exec:
               command:
-                - node
-                - -e
-                - "fetch('http://127.0.0.1:'+process.env.PORT+'/api/v1/projects',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+                - bash
+                - -c
+                - 'exec 3<>"/dev/tcp/127.0.0.1/$PORT" && printf "GET /api/v1/projects HTTP/1.0\r\nHost: 127.0.0.1:$PORT\r\n\r\n" >&3 && read -rt 4 status <&3 && [[ $status == *" 200 "* ]]'
             periodSeconds: 5
             timeoutSeconds: 5
             failureThreshold: 2
@@ -117,9 +119,9 @@ spec:
           livenessProbe:
             exec:
               command:
-                - node
-                - -e
-                - "fetch('http://127.0.0.1:'+process.env.PORT+'/',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+                - bash
+                - -c
+                - 'exec 3<>"/dev/tcp/127.0.0.1/$PORT" && printf "GET / HTTP/1.0\r\nHost: 127.0.0.1:$PORT\r\n\r\n" >&3 && read -rt 2 status <&3 && [[ $status == *" 200 "* ]]'
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6

@@ -8,8 +8,8 @@ The PostgreSQL image matches the Kubernetes digest and the app reuses the local
 `fagent:kubernetes-local` image. The default `compose.yaml` serves SQLite.
 
 Both Compose configurations pass `RENDER_BACKEND` into the app container only
-when it is set; otherwise the image's build-time default applies (`chromium`
-unless the image was built with `FAGENT_RENDER_BACKEND=vello`). Set
+when it is set; otherwise the image's build-time default applies (`vello`
+unless the image was built with `FAGENT_RENDER_BACKEND=chromium`). Set
 `RENDER_BACKEND=vello` or `chromium` in the Compose env file to choose at startup;
 a vello image has no Node or Chromium, so it cannot start `chromium`. The
 public-viewer overlay preserves this setting.

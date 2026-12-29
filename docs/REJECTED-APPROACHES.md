@@ -25,5 +25,5 @@ Check this list before adding a dependency, engine or storage design: each entry
 
 ## Still in use, being phased out
 
-- **Chromium/Playwright export worker** — not rejected yet: still the default export backend (`FAGENT_RENDER_BACKEND=chromium`, Node worker + `renderer/` Canvas2D) and the pixel reference; the `vello` build has no Node or Chromium at runtime (Task 34). Do not extend it with new features.
+- **Chromium/Playwright export worker** — not rejected yet: the export backend of a `FAGENT_RENDER_BACKEND=chromium` build (Node worker + `renderer/` Canvas2D) and the pixel reference; the default since 2026-12-28 is `vello`, without Node or Chromium at runtime (Task 34). Do not extend it with new features.
 - **Konva/Canvas2D viewer drawing** — the fallback since Vello became the default on 2026-11-17; used for `?renderer=canvas2d` and server scenes. Do not build new viewer features on it.

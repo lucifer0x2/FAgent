@@ -1,7 +1,7 @@
-// Compares the preview DOM of a frame at rest with the worker PNG of the same scene.
+// Compares the preview DOM of a frame at rest with the server's PNG of the same scene.
 import { waitFor } from "../../spikes/e2e/protocol.mjs";
 
-async function workerPng(base, projectId, frameId, width, height) {
+async function serverPng(base, projectId, frameId, width, height) {
   const snapshot = await (
     await fetch(`${base}/api/v1/projects/${projectId}/snapshot`)
   ).json();
@@ -20,14 +20,14 @@ async function workerPng(base, projectId, frameId, width, height) {
     const next = await (await fetch(`${base}/api/v1/jobs/${job.jobId}`)).json();
     if (next.status === "failed") throw new Error(JSON.stringify(next.error));
     return next.status === "ready" && next;
-  }, "worker PNG");
+  }, "server PNG");
   const image = await fetch(`${base}/api/v1/jobs/${job.jobId}/image`);
   return Buffer.from(await image.arrayBuffer());
 }
 
 /**
  * Share of pixels whose largest channel difference exceeds `threshold`, between a screenshot
- * of the 1:1 `.oc-scene` and the worker PNG (both decoded by the page's own canvas).
+ * of the 1:1 `.oc-scene` and the server's PNG (both decoded by the page's own canvas).
  */
 export async function frameParity(
   page,
@@ -41,7 +41,7 @@ export async function frameParity(
   const width = Math.round(box.width);
   const height = Math.round(box.height);
   const dom = await frame.screenshot();
-  const png = await workerPng(base, projectId, frameId, width, height);
+  const png = await serverPng(base, projectId, frameId, width, height);
   return page.evaluate(
     async ({ dom, png, width, height, threshold }) => {
       const pixels = async (base64) => {

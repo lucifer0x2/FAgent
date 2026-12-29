@@ -40,8 +40,8 @@ DB_SCHEMA_SOURCE=crates/storage/src/postgres/schema.rs
 SCENE_SCHEMA_SOURCE=crates/scene-input/src/model.rs
 
 # Releases built by deploy.sh export with vello: the server needs no
-# Node or Chromium (build-release.sh alone still defaults to chromium). FAGENT_RENDER_BACKEND
-# set in the environment (chromium or vello) overrides it.
+# Node or Chromium. FAGENT_RENDER_BACKEND set in the environment (chromium or vello)
+# overrides it.
 NATIVE_RENDER_BACKEND=${FAGENT_RENDER_BACKEND:-vello}
 
 # Sets ROOT, RUNTIME, RELEASES, HISTORY, IS_LIVE_ROOT and private config paths.

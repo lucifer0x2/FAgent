@@ -30,6 +30,8 @@ pub struct Config {
     pub url_import: crate::url_fetch::UrlImport,
 }
 impl Config {
+    /// The `chromium` backend, whatever the build's default is. A server names its backend with
+    /// [`Self::for_backend`].
     pub fn new(workspace: PathBuf, port: u16) -> Self {
         Self::for_backend(workspace, port, RenderBackend::Chromium)
     }
