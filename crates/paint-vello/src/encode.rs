@@ -333,7 +333,10 @@ impl Encoder<'_> {
         let c = lookup.get();
         match Group::of(self, i, c, a) {
             Some(group) => self.grouped(p, i, c, group, depth),
-            None => self.in_place(p, i, |e, p| e.contents(p, i, c, a, depth)),
+            None if self.prepared.turns.is_one(i) => {
+                self.in_place(p, i, |e, p| e.contents(p, i, c, a, depth));
+            }
+            None => self.contents(p, i, c, a, depth),
         }
     }
 
@@ -413,8 +416,12 @@ impl Encoder<'_> {
         alpha: f32,
         depth: usize,
     ) {
-        if !self.with_layer_effect(p, i, alpha) {
-            self.in_places(p, i, |e, p| e.once(p, i, c, alpha, depth));
+        if self.with_layer_effect(p, i, alpha) {
+            return;
+        }
+        match self.prepared.turns.places(i) {
+            None => self.once(p, i, c, alpha, depth),
+            Some(places) => self.in_places(p, places, |e, p| e.once(p, i, c, alpha, depth)),
         }
     }
 

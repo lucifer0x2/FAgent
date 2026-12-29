@@ -646,7 +646,8 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
 - **Measured.** `vello_cpu` and `vello_gpu` within 1 ‰. Turned bars against what is behind them, computed apart: at most 4/255; blurs 4.3/255. 7,148 random designs, turned
   ones among them, `direct` against layered: at most 4/255. A turned design against the same under a turned camera: 2/255. Text at 90° and mirrored has the pixels of the upright one.
   In Chromium a click on any pixel of a turned node finds it, on WebGPU and `vello_cpu` (`npm --prefix web run test:engine-turns`). PNG, SVG file and preview: `web/tests/turns-smoke.mjs`.
-- **Without the new keys** 900 random designs, layered and `direct`, have the same pixels and counts as before, and `paint_bench` the same nine pictures. Its times are
-  within the noise of two builds that alternate (load 8 to 12): best of 30, drawing −1.7 to +1.9 %, export of 57 frames −3.1 %.
-- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,581,911 B, + 22.7 KB; raw 7,067,171 → 7,214,889 B. Scene module 773,939 → 778,491 B. `shape.md` 1,268 → 2,499 B of 4,000,
+- **Without the new keys** 900 random designs, layered and `direct`, have the same pixels and counts as before, 1,500 others the same scene
+  bytes and frame keys, and `paint_bench` the same nine pictures. Two builds in turns (M3 Pro,
+  load 8 to 12): a board of 7,250 nodes at Fit takes 6.65 and 6.69 ms, best of 210, its walk without paints 1.11 and 1.14; sheets are drawn within 1.3 % and 57 frames exported within 0.1 %.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,580,205 B, + 21.0 KB; raw 7,067,171 → 7,213,646 B. Scene module 773,939 → 778,491 B. `shape.md` 1,268 → 2,499 B of 4,000,
   `props.md` 8,813 of 9,000, `instances.md` 3,963 of 4,000, `tools/list` as before.

@@ -11,35 +11,30 @@ impl Encoder<'_> {
         self.prepared.turns.of(i).filter(|_| self.tile != Some(i))
     }
 
-    /// Has `draw` paint node `i` with all that is in it, in its own space.
+    /// Has `draw` paint node `i`, which is turned or repeated, with all that is in it, in its own space.
+    #[cold]
+    #[inline(never)]
     pub(super) fn in_place<P: Painter>(
         &mut self,
         p: &mut P,
         i: usize,
         draw: impl FnOnce(&mut Self, &mut P),
     ) {
-        if !self.prepared.turns.is_one(i) {
-            draw(self, p);
-            return;
-        }
         self.cut_whole(p, i, |e, p| match e.turn(i) {
             Some(turn) => e.moved(p, turn, draw),
             None => draw(e, p),
         });
     }
 
-    /// Has `draw` paint node `i` once for every place it is in.
+    /// Has `draw` paint a repeated node once for every one of its `places`.
+    #[cold]
+    #[inline(never)]
     pub(super) fn in_places<P: Painter>(
         &mut self,
         p: &mut P,
-        i: usize,
+        places: &[Affine],
         mut draw: impl FnMut(&mut Self, &mut P),
     ) {
-        let prepared = self.prepared;
-        let Some(places) = prepared.turns.places(i) else {
-            draw(self, p);
-            return;
-        };
         for at in places {
             self.moved(p, *at, &mut draw);
         }

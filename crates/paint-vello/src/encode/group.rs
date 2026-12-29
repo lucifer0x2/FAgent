@@ -89,10 +89,14 @@ impl Encoder<'_> {
     /// Paints node `i` with all that is in it, where that is seen, into a layer of its own: through its
     /// `mask`, if it has one.
     fn seen_through<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, depth: usize) {
-        self.in_place(p, i, |e, p| {
+        let all = |e: &mut Self, p: &mut P| {
             e.contents(p, i, c, 1.0, depth);
             e.through_paint(p, i);
-        });
+        };
+        match self.prepared.turns.is_one(i) {
+            true => self.in_place(p, i, all),
+            false => all(self, p),
+        }
     }
 
     /// Has `draw` paint node `i` with all that is in it as one part for the clips around it.
