@@ -138,7 +138,7 @@ fn a_shape_with_layers_is_cut_at_an_edge_like_any_other() {
             "f",
             None,
             "frame",
-            [0.0, 0.0, 30.0, 32.0],
+            [0.0, 0.0, 30.5, 32.0],
             json!({"fill":"#ffffff","clip":true}),
         );
         let options = EncodeOptions {
@@ -146,7 +146,7 @@ fn a_shape_with_layers_is_cut_at_an_edge_like_any_other() {
             ..EncodeOptions::default()
         };
         let (data, width, _) = render(&scene(vec![frame, icon], 60.0, 32.0), options);
-        assert_eq!(px(&data, width, 40, 16)[3], 0, "it is cut at 30");
+        assert_eq!(px(&data, width, 40, 16)[3], 0, "it is cut at 30.5");
         data
     };
     let layered = json!([{"d":"M2 2h20v20h-20z"},{"d":"M8 8h8v8h-8zM8 8h8v8h-8z","op":"subtract"}]);

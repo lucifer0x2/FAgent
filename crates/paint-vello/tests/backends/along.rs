@@ -200,6 +200,8 @@ fn a_curve_takes_every_look() {
     for (name, look) in looks() {
         let mut look = look;
         look["textPath"] = wave.clone();
+        // Most of the path is far out of the box.
+        look["bounds"] = json!({"x":20,"y":20,"width":60,"height":24});
         let mut drawn = sheet(vec![text("Round & round (Åg)", 300.0, look)], 2.0);
         let size = (600, 400);
         let whole = both(&format!("along-curve-{name}"), &drawn, size, PARITY);
@@ -227,6 +229,43 @@ fn a_curve_takes_every_look() {
         let apart = whole.apart(&cpu(&drawn, size));
         assert_eq!(apart.beyond, 0, "{name}: {apart:?}");
     }
+}
+
+/// The same words are kept once for each path, offset and width around them.
+#[test]
+fn the_same_words_go_along_many_paths() {
+    let line = |color: &str, width: f64| json!({"textStroke":{"paint":color,"width":width,"align":"center"}});
+    let looks = [
+        json!({"textPath":along("M10 30h200", 0.0, [10.0, 30.0, 200.0, 0.0])}),
+        json!({"textPath":along("M10 30h200", 80.0, [10.0, 30.0, 200.0, 0.0])}),
+        json!({"textPath":along("M10 100l200 40", 0.0, [10.0, 100.0, 200.0, 40.0])}),
+        json!({"textPath":along("M0 8h20", 80.0, [0.0, 128.0, 260.0, 0.0])}),
+    ];
+    let mut looks = looks.to_vec();
+    looks[3]["textPath"]["viewBox"] = json!([0, 0, 20, 10]);
+    looks[2]
+        .as_object_mut()
+        .unwrap()
+        .extend(line("#ff0000", 1.0).as_object().unwrap().clone());
+    looks[3]
+        .as_object_mut()
+        .unwrap()
+        .extend(line("#0000ff", 3.0).as_object().unwrap().clone());
+    let texts: Vec<Value> = looks
+        .into_iter()
+        .map(|look| text("abc", 60.0, look))
+        .collect();
+    let all = cpu(&sheet(texts.clone(), 1.0), SIZE);
+    let mut inked = 0;
+    for one in texts {
+        let own = cpu(&sheet(vec![one], 1.0), SIZE);
+        for ((x, y), p) in pixels(&own).filter(|(_, p)| *p != WHITE) {
+            assert_eq!(all.at(x, y), p, "{x}, {y}");
+            inked += 1;
+        }
+    }
+    let whole = pixels(&all).filter(|(_, p)| *p != WHITE).count();
+    assert!(whole == inked && inked > 2500, "{whole} {inked}");
 }
 
 /// Far away the bars are where the letters are.

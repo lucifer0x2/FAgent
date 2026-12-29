@@ -579,6 +579,30 @@ fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
     ]);
 }
 
+/// Shapes in layers of their own, a tapered line and a text on a path, all far beyond their boxes.
+#[test]
+fn joined_shapes_and_texts_on_a_path_go_on_across_the_seams_of_bands() {
+    let shadow = json!([{"x":2,"y":9,"blur":14,"color":"#13182acc"}]);
+    let sweep = json!({"type":"linear","stops":[[0, "#ff2d55"], [1, "#1d4ed880"]]});
+    let shape = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,"fill":sweep,
+        "parts":[{"d":"M2 2h20v60l-18 9z"},{"d":"M12 0c30 20-30 40 0 60h20v-60z","op":"exclude"},
+            {"d":"M0 20h30v4h-30z","op":"subtract"}]}});
+    let line = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,
+        "stroke":{"color":"#0f766e","width":6,"taper":[0.1, 1]},"parts":[{"d":"M2 2C40 20-20 40 20 70"}]}});
+    let words = json!([{"text":"Down and down and on","x":0,"y":30,"width":330}]);
+    let path = json!({"path":"M10 0C120 60-40 160 90 280","offset":0,"bounds":{"x":10,"y":0,"width":80,"height":280}});
+    let text = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456","lines":words,
+        "textShadow":shadow,"textPath":path});
+    let place = |id: &str, kind: &str, x: f32, look: Value| {
+        node(id, Some("back"), kind, [x, 10.5, 60.0, 60.0], look)
+    };
+    same_in_bands(vec![
+        place("shape", "vector", 4.3, shape),
+        place("line", "vector", 40.0, line),
+        place("text", "text", 6.0, text),
+    ]);
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]
