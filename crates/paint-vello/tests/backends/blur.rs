@@ -966,7 +966,7 @@ fn a_blur_takes_in_outline_shadow_and_painted_strokes() {
     }
 }
 
-/// What the lead looks at: everything on one sheet, as both backends draw it.
+/// Everything on one sheet to look at, as both backends draw it.
 #[test]
 fn a_sheet_of_blurs() {
     let mut nodes = screen(json!({"clip":true,"radius":24}));

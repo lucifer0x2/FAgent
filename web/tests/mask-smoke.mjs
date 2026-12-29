@@ -35,6 +35,15 @@ const masks = (assetId) => ({
   ]],
   soft: ["rectangle", { x: 34, y: 26, width: 52, height: 38, radius: 14, fill: "#fff0c0", effects: [{ type: "blur", radius: 6 }] }],
   faint: ["rectangle", { ...ink, fill: "#ffe0c0", opacity: 0.45, mask: fade }],
+  // What the other packages draw: a shadow of paths, paints that are pictures, and effects on pixels.
+  shaded: ["vector", { x: 20, y: 5, width: 80, height: 80, viewBox: [24, 24], path: icon.path[0].d, fill: "none",
+    stroke: { color: across, width: 4 }, shadow: [{ x: 5, y: 5, blur: 6, color: "#a0ffa0" }] }],
+  noise: ["rectangle", { ...ink, fill: { type: "noise", size: 6, colors: ["#ffffff", "#4080c0"] } }],
+  mesh: ["rectangle", { ...ink, radius: 20, fill: { type: "mesh", points: [[0, 0, "#fff"], [1, 0, "#4080c080"], [0, 1, "#ff8040"]] } }],
+  rough: ["rectangle", { ...ink, fill: "#c0e0ff", effects: [{ type: "texture", size: 12, radius: 6 }] }],
+  dots: ["frame", { ...ink, clip: true, fill: across, opacity: 0.8, effects: [{ type: "halftone", size: 8 }] }, [
+    ["rectangle", { x: 30, y: 10, width: 40, height: 40, radius: 20, fill: "#ff8040" }],
+  ]],
   nested: ["frame", { ...ink, fill: "#0000" }, [
     ["rectangle", { x: 0, y: 0, width: 56, height: 56, radius: 28, fill: "#fff", isMask: true }],
     ["rectangle", { x: 0, y: 0, width: 80, height: 62, fill: across }],
@@ -52,6 +61,7 @@ const cells = (assetId) => ({
   "paint-tiles": layer({ type: "image", assetId, fit: "tile" }),
   "paint-group": layer(fade, { opacity: 0.7, blendMode: "multiply", effects: [{ type: "blur", radius: 1.5 }] }),
   "paint-text": [words({ x: 4, y: 20, width: 112, height: 50, text: "Fade", fontSize: 44, lineHeight: 50, fill: "#13182a", mask: { ...fade, angle: 90 } })],
+  "paint-rough": layer(fade, { opacity: 0.8, effects: [{ type: "blur", radius: 1 }, { type: "texture", size: 8, radius: 4 }] }),
   "paint-icon": [["vector", { x: 20, y: 5, width: 80, height: 80, ...icon, mask: fade }]],
   ...Object.fromEntries(Object.entries(masks(assetId)).flatMap(([name, [kind, props, children]]) =>
     ["alpha", "luminance"].map((isMask) => [`${isMask}-${name}`, [[kind, { ...props, isMask }, children], ...list]]))),
@@ -73,6 +83,18 @@ const cells = (assetId) => ({
   ],
 });
 
+/** Seen through a mask, and repeated with one in it; `id` is that of the cell. */
+const made = (assetId, id) => [
+  ["rectangle", { ...ink, fill: "#ffe0c0", radius: 30, isMask: "luminance" }],
+  ["frame", { x: 0, y: 0, width: 16, height: 16, fill: "#ffcc00", opacity: 0 }, [
+    ["rectangle", { x: 2, y: 2, width: 12, height: 12, radius: 6, fill: "#fff", isMask: true }],
+    ["rectangle", { x: 0, y: 0, width: 16, height: 16, fill: "#13182a" }],
+  ]],
+  ["rectangle", { x: 0, y: 0, width: 60, height: 90, fill: { type: "pattern", nodeId: `${id}-2` } }],
+  ["image", { x: 60, y: 0, width: 60, height: 46, assetId, fit: "cover", adjust: { saturation: 1, exposure: 0.3 } }],
+  ["vector", { x: 52, y: 34, width: 48, height: 48, ...icon, shadow: [{ x: 4, y: 4, blur: 4, color: "#d62456" }] }],
+];
+
 const hovered = {
   "hover-masked": { mask: fade, fill: "#e0567a", states: { hover: { fill: "#35c2a0", radius: 30, opacity: 0.8 } } },
 };
@@ -90,7 +112,8 @@ function design(assetId) {
       nodes.push({ id, kind, parent, props: { ...props, ...(kind === "frame" && free) } });
       if (children) add(id, children);
     });
-  for (const [id, list] of Object.entries(cells(assetId))) {
+  const all = { ...cells(assetId), "run-made": made(assetId, "run-made") };
+  for (const [id, list] of Object.entries(all)) {
     nodes.push({ id, kind: "frame", props: { ...place(), ...free, radius: 8 } });
     add(id, [["rectangle", { ...wide, fill: sky }], ...list]);
   }
@@ -109,6 +132,10 @@ await comparePictures({
     if (picture === "svg" && (id.endsWith("-group") || id === "run-bar")) return { off: 0.13, mean: 8 };
     // Chromium's glyphs differ at their edges, and here everything is seen through some.
     if (/-(text|dressed|hidden)$/.test(id)) return { off: 0.055, mean: 4.5 };
+    // No halftones in SVG files, and a texture takes the nearest pixel in Chromium.
+    if (picture === "svg" && id.endsWith("-dots")) return { off: 0.35, mean: 40 };
+    if (id.endsWith("-rough")) return { off: 0.04, mean: 2.5 };
+    if (id.endsWith("-shaded")) return { off: 0.03, mean: 2.5 };
     if (id === "paint-tiles") return { off: 0.035, mean: 2 };
     return { off: 0.025, mean: 2 };
   },

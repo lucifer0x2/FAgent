@@ -72,14 +72,18 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
       await call("import_asset", { projectId, expectedRevision: 1 + i, idempotencyKey: `font-${i}`, ...item });
     const { nodes, size: [width, height] } = design(asset.id);
     const create = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
-    const { committedRevision: revision } = await call("apply_batch", {
-      projectId, expectedRevision: 1 + fonts.length, idempotencyKey: "design",
-      operations: [
-        create("page", "page", null, {}),
-        create(FRAME, "frame", "page", { width, height, fill: "#ffffff", layout: { mode: "free" } }),
-        ...nodes.map(({ id, kind, parent = FRAME, props }) => create(id, kind, parent, props)),
-      ],
-    });
+    const operations = [
+      create("page", "page", null, {}),
+      create(FRAME, "frame", "page", { width, height, fill: "#ffffff", layout: { mode: "free" } }),
+      ...nodes.map(({ id, kind, parent = FRAME, props }) => create(id, kind, parent, props)),
+    ];
+    let revision = 1 + fonts.length;
+    // A batch has at most 500.
+    for (let from = 0; from < operations.length; from += 500)
+      ({ committedRevision: revision } = await call("apply_batch", {
+        projectId, expectedRevision: revision, idempotencyKey: `design-${from}`,
+        operations: operations.slice(from, from + 500),
+      }));
     const { exports: [exported] } = await call("export_nodes", {
       projectId, nodeIds: [FRAME], settings: [{ scale: SCALE }, { format: "svg" }],
     });

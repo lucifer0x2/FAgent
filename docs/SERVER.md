@@ -794,11 +794,12 @@ document, available without project creation or filesystem access through `resou
 - `skill://fagent/ocd.md`: the OCD line syntax of `source`.
 - `skill://fagent/json-operations.md`: tested examples for JSON `operations`.
 - `skill://fagent/props.md`: every authored `props` key with the node kinds that accept it,
-  value ranges and required keys, except those of the next four. All five are rendered at
+  value ranges and required keys, except those of the next six. All seven are rendered at
   startup (`src/props_doc.rs`) from the storage validator's tables
   (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
   has its row in exactly one. Common wrong names come back as the error's `suggestion`.
-- `skill://fagent/effects.md`: paints beyond a solid color, limits of shadow layers, effects.
+- `skill://fagent/effects.md`: paints beyond a solid color, limits of shadow layers, effects, blend modes, masks.
+- `skill://fagent/shape.md`: smoothed corners, dash patterns.
 - `skill://fagent/type.md`: paints, outlines and shadows of text, OpenType features, axes, underlines.
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.

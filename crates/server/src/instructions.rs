@@ -4,11 +4,11 @@
 /// Clients cut this text (one keeps 4,096 characters), so it stays within that and the rules an
 /// agent needs in every session come first. Details belong in a skill or a tool description.
 pub const CONNECT: &str = "FAgent: versioned design tools over a local design store. Read \
-the resource of your task with resources/read, or the read_guide tool if you have no such \
-call, and the others only when their case comes up:
+the resource of your task with resources/read, or the read_guide tool if you lack \
+that, and the others only when their case comes up:
 - skill://fagent/author-frame.md, skill://fagent/ocd.md (batch syntax): author or edit a design
 - skill://fagent/implement-frame.md: design to code; viewer links
-- skill://fagent/props.md, skill://fagent/effects.md, skill://fagent/type.md: every key; gradients, effects, type
+- skill://fagent/props.md, skill://fagent/effects.md, skill://fagent/shape.md, skill://fagent/type.md: every key; paints, effects, shapes, type
 - skill://fagent/instances.md: masters, instances, overrides, slots
 - skill://fagent/animations.md, skill://fagent/states.md: motion; hover, pressed, focus, disabled
 - skill://fagent/json-operations.md: JSON instead of OCD
@@ -26,11 +26,11 @@ preview:1024: the result shows the changed screens. Send the \
 batch directly: an invalid one commits nothing and leaves its key unused, so fix all it reports (otherErrors too) \
 and call again. After a lost response resend the same body and key. After success use \
 committedRevision and the result; do not read back what you wrote. dryRun:true lists what a \
-destructive or uncertain edit would change, without committing. Send expectedRevision from the \
+destructive or uncertain edit would do, no commit. Send expectedRevision from the \
 read the batch is based on. A stale one still commits: the last writer wins per props key and \
 concurrent lists what this batch overwrote. strict:true rejects it instead.
 
-Files: create_project and list_projects return inboxDir, the project's file inbox. If you can \
+Files: create_project and list_projects return inboxDir, a file inbox. If you can \
 write there, keep payloads out of the conversation: save large or iterative batches as \
 <name>.ocd and call apply_batch_file (preview too); on an error fix the lines in it and \
 call again. Import images and fonts by path, several per import_assets call.

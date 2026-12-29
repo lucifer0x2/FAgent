@@ -1,12 +1,13 @@
 //! The property resources, rendered from the storage validator's tables so the published keys
 //! are exactly the keys a commit accepts. `props.md` holds the properties most designs use;
 //! instances, animations and states have their own resource, read only when a design needs one,
-//! and so has what is rarer about paints, shadows and effects.
+//! and so has what is rarer about paints, shadows and effects, shapes, and text.
 //! Every key has its row in exactly one of them: a key no other resource claims is in
 //! `props.md`.
 mod animations;
 mod effects;
 mod instances;
+mod shape;
 mod states;
 mod typography;
 
@@ -18,11 +19,12 @@ const NAME: &str = "FAgent node properties by kind";
 
 /// URI, name and text of each property resource, in `resources/list` order.
 pub(crate) fn resources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    static TEXTS: OnceLock<[String; 6]> = OnceLock::new();
+    static TEXTS: OnceLock<[String; 7]> = OnceLock::new();
     let texts = TEXTS.get_or_init(|| {
         [
             render(),
             effects::render(),
+            shape::render(),
             typography::render(),
             instances::render(),
             animations::render(),
@@ -32,6 +34,7 @@ pub(crate) fn resources() -> impl Iterator<Item = (&'static str, &'static str, &
     [
         (URI, NAME),
         (effects::URI, effects::NAME),
+        (shape::URI, shape::NAME),
         (typography::URI, typography::NAME),
         (instances::URI, instances::NAME),
         (animations::URI, animations::NAME),
@@ -67,6 +70,7 @@ fn key_table(out: &mut String, wanted: impl Fn(&str) -> bool) {
 fn elsewhere(key: &str) -> bool {
     [
         effects::KEYS,
+        shape::KEYS,
         typography::KEYS,
         instances::KEYS,
         animations::KEYS,
@@ -85,7 +89,7 @@ fn render() -> String {
     write!(
         out,
         "In other resources: {} and every key an `instance` node takes in {}; `animations` in {}; \
-         `states` in {}; {} in effects.md; {} in {}.\n\n\
+         `states` in {}; {} in effects.md; {} in {}; {} in {}.\n\n\
          ## Keys\n\n\
          Kinds are the node kinds that accept the key; `all` is every kind but `instance`.\n\n",
         code_list(instances::KEYS),
@@ -93,6 +97,8 @@ fn render() -> String {
         animations::URI,
         states::URI,
         code_list(effects::KEYS),
+        code_list(shape::KEYS),
+        shape::URI,
         code_list(typography::KEYS),
         typography::URI
     )

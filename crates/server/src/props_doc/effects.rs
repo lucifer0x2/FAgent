@@ -8,14 +8,7 @@ use std::fmt::Write;
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &[
-    "cornerSmoothing",
-    "effects",
-    "blendMode",
-    "mask",
-    "isMask",
-    "adjust",
-];
+pub(super) const KEYS: &[&str] = &["effects", "blendMode", "mask", "isMask", "adjust"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
@@ -34,7 +27,6 @@ pub(super) fn render() -> String {
     out.push_str(REST);
     key_table(&mut out, |key| KEYS.contains(&key));
     out.push_str(BLENDING);
-    out.push_str(CORNERS);
     out.push_str("\n| Type of effect | Of |\n| --- | --- |\n");
     for spec in EFFECTS {
         writeln!(out, "| `{}` | {} |", spec.kind, spec.value).unwrap();
@@ -57,10 +49,6 @@ SVG files draw a `conic` in 64 steps (`SVG_PAINT_APPROXIMATED`).\n\n\
 tokens, `color` a solid hex, color token or solid fill style. `showBehind: true`: also seen \
 through a translucent box. On text: type.md. On a vector 0..4, of its paths, without `spread` and \
 `inset`; CSS `drop-shadow(x y b)`, b half of `blur`.\n\n\
-## Dashes\n\n\
-`dash`: 2, 4, 6 or 8 lengths, on and off in turn. `dashOffset`: where in them it begins, on a box at \
-the top left, clockwise. `cap` on a box: `butt` (default), `round`, `square`; `[0.01,6]` `round` is \
-dots. `miterLimit` 1..100 (4): vectors. CSS: SVG `stroke-dasharray`.\n\n\
 ## Effects\n\n";
 
 /// What a group is: `paint-vello/src/blend.rs`.
@@ -70,16 +58,6 @@ a mode, a `mask`, `opacity` below 1 or an effect on the layer, and masked siblin
 `isolation: isolate` on the root.\n\n\
 The end of a list fades with `{\"mask\":{\"type\":\"linear\",\"stops\":[[0.8,\"#000\"],[1,\"#0000\"]]}}`, \
 CSS `mask-image`. For an adjusted image export its node.\n";
-
-/// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
-const CORNERS: &str = "\n\
-### Smoothed corners\n\n\
-Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. Where an edge has no room for `radius` × \
-(1 + smoothing), the smoothing gives way: a pill or a circle stays one. Clip, strokes and shadows follow the curve.\n\n\
-In code: `RoundedRectangle(cornerRadius: 24, style: .continuous)` \
-in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
-browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
-superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1.\n";
 
 const EFFECT_NOTES: &str = "\n\
 Applied in list order, one of each type. A blur's `radius` is that of CSS `blur()`: half of \

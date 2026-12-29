@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13), P4 and P6 are merged; P5 is built; P7 and P10 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Merged: P1 to P7, P10 and P13, 21 of the 32 rows. In progress: P8 turns, P9 after vectors, P11 glass and growing blur. P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -247,11 +247,13 @@ statistics as before.
 Engine WASM (brotli q11): 1,306,351 → 1,313,114 B, + 6.8 KB for several fills per node; a package reports what it adds.
 These numbers are from before `main` with the vector node was merged in. On the new base the engine WASM has 1,376,264 B (6,160,017 raw): compare with that.
 
-Rules for packages: a new property has its row and details in `effects.md`; `props.md` only names it; `implement-frame.md` stays as it is. `capabilities`
+Rules for packages: a new property has its row and details in `effects.md`, or in `shape.md` when it is about an outline or a turn; `props.md` only names it; `implement-frame.md` stays as it is. `capabilities`
 publishes each key once, below the kinds that take it, and the exceptions by consumer (`capabilityVersion` 3, 2026-12-29): 6,925 → 5,124 B, workflow
 87,026 → 85,225 B, which pays for the keys to come. The caps of `effects.md` (6,000 B) and, since 2026-12-29, `type.md` (3,000 B:
-looks and setting of text) are new budgets, for documents that only designs with such effects read; no existing cap moves. 3,950 and 1,949 B are used; what is left in
-`effects.md` has to do for P4, P5, P7, P8, P10 and P11, about 350 B each, so a package also tightens what is there. `props.md` has 456 B left: it only names a key.
+looks and setting of text) and `shape.md` (4,000 B: corners, dashes, and room for turns and what vectors lack) are new budgets, for documents
+that only designs with such looks read; no existing cap moves. On 2026-12-29 `effects.md` has 4,853 B,
+`shape.md` 1,268, `type.md` 1,949, `props.md` 8,785 of 9,000 and `instances.md` 3,907 of 4,000. What is left in `effects.md` is for P11, in `shape.md` for P8 and P9.
+`props.md` only names a key.
 
 ## 7. Rows that need the owner, or are not worth it
 
@@ -606,3 +608,16 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
   redraw 4.5, 6.6, 7.2 and 7.3 ms, of which 1 to 2 more are the GPU's.
 - **Bytes.** Engine WASM (brotli q11) 1,494,286 → 1,520,009 B, + 25.7 KB, half of it for masks; raw 6,714,078 → 6,847,962 B. Scene module 756,013 → 760,567 B.
   `effects.md` 4,386 → 4,782 B of 6,000, `props.md` 8,655 → 8,683 of 9,000, `instances.md` 3,917 of 4,000, `tools/list` as before.
+
+### P5, P10 and P7 together (2026-12-29)
+
+- **Pictures and masks.** The luminance of a mask is a picture as fine as the others, with halves of itself, and has one for each tile it is in
+  (`Effects::mask`). A mask with a made paint, a shadow of its paths or an effect other than a blur needs that picture; a single color or gradient still needs none.
+- **Decided.** A pattern of a node with `isMask` is refused: a mask is not drawn itself. `mask` stays a color, a gradient or an image; a noise or a
+  pattern masks as the fill of a layer with `isMask`.
+- **SVG.** The filter of a `texture` begins at the corner of its node, so a mask is a group around that. **Preview.** A mask draws a node with a
+  `halftone` or a `dither` as its picture, and the shadows of its paths.
+- **Checked.** 574 random designs with every look at once, `direct` against layered: at most 4/255. Noise, pattern, mesh, texture and an icon
+  with a shadow as masks, over a pattern with a mask in it, against content × mask computed apart: 2.5/255, 4 with `direct`; `npm --prefix web run test:paints` holds the PNG against
+  SVG file and preview for the same. WebGPU and WebGL2 alike to the bit, `vello_cpu` within 8/255.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 B, raw 7,067,171 B: + 64.9 KB for the three.

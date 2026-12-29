@@ -897,7 +897,7 @@ fn sheet() -> Vec<Value> {
     nodes
 }
 
-/// What the lead looks at, as both backends draw it; `web/tests` compare such cells with a browser.
+/// A sheet to look at, as both backends draw it; `web/tests` compare such cells with a browser.
 #[test]
 fn a_sheet_of_blends() {
     let nodes = sheet();
