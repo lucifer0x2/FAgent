@@ -41,7 +41,7 @@ are a JSON merge patch (`merge:true`) keeping the rest (`null` deletes; `{tokenI
 `{styleId}`, gradients replace).
 
 Defaults: root pages need `#id`; other nodes get `<nearest #id>-<kind>-<hash>`,
-returned as `autoIds` {line: id} (over 20: `autoIdCount`, `find_nodes`): give nodes to
+returned as `autoIds` {line: id} (over 200: `autoIdCount`, `find_nodes`): give nodes to
 edit an `#id`.
 Root frames without `h` hug in `row`/`col`. Text width: `"fill"` in a start-aligned `col`
 of non-hug width, unset under `align=stretch`, else `"hug"`; height `"hug"` (unset in a
