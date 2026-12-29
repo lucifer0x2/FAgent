@@ -33,7 +33,7 @@ pub(super) fn write(out: &mut String, node: &Node, own: &str, opacity: f64) {
     let own = d.color.as_deref().unwrap_or(own);
     let fill = color(own, opacity);
     for (line, at) in lines(node) {
-        let marks = marks(d, &line, at.x, scene_top(d, at.y));
+        let marks = marks(d, &line, node.lines.len(), at.x, scene_top(d, at.y));
         let (mut pieces, mut waves, mut width) = (String::new(), String::new(), 0.0);
         for mark in &marks {
             match mark {

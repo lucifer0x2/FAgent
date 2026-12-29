@@ -24,6 +24,8 @@ export function settings({ fontFeatures, fontVariations }: SceneNode): Declarati
 
 /** Beyond this many dots, dashes or waves a line is solid. */
 const MOST = 4096;
+/** So are the lines of a text with this many dots or dashes in all that are thinner than half a px. */
+const MOST_THIN = 65536;
 
 const number = (value: number) => String(+value.toFixed(3));
 
@@ -40,7 +42,7 @@ function spread(length: number, on: number, off: number): number[] {
 
 /** What is left of a line between the gaps for ink. */
 function spans({ width, gaps = [] }: TextLine): Span[] {
-  const ends = [0, ...gaps.flat(), width];
+  const ends = [0, ...gaps.flat().map((x) => Math.min(x, width)), width];
   const all = ends.flatMap((from, i): Span[] => (i % 2 ? [] : [[from, ends[i + 1]]]));
   return all.filter(([from, to]) => from < to);
 }
@@ -101,7 +103,9 @@ export function decorationMarkup(node: SceneNode, line: TextLine): Markup[] {
       return part[0] < part[1] ? [part] : [];
     });
   const second = Math.round(t + 1);
-  if (!style || (style !== "double" && line.width > MOST * 2 * t)) return solid(top);
+  const thin = t < 0.5 && (style === "dotted" || style === "dashed");
+  const most = thin ? Math.min(MOST, MOST_THIN / node.lines.length) : MOST;
+  if (!style || (style !== "double" && line.width > most * 2 * t)) return solid(top);
   if (style === "double") return [...solid(top), ...solid(top + second)];
   if (style === "wavy") {
     const [step, rise] = [Math.floor(2 * t) + 1.5, Math.floor(3 * t) + 1.5];

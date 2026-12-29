@@ -12,7 +12,8 @@ type Look = Partial<NonNullable<SceneNode["decoration"]>>;
 /** Under a line of `width` px at the left of the box, with its baseline on 38.4. */
 function drawn(look: Look, width = 110, line: Partial<TextLine> = {}) {
   const decoration = { line: "underline", offset: 4, thickness: 2, ...look };
-  return decorationMarkup(node({ decoration }), { text: "", x: 0, y: 18, width, ...line });
+  const own = { text: "", x: 0, y: 18, width, ...line };
+  return decorationMarkup(node({ decoration, lines: [own] }), own);
 }
 const rects = (markup: ReturnType<typeof drawn>) =>
   markup.map(({ tag, attributes: a }) => {
@@ -86,4 +87,15 @@ test("a wave is a band along its curve", () => {
 test("an endless line is solid", () => {
   for (const style of ["dotted", "dashed", "wavy"] as const)
     assert.equal(rects(drawn({ style, thickness: 0.5 }, 60000)).length, 1);
+  // So are dots that nobody can tell apart in a text of many lines; others are not.
+  const many = (thickness: number) => {
+    const line = { text: "", x: 0, y: 18, width: 80 };
+    const decoration = { line: "underline", offset: 4, thickness, style: "dotted" } as const;
+    return decorationMarkup(node({ decoration, lines: Array(2000).fill(line) }), line)[0].tag;
+  };
+  assert.deepEqual([many(0.01), many(0.5)], ["rect", "path"]);
+});
+
+test("gaps of a scene that was made elsewhere do not make a line longer", () => {
+  assert.deepEqual(rects(drawn({}, 10, { gaps: [[4, 5], [1e7, 1e7]] })), [[0, 21.6, 4, 2], [5, 21.6, 5, 2]]);
 });

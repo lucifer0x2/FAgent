@@ -20,7 +20,7 @@ fn drawn(look: Value, width: f64, gaps: Value) -> Vec<Mark> {
 
 /// Under a line whose baseline begins there.
 fn in_scene(d: &SceneDecoration, line: &TextLine, x: f64, y: f64) -> Vec<Mark> {
-    marks(d, line, x, scene_top(d, y))
+    marks(d, line, 1, x, scene_top(d, y))
 }
 
 /// Left, right, top and bottom of rects.
@@ -221,10 +221,91 @@ fn the_room_of_a_text_holds_a_line_far_from_it() {
             "clip":false,"radius":0,"crop":null,"fill":"#000",
             "decoration":{"line":"underline","style":style,"offset":offset,"thickness":3}});
         let node: SceneNode = serde_json::from_value(node).unwrap();
-        for mark in of_node(&node, Placement::SCENE) {
+        for mark in of_line(&node, &node.lines[0], Placement::SCENE, None) {
             let ink = mark.outline().bounding_box();
             for area in [crate::direct::ink(&node), crate::direct::room(&node)] {
                 assert_eq!(area.union(ink), area, "{style}: {ink:?}");
+            }
+        }
+    }
+}
+
+/// Against the real sides of the stroke, and against what `kurbo::stroke` covers.
+#[test]
+fn the_band_of_a_wave_is_as_wide_as_its_line_all_along() {
+    use kurbo::ParamCurveNearest;
+    for thickness in [0.01, 0.34, 0.99, 1.0, 1.6, 2.0, 3.5, 8.0, 50.0, 1000.0] {
+        let look = json!({"style":"wavy","thickness":thickness});
+        let long = 7.3 * f64::from(decoration(look.clone()).wave().step);
+        let gaps = json!([[0.3 * long, 0.35 * long]]);
+        for mark in drawn(look, long, gaps) {
+            let Mark::Wave { path, width } = &mark else {
+                panic!("{mark:?}");
+            };
+            let outline = mark.outline();
+            let mut most: f64 = 0.0;
+            for side in outline.segments() {
+                for i in 0..=10 {
+                    let at = side.eval(f64::from(i) / 10.0);
+                    let near = |s: kurbo::PathSeg| s.nearest(at, 1e-9).distance_sq;
+                    let from = path.segments().map(near).fold(f64::INFINITY, f64::min);
+                    most = most.max((from.sqrt() - width / 2.0) / width);
+                }
+            }
+            let style = kurbo::Stroke::new(*width).with_caps(kurbo::Cap::Butt);
+            let known = kurbo::stroke(path, &style, &Default::default(), width / 1e4);
+            let area = (outline.area().abs() / known.area().abs() - 1.0).abs();
+            assert!(most < 1e-3 && area < 1e-3, "{thickness}: {most} {area}");
+        }
+    }
+}
+
+#[test]
+fn a_text_of_many_lines_does_not_get_all_dots_that_nobody_can_tell_apart() {
+    let line = line(80.0, json!([]));
+    let count = |style: &str, thickness: f64, lines: usize| {
+        let d = decoration(json!({"style":style,"thickness":thickness}));
+        marks(&d, &line, lines, 0.0, 0.0).len()
+    };
+    for style in ["dotted", "dashed"] {
+        assert!(count(style, 0.01, 1) > 1000, "{style}");
+        assert_eq!(count(style, 0.01, 2000), 1, "{style}");
+        // Those that can be seen are the same in every text.
+        assert!(count(style, 0.4, 200) > 30, "{style}");
+        assert_eq!(count(style, 0.5, 20_000), count(style, 0.5, 1), "{style}");
+    }
+    assert!(!matches!(
+        marks(
+            &decoration(json!({"style":"wavy","thickness":0.01})),
+            &line,
+            9000,
+            0.0,
+            0.0
+        )[..],
+        [Mark::Rect(_)]
+    ));
+}
+
+/// Of a scene that was made elsewhere.
+#[test]
+fn gaps_beyond_the_line_do_not_make_it_longer() {
+    for style in ["solid", "double", "dotted", "dashed", "wavy"] {
+        for gaps in [
+            json!([[60, 60]]),
+            json!([[4, 5], [1e7, 1e7]]),
+            json!([[0, 1e-30], [2e-30, 9]]),
+        ] {
+            let d = decoration(json!({"style":style}));
+            let line = line(10.0, gaps);
+            let extent = extent(&d, &line);
+            for mark in marks(&d, &line, 1, 0.0, 1.0) {
+                let outline = mark.outline();
+                if outline.is_empty() {
+                    continue;
+                }
+                let ink = outline.bounding_box();
+                assert_eq!(extent.union(ink), extent, "{style}: {ink:?}");
+                assert!(ink.is_finite(), "{style}: {ink:?}");
             }
         }
     }

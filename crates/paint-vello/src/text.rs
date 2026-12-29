@@ -1,6 +1,6 @@
 //! Text lines from the scene drawn as glyph outlines positioned by the shared
-//! shaping run (the scene carries only line strings and origins). Underline and
-//! strike-through are rects, like the other painters.
+//! shaping run (the scene carries only line strings and origins), with their underline or
+//! strike-through ([`crate::decoration`]), or along a path ([`crate::text_path`]).
 //!
 //! The scene has the baselines of a 1x screen. A picture of a larger scale can have them where a
 //! browser puts them on such a screen ([`Placement::on_screen`]).
@@ -95,6 +95,8 @@ pub(crate) struct Drawing {
     pub camera: Affine,
     /// The scale of the screen whose baselines it gets, if not those of the scene.
     pub screen: Option<f64>,
+    /// Scene px beyond which lines need no decoration.
+    pub view: Option<Rect>,
 }
 
 /// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed.
@@ -157,7 +159,7 @@ fn plain<P: Painter>(
         }
         if decorated {
             p.set_transform(camera);
-            decoration::fill(p, decoration::of_line(n, l, placement));
+            decoration::fill(p, decoration::of_line(n, l, placement, drawing.view));
         }
     }
     p.set_transform(camera);

@@ -7,13 +7,15 @@ use crate::text::{baseline, Drawing, Placement};
 use fagent_layout::{DecorationStyle, SceneDecoration, SceneNode, TextLine};
 use std::borrow::Cow;
 use vello_common::kurbo::{
-    self, Affine, Arc, BezPath, Cap, CubicBez, ParamCurve, Point, Rect, Shape, Stroke, StrokeOpts,
+    self, Affine, Arc, BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Rect, Shape,
     Vec2,
 };
 use vello_common::peniko::Color;
 
 /// Beyond this many dots, dashes or waves a line is solid: nobody counts them, and each costs time.
 const MOST: f64 = 4096.0;
+/// So are the lines of a text with this many dots or dashes in all, if those are thinner than half a px.
+const MOST_THIN: f64 = 65536.0;
 
 /// A piece of a line, in px.
 #[derive(Clone, Debug)]
@@ -44,10 +46,7 @@ impl Mark {
                 from,
                 to,
             } => dot(*center, *radius, *from, *to),
-            Self::Wave { path, width } => {
-                let style = Stroke::new(*width).with_caps(Cap::Butt);
-                kurbo::stroke(path, &style, &StrokeOpts::default(), fine(*width))
-            }
+            Self::Wave { path, width } => band(path, *width),
         })
     }
 
@@ -84,13 +83,92 @@ fn dot(center: Point, radius: f64, from: f64, to: f64) -> BezPath {
     path
 }
 
+/// Cubics on each side of a band for each curve of its path.
+const PIECES: usize = 10;
+
+/// The two sides of a curve in a [`band`], from where the curve begins: where each starts, and the
+/// cubics that follow.
+type Sides = [(Vec2, [[Vec2; 3]; PIECES]); 2];
+
+/// With the places and the directions of the real sides, `half` px away on both.
+fn sides(curve: &CubicBez, half: f64) -> Sides {
+    let (way, turn) = (curve.deriv(), curve.deriv().deriv());
+    // After some of the pieces: where the two are, and a third of the way of a piece there.
+    let at = |piece: usize| {
+        let t = piece as f64 / PIECES as f64;
+        let (way, turn) = (way.eval(t).to_vec2(), turn.eval(t).to_vec2());
+        let long = way.hypot();
+        let out = way.turn_90() * (half / long);
+        let bend = half * way.cross(turn) / long.powi(3);
+        let step = way / (3.0 * PIECES as f64);
+        let middle = curve.eval(t) - curve.p0;
+        [
+            (middle + out, step * (1.0 - bend)),
+            (middle - out, step * (1.0 + bend)),
+        ]
+    };
+    let ends: [_; PIECES + 1] = std::array::from_fn(at);
+    std::array::from_fn(|side| {
+        let pieces = std::array::from_fn(|piece| {
+            let ((a, leaves), (b, arrives)) = (ends[piece][side], ends[piece + 1][side]);
+            [a + leaves, b - arrives, b]
+        });
+        (ends[0][side].0, pieces)
+    })
+}
+
+/// What a line `width` px wide with butt ends covers along `path`. For waves, which never bend as
+/// sharply as they are wide; `kurbo::stroke`, which knows any path, takes many times as long.
+fn band(path: &BezPath, width: f64) -> BezPath {
+    let shape = |c: &CubicBez| [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0];
+    let same = |a: &[Vec2; 3], b: &[Vec2; 3]| {
+        let mut both = a.iter().zip(b);
+        both.all(|(a, b)| (*a - *b).hypot2() < (1e-6 * width).powi(2))
+    };
+    // All waves are alike, but those that are cut.
+    let mut last: Option<([Vec2; 3], Sides)> = None;
+    let (mut over, mut under) = (BezPath::new(), Vec::new());
+    for segment in path.segments() {
+        let PathSeg::Cubic(curve) = segment else {
+            continue;
+        };
+        if curve.p0 == curve.p3 {
+            // A cut has left nothing of it, and so no direction.
+            continue;
+        }
+        let own = shape(&curve);
+        let known = last.filter(|(known, _)| same(known, &own));
+        let (_, [left, right]) = *last.insert(known.unwrap_or((own, sides(&curve, width / 2.0))));
+        let from = curve.p0;
+        if under.is_empty() {
+            over.move_to(from + left.0);
+            under.push([from + right.0; 3]);
+        }
+        for [a, b, end] in left.1 {
+            over.curve_to(from + a, from + b, from + end);
+        }
+        under.extend(right.1.map(|piece| piece.map(|p| from + p)));
+    }
+    let Some([_, _, end]) = under.last() else {
+        return over;
+    };
+    over.line_to(*end);
+    for pair in under.windows(2).rev() {
+        let [[_, _, start], [a, b, _]] = [pair[0], pair[1]];
+        over.curve_to(b, a, start);
+    }
+    over.close_path();
+    over
+}
+
 /// Where the scene has the top of a line whose baseline is at `y`: at a whole px.
 pub fn scene_top(d: &SceneDecoration, y: f64) -> f64 {
     Placement::SCENE.rule(y, d.offset.into())
 }
 
-/// What the decoration of `line` covers, which begins at `x0` and has its `top` there.
-pub fn marks(d: &SceneDecoration, line: &TextLine, x0: f64, top: f64) -> Vec<Mark> {
+/// What the decoration of `line` covers, one of the `lines` of its text, which begins at `x0` and has
+/// its `top` there.
+pub fn marks(d: &SceneDecoration, line: &TextLine, lines: usize, x0: f64, top: f64) -> Vec<Mark> {
     let (width, thickness) = (f64::from(line.width), f64::from(d.thickness));
     let spans = spans(line, width);
     let rect = |top: f64, (from, to): (f64, f64)| {
@@ -109,7 +187,14 @@ pub fn marks(d: &SceneDecoration, line: &TextLine, x0: f64, top: f64) -> Vec<Mar
     let Some(style) = d.style else {
         return solid(top).collect();
     };
-    if width > MOST * 2.0 * thickness && style != DecorationStyle::Double {
+    let most = match style {
+        DecorationStyle::Double => f64::INFINITY,
+        DecorationStyle::Dotted | DecorationStyle::Dashed if thickness < 0.5 => {
+            MOST.min(MOST_THIN / lines as f64)
+        }
+        _ => MOST,
+    };
+    if width > most * 2.0 * thickness {
         return solid(top).collect();
     }
     match style {
@@ -156,9 +241,11 @@ pub fn marks(d: &SceneDecoration, line: &TextLine, x0: f64, top: f64) -> Vec<Mar
 fn spans(line: &TextLine, width: f64) -> Vec<(f64, f64)> {
     let mut from = 0.0;
     let mut spans = Vec::with_capacity(line.gaps.len() + 1);
-    for [start, end] in &line.gaps {
-        spans.push((from, f64::from(*start)));
-        from = f64::from(*end);
+    for gap in &line.gaps {
+        // A measurer has them in the line, but a scene may come from elsewhere.
+        let [start, end] = gap.map(|x| f64::from(x).min(width));
+        spans.push((from, start));
+        from = end;
     }
     spans.push((from, width));
     spans.retain(|(from, to)| from < to);
@@ -248,20 +335,22 @@ pub fn extent(d: &SceneDecoration, line: &TextLine) -> Rect {
     Rect::new(-side, y(top) - 1.0, width + side, y(bottom) + 1.0)
 }
 
-/// Of one line of `n`, scene px. It moves with the glyphs.
-pub(crate) fn of_line(n: &SceneNode, line: &TextLine, placement: Placement) -> Vec<Mark> {
+/// Of one line of `n`, scene px, unless it is out of `view`. It moves with the glyphs.
+pub(crate) fn of_line(
+    n: &SceneNode,
+    line: &TextLine,
+    placement: Placement,
+    view: Option<Rect>,
+) -> Vec<Mark> {
     let (x, y) = baseline(n, line);
-    let decoration = n.decoration.as_deref();
+    let seen = |d: &&SceneDecoration| {
+        view.is_none_or(|view| (extent(d, line) + Vec2::new(x, y)).overlaps(view))
+    };
+    let decoration = n.decoration.as_deref().filter(seen);
     decoration.map_or(Vec::new(), |d| {
-        marks(d, line, x, placement.rule(y, d.offset.into()))
+        let top = placement.rule(y, d.offset.into());
+        marks(d, line, n.lines.len(), x, top)
     })
-}
-
-/// Of all lines of `n`.
-pub(crate) fn of_node(n: &SceneNode, placement: Placement) -> impl Iterator<Item = Mark> + '_ {
-    n.lines
-        .iter()
-        .flat_map(move |line| of_line(n, line, placement))
 }
 
 /// Everything the decorations of `n` may cover, scene px.
@@ -305,7 +394,9 @@ pub(crate) fn paint_own<P: Painter>(
     if let Some(color) = color::solid_color(own_color(n), drawing.alpha) {
         p.set_transform(drawing.camera);
         p.set_paint(color.into());
-        fill(p, of_node(n, placement));
+        for line in &n.lines {
+            fill(p, of_line(n, line, placement, drawing.view));
+        }
     }
 }
 

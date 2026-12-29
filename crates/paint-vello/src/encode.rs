@@ -395,10 +395,14 @@ impl Encoder<'_> {
                     self.stats.greeked += text::greek(p, n, c.fill, alpha);
                 }
                 Some(font) => {
+                    // One line is in view when its text is.
+                    let long = n.decoration.is_some() && n.lines.len() > 1;
+                    let view = self.options.viewport.filter(|_| long);
                     let drawing = text::Drawing {
                         alpha,
                         camera: self.camera,
                         screen: self.screen,
+                        view: view.map(|view| self.camera.inverse().transform_rect_bbox(view)),
                     };
                     self.stats.glyphs += text::paint(p, n, c.fill, font, drawing);
                 }
