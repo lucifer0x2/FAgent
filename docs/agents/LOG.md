@@ -69,3 +69,10 @@ Append-only. Rules for entries:
 - Decided while building: the numbers are the inspector's computed bounds, not the authored position; labels keep off frame names and each other; beside the zoom controls there is room for them too.
 - Fixed after a review: numbers and outline of a node that is in two frames for a moment come from the same one; labels and the badge keep clear of each other at low zooms and at the ends of the board, and a thin node at the top of the zoom controls has its marks.
 - Open: the user has not seen it in the real app; `pan_bench -- --window` and `delay_check` (AC 5 of the phase) were not run. The other blocks of phase 1 are not started.
+
+### Release 0.1.0 — 2026-12-29
+
+- Asked by the user: package `main` as `FAgent.app` and as a server-only `fagent` command. `scripts/release/package.sh` makes both from one commit; how, and what is not done (Developer ID, notarizing, Intel): [`docs/RELEASING.md`](../RELEASING.md).
+- Tried on Apple silicon with temporary data: `docker/smoke.mjs` against the packaged server, its viewer in a browser, the packaged app opening the same project and quitting. The test suites were not run on this commit.
+- Published by decision of the user as `v0.1.0` (`1db2af33`), signed ad hoc, for Apple silicon only.
+- Open: Task 63 wanted its phase 3 before `vector` is released; it is not done.

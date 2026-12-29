@@ -229,6 +229,7 @@ last row. To measure again:
 | Fonts | [docs/FONTS.md](docs/FONTS.md) |
 | Project bundles, backup and restore | [docs/BACKUP.md](docs/BACKUP.md) |
 | Native macOS runtime and PostgreSQL backups | [docs/NATIVE-RUNTIME.md](docs/NATIVE-RUNTIME.md), [docs/NATIVE-BACKUP.md](docs/NATIVE-BACKUP.md) |
+| Packaging a release: `FAgent.app` and the `fagent` server | [docs/RELEASING.md](docs/RELEASING.md) |
 | Product requirements and acceptance criteria | [PLAN.md](PLAN.md), [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) |
 
 ## Contributing
