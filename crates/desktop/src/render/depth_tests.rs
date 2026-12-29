@@ -41,7 +41,7 @@ impl Random {
 }
 
 /// `scene` with a depth texture that keeps its contents and one that does not, which both have to
-/// show what it does without. Returns whether its root needed several passes.
+/// show what it does without. Returns whether the renderer had to keep the depth between passes.
 fn compare(gpu: &Gpu, scene: &Scene, about: &str) -> bool {
     let (expected, _) = rendered(gpu, scene, Depth::None);
     let (stored, own) = rendered(gpu, scene, Depth::Stored);
@@ -127,6 +127,32 @@ fn only_what_is_opaque_or_only_what_is_not_needs_one_pass() {
     }
 }
 
+/// Several passes over the target, of which none hides anything from the others.
+#[test]
+fn without_anything_opaque_on_the_target_no_depth_is_kept() {
+    let Some(gpu) = gpu() else { return };
+    for opaque in [false, true] {
+        let mut scene = Scene::new(SIZE.0, SIZE.1);
+        if opaque {
+            scene.set_paint(css::WHITE);
+            scene.fill_rect(&Rect::new(10.0, 10.0, 350.0, 250.0));
+        }
+        // The first pass has this, and the second what comes after the layers are ready.
+        scene.set_paint(css::GREEN.with_alpha(0.4));
+        scene.fill_rect(&Rect::new(0.0, 150.0, 400.0, 180.0));
+        for at in [0.0, 100.0] {
+            nested(&mut scene, 4, &mut |scene| {
+                scene.set_paint(css::RED);
+                scene.fill_rect(&Rect::new(20.0 + at, 20.0, 180.0 + at, 120.5));
+            });
+            scene.set_paint(css::BLUE.with_alpha(0.5));
+            scene.fill_rect(&Rect::new(60.0 + at, 40.0, 120.0 + at, 200.0));
+        }
+        let own = compare(&gpu, &scene, &format!("opaque: {opaque}"));
+        assert_eq!(own, opaque && transient(&gpu), "opaque: {opaque}");
+    }
+}
+
 #[test]
 fn any_scene_looks_the_same_with_and_without_depth() {
     let Some(gpu) = gpu() else { return };
@@ -162,6 +188,6 @@ fn any_scene_looks_the_same_with_and_without_depth() {
         (0..open).for_each(|_| scene.pop_layer());
         several += usize::from(compare(&gpu, &scene, &format!("seed {seed}")));
     }
-    println!("{several} of 60 scenes have several passes over the target");
+    println!("{several} of 60 scenes keep the depth from pass to pass");
     assert!(!transient(&gpu) || (10..60).contains(&several), "{several}");
 }

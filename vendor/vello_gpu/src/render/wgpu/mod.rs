@@ -300,7 +300,7 @@ impl Renderer {
 
     /// The memory of the renderer's own depth texture, in bytes: what it holds, and what the last
     /// scene needed. That is nothing but for scenes that are drawn into their target in several
-    /// passes and were given a transient one.
+    /// passes, have something opaque there, and were given a transient one.
     pub fn depth_memory(&self) -> (u64, u64) {
         let held = self.stored_depth.as_ref().map_or(0, |view| {
             let texture = view.texture();
@@ -520,6 +520,8 @@ impl Renderer {
         let schedule_buffers = &self.scene_preparer.schedule_storage.buffers;
         let root_passes = schedule.root_passes(schedule_buffers);
         let draw_buffers = &schedule_buffers.draw_buffers;
+        // Without opaque strips there is no depth to hide anything by.
+        let depth_view = depth_view.filter(|_| !draw_buffers.opaque.is_empty());
         let strip_count = draw_buffers.opaque.strips().len() + draw_buffers.strips.len();
         let strip_bytes = (strip_count * size_of::<GpuStrip>()) as u64;
         self.resources.prepare(

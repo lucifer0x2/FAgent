@@ -307,7 +307,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   without: clearing all of it costs more than it saves there. Where the GPU can (Apple's chips), it is
   a transient texture, which has no memory: its contents are gone when a render pass ends. So the
   opaque parts and the others are drawn in one pass, unless layers in between need several: filtered
-  shadows, or layers in layers. The renderer then takes a depth texture of its own with 4 bytes per
+  shadows, layers in layers, or more layers than fit into one layer texture. If there are opaque
+  parts outside of the layers, the renderer then takes a depth texture of its own with 4 bytes per
   pixel (32 MiB at 4K) and frees it after 30 frames that did not need it, or with the window hidden.
   On other GPUs the depth texture always has that memory, and is released with the board's texture.
   At 4K, `pan_bench` with 60 screens peaks at 396 MB instead of 431 to 438 (M3 Pro, three runs each,
