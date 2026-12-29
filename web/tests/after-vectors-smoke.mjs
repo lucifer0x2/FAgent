@@ -38,6 +38,6 @@ await comparePictures({
   design,
   codes: ["SVG_TEXT_NOT_OUTLINED"],
   // Chromium's glyphs differ at their edges, as those on a line do.
-  allowed: () => ({ off: 0.1, mean: 4 }),
+  allowed: () => ({ off: 0.1, mean: 2.2 }),
 });
 console.log("ok - text along a path looks alike in the PNG, the SVG file and the preview");

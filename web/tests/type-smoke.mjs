@@ -101,7 +101,7 @@ await comparePictures({
   fonts,
   codes: ["SVG_TEXT_NOT_OUTLINED"],
   // Chromium's glyphs differ at their edges: plain text is off by 3.6 % and 2.4 on average.
-  allowed: () => ({ off: 0.08, mean: 6 }),
+  allowed: () => ({ off: 0.08, mean: 3.6 }),
   inspect,
 });
 console.log("ok - features, axes and underlines look alike in the PNG, the SVG file and the preview");
