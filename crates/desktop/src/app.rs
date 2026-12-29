@@ -304,6 +304,7 @@ impl App {
             return;
         };
         platform::set_hidden(false);
+        platform::show_app_icon();
         if win.surface.is_none() {
             win.open_surface(&graphics.gpu);
         }
@@ -629,6 +630,7 @@ fn present(
 impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         if cause == StartCause::Init {
+            platform::show_app_icon();
             match Tray::new() {
                 Ok(tray) => self.tray = Some(tray),
                 Err(error) => eprintln!("tray: {error}"),

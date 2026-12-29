@@ -7,11 +7,12 @@ use objc2::{
     ffi,
     rc::Retained,
     runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
-    sel, MainThreadMarker,
+    sel, AnyThread, MainThreadMarker,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSView, NSWindow, NSWindowButton,
+    NSApplication, NSApplicationActivationPolicy, NSImage, NSView, NSWindow, NSWindowButton,
 };
+use objc2_foundation::NSData;
 use std::{fs::File, sync::Arc};
 use tray_icon::{Icon, TrayIconBuilder};
 use winit::{
@@ -80,6 +81,23 @@ pub fn start_hidden<T>(builder: &mut EventLoopBuilder<T>) {
     builder
         .with_activation_policy(ActivationPolicy::Accessory)
         .with_activate_ignoring_other_apps(false);
+}
+
+/// The icon in the Dock and the app switcher. An app without a bundle has none of its own, and one
+/// that was hidden gets a new place in the Dock: call it when the app starts and is shown.
+pub fn show_app_icon() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if let Some(image) = app_icon() {
+        // SAFETY: AppKit's documentation has it copy an image it is given.
+        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    }
+}
+
+fn app_icon() -> Option<Retained<NSImage>> {
+    let png = include_bytes!("../../assets/app-icon/app-icon-1024.png");
+    NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
 }
 
 pub fn set_hidden(hidden: bool) {
@@ -194,4 +212,13 @@ pub(super) fn ns_view(window: &Window) -> Option<&NSView> {
     };
     // SAFETY: winit's handle is its live `NSView`, used here on the main thread only.
     Some(unsafe { handle.ns_view.cast().as_ref() })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_reads_the_app_icon() {
+        let size = super::app_icon().expect("an image").size();
+        assert_eq!((size.width, size.height), (1024.0, 1024.0));
+    }
 }

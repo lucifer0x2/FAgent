@@ -28,6 +28,11 @@ Append-only. Rules for entries:
 - Phases 1–5 are merged (PR #32). Decisions, results and what SVG files may hold: [Task 61](../../tasks/61-vector-node.md).
 - Open: not tried in a real window, nor with a real export of a drawing program. [Task 63](../../tasks/63-load-without-full-validation.md) wants its phase 3, the version of the data, done before `vector` is released.
 
+### App icon — 2026-12-29
+
+- The user chose the mark: two hands that frame a view with two eyes. It replaces the `#` in the Dock, the tab bar and the menu bar or tray, with a drawing for each: [`assets/app-icon`](../../crates/desktop/assets/app-icon/README.md).
+- Open: the user has not confirmed it in the real Dock, app switcher and menu bar; a dark Dock may want a light edge. The favicon of the web viewer is still the `#`.
+
 ### Task 34 phase 4 step 1 (`vello` by default) — 2026-12-28
 
 - Decided by the user: `vello` is the default PNG backend of Docker, Compose and dev builds; `chromium` stays as `FAGENT_RENDER_BACKEND=chromium`. The Kubernetes probes run `bash`, because a `vello` image has no Node.
