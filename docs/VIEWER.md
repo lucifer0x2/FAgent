@@ -345,10 +345,12 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials, noise, patterns, meshes) come as `extraFills` over a
-`transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`. The same goes
+`transparent` `fill`, so it draws nothing for them. The same goes
 for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color.
 Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`. Turned nodes (`rotate`, `flip`) it draws
-upright and repeated ones once, and `web/src/canvasHitTest.ts` finds them there.
+upright and repeated ones once, and `web/src/canvasHitTest.ts` finds them there. The viewer counts these
+nodes as it does vectors (below), and the notice bar, when it is on, says
+`CANVAS_NOT_DRAWN: nodes are without fill (2), rotate (1) in the Canvas2D fallback`.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -357,7 +359,7 @@ faded out by `opacity:0` are left out, a board is counted as a whole) and says `
 by the Canvas2D fallback`. Like the notice of a renderer fallback, it shows in the notice bar even
 when the bar is switched off (`web/src/app/viewerNotice.ts`): beside the fallback's notice when
 both apply, and in front of missing resources and other diagnostics when the bar is on. The note
-that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`) is not repeated here or
+that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`, and `CANVAS_NOT_DRAWN`) is not repeated here or
 in the preview.
 
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
@@ -1512,7 +1514,9 @@ frame picker. The default-state scene (`state=default`, default theme) gives bou
 opacity, radius, stroke, shadow, text lines, fonts and assets. For each state declared in the frame
 (including masters of its instances) the scene is also fetched with `state=<name>`; per-node
 differences against the default scene become the state visuals, so the server keeps owning
-theme/token resolution. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
+theme/token resolution. Where several states match, as `:hover` while a node is pressed, the last one that changes a
+property has all of it, with every element that shows it (`stateStyles.ts`): corners and strokes count as one
+property there, and so do shadows and effects. What it leaves at rest stays that of the other state. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
 `useScene`. Width/height default to the authored frame size (800×600 fallback).
 
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
@@ -1529,12 +1533,15 @@ state has one. The fills of a box are CSS backgrounds
 (`gradientPicture.ts`). Noise, patterns and
 meshes are pictures from the server (`GET /jobs/:jobId/pictures`, `made.ts`), which only a scene with one of them asks for;
 so are nodes with a `halftone` or a `dither`: an element `.oc-picture` is shown in place of all others in the node, which
-stay there for the pointer. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
+stay there for the pointer. When these pictures cannot be read the rest is shown, with a diagnostic. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
 pixel where Vello blends, so its edges are harder. Fills with blend modes over an
 opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
 an `opacity` are elements of their own (`.oc-layer-<k>` in the box, `boxLayers.ts`), and so are shadows with a
 mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolation: isolate`. Unlike on the board, a
-`backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. A stroke with a paint
+`backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. In a node with
+`opacity`, `mask`, `blendMode` or an effect of its own it is on the `.oc-node`, since nothing in a group sees what is
+behind that: a blur that grows is an even one then, and with a `blendMode` what is sharp behind the node does not show
+through the blur, as it does on the board. A stroke with a paint
 is a path in an SVG over the box, one per stroke that some state has
 (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
