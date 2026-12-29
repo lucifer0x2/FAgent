@@ -301,3 +301,12 @@ pub fn both(name: &str, picture: &impl Picture, size: (u16, u16), share: f64) ->
     }
     cpu
 }
+
+/// Every pixel, with its place.
+pub fn pixels(of: &Pixels) -> impl Iterator<Item = ((u32, u32), [u8; 4])> + '_ {
+    (0..of.height).flat_map(move |y| (0..of.width).map(move |x| ((x, y), of.at(x, y))))
+}
+
+pub fn near(a: [u8; 4], b: [u8; 4], most: u8) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= most)
+}

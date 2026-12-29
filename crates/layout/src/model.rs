@@ -5,6 +5,7 @@ mod layout;
 mod shadow;
 mod stroke;
 mod text;
+mod text_path;
 mod vector;
 pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
@@ -17,10 +18,14 @@ pub use text::{
     MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
     Tags, TextLine, valid_tag,
 };
+pub use text_path::{TextPath, TextPathInput};
 pub use vector::{
     FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
     VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
+
+/// Path data that a text runs along: a read shows it whole, unlike that of a vector.
+pub const MAX_TEXT_PATH_BYTES: usize = 2048;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +54,9 @@ fn normal() -> String {
 }
 fn default_theme() -> String {
     "default".into()
+}
+fn none_or_zero(v: &Option<f32>) -> bool {
+    v.is_none_or(|v| v == 0.0)
 }
 fn no_tags<T>(tags: &Option<impl std::borrow::Borrow<Tags<T>>>) -> bool {
     tags.as_ref().is_none_or(|tags| tags.borrow().is_empty())
@@ -123,6 +131,9 @@ pub struct Props {
     pub view_box: Option<Vec<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill_rule: Option<FillRule>,
+    /// Of texts, in a box that does not hug them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_path: Option<TextPathInput>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -202,6 +213,10 @@ pub struct SceneNode {
     /// renderers draw `stroke` alone). Never set without `stroke`; omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_strokes: Vec<SceneStroke>,
+    /// The way of the one line of a text (Vello, SVG and the HTML preview; the Canvas2D painter draws it
+    /// straight).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_path: Option<Box<TextPath>>,
     /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

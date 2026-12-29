@@ -26,7 +26,7 @@ function element<K extends keyof SVGElementTagNameMap>(
 }
 
 export interface Markup {
-  tag: "rect" | "path";
+  tag: "rect" | "path" | "textPath" | "defs";
   attributes: Record<string, string | number>;
   children?: Markup[];
 }

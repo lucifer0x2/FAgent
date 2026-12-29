@@ -2,5 +2,6 @@
 //!
 //! What is drawn is a scene ([`support::Drawn`]) that both draw.
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
+mod along;
 mod support;
 mod typeset;

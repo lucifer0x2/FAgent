@@ -138,6 +138,21 @@ impl Font {
         self.shaped.run(text, set, shape)
     }
 
+    /// The middle of each glyph of the line `text`, CSS px along it: that of a letter for the marks on it.
+    pub(crate) fn middles(&mut self, text: &str, set: Setting) -> Option<Vec<f64>> {
+        let font = self.faces.font(set);
+        let run = font.positioned_run(text, set.size(), set.spacing()).ok()?;
+        let (mut pen, mut middles) = (0.0, Vec::with_capacity(run.glyphs.len()));
+        for letter in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+            let wide: f64 = letter.iter().map(|glyph| glyph.x_advance).sum();
+            // Without the space after it.
+            let own = wide - f64::from(set.spacing());
+            middles.extend(letter.iter().map(|_| pen + own / 2.0));
+            pen += wide;
+        }
+        Some(middles)
+    }
+
     /// The outlines of `run`, which was shaped as `set`. Glyphs without ink have none.
     pub(crate) fn outlines<'a>(&mut self, run: &'a Run, set: Setting) -> &'a Arc<Outlines> {
         run.outlines.get_or_init(|| {

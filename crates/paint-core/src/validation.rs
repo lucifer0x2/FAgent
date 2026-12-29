@@ -247,6 +247,11 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
             color::rgba8(c)?;
         }
     }
+    if let Some(path) = &n.text_path {
+        if n.kind != "text" || n.lines.len() > 1 || n.decoration.is_some() || !path.valid() {
+            return Err(invalid());
+        }
+    }
     if n.shadow.len() > 8 {
         return Err(invalid());
     }

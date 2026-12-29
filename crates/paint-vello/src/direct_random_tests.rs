@@ -523,6 +523,40 @@ fn underline(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Puts texts of one line on a curve (Task 65).
+fn bend(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(450_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    for node in nodes.iter_mut().filter(|node| node["kind"] == "text") {
+        if rng.chance(0.4) {
+            continue;
+        }
+        let side = |key: &str| node["bounds"][key].as_f64().unwrap();
+        // Some go far out of their box.
+        let far = pick(&mut rng, &[1.0, 1.0, 3.0]);
+        let (w, h) = (far * side("width"), far * side("height"));
+        let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
+            0 => (
+                format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),
+                [0.0, 0.0, w, h],
+            ),
+            1 => (format!("M0 0V{h}H{w}"), [0.0, 0.0, w, h]),
+            2 => (format!("M{w} {h}L0 0"), [0.0, 0.0, w, h]),
+            _ => (format!("M0 {}h{w}", h / 2.0), [0.0, h / 2.0, w, h / 2.0]),
+        };
+        let bounds = json!({"x":x0,"y":y0,"width":x1 - x0,"height":y1 - y0});
+        let offset = w * pick(&mut rng, &[0.0, 0.0, 0.3, -0.2]);
+        node["textPath"] = json!({"path":path,"offset":offset,"bounds":bounds});
+        node["lines"] = json!(node["lines"]
+            .as_array()
+            .unwrap()
+            .first()
+            .into_iter()
+            .collect::<Vec<_>>());
+        node.as_object_mut().unwrap().remove("decoration");
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -532,6 +566,17 @@ fn random_designs_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_underlines_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), underline);
+}
+
+#[test]
+fn random_designs_with_curved_texts_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            underline(nodes, seed);
+        }
+        bend(nodes, seed);
+    };
+    look_the_same(&seeds(), change);
 }
 
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {

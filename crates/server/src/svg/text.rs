@@ -1,7 +1,8 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{attr, color, num};
-use super::{decoration, Node, Writer};
+use super::{decoration, outline, Bounds, Node, Writer};
 use fagent_layout::Tags;
+use fagent_vector::scan;
 use std::fmt::Write;
 
 // Scene text uses a 1/64px grid: six decimals preserve every cached origin.
@@ -18,13 +19,13 @@ pub(super) fn coordinate(value: f64) -> String {
 /// Whether a text node's own elements can cover a pixel twice, so node opacity must wrap them
 /// in one `<g opacity>` (see `renderer/text-overlap.ts`). One `<text>` with `opacity` already
 /// composites its glyphs once, so tracking needs no group here; a decoration `<rect>` across
-/// glyphs, or separate line `<text>` elements whose ink rectangles (plus one unit of
-/// antialiasing) meet, do. A line without ink bounds counts as overlapping.
+/// glyphs, glyphs that meet where a path turns, or separate line `<text>` elements whose ink
+/// rectangles (plus one unit of antialiasing) meet, do. A line without ink bounds counts as overlapping.
 pub(super) fn self_overlaps(node: &Node) -> bool {
     if node.kind != "text" || node.lines.is_empty() {
         return false;
     }
-    if node.decoration.is_some() {
+    if node.decoration.is_some() || node.text_path.is_some() {
         return true;
     }
     if node.lines.len() == 1 {
@@ -54,6 +55,7 @@ impl Writer<'_> {
         let face = Face {
             node,
             font: self.font(node),
+            way: self.way(out, node),
         };
         // As in CSS, an underline is behind the glyphs where that shows.
         let decoration = node.decoration.as_ref();
@@ -65,6 +67,34 @@ impl Writer<'_> {
         if !under {
             decoration::write(out, node, paint, opacity);
         }
+    }
+
+    /// Writes the path that the text of `node` runs along, and returns the tag that puts it there.
+    fn way(&mut self, out: &mut String, node: &Node) -> Option<String> {
+        let path = node.text_path.as_ref()?;
+        let Bounds {
+            x,
+            y,
+            width,
+            height,
+        } = node.bounds;
+        let bounds = [x, y, width, height].map(|v| v as f32);
+        let bounds = fagent_layout::Bounds {
+            x: bounds[0],
+            y: bounds[1],
+            width: bounds[2],
+            height: bounds[3],
+        };
+        let place = path.place(&bounds)?;
+        let outline = place * scan(&path.path).ok()?.outline;
+        self.clips += 1;
+        let id = format!("oc-path-{}", self.clips);
+        let d = outline::data(&outline, width.max(height).max(1.0));
+        let _ = write!(out, "<defs><path id=\"{id}\" d=\"{d}\"/></defs>");
+        let offset = coordinate(path.offset.into());
+        Some(format!(
+            "<textPath href=\"#{id}\" startOffset=\"{offset}\">"
+        ))
     }
 
     fn font(&self, node: &Node) -> String {
@@ -118,14 +148,23 @@ struct Face<'a> {
     node: &'a Node,
     /// The attributes of its font.
     font: String,
+    /// The beginning of a `<textPath>`, for a text that runs along a path.
+    way: Option<String>,
 }
 
 impl Face<'_> {
     /// One `<text>` per line, with the attributes of its `look`.
     fn glyphs(&self, out: &mut String, look: &str) {
-        let Self { node, font } = self;
+        let Self { node, font, way } = self;
         for line in &node.lines {
             let text = attr(&line.text);
+            if let Some(way) = way {
+                let _ = write!(
+                    out,
+                    "<text{font}{look} xml:space=\"preserve\">{way}{text}</textPath></text>"
+                );
+                continue;
+            }
             let _ = write!(
                 out,
                 "<text x=\"{}\" y=\"{}\"{font}{look} xml:space=\"preserve\">{text}</text>",

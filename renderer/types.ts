@@ -105,6 +105,20 @@ export interface SceneNode {
    * Canvas2D draws nothing.
    */
   vector?: SceneVector;
+  /** The one line of a text runs along it (Vello, SVG export and the HTML preview). Canvas2D and
+   * Chromium export draw it straight and report `CANVAS_NOT_DRAWN`. */
+  textPath?: SceneTextPath;
+}
+/** A glyph is turned about the middle of its baseline, and not drawn when that is not on the path. */
+export interface SceneTextPath {
+  /** SVG path data. */
+  path: string;
+  /** Shown whole and centered in the bounds, as that of a vector; without it the path is in px of these. */
+  viewBox?: Quad;
+  /** Px along the path to where the line begins; may be below 0. */
+  offset: number;
+  /** Around the path, px of the node's bounds. */
+  bounds: Bounds;
 }
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }

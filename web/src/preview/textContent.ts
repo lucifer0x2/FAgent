@@ -4,7 +4,10 @@ import type { Resources, SceneNode } from "../../../renderer/types";
 import { decorationMarkup, settings } from "./decoration";
 import { applyDeclarations as apply } from "./paintStyle";
 import { draw } from "./vectorContent";
+import { textPathMarkup } from "./textPath";
 const SVG = "http://www.w3.org/2000/svg";
+/** Texts on a path so far: each path needs a name of its own. */
+let ways = 0;
 
 export function appendText(box: HTMLElement, node: SceneNode, resources: Resources): boolean {
   const font = resources.fonts.get(node.fontId ?? "");
@@ -20,11 +23,19 @@ export function appendText(box: HTMLElement, node: SceneNode, resources: Resourc
   });
   apply(svg, settings(node));
   const marks = node.decoration?.color ? ownMarks(svg, node) : svg;
+  const way = textPathMarkup(node, `oc-way-${++ways}`);
+  if (way) svg.prepend(draw(way.defs));
   for (const line of node.lines) {
     const text = document.createElementNS(SVG, "text");
     text.setAttribute("xml:space", "preserve");
-    text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
-    text.textContent = line.text;
+    if (way) {
+      const along = draw({ tag: "textPath", attributes: way.attributes });
+      along.textContent = line.text;
+      text.append(along);
+    } else {
+      text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
+      text.textContent = line.text;
+    }
     svg.append(text);
     marks.append(...decorationMarkup(node, line).map(draw));
   }

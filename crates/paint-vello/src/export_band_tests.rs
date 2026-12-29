@@ -266,6 +266,17 @@ fn far_underlines_go_on_across_the_seams_of_bands() {
     ]);
 }
 
+/// Far beyond its box.
+#[test]
+fn a_text_on_a_path_goes_on_across_the_seams_of_bands() {
+    let words = json!([{"text":"Down and down and on","x":0,"y":30,"width":330}]);
+    let path = json!({"path":"M10 0C120 60-40 160 90 280","offset":0,"bounds":{"x":10,"y":0,"width":80,"height":280}});
+    let look = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456","lines":words,
+        "textPath":path});
+    let bounds = [6.0, 10.5, 60.0, 60.0];
+    same_in_bands(vec![node("text", Some("back"), "text", bounds, look)]);
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

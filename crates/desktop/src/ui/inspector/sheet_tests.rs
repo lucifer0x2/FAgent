@@ -181,7 +181,14 @@ fn how_a_text_is_set_reads_in_words_and_copies_as_css() {
     assert_eq!(rows.last().unwrap(), "Decoration=Underline");
     // What this version does not know is shown as it was written.
     other["textDecoration"] = json!({"line":"underline","glow":1});
-    assert_eq!(read(other).more.len(), 1);
+    assert_eq!(read(other.clone()).more.len(), 1);
+
+    // Along a path, with the rows that this has in a vector.
+    other.as_object_mut().unwrap().remove("textDecoration");
+    other["textPath"] = json!({"path":"M0 5q10-10 20 0","start":0.25,"viewBox":[20, 10]});
+    let rows = section(&read(other), "Text");
+    let along = ["Path=M0 5q10-10 20 0", "Path start=25%", "View box=20 × 10"];
+    assert_eq!(rows[rows.len() - 3..], along);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
 use crate::resources::Font;
 use crate::typeface::Setting;
-use crate::{color, geometry};
+use crate::{color, geometry, text_path};
 use fagent_layout::{SceneNode, TextLine};
 use fagent_text::LineExtents;
 use std::sync::Arc;
@@ -134,7 +134,12 @@ fn plain<P: Painter>(
     let mut drawn = 0;
     for l in &n.lines {
         let origin = origin(n, l, placement);
-        if let Some(run) = font.run(&l.text, set) {
+        if n.text_path.is_some() {
+            if let Some((outlines, origin)) = line(n, l, font, set, placement) {
+                p.fill_outlines(&outlines, camera, origin, size.scale);
+                drawn += outlines.len();
+            }
+        } else if let Some(run) = font.run(&l.text, set) {
             let line = GlyphRun {
                 font: &font.data,
                 size: n.font_size,
@@ -183,6 +188,10 @@ fn line(
     placement: Placement,
 ) -> Option<Line> {
     let run = font.run(&l.text, set)?;
+    if let Some(bent) = text_path::bent(n, &l.text, &run, font, set) {
+        let corner = (n.bounds.x.into(), n.bounds.y.into());
+        return Some((bent.outlines, corner));
+    }
     let outlines = font.outlines(&run, set).clone();
     Some((outlines, origin(n, l, placement)))
 }
@@ -202,6 +211,10 @@ pub(crate) fn outlines(n: &SceneNode, font: &mut Font) -> (Vec<Line>, f64) {
 pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
     let set = font.setting(n);
     let lines = n.lines.iter().filter_map(|l| {
+        let run = font.run(&l.text, set)?;
+        if let Some(bent) = text_path::bent(n, &l.text, &run, font, set) {
+            return Some(bent.ink? + Vec2::new(n.bounds.x.into(), n.bounds.y.into()));
+        }
         let at = baseline(n, l);
         let ink = font.ink(&l.text, set);
         let rule = n.decoration.as_ref().map(|d| decoration::extent(d, l));
@@ -230,6 +243,12 @@ pub(crate) fn greek<P: Painter>(
         f64::from(n.bounds.y),
         f64::from(n.font_size),
     );
+    if let Some(path) = n.text_path.as_deref() {
+        if let Some(band) = text_path::band(n, path, 0.55 * size) {
+            p.fill_path(&band);
+        }
+        return n.lines.len();
+    }
     for l in &n.lines {
         let (x, baseline) = (bx + f64::from(l.x), by + f64::from(l.y));
         p.fill_rect(&Rect::new(

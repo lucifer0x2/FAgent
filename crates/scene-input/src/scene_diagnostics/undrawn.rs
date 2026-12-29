@@ -13,6 +13,8 @@ const CANVAS: &[(&str, &str)] = &[
     ("decoration/style", "textDecoration"),
     ("decoration/color", "textDecoration"),
     ("lines/gaps", "textDecoration"),
+    // It draws the line straight.
+    ("textPath", "textPath"),
 ];
 
 /// Whether `node` has what `field` names.
@@ -98,6 +100,7 @@ mod tests {
             text("a", json!({"fontFeatures":{"tnum":1},"fontVariations":{"wdth":85}})),
             text("b", json!({"decoration":{"line":"underline","style":"wavy","color":"#f00"}})),
             text("c", json!({"lines":[{"text":"a"},{"text":"g","gaps":[[0,4]]}]})),
+            text("d", json!({"textPath":{"path":"M0 9h9"}})),
         ]});
         report_canvas(&mut scene);
         let found = scene["diagnostics"].as_array().unwrap();
@@ -110,7 +113,8 @@ mod tests {
             json!([
                 ["fontFeatures", ["a"]],
                 ["fontVariations", ["a"]],
-                ["textDecoration", ["b", "c"]]
+                ["textDecoration", ["b", "c"]],
+                ["textPath", ["d"]]
             ])
         );
     }

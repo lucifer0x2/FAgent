@@ -7,6 +7,9 @@ mod elements;
 mod geometry;
 mod image_meta;
 mod markup;
+mod outline;
+#[cfg(test)]
+mod outline_tests;
 mod paint;
 mod stops;
 #[cfg(test)]
@@ -18,7 +21,7 @@ mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
-use fagent_layout::{SceneDecoration, SceneVector, Tags};
+use fagent_layout::{SceneDecoration, SceneVector, Tags, TextPath};
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -45,6 +48,7 @@ struct Node {
     font_features: Tags<u16>,
     #[serde(default)]
     font_variations: Tags<f32>,
+    text_path: Option<TextPath>,
     #[serde(default)]
     fill: Value,
     asset_id: Option<String>,

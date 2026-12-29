@@ -1,6 +1,6 @@
 //! Position measured lines in their final box; never remeasure or mutate source strings.
 use crate::model::*;
-use crate::util::{err, quantize};
+use crate::util::{err, is_hug, quantize};
 
 pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
     for (value, allowed) in [
@@ -38,6 +38,29 @@ pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
     }
     if p.max_lines.is_some_and(|n| !(1..=10_000).contains(&n)) {
         return Err(err("Max lines must be an integer 1..10000"));
+    }
+    match &p.text_path {
+        Some(path) => along_path(p, path),
+        None => Ok(()),
+    }
+}
+
+/// One line in a box that is there without it, and nothing that is only for straight lines.
+fn along_path(p: &Props, path: &TextPathInput) -> Result<(), LayoutError> {
+    path.check().map_err(|e| err(format!("textPath: {e}")))?;
+    let is_open = |side: &Option<Sizing>| side.is_none() || is_hug(side);
+    if is_open(&p.width) || is_open(&p.height) {
+        return Err(err("A text with textPath needs a width and a height"));
+    }
+    if p.text.as_ref().is_some_and(|text| text.contains('\n')) {
+        return Err(err("A text with textPath is one line"));
+    }
+    let is_drawn = |d: &TextDecoration| d.scene(16.0, 0.0).is_some();
+    let lines = p.max_lines.is_some() || p.text_overflow.is_some();
+    if lines || p.text_decoration.as_ref().is_some_and(is_drawn) {
+        return Err(err(
+            "A text with textPath has no maxLines, textOverflow or textDecoration",
+        ));
     }
     Ok(())
 }
@@ -80,6 +103,26 @@ pub(crate) fn align(m: &Measurement, p: &Props, width: f32) -> Vec<TextLine> {
             line
         })
         .collect()
+}
+
+/// The way of a text's one line in a box of `width` and `height`, when it has one.
+pub(crate) fn path(
+    out: &mut Vec<String>,
+    node: &AuthoredNode,
+    lines: &[TextLine],
+    size: (f32, f32),
+) -> Option<Box<TextPath>> {
+    let long = lines.first()?.width;
+    let align = node.props.text_align.as_deref();
+    let (path, rest) = node.props.text_path.as_ref()?.scene(size, long, align)?;
+    // Glyphs may reach out of what they are measured by.
+    if long > rest + 1.0 {
+        out.push(format!(
+            "TEXT_PATH_TOO_SHORT node={} the text is {long:.0} px long and textPath has {rest:.0} px for it: glyphs beyond the path are not drawn",
+            node.id
+        ));
+    }
+    Some(Box::new(path))
 }
 
 pub(crate) fn decoration(p: &Props, ascent: f32) -> Option<SceneDecoration> {

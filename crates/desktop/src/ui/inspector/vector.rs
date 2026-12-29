@@ -3,7 +3,7 @@
 use super::{
     reader::numbered,
     sheet::Row,
-    value::{words, Paint, Rgba, Shown, Swatch, Values},
+    value::{only, words, Paint, Rgba, Shown, Swatch, Values},
 };
 use serde_json::Value;
 
@@ -136,6 +136,20 @@ pub fn path(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
     let entries = value.as_array().filter(|entries| !entries.is_empty())?;
     let row = |(index, value)| entry(values, value, numbered("Path", index, entries.len()));
     entries.iter().enumerate().map(row).collect()
+}
+
+/// The path under a text, with the share of it that is left free, and its view box.
+pub fn text_path(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let along = value.as_object()?;
+    only(along, &["path", "viewBox", "start"])?;
+    let mut rows = path(values, along.get("path").filter(|path| path.is_string())?)?;
+    if let Some(value) = along.get("start") {
+        rows.push(Row::value("Path start", values.percent(value)?));
+    }
+    if let Some(value) = along.get("viewBox") {
+        rows.push(Row::value("View box", view_box(value)?));
+    }
+    Some(rows)
 }
 
 /// An entry with its own paint and opacity in its row, and all it says in the note. `None` when

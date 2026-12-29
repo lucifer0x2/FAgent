@@ -459,6 +459,8 @@ pub(crate) fn overlaps(
         + prepared.vectors.get(i).map_or(0, Vector::count)
         + usize::from(n.kind == "text" && n.lines.len() > 1)
         + usize::from(n.decoration.is_some())
+        // Letters meet where a path turns under them.
+        + usize::from(n.text_path.is_some())
         + stroke::painted(n)
         + n.shadow.len();
     units >= 2
