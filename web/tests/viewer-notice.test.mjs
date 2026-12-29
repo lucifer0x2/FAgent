@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sceneModule } from "./scene-module.mjs";
 
-const { undrawnVectors } = await sceneModule("undrawnVectors");
+const { undrawnProperties, undrawnVectors } = await sceneModule("undrawnVectors");
 const { viewerNotice } = await sceneModule("../app/viewerNotice");
 
 const scene = (...kinds) => ({
@@ -51,6 +51,26 @@ test("what is faded out is not missed, as in the server's note about its PNG", (
   ]);
 });
 
+test("what texts lack is counted by property over all scenes", () => {
+  const text = (id, more) => ({ id, parentId: null, kind: "text", opacity: 1, lines: [], ...more });
+  assert.deepEqual(undrawnProperties([undefined, scene("vector"), { nodes: [text("a", {})] }]), []);
+  const plain = { line: "underline", offset: 1, thickness: 1 };
+  const one = {
+    nodes: [
+      text("a", { fontFeatures: { tnum: 1 }, decoration: plain }),
+      text("b", { fontFeatures: { tnum: 1 }, decoration: { ...plain, style: "wavy" } }),
+      text("c", { decoration: plain, lines: [{ gaps: [[1, 2]] }] }),
+      text("d", { textPath: { path: "M0 0h9" }, hidden: true }),
+      text("e", { textPath: { path: "M0 0h9" }, opacity: 0 }),
+    ],
+  };
+  const other = { nodes: [text("f", { textPath: { path: "M0 0h9" }, decoration: { ...plain, color: "#f00" } })] };
+  assert.deepEqual(undrawnProperties([one, other]), [
+    "CANVAS_NOT_DRAWN: texts are without fontFeatures (2), textDecoration (3), textPath (1) in the Canvas2D fallback",
+  ]);
+  assert.deepEqual(undrawnVectors([one, other]), []);
+});
+
 test("a scene is counted once, however often a board publishes", () => {
   let reads = 0;
   const counted = {
@@ -61,6 +81,7 @@ test("a scene is counted once, however often a board publishes", () => {
   };
   undrawnVectors([counted]);
   undrawnVectors([counted, scene("vector")]);
+  undrawnProperties([counted]);
   assert.equal(reads, 1);
 });
 

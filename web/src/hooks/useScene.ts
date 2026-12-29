@@ -6,7 +6,7 @@ import { wasmSceneEnabled } from "../scene/flag";
 import { sceneWorker } from "../scene/workerClient";
 import type { SceneRequest, Snapshot } from "../types";
 import { pageDiagnostics } from "../diagnostics";
-import { undrawnVectors } from "../scene/undrawnVectors";
+import { undrawnProperties, undrawnVectors } from "../scene/undrawnVectors";
 import type { EngineSummary } from "../engine/protocol";
 
 export interface SceneView {
@@ -177,6 +177,7 @@ export function useScene(
               ]),
             ),
             ...undrawnVectors([scene]),
+            ...undrawnProperties([scene]),
           ],
         },
       });
