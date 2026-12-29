@@ -25,8 +25,8 @@ pub enum PropScope {
     NotVector,
     /// Nodes with a painted box: frame, group, rectangle, image.
     Box,
-    /// Nodes with a stroke: a painted box, or a path.
-    Stroked,
+    /// Nodes with a shadow: a painted box, or the glyphs of a text.
+    Shadowed,
 }
 
 impl PropScope {
@@ -45,7 +45,7 @@ impl PropScope {
             Self::Vector => *kind == NodeKind::Vector,
             Self::NotVector => *kind != NodeKind::Vector,
             Self::Box => !matches!(kind, NodeKind::Page | NodeKind::Text | NodeKind::Vector),
-            Self::Stroked => !matches!(kind, NodeKind::Page | NodeKind::Text),
+            Self::Shadowed => !matches!(kind, NodeKind::Page | NodeKind::Vector),
         }
     }
     pub fn label(self) -> &'static str {
@@ -62,7 +62,7 @@ impl PropScope {
             Self::Vector => "vector",
             Self::NotVector => "all but vector",
             Self::Box => "frame, group, rectangle, image",
-            Self::Stroked => "frame, group, rectangle, image, vector",
+            Self::Shadowed => "frame, group, rectangle, text, image",
         }
     }
     /// The validation message when a key is authored on a kind outside this scope.
@@ -73,7 +73,7 @@ impl PropScope {
             Self::Rendered => {
                 "Pages cannot be exported or animated; put exportSettings and animations on a node inside a frame"
             }
-            Self::Layer => "Pages cannot carry links, states or responsive; put them on a node inside a frame",
+            Self::Layer => "Pages cannot carry a stroke, links, states or responsive; put them on a node inside a frame",
             Self::Frame => "Only frames support flowStart and slot",
             Self::Component => "Only a frame or a vector can be a component",
             Self::Themed => "Only frames and instances support a scoped theme",
@@ -83,7 +83,7 @@ impl PropScope {
             Self::Vector => "Path properties require a vector node",
             Self::NotVector => "A vector has no corners and clips nothing; put it in a frame for that",
             Self::Box => "Only a frame, group, rectangle or image has a box to paint",
-            Self::Stroked => "Stroke requires a frame, group, rectangle, image or vector node; wrap text in a frame to give it a border",
+            Self::Shadowed => "Shadow requires a frame, group, rectangle, text or image node",
         }
     }
 }
@@ -152,13 +152,13 @@ pub const PROPS: &[PropSpec] = &[
     prop("textTransform", Text, false, "none (default), uppercase, lowercase or capitalize; preserves authored source text", &["textCase", "case", "text-transform", "uppercase", "capitalize"]),
     prop("maxLines", Text, false, "integer 1..10000; hug height = lines × lineHeight", &["lineClamp", "numberOfLines"]),
     prop("textOverflow", Text, false, "clip (default) or ellipsis; needs maxLines", &["truncate", "ellipsis"]),
-    prop("fill", Any, false, "solid hex color, color token {\"tokenId\"} or fill style {\"styleId\"}; boxes and vectors also take a gradient {type:\"linear\",angle?:180,stops:[[0,color],...,[1,color]]}, an image {type:\"image\",assetId,fit?}, or type radial, conic, diamond (skill://fagent/effects.md). Text fill is solid; a vector with no paint is #182230; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient", "conicGradient", "imageFill", "backgroundSize"]),
+    prop("fill", Any, false, "solid hex color, color token {\"tokenId\"}, fill style {\"styleId\"}, a gradient {type:\"linear\",angle?:180,stops:[[0,color],...,[1,color]]}, an image {type:\"image\",assetId,fit?}, or type radial, conic, diamond (skill://fagent/effects.md). A vector with no paint is #182230; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient", "conicGradient", "imageFill", "backgroundSize"]),
     prop("opacity", Any, false, "number 0..1 or number token; on a container, fades the subtree as one group (CSS opacity)", &["alpha"]),
     prop("clip", NotVector, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
     prop("radius", NotVector, false, "number 0..100000 or dimension token, or 1–4 values with CSS shorthand [top-left,top-right,bottom-right,bottom-left]; each value can be a dimension token; overlapping radii scale together like CSS", &["cornerRadius", "borderRadius", "corner_radius", "rx"]),
     prop("cornerSmoothing", PropScope::Box, false, "number 0..1 or number token; eases the corners of `radius` into the edges (squircle); 0.6 is Figma's iOS preset", &["squircle", "cornerShape", "corner-shape", "smoothCorners", "continuousCorners", "cornerCurve"]),
-    prop("stroke", PropScope::Stroked, false, "{color, width?, align?, dash?} or a list (≤4, bottom first; [] none): color a solid hex, color token or solid fill style, or 1–4 in CSS shorthand [top,right,bottom,left]; width (default 1) 0..100000 or dimension token, or 1–4 values; align \"inside\" (default; layout space like a CSS border, widest in a list), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color. Painted above children. On a vector one {color, width?, cap?, join?, dash?} in viewBox units; cap round (default), butt, square; join round (default), miter, bevel", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline"]),
-    prop("shadow", PropScope::Box, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top; numbers or tokens, limits in effects.md. Wrap text in a frame for a box shadow; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "elevation"]),
+    prop("stroke", Layer, false, "{color, width?, align?, dash?} or a list (≤4, bottom first; [] none): color a solid hex, color token or fill style, 1–4 solids in CSS shorthand [top,right,bottom,left], or a paint as in fill; width (default 1) 0..100000 or dimension token, or 1–4 values; align \"inside\" (default; layout space like a CSS border, widest in a list), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color. Painted above children. On text one outline of the glyphs (effects.md). On a vector one {color, width?, cap?, join?, dash?} in viewBox units; cap round (default), butt, square; join round (default), miter, bevel", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline", "textStroke"]),
+    prop("shadow", PropScope::Shadowed, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top; numbers or tokens, limits in effects.md. On text up to 4 of its glyphs; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "elevation", "textShadow", "text-shadow"]),
     prop("effects", Layer, false, "list of {type, …}, one of each type, [] none", &["filter", "backdropFilter", "backdrop-filter", "blur", "layerBlur", "backdropBlur", "backgroundBlur", "glass"]),
     prop("path", Vector, true, "SVG path data, or a list of 1..64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first; a paint left out is the node's, \"none\" draws nothing", &["d", "paths", "pathData", "svg", "svgPath"]),
     prop("viewBox", Vector, false, "[width, height] or [x, y, width, height]; default [24, 24]; shown whole and centered; unset width/height follow it", &["view_box", "view-box"]),
@@ -170,7 +170,7 @@ pub const PROPS: &[PropSpec] = &[
     prop("links", Layer, false, "array of {to?, on?: \"click\" (default) | \"hover\", action?: \"navigate\" (default) | \"overlay\" | \"back\" | \"close\"}; to = a root frame ID, required for navigate/overlay, absent for back/close; one link per on; hover needs overlay; [] = none", &["reactions", "interactions", "prototype", "onClick", "href", "link", "navigation"]),
     prop("flowStart", Frame, false, "flow name 1–64 bytes, unique in the project; marks this root frame as the first screen of that flow", &["startingPoint", "flowStartingPoint", "start", "entry", "initialRoute"]),
     prop("animations", Rendered, false, "array of at most 8 {name, on?, triggerNodeId?, duration, delay?, easing?, iterations?, direction?, fillMode?, keyframes}; keyframes animate opacity, translateX/Y, scale, rotate and fill from the authored (resting) props; see Animations below; [] = none", &["animation", "motion", "transitions", "transition", "keyframes"]),
-    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, effects, radius; boxes also stroke, shadow, cornerSmoothing; a vector only fill, opacity, effects, stroke; refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
+    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, effects, radius, stroke, shadow; boxes also cornerSmoothing; a vector only fill, opacity, effects, stroke; refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
 ];
 
 pub fn prop_spec(key: &str) -> Option<&'static PropSpec> {

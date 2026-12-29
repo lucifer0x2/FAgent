@@ -1,6 +1,7 @@
-//! CSS box-shadow layers, in authored top-to-bottom order.
+//! CSS box-shadow layers, in authored top-to-bottom order; on text those of text-shadow.
 use super::{scope::Resolver, values::*};
-use crate::{error::*, model::NodeKind};
+use crate::error::*;
+use fagent_layout::MAX_TEXT_SHADOWS;
 use serde_json::Value;
 
 impl Resolver<'_> {
@@ -23,15 +24,16 @@ impl Resolver<'_> {
         Ok(())
     }
 }
-/// Why a node of `kind`, which paints no box, takes no `subject`.
-pub(super) fn needs_box(subject: &str, kind: &NodeKind) -> String {
-    let what = match kind {
-        NodeKind::Vector => "the vector",
-        _ => "text",
-    };
-    format!("{subject} requires a frame, group, rectangle or image node; wrap {what} in a frame to give it a box shadow")
+/// Why a vector takes no `subject`.
+pub(super) fn needs_box(subject: &str) -> String {
+    format!("{subject} requires a frame, group, rectangle, text or image node; wrap the vector in a frame to give it a box shadow")
 }
-pub(super) fn shadow(v: &Value) -> Result<()> {
+/// `text`: it is for glyphs, which cannot spread and have nothing inside.
+pub(super) fn shadow(v: &Value, text: bool) -> Result<()> {
+    if text && v.as_array().is_some_and(|a| a.len() > MAX_TEXT_SHADOWS) {
+        let message = format!("Text takes up to {MAX_TEXT_SHADOWS} shadow layers");
+        return Err(StorageError::validation("shadow", &message));
+    }
     let layers = v.as_array().filter(|a| a.len() <= 8).ok_or_else(|| StorageError::validation("shadow", "Shadow is an array of up to 8 layers [{x, y, blur, spread, color, inset}], first on top like CSS box-shadow"))?;
     for (i, layer) in layers.iter().enumerate() {
         let field = |k: &str| format!("shadow[{i}].{k}");
@@ -68,6 +70,20 @@ pub(super) fn shadow(v: &Value) -> Result<()> {
                 &field("inset"),
                 "Shadow inset must be true or false",
             ));
+        }
+        if !text {
+            continue;
+        }
+        let spread = layer.get("spread").and_then(Value::as_f64);
+        let inset = layer.get("inset").and_then(Value::as_bool);
+        for (key, set) in [
+            ("spread", spread.is_some_and(|v| v != 0.)),
+            ("inset", inset == Some(true)),
+        ] {
+            if set {
+                let message = format!("A shadow on text follows its glyphs and has no {key}, like CSS text-shadow; put a box shadow on a frame around the text");
+                return Err(StorageError::validation(&field(key), &message));
+            }
         }
     }
     Ok(())

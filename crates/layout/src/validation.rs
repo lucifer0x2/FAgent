@@ -36,7 +36,7 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         crate::text_lines::validate(p)?;
         // Those of a vector are its own: `crate::vector`.
         if let Some(fill) = p.fill.as_ref().filter(|_| n.kind != "vector") {
-            fill.check(n.kind == "text")?;
+            fill.check()?;
         }
         if p.radius.as_ref().is_some_and(|r| {
             !r.valid_shape()
@@ -50,12 +50,14 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if !(0.0..=1.0).contains(&smoothing) {
             return Err(err("Invalid corner smoothing"));
         }
-        if p.shadow.as_ref().is_some_and(|s| {
-            !["frame", "group", "rectangle", "image"].contains(&n.kind.as_str())
-                || s.len() > 8
-                || s.iter().any(|s| !s.valid())
+        if p.shadow.as_ref().is_some_and(|s| match n.kind.as_str() {
+            "frame" | "group" | "rectangle" | "image" => {
+                s.len() > 8 || s.iter().any(|s| !s.valid())
+            }
+            "text" => s.len() > MAX_TEXT_SHADOWS || s.iter().any(|s| !s.valid_on_text()),
+            _ => true,
         }) {
-            return Err(err("Invalid box shadow"));
+            return Err(err("Invalid shadow"));
         }
         let effects = p.effects.as_deref().unwrap_or_default();
         if !effects.is_empty() && (n.kind == "page" || !valid_effects(effects, &n.kind)) {

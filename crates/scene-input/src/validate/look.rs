@@ -25,7 +25,7 @@ const LOOKS: &[Look] = &[
         },
         check: |v, kind| match kind {
             NodeKind::Vector if vector::is_none(v) => Ok(()),
-            kind => super::paint::check_paint(v, "fill", *kind == NodeKind::Text),
+            _ => super::paint::check_paint(v, "fill"),
         },
         states: true,
     },
@@ -65,14 +65,14 @@ const LOOKS: &[Look] = &[
         },
         check: |v, kind| match kind {
             NodeKind::Vector => vector::stroke(v, "stroke"),
-            _ => super::stroke::validate_stroke(v),
+            kind => super::stroke::validate_stroke(v, *kind == NodeKind::Text),
         },
         states: true,
     },
     Look {
         key: "shadow",
         resolve: |r, v, _| r.resolve_shadow(v),
-        check: |v, _| super::shadow::shadow(v),
+        check: |v, kind| super::shadow::shadow(v, *kind == NodeKind::Text),
         states: true,
     },
     Look {

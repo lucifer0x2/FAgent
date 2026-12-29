@@ -97,7 +97,7 @@ fn render() -> String {
          - Text color and a container's background are `fill`.\n\
          - `update_node` replaces a whole value such as `layout`; with `merge:true` props are a JSON merge patch (objects merge, `null` deletes).\n\
          - Text wrapping collapses ASCII spaces and tabs and keeps LF and (narrow) NBSP; leading and trailing spaces of a paragraph are dropped, so indent with parent padding or gap. Long words break at graphemes. `nowrap` can overflow a fixed box.\n\
-         - Not supported: gradient or shadow on text, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
+         - Not supported: `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",
     );
     out
 }

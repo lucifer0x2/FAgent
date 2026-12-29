@@ -3,17 +3,10 @@ use super::{finite, invalid, positive};
 use crate::{color, RenderError};
 use fagent_layout::{Gradient, Paint, Radius};
 
-/// `kind` is that of the node it fills.
-pub(super) fn check(paint: &Paint, kind: &str) -> Result<(), RenderError> {
+pub(super) fn check(paint: &Paint) -> Result<(), RenderError> {
     if let Paint::Solid(s) = paint {
         color::rgba8(s)?;
         return Ok(());
-    }
-    if kind == "text" {
-        return Err(RenderError::new(
-            "UNSUPPORTED_FEATURE",
-            "Text gradient is not a scene-3 paint",
-        ));
     }
     let placed = match paint {
         Paint::Solid(_) => return Ok(()),

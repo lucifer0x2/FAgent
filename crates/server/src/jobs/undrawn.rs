@@ -7,10 +7,12 @@ type Omission = (&'static str, fn(&Value) -> bool);
 
 const SVG: &[Omission] = &[
     ("SVG_STROKE_NOT_EXPORTED", |n| !n["stroke"].is_null()),
-    ("SVG_SHADOW_NOT_EXPORTED", |n| has_items(&n["shadow"])),
+    ("SVG_SHADOW_NOT_EXPORTED", |n| {
+        has_items(&n["shadow"]) || has_items(&n["textShadow"])
+    }),
     // A turn in steps: SVG has no conic gradient.
     ("SVG_PAINT_APPROXIMATED", |n| {
-        fills(n).any(|fill| fill["type"] == "conic")
+        paints(n).any(|paint| paint["type"] == "conic")
     }),
     ("SVG_EFFECT_NOT_EXPORTED", |n| {
         let mut effects = n["effects"].as_array().into_iter().flatten();
@@ -18,11 +20,15 @@ const SVG: &[Omission] = &[
     }),
 ];
 
-fn fills(node: &Value) -> impl Iterator<Item = &Value> {
+/// Those an SVG file has, which leaves out the stroke of a box.
+fn paints(node: &Value) -> impl Iterator<Item = &Value> {
     let extra = node["extraFills"].as_array().into_iter().flatten();
-    [&node["fill"], &node["vector"]["fill"]]
-        .into_iter()
-        .chain(extra)
+    let own = [
+        &node["fill"],
+        &node["vector"]["fill"],
+        &node["textStroke"]["paint"],
+    ];
+    own.into_iter().chain(extra)
 }
 
 fn has_items(value: &Value) -> bool {
@@ -63,5 +69,11 @@ mod tests {
             by_svg(&scene).count()
         };
         assert_eq!((effects("blur"), effects("backdrop-blur")), (0, 1));
+        // The outline of a text is drawn, its shadow is not.
+        let text = |kind: &str| json!({"nodes":[{"textStroke":{"paint":{"type":kind}}}]});
+        assert_eq!(by_svg(&text("linear")).count(), 0);
+        assert!(by_svg(&text("conic")).eq(["SVG_PAINT_APPROXIMATED"]));
+        let shadow = json!({"nodes":[{"textShadow":[{"y":4}]}]});
+        assert!(by_svg(&shadow).eq(["SVG_SHADOW_NOT_EXPORTED"]));
     }
 }

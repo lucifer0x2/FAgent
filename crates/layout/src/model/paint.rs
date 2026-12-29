@@ -65,17 +65,17 @@ impl Paint {
             false => ("transparent".into(), vec![self.clone()]),
         }
     }
-    pub(crate) fn check(&self, text: bool) -> Result<(), super::LayoutError> {
+    pub(crate) fn check(&self) -> Result<(), super::LayoutError> {
         let valid = match self {
             Self::Solid(s) => solid(s) || s == "transparent",
-            Self::Gradient(g) => !text && g.valid(),
-            Self::Image(image) => !text && image.valid(),
+            Self::Gradient(g) => g.valid(),
+            Self::Image(image) => image.valid(),
         };
         if valid {
             Ok(())
         } else {
             Err(err(
-                "Invalid fill; other than solid ones require a box, gradients 2..16 ordered color stops, images an asset",
+                "Invalid paint; gradients require 2..16 ordered color stops, images an asset",
             ))
         }
     }

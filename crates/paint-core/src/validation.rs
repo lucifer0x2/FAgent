@@ -2,7 +2,7 @@
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
     valid_dash, valid_effects, Paint, SceneNode, SceneVector, MAX_FILLS, MAX_STROKES,
-    RENDERER_VERSION, SCENE_VERSION,
+    MAX_TEXT_SHADOWS, RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -225,11 +225,25 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         for c in &s.color {
             color::rgba8(c)?;
         }
+        s.paint.as_deref().map_or(Ok(()), paint::check)?;
     }
-    if n.shadow.len() > 8 {
+    if let Some(s) = &n.text_stroke {
+        if n.kind != "text"
+            || !positive(s.width)
+            || !["inside", "center", "outside"].contains(&s.align.as_str())
+        {
+            return Err(invalid());
+        }
+        paint::check(&s.paint)?;
+    }
+    let of_text = n.text_shadow.iter().all(|s| s.valid_on_text()) && n.kind == "text";
+    if n.shadow.len() > 8
+        || n.text_shadow.len() > MAX_TEXT_SHADOWS
+        || !(of_text || n.text_shadow.is_empty())
+    {
         return Err(invalid());
     }
-    for s in &n.shadow {
+    for s in n.shadow.iter().chain(&n.text_shadow) {
         if ![s.x, s.y].into_iter().all(finite)
             || !s.blur.is_finite()
             || !(0.0..=1000.0).contains(&s.blur)
@@ -248,5 +262,5 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     if n.fills().count() > most {
         return Err(invalid());
     }
-    n.fills().try_for_each(|fill| paint::check(fill, &n.kind))
+    n.fills().try_for_each(paint::check)
 }

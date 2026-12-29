@@ -231,7 +231,7 @@ impl SceneVector {
         let good = match &self.fill {
             None => true,
             Some(Paint::Solid(color)) => named(color),
-            Some(paint) => paint.check(false).is_ok(),
+            Some(paint) => paint.check().is_ok(),
         };
         if !good {
             return Err(FILL);

@@ -254,20 +254,15 @@ fn a_fill_style_may_be_any_paint_and_no_color() {
             "the fill style is a conic gradient",
         ),
     ] {
-        let stroke = json!({"stroke":{"color":{"styleId":"photo"}}});
-        let error = after(&[style("photo", value), update("child0", stroke)]).unwrap_err();
+        let shadow = json!({"shadow":[{"color":{"styleId":"photo"}}]});
+        let error = after(&[style("photo", value), update("child0", shadow)]).unwrap_err();
         assert!(error.message.contains(noun), "{error:?}");
     }
 }
 
 #[test]
-fn text_and_animated_fills_stay_solid() {
+fn animated_fills_stay_solid() {
     let image = json!({"type":"image","assetId":"tile"});
-    let error = after(&[update(
-        "text0",
-        json!({"text":"a","styleId":"copy","fill":image}),
-    )]);
-    assert_eq!(error.unwrap_err().field.as_deref(), Some("fill.type"));
     let animation =
         json!([{"name":"in","duration":100,"keyframes":[{"fill":"#000"},{"fill":"#fff"}]}]);
     let error = after(&[update(

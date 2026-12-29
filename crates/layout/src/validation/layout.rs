@@ -34,7 +34,10 @@ pub(super) fn properties(n: &AuthoredNode) -> Result<(), LayoutError> {
         }
     }
     if let Some(stroke) = &p.stroke {
-        stroke.check()?;
+        match n.kind.as_str() {
+            "text" => stroke.check_text()?,
+            _ => stroke.check()?,
+        }
     }
     Ok(())
 }

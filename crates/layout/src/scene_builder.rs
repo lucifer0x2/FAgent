@@ -75,23 +75,30 @@ pub(crate) fn build(
             vectors.diagnostics(&mut outside, &n.id, vector);
         }
         // The paint of a vector is in its own field: whatever fills boxes would fill its bounds.
-        let boxed = vector.is_none();
+        // The same goes for the stroke and the shadows of a text.
+        let (boxed, text) = (vector.is_none(), n.kind == "text");
         let (stroke, extra_strokes) = match &p.stroke {
-            Some(s) if n.kind != "text" && boxed => s.scene(),
+            Some(s) if !text && boxed => s.scene(),
             _ => (None, Vec::new()),
         };
+        let text_stroke = p.stroke.as_ref().filter(|_| text);
+        let shadow = p.shadow.clone().unwrap_or_default();
+        let (shadow, text_shadow) = match text {
+            true => (Vec::new(), shadow),
+            false => (shadow, Vec::new()),
+        };
         let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
-            None if n.kind == "text" => ("#182230".into(), Vec::new()),
+            None if text => ("#182230".into(), Vec::new()),
             None => ("transparent".into(), Vec::new()),
             // Glyphs have one fill, whatever its kind.
-            Some(fill) if n.kind == "text" => (fill.clone(), Vec::new()),
+            Some(fill) if text => (fill.clone(), Vec::new()),
             Some(fill) => fill.scene(),
         };
         let radius = (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
             Sides::All(v) => Sides::All(*v),
             _ => Sides::Each(r.each()),
         });
-        let round = n.kind != "text" && radius.each().iter().any(|r| *r > 0.0);
+        let round = !text && radius.each().iter().any(|r| *r > 0.0);
         nodes.push(SceneNode {
             id: n.id.clone(),
             effective_theme: p
@@ -133,11 +140,13 @@ pub(crate) fn build(
             clip_authored: p.clip == Some(true),
             radius,
             corner_smoothing: p.corner_smoothing.filter(|_| round).unwrap_or(0.0),
-            shadow: p.shadow.clone().unwrap_or_default(),
+            shadow,
             effects: crate::model::shown_effects(p.effects.as_deref().unwrap_or_default()),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,
+            text_stroke: text_stroke.and_then(StrokeProp::text_scene).map(Box::new),
+            text_shadow,
             hidden,
             vector,
         });

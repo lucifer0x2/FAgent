@@ -129,8 +129,8 @@ fn states_reject_unknown_names_keys_values_and_refs_atomically() {
         ("page", json!({}), "props.states"),
         (
             "text",
-            json!({"hover":{"stroke":{"color":"#fff"}}}),
-            "props.states.hover.stroke",
+            json!({"hover":{"stroke":{"color":"#fff","dash":[4,2]}}}),
+            "props.states.hover.stroke.dash",
         ),
     ] {
         let e = p

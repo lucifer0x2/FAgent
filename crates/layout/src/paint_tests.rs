@@ -77,6 +77,12 @@ fn direct_inputs_cannot_bypass_storage_paint_rules() {
             .collect::<Vec<_>>()
     };
     let nine = (0..9).map(|_| json!({"color":"#000"})).collect::<Vec<_>>();
+    let text = |look: Value| {
+        let mut props = json!({"text":"x","fontId":"font_bundled","fontSize":12,"lineHeight":16});
+        let look = look.as_object().unwrap().clone();
+        props.as_object_mut().unwrap().extend(look);
+        props
+    };
     for (kind, props) in [
         ("rectangle", json!({"radius":[1,2,3,4,5]})),
         ("rectangle", json!({"radius":{"topLeft":4}})),
@@ -119,11 +125,33 @@ fn direct_inputs_cannot_bypass_storage_paint_rules() {
         ),
         (
             "text",
-            json!({"text":"x","fontId":"font_bundled","fontSize":12,"lineHeight":16,"fill":{"type":"linear","stops":stops(2)}}),
+            text(json!({"fill":{"type":"linear","stops":stops(1)}})),
         ),
         (
             "text",
-            json!({"text":"x","fontId":"font_bundled","fontSize":12,"lineHeight":16,"shadow":[{"color":"#000"}]}),
+            text(json!({"shadow":[{"color":"#000","spread":1}]})),
+        ),
+        (
+            "text",
+            text(json!({"shadow":[{"color":"#000","inset":true}]})),
+        ),
+        ("text", text(json!({"shadow":nine[..5]}))),
+        (
+            "text",
+            text(json!({"stroke":{"color":"#000","width":[1,2]}})),
+        ),
+        ("text", text(json!({"stroke":{"color":["#000","#fff"]}}))),
+        (
+            "text",
+            text(json!({"stroke":{"color":"#000","dash":[1,2]}})),
+        ),
+        (
+            "text",
+            text(json!({"stroke":[{"color":"#000"},{"color":"#fff"}]})),
+        ),
+        (
+            "rectangle",
+            json!({"stroke":{"color":{"type":"linear","stops":stops(1)}}}),
         ),
         ("rectangle", json!({"shadow":nine})),
         (
@@ -144,10 +172,16 @@ fn direct_inputs_cannot_bypass_storage_paint_rules() {
         assert!(rejected(kind, props.clone()), "{kind} {props}");
     }
     // Controls: the same shapes pass when valid, so each rejection above is the paint rule.
-    assert!(!rejected(
-        "text",
-        json!({"text":"x","fontId":"font_bundled","fontSize":12,"lineHeight":16,"fill":"#000"})
-    ));
+    let sweep = json!({"type":"linear","stops":stops(2)});
+    for look in [
+        json!({"fill":"#000"}),
+        json!({"fill":sweep}),
+        json!({"shadow":nine[..4]}),
+        json!({"stroke":{"color":sweep,"width":2,"align":"center"}}),
+        json!({"stroke":[]}),
+    ] {
+        assert!(!rejected("text", text(look.clone())), "{look}");
+    }
     assert!(!rejected(
         "rectangle",
         json!({"radius":[1,2,3,4],"fill":{"type":"radial","radius":[2,4],"center":[10,0],"stops":stops(16)},"shadow":(0..8).map(|_| json!({"color":"#000","spread":-1000})).collect::<Vec<_>>()})
@@ -350,4 +384,77 @@ fn corner_smoothing_is_in_a_scene_only_where_it_shows() {
         let error = compute(&input(with(bad)), &MeasureCache::new()).unwrap_err();
         assert_eq!(error.message, "Invalid corner smoothing");
     }
+}
+
+fn text_node(look: Value) -> Value {
+    let mut props = json!({"text":"x","fontId":"f","fontSize":12,"lineHeight":16,"visible":false});
+    let look = look.as_object().unwrap().clone();
+    props.as_object_mut().unwrap().extend(look);
+    // Hidden, so that nothing has to be measured.
+    let i: LayoutInput = serde_json::from_value(
+        json!({"schemaVersion":1,"projectId":"p","revision":1,"frameId":"f",
+        "viewport":{"width":200,"height":120},"nodes":[
+            {"id":"f","parentId":null,"kind":"frame","props":{}},
+            {"id":"n","parentId":"f","kind":"text","props":props}]}),
+    )
+    .unwrap();
+    let LayoutStep::Ready { scene } = compute(&i, &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    serde_json::to_value(scene).unwrap()["nodes"][1].clone()
+}
+
+/// `stroke` and `shadow` mean the box to a renderer that does not know those of a text.
+#[test]
+fn a_text_has_scene_fields_of_its_own() {
+    let plain = text_node(json!({}));
+    let sweep = json!({"type":"linear","angle":90.0,"stops":[[0.0,"#000"],[1.0,"#fff"]]});
+    let n = text_node(json!({"stroke":{"color":sweep,"width":[2]},
+        "shadow":[{"y":4,"color":"#0004"}],"fill":sweep}));
+    assert_eq!(
+        n["textStroke"],
+        json!({"paint":sweep,"width":2.0,"align":"outside"})
+    );
+    assert_eq!(n["textShadow"][0]["y"], 4.0);
+    assert_eq!(n["fill"], sweep);
+    let none = text_node(json!({"stroke":{"color":"#000","width":0},"shadow":[]}));
+    assert_eq!(none, plain);
+    for n in [n, plain] {
+        for field in ["stroke", "extraStrokes", "shadow"] {
+            assert!(n.get(field).is_none(), "{field}: {n}");
+        }
+    }
+}
+
+#[test]
+fn a_painted_stroke_has_its_paint_and_the_mean_of_it() {
+    let sweep = json!({"type":"linear","angle":90.0,"stops":[[0.0,"#f00"],[1.0,"#00f8"]]});
+    let props = json!({"stroke":{"color":sweep,"width":[1,2],"align":"outside"}});
+    let LayoutStep::Ready { scene } = compute(&input(props), &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    let stroke = &serde_json::to_value(scene).unwrap()["nodes"][0]["stroke"];
+    assert_eq!(stroke["paint"], sweep);
+    assert_eq!(stroke["width"], json!([1.0, 2.0, 1.0, 2.0]));
+    // Premultiplied: red counts for 1 of 1.53, blue for 0.53.
+    assert_eq!(
+        stroke["color"],
+        json!(["#a60059c4", "#a60059c4", "#a60059c4", "#a60059c4"])
+    );
+}
+
+/// Whoever loads images for a scene asks the nodes.
+#[test]
+fn a_node_names_the_images_of_all_its_paints() {
+    let image = |id: &str| json!({"type":"image","assetId":id});
+    let props = json!({"fill":image("a"),
+        "stroke":[{"color":image("b")},{"color":"#000"},{"color":image("c")}]});
+    let LayoutStep::Ready { scene } = compute(&input(props), &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    let named: Vec<_> = scene.nodes[0].paint_assets().collect();
+    assert_eq!(named, ["a", "b", "c"]);
+    let text = text_node(json!({"fill":image("a"),"stroke":{"color":image("b")}}));
+    let text: SceneNode = serde_json::from_value(text).unwrap();
+    assert!(text.paint_assets().eq(["a", "b"]));
 }

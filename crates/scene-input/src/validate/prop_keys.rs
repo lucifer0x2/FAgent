@@ -38,8 +38,8 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
                 return Err(e);
             }
             Some(spec) if !spec.scope.allows(kind) => {
-                if key == "shadow" {
-                    let message = super::shadow::needs_box("Shadow", kind);
+                if key == "shadow" && *kind == NodeKind::Vector {
+                    let message = super::shadow::needs_box("Shadow");
                     return Err(key_error(kind, key, &message));
                 }
                 let message = format!(

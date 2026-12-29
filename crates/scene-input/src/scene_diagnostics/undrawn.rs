@@ -4,12 +4,25 @@
 //! silence.
 use serde_json::{json, Value};
 
-/// Scene fields that painter does not know, with the authored property each comes from.
+/// Scene fields that painter does not know, with the authored property each comes from. A `/` goes
+/// into an object; the rows of a property stand together.
 const CANVAS: &[(&str, &str)] = &[
     ("extraFills", "fill"),
     ("cornerSmoothing", "cornerSmoothing"),
     ("effects", "effects"),
+    // It draws the mean color.
+    ("stroke/paint", "stroke"),
+    ("textStroke", "stroke"),
+    ("textShadow", "shadow"),
 ];
+
+/// Whether `node` has what `field` names. A gradient is no news to that painter, but it fills boxes
+/// only: such a text it leaves out.
+fn has(node: &Value, field: &str) -> bool {
+    let gradient_text =
+        || field == "extraFills" && node["kind"] == "text" && node["fill"].is_object();
+    node.pointer(&format!("/{field}")).is_some() || gradient_text()
+}
 
 /// Nodes named per property; the diagnostic counts them all.
 pub(super) const LISTED: usize = 20;
@@ -19,13 +32,17 @@ pub const CANVAS_NOT_DRAWN: &str = "CANVAS_NOT_DRAWN";
 /// Each authored property that the Canvas2D painter leaves out of `scene`, with the IDs of the
 /// nodes that have it, in paint order.
 pub fn left_out_by_canvas(scene: &Value) -> impl Iterator<Item = (&'static str, Vec<&Value>)> {
-    CANVAS.iter().filter_map(|(field, property)| {
+    let mut properties: Vec<_> = CANVAS.iter().map(|(_, property)| *property).collect();
+    properties.dedup();
+    properties.into_iter().filter_map(|property| {
         let nodes = scene["nodes"].as_array().into_iter().flatten();
+        let fields = || CANVAS.iter().filter(|(_, of)| *of == property);
+        let left_out = |n: &Value| fields().any(|(field, _)| has(n, field));
         // Of a vector it draws nothing at all, which has a code of its own.
         let ids = nodes.filter(|n| n["hidden"] != true && n["kind"] != "vector");
-        let ids = ids.filter(|n| n.get(field).is_some());
+        let ids = ids.filter(|n| left_out(n));
         let ids: Vec<&Value> = ids.map(|n| &n["id"]).collect();
-        (!ids.is_empty()).then_some((*property, ids))
+        (!ids.is_empty()).then_some((property, ids))
     })
 }
 
@@ -78,5 +95,33 @@ mod tests {
         let expected =
             json!({"code":"CANVAS_NOT_DRAWN","property":"effects","count":1,"nodeIds":["e"]});
         assert_eq!(scene["diagnostics"], json!([expected]));
+    }
+
+    #[test]
+    fn the_looks_of_a_text_and_a_painted_stroke_are_named() {
+        let paint = json!({"type":"linear","stops":[]});
+        let look = |id: &str, kind: &str, look: Value| {
+            let mut n = json!({"id":id,"kind":kind,"fill":"#fff"});
+            n.as_object_mut()
+                .unwrap()
+                .extend(look.as_object().unwrap().clone());
+            n
+        };
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            look("a", "text", json!({"fill":paint})),
+            look("b", "frame", json!({"fill":paint,"stroke":{"color":[]}})),
+            look("c", "frame", json!({"stroke":{"color":[],"paint":paint}})),
+            look("d", "text", json!({"textStroke":{},"textShadow":[{}]})),
+        ]});
+        report_canvas(&mut scene);
+        let found = scene["diagnostics"].as_array().unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|d| (&d["property"], &d["nodeIds"]))
+            .collect();
+        assert_eq!(
+            json!(found),
+            json!([["fill", ["a"]], ["stroke", ["c", "d"]], ["shadow", ["d"]]])
+        );
     }
 }

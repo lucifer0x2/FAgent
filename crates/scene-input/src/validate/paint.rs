@@ -64,8 +64,8 @@ impl Resolver<'_> {
     }
 }
 
-/// Checks a resolved paint. `text`: it is for glyphs, which take solids only.
-pub(super) fn check_paint(v: &Value, field: &str, text: bool) -> Result<()> {
+/// Checks a resolved paint.
+pub(super) fn check_paint(v: &Value, field: &str) -> Result<()> {
     if v.is_string() {
         return color(v);
     }
@@ -82,9 +82,6 @@ pub(super) fn check_paint(v: &Value, field: &str, text: bool) -> Result<()> {
             &format!("Paint type must be one of {}", kinds.join(", ")),
         )
     })?;
-    if text {
-        return Err(bad(".type", "Gradient fill is not supported on text yet; use a solid color, or put the gradient on a frame behind the text"));
-    }
     if let Some(key) = o.keys().find(|k| !spec.keys.contains(&k.as_str())) {
         let takes = spec.keys[1..].join(", ");
         let message = format!("Unsupported key of {}, which takes {takes}", spec.noun());

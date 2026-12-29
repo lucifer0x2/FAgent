@@ -110,7 +110,7 @@ fn stroke(prop: &StrokeProp) -> Result<VectorStroke, &'static str> {
             "A vector's stroke is centered on its path; use color, width, cap, join and dash",
         );
     }
-    let Sides::All(color) = &s.color else {
+    let StrokeColor::Sides(Sides::All(color)) = &s.color else {
         return Err("a vector's stroke has one color");
     };
     let width = match &s.width {

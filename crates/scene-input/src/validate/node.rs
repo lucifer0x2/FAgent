@@ -16,7 +16,7 @@ impl Resolver<'_> {
                     ));
                 }
                 let fill = self.resolve_paint(&style.value, "fill")?;
-                super::paint::check_paint(&fill, "fill", false)?;
+                super::paint::check_paint(&fill, "fill")?;
             }
             "text" => {
                 let o = style.value.as_object().ok_or_else(|| {
@@ -37,7 +37,7 @@ impl Resolver<'_> {
                                     "Style aliases are not supported",
                                 ));
                             }
-                            self.resolve_value(v, "color")?;
+                            super::paint::check_paint(&self.resolve_paint(v, "fill")?, "fill")?;
                         }
                         "fontSize" | "lineHeight" => {
                             number(&self.resolve_value(v, "dimension")?, 1., 10000., k)?;

@@ -292,3 +292,41 @@ fn a_state_smooths_corners_where_it_leaves_any() {
         );
     }
 }
+
+/// Its box fields stay empty: every renderer reads them as the border and shadow of a box.
+#[test]
+fn a_state_dresses_the_glyphs_of_a_text_in_fields_of_their_own() {
+    let resting = json!({"id":"t","kind":"text","opacity":1,"fill":"#111",
+        "textStroke":{"paint":"#fff","width":2.0,"align":"outside"},
+        "textShadow":[{"x":0.,"y":2.,"blur":4.,"spread":0.,"color":"#123","inset":false}]});
+    let hovered = |state: Value| {
+        let mut scene = json!({"nodes":[resting.clone()],"diagnostics":[]});
+        let input =
+            json!({"state":"hover","nodes":[{"id":"t","props":{"states":{"hover":state}}}]});
+        apply(&mut scene, &input);
+        for field in ["stroke", "extraStrokes", "shadow", "extraFills"] {
+            assert!(scene["nodes"][0].get(field).is_none(), "{field}");
+        }
+        scene
+    };
+    let conic = json!({"type":"conic","stops":[[0,"#fff"],[1,"#000"]]});
+    let node = hovered(
+        json!({"fill":conic,"stroke":[{"color":conic,"align":"center"}],
+        "shadow":[{"y":8,"color":"#000"}]}),
+    );
+    let node = &node["nodes"][0];
+    let read =
+        json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":[[0.,"#fff"],[1.,"#000"]]});
+    assert_eq!(node["fill"], read);
+    assert_eq!(
+        node["textStroke"],
+        json!({"paint":read,"width":1.0,"align":"center"})
+    );
+    assert_eq!(node["textShadow"][0]["y"], 8.0);
+    let none = &hovered(json!({"stroke":[],"shadow":[]}))["nodes"][0];
+    assert!(none.get("textStroke").is_none() && none.get("textShadow").is_none());
+    // What a box may have and a text may not.
+    let bad = hovered(json!({"shadow":[{"y":8,"spread":2,"color":"#000"}]}));
+    assert_eq!(bad["nodes"][0], resting);
+    assert_eq!(bad["diagnostics"], json!([STATE_SHADOW_INVALID]));
+}

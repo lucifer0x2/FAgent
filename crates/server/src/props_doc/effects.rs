@@ -14,7 +14,8 @@ pub(super) fn render() -> String {
     let mut out = String::from(
         "# Paints and effects\n\n\
          ## Paints\n\n\
-         A `fill` of a box or a vector that is no solid color is an object with a `type`:\n\n\
+         A `fill` that is no solid color is an object with a `type`, and so is the `color` of a \
+         `stroke` on a box or a text; it runs over the node's box, on text too:\n\n\
          | Type | Keys |\n| --- | --- |\n",
     );
     for spec in PAINTS {
@@ -42,6 +43,14 @@ Chromium exports (`CANVAS_NOT_DRAWN`). SVG files draw a `conic` in 64 steps \
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a solid hex, color token or solid fill style.\n\n\
+## Text\n\n\
+- `stroke` outlines the glyphs: one, with one `width` and one `color` or paint, no `dash`. `align` \
+`outside` (default) is under the glyphs, `center` and `inside` over them.\n\
+- `shadow` follows the glyphs and their outline: 0..4 layers without `spread` and `inset`.\n\n\
+In CSS: a paint is `background-clip: text` with a transparent `color`; `outside` is \
+`-webkit-text-stroke` of twice the width with `paint-order: stroke`; `shadow` is `text-shadow`. A \
+painted stroke of a box is a masked `::before`. Chromium exports leave text with a paint, its \
+outline and its shadow out and draw the stroke of a box in its mean color (`CANVAS_NOT_DRAWN`).\n\n\
 ## Effects\n\n";
 
 /// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
@@ -79,5 +88,8 @@ mod tests {
         for code in ["CANVAS_NOT_DRAWN", "SVG_PAINT_APPROXIMATED"] {
             assert!(text.contains(code), "{code}");
         }
+        // What the catalog's rows send a reader here for.
+        assert!(text.contains(&format!("0..{} layers", fagent_layout::MAX_TEXT_SHADOWS)));
+        assert!(text.contains("`outside` (default)"));
     }
 }

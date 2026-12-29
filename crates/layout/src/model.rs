@@ -11,8 +11,10 @@ pub use effects::{
 };
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use paint::{Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
-pub use shadow::Shadow;
-pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
+pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
+pub use stroke::{
+    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
+};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 pub use vector::{
     FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
@@ -210,6 +212,13 @@ pub struct SceneNode {
     /// renderers draw `stroke` alone). Never set without `stroke`; omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_strokes: Vec<SceneStroke>,
+    /// `stroke` of a text (Vello, SVG and the HTML preview; the Canvas2D painter leaves it out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke: Option<Box<TextStroke>>,
+    /// `shadow` of a text, first on top (Vello and the HTML preview). `shadow` itself is that of a
+    /// box to every renderer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_shadow: Vec<Shadow>,
     /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -226,7 +235,10 @@ impl SceneNode {
     /// The assets whose images it paints with; that of an image node itself is `asset_id`.
     pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
         let vector = self.vector.iter().filter_map(|vector| vector.fill.as_ref());
-        self.fills().chain(vector).filter_map(Paint::asset_id)
+        let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
+        let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
+        let paints = self.fills().chain(vector).chain(strokes).chain(outline);
+        paints.filter_map(Paint::asset_id)
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {
