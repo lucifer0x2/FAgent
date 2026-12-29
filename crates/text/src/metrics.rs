@@ -1,5 +1,50 @@
 use crate::{Bounds, Font, PositionedRun, TextError};
 
+/// Height of a line of a font above and below the baseline at one size, CSS px, not rounded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineExtents {
+    ascent: f64,
+    descent: f64,
+}
+
+impl LineExtents {
+    /// Rounded to whole px of a screen with `scale` device px per CSS px.
+    fn rounded(&self, scale: f64) -> (f64, f64) {
+        (
+            (self.ascent * scale).round(),
+            (self.descent * scale).round(),
+        )
+    }
+
+    pub fn metrics(&self) -> FontMetrics {
+        let (ascent, descent) = self.rounded(1.0);
+        FontMetrics {
+            ascent: ascent as f32,
+            descent: descent as f32,
+        }
+    }
+
+    /// Whole device px from the top of a line box to its baseline, on a screen with `scale`
+    /// device px per CSS px.
+    ///
+    /// Chrome lays a page out in device px: it rounds ascent and descent to them, and rounds down
+    /// half of what they leave of `line_height`. So the same text may sit a little higher or lower
+    /// on another screen: at 2x every second text does, nearly always by half a CSS px. Read from
+    /// the pixels of Chrome 156 on macOS at 1x, 1.5x, 2x and 3x, for 20 sizes from 10 to 64 px with
+    /// 8 line heights each, in Noto Sans, Lato and Georgia.
+    ///
+    /// That is a screen of that scale, also one from `--force-device-scale-factor`. A page whose
+    /// scale is only emulated (the device mode of the developer tools, `deviceScaleFactor` of
+    /// Playwright) is laid out for 1x and then enlarged.
+    pub fn baseline(&self, line_height: f32, scale: f64) -> f64 {
+        let (ascent, descent) = self.rounded(scale);
+        let leading = f64::from(line_height) * scale - ascent - descent;
+        // A line height times 4/3 may miss a whole number by its last bits. Between two line
+        // heights there is far more than this.
+        ascent + (leading / 2.0 + 1e-9).floor()
+    }
+}
+
 /// Canvas font bounding ascent/descent in logical pixels, independent of line contents.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMetrics {
@@ -8,9 +53,9 @@ pub struct FontMetrics {
 }
 
 impl Font {
-    /// macOS Chrome's integer font metrics derived from CoreText's hhea line extents.
+    /// CoreText's hhea line extents, as macOS Chrome takes them.
     /// Never substitutes the global head glyph bbox or a text-specific ink box.
-    pub fn metrics(&self, size: f32) -> Result<FontMetrics, TextError> {
+    pub fn line_extents(&self, size: f32) -> Result<LineExtents, TextError> {
         if !size.is_finite() || !(1.0..=10000.0).contains(&size) {
             return Err(TextError::InvalidRequest);
         }
@@ -18,10 +63,15 @@ impl Font {
         let metrics = instance.metrics();
         let line = metrics.hhea_line.ok_or(TextError::FontDecode)?;
         let scale = size as f64 / self.inner.units_per_em() as f64;
-        Ok(FontMetrics {
-            ascent: (line.ascender.to_f64() * scale).round() as f32,
-            descent: (-line.descender.to_f64() * scale).round() as f32,
+        Ok(LineExtents {
+            ascent: line.ascender.to_f64() * scale,
+            descent: -line.descender.to_f64() * scale,
         })
+    }
+
+    /// macOS Chrome's integer font metrics at 1x.
+    pub fn metrics(&self, size: f32) -> Result<FontMetrics, TextError> {
+        Ok(self.line_extents(size)?.metrics())
     }
 
     /// Unhinted extents of the shared paint run, with Canvas's conservative negative

@@ -20,7 +20,7 @@ pub use fagent_layout::{Bounds, MeasureRequest, Measurement, TextLine};
 pub use font::{Face, Font};
 pub use font_set::FontSet;
 pub use measurer::FontSetMeasurer;
-pub use metrics::FontMetrics;
+pub use metrics::{FontMetrics, LineExtents};
 pub use shaping::{PositionedGlyph, PositionedRun};
 pub use transform::transform_text;
 pub use wrap::{ellipsize, wrap_text};
