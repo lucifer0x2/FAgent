@@ -17,7 +17,7 @@ mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
-use fagent_layout::{Effect, SceneVector};
+use fagent_layout::{Effect, SceneVector, TextStroke};
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -59,6 +59,7 @@ struct Node {
     #[serde(default)]
     hidden: bool,
     vector: Option<SceneVector>,
+    text_stroke: Option<TextStroke>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -214,7 +215,7 @@ impl Writer<'_> {
             }
         }
         match node.kind.as_str() {
-            "text" => self.text(out, node, opacity),
+            "text" => self.text(out, node, opacity)?,
             "image" => self.image(out, node, opacity)?,
             "vector" => self.vector(out, node, opacity, depth == 0)?,
             _ => {}

@@ -20,6 +20,9 @@ import {
   type FillServer,
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
+import { dressedNodes, type Dressed } from "./dressed.ts";
+import { ringDeclarations } from "./strokeRing.ts";
+import { textDeclarations, type TextLook } from "./textLook.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -36,8 +39,9 @@ export interface StateStyles {
   strokeCounts: Map<string, number>;
   /** Nodes whose inset-shadow overlay is needed by the default scene or by some state. */
   insetIds: Set<string>;
-  /** Gradient fills of each vector, in the default scene or in some state. */
+  /** Paints of each node that CSS lacks, in the default scene or in some state. */
   servers: Map<string, FillServer[]>;
+  dressed: Dressed;
   /** Nodes that differ in at least one state, per state. */
   changedIds: Map<StateName, string[]>;
 }
@@ -98,12 +102,42 @@ function vectorRules(
   ];
 }
 
+/** The parts of a text with more than one color, at rest or in some state. */
+function textRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  look?: TextLook,
+  servers?: FillServer[],
+) {
+  if (!look) return [];
+  const from = textDeclarations(base, look, servers);
+  const to = textDeclarations(state, look, servers);
+  const svg = `${selector}>.oc-box>.oc-text`;
+  return [
+    rule(svg, changed(from.svg, to.svg)),
+    ...(["shadow", "under", "fill", "over"] as const).map((part) =>
+      rule(`${svg}>.oc-${part}`, changed(from[part], to[part])),
+    ),
+  ];
+}
+
+const ringRules = (selector: string, base: SceneNode, state: SceneNode, dressed: Dressed) =>
+  (dressed.rings.get(base.id) ?? []).flatMap((rings, k) => {
+    const from = ringDeclarations(base, k, rings);
+    const to = ringDeclarations(state, k, rings);
+    return to.map((ring, n) =>
+      rule(`${selector}>.oc-rings-${k}>.oc-ring-${n}`, changed(from[n], ring)),
+    );
+  });
+
 function nodeRules(
   selector: string,
   base: SceneNode,
   state: SceneNode,
   overlays: number,
   image: FindImage,
+  dressed: Dressed,
   servers?: FillServer[],
 ) {
   // A scene leaves out what does not show: the rules have to say that corners are round again.
@@ -116,7 +150,9 @@ function nodeRules(
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...strokeRules(selector, base, state, overlays),
+    ...ringRules(selector, base, state, dressed),
     ...vectorRules(selector, base, state, servers),
+    ...textRules(selector, base, state, dressed.texts.get(base.id), servers),
   ].filter(Boolean);
 }
 
@@ -137,10 +173,9 @@ export function stateStyles(
   // including those only another state shows.
   for (const [name] of STATE_SELECTORS)
     for (const node of states[name]?.nodes ?? []) if (byId.has(node.id)) count(node);
-  const servers = fillServers(
-    base,
-    STATE_SELECTORS.flatMap(([name]) => states[name] ?? []),
-  );
+  const others = STATE_SELECTORS.flatMap(([name]) => states[name] ?? []);
+  const servers = fillServers(base, others);
+  const dressed = dressedNodes(base, others);
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
   for (const [name, condition] of STATE_SELECTORS) {
@@ -157,6 +192,7 @@ export function stateStyles(
         node,
         strokeCounts.get(node.id) ?? 0,
         image,
+        dressed,
         servers.get(node.id),
       );
       if (rules.length) {
@@ -166,5 +202,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeCounts, insetIds, servers, changedIds };
+  return { css: css.join("\n"), strokeCounts, insetIds, servers, dressed, changedIds };
 }

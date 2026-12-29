@@ -1,5 +1,5 @@
 /**
- * What the `fill` of a vector refers to when it is no solid color: SVG's own gradients, or a
+ * What a `fill` or `stroke` in an SVG refers to when it is no solid color: SVG's own gradients, or a
  * `<pattern>` with a picture. Everything is placed in the node's box, in px, and brought into the
  * view box units of the paths by one transform. Pure.
  */
@@ -9,7 +9,10 @@ import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPict
 import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
 
 export interface Markup {
-  tag: "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect";
+  tag:
+    | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
+    | "path" | "use" | "mask" | "filter"
+    | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";
   attributes: Record<string, string | number>;
   children?: Markup[];
 }

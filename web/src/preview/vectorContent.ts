@@ -21,7 +21,7 @@ function element<K extends keyof SVGElementTagNameMap>(
   return created;
 }
 
-function draw({ tag, attributes, children = [] }: Markup): SVGElement {
+export function draw({ tag, attributes, children = [] }: Markup): SVGElement {
   const created = element(tag, attributes);
   created.append(...children.map(draw));
   return created;

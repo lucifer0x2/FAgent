@@ -1,0 +1,144 @@
+/**
+ * Strokes of a box with a paint, which a CSS border does not have: a ring in an SVG over the box,
+ * filled with a paint server that is placed in the box. Pure.
+ */
+import type { Bounds, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import { clampedCorners, corners } from "../../../renderer/corners.ts";
+import { strokeEdges } from "../../../renderer/stroke.ts";
+import { smoothingLeft } from "./cornerShape.ts";
+import { sceneStrokes, type Declarations } from "./paintStyle.ts";
+import { serverUrl, type FillServer } from "./vectorPaint.ts";
+import type { Markup } from "./vectorServer.ts";
+
+/** One stroke of a node, as some scene has it. */
+export type Ring = Pick<SceneNode, "radius" | "bounds" | "cornerSmoothing"> & {
+  stroke: SceneStroke;
+};
+
+const same = (a: Ring, b: Ring) => JSON.stringify(a) === JSON.stringify(b);
+
+function ringOf(node: SceneNode, k: number): Ring | undefined {
+  const stroke = sceneStrokes(node)[k];
+  const { radius, bounds, cornerSmoothing } = node;
+  return stroke?.paint ? { stroke, radius, bounds, cornerSmoothing } : undefined;
+}
+
+/** Per node and per stroke of it, every painted ring at rest or in a state. */
+export function strokeRings(base: Scene, states: Scene[] = []): Map<string, Ring[][]> {
+  const rings = new Map<string, Ring[][]>();
+  const known = new Set(base.nodes.map((node) => node.id));
+  for (const node of [base, ...states].flatMap((scene) => scene.nodes)) {
+    if (!known.has(node.id)) continue;
+    sceneStrokes(node).forEach((_, k) => {
+      const ring = ringOf(node, k);
+      if (!ring) return;
+      const own = rings.get(node.id) ?? [];
+      const list = (own[k] ??= []);
+      if (!list.some((other) => same(other, ring))) list.push(ring);
+      rings.set(node.id, own);
+    });
+  }
+  return rings;
+}
+
+/** Which of `rings`, those of stroke `k`, `node` shows. */
+export const ringDeclarations = (node: SceneNode, k: number, rings: Ring[]): Declarations[] => {
+  const own = ringOf(node, k);
+  return rings.map((ring) => ({ display: own && same(own, ring) ? "inline" : "none" }));
+};
+
+/** Radii, and how much a corner is smoothed (`cornerSmoothing`), which starts `ease` beyond them. */
+interface Corner {
+  x: number;
+  y: number;
+  amount: number;
+  ease: number;
+}
+type Point = [number, number];
+
+/**
+ * The curve of a corner, from the edge along x to the one along y, as distances from those edges:
+ * the points of an arc between two cubics. It is that of `crates/vector/src/corners.rs`, which
+ * explains it.
+ */
+function curve({ x, y, amount, ease }: Corner): Point[] {
+  const angle = (Math.PI / 4) * amount;
+  const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+  const lead = (r: number) => {
+    const [start, end] = [r + ease, r * (1 - sin / (1 + cos))];
+    return [start, start + ((end - start) * 2) / 3, end];
+  };
+  const [[x0, x1, x2], [y0, y1, y2]] = [lead(x), lead(y)];
+  const part = (4 / 3) * Math.tan((Math.PI / 2 - 2 * angle) / 4);
+  const from: Point = [x * (1 - sin), y * (1 - cos)];
+  const to: Point = [x * (1 - cos), y * (1 - sin)];
+  return [
+    [x0, 0], [x1, 0], [x2, 0], from,
+    [from[0] - part * x * cos, from[1] + part * y * sin],
+    [to[0] + part * x * sin, to[1] - part * y * cos],
+    to, [0, y2], [0, y1], [0, y0],
+  ];
+}
+
+interface Side {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const round = (value: number) => Math.round(value * 1e4) / 1e4;
+
+/** A box with corners [tl, tr, br, bl], clockwise from the end of the first. */
+function box({ x, y, w, h }: Side, corners: Corner[]): string {
+  // Where each corner is, and which way is into the box.
+  const places = [[x, y, 1, 1], [x + w, y, -1, 1], [x + w, y + h, -1, -1], [x, y + h, 1, -1]];
+  const points = (i: number) => {
+    const [cx, cy, ux, uy] = places[i];
+    const at = ([u, v]: Point) => `${round(cx + ux * u)} ${round(cy + uy * v)}`;
+    const corner = corners[i];
+    const own = corner.x > 0 && corner.y > 0 ? curve(corner).map(at) : [at([0, 0])];
+    // The path comes to the first and the third along y.
+    return i % 2 ? own : own.reverse();
+  };
+  const turn = (i: number) => {
+    const [first, ...rest] = points(i);
+    if (!rest.length) return `L${first}`;
+    if (corners[i].amount) return `L${first}C${rest.join(" ")}`;
+    return `L${first}A${round(corners[i].x)} ${round(corners[i].y)} 0 0 1 ${rest.at(-1)}`;
+  };
+  return `M${points(0).at(-1)}${[1, 2, 3, 0].map(turn).join("")}Z`;
+}
+
+/** The path of `ring`, in px of the box of its node. */
+export function ringMarkup(ring: Ring, servers: FillServer[]): Markup {
+  const { stroke, radius, bounds, cornerSmoothing = 0 } = ring;
+  const own: Bounds = { ...bounds, x: 0, y: 0 };
+  const { o, oR, i, iR } = strokeEdges(own, corners(radius), stroke.width, stroke.align);
+  const radii = clampedCorners(own, radius);
+  const amounts = smoothingLeft(own, radii, cornerSmoothing);
+  // Outlines at a distance have other radii, and start as far beyond them as that of the box.
+  const smooth = (all: { x: number; y: number }[]) =>
+    all.map((r, k): Corner => ({ ...r, amount: amounts[k], ease: amounts[k] * radii[k] }));
+  const paint = serverUrl(stroke.paint!, servers) ?? "none";
+  const hollow = i.w > 0 && i.h > 0;
+  if (!stroke.dash || !hollow) {
+    const d = box(o, smooth(oR)) + (hollow ? box(i, smooth(iR)) : "");
+    return { tag: "path", attributes: { d, fill: paint, "fill-rule": "evenodd" } };
+  }
+  // Dashes run along the middle, clockwise from the end of the first corner, as Vello has them.
+  const w = stroke.width[0];
+  const middle = { x: o.x + w / 2, y: o.y + w / 2, w: o.w - w, h: o.h - w };
+  const inner = (r: { x: number; y: number }) =>
+    r.x < w || r.y < w ? { x: 0, y: 0 } : { x: r.x - w / 2, y: r.y - w / 2 };
+  return {
+    tag: "path",
+    attributes: {
+      d: box(middle, smooth(oR.map(inner))),
+      fill: "none",
+      stroke: paint,
+      "stroke-width": w,
+      "stroke-dasharray": stroke.dash.join(" "),
+    },
+  };
+}

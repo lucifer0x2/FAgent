@@ -75,7 +75,7 @@ impl Writer<'_> {
             }))
     }
 
-    fn id(&mut self, kind: &str) -> String {
+    pub(super) fn id(&mut self, kind: &str) -> String {
         self.clips += 1;
         format!("oc-{kind}-{}", self.clips)
     }

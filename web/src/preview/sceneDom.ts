@@ -7,6 +7,7 @@
  *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
+ *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
@@ -19,9 +20,12 @@ import {
   insetDeclarations,
   applyDeclarations as apply,
 } from "./paintStyle";
-import { appendVector } from "./vectorContent";
-import { fillServers } from "./vectorPaint";
+import { appendVector, draw } from "./vectorContent";
+import { fillServers, type FillServer } from "./vectorPaint";
+import { serverMarkup } from "./vectorServer";
 import type { FindImage } from "./fillStyle";
+import { ringDeclarations, ringMarkup, type Ring } from "./strokeRing";
+import { dressedNodes, type Dressed } from "./dressed";
 
 export interface NodeElements {
   node: HTMLElement;
@@ -76,6 +80,34 @@ function imageContent(
   box.append(image);
 }
 
+/** The rings of stroke `k`; the first of a node has the paint servers of all of them. */
+function ringsElement(
+  node: SceneNode,
+  k: number,
+  painted: Ring[],
+  all: Ring[][],
+  servers: FillServer[],
+  image: FindImage,
+) {
+  const { width, height } = node.bounds;
+  const first = all.findIndex((rings) => rings?.length) === k;
+  const paints = first ? servers : [];
+  const markup = paints.map((server) => serverMarkup(server, node.bounds, [0, 0, width, height], image));
+  const svg = draw({
+    tag: "svg",
+    attributes: { class: `oc-rings oc-rings-${k}`, width, height },
+    children: markup.flatMap((one) => one ?? []),
+  });
+  const shown = ringDeclarations(node, k, painted);
+  painted.forEach((ring, n) => {
+    const path = draw(ringMarkup(ring, servers));
+    path.setAttribute("class", `oc-ring-${n}`);
+    apply(path, shown[n]);
+    svg.append(path);
+  });
+  return svg;
+}
+
 export function buildSceneDom(
   scene: Scene,
   resources: Resources,
@@ -83,6 +115,7 @@ export function buildSceneDom(
   insetIds: Set<string>,
   image: FindImage,
   servers = fillServers(scene),
+  { texts, lines, rings }: Dressed = dressedNodes(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -112,9 +145,14 @@ export function buildSceneDom(
     apply(box, boxDeclarations(node, image));
     // An image always clips to its rounded bounds, like renderer/paint.ts.
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
-    if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
+    const own = servers.get(node.id) ?? [];
+    if (node.kind === "text") {
+      const look = texts.get(node.id);
+      const dress = look && { look, servers: own, line: lines.get(node.id) ?? 0, image };
+      if (!appendText(box, node, resources, dress)) placeholder(box, "[Missing font]");
+    }
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, servers.get(node.id) ?? [], image);
+    const vector = appendVector(box, node, own, image);
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);
@@ -126,6 +164,8 @@ export function buildSceneDom(
       stroke.className = `oc-stroke oc-stroke-${k}`;
       apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds, node.cornerSmoothing));
       element.append(stroke);
+      const painted = rings.get(node.id)?.[k];
+      if (painted) element.append(ringsElement(node, k, painted, rings.get(node.id)!, own, image));
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);
     elements.set(node.id, { node: element, box, paint: box, ...vector });

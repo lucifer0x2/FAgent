@@ -12,6 +12,7 @@ import type {
   Bounds,
   Paint,
   Scene,
+  SceneNode,
   ScenePaint,
   SceneVector,
   VectorPart,
@@ -26,7 +27,7 @@ const JOINS = ["miter", "round", "bevel"];
 
 export type Gradient = Exclude<Paint, string>;
 
-/** A paint that some fill of a vector refers to, at rest or in a state. */
+/** A paint that a vector, a text or a stroke refers to, at rest or in a state. */
 export interface FillServer {
   id: string;
   paint: Exclude<ScenePaint, string>;
@@ -48,21 +49,35 @@ const oneOf = (allowed: string[], value: unknown) =>
 const same = (a: FillServer["paint"], b: FillServer["paint"]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** Every distinct fill per vector of `base` that is no color, with the element ID it gets in the DOM. */
+/** The paints of a node that CSS cannot give it. */
+const paints = (node: SceneNode): (ScenePaint | undefined)[] =>
+  node.vector
+    ? [node.vector.fill]
+    : node.kind === "text"
+      ? [node.fill, node.textStroke?.paint]
+      : [node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint);
+
+/** What `fill` and `stroke` have to be for `paint`, one of `servers`. */
+export function serverUrl(paint: FillServer["paint"], servers: FillServer[]) {
+  const server = servers.find((entry) => same(entry.paint, paint));
+  return server && `url("#${server.id}")`;
+}
+
+/** Every distinct paint per node of `base` that needs one, with the element ID it gets in the DOM. */
 export function fillServers(
   base: Scene,
   states: Scene[] = [],
 ): Map<string, FillServer[]> {
   const servers = new Map<string, FillServer[]>();
   const index = new Map(base.nodes.map((node, i) => [node.id, i]));
-  for (const node of [base, ...states].flatMap((scene) => scene.nodes)) {
-    const paint = node.vector?.fill;
-    if (typeof paint !== "object" || !index.has(node.id)) continue;
-    const list = servers.get(node.id) ?? [];
-    if (list.some((server) => same(server.paint, paint))) continue;
-    list.push({ id: `oc-fill-${index.get(node.id)}-${list.length}`, paint });
-    servers.set(node.id, list);
-  }
+  for (const node of [base, ...states].flatMap((scene) => scene.nodes))
+    for (const paint of paints(node)) {
+      if (typeof paint !== "object" || !index.has(node.id)) continue;
+      const list = servers.get(node.id) ?? [];
+      if (list.some((server) => same(server.paint, paint))) continue;
+      list.push({ id: `oc-fill-${index.get(node.id)}-${list.length}`, paint });
+      servers.set(node.id, list);
+    }
   return servers;
 }
 
@@ -118,10 +133,9 @@ export function vectorDeclarations(
   servers: FillServer[] = [],
 ): VectorDeclarations {
   const { fill } = vector;
-  const server =
-    typeof fill === "object" && servers.find((entry) => same(entry.paint, fill));
+  const server = typeof fill === "object" && serverUrl(fill, servers);
   return {
-    svg: { fill: server ? `url("#${server.id}")` : restingFill(vector) },
+    svg: { fill: server || restingFill(vector) },
     parts: vector.parts.map((part) => {
       const alpha = String(finite(part.opacity, 1));
       return {

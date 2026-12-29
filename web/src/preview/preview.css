@@ -114,6 +114,26 @@
   font-kerning: normal;
   pointer-events: none;
 }
+/* Copies of its glyphs, for an outline and for shadows (`textLook.ts`). */
+.oc-text > .oc-under,
+.oc-text > .oc-over,
+.oc-shadow > .oc-line {
+  fill: none;
+}
+.oc-shadow > .oc-line {
+  stroke: #000;
+  stroke-width: var(--oc-line);
+}
+.oc-shadow > .oc-shape {
+  fill: #000;
+}
+.oc-rings {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
 /* Transparent to the pointer: a vector is hit by its box, like text. */
 .oc-vector {
   position: absolute;

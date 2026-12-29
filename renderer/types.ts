@@ -93,6 +93,13 @@ export interface SceneNode {
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
    * the HTML preview; Canvas2D, Chromium export and `?scene=server` draw `stroke` alone. */
   extraStrokes?: SceneStroke[];
+  /**
+   * The outline of a text's glyphs, and their shadows, first on top (`spread` 0, `inset` false).
+   * Drawn by the Vello engine and the HTML preview; SVG export leaves out the shadows, Canvas2D
+   * both. `stroke` and `shadow` are those of a box and never on a text.
+   */
+  textStroke?: TextStroke;
+  textShadow?: SceneShadow[];
   /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
   hidden?: boolean;
   /**
@@ -133,6 +140,15 @@ export interface SceneStroke {
   align: "inside" | "center" | "outside";
   /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
   dash?: [number, number];
+  /** What every side is painted with, over the node's bounds, by the Vello engine and the HTML
+   * preview. `color` then is its mean, which Canvas2D draws. */
+  paint?: Exclude<ScenePaint, string>;
+}
+/** `paint` runs over the node's bounds. `outside` is under the glyphs, the others are over them. */
+export interface TextStroke {
+  paint: ScenePaint;
+  width: number;
+  align: "inside" | "center" | "outside";
 }
 /** Outlines in the units of `viewBox`, drawn whole and centered in the node's bounds. */
 export interface SceneVector {

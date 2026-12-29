@@ -78,7 +78,8 @@ export function strokeDeclarations(
   bounds: SceneNode["bounds"],
   smoothing?: number,
 ): Declarations {
-  if (!stroke) return { display: "none" };
+  // One with a paint is a ring of its own (`strokeRing.ts`).
+  if (!stroke || stroke.paint) return { display: "none" };
   const f = ALIGN[stroke.align] ?? 0;
   const [t, r, b, l] = stroke.width;
   // Inside, the overlay is the border box itself: CSS reduces the authored radii exactly.
