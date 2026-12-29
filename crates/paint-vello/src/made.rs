@@ -25,6 +25,7 @@ mod drawn;
 mod glass;
 #[cfg(feature = "cpu")]
 mod growing;
+mod last;
 #[cfg(feature = "cpu")]
 mod make;
 #[cfg(feature = "cpu")]
@@ -229,6 +230,8 @@ struct Slot {
     /// [`crate::missing::Missing::key`] of when it was made, or when that came to nothing: there is nothing to
     /// see, or the shelf did not take it. It is not tried again before something else is missing.
     tried: Option<u64>,
+    /// Of the version of the frame before this one, until it is tried ([`Prepared::follow`]).
+    last: Option<Arc<Picture>>,
 }
 
 impl Pictures {
@@ -240,8 +243,15 @@ impl Pictures {
     /// another picture needs ([`crate::effects::Item::within`]). The canvas of that is a little larger, and what
     /// lies there is drawn as if its own picture were still to be made.
     pub fn get(&self, item: usize, screen: Screen) -> Option<Arc<Picture>> {
-        let picture = self.with(|made| made.slots.get(item)?.picture.clone());
-        picture.filter(|picture| !screen.on_cpu || picture.has_pixels())
+        self.with(|made| {
+            let Slot { picture, last, .. } = made.slots.get(item)?;
+            match screen.on_cpu {
+                // Nor does anything of the version before go into a new one.
+                true => picture.as_ref().filter(|picture| picture.has_pixels()),
+                false => picture.as_ref().or(last.as_ref()),
+            }
+            .cloned()
+        })
     }
 
     /// Whether that of `item` was tried when as much was `missing`.
@@ -253,7 +263,10 @@ impl Pictures {
 
     /// Of the pictures, wherever they are.
     pub fn bytes(&self) -> usize {
-        let of = |slot: &Slot| slot.picture.as_ref().map_or(0, |picture| picture.bytes());
+        let of = |slot: &Slot| -> usize {
+            let both = slot.picture.iter().chain(&slot.last);
+            both.map(|picture| picture.bytes()).sum()
+        };
         self.with(|made| made.slots.iter().map(of).sum())
     }
 
@@ -265,7 +278,7 @@ impl Pictures {
 /// What one [`Prepared::make`] did.
 #[derive(Clone, Debug, Default)]
 pub struct Making {
-    /// Where new pictures show, scene px.
+    /// Where new pictures show, or one no longer does, scene px.
     pub shown: Vec<Rect>,
     /// There was no time for all of them.
     pub left: bool,

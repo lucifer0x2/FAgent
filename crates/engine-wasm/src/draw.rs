@@ -354,6 +354,18 @@ mod tests {
         assert_eq!(lod(32.0, 0.0), (0.0, 0.0));
     }
 
+    /// The scene of frame `id`, 200 × 100 px.
+    fn scene_of(id: &str, nodes: serde_json::Value) -> serde_json::Value {
+        json!({
+            "schemaVersion": 1, "coordinateSpace": "frame-local",
+            "provenance": {"projectId": "p", "revision": 1, "frameId": id, "theme": "default",
+                "viewport": {"width": 200, "height": 100}, "state": "default",
+                "sceneVersion": "s", "rendererVersion": "r", "sourceSceneKey": "k",
+                "fontManifestHash": "", "assetManifestHash": ""},
+            "nodes": nodes, "fonts": [], "assets": [], "diagnostics": []
+        })
+    }
+
     /// Two frames, the second 1000 px to the right, each with a bar at y = 40.
     fn board() -> Model {
         let mut model = Model::new();
@@ -368,15 +380,10 @@ mod tests {
         for (i, id) in ["a", "b"].into_iter().enumerate() {
             let mut bar = node("bar", Some(id), [0.0, 40.0, 200.0, 30.0], "#ffffff40");
             bar["effects"] = json!([{"type": "backdrop-blur", "radius": 6}]);
-            let scene = json!({
-                "schemaVersion": 1, "coordinateSpace": "frame-local",
-                "provenance": {"projectId": "p", "revision": 1, "frameId": id, "theme": "default",
-                    "viewport": {"width": 200, "height": 100}, "state": "default",
-                    "sceneVersion": "s", "rendererVersion": "r", "sourceSceneKey": "k",
-                    "fontManifestHash": "", "assetManifestHash": ""},
-                "nodes": [node(id, None, [0.0, 0.0, 200.0, 100.0], "#3d6bd9"), bar],
-                "fonts": [], "assets": [], "diagnostics": []
-            });
+            let scene = scene_of(
+                id,
+                json!([node(id, None, [0.0, 0.0, 200.0, 100.0], "#3d6bd9"), bar]),
+            );
             model.insert_scene(&scene.to_string()).unwrap();
             model.commit(id);
             layout.push(crate::Placement {
@@ -420,6 +427,27 @@ mod tests {
         assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
         assert_eq!(make(1000.0), (vec![bar(1000.0)], [false, true]));
         assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
+    }
+
+    /// A frame that is committed again has its effects in the very next draw.
+    #[test]
+    fn a_new_version_of_a_frame_keeps_its_effects() {
+        let mut model = board();
+        let view = View {
+            width: 200.0,
+            height: 100.0,
+            ..View::default()
+        };
+        make_pictures(&mut model, &view, &mut CpuShelf, &mut || true);
+        let bytes = |model: &Model| model.frame("a").unwrap().prepared.picture_bytes();
+        let before = bytes(&model);
+        let mut scene = model.frame("a").unwrap().scene.clone();
+        scene.nodes[0].fill = "#e8a15e".into();
+        let mut next = scene_of("a", json!(scene.nodes));
+        next["provenance"]["revision"] = json!(2);
+        model.insert_scene(&next.to_string()).unwrap();
+        model.commit("a");
+        assert!(before > 0 && bytes(&model) == before);
     }
 
     #[test]

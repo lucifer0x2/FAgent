@@ -103,20 +103,23 @@ impl Prepared {
                     making.left = true;
                     break;
                 }
-                made.with(|made| made.slots[k].tried = Some(missing(k)));
-                let Some((rgba, size, area)) = self.picture(nodes, resources, item) else {
-                    continue;
-                };
-                let levels = match self.levels(item, rgba, size, shelf) {
-                    Ok(levels) => levels,
-                    Err(error) => {
-                        making.failed = Some(error);
-                        continue;
-                    }
-                };
-                let picture = Arc::new(Picture { levels, area });
-                made.with(|made| made.slots[k].picture = Some(picture));
-                making.shown.push(item.seen);
+                let drawn = self.picture(nodes, resources, item);
+                let picture = drawn.and_then(|(rgba, size, area)| {
+                    let levels = self.levels(item, rgba, size, shelf);
+                    let levels = levels.map_err(|error| making.failed = Some(error)).ok()?;
+                    Some(Arc::new(Picture { levels, area }))
+                });
+                let changes = made.with(|made| {
+                    let slot = &mut made.slots[k];
+                    slot.tried = Some(missing(k));
+                    let last = slot.last.take();
+                    let changes = picture.is_some() || last.is_some();
+                    slot.picture = picture.or(slot.picture.take());
+                    changes
+                });
+                if changes {
+                    making.shown.push(item.seen);
+                }
             }
         });
         making

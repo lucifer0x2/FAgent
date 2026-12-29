@@ -43,7 +43,7 @@ pub(crate) const MAX_CHAIN: usize = 8;
 const BEYOND_MASK: f64 = 2.0;
 
 /// How a picture is made.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Recipe {
     /// Of the node, with this standard deviation in px.
     Blur(f64),
@@ -62,7 +62,7 @@ pub(crate) enum Recipe {
 }
 
 /// One effect on a layer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Blur(f64),
     GrowingBlur(Growing),
@@ -84,7 +84,7 @@ pub(crate) enum Step {
 }
 
 /// A blur that is not the same everywhere in a box.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Growing {
     /// The standard deviations at the ends of the line, px. Beyond them it stays.
     pub ends: [f64; 2],
@@ -121,7 +121,7 @@ pub(crate) fn bent(glass: &Glass) -> [f64; 3] {
 }
 
 /// How a node is repeated.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cell {
     pub scale: f64,
     pub gap: f64,
@@ -291,6 +291,15 @@ impl Item {
     pub fn source(&self) -> Rect {
         let reach = self.recipe.reach();
         self.display.inflate(reach, reach)
+    }
+
+    /// Whether `other`, of another version of the scene, is the same effect in the same place.
+    pub fn is_like(&self, other: &Self) -> bool {
+        // Layers and masks show nothing of what is around them.
+        let is_alone = !self.recipe.is_backdrop() && !matches!(self.recipe, Recipe::Tile(_));
+        self.recipe == other.recipe
+            && (self.display, self.filled) == (other.display, other.filled)
+            && (is_alone || (self.root, self.turn) == (other.root, other.turn))
     }
 
     /// The box around `r`, in the space of its node, in that of the root frame.

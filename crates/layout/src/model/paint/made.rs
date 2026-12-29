@@ -14,7 +14,7 @@ pub const MAX_GAP: f32 = 10_000.0;
 /// Where a color of a mesh is, in parts of the box, and that color.
 pub type MeshPoint = (f32, f32, String);
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(
     tag = "type",
     rename_all = "lowercase",

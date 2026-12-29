@@ -351,6 +351,111 @@ fn pictures_go_with_their_scene_and_with_their_backend() {
     assert_eq!(host.gpu.bin.take(), [TextureId(2), TextureId(3)]);
 }
 
+/// A commit takes an effect away for no frame, and shows nothing that it took away.
+#[test]
+fn until_a_new_version_has_its_pictures_those_of_the_last_one_are_shown() {
+    let soft = json!({"fill": "#ffffff", "effects": [{"type": "blur", "radius": 3}]});
+    let nodes = || {
+        vec![
+            node(
+                "under",
+                Some("f"),
+                "rectangle",
+                [0.0, 30.0, 90.0, 60.0],
+                json!({"fill": "#ffcc00"}),
+            ),
+            bar("bar", 40.0),
+            node(
+                "card",
+                Some("f"),
+                "frame",
+                [20.0, 200.0, 90.0, 60.0],
+                soft.clone(),
+            ),
+            node(
+                "own",
+                Some("card"),
+                "rectangle",
+                [30.0, 210.0, 40.0, 20.0],
+                json!({"fill": "#c80000"}),
+            ),
+            node(
+                "away",
+                Some("f"),
+                "rectangle",
+                [120.0, 300.0, 40.0, 40.0],
+                json!({"fill": "#000000"}),
+            ),
+        ]
+    };
+    // The next version of a frame with both pictures, and which of them stand in: whether the bar and the
+    // card look as they did, without any new picture.
+    let next = |change: &dyn Fn(&mut Vec<Value>)| {
+        let mut host = Host::new(frame(nodes()));
+        host.make(None, 9);
+        let before = picture(&host);
+        let mut new = nodes();
+        change(&mut new);
+        let last = std::mem::replace(&mut host.scene, frame(new));
+        let old = std::mem::replace(&mut host.prepared, Prepared::new(&host.scene));
+        host.prepared.follow(&host.scene.nodes, &old, &last.nodes);
+        drop(old);
+        let now = picture(&host);
+        let same = [(100, 41), (20, 230)].map(|(x, y)| at(&now, x, y) == at(&before, x, y));
+        (host, same)
+    };
+    let (mut host, same) = next(&|nodes| nodes[4]["fill"] = json!("#ffffff"));
+    assert_eq!(same, [true, true], "something else has changed");
+    assert!(host.gpu.bin.take().is_empty());
+    // One after the other gets its own, and the old one is free.
+    for (top, texture) in [(40.0, 1), (200.0, 2)] {
+        let making = host.make(None, 1);
+        assert_eq!(making.shown.len(), 1);
+        assert!((tops(&making)[0] - top).abs() < 12.0);
+        assert_eq!(host.gpu.bin.take(), [TextureId(texture)]);
+    }
+    let mut fresh = Host::new(host.scene.clone());
+    fresh.make(None, 9);
+    assert!(picture(&host) == picture(&fresh));
+
+    let same = |change: &dyn Fn(&mut Vec<Value>)| next(change).1;
+    assert_eq!(
+        same(&|nodes| nodes[0]["fill"] = json!("#00ff00")),
+        [true, true]
+    );
+    assert_eq!(
+        same(&|nodes| nodes[3]["fill"] = json!("#00ff00")),
+        [true, true]
+    );
+    // What is in it, or behind it, is gone; the other one stays.
+    assert_eq!(same(&|nodes| drop(nodes.remove(0))), [false, true]);
+    assert_eq!(
+        same(&|nodes| nodes[0]["hidden"] = json!(true)),
+        [false, true]
+    );
+    assert_eq!(same(&|nodes| drop(nodes.remove(3))), [true, false]);
+    assert_eq!(same(&|nodes| nodes[3]["opacity"] = json!(0)), [true, false]);
+    // Another effect, and another place.
+    assert_eq!(
+        same(&|nodes| nodes[2]["effects"][0]["radius"] = json!(4)),
+        [true, false]
+    );
+    assert_eq!(
+        same(&|nodes| nodes[1]["bounds"]["height"] = json!(41)),
+        [false, true]
+    );
+
+    // Not on another backend, and not once it is known that there will be no new one.
+    let (mut host, _) = next(&|_| {});
+    host.gpu = Gpu::new();
+    host.make(None, 0);
+    assert_eq!(host.prepared.picture_bytes(), 0);
+    let (mut host, _) = next(&|_| {});
+    host.gpu.widest = 0;
+    let making = host.make(None, 9);
+    assert_eq!((making.shown.len(), host.prepared.picture_bytes()), (2, 0));
+}
+
 #[test]
 fn pictures_stay_small() {
     let layer_of = |[width, height]: [f32; 2], radius: f32| {

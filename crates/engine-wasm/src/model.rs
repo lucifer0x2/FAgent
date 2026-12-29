@@ -301,6 +301,10 @@ impl Model {
         if let Some(p) = self.layout.iter().find(|p| p.id == frame_id) {
             frame.placement = p.clone();
         }
+        if let Some(last) = self.frames.get(frame_id) {
+            let (new, old) = (&frame.scene.nodes, &last.scene.nodes);
+            frame.prepared.follow(new, &last.prepared, old);
+        }
         self.frames.insert(frame_id.to_owned(), frame);
         true
     }
