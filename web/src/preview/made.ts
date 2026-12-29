@@ -1,9 +1,10 @@
 /**
  * Paints and effects that are pictures to the renderer. Noise, patterns and meshes come from the
  * server as data URIs (`/jobs/:id/pictures`), and so do nodes with a halftone or a dither, whose
- * effect works on whole pixels. A texture is an SVG filter with the noise that the renderer uses.
+ * effect works on whole pixels, and the outlines of strokes that taper. A texture is an SVG filter with the noise that the renderer uses.
  */
 import type { Effect, MadePaint, Scene, SceneFill, SceneNode } from "../../../renderer/types.ts";
+import { hasTaper, type Tapers } from "./joined.ts";
 import type { Declarations } from "./paintStyle.ts";
 import type { Markup } from "./vectorServer.ts";
 
@@ -19,12 +20,15 @@ interface Picture {
 export interface ScenePictures {
   paints: (Picture & { paint: MadePaint })[];
   nodes: (Picture & { nodeId: string })[];
+  /** Of strokes that taper, by the parts of a vector: path data in its units. */
+  outlines: { nodeId: string; parts: (string | null)[] }[];
 }
 
 /** The pictures of all scenes that a preview shows. */
 export interface MadePictures {
   paint(paint: MadePaint): Picture | undefined;
   node(node: SceneNode): Picture | undefined;
+  tapers(node: SceneNode): Tapers | undefined;
 }
 
 export const isMade = (paint: unknown): paint is MadePaint =>
@@ -47,18 +51,35 @@ export function needsPictures(scene: Scene) {
     node.textStroke?.paint,
     ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),
   ];
-  return scene.nodes.some((node) => isPictured(node) || paints(node).some(isMade));
+  return scene.nodes.some(
+    (node) => isPictured(node) || hasTaper(node) || paints(node).some(isMade),
+  );
 }
 
 export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): MadePictures {
   const paints = new Map<string, Picture>();
   const nodes = new Map<SceneNode, Picture>();
+  const own = new Map<SceneNode, (string | undefined)[]>();
+  const outlines = new Map<string, string[][]>();
   for (const { scene, pictures } of all) {
     for (const one of pictures.paints) paints.set(key(one.paint), one);
     const byId = new Map(scene.nodes.map((node) => [node.id, node]));
     for (const one of pictures.nodes) nodes.set(byId.get(one.nodeId)!, one);
+    for (const { nodeId, parts } of pictures.outlines) {
+      own.set(byId.get(nodeId)!, parts.map((d) => d ?? undefined));
+      const known = outlines.get(nodeId) ?? parts.map((): string[] => []);
+      parts.forEach((d, k) => d && !known[k].includes(d) && known[k].push(d));
+      outlines.set(nodeId, known);
+    }
   }
-  return { paint: (paint) => paints.get(key(paint)), node: (node) => nodes.get(node) };
+  return {
+    paint: (paint) => paints.get(key(paint)),
+    node: (node) => nodes.get(node),
+    tapers(node) {
+      const all = outlines.get(node.id);
+      return all && { all, own: own.get(node) ?? [] };
+    },
+  };
 }
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;

@@ -157,3 +157,25 @@ fn a_shape_with_layers_is_cut_at_an_edge_like_any_other() {
         assert!(most <= 2, "{direct}: {most}");
     }
 }
+
+#[test]
+#[ignore = "prints times"]
+fn time_of_a_board() {
+    let sweep = json!({"type":"linear","stops":[[0,"#ff000080"],[1,"#0000ff"]]});
+    let ring = |fill: Value| json!({"parts":[{"d":"M2 2h20v20h-20zM8 8h8v8h-8z","fillRule":"evenodd"}],"fill":fill});
+    for (name, look) in [
+        ("plain", ring(json!("#17324d"))),
+        ("cut", cut("subtract", json!("#17324d"))),
+        ("paint", cut("exclude", sweep.clone())),
+        ("plain paint", ring(sweep)),
+    ] {
+        let nodes = (0..200).map(|i| {
+            let at = [(i % 20 * 180) as f32, (i / 20 * 200) as f32, 96.0, 96.0];
+            vector(&format!("v{i}"), at, look.clone())
+        });
+        let scene = scene(nodes.collect(), 3840.0, 2160.0);
+        let start = std::time::Instant::now();
+        let (..) = render(&scene, EncodeOptions::default());
+        println!("{name}: {:?}", start.elapsed());
+    }
+}

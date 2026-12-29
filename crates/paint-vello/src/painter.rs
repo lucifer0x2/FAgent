@@ -48,6 +48,12 @@ pub trait Painter {
         invert: bool,
     );
     fn push_clip_layer(&mut self, path: &BezPath);
+    /// [`Painter::push_clip_layer`] whose contents are put there at `opacity`. A mode that takes something
+    /// away, as in [`Painter::push_blend_layer`], costs as much as the layer around it is large: this ends
+    /// it.
+    fn push_faint_clip_layer(&mut self, path: &BezPath, _opacity: f32) {
+        self.push_clip_layer(path);
+    }
     /// Cuts everything drawn until the matching `pop_clip` by `path`, each part on its own:
     /// no layer, so parts that overlap blend at the edge. Not around layers.
     fn push_clip_path(&mut self, path: &BezPath) {
@@ -154,6 +160,9 @@ macro_rules! vello_painter {
             }
             fn push_clip_layer(&mut self, path: &BezPath) {
                 <$ty>::push_clip_layer(self, path);
+            }
+            fn push_faint_clip_layer(&mut self, path: &BezPath, opacity: f32) {
+                <$ty>::push_layer(self, Some(path), None, Some(opacity), None, None);
             }
             fn push_clip_path(&mut self, path: &BezPath) {
                 <$ty>::push_clip_path(self, path);

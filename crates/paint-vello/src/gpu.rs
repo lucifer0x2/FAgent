@@ -64,6 +64,9 @@ impl Painter for GpuPainter<'_> {
     fn push_clip_layer(&mut self, path: &BezPath) {
         self.scene.push_clip_layer(path);
     }
+    fn push_faint_clip_layer(&mut self, path: &BezPath, opacity: f32) {
+        Painter::push_faint_clip_layer(self.scene, path, opacity);
+    }
     fn push_clip_path(&mut self, path: &BezPath) {
         self.scene.push_clip_path(path);
     }

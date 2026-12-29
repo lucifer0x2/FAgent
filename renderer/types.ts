@@ -137,6 +137,20 @@ export interface SceneNode {
    * Canvas2D draws nothing.
    */
   vector?: SceneVector;
+  /** The one line of a text runs along it (Vello, SVG export and the HTML preview). Canvas2D and
+   * Chromium export draw it straight and report `CANVAS_NOT_DRAWN`. */
+  textPath?: SceneTextPath;
+}
+/** A glyph is turned about the middle of its baseline, and not drawn when that is not on the path. */
+export interface SceneTextPath {
+  /** SVG path data. */
+  path: string;
+  /** Shown whole and centered in the bounds, as that of a vector; without it the path is in px of these. */
+  viewBox?: Quad;
+  /** Px along the path to where the line begins; may be below 0. */
+  offset: number;
+  /** Around the path, px of the node's bounds. */
+  bounds: Bounds;
 }
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }
@@ -244,6 +258,9 @@ export interface VectorPart {
   stroke?: "none" | (Partial<VectorStroke> & { color?: string });
   /** Multiplies the alpha of this part's paints; not a group. */
   opacity?: number;
+  /** One part that has it makes all of them one shape, painted by the vector's fills alone: each is put
+   * together with what those before it cover ("union" when absent). */
+  op?: "union" | "subtract" | "intersect" | "exclude";
 }
 /** Centered on the path. Lengths count in view box units. */
 export interface VectorStroke {
@@ -258,6 +275,8 @@ export interface VectorStroke {
   dash?: number[];
   /** How far into them each subpath begins. */
   dashOffset?: number;
+  /** The shares of the width, 0 to 1, where a subpath begins and where it ends. Not with a dash. */
+  taper?: [number, number];
 }
 export interface Provenance {
   projectId: string;

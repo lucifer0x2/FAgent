@@ -22,7 +22,7 @@ import {
   type FillServer,
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
-import { layerFilter, pictureDeclarations } from "./made.ts";
+import { layerFilter, pictureDeclarations, type MadePictures } from "./made.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
 import type { ShadowLayers } from "./shadowFilter.ts";
 import { ringDeclarations } from "./strokeRing.ts";
@@ -95,10 +95,11 @@ function vectorRules(
   servers?: FillServer[],
   extra?: number,
   casts?: ShadowLayers,
+  made?: MadePictures,
 ) {
   if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers, extra, casts);
-  const to = vectorDeclarations(state.vector, servers, extra, casts);
+  const from = vectorDeclarations(base.vector, servers, extra, casts, made?.tapers(base));
+  const to = vectorDeclarations(state.vector, servers, extra, casts, made?.tapers(state));
   const svg = `${selector}>.oc-box>.oc-vector`;
   return [
     rule(svg, changed(from.svg, to.svg)),
@@ -223,6 +224,7 @@ function nodeRules(
       servers,
       dressed.extraFills.get(base.id),
       dressed.casts.get(base.id),
+      image.made,
     ),
     ...textRules(selector, base, state, dressed.texts.get(base.id), servers),
   ].filter(Boolean);

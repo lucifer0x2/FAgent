@@ -322,11 +322,8 @@ impl Vector {
                 own.map_or(0, |own| joined.fill(p, at, scale, camera, own))
             }
             (Body::Joined(joined), Ink::Paint(paint, opacity)) => {
-                // Past the pixels along its edge.
-                let more = 2.0 / camera.determinant().abs().sqrt();
-                let area = self.ink.inflate(more, more);
                 let brushes = brushes(paint, opacity);
-                joined.paint(p, at, scale, camera, (brushes, area))
+                joined.paint(p, scale, (camera, self.at), brushes)
             }
         }
     }

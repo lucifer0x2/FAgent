@@ -39,6 +39,7 @@ use fagent_layout::{
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
+pub(crate) use outline::tapers;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write};

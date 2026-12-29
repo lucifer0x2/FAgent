@@ -27,7 +27,7 @@ const found = (of: Scene, nodes: { nodeId: string; uri: string; area: [number, n
     { paint: noise, uri: "data:noise", area: [0, 0, 128, 128] as [number, number, number, number] },
     { paint: mesh, uri: "data:mesh", area: [0, 0, 1, 1] as [number, number, number, number] },
   ];
-  return { scene: of, pictures: { paints, nodes } };
+  return { scene: of, pictures: { paints, nodes, outlines: [] } };
 };
 const images = (...all: ReturnType<typeof found>[]): FindImage =>
   findImage([], { images: new Map() } as never, madePictures(all));

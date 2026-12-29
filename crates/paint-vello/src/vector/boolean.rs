@@ -12,7 +12,7 @@ use fagent_layout::{FillRule, PathOp, SceneVector};
 use fagent_vector::join::{self, covered, Joined as Shape};
 use fagent_vector::{Op, Outline, ViewBox};
 use std::sync::Arc;
-use vello_common::kurbo::{Affine, BezPath, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape as _};
 use vello_common::peniko::{BlendMode, Color, Compose, Fill};
 
 /// Several outlines that cover one shape.
@@ -106,6 +106,12 @@ impl Joined {
         adds.then_some(bodies)
     }
 
+    /// Around it with the pixels along its edge, in view box units.
+    fn area(&self, scale: f64) -> Rect {
+        let more = 2.0 / scale;
+        self.ink.inflate(more, more)
+    }
+
     /// Fills it with `color`, in a layer. `at` maps view box units to device px, `scale` of them for one
     /// unit. The transform is `camera` afterwards. Returns the number of layers.
     pub fn fill<P: Painter>(
@@ -116,26 +122,31 @@ impl Joined {
         camera: Affine,
         color: Color,
     ) -> usize {
-        p.push_opacity_layer(color::alpha(color));
+        p.set_transform(at);
+        p.push_faint_clip_layer(&self.area(scale).to_path(0.1), color::alpha(color));
         let layers = self.cover(p, at, scale, color.with_alpha(1.0));
         p.set_transform(camera);
         p.pop_layer();
         layers + 1
     }
 
-    /// [`Joined::fill`] with `brushes`, which paint `area`, in the space of `camera`.
+    /// [`Joined::fill`] with `brushes`, which paint in the space of `camera`; `placed` maps view box units
+    /// to that.
     pub fn paint<P: Painter>(
         &self,
         p: &mut P,
-        at: Affine,
         scale: f64,
-        camera: Affine,
-        (brushes, area): (Brushes, Rect),
+        (camera, placed): (Affine, Affine),
+        brushes: Brushes,
     ) -> usize {
-        p.push_opacity_layer(1.0);
+        let at = camera * placed;
+        let area = self.area(scale);
+        p.set_transform(at);
+        p.push_faint_clip_layer(&area.to_path(0.1), 1.0);
         let layers = self.cover(p, at, scale, Color::BLACK);
         p.set_transform(camera);
         p.push_blend_layer(Compose::SrcIn.into(), 1.0);
+        let area = placed.transform_rect_bbox(area);
         let painted = brushes.paint(p, |p, _| p.fill_rect(&area));
         p.pop_layer();
         p.pop_layer();

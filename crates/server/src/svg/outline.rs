@@ -50,6 +50,15 @@ pub(super) fn tapered(d: &str, stroke: &VectorStroke, view: &ViewBox) -> Option<
     Some(data(&outline.path, view.longest()))
 }
 
+/// By the parts of `vector`, the outlines of the strokes that taper; `None` when none does.
+pub(crate) fn tapers(vector: &SceneVector) -> Option<Vec<Option<String>>> {
+    let view = vector.view()?;
+    let parts = vector.paints();
+    let parts = parts.map(|part| tapered(part.d, part.stroke.as_ref()?, &view));
+    let parts: Vec<_> = parts.collect();
+    parts.iter().any(Option::is_some).then_some(parts)
+}
+
 /// A shape made of the entries of a vector, as entries that are painted one by one.
 pub(super) struct Shape {
     pub vector: SceneVector,
