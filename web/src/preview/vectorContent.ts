@@ -36,6 +36,7 @@ export function appendVector(
   node: SceneNode,
   servers: FillServer[],
   image: FindImage,
+  extra = 0,
 ): { paint: SVGSVGElement; unfilled: SVGPathElement[] } | undefined {
   const { vector, bounds } = node;
   if (!vector) return;
@@ -46,7 +47,7 @@ export function appendVector(
     viewBox: vector.viewBox.join(" "),
     preserveAspectRatio: "xMidYMid meet",
   });
-  const paint = vectorDeclarations(vector, servers);
+  const paint = vectorDeclarations(vector, servers, extra);
   applyDeclarations(svg, paint.svg);
   for (const server of servers) {
     const markup = serverMarkup(server, bounds, vector.viewBox, image);
@@ -57,6 +58,11 @@ export function appendVector(
     const path = element("path", { class: `oc-part-${k}`, d: part.d });
     applyDeclarations(path, paint.parts[k]);
     svg.append(path);
+    paint.over[k].forEach((over, n) => {
+      const copy = element("path", { class: `oc-part-${k}-${n}`, d: part.d });
+      applyDeclarations(copy, over);
+      svg.append(copy);
+    });
     if (strokesOnly(vector, part)) unfilled.push(path);
   });
   box.append(svg);

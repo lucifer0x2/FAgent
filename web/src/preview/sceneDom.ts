@@ -2,9 +2,11 @@
  * Builds absolutely positioned DOM for a computed scene. The browser never lays out or wraps:
  * bounds, text lines (baseline positions, as SVG text) and image placement come from the scene
  * and the shared renderer helpers. Element per node:
- *   .oc-node[data-oc-id]  position, size, opacity; animated translate/scale/rotate/opacity
+ *   .oc-node[data-oc-id]  position, size, opacity, blend mode; animated translate/scale/rotate/opacity
  *     .oc-box             fill (background, or text colour), radius, clip; content + children
  *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path
+ *       .oc-layer-<k>, .oc-above-<k>, and .oc-below-<k> before the box: fills and shadows that
+ *                         blend (`boxLayers.ts`)
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
  *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
@@ -19,6 +21,8 @@ import {
   strokeDeclarations,
   insetDeclarations,
   applyDeclarations as apply,
+  layersOf,
+  type Declarations,
 } from "./paintStyle";
 import { appendVector, draw } from "./vectorContent";
 import { fillServers, type FillServer } from "./vectorPaint";
@@ -108,6 +112,15 @@ function ringsElement(
   return svg;
 }
 
+/** An element for each of the `count` layers that some scene has in a place; `shown` are those of this. */
+const layerElements = (name: string, count: null[] = [], shown: Declarations[]) =>
+  count.map((_, k) => {
+    const layer = document.createElement("div");
+    layer.className = `oc-${name} oc-${name}-${k}`;
+    apply(layer, shown[k] ?? { display: "none" });
+    return layer;
+  });
+
 export function buildSceneDom(
   scene: Scene,
   resources: Resources,
@@ -115,7 +128,7 @@ export function buildSceneDom(
   insetIds: Set<string>,
   image: FindImage,
   servers = fillServers(scene),
-  { texts, lines, rings }: Dressed = dressedNodes(scene),
+  { texts, lines, rings, layers, extraFills }: Dressed = dressedNodes(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -145,6 +158,8 @@ export function buildSceneDom(
     apply(box, boxDeclarations(node, image));
     // An image always clips to its rounded bounds, like renderer/paint.ts.
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
+    const [counts, extra] = [layers.get(node.id), layersOf(node, image)];
+    box.append(...layerElements("layer", counts?.fills, extra.fills));
     const own = servers.get(node.id) ?? [];
     if (node.kind === "text") {
       const look = texts.get(node.id);
@@ -152,12 +167,13 @@ export function buildSceneDom(
       if (!appendText(box, node, resources, dress)) placeholder(box, "[Missing font]");
     }
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, own, image);
+    const vector = appendVector(box, node, own, image, extraFills.get(node.id));
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);
     }
-    element.append(box);
+    box.append(...layerElements("above", counts?.above, extra.above));
+    element.append(...layerElements("below", counts?.below, extra.below), box);
     const strokes = sceneStrokes(node);
     for (let k = 0; k < (strokeCounts.get(node.id) ?? 0); k++) {
       const stroke = document.createElement("div");

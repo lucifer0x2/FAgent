@@ -5,10 +5,12 @@
  * styles and over animation fills of the same property. Pure.
  */
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
+import { LAYERS } from "./boxLayers.ts";
 import {
   boxDeclarations,
   insetDeclarations,
   changed,
+  layersOf,
   nodeDeclarations,
   sceneStrokes,
   strokeDeclarations,
@@ -22,7 +24,7 @@ import {
 import type { FindImage } from "./fillStyle.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
 import { ringDeclarations } from "./strokeRing.ts";
-import { textDeclarations, type TextLook } from "./textLook.ts";
+import { shadowClass, textDeclarations, type TextLook } from "./textLook.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -89,15 +91,21 @@ function vectorRules(
   base: SceneNode,
   state: SceneNode,
   servers?: FillServer[],
+  extra?: number,
 ) {
   if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers);
-  const to = vectorDeclarations(state.vector, servers);
+  const from = vectorDeclarations(base.vector, servers, extra);
+  const to = vectorDeclarations(state.vector, servers, extra);
   const svg = `${selector}>.oc-box>.oc-vector`;
   return [
     rule(svg, changed(from.svg, to.svg)),
     ...from.parts.map((part, k) =>
       rule(`${svg}>.oc-part-${k}`, changed(part, to.parts[k] ?? {})),
+    ),
+    ...from.over.flatMap((over, k) =>
+      over.map((one, n) =>
+        rule(`${svg}>.oc-part-${k}-${n}`, changed(one, to.over[k]?.[n] ?? {})),
+      ),
     ),
   ];
 }
@@ -116,8 +124,12 @@ function textRules(
   const svg = `${selector}>.oc-box>.oc-text`;
   return [
     rule(svg, changed(from.svg, to.svg)),
-    ...(["shadow", "under", "fill", "over"] as const).map((part) =>
-      rule(`${svg}>.oc-${part}`, changed(from[part], to[part])),
+    ...from.shadows.map((shadow, k) =>
+      rule(`${svg}>.${shadowClass(k)}`, changed(shadow, to.shadows[k])),
+    ),
+    rule(`${svg}>.oc-face`, changed(from.face, to.face)),
+    ...(["under", "fill", "over"] as const).map((part) =>
+      rule(`${svg}>.oc-face>.oc-${part}`, changed(from[part], to[part])),
     ),
   ];
 }
@@ -130,6 +142,28 @@ const ringRules = (selector: string, base: SceneNode, state: SceneNode, dressed:
       rule(`${selector}>.oc-rings-${k}>.oc-ring-${n}`, changed(from[n], ring)),
     );
   });
+
+/** The elements beside a box, over the resting scene and all states. As those of strokes, each has all
+ * of its declarations or none. */
+function layerRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  image: FindImage,
+  { layers }: Dressed,
+) {
+  const counts = layers.get(base.id);
+  if (!counts) return [];
+  const [from, to] = [layersOf(base, image), layersOf(state, image)];
+  const none = { display: "none" };
+  return LAYERS.flatMap(([place, path]) =>
+    counts[place].map((_, k) => {
+      const next = to[place][k] ?? none;
+      const differs = Object.keys(changed(from[place][k] ?? none, next)).length;
+      return rule(`${selector}${path}${k}`, differs ? next : {});
+    }),
+  );
+}
 
 function nodeRules(
   selector: string,
@@ -149,9 +183,10 @@ function nodeRules(
       changed(boxDeclarations(base, image), boxDeclarations(state, image)),
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
+    ...layerRules(selector, base, state, image, dressed),
     ...strokeRules(selector, base, state, overlays),
     ...ringRules(selector, base, state, dressed),
-    ...vectorRules(selector, base, state, servers),
+    ...vectorRules(selector, base, state, servers, dressed.extraFills.get(base.id)),
     ...textRules(selector, base, state, dressed.texts.get(base.id), servers),
   ].filter(Boolean);
 }

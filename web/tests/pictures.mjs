@@ -45,7 +45,8 @@ function apart(a, b, { x, y, width, height }) {
 }
 
 /**
- * `design(assetId)` gives the nodes of a white frame and its size; nodes whose ID starts with
+ * `design(assetId)` gives the nodes of a white frame and its size, those in another node with its ID as
+ * `parent`; nodes whose ID starts with
  * `hover-` are pointed at one by one. `codes` are the diagnostics of the SVG file; `allowed(name,
  * id)` is how much of a node may be `off`, and its `mean`. `inspect(page, scene)` looks at the preview.
  * `fonts` are imported first, as items of `import_assets`.
@@ -75,7 +76,7 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
       operations: [
         create("page", "page", null, {}),
         create(FRAME, "frame", "page", { width, height, fill: "#ffffff", layout: { mode: "free" } }),
-        ...nodes.map(({ id, kind, props }) => create(id, kind, FRAME, props)),
+        ...nodes.map(({ id, kind, parent = FRAME, props }) => create(id, kind, parent, props)),
       ],
     });
     const { exports: [exported] } = await call("export_nodes", {
@@ -139,9 +140,10 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
       }
     };
     const vello = decodePNG(png);
-    for (const [kind, picture] of Object.entries(pictures)) check(kind, decodePNG(picture), vello, nodes);
+    const own = nodes.filter((node) => !node.parent);
+    for (const [kind, picture] of Object.entries(pictures)) check(kind, decodePNG(picture), vello, own);
     const hovered = decodePNG(hover);
-    for (const node of nodes.filter((node) => node.id.startsWith("hover-"))) {
+    for (const node of own.filter((node) => node.id.startsWith("hover-"))) {
       const { x, y, width, height } = node.props;
       await page.mouse.move(x + width / 2, y + height / 2);
       const shown = decodePNG(await page.screenshot({ clip }));

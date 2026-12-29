@@ -43,7 +43,7 @@ test("a paint fills the glyphs, which stay the text", () => {
   const { parts } = dressed(text({ fill: paint }));
   assert.equal(parts.fill.fill, 'url("#oc-fill-0-0")');
   assert.equal(boxDeclarations(text({ fill: paint }), none).color, "transparent");
-  assert.deepEqual([parts.under, parts.over, parts.shadow].map((part) => part.display), ["none", "none", "none"]);
+  assert.deepEqual([parts.under, parts.over, ...parts.shadows].map((part) => part.display), ["none", "none"]);
 });
 
 test("an outline is under the glyphs outside, over them otherwise", () => {
@@ -64,7 +64,7 @@ test("an outline is under the glyphs outside, over them otherwise", () => {
 test("under a fill that is seen through there is no outline", () => {
   const cuts = ["#fff8", "transparent", faded as unknown as typeof paint].map((fill) => {
     const { parts } = dressed(text({ fill, textStroke: line() }));
-    return [parts.under.mask, parts.fill["mix-blend-mode"], parts.svg.isolation];
+    return [parts.under.mask, parts.fill["mix-blend-mode"], parts.face.isolation];
   });
   for (const cut of cuts) assert.deepEqual(cut, ['url("#oc-cut-0")', "plus-lighter", "isolate"]);
   const solid = dressed(text({ fill: paint, textStroke: line() })).parts;
@@ -74,7 +74,7 @@ test("under a fill that is seen through there is no outline", () => {
 test("shadows are one filter over glyphs, outline and underline, the first on top", () => {
   const one = text({ textShadow: [shadow, { ...shadow, blur: 0, color: "#f00" }] });
   const { look, parts } = dressed(one);
-  assert.equal(parts.shadow.filter, 'url("#oc-shadow-0-0")');
+  assert.equal(parts.shadows[0].filter, 'url("#oc-shadow-0-0")');
   const [filter] = textMarkup(one, look, 0);
   assert.equal(filter.tag, "filter");
   const steps = filter.children!;
@@ -94,8 +94,8 @@ test("a state changes only the parts that differ, and all IDs are there for it",
   const svg = '[data-oc-id="t"]:hover>.oc-box>.oc-text';
   assert.ok(rules.includes(`${svg}{--oc-line:0px !important}`), css);
   assert.ok(rules.includes(`${svg}>.oc-shadow{filter:url("#oc-shadow-0-1") !important}`), css);
-  assert.ok(rules.includes(`${svg}>.oc-under{display:none !important}`), css);
-  assert.ok(rules.includes(`${svg}>.oc-fill{fill:url("#oc-fill-0-0") !important}`), css);
+  assert.ok(rules.includes(`${svg}>.oc-face>.oc-under{display:none !important}`), css);
+  assert.ok(rules.includes(`${svg}>.oc-face>.oc-fill{fill:url("#oc-fill-0-0") !important}`), css);
   assert.equal(rules.length, 5, css);
   assert.equal(found.texts.get("t")!.filters.length, 2);
   assert.equal(servers.get("t")!.length, 1);

@@ -5,6 +5,8 @@
 import type { Effect, Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { blends, modeOf, paintOf } from "./blend.ts";
+import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
 import { smoothCorners } from "./cornerShape.ts";
 
@@ -28,11 +30,15 @@ function blurCSS(node: SceneNode, type: Effect["type"]) {
 }
 
 /**
- * Declarations of the node element: group opacity and the layer blur (CSS composites them like the
- * renderer).
+ * Declarations of the node element: group opacity, the layer blur and the blend mode (CSS composites
+ * them like the renderer).
  */
 export function nodeDeclarations(node: SceneNode): Declarations {
-  return { opacity: String(node.opacity ?? 1), filter: blurCSS(node, "blur") };
+  return {
+    opacity: String(node.opacity ?? 1),
+    filter: blurCSS(node, "blur"),
+    ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
+  };
 }
 
 /** Declarations of the paint box: fill (background, or text colour) and corner radius. */
@@ -40,15 +46,20 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
   const fill = node.fill || "transparent";
   return node.kind === "text"
     ? { color: typeof fill === "string" ? fill : "transparent", "background-color": "transparent" }
-    : { ...backgroundDeclarations([fill, ...(node.extraFills ?? [])], node.bounds, image),
+    : { ...background(node, image),
       "border-radius": corners(node.radius).map(px).join(" "),
       ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
       "box-shadow": shadowCSS(node, false),
       "backdrop-filter": blurCSS(node, "backdrop-blur") };
 }
-function shadowCSS(n: SceneNode,inset: boolean) {
-  return n.shadow?.filter(s=>s.inset === inset).map(s=>`${inset ? "inset " : ""}${px(s.x)} ${px(s.y)} ${px(s.blur)} ${px(s.spread)} ${s.color}`).join(",") || "none";
+/** The fills that one background shows; the others are elements over it (`boxLayers.ts`). */
+function background(node: SceneNode, image: FindImage) {
+  const own = splitFills(node).background;
+  const modes = own.some(blends) ? own.map(modeOf) : undefined;
+  return backgroundDeclarations(own.map(paintOf), node.bounds, image, modes);
 }
+const shadowCSS = (n: SceneNode, inset: boolean) =>
+  plainShadows(n, inset).map(shadowText).join(",") || "none";
 /** Every stroke of a node, bottom first: `stroke`, then `extraStrokes`. */
 export function sceneStrokes(n: SceneNode): SceneStroke[] {
   return n.stroke ? [n.stroke, ...(n.extraStrokes ?? [])] : [];
@@ -106,10 +117,19 @@ export function strokeDeclarations(
   };
 }
 
-/** Declarations that differ between two declaration sets (keys of `next` only). */
+/** What few nodes have, and what it is where it is not said. */
+const UNSAID: Declarations = { "mix-blend-mode": "normal", "background-blend-mode": "normal" };
+
+/** Declarations that differ between two declaration sets (keys of `next`, and of `UNSAID`). */
 export function changed(base: Declarations, next: Declarations): Declarations {
   const out: Declarations = {};
+  for (const [key, value] of Object.entries(UNSAID))
+    if (key in base && !(key in next)) out[key] = value;
   for (const [key, value] of Object.entries(next))
     if (base[key] !== value) out[key] = value;
   return out;
 }
+
+/** What the box itself does not show of its fills and shadows. */
+export const layersOf = (node: SceneNode, image: FindImage) =>
+  boxLayers(node, image, insetDeclarations);

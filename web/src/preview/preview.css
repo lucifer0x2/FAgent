@@ -86,9 +86,11 @@
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
 }
 
+/* Nothing behind the frame shows in what blends in it. */
 .oc-scene {
   position: relative;
   overflow: hidden;
+  isolation: isolate;
 }
 .oc-node {
   position: absolute;
@@ -98,6 +100,18 @@
 .oc-box {
   position: absolute;
   inset: 0;
+}
+/* Fills and shadows that blend (`boxLayers.ts`). */
+.oc-below,
+.oc-layer,
+.oc-above {
+  position: absolute;
+  pointer-events: none;
+}
+.oc-layer {
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
 }
 .oc-stroke {
   position: absolute;
@@ -115,16 +129,16 @@
   pointer-events: none;
 }
 /* Copies of its glyphs, for an outline and for shadows (`textLook.ts`). */
-.oc-text > .oc-under,
-.oc-text > .oc-over,
-.oc-shadow > .oc-line {
+.oc-face > .oc-under,
+.oc-face > .oc-over,
+[class^="oc-shadow"] > .oc-line {
   fill: none;
 }
-.oc-shadow > .oc-line {
+[class^="oc-shadow"] > .oc-line {
   stroke: #000;
   stroke-width: var(--oc-line);
 }
-.oc-shadow > .oc-shape {
+[class^="oc-shadow"] > .oc-shape {
   fill: #000;
 }
 .oc-rings {

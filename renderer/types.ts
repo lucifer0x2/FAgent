@@ -87,7 +87,7 @@ export interface SceneNode {
   /** Fills painted over `fill`, in order. Drawn by the Vello engine, the HTML preview and SVG
    * export; Canvas2D and Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. A box
    * whose fill Canvas2D cannot draw has it here, over a transparent `fill`. */
-  extraFills?: ScenePaint[];
+  extraFills?: SceneFill[];
   assetId: string | null;
   fit: string;
   opacity: number;
@@ -104,6 +104,10 @@ export interface SceneNode {
    * engine and the HTML preview (SVG: `blur` alone); Canvas2D and Chromium export report
    * `CANVAS_NOT_DRAWN`. */
   effects?: Effect[];
+  /** How the node, as one picture, is put on what its group painted before it; absent when normal and
+   * on the root. Drawn by the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium
+   * export report `CANVAS_NOT_DRAWN`. */
+  blendMode?: BlendMode;
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
@@ -141,12 +145,27 @@ interface Rings<Type> {
   angle?: number; stops: Stops;
 }
 export type RingPaint = Rings<"radial"> | Rings<"diamond">;
+/** `mix-blend-mode`. */
+export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
+  | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference" | "exclusion"
+  | "hue" | "saturation" | "color" | "luminosity" | "plus-lighter";
+/** A paint of a list. With a mode, a color is an object as well. */
+export type SceneFill = ScenePaint
+  | { type: "solid"; color: string; blendMode: BlendMode }
+  | (Exclude<ScenePaint, string> & { blendMode: BlendMode });
 /** `scale` is px per image pixel, for tiles; `crop` a part of the image, for the others. */
 export interface ImagePaint {
   type: "image"; assetId: string; fit: "cover" | "contain" | "fit" | "tile";
   crop?: { x: number; y: number; width: number; height: number }; scale?: number;
+  /** Of the other paints it is in the colors. */
+  opacity?: number;
 }
-export interface SceneShadow { x: number; y: number; blur: number; spread: number; color: string; inset: boolean }
+/** `showBehind`: it goes on under a box that lets it through, where CSS cuts it. That and `blendMode`
+ * only in the Vello engine and the HTML preview. */
+export interface SceneShadow {
+  x: number; y: number; blur: number; spread: number; color: string; inset: boolean;
+  blendMode?: BlendMode; showBehind?: boolean;
+}
 /** `radius` is the standard deviation, as in CSS `blur()`. */
 export interface Effect { type: "blur" | "backdrop-blur"; radius: number }
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */
@@ -171,6 +190,8 @@ export interface SceneVector {
   viewBox: Quad;
   /** Of every part without its own, placed in the bounds; "none" paints nothing. */
   fill?: ScenePaint;
+  /** Painted over `fill` in the same parts, in order. */
+  extraFills?: SceneFill[];
   stroke?: VectorStroke;
   /** Bottom first. Without any fill or stroke a part is filled like text (`#182230`). */
   parts: VectorPart[];

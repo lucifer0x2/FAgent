@@ -4,7 +4,7 @@ import type { Resources, SceneNode } from "../../../renderer/types";
 import { decorationMarkup, settings } from "./decoration";
 import type { FindImage } from "./fillStyle";
 import { applyDeclarations as apply } from "./paintStyle";
-import { glyphsId, textDeclarations, textMarkup, type TextLook } from "./textLook";
+import { glyphsId, shadowClass, textDeclarations, textMarkup, type TextLook } from "./textLook";
 import { draw } from "./vectorContent";
 import type { FillServer } from "./vectorPaint";
 import { serverMarkup } from "./vectorServer";
@@ -56,12 +56,12 @@ export function appendText(
  * with what is around them, and a strike-through before them: it has no place yet. */
 function ownMarks(svg: SVGSVGElement, node: SceneNode, dress?: Dress) {
   const marks = document.createElementNS(SVG, "g");
-  if (node.decoration!.line === "underline")
-    svg.insertBefore(marks, dress ? svg.querySelector(":scope > .oc-under") : null);
+  const face = svg.querySelector(":scope > .oc-face") ?? svg;
+  if (node.decoration!.line === "underline") face.prepend(marks);
   if (dress) {
     marks.id = `${glyphsId(dress.look)}-own`;
-    const cast = draw({ tag: "use", attributes: { class: "oc-shape", href: `#${marks.id}` } });
-    svg.querySelector(":scope > .oc-shadow")!.append(cast);
+    for (const shadow of svg.querySelectorAll(':scope > [class^="oc-shadow"]'))
+      shadow.append(draw({ tag: "use", attributes: { class: "oc-shape", href: `#${marks.id}` } }));
   }
   return marks;
 }
@@ -84,19 +84,26 @@ function dressed(svg: SVGSVGElement, node: SceneNode, { look, servers, line, ima
     return created;
   };
   const parts = {
-    shadow: group("oc-shadow", copy("oc-line", glyphs), copy("oc-shape", rules)),
     under: copy("oc-under", glyphs),
     fill: group("oc-fill", rules),
     over: copy("oc-over", glyphs),
   };
-  const paint = textDeclarations(node, look, servers);
-  apply(svg, paint.svg);
+  const { svg: own, face, shadows, ...paint } = textDeclarations(node, look, servers);
+  apply(svg, own);
   for (const [name, part] of Object.entries(parts)) apply(part, paint[name as keyof typeof parts]);
+  const cast = shadows.map((shadow, k) => {
+    const all = [copy("oc-line", glyphs), copy("oc-shape", rules)];
+    const part = group(shadowClass(k), ...all);
+    apply(part, shadow);
+    return part;
+  });
+  const front = group("oc-face", ...Object.values(parts));
+  apply(front, face);
   const { width, height } = node.bounds;
   const markup = [
     ...servers.map((server) => serverMarkup(server, node.bounds, [0, 0, width, height], image)),
     ...textMarkup(node, look, line),
   ];
-  svg.append(...markup.flatMap((one) => (one ? [draw(one)] : [])), ...Object.values(parts));
+  svg.append(...markup.flatMap((one) => (one ? [draw(one)] : [])), ...cast, front);
   return [glyphs, rules];
 }

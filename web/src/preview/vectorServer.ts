@@ -94,12 +94,16 @@ export function serverMarkup(
 }
 
 function imageServer(
-  { assetId, fit, crop, scale = 1 }: ImagePaint,
+  { assetId, fit, crop, scale = 1, opacity }: ImagePaint,
   box: Bounds,
   around: Bounds,
   image: FindImage,
-  pattern: (cell: Bounds, content: Markup) => Markup,
+  place: (cell: Bounds, content: Markup) => Markup,
 ): Markup {
+  const pattern: typeof place = (cell, content) => {
+    if (opacity !== undefined) content.attributes.opacity = opacity;
+    return place(cell, content);
+  };
   const found = image(assetId);
   if (!found) return pattern(around, { tag: "rect", attributes: { ...around, fill: MISSING } });
   if (fit === "tile") {

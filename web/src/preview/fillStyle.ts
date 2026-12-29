@@ -3,6 +3,7 @@
  * lacks (`gradientPicture.ts`). Pure.
  */
 import type {
+  BlendMode,
   ImagePaint,
   Paint,
   Resources,
@@ -50,12 +51,13 @@ const list = (stops: Stops, at: (position: number) => string) =>
 
 /**
  * `background-*` for `paints`, bottom first, in a box of `size`. An image that is missing leaves
- * the color of a missing image node.
+ * the color of a missing image node. `modes`, one for each paint, say how it is put on those below.
  */
 export function backgroundDeclarations(
   paints: ScenePaint[],
   size: Size,
   image: FindImage,
+  modes?: BlendMode[],
 ): Declarations {
   const shown = paints.filter((paint) => paint !== "transparent");
   const color = typeof shown[0] === "string" ? (shown.shift() as string) : "transparent";
@@ -70,6 +72,7 @@ export function backgroundDeclarations(
     "background-size": each("size", "100% 100%"),
     "background-position": each("position", "0px 0px"),
     "background-repeat": each("repeat", "no-repeat"),
+    ...(modes && { "background-blend-mode": modes.slice(-layers.length).reverse().join(",") }),
   };
 }
 

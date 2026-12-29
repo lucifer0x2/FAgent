@@ -9,6 +9,7 @@
  * with the outline, in which nothing lies on anything else.
  */
 import type { Scene, SceneNode, SceneShadow, ScenePaint } from "../../../renderer/types.ts";
+import { blends, hides, modeOf } from "./blend.ts";
 import type { Declarations } from "./paintStyle.ts";
 import { hexColor, serverUrl, type FillServer } from "./vectorPaint.ts";
 import type { Markup } from "./vectorServer.ts";
@@ -16,13 +17,24 @@ import type { Markup } from "./vectorServer.ts";
 export interface TextLook {
   /** Ends every element ID of the node. */
   key: number;
-  /** Each list of shadows that some scene has. */
+  /** Each list of shadows that some scene has, or each shadow where one of them blends. */
   filters: { id: string; shadows: SceneShadow[] }[];
+  /** The most of these that one scene has. */
+  layers: number;
 }
 
 /** The parts of a dressed text's `<svg>`, bottom first. */
-export type TextParts = Record<"svg" | "shadow" | "under" | "fill" | "over", Declarations>;
+export type TextParts = Record<"svg" | "face" | "under" | "fill" | "over", Declarations> & {
+  /** One for each of `TextLook.layers`. */
+  shadows: Declarations[];
+};
 
+/** What one filter draws: all shadows, or each alone when one of them blends. Bottom first. */
+const layersOf = (shadows: SceneShadow[]) =>
+  !shadows.length ? [] : shadows.some(blends) ? shadows.map((s) => [s]).reverse() : [shadows];
+
+/** Of the elements that draw the shadows, bottom first. */
+export const shadowClass = (k: number) => (k ? `oc-shadow-${k}` : "oc-shadow");
 export const glyphsId = (look: TextLook) => `oc-glyphs-${look.key}`;
 const cutId = (look: TextLook) => `oc-cut-${look.key}`;
 const insideId = (look: TextLook) => `oc-inside-${look.key}`;
@@ -37,20 +49,16 @@ export function textLooks(base: Scene, states: Scene[] = []): Map<string, TextLo
     const shadows = node.textShadow ?? [];
     const plain = typeof node.fill !== "object" && !node.textStroke && !shadows.length;
     if (node.kind !== "text" || plain || key === undefined) continue;
-    const look = looks.get(node.id) ?? { key, filters: [] };
-    if (shadows.length && !look.filters.some((filter) => same(filter.shadows, shadows)))
-      look.filters.push({ id: `oc-shadow-${key}-${look.filters.length}`, shadows });
+    const look = looks.get(node.id) ?? { key, filters: [], layers: 0 };
+    const layers = layersOf(shadows);
+    look.layers = Math.max(look.layers, layers.length);
+    for (const one of layers)
+      if (!look.filters.some((filter) => same(filter.shadows, one)))
+        look.filters.push({ id: `oc-shadow-${key}-${look.filters.length}`, shadows: one });
     looks.set(node.id, look);
   }
   return looks;
 }
-
-const opaque = (color: string) => /^#(?:.{3}|.{3}f|.{6}|.{6}ff)$/i.test(color);
-/** Whether nothing shows through a fill. */
-const hides = (paint: ScenePaint) =>
-  typeof paint === "string"
-    ? opaque(paint)
-    : paint.type !== "image" && paint.stops.every(([, color]) => opaque(color));
 
 /** A color with its alpha apart, which then counts once where the lines of glyphs overlap. */
 function split(color: string): [string, number] {
@@ -87,13 +95,18 @@ export function textDeclarations(
       mask,
     };
   };
-  const filter = look.filters.find((entry) => same(entry.shadows, shadows));
+  const layers = layersOf(shadows);
+  const shadow = (layer?: SceneShadow[]): Declarations => {
+    const filter = layer && look.filters.find((entry) => same(entry.shadows, layer));
+    if (!filter) return NONE;
+    const mode = modeOf(layer[0]);
+    return { display: "inline", filter: `url("#${filter.id}")`, "mix-blend-mode": mode };
+  };
   return {
-    svg: {
-      isolation: cut ? "isolate" : "auto",
-      "--oc-line": stroke && stroke.align !== "inside" ? `${width}px` : "0px",
-    },
-    shadow: filter ? { display: "inline", filter: `url("#${filter.id}")` } : NONE,
+    svg: { "--oc-line": stroke && stroke.align !== "inside" ? `${width}px` : "0px" },
+    shadows: Array.from({ length: look.layers }, (_, k) => shadow(layers[k])),
+    // Without its shadows, which may blend with what is behind the text.
+    face: { isolation: cut ? "isolate" : "auto" },
     under: outside ? line(cut ? `url("#${cutId(look)}")` : "none") : NONE,
     // The two parts of a pixel at the edge add up.
     fill: { fill: url(fill) ?? "currentColor", "mix-blend-mode": cut ? "plus-lighter" : "normal" },

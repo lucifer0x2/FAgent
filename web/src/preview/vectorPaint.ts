@@ -17,6 +17,7 @@ import type {
   SceneVector,
   VectorPart,
 } from "../../../renderer/types.ts";
+import { modeOf, paintOf } from "./blend.ts";
 import type { Declarations } from "./paintStyle.ts";
 
 /** A part that nobody gave a paint is filled like text. */
@@ -36,6 +37,8 @@ export interface FillServer {
 export interface VectorDeclarations {
   svg: Declarations;
   parts: Declarations[];
+  /** Per part, the paths for the fills over that one, and then for its stroke; none for most. */
+  over: Declarations[][];
 }
 
 /** The literal colors a scene holds (`#rgb` to `#rrggbbaa`); anything else is no color. */
@@ -52,7 +55,7 @@ const same = (a: FillServer["paint"], b: FillServer["paint"]) =>
 /** The paints of a node that CSS cannot give it. */
 const paints = (node: SceneNode): (ScenePaint | undefined)[] =>
   node.vector
-    ? [node.vector.fill]
+    ? [node.vector.fill, ...(node.vector.extraFills ?? []).map(paintOf)]
     : node.kind === "text"
       ? [node.fill, node.textStroke?.paint]
       : [node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint);
@@ -128,11 +131,25 @@ function partStroke(vector: SceneVector, part: VectorPart): Declarations {
   };
 }
 
+/** How many fills over the first some of `scenes` has, per vector. */
+export function extraFillCounts(scenes: Scene[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { id, vector } of scenes.flatMap((scene) => scene.nodes)) {
+    const count = vector?.extraFills?.length ?? 0;
+    if (count > (counts.get(id) ?? 0)) counts.set(id, count);
+  }
+  return counts;
+}
+
+/** `extra` is the vector's own of `extraFillCounts`. */
 export function vectorDeclarations(
   vector: SceneVector,
   servers: FillServer[] = [],
+  extra = 0,
 ): VectorDeclarations {
-  const { fill } = vector;
+  const { fill, extraFills = [] } = vector;
+  const paintUrl = (paint: ScenePaint) =>
+    typeof paint === "object" ? serverUrl(paint, servers) : hexColor(paint);
   const server = typeof fill === "object" && serverUrl(fill, servers);
   return {
     svg: { fill: server || restingFill(vector) },
@@ -143,8 +160,22 @@ export function vectorDeclarations(
         "fill-rule": part.fillRule === "evenodd" ? "evenodd" : "nonzero",
         "fill-opacity": alpha,
         "stroke-opacity": alpha,
-        ...partStroke(vector, part),
+        ...(extra ? { stroke: "none" } : partStroke(vector, part)),
       };
+    }),
+    over: vector.parts.map((part) => {
+      const alpha = String(finite(part.opacity, 1));
+      const rule = part.fillRule === "evenodd" ? "evenodd" : "nonzero";
+      const fills = Array.from({ length: extra }, (_, n): Declarations => {
+        const own = part.fill === undefined ? extraFills[n] : undefined;
+        const paint = own && paintUrl(paintOf(own));
+        if (!paint) return { display: "none" };
+        const mode = modeOf(own);
+        const over = { "fill-rule": rule, "fill-opacity": alpha, "mix-blend-mode": mode };
+        return { display: "inline", fill: paint, ...over };
+      });
+      const line = { fill: "none", "stroke-opacity": alpha, ...partStroke(vector, part) };
+      return extra ? [...fills, line] : [];
     }),
   };
 }
