@@ -7,6 +7,7 @@
 mod wide;
 
 use crate::contour::REACH;
+use crate::decoration::{self, Mark};
 use crate::outlines::Outlines;
 use crate::paint::{Images, Parsed};
 use crate::painter::{GlyphRun, Painter};
@@ -27,7 +28,7 @@ pub(crate) const FARTHEST: f64 = 2.5;
 
 /// Where the lines of a text go.
 #[derive(Clone, Copy, Debug)]
-struct Placement {
+pub(crate) struct Placement {
     /// Device px per CSS px.
     scale: f64,
     /// Added to a baseline of the scene, device px.
@@ -38,7 +39,7 @@ struct Placement {
 
 impl Placement {
     /// As the scene has them.
-    const SCENE: Self = Self {
+    pub const SCENE: Self = Self {
         scale: 1.0,
         shift: 0.0,
         whole: false,
@@ -71,7 +72,7 @@ impl Placement {
     }
 
     /// The top of its underline or strike-through, `offset` under the baseline.
-    fn rule(&self, y: f64, offset: f64) -> f64 {
+    pub fn rule(&self, y: f64, offset: f64) -> f64 {
         self.round(y * self.scale + self.shift + offset * self.scale)
     }
 
@@ -81,6 +82,15 @@ impl Placement {
         let slack = if self.whole { LineExtents::SLACK } else { 0.0 };
         (y + 0.5 + slack).floor() / self.scale
     }
+}
+
+/// That of text node `n`; the scene's where `font` has no such size.
+fn placement(n: &SceneNode, font: &mut Font, screen: Option<f64>) -> Placement {
+    let set = font.setting(n);
+    let size = screen.and_then(|_| font.size(set));
+    size.map_or(Placement::SCENE, |size| {
+        Placement::of(n, &size.line, screen)
+    })
 }
 
 /// What was drawn.
@@ -107,11 +117,28 @@ pub(crate) fn paint<P: Painter>(
     font: &mut Font,
     drawing: Drawing<'_>,
 ) -> Drawn {
+    let placement = placement(n, font, drawing.screen);
+    decoration::paint_own(p, n, placement, true, drawing);
+    let drawn = match n.text_stroke.is_none() && matches!(n.fill, Paint::Solid(_)) {
+        true => Drawn {
+            glyphs: plain(p, n, c.fill, font, drawing),
+            layers: 0,
+        },
+        false => dressed(p, n, c, font, drawing),
+    };
+    decoration::paint_own(p, n, placement, false, drawing);
+    drawn
+}
+
+/// Text with another paint than one color, or with an outline.
+fn dressed<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    c: Cached<'_>,
+    font: &mut Font,
+    drawing: Drawing<'_>,
+) -> Drawn {
     let Drawing { images, alpha, .. } = drawing;
-    if n.text_stroke.is_none() && matches!(n.fill, Paint::Solid(_)) {
-        let glyphs = plain(p, n, c.fill, font, drawing);
-        return Drawn { glyphs, layers: 0 };
-    }
     let Some(glyphs) = Glyphs::new(n, font, drawing.camera, drawing.screen) else {
         return Drawn::default();
     };
@@ -153,9 +180,9 @@ pub(crate) fn paint<P: Painter>(
             };
         }
     }
-    if n.decoration.is_some() {
+    if decoration::is_like_text(n) {
         layers += fill.paint(p, |p, _| {
-            rules(n, glyphs.placement).for_each(|rule| p.fill_rect(&rule));
+            decoration::fill(p, decoration::of_node(n, glyphs.placement));
         });
     }
     let glyphs = glyphs.fills.iter().map(|line| line.0.len()).sum();
@@ -195,15 +222,17 @@ fn plain<P: Painter>(
     let Some(c) = color::solid_color(fill, drawing.alpha) else {
         return 0;
     };
-    let Some(size) = font.size(n.font_size) else {
+    let set = font.setting(n);
+    let Some(size) = font.size(set) else {
         return 0;
     };
     p.set_paint(c.into());
     let placement = Placement::of(n, &size.line, drawing.screen);
+    let decorated = decoration::is_like_text(n);
     let mut drawn = 0;
     for l in &n.lines {
         let origin = origin(n, l, placement);
-        if let Some(run) = font.run(&l.text, n.font_size, n.letter_spacing) {
+        if let Some(run) = font.run(&l.text, set) {
             let line = GlyphRun {
                 font: &font.data,
                 size: n.font_size,
@@ -214,14 +243,14 @@ fn plain<P: Painter>(
             if p.fill_glyphs(&line) {
                 drawn += run.glyphs.len();
             } else {
-                let outlines = font.outlines(&run, n.font_size);
+                let outlines = font.outlines(&run, set);
                 p.fill_outlines(outlines, camera, origin, size.scale);
                 drawn += outlines.len();
             }
         }
-        if let Some(rule) = rule(n, l, placement) {
+        if decorated {
             p.set_transform(camera);
-            p.fill_rect(&rule);
+            decoration::fill(p, decoration::of_line(n, l, placement));
         }
     }
     p.set_transform(camera);
@@ -229,7 +258,7 @@ fn plain<P: Painter>(
 }
 
 /// Where the scene has the beginning of a line's baseline.
-fn baseline(n: &SceneNode, l: &TextLine) -> (f64, f64) {
+pub(crate) fn baseline(n: &SceneNode, l: &TextLine) -> (f64, f64) {
     let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
     (bx + f64::from(l.x), by + f64::from(l.y))
 }
@@ -238,19 +267,6 @@ fn baseline(n: &SceneNode, l: &TextLine) -> (f64, f64) {
 fn origin(n: &SceneNode, l: &TextLine, placement: Placement) -> (f64, f64) {
     let (x, y) = baseline(n, l);
     (x, placement.glyphs(y))
-}
-
-/// The underline or strike-through of a line.
-fn rule(n: &SceneNode, l: &TextLine, placement: Placement) -> Option<Rect> {
-    let d = n.decoration.as_ref()?;
-    let (lx, ly) = baseline(n, l);
-    let y = placement.rule(ly, d.offset.into());
-    let (width, thickness) = (f64::from(l.width), f64::from(d.thickness));
-    Some(Rect::new(lx, y, lx + width, y + thickness))
-}
-
-fn rules(n: &SceneNode, placement: Placement) -> impl Iterator<Item = Rect> + '_ {
-    n.lines.iter().filter_map(move |l| rule(n, l, placement))
 }
 
 /// Outlines and the origin of their line.
@@ -277,18 +293,19 @@ fn line_width(n: &SceneNode) -> f32 {
 
 impl Glyphs {
     fn new(n: &SceneNode, font: &mut Font, camera: Affine, screen: Option<f64>) -> Option<Self> {
-        let size = font.size(n.font_size)?;
+        let set = font.setting(n);
+        let size = font.size(set)?;
         let (scale, placement) = (size.scale, Placement::of(n, &size.line, screen));
         let width = line_width(n);
         let (mut fills, mut lines) = (Vec::new(), Vec::new());
         for l in &n.lines {
-            let Some(run) = font.run(&l.text, n.font_size, n.letter_spacing) else {
+            let Some(run) = font.run(&l.text, set) else {
                 continue;
             };
             let at = origin(n, l, placement);
-            fills.push((font.outlines(&run, n.font_size).clone(), at));
+            fills.push((font.outlines(&run, set).clone(), at));
             if width > 0.0 {
-                lines.push((font.stroked(&run, n.font_size, width)?, at));
+                lines.push((font.stroked(&run, set, width)?, at));
             }
         }
         Some(Self {
@@ -357,11 +374,11 @@ impl Glyphs {
         p.set_transform(self.camera);
     }
 
-    /// Everything that casts a shadow, in one color: the glyphs, the line around them and `rules`.
-    fn shape<P: Painter>(&self, p: &mut P, rules: &[Rect], color: Color) {
+    /// Everything that casts a shadow, in one color: the glyphs, the line around them and `marks`.
+    fn shape<P: Painter>(&self, p: &mut P, marks: &[Mark], color: Color) {
         self.solid(p, &self.fills, color);
         self.solid(p, &self.lines, color);
-        rules.iter().for_each(|rule| p.fill_rect(rule));
+        decoration::fill(p, marks.iter().cloned());
     }
 }
 
@@ -394,33 +411,33 @@ pub(crate) fn shadows<P: Painter>(
         let Some(glyphs) = &mut glyphs else {
             return layers;
         };
-        let rules: Vec<Rect> = rules(n, glyphs.placement).collect();
+        let marks: Vec<Mark> = decoration::of_node(n, glyphs.placement).collect();
         let moved = Vec2::new(f64::from(s.x), f64::from(s.y));
         let (opaque, strength) = (color.with_alpha(1.0), color::alpha(color));
         glyphs.camera = how.camera * Affine::translate(moved);
         let (widest, scale) = how.widest;
         if shadow::is_too_wide(s, scale, widest) {
             glyphs.camera = how.camera;
-            wide::paint(p, glyphs, &rules, moved, shadow::std_dev(s), color, view);
+            wide::paint(p, glyphs, &marks, moved, shadow::std_dev(s), color, view);
             continue;
         }
         // Its parts are one, however they overlap.
-        let parts = usize::from(!glyphs.lines.is_empty()) + usize::from(!rules.is_empty());
+        let parts = usize::from(!glyphs.lines.is_empty()) + usize::from(!marks.is_empty());
         match shadow::std_dev(s) {
             sigma if sigma > 0.0 => {
                 p.set_transform(how.camera);
                 p.push_faint_filter_layer(shadow::blur(sigma), strength);
-                glyphs.shape(p, &rules, opaque);
+                glyphs.shape(p, &marks, opaque);
                 p.pop_layer();
                 layers += 1;
             }
             _ if parts > 0 && strength < 1.0 => {
                 p.push_opacity_layer(strength);
-                glyphs.shape(p, &rules, opaque);
+                glyphs.shape(p, &marks, opaque);
                 p.pop_layer();
                 layers += 1;
             }
-            _ => glyphs.shape(p, &rules, color),
+            _ => glyphs.shape(p, &marks, color),
         }
     }
     p.set_transform(how.camera);
@@ -446,14 +463,11 @@ fn shadow_area(s: &Shadow, ink: Rect) -> Rect {
 
 /// Everything [`paint`] covers without a `screen`, scene px.
 pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
+    let set = font.setting(n);
     let lines = n.lines.iter().filter_map(|l| {
         let at = baseline(n, l);
-        let ink = font.ink(&l.text, n.font_size, n.letter_spacing);
-        let rule = n.decoration.as_ref().map(|d| {
-            // `paint` rounds the offset by half a px at most.
-            let y = f64::from(d.offset) - 1.0;
-            Rect::new(0.0, y, f64::from(l.width), y + f64::from(d.thickness) + 2.0)
-        });
+        let ink = font.ink(&l.text, set);
+        let rule = n.decoration.as_ref().map(|d| decoration::extent(d, l));
         let both = ink.into_iter().chain(rule).reduce(|a, b| a.union(b))?;
         Some(both + Vec2::from(at))
     });

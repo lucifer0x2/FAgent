@@ -58,7 +58,7 @@ pub(crate) fn build(
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
-                crate::text_lines::diagnostics(&mut diagnostics, n, m);
+                crate::text_lines::diagnostics(&mut diagnostics, n, &req, m);
                 crate::text_lines::align(m, p, quantize(l.size.width))
             } else {
                 misses.insert(req.key.clone(), req);
@@ -128,7 +128,11 @@ pub(crate) fn build(
             font_size: p.font_size.unwrap_or(16.0),
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
-            decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
+            font_features: boxed_tags(&p.font_features),
+            font_variations: boxed_tags(&p.font_variations),
+            decoration: crate::text_lines::decoration(p, ascent)
+                .filter(|_| !hidden)
+                .map(Box::new),
             fill,
             extra_fills,
             asset_id: p.asset_id.clone(),
@@ -182,6 +186,11 @@ pub(crate) fn build(
             diagnostics: crate::text_lines::cap(diagnostics),
         },
     })
+}
+
+fn boxed_tags<T: Clone>(tags: &Option<Tags<T>>) -> Option<Box<Tags<T>>> {
+    let tags = tags.as_ref().filter(|tags| !tags.is_empty())?;
+    Some(Box::new(tags.clone()))
 }
 
 /// The painted surface: the input viewport, except that a hug root's computed height

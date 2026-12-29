@@ -1,5 +1,6 @@
 use crate::{Font, TextError, MAX_RUN_BYTES};
 use harfrust::{Buffer, Direction, Feature, Language, ShapeOptions, ShaperFont, Tag};
+use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Pixel coordinates relative to the alphabetic origin; positive y points DOWN.
@@ -23,9 +24,34 @@ pub struct PositionedRun {
     pub advance: f64,
 }
 
+const fn off(tag: &[u8; 4]) -> Feature {
+    Feature {
+        tag: Tag::new(tag),
+        value: 0,
+        start: Feature::GLOBAL_START,
+        end: Feature::GLOBAL_END,
+    }
+}
+
+/// What tracking switches off.
+static TRACKED: [Feature; 2] = [off(b"liga"), off(b"clig")];
+
+/// The features of a run: `own`, and [`TRACKED`] where it says nothing about them.
+fn features(spacing: f32, own: &[Feature]) -> Cow<'_, [Feature]> {
+    if spacing == 0.0 {
+        return Cow::Borrowed(own);
+    }
+    if own.is_empty() {
+        return Cow::Borrowed(&TRACKED);
+    }
+    let kept = |off: &&Feature| !own.iter().any(|own| own.tag == off.tag);
+    Cow::Owned(TRACKED.iter().filter(kept).chain(own).copied().collect())
+}
+
 impl Font {
     /// The single shaping/positioning implementation for both wrapping and painting.
-    /// Kerning stays enabled; nonzero tracking disables optional ligatures, as in Blink.
+    /// Kerning stays enabled; nonzero tracking disables optional ligatures, as in Blink, unless
+    /// the features of [`Font::typed`] have them.
     /// This is an LTR run, not paragraph bidi itemization.
     pub fn positioned_run(
         &self,
@@ -48,11 +74,8 @@ impl Font {
         let scale = (size * 65536.0) as i32;
         let scaled = ShaperFont::new(&instance).with_scale(scale);
         let glyph_metrics = instance.glyph_metrics();
-        let tracked = [
-            Feature::new(Tag::new(b"liga"), 0, ..),
-            Feature::new(Tag::new(b"clig"), 0, ..),
-        ];
-        let features: &[Feature] = if spacing == 0.0 { &[] } else { &tracked };
+        let features = features(spacing, &self.features);
+        let features = features.as_ref();
         let language = Language::new("und");
         let mut run = PositionedRun {
             glyphs: Vec::new(),
@@ -119,7 +142,13 @@ impl Font {
                 let tracking = if cluster_end > info.cluster as usize {
                     let lo = starts.partition_point(|at| *at < info.cluster as usize);
                     let hi = starts.partition_point(|at| *at < cluster_end);
-                    (hi - lo) as f64 * spacing as f64
+                    let count = match self.features.is_empty() {
+                        true => hi - lo,
+                        // Only a feature joins letters that are tracked. Blink then spaces the
+                        // ligature, not each letter in it.
+                        false => (hi - lo).min(1),
+                    };
+                    count as f64 * spacing as f64
                 } else {
                     0.0
                 };

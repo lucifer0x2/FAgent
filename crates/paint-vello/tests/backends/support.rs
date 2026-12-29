@@ -75,7 +75,8 @@ impl Picture for Drawn {
     }
 }
 
-/// Noto Sans as `regular` and `bold`: a variable font, whose glyphs overlap themselves.
+/// Noto Sans as `regular` and `bold`: a variable font, whose glyphs overlap themselves. And
+/// [`patched`].
 fn add_fonts(resources: &mut Resources) {
     let font = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
     for (id, weight) in [("regular", 400), ("bold", 700)] {
@@ -84,6 +85,25 @@ fn add_fonts(resources: &mut Resources) {
         let manifest = serde_json::from_value(manifest).unwrap();
         resources.add_font(&manifest, font).unwrap();
     }
+    for (id, font) in patched() {
+        let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&font));
+        let manifest =
+            json!({"id":id,"family":id,"weight":400,"style":"normal","url":"","hash":hash});
+        let manifest = serde_json::from_value(manifest).unwrap();
+        resources.add_font(&manifest, &font).unwrap();
+    }
+}
+
+#[path = "../../../../fixtures/fonts/patched.rs"]
+mod fonts;
+
+/// `digits`, which are as wide as they look without `tnum`, and `graded`, with the axes `GRAD` and
+/// `wdth`.
+pub fn patched() -> [(&'static str, Vec<u8>); 2] {
+    [
+        ("digits", fonts::proportional_digits()),
+        ("graded", fonts::graded()),
+    ]
 }
 
 /// A scene node with `bounds` (x, y, width, height) and the fields of `look`.

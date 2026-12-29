@@ -11,7 +11,7 @@ use crate::paint::Parsed;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::vector::Vector;
-use crate::{color, geometry, image, lod, shadow, stroke, text};
+use crate::{color, decoration, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::SceneNode;
 use std::collections::BTreeSet;
 use vello_common::kurbo::Rect;
@@ -196,9 +196,15 @@ impl Walk<'_> {
         let c = lookup.get();
         let fill = strength(c.fill(), alpha);
         let line = c.text().0.and_then(|line| strength(line, alpha));
+        let under = match decoration::own_color(n) {
+            Some(own) => {
+                Some((alpha * f64::from(color::alpha(own)), true)).filter(|own| own.0 > 0.0)
+            }
+            None => fill.filter(|_| n.decoration.is_some()),
+        };
         // Glyphs, underlines and an outline. The walk comes by thousands of texts: no list.
-        let mut looks = [fill, fill.filter(|_| n.decoration.is_some()), line];
-        let Some(first) = fill.or(line) else {
+        let mut looks = [fill, under, line];
+        let Some(first) = fill.or(line).or(under) else {
             return;
         };
         let mut area = ink(n);

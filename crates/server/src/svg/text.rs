@@ -1,13 +1,13 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{apart, attr, color, num, opaque, paint};
-use super::{Bounds, Node, Writer};
+use super::{decoration, Bounds, Node, Writer};
 use crate::error::{ApiError, Result};
-use fagent_layout::{Paint, TextStroke};
+use fagent_layout::{Paint, Tags, TextStroke};
 use serde::Deserialize;
 use std::fmt::Write;
 
 // Scene text uses a 1/64px grid: six decimals preserve every cached origin.
-fn coordinate(value: f64) -> String {
+pub(super) fn coordinate(value: f64) -> String {
     let fixed = format!("{value:.6}");
     let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
     if trimmed == "-0" {
@@ -54,6 +54,10 @@ fn area(node: &Node) -> Bounds {
     let more = size + 4.0 * width;
     let (mut x0, mut y0) = (node.bounds.x, node.bounds.y);
     let (mut x1, mut y1) = (x0 + node.bounds.width, y0 + node.bounds.height);
+    if let Some(area) = decoration::area(node) {
+        (x0, y0) = (x0.min(area.x0), y0.min(area.y0));
+        (x1, y1) = (x1.max(area.x1), y1.max(area.y1));
+    }
     for line in &node.lines {
         let (x, y) = (node.bounds.x + line.x, node.bounds.y + line.y);
         (x0, y0) = (x0.min(x - more), y0.min(y - more - size));
@@ -85,8 +89,9 @@ impl Writer<'_> {
         let invalid = |_| ApiError::new("SCENE_INVALID", "Scene cannot be converted to SVG");
         let fill = Paint::deserialize(&node.fill).map_err(invalid)?;
         let (bounds, area) = (node.bounds, area(node));
-        let own = self.fill(out, &fill, bounds, area, None)?;
-        let own = color(own.as_deref().unwrap_or("transparent"), opacity);
+        let paint = self.fill(out, &fill, bounds, area, None)?;
+        let paint = paint.as_deref().unwrap_or("transparent");
+        let own = color(paint, opacity);
         let font = self.font(node);
         let stroke = match &node.text_stroke {
             Some(stroke) => self
@@ -94,23 +99,20 @@ impl Writer<'_> {
                 .zip(Some(stroke)),
             None => None,
         };
+        // As in CSS, an underline is behind the glyphs where that shows.
+        let decoration = node.decoration.as_ref();
+        let under = decoration.is_some_and(|d| d.color.is_some() && d.line == "underline");
+        if under {
+            decoration::write(out, node, paint, opacity);
+        }
         match stroke {
             Some((line, stroke)) => {
                 self.outlined(out, node, &font, &own, (&line, stroke), hides(&fill));
             }
             None => glyphs(out, node, &font, &own),
         }
-        if let Some(d) = &node.decoration {
-            for line in &node.lines {
-                let _ = write!(
-                    out,
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{own}/>",
-                    coordinate(bounds.x + line.x),
-                    coordinate((bounds.y + line.y + d.offset).round()),
-                    coordinate(line.width),
-                    coordinate(d.thickness),
-                );
-            }
+        if !under {
+            decoration::write(out, node, paint, opacity);
         }
         Ok(())
     }
@@ -138,9 +140,11 @@ impl Writer<'_> {
         }
         let _ = write!(
             style,
-            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal\"",
+            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal{}{}\"",
             num(node.font_size),
             num(node.letter_spacing),
+            settings("font-feature-settings", &node.font_features),
+            settings("font-variation-settings", &node.font_variations),
         );
         style
     }
@@ -223,6 +227,19 @@ impl Writer<'_> {
             }
         }
     }
+}
+
+/// A CSS property of a list of tags with a number each; nothing without any.
+fn settings<T: std::fmt::Display>(property: &str, tags: &Tags<T>) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let one = |(tag, value): (&String, &T)| {
+        let tag = tag.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{tag}' {value}")
+    };
+    let all: Vec<String> = tags.iter().map(one).collect();
+    attr(&format!(";{property}:{}", all.join(",")))
 }
 
 /// One `<text>` per line, with the attributes of its `font` and of its `look`.

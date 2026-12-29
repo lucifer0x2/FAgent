@@ -79,7 +79,9 @@ impl Resolver<'_> {
                 "x" | "y" => number(v, -100_000., 100_000., k)?,
                 "fontSize" | "lineHeight" => number(v, 1., 10000., k)?,
                 "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform"
-                | "maxLines" | "textOverflow" => super::text_props::text_property(k, v)?,
+                | "maxLines" | "textOverflow" | "fontFeatures" | "fontVariations" => {
+                    super::text_props::text_property(k, v)?;
+                }
                 "exportSettings" => crate::check_export_settings(v, "exportSettings")?,
                 "path" => super::vector::path(v, !by_instance())?,
                 "viewBox" => super::vector::view_box(v)?,
@@ -123,6 +125,7 @@ impl Resolver<'_> {
         }
         super::animated_fill::check_animated_fill(p)?;
         check_required(&n.kind, p)?;
+        self.check_axes(p)?;
         if n.kind == NodeKind::Image {
             let asset = p
                 .get("assetId")

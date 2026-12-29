@@ -48,14 +48,16 @@ impl Project {
         let [asset] = asset;
         Ok((asset, bytes))
     }
-    /// Sizes of ready image assets stored without one, read from their files: assets
-    /// imported before JPEG and WebP sizes were recorded. Nothing is written back.
-    pub(crate) fn fill_image_sizes(&self, s: &mut Snapshot) {
-        image_size::fill_missing(&mut s.assets, |asset| {
-            let path = self.asset_path(&asset.relative_key).ok()?;
+    /// Sizes of ready image assets and axes of fonts stored without them, read from their files:
+    /// what was imported before they were recorded. Nothing is written back.
+    pub(crate) fn fill_from_files(&self, s: &mut Snapshot) {
+        let read = |key: &str| {
+            let path = self.asset_path(key).ok()?;
             let small = fs::metadata(&path).ok()?.len() <= MAX_ASSET_BYTES as u64;
             small.then(|| fs::read(path).ok()).flatten()
-        });
+        };
+        image_size::fill_missing(&mut s.assets, |asset| read(&asset.relative_key));
+        font_axes::fill_missing(&mut s.fonts, |font| read(font.content_hash.as_ref()?));
     }
     pub fn import_asset(&self, request: ImportAssetRequest) -> Result<ImportAssetResult> {
         let mut imported = self.import_items(request.into(), Fields::Single)?;
@@ -266,6 +268,7 @@ pub(crate) fn register_font(
     media_type: &str,
     font: Option<&FontRegistration>,
     asset: &Asset,
+    bytes: &[u8],
     changed: &mut Vec<String>,
 ) -> Result<()> {
     if let Some(font) = font {
@@ -294,6 +297,7 @@ pub(crate) fn register_font(
                 content_hash: Some(asset.content_hash.clone()),
                 license: font.license.clone(),
                 status: "ready".into(),
+                axes: font_axes::axes(bytes),
             },
         );
         changed.push(font.id.clone());

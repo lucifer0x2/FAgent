@@ -113,6 +113,7 @@ pub(super) fn create(
         content_hash: Some(crate::hash(crate::bundle::BUNDLED_FONT)),
         license: Some("OFL-1.1; renderer/fonts/OFL.txt".into()),
         status: "ready".into(),
+        axes: None,
     };
     tx.execute(
         "INSERT INTO entities(project_id,kind,id,data) VALUES($1,'font',$2,$3)",

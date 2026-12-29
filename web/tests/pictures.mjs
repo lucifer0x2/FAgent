@@ -47,9 +47,10 @@ function apart(a, b, { x, y, width, height }) {
 /**
  * `design(assetId)` gives the nodes of a white frame and its size; nodes whose ID starts with
  * `hover-` are pointed at one by one. `codes` are the diagnostics of the SVG file; `allowed(name,
- * id)` is how much of a node may be `off`, and its `mean`. `inspect(page)` looks at the preview.
+ * id)` is how much of a node may be `off`, and its `mean`. `inspect(page, scene)` looks at the preview.
+ * `fonts` are imported first, as items of `import_assets`.
  */
-export async function comparePictures({ name, design, codes, allowed, inspect }) {
+export async function comparePictures({ name, design, codes, allowed, inspect, fonts = [] }) {
   const root = await mkdtemp(join(tmpdir(), `fagent-${name}-`));
   const server = await startServer(root);
   let browser;
@@ -65,10 +66,12 @@ export async function comparePictures({ name, design, codes, allowed, inspect })
       projectId, expectedRevision: 0, idempotencyKey: "photo", mediaType: "image/png",
       base64: photo().toString("base64"),
     });
+    for (const [i, item] of fonts.entries())
+      await call("import_asset", { projectId, expectedRevision: 1 + i, idempotencyKey: `font-${i}`, ...item });
     const { nodes, size: [width, height] } = design(asset.id);
     const create = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
     const { committedRevision: revision } = await call("apply_batch", {
-      projectId, expectedRevision: 1, idempotencyKey: "design",
+      projectId, expectedRevision: 1 + fonts.length, idempotencyKey: "design",
       operations: [
         create("page", "page", null, {}),
         create(FRAME, "frame", "page", { width, height, fill: "#ffffff", layout: { mode: "free" } }),
@@ -94,7 +97,8 @@ export async function comparePictures({ name, design, codes, allowed, inspect })
     const hover = Buffer.from(
       await (await fetch(new URL(`/api/v1/jobs/${jobId}/image`, server.base))).arrayBuffer(),
     );
-    assert.deepEqual(job.scene.assets.map(({ id }) => id), [asset.id]);
+    const drawn = JSON.stringify(nodes).includes(asset.id) ? [asset.id] : [];
+    assert.deepEqual(job.scene.assets.map(({ id }) => id), drawn);
     await mcp.close();
 
     browser = await chromium.launch();
@@ -119,7 +123,7 @@ export async function comparePictures({ name, design, codes, allowed, inspect })
     await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode())));
     await page.mouse.move(0, 0);
     pictures.preview = await page.screenshot({ clip });
-    await inspect?.(page);
+    await inspect?.(page, job.scene);
     const folder = process.env.KEEP;
     if (folder)
       for (const [kind, picture] of Object.entries({ ...pictures, vello: png, hover }))

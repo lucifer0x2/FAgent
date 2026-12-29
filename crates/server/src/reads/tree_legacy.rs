@@ -231,6 +231,9 @@ pub(super) fn read(
                 if field == "styles" {
                     item["resolvedValue"] = resolve_style(&item["value"], &tokens);
                 }
+                if field == "fonts" {
+                    super::tree_resources::without_axes(&mut item);
+                }
                 entries.push((field.into(), item));
             }
         }

@@ -6,6 +6,7 @@ mod color;
 mod contour;
 mod cull;
 mod dash;
+pub mod decoration;
 mod direct;
 mod effects;
 mod encode;
@@ -29,6 +30,7 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod typeface;
 mod vector;
 
 pub use card::{card, CardShadow};

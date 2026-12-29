@@ -615,6 +615,46 @@ fn dress(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Underlines of every look for most texts, with features and axes for some (Task 65, P6).
+fn underline(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(170_000 + seed);
+    for node in nodes.iter_mut().filter(|node| node["kind"] == "text") {
+        if rng.chance(0.3) {
+            node["fontVariations"] = json!({"wdth": rng.range(62.5, 100.0) as f32});
+        }
+        if rng.chance(0.3) {
+            node["fontFeatures"] = json!({"smcp": 1, "liga": rng.next() % 2});
+        }
+        if rng.chance(0.2) {
+            continue;
+        }
+        let size = node["fontSize"].as_f64().unwrap();
+        let line = ["underline", "underline", "line-through"][rng.next() as usize % 3];
+        let thickness = [0.5, 1.0, 2.0, 5.0, 14.0][rng.next() as usize % 5];
+        let mut look = json!({"line": line, "offset": size * rng.range(-0.4, 0.6),
+            "thickness": thickness});
+        if let Some(style) = ["double", "dotted", "dashed", "wavy"].get(rng.next() as usize % 5) {
+            look["style"] = json!(style);
+        }
+        if rng.chance(0.6) {
+            let alpha = ["", "80", "33", "00"][rng.next() as usize % 4];
+            let own = FILLS[rng.next() as usize % FILLS.len()];
+            look["color"] = json!(format!("{own}{alpha}"));
+        }
+        node["decoration"] = look;
+        if rng.chance(0.5) {
+            let from = size * rng.range(0.0, 2.0);
+            node["lines"][0]["gaps"] = json!([[0, from / 2.0], [from, from + size]]);
+        }
+        if rng.chance(0.1) {
+            node["fill"] = json!("transparent");
+        }
+        if rng.chance(0.3) {
+            node["opacity"] = json!(rng.range(0.05, 0.95));
+        }
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -634,6 +674,11 @@ fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_dressed_texts_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), dress);
+}
+
+#[test]
+fn random_designs_with_underlines_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), underline);
 }
 
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {

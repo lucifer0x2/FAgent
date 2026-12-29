@@ -22,6 +22,7 @@ mod bundle_history;
 mod bundle_import;
 mod bundle_validation;
 mod db;
+mod font_axes;
 mod fonts;
 mod image_size;
 pub use image_size::image_size;

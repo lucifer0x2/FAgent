@@ -1,6 +1,7 @@
 /** SVG text adapter: consumes the exact scene line origins and decoration geometry. */
 import { fontFamily } from "../../../renderer/font-family";
 import type { Resources, SceneNode } from "../../../renderer/types";
+import { decorationMarkup, settings } from "./decoration";
 import type { FindImage } from "./fillStyle";
 import { applyDeclarations as apply } from "./paintStyle";
 import { glyphsId, textDeclarations, textMarkup, type TextLook } from "./textLook";
@@ -35,24 +36,34 @@ export function appendText(
     fontSize: `${node.fontSize}px`, letterSpacing: `${node.letterSpacing ?? 0}px`,
     whiteSpace: "pre", fontKerning: "normal", fill: "currentColor", overflow: "visible",
   });
+  apply(svg, settings(node));
   const [glyphs, rules] = dress ? dressed(svg, node, dress) : [svg, svg];
+  const marks = node.decoration?.color ? ownMarks(svg, node, dress) : rules;
   for (const line of node.lines) {
     const text = document.createElementNS(SVG, "text");
     text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
     text.setAttribute("xml:space", "preserve");
     text.textContent = line.text;
     glyphs.append(text);
-    if (node.decoration) {
-      const d = node.decoration;
-      const rect = document.createElementNS(SVG, "rect");
-      rect.setAttribute("x", String(line.x));
-      rect.setAttribute("y", String(Math.round(node.bounds.y + line.y + d.offset) - node.bounds.y));
-      rect.setAttribute("width", String(line.width)); rect.setAttribute("height", String(d.thickness));
-      rules.append(rect);
-    }
+    marks.append(...decorationMarkup(node, line).map(draw));
   }
+  if (!marks.parentNode && marks !== svg) svg.append(marks);
   box.append(svg);
   return true;
+}
+
+/** The group for a decoration with a color of its own. As in CSS an underline is behind the glyphs,
+ * with what is around them, and a strike-through before them: it has no place yet. */
+function ownMarks(svg: SVGSVGElement, node: SceneNode, dress?: Dress) {
+  const marks = document.createElementNS(SVG, "g");
+  if (node.decoration!.line === "underline")
+    svg.insertBefore(marks, dress ? svg.querySelector(":scope > .oc-under") : null);
+  if (dress) {
+    marks.id = `${glyphsId(dress.look)}-own`;
+    const cast = draw({ tag: "use", attributes: { class: "oc-shape", href: `#${marks.id}` } });
+    svg.querySelector(":scope > .oc-shadow")!.append(cast);
+  }
+  return marks;
 }
 
 /** Adds what is under and over the glyphs; returns the groups for them and for their underlines. */

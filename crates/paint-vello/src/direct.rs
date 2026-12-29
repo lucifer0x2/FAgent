@@ -19,7 +19,7 @@ use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::Shadows;
-use crate::{cull, geometry};
+use crate::{cull, decoration, geometry};
 use fagent_layout::SceneNode;
 use part::is_empty;
 pub(crate) use part::Part;
@@ -148,8 +148,8 @@ impl Seen {
     }
 }
 
-/// Where a text node's glyphs and the line around them are, with room for what those of most fonts
-/// have outside their line of text.
+/// Where a text node's glyphs, the line around them and its underlines are, with room for what those
+/// of most fonts have outside their line of text.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
@@ -164,7 +164,8 @@ pub(crate) fn ink(n: &SceneNode) -> Rect {
         )
     });
     let reach = crate::text::reach(n);
-    let all = lines.reduce(|a, b| a.union(b));
+    let all = lines.chain(decoration::area(n));
+    let all = all.reduce(|a, b| a.union(b));
     all.map_or(Rect::ZERO, |all| all.inflate(reach, reach))
 }
 

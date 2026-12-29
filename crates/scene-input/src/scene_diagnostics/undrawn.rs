@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 /// Scene fields that painter does not know, with the authored property each comes from. A `/` goes
-/// into an object; the rows of a property stand together.
+/// into an object, or into one of the lines; the rows of a property stand together.
 const CANVAS: &[(&str, &str)] = &[
     ("extraFills", "fill"),
     ("cornerSmoothing", "cornerSmoothing"),
@@ -14,6 +14,12 @@ const CANVAS: &[(&str, &str)] = &[
     ("stroke/paint", "stroke"),
     ("textStroke", "stroke"),
     ("textShadow", "shadow"),
+    ("fontFeatures", "fontFeatures"),
+    ("fontVariations", "fontVariations"),
+    // It draws a solid line in the color of the text, without gaps.
+    ("decoration/style", "textDecoration"),
+    ("decoration/color", "textDecoration"),
+    ("lines/gaps", "textDecoration"),
 ];
 
 /// Whether `node` has what `field` names. A gradient is no news to that painter, but it fills boxes
@@ -21,7 +27,14 @@ const CANVAS: &[(&str, &str)] = &[
 fn has(node: &Value, field: &str) -> bool {
     let gradient_text =
         || field == "extraFills" && node["kind"] == "text" && node["fill"].is_object();
-    node.pointer(&format!("/{field}")).is_some() || gradient_text()
+    let in_lines = |field: &str| {
+        let mut lines = node["lines"].as_array().into_iter().flatten();
+        lines.any(|line| line.get(field).is_some())
+    };
+    match field.strip_prefix("lines/") {
+        Some(field) => in_lines(field),
+        None => node.pointer(&format!("/{field}")).is_some() || gradient_text(),
+    }
 }
 
 /// Nodes named per property; the diagnostic counts them all.
@@ -95,6 +108,37 @@ mod tests {
         let expected =
             json!({"code":"CANVAS_NOT_DRAWN","property":"effects","count":1,"nodeIds":["e"]});
         assert_eq!(scene["diagnostics"], json!([expected]));
+    }
+
+    #[test]
+    fn how_a_text_is_set_is_named() {
+        let text = |id: &str, look: Value| {
+            let mut n = json!({"id":id,"kind":"text","fill":"#fff","lines":[{"text":"a"}],
+                "decoration":{"line":"underline","offset":1,"thickness":1}});
+            let look = look.as_object().unwrap().clone();
+            n.as_object_mut().unwrap().extend(look);
+            n
+        };
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            text("plain", json!({})),
+            text("a", json!({"fontFeatures":{"tnum":1},"fontVariations":{"wdth":85}})),
+            text("b", json!({"decoration":{"line":"underline","style":"wavy","color":"#f00"}})),
+            text("c", json!({"lines":[{"text":"a"},{"text":"g","gaps":[[0,4]]}]})),
+        ]});
+        report_canvas(&mut scene);
+        let found = scene["diagnostics"].as_array().unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|d| (&d["property"], &d["nodeIds"]))
+            .collect();
+        assert_eq!(
+            json!(found),
+            json!([
+                ["fontFeatures", ["a"]],
+                ["fontVariations", ["a"]],
+                ["textDecoration", ["b", "c"]]
+            ])
+        );
     }
 
     #[test]

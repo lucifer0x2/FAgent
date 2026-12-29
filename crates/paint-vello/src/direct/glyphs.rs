@@ -23,20 +23,21 @@ pub(super) fn meet_at_an_edge(
     pixel: f64,
     work: &mut Work,
 ) -> Result<bool, GaveUp> {
-    let Some(size) = font.size(n.font_size) else {
+    let set = font.setting(n);
+    let Some(size) = font.size(set) else {
         return Ok(false);
     };
     let edges: Vec<Edge> = clips.iter().flat_map(|clip| edges(clip, pixel)).collect();
     let mut here: Vec<Vec<Rect>> = vec![Vec::new(); edges.len()];
     for line in &n.lines {
-        let Some(run) = font.run(&line.text, n.font_size, n.letter_spacing) else {
+        let Some(run) = font.run(&line.text, set) else {
             continue;
         };
         let origin = (
             f64::from(n.bounds.x) + f64::from(line.x),
             f64::from(n.bounds.y) + f64::from(line.y),
         );
-        for glyph in font.outlines(&run, n.font_size).iter() {
+        for glyph in font.outlines(&run, set).iter() {
             let at = Affine::translate(origin)
                 * Affine::translate((f64::from(glyph.x), f64::from(glyph.y)))
                 * Affine::scale_non_uniform(size.scale, -size.scale);

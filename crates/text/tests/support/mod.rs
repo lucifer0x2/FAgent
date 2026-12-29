@@ -1,5 +1,5 @@
 #![allow(dead_code)] // Helpers are shared by independent integration-test binaries.
-use fagent_text::{Font, FontSet, MeasureRequest};
+use fagent_text::{Font, FontSet, MeasureRequest, Tags};
 use sha2::{Digest, Sha256};
 
 pub const BYTES: &[u8] = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
@@ -35,6 +35,9 @@ pub fn request(text: &str) -> MeasureRequest {
         text_transform: None,
         max_lines: None,
         text_overflow: None,
+        font_features: Tags::new(),
+        font_variations: Tags::new(),
+        ink_band: None,
     }
 }
 

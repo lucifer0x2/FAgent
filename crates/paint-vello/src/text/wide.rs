@@ -4,8 +4,9 @@
 //! each a gradient from value to value.
 use super::Glyphs;
 use crate::color;
+use crate::decoration::Mark;
 use crate::painter::Painter;
-use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect, Shape, Vec2};
+use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect, Vec2};
 use vello_common::peniko::{Color, Gradient};
 
 /// Cells of the grid for one standard deviation. Between two of them the blur is straight to within
@@ -16,19 +17,19 @@ const ROWS: f64 = 32.0;
 /// Beyond this many standard deviations nothing is left of it.
 const REACH: f64 = 3.0;
 
-/// Paints the shadow in `color` of `glyphs` and `rules`, moved by `moved` and blurred by `sigma`, as
+/// Paints the shadow in `color` of `glyphs` and `marks`, moved by `moved` and blurred by `sigma`, as
 /// far as it is in `view`. `glyphs.camera` moves and scales.
 pub(super) fn paint<P: Painter>(
     p: &mut P,
     glyphs: &Glyphs,
-    rules: &[Rect],
+    marks: &[Mark],
     moved: Vec2,
     sigma: f64,
     color: Color,
     view: Option<Rect>,
 ) {
     let camera = glyphs.camera;
-    let shapes = shapes(glyphs, rules, moved);
+    let shapes = shapes(glyphs, marks, moved);
     let around = |all: Rect| all.inflate(REACH * sigma, REACH * sigma);
     let Some(all) = shapes.iter().map(|s| s.area).reduce(|a, b| a.union(b)) else {
         return;
@@ -75,7 +76,7 @@ struct Filled {
     area: Rect,
 }
 
-fn shapes(glyphs: &Glyphs, rules: &[Rect], moved: Vec2) -> Vec<Filled> {
+fn shapes(glyphs: &Glyphs, marks: &[Mark], moved: Vec2) -> Vec<Filled> {
     let filled = |path: &mut dyn Iterator<Item = PathEl>| {
         let (mut lines, mut area) = (Vec::new(), None::<Rect>);
         let (mut start, mut last) = (Point::ZERO, Point::ZERO);
@@ -105,10 +106,15 @@ fn shapes(glyphs: &Glyphs, rules: &[Rect], moved: Vec2) -> Vec<Filled> {
             filled(&mut outline.path.iter().map(|el| place * el))
         })
     });
-    let rules = rules
-        .iter()
-        .filter_map(|rule| filled(&mut (*rule + moved).path_elements(0.1)));
-    outlines.chain(rules).collect()
+    let marks = marks.iter().filter_map(|mark| {
+        filled(
+            &mut mark
+                .outline()
+                .iter()
+                .map(|el| Affine::translate(moved) * el),
+        )
+    });
+    outlines.chain(marks).collect()
 }
 
 /// Values at the crossings of lines `step` apart, which are the same whatever is in view.

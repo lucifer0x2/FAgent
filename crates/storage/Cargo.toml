@@ -11,6 +11,7 @@ large-project-bench = ["fagent-scene-input/large-project-bench"]
 [dependencies]
 fagent-scene-input = { path = "../scene-input", features = ["sqlite-errors"] }
 fagent-layout = { path = "../layout" }
+fagent-text = { path = "../text" }
 fagent-node-memory = { path = "../node-memory" }
 rusqlite = { version = "=0.41.0", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }

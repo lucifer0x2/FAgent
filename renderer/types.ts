@@ -22,6 +22,8 @@ export interface TextLine {
   width: number;
   /** Ink rectangle relative to this line's origin/baseline, not its containing box. */
   inkBounds?: Bounds;
+  /** From and to, px from the line's origin, in order: where an underline makes room for ink. */
+  gaps?: [number, number][];
 }
 export interface Measurement {
   width: number;
@@ -48,6 +50,10 @@ export interface MeasureRequest {
   maxLines?: number;
   /** Only "ellipsis"; measureBatch ignores it (layout reports TEXT_ELLIPSIS_UNAVAILABLE). */
   textOverflow?: string;
+  /** measureBatch ignores these three (layout reports TEXT_FEATURES_UNAVAILABLE). */
+  fontFeatures?: Record<string, number>;
+  fontVariations?: Record<string, number>;
+  inkBand?: { top: number; bottom: number; reach: number };
 }
 export interface Bounds {
   x: number;
@@ -66,7 +72,17 @@ export interface SceneNode {
   fontSize: number;
   lineHeight: number;
   letterSpacing?: number;
-  decoration?: { line: string; offset: number; thickness: number };
+  /** OpenType features and axes by tag. Drawn by the Vello engine, SVG export and the HTML preview;
+   * Canvas2D draws without them and reports `CANVAS_NOT_DRAWN`, as for `style` and `color` of a
+   * decoration and the `gaps` of its lines. */
+  fontFeatures?: Record<string, number>;
+  fontVariations?: Record<string, number>;
+  /** `offset` is from the baseline to the top of the line. Solid without `style`, in the color or
+   * paint of the text without `color`. */
+  decoration?: {
+    line: string; offset: number; thickness: number;
+    style?: "double" | "dotted" | "dashed" | "wavy"; color?: string;
+  };
   fill: Paint;
   /** Fills painted over `fill`, in order. Drawn by the Vello engine, the HTML preview and SVG
    * export; Canvas2D and Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. A box

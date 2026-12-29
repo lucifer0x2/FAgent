@@ -35,6 +35,7 @@ fn font(id: &str, asset: &str, status: &str) -> Font {
         content_hash: None,
         license: None,
         status: status.into(),
+        axes: None,
     }
 }
 

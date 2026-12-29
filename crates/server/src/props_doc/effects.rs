@@ -8,7 +8,14 @@ use std::fmt::Write;
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &["cornerSmoothing", "effects"];
+pub(super) const KEYS: &[&str] = &[
+    "fontFeatures",
+    "fontVariations",
+    "cornerSmoothing",
+    "effects",
+];
+/// Of those, what sets a text.
+const TEXT: &[&str] = &["fontFeatures", "fontVariations"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
@@ -22,7 +29,9 @@ pub(super) fn render() -> String {
         writeln!(out, "| `{}` | {} |", spec.kind, spec.value).unwrap();
     }
     out.push_str(REST);
-    key_table(&mut out, |key| KEYS.contains(&key));
+    key_table(&mut out, |key| TEXT.contains(&key));
+    out.push_str(SETTINGS);
+    key_table(&mut out, |key| KEYS.contains(&key) && !TEXT.contains(&key));
     out.push_str(CORNERS);
     out.push_str("\n| Type of effect | Of |\n| --- | --- |\n");
     for spec in EFFECTS {
@@ -51,6 +60,18 @@ In CSS: a paint is `background-clip: text` with a transparent `color`; `outside`
 `-webkit-text-stroke` of twice the width with `paint-order: stroke`; `shadow` is `text-shadow`. A \
 painted stroke of a box is a masked `::before`. Chromium exports leave text with a paint, its \
 outline and its shadow out and draw the stroke of a box in its mean color (`CANVAS_NOT_DRAWN`).\n\n\
+### Features, axes and underlines\n\n";
+
+/// The styles and limits are those of `validate/text_look.rs`.
+const SETTINGS: &str = "\n\
+An axis the font lacks fails (`FONT_AXIS_MISSING`), a feature it lacks changes nothing.\n\n\
+`textDecoration` as `{line, style?, thickness?, offset?, color?, skipInk?}`: `style` solid (default), \
+double, dotted, dashed, wavy; `thickness` 0..1000 px (default `fontSize` / 10); `offset` ±1000 px, \
+baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes room for letters. \
+Numbers here take tokens; overrides change it key by key.\n\n\
+In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
+underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`. \
+Chromium exports only have a solid line (`TEXT_FEATURES_UNAVAILABLE`, `CANVAS_NOT_DRAWN`).\n\n\
 ## Effects\n\n";
 
 /// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
@@ -91,5 +112,9 @@ mod tests {
         // What the catalog's rows send a reader here for.
         assert!(text.contains(&format!("0..{} layers", fagent_layout::MAX_TEXT_SHADOWS)));
         assert!(text.contains("`outside` (default)"));
+        assert!(text.contains(&format!("0..{} px", fagent_layout::MAX_DECORATION)));
+        for code in ["FONT_AXIS_MISSING", "TEXT_FEATURES_UNAVAILABLE"] {
+            assert!(text.contains(code), "{code}");
+        }
     }
 }

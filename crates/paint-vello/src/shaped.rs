@@ -3,6 +3,7 @@
 //! text.
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
+use crate::typeface::{Setting, Shape};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use vello_common::kurbo::{BezPath, PathEl, Rect};
@@ -56,11 +57,9 @@ impl Run {
     }
 }
 
-/// Bits of the font size and the letter spacing.
-pub(crate) type Style = (u32, u32);
-/// Glyph ID, bits of the font size (optical size varies outlines), and those of the width of the
-/// line along the outline, which is 0 for the outline itself.
-pub(crate) type GlyphKey = (u32, u32, u32);
+/// Glyph ID, how it is drawn, and the bits of the width of the line along the outline, which is 0
+/// for the outline itself.
+pub(crate) type GlyphKey = (u32, Shape, u32);
 
 /// `None` is a glyph without ink.
 type Path = Option<Arc<BezPath>>;
@@ -68,7 +67,7 @@ type Path = Option<Arc<BezPath>>;
 /// What was used in some time.
 #[derive(Debug, Default)]
 struct Age {
-    runs: HashMap<Style, HashMap<String, Arc<Run>>>,
+    runs: HashMap<Setting, HashMap<String, Arc<Run>>>,
     paths: HashMap<GlyphKey, Path>,
     bytes: usize,
 }
@@ -85,14 +84,14 @@ impl Shaped {
     pub fn run(
         &mut self,
         text: &str,
-        style: Style,
+        set: Setting,
         shape: impl FnOnce() -> Option<Run>,
     ) -> Option<Arc<Run>> {
-        let runs = self.recent.runs.entry(style).or_default();
+        let runs = self.recent.runs.entry(set).or_default();
         if let Some(run) = runs.get(text) {
             return Some(run.clone());
         }
-        let before = self.before.runs.get_mut(&style);
+        let before = self.before.runs.get_mut(&set);
         let (text, run) = match before.and_then(|runs| runs.remove_entry(text)) {
             Some(known) => known,
             None => (text.to_owned(), Arc::new(shape()?)),

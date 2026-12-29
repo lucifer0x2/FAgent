@@ -1,8 +1,9 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, valid_effects, Paint, SceneNode, SceneVector, MAX_FILLS, MAX_STROKES,
-    MAX_TEXT_SHADOWS, RENDERER_VERSION, SCENE_VERSION,
+    valid_dash, valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine, MAX_AXES,
+    MAX_FEATURES, MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES, MAX_TEXT_SHADOWS, RENDERER_VERSION,
+    SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -142,6 +143,24 @@ fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
 fn invalid() -> RenderError {
     RenderError::scene("Invalid computed node paint geometry")
 }
+/// Whether the features and axes of a text are such, and the gaps in its underline lie one after the
+/// other.
+fn is_set(n: &SceneNode) -> bool {
+    let apart = |line: &TextLine| {
+        let ends: Vec<f32> = line.gaps.iter().flatten().copied().collect();
+        // A gap is that of a glyph at least.
+        line.gaps.len() <= line.text.len() && ends.iter().all(|v| positive(*v)) && ends.is_sorted()
+    };
+    let feature = |(tag, v): (&String, &u16)| valid_tag(tag) && *v <= MAX_FEATURE_VALUE;
+    let axis = |(tag, v): (&String, &f32)| valid_tag(tag) && finite(*v);
+    let features = n.font_features.iter().flat_map(|tags| tags.iter());
+    let axes = n.font_variations.iter().flat_map(|tags| tags.iter());
+    features.clone().count() <= MAX_FEATURES
+        && axes.clone().count() <= MAX_AXES
+        && features.clone().all(feature)
+        && axes.clone().all(axis)
+        && n.lines.iter().all(apart)
+}
 fn node(n: &SceneNode) -> Result<(), RenderError> {
     let b = &n.bounds;
     if ![b.x, b.y].into_iter().all(finite)
@@ -194,6 +213,12 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         if !finite(d.offset) || !positive(d.thickness) {
             return Err(invalid());
         }
+        if let Some(own) = &d.color {
+            color::rgba8(own)?;
+        }
+    }
+    if !is_set(n) {
+        return Err(invalid());
     }
     if let Some(c) = &n.crop {
         if ![c.x, c.y, c.width, c.height]

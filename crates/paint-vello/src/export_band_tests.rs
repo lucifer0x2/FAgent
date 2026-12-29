@@ -378,6 +378,58 @@ fn a_dressed_text_goes_on_across_the_seams_of_bands() {
     }
 }
 
+/// `nodes` on a white sheet are the same picture in bands of 60 rows as in one pass, to 2 of 255.
+fn same_in_bands(nodes: Vec<Value>) {
+    let mut s = scene(120.0, 300.0);
+    let page = json!({"fill":"#fff","radius":0});
+    let page = node("back", None, "frame", [0.0, 0.0, 120.0, 300.0], page);
+    s["nodes"] = json!([vec![page], nodes].concat());
+    let s = parse(s);
+    for scale in [1.0, 1.3, 2.0] {
+        let o = scaled(scale);
+        with_resources(|r| {
+            let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+            let bands = Bands {
+                single_pass: 0,
+                pixels: u64::from(single.0) * 60,
+                span: u64::MAX,
+                redraw: u64::MAX,
+            };
+            let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+            let (most, count) = diff(&decode(&banded.png).2, &single.2);
+            assert!(most <= 2, "{scale}: {most}, {count} pixels");
+        });
+    }
+}
+
+/// A text with its box at `y` and a line of this `style` that is `offset` from its baseline.
+fn lined(style: &str, y: f32, offset: f64, shadows: Value) -> Value {
+    let line = json!({"text":"jagged","x":0,"y":30,"width":100,"gaps":[[12,40]]});
+    let d = json!({"line":"underline","style":style,"offset":offset,"thickness":7,
+        "color":"#e11d48cc"});
+    let look = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456",
+        "fontVariations":{"wdth":75},"lines":[line],"decoration":d,"textShadow":shadows});
+    node(style, Some("back"), "text", [6.0, y, 110.0, 40.0], look)
+}
+
+/// Further away than the room that every text has around it.
+#[test]
+fn far_underlines_go_on_across_the_seams_of_bands() {
+    same_in_bands(vec![
+        lined("double", 3.0, 86.3, json!([])),
+        lined("dotted", 69.0, 86.3, json!([])),
+        lined("dashed", 135.0, 86.3, json!([])),
+        lined("wavy", 201.0, -60.7, json!([])),
+    ]);
+}
+
+/// So does what such a line casts, which a band has to hold whole.
+#[test]
+fn the_shadow_of_a_far_underline_lies_whole_in_a_band() {
+    let soft = json!([{"x":0,"y":4,"blur":12,"color":"#13182a"}]);
+    same_in_bands(vec![lined("wavy", 3.0, 150.0, soft)]);
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]
