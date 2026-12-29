@@ -94,6 +94,26 @@ impl Storage {
         crate::MemorySweep::new(&self.backend)
     }
 
+    /// Whether a project is validated in full when it is loaded into node memory; off until a
+    /// host turns it on, at any time. It delays neither the load nor a batch, needs several
+    /// times the memory of the project while it runs, and only reports: broken data is served
+    /// all the same. Turning it on also validates the projects in memory.
+    pub fn set_validate_on_load(&self, on: bool) {
+        self.backend.set_validate_on_load(on)
+    }
+
+    /// Calls `listener`, instead of the one before, with what those validations find from now
+    /// on, on their thread. It must not keep the storage open.
+    pub fn on_finding(&self, listener: impl Fn(&crate::Finding) + Send + Sync + 'static) {
+        self.backend.on_finding(Arc::new(listener))
+    }
+
+    /// What the validation of the project with this ID found, until the project moves on or
+    /// leaves node memory. Touches no database.
+    pub fn finding(&self, project_id: &str) -> Option<crate::Finding> {
+        self.backend.finding(project_id)
+    }
+
     /// See [`StorageBackend::memory_read_failed`].
     pub fn memory_read_failed(&self) {
         self.backend.memory_read_failed()

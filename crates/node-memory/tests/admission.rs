@@ -1,7 +1,7 @@
-//! Admission at `NodeMemory::load`: invalid stored data is loaded, served and counted,
-//! and later batches are judged on their delta only (pure diff-only validation): a
-//! stored defect matters only when the batch's closure reaches it. An unrelated batch
-//! is accepted; a batch that touches the defect is rejected for it.
+//! Invalid stored data is loaded and served, and later batches are judged on their delta
+//! only (pure diff-only validation): a stored defect matters only when the batch's closure
+//! reaches it. An unrelated batch is accepted; a batch that touches the defect is rejected
+//! for it. `HotProject::validate` finds the defect and changes none of that.
 mod support;
 
 use fagent_node_memory::{Begin, HotProject, ManualClock, MemoryConfig, NodeMemory};
@@ -32,10 +32,14 @@ fn setup(snapshot: Snapshot) -> (NodeMemory, HotProject) {
     let project = memory
         .load(snapshot)
         .expect("invalid stored data still loads");
+    assert_eq!(memory.stats().admissions, 0, "a load validates nothing");
     (memory, project)
 }
 
-fn admitted(memory: &NodeMemory, failures: u64) {
+/// Validates the loaded project: `failures` tells whether it is broken.
+fn admitted(memory: &NodeMemory, project: &HotProject, failures: u64) {
+    let checked = project.validate(&|| true).expect("nothing gave it up");
+    assert_eq!(checked.result.is_err(), failures == 1);
     let stats = memory.stats();
     assert_eq!((stats.loads, stats.admissions), (1, 1));
     assert_eq!(stats.admission_failures, failures);
@@ -76,21 +80,30 @@ fn unrelated_batches() -> Vec<Vec<Operation>> {
 }
 
 /// One corrupted base: every unrelated batch is accepted (each on a fresh load), and
-/// `touching` is rejected for `field`.
+/// `touching` is rejected for `field`, with and without the validation and the prepared
+/// facts before it.
 fn judged_on_delta(case: &str, snapshot: &Snapshot, touching: &[Operation], field: &str) {
-    for ops in unrelated_batches() {
-        let (memory, project) = setup(snapshot.clone());
-        admitted(&memory, 1);
-        accept(&project, &ops);
+    for validated in [false, true] {
+        let ready = || {
+            let (memory, project) = setup(snapshot.clone());
+            if validated {
+                project.prepare();
+                admitted(&memory, &project, 1);
+            }
+            project
+        };
+        for ops in unrelated_batches() {
+            accept(&ready(), &ops);
+        }
+        let refused = reject(&ready(), touching);
+        assert_eq!(refused.as_deref(), Some(field), "{case}, {validated}");
     }
-    let (_, project) = setup(snapshot.clone());
-    assert_eq!(reject(&project, touching).as_deref(), Some(field), "{case}");
 }
 
 #[test]
 fn a_valid_project_is_admitted() {
     let (memory, project) = setup(small());
-    admitted(&memory, 0);
+    admitted(&memory, &project, 0);
     accept(&project, &[update("b", json!({"name":"B"}), true)]);
 }
 
@@ -98,7 +111,7 @@ fn a_valid_project_is_admitted() {
 fn an_invalid_property() {
     let snapshot = corrupt("a", json!({"width":false}));
     let (memory, project) = setup(snapshot.clone());
-    admitted(&memory, 1);
+    admitted(&memory, &project, 1);
     assert_eq!(project.view().node("a").unwrap().props["width"], false);
     judged_on_delta(
         "an invalid property",
@@ -201,7 +214,7 @@ fn a_duplicate_flow_start() {
 fn a_note_cascade_on_an_invalid_base_is_judged_on_its_delta() {
     let snapshot = with_note(corrupt("t2", json!({"width":false})), "gt", "Hello");
     let (memory, project) = setup(snapshot);
-    admitted(&memory, 1);
+    admitted(&memory, &project, 1);
     accept(&project, &[delete("g")]);
     assert!(project.view().note("n1").is_none());
 }

@@ -5,19 +5,22 @@
 //! [`HotProject::view`], and commits through [`HotProject::begin`] (see `batch`). The
 //! engine reads time only through [`Clock`], never reads the environment and never
 //! spawns tasks: expiry runs when the adapter calls [`NodeMemory::maybe_expire`] (at each
-//! read and batch) or [`NodeMemory::expire`] (from a timer of its host).
+//! read and batch) or [`NodeMemory::expire`] (from a timer of its host), and what a load
+//! leaves for later ([`HotProject::prepare`], [`HotProject::validate`]) runs on the
+//! adapter's thread.
 mod admission;
 mod config;
 mod project;
 mod stats;
 
 use crate::{Clock, Eviction, ProjectInfo, Registry, RegistryConfig};
+pub use admission::Checked;
 pub use config::MemoryConfig;
 use fagent_scene_input::{read_scope::ReadView, Result, Snapshot};
 pub use project::HotProject;
 pub use stats::MemoryStats;
 pub(crate) use stats::Stats;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Every resident project, with TTL and byte-budget eviction.
@@ -28,6 +31,8 @@ pub struct NodeMemory {
     stats: Arc<Stats>,
     /// `Clock` nanoseconds of the last expiry sweep.
     last_expire: AtomicU64,
+    /// [`MemoryConfig::validate_on_load`], which a host may change at any time.
+    validate_on_load: AtomicBool,
 }
 
 impl NodeMemory {
@@ -39,17 +44,27 @@ impl NodeMemory {
         Self {
             registry: Registry::with_limits(registry_config, clock.clone(), config.limits),
             last_expire: AtomicU64::new(nanos(&*clock)),
+            validate_on_load: AtomicBool::new(config.validate_on_load),
             clock,
             config,
             stats: Arc::default(),
         }
     }
 
-    /// Indexes `snapshot` and makes the project resident (structural checks only),
-    /// admits it (full validation once; invalid stored data is still served, see
-    /// `admission`), then applies the eviction policy to the others. Fails with
-    /// `PROJECT_EXISTS` when the id is already resident: evict it first to reload,
-    /// and treat a lost race as "someone else loaded it".
+    /// Whether the adapter should run [`HotProject::validate`] on what it loads.
+    pub fn validates_on_load(&self) -> bool {
+        self.validate_on_load.load(Ordering::Relaxed)
+    }
+
+    /// Turns that on or off for the loads from now on.
+    pub fn set_validate_on_load(&self, on: bool) {
+        self.validate_on_load.store(on, Ordering::Relaxed);
+    }
+
+    /// Indexes `snapshot` and makes the project resident (structural checks only:
+    /// other invalid stored data is served), then applies the eviction policy to the
+    /// others. Fails with `PROJECT_EXISTS` when the id is already resident: evict it
+    /// first to reload, and treat a lost race as "someone else loaded it".
     pub fn load(&self, snapshot: Snapshot) -> Result<HotProject> {
         let start = nanos(&*self.clock);
         match self.registry.load(snapshot) {
@@ -57,7 +72,6 @@ impl NodeMemory {
                 let micros = nanos(&*self.clock).saturating_sub(start) / 1_000;
                 self.stats.load_micros.fetch_add(micros, Ordering::Relaxed);
                 Stats::bump(&self.stats.loads);
-                self.admit(&handle);
                 self.count(&evicted);
                 Ok(HotProject::new(handle, self.stats.clone()))
             }
@@ -79,6 +93,11 @@ impl NodeMemory {
     /// The resident load of a project without refreshing its access time.
     pub fn resident(&self, project_id: &str) -> Option<crate::LoadId> {
         Some(self.registry.peek(project_id)?.load_id())
+    }
+
+    /// The revision readers of a resident project get. It counts as no access.
+    pub fn published_revision(&self, project_id: &str) -> Option<u64> {
+        Some(self.registry.peek(project_id)?.published_revision())
     }
 
     /// Drops a project. Holders of its [`HotProject`] or view keep it until they drop it,

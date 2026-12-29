@@ -121,6 +121,18 @@ impl StorageBackend for SqliteBackend {
         self.store.root.memory.expire()
     }
 
+    fn set_validate_on_load(&self, on: bool) {
+        self.store.root.memory.set_validate_on_load(on)
+    }
+
+    fn on_finding(&self, listener: crate::FindingListener) {
+        self.store.root.memory.on_finding(listener)
+    }
+
+    fn finding(&self, project_id: &str) -> Option<crate::Finding> {
+        self.store.root.memory.finding(project_id)
+    }
+
     fn memory_read_failed(&self) {
         self.store.root.memory.read_failed()
     }

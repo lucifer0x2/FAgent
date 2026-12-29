@@ -1,6 +1,7 @@
 use super::values::*;
 use crate::{error::*, model::*};
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone)]
 pub struct Candidate {
@@ -70,6 +71,24 @@ impl Candidate {
 }
 impl Candidate {
     pub fn validate(&self) -> Result<()> {
+        self.check(&|| true)
+    }
+
+    /// [`Self::validate`] for as long as `wanted` says so: a large project takes seconds and
+    /// much memory. `None` when it was given up.
+    pub fn validate_while(&self, wanted: &dyn Fn() -> bool) -> Option<Result<()>> {
+        let given_up = Cell::new(false);
+        let result = self.check(&|| {
+            if !given_up.get() && !wanted() {
+                given_up.set(true);
+            }
+            !given_up.get()
+        });
+        (!given_up.get()).then_some(result)
+    }
+
+    /// Every rule, over the nodes that come before `go_on` turns false.
+    fn check(&self, go_on: &dyn Fn() -> bool) -> Result<()> {
         if self.nodes.len() > MAX_NODES {
             return Err(StorageError::validation(
                 "nodes",
@@ -92,7 +111,7 @@ impl Candidate {
                 for style in self.styles.values() {
                     context.style(style)?;
                 }
-                for node in self.nodes.values() {
+                for node in self.nodes.values().take_while(|_| go_on()) {
                     context.node(node)?;
                 }
                 Ok(())
@@ -101,7 +120,9 @@ impl Candidate {
         time("validate.animation_triggers", || {
             self.validate_animation_triggers()
         })?;
-        time("validate.instances", || self.validate_instances(&themes))?;
+        time("validate.instances", || {
+            self.validate_instances(&themes, go_on)
+        })?;
         Ok(())
     }
     fn place(

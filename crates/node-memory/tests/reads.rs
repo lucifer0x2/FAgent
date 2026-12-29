@@ -1,8 +1,9 @@
 //! Loading and every read on the small hand-written project.
 mod support;
 
-use fagent_node_memory::ProjectState;
+use fagent_node_memory::{ManualClock, MemoryConfig, NodeMemory, ProjectState};
 use serde_json::json;
+use std::sync::Arc;
 use support::*;
 
 fn ids<'a>(nodes: impl Iterator<Item = &'a fagent_scene_input::Node>) -> Vec<&'a str> {
@@ -127,17 +128,19 @@ fn load_rejects_structural_errors() {
     }
 }
 
-/// Props shape is admission's rule, not a structural one: a node with scalar props
-/// loads, so a batch can still delete it, and admission reports the defect.
+/// Props shape is the full validation's rule, not a structural one: a node with scalar
+/// props loads, so a batch can still delete it, and the validation reports the defect.
 #[test]
-fn scalar_props_load_and_fail_admission() {
+fn scalar_props_load_and_fail_the_validation() {
     let node = |id: &str, kind: &str, parent: Option<&str>, props: serde_json::Value| json!({"id":id,"kind":kind,"parentId":parent,"sortKey":0,"props":props});
     let nodes = vec![
         node("p", "page", None, json!({})),
         node("f", "frame", Some("p"), json!(1)),
     ];
-    let state = ProjectState::from_snapshot(snapshot(nodes)).expect("loads");
-    let error = state.admit().unwrap_err();
+    let memory = NodeMemory::new(MemoryConfig::default(), Arc::new(ManualClock::default()));
+    let project = memory.load(snapshot(nodes)).expect("loads");
+    let checked = project.validate(&|| true).expect("not given up");
+    let error = checked.result.unwrap_err();
     assert_eq!(error.code, "VALIDATION_FAILED");
     assert_eq!(error.field.as_deref(), Some("props"));
 }

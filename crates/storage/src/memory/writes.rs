@@ -106,6 +106,7 @@ impl Memory {
             let snapshot = load()?;
             match crate::bench_phase::time("memory.load", || inner.engine.load(snapshot)) {
                 Ok(project) => {
+                    self.loaded(&project);
                     if let Some(identity) = identity {
                         let tag = Tag::loaded(project.load_id(), identity);
                         inner.tags.insert(&inner.engine, project_id.into(), tag);

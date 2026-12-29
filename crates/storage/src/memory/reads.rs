@@ -192,6 +192,7 @@ impl Memory {
         engine.evict(&id);
         let tag = match engine.load(snapshot.clone()) {
             Ok(project) => {
+                self.loaded(&project);
                 bump(if reload {
                     &counters.read_reloads
                 } else {
