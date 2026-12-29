@@ -52,10 +52,15 @@ fn rounded(random: &mut Random) -> BezPath {
     let most = rect.width().min(rect.height()) / 2.0;
     let radius = random.between(0.0, most.min(40.0));
     let even = random.between(0.0, 1.0) < 0.5;
-    let [a, b, c, d] = [(); 4].map(|()| match even {
+    let radii = [(); 4].map(|()| match even {
         true => radius,
         false => random.between(0.0, most.min(40.0)),
     });
+    with_radii(rect, radii)
+}
+
+/// `rect` with the radii of its corners clockwise from the upper left.
+fn with_radii(rect: Rect, [a, b, c, d]: [f64; 4]) -> BezPath {
     let Rect { x0, y0, x1, y1 } = rect;
     // The part of the radius that a corner's controls are from the corner.
     let k = 1.0 - 0.552_284_8;
@@ -189,6 +194,33 @@ fn a_box_in_parts_looks_as_the_whole() {
             assert!(!splits || parts * 2 < before, "{parts} strips of {before}");
             assert!(splits || parts == before);
         }
+    }
+}
+
+/// Half a pixel is also what sides on odd px have at 50 %.
+#[test]
+fn boxes_that_share_an_edge_at_half_pixels_look_as_the_whole() {
+    let Some(gpu) = gpu() else { return };
+    for (about, scale, alpha) in [("opaque", 1.0, 255), ("translucent", 0.5, 120)] {
+        let scenes = [false, true].map(|as_path| {
+            let mut random = Random(3);
+            let mut scene = Scene::new(SIZE.0, SIZE.1);
+            scene.set_paint(Color::from_rgb8(238, 240, 244));
+            scene.fill_rect(&Rect::new(0.0, 0.0, 700.0, 500.0));
+            scene.set_transform(Affine::scale(scale));
+            for index in 0..24 {
+                let at = (f64::from(index % 6) * 108.0, f64::from(index / 6) * 119.0);
+                let rect = Rect::from_origin_size(at, (108.0, 119.0)) + Vec2::new(20.5, 7.5);
+                let rect = rect.scale_from_origin(1.0 / scale);
+                let path = with_radii(rect, [9.0; 4]);
+                scene.set_paint(random.color(alpha));
+                scene.fill_path(&if as_path { whole(&path) } else { path });
+            }
+            scene
+        });
+        let about = format!("{about}, side by side");
+        let [parts, before] = compare(&gpu, &about, scenes, (0, 0));
+        assert!(parts * 2 < before, "{parts} strips of {before}");
     }
 }
 

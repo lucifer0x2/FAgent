@@ -24,11 +24,20 @@ pub(crate) fn as_rect(path: &BezPath) -> Option<Rect> {
     (across_first || down_first).then(|| Rect::from_points(a, c))
 }
 
-/// `rect` as strips have it, whose coordinates are `f32`s.
+/// `rect` as strips have it: its coordinates are `f32`s, and what a side covers of its pixels is
+/// rounded to 255ths. The shaders round what it leaves of them, which is another 255th for a half.
 #[expect(clippy::cast_possible_truncation, reason = "it is what strips do")]
 pub(crate) fn as_strips_have_it(rect: Rect) -> Rect {
     let near = |at: f64| f64::from(at as f32);
-    Rect::new(near(rect.x0), near(rect.y0), near(rect.x1), near(rect.y1))
+    let rest = |covered: f64| 1.0 - near(near(covered) * 255.0 + 0.5).floor() / 255.0;
+    let start = |at: f64| at.floor() + rest(1.0 - (at - at.floor()));
+    let end = |at: f64| at.ceil() - rest(1.0 - (at.ceil() - at));
+    Rect::new(
+        start(near(rect.x0)),
+        start(near(rect.y0)),
+        end(near(rect.x1)),
+        end(near(rect.y1)),
+    )
 }
 
 /// What is left of `rect` within `clip`, if it covers the pixels its strips do within those of the

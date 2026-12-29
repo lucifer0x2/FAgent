@@ -9,7 +9,6 @@ use crate::scene::RecordedDraw;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
-use std::println;
 use vello_common::geometry::RectU16;
 use vello_common::kurbo::{Affine, BezPath, Point, Rect, Shape};
 use vello_common::peniko::Color;
@@ -214,6 +213,64 @@ fn a_box_covers_what_its_whole_path_does() {
     assert!(after * 2 < before, "{before} strips and still {after}");
 }
 
+/// Parts of a pixel: every 16th, and all that are halfway between two 255ths, as near as an `f32`
+/// above 128 comes to them, with its neighbors.
+#[expect(clippy::cast_possible_truncation, reason = "it is what strips do")]
+fn parts_of_a_pixel() -> impl Iterator<Item = f64> {
+    let halfway = (0..255).flat_map(|step| {
+        let at = 128.0 + (f64::from(step) + 0.5) / 255.0;
+        let at = at as f32;
+        [at.next_down(), at, at.next_up()].map(|at| f64::from(at) - 128.0)
+    });
+    (0..16).map(|part| f64::from(part) / 16.0).chain(halfway)
+}
+
+#[test]
+fn sides_cover_what_those_of_strips_do() {
+    for part in parts_of_a_pixel() {
+        // One that is a single rectangle, and one that has its sides apart from the middle.
+        for left in [116.0, 20.0] {
+            let rect = Rect::new(left + part, 10.0, 128.0 + part, 90.0);
+            let of = |whole| {
+                let mut scene = scene();
+                scene.fill_path(&rounded(rect, [(5.0, 5.0); 4], whole));
+                scene
+            };
+            let (parts, whole) = (of(false), of(true));
+            assert_eq!((rects(&parts), rects(&whole)), (1, 0), "{rect:?}");
+            assert!(coverage(&parts) == coverage(&whole), "a box: {rect:?}");
+
+            // Its corners are the only pixels with two edges.
+            let area = rect.with_origin((rect.x0, rect.y0 + part));
+            let bare = blurred(&area.to_path(0.1), Affine::IDENTITY, false);
+            let whole = blurred(&with_a_point_more(area), Affine::IDENTITY, false);
+            assert_eq!((rects(&bare), rects(&whole)), (1, 0), "{area:?}");
+            let apart = apart(&bare, &whole);
+            assert!(apart.len() <= 4, "a blur: {area:?}: {}", apart.len());
+        }
+    }
+}
+
+/// Neither a seam nor more of an overlap than their strips have.
+#[test]
+fn boxes_side_by_side_share_the_pixels_of_their_edge() {
+    for (part, shared) in [(0.0, [0, 255]), (0.25, [64, 191]), (0.5, [128, 128])] {
+        let edge = 80.0 + part;
+        let [left, right] = [(10.0, edge), (edge, 150.0)].map(|(x0, x1)| {
+            let mut scene = scene();
+            let rect = Rect::new(x0, 10.0, x1, 110.0);
+            scene.fill_path(&rounded(rect, [(5.0, 5.0); 4], false));
+            assert_eq!(rects(&scene), 1, "{rect:?}");
+            coverage(&scene)
+        });
+        for y in 20..100 {
+            let row = |pixels: &[u8]| pixels[y * usize::from(WIDTH) + 78..][..5].to_vec();
+            assert_eq!(row(&left), [255, 255, shared[0], 0, 0], "{part}, row {y}");
+            assert_eq!(row(&right), [0, 0, shared[1], 255, 255], "{part}, row {y}");
+        }
+    }
+}
+
 /// Records `path` under `prepare` and returns how many rectangles there are.
 fn rects_of(path: &BezPath, prepare: impl FnOnce(&mut Scene)) -> usize {
     let mut scene = scene();
@@ -337,6 +394,25 @@ fn blurred(area: &BezPath, transform: Affine, invert: bool) -> Scene {
     scene
 }
 
+/// `area` as a path like any other: it has one point more than a rectangle.
+fn with_a_point_more(area: Rect) -> BezPath {
+    let mut path = BezPath::new();
+    path.move_to((area.x0, area.y0));
+    path.line_to((area.center().x, area.y0));
+    path.line_to((area.x1, area.y0));
+    path.line_to((area.x1, area.y1));
+    path.line_to((area.x0, area.y1));
+    path.close_path();
+    path
+}
+
+/// How far apart the pixels are that two scenes do not cover the same.
+fn apart(one: &Scene, other: &Scene) -> Vec<u8> {
+    let (one, other) = (coverage(one), coverage(other));
+    let apart = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b));
+    apart.filter(|apart| *apart > 0).collect()
+}
+
 #[test]
 fn a_blur_over_a_rectangle_needs_no_strips() {
     let area = Rect::new(20.25, 11.5, 130.75, 99.0);
@@ -358,24 +434,14 @@ fn a_blur_over_a_rectangle_needs_no_strips() {
 #[test]
 fn a_blur_covers_what_the_path_of_its_area_does() {
     let mut random = Random(2);
-    let (mut drawn, mut ties) = (0, 0);
+    let (mut drawn, mut edges) = (0, 0);
     for index in 0..20_000 {
         let area = random.rect();
-        // One point more, and it is filled as any other path.
-        let mut path = BezPath::new();
-        path.move_to((area.x0, area.y0));
-        path.line_to((area.center().x, area.y0));
-        path.line_to((area.x1, area.y0));
-        path.line_to((area.x1, area.y1));
-        path.line_to((area.x0, area.y1));
-        path.close_path();
         let bare = blurred(&area.to_path(0.1), Affine::IDENTITY, false);
-        let whole = blurred(&path, Affine::IDENTITY, false);
+        let whole = blurred(&with_a_point_more(area), Affine::IDENTITY, false);
         assert_eq!(rects(&whole), 0, "{index}: the other one is compared to it");
         drawn += rects(&bare);
-        let (bare, whole) = (coverage(&bare), coverage(&whole));
-        let apart = bare.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b));
-        let apart = apart.filter(|apart| *apart > 0).collect::<Vec<_>>();
+        let apart = apart(&bare, &whole);
         assert!(
             apart.iter().all(|apart| *apart == 1),
             "{index}: {area:?}: {apart:?}"
@@ -383,10 +449,8 @@ fn a_blur_covers_what_the_path_of_its_area_does() {
         // Where two edges meet in a pixel, a rectangle rounds each of them, and strips their
         // product. A side within one column or row of pixels has two edges in all of them.
         let thin = area.width().min(area.height()) < 1.0;
-        ties += usize::from(!thin && apart.len() > 4);
+        edges += usize::from(!thin && apart.len() > 4);
     }
-    // Along a whole edge it takes a coverage that is halfway between two steps.
-    println!("{ties} of {drawn} are off along an edge");
-    assert!(ties <= 4, "{ties}");
+    assert_eq!(edges, 0, "of {drawn} are off along a whole edge");
     assert!(drawn > 10_000, "only {drawn} are in view");
 }
