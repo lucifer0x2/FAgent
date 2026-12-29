@@ -217,9 +217,12 @@ async fn source_ids_generated_or_written_are_created_and_masters_change_alone() 
     let batch = json!({ "source": source });
     let result = p.send("apply_batch", "source", batch.clone()).await;
     assert_eq!(result["changedCount"], 27, "{result}");
-    assert_eq!(result["autoIdCount"], 24);
     assert!(result.get("changedIds").is_none() && result.get("collateralIds").is_none());
-    let size = result.to_string().len();
+    // The generated IDs are listed once, by line; the rest of the result stays short.
+    let mut rest = result.clone();
+    let ids = rest.as_object_mut().unwrap().remove("autoIds").unwrap();
+    assert_eq!(ids.as_object().unwrap().len(), 24, "{ids}");
+    let size = rest.to_string().len();
     assert!(size < 250, "{size} B: {result}");
     // The stored result a replay reads still has the whole list.
     let again = p.send("apply_batch", "source", batch).await;

@@ -11,9 +11,12 @@ use crate::{error::ApiError, schemas};
 use fagent_storage::{suggest_prop, BatchRequest, MAX_BATCH_BYTES};
 use serde_json::{json, Map, Value};
 
-/// The most generated IDs a result lists. A caller edits few of the nodes it left unnamed, so
-/// above this the map costs more to read than finding those nodes again.
-const MAX_AUTO_IDS: usize = 20;
+/// The most generated IDs a result lists. An ID is about 15 tokens, which later calls read again
+/// from the cache; finding one node without the list takes one or two calls that each read the
+/// whole context again. A first batch of a few screens has 130 to 170 generated IDs and is often
+/// corrected next, so it is listed. Above this the map costs more than such a call, needed or
+/// not (Task 60, "Generated IDs, revised").
+const MAX_AUTO_IDS: usize = 200;
 
 /// Statement positions of the compiled operations, by operation index, the node each one
 /// creates or updates, and the node IDs the compiler generated, by line.

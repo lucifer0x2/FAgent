@@ -388,7 +388,8 @@ reads one file from that inbox: `path` is inbox-relative or absolute inside the 
 traversal, symlinks and special files are rejected (`PATH_REJECTED`), and the file is capped
 at 2 MiB. A name ending in `.ocd` (any case) is read as UTF-8 OCD source (a leading BOM is
 ignored) and handled exactly like inline `source`: `SOURCE_PARSE_FAILED` and errors on a
-compiled operation carry the file's `line`/`column`, and results list `autoIds` or `autoIdCount`. Every other
+compiled operation carry the file's `line`/`column`. Results list the generated IDs as
+`autoIds` `{line: id}`, above 200 only their number as `autoIdCount`, also for `dryRun` and replays. Every other
 name is read as a pure JSON operation array (1–500 operations), as before; there is no
 extension allow-list, so existing `ops.json`-style callers are unchanged. The idempotency hash
 covers the canonical request (for `.ocd`, the compiled operations), never the filename: the same
