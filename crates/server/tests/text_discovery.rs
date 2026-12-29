@@ -2,6 +2,7 @@
 mod support;
 use fagent_storage::{allowed_props, NODE_KINDS, PROPS};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use support::Server;
 
 fn group(id: &str, parent: &str, props: Value) -> Value {
@@ -41,30 +42,34 @@ async fn capabilities_are_cached_generated_and_unknown_props_still_fail() {
     assert!(read["ttlMs"].as_u64().unwrap() > 0);
     assert_eq!(read["contents"][0]["mimeType"], "application/json");
     let cap: Value = serde_json::from_str(read["contents"][0]["text"].as_str().unwrap()).unwrap();
-    // Every catalog key is published through its kinds, and an exception names a catalog key.
-    let published: std::collections::BTreeSet<&str> = NODE_KINDS
-        .iter()
-        .flat_map(|kind| cap["keysByKind"][kind.as_str()].as_array().unwrap())
-        .map(|key| key.as_str().unwrap())
-        .collect();
+    // Every catalog key is published once, below its kinds, and an exception names a catalog key.
+    let names = |keys: &Value| -> Vec<String> { serde_json::from_value(keys.clone()).unwrap() };
+    let groups = cap["keysByKinds"].as_object().unwrap();
+    let published: Vec<String> = groups.values().flat_map(names).collect();
     assert_eq!(published.len(), PROPS.len());
-    assert!(PROPS.iter().all(|spec| published.contains(spec.key)));
-    let exceptions = cap["exceptions"].as_object().unwrap();
-    assert!(exceptions
-        .keys()
-        .all(|key| published.contains(key.as_str())));
+    assert!(PROPS
+        .iter()
+        .all(|spec| published.iter().any(|key| key == spec.key)));
+    let consumers = cap["exceptions"].as_object().unwrap().values();
+    let excepted = consumers.flat_map(|facts| facts.as_object().unwrap().values());
+    assert!(excepted.flat_map(names).all(|key| published.contains(&key)));
     assert_eq!(cap["catalogFingerprint"].as_str().unwrap().len(), 64);
+    let of = |kind: &str| -> BTreeSet<String> {
+        let own = groups
+            .iter()
+            .filter(|(kinds, _)| *kinds == "all" || kinds.split(',').any(|k| k == kind));
+        own.flat_map(|(_, keys)| names(keys)).collect()
+    };
     for kind in NODE_KINDS {
-        assert_eq!(
-            cap["keysByKind"][kind.as_str()],
-            json!(allowed_props(&kind))
-        );
+        let allowed = allowed_props(&kind).into_iter().map(str::to_owned);
+        assert_eq!(of(kind.as_str()), allowed.collect());
     }
     let p = s.project().await;
     let result = s.batch(&p,0,"bad",json!([{"op":"create_node","id":"page","kind":"page","parentId":null,"props":{"unsupportedTextProperty":true}}])).await;
     assert_eq!(result["error"]["code"], "VALIDATION_FAILED");
     assert_eq!(result["error"]["field"], "props.unsupportedTextProperty");
-    assert_eq!(result["error"]["allowedKeys"], cap["keysByKind"]["page"]);
+    let allowed = names(&result["error"]["allowedKeys"]);
+    assert_eq!(allowed.into_iter().collect::<BTreeSet<_>>(), of("page"));
 }
 
 #[tokio::test]

@@ -799,10 +799,11 @@ document, available without project creation or filesystem access through `resou
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
 - `skill://fagent/states.md`: hover, pressed, focus and disabled variants.
-- `fagent://capabilities` (`application/json`): accepted keys by kind generated from
-  that same catalog. Every consumer (`consumers`: Canvas/PNG, HTML preview, SVG) supports
-  every key (`default`) except those in `exceptions` (`capabilityVersion` 2; version 1
-  listed three facts for every key). Cache by `catalogFingerprint`, `sceneVersion` and
+- `fagent://capabilities` (`application/json`, `capabilityVersion` 3): accepted keys generated
+  from that same catalog, each once in `keysByKinds`, below the kinds that take it (names with
+  commas between, or `all`). Every consumer (`consumers`: Canvas/PNG, HTML preview, SVG) supports
+  every key (`default`) except those in `exceptions`, which lists them by consumer and by what it
+  does with them. Version 2 had a list for each kind and exceptions by key. Cache by `catalogFingerprint`, `sceneVersion` and
   `rendererVersion`; this resource
   describes static support, while font/asset readiness and glyph coverage require
   job evidence. Resource list/read responses carry private cache hints.
