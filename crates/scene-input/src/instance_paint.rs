@@ -20,8 +20,9 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
 }
 
 /// Applies `patch` to `base`: `stroke`, `layout` and `textDecoration` merge key by key (a `layout`
-/// patch's `breakpoints` replace the master's whole list, and `"underline"` is a decoration with
-/// that `line`), `states` merge per state, the rest replace.
+/// patch's `breakpoints` replace the master's whole list, `"underline"` is a decoration with
+/// that `line`, and what only an underline has does not come along into a strike-through), `states`
+/// merge per state, the rest replace.
 pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
@@ -31,6 +32,13 @@ pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
                     base[key] = serde_json::json!({"line": base[key]});
                 }
                 merge_object(&mut base[key], value);
+                let look = base[key].as_object_mut();
+                if let Some(look) = look.filter(|_| value["line"] == "line-through") {
+                    look.retain(|key, _| {
+                        let inherited = value.get(key).is_none();
+                        !(inherited && ["offset", "skipInk"].contains(&key.as_str()))
+                    });
+                }
             }
             "states" => {
                 if let Some(states) = value.as_object() {
@@ -111,6 +119,21 @@ mod tests {
         let line = json!({"line":"underline","color":"#f00"});
         assert_eq!(over(json!("underline"), json!({"color":"#f00"})), line);
         assert_eq!(over(wavy, json!("none")), json!("none"));
+        // What only an underline has goes with it, unless the patch itself has it.
+        let low = json!({"line":"underline","offset":3,"skipInk":true,"thickness":2});
+        let through = |more: Value| {
+            let mut patch = json!({"line":"line-through"});
+            merge_object(&mut patch, &more);
+            over(low.clone(), patch)
+        };
+        assert_eq!(
+            through(json!({"color":"#f00"})),
+            json!({"line":"line-through","thickness":2,"color":"#f00"})
+        );
+        assert_eq!(
+            through(json!({"offset":4})),
+            json!({"line":"line-through","thickness":2,"offset":4})
+        );
         assert_eq!(
             over(Value::Null, json!({"color":"#f00"})),
             json!({"color":"#f00"})
