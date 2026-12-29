@@ -67,6 +67,8 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
+        let size = (quantize(width), quantize(height));
+        let text_path = crate::text_lines::path(&mut diagnostics, n, &lines, size);
         let vector = match n.kind.as_str() {
             "vector" => Some(Box::new(crate::vector::scene(p).map_err(err)?)),
             _ => None,
@@ -169,6 +171,7 @@ pub(crate) fn build(
             extra_strokes,
             text_stroke: text_stroke.and_then(StrokeProp::text_scene).map(Box::new),
             text_shadow,
+            text_path,
             hidden,
             vector,
         });

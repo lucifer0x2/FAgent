@@ -67,7 +67,9 @@ pub(crate) fn request(
         style: font.style.clone(),
         font_size: node.props.font_size.unwrap_or(16.0),
         line_height: node.props.line_height.unwrap_or(24.0),
-        width: if node.props.text_wrap.as_deref() == Some("nowrap") {
+        width: if node.props.text_wrap.as_deref() == Some("nowrap")
+            || node.props.text_path.is_some()
+        {
             None
         } else {
             width.map(|w| quantize(w.max(0.0)))

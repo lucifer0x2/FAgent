@@ -131,6 +131,7 @@ fn stroke(prop: &StrokeProp) -> Result<VectorStroke, &'static str> {
         miter_limit: s.miter_limit.unwrap_or(MITER_LIMIT as f32),
         dash: s.dash,
         dash_offset: s.dash_offset.unwrap_or(0.0),
+        taper: s.taper.filter(|taper| *taper != [1.0; 2]),
     })
 }
 
