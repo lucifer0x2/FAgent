@@ -43,7 +43,7 @@ allows 5 ‰). They stay in the repository as tests, except those marked *, whic
 | A diamond gradient is 4 clipped linear ones | **Leaves a seam** when its center is between pixels. Added up with `Compose::Plus` layers there is none |
 | Shapes joined by layers | **Hold**: `SrcOver`, `DestOut`, `DestIn`, `Xor`, then `SrcIn` with the paint |
 
-Not shown: the same on WebGL2 and WebGPU in a browser, and the time a picture takes in WASM. P2 measures both first.
+WebGL2 and WebGPU in a browser, and the time a picture takes in WASM: see P2 in part 9.
 
 ## 3. How it is drawn
 
@@ -61,7 +61,7 @@ machinery of `encode/cuts.rs`, also without `direct`). `Prepared` finds these cl
 - `Prepared` lists what has to be made: a node, a recipe (blur, backdrop, glass, texture, noise tile) and an area.
   `Prepared::make(nodes, resources, shelf, view, budget)` draws them with `vello_cpu` through the same
   encoder and hands premultiplied RGBA to the backend's `Shelf::put`. `vello_cpu` is in the WASM and the desktop app today.
-- A blur is made at 4 px per standard deviation, so one picture serves every zoom, pan patch, export band and
+- A blur is made at 3 px per standard deviation (P2 found 3 as good as 4 once the blur that drawing an image adds is taken off), so one picture serves every zoom, pan patch, export band and
   layer limit. Sharp recipes are made at 2 px per px, at most 1 Mpx each; beyond 200 % they get softer.
 - They belong to one `Prepared`, are made again when a font or an image arrives (`Missing::key`), and their textures are
   freed with it. A board makes the visible ones within 4 ms per frame and asks for another frame; until then the
@@ -69,7 +69,7 @@ machinery of `encode/cuts.rs`, also without `direct`). `Prepared` finds these cl
 - Images inside a picture need pixels on the CPU: backends keep a copy with a longest side of 512 px of those
   images only.
 - **Behind** a node is what its group painted before it, taken by the encoder stopping at that node; beyond the
-  root frame it goes on mirrored. In a backdrop, a backdrop effect two levels down is drawn as its fill alone.
+  root frame it goes on mirrored. Pictures in pictures are exact at any depth: each is made once, after those it shows.
   More than 32 backdrop effects in a root frame: the rest are drawn as their fills with `EFFECT_LIMIT`.
 
 ## 4. Rules for every property below
@@ -389,3 +389,32 @@ bytes and `sourceSceneKey`.
 - **Bytes**: a key costs 20 B per kind in `capabilities`. Phrases that repeat other documents were taken out there and in
   `props.md`, and the note on Chromium is in `effects.md`: 6,925 of 7,000, workflow 87,026 of 87,048. The next key needs the
   scopes of wave 2 first. Engine WASM (brotli q11) 1,383,422 → 1,384,467 B, + 1.0 KB; raw + 8.4 KB.
+
+### P2 Made pictures and blur (rows 3, 4; 2026-12-29)
+
+`effects:[{"type":"blur","radius":4}]` on every layer, vectors too, and `{"type":"backdrop-blur","radius":20}` on boxes; as
+value, token, state, override and in components. A growing `[start, end]` radius is refused until P11.
+
+- **For later recipes.** `paint-vello/src/effects.rs` lists the pictures of a scene: a recipe is a variant of `Recipe` there
+  (how far it reaches) and an arm in `made/make.rs` (how it is drawn). `Shelf::put` takes premultiplied RGBA8 of any kind.
+  `Encoder::under` is what a node paints below its children, also for a picture of what is behind one. An effect type is a row in
+  `scene-input/src/effect_catalog.rs`, a variant in `layout/src/model/effects.rs` and its keys in `Written` there.
+- **Left the contract.** 3 px per standard deviation, not 4: drawing an image adds 0.25 px² of variance, which is taken off the
+  filter. Pictures in pictures are exact at any depth. The solid fills of a bar are in its picture, because two parts that end
+  together at a frame's edge would need a layer as large as the frame: 32 such bars cost 2.5 to 3 ms per whole redraw before, and
+  nothing measurable now. A bar with a gradient or an image as its fill still needs that layer where it ends at the edge. A backdrop
+  ends at the root frame, also when that does not clip. Until its picture is there, a blurred layer is sharp. A backdrop under an opaque
+  fill has no picture.
+- **Accuracy.** Against a Gaussian by definition, at scales 1 to 3 and radii 2 to 60: at most 8/255; `vello_cpu` and `vello_gpu` within
+  1 ‰. 6,000 random designs with effects, with and without `direct`: at most 5/255. Export bands: 2/255 in up to 16 pixels. Images
+  in pictures come from halved copies: without them fine tiles were up to 21/255 off. In Chromium WebGPU, WebGL2 and `vello_cpu`
+  draw the same within 3/255, also after a pan and back and with a new WebGPU device (`npm --prefix web run test:engine-effects`).
+- **Speed** (M3 Pro). `pan_bench --screens 32 --bars plain|blur`, 4K, five rounds in turns, load 5 to 9: panning takes 2.3 ms per frame
+  at best with blurred bars, plain ones or none; a whole redraw at fit 5.2, 5.4 and 4.8, at 100 % 2.3, 3.2 and 2.3. Rounds differ by up
+  to 2 ms. A 390 × 90 bar took 0.4 (radius 40) to 2.3 ms (radius 4) once in WASM, the first picture of a page 7 to 8; measured
+  at 4 px per deviation, so 3 px should be quicker.
+- **Differs in the HTML preview:** a bar inside a bar shows what is behind both on the board, as in Figma, and in CSS only what its
+  parent painted. The preview has no limit of 32.
+- **Bytes.** Engine WASM (brotli q11) 1,384,467 → 1,409,332 B, + 24.9 KB; raw 6,166,191 → 6,270,542 B. The encoder is
+  compiled once per backend now (`Painter::encode`) and effects are read as one record, which saved 11 KB. `effects.md` 3,756 B of 6,000,
+  `capabilities` 5,124 → 5,160, workflow 85,225 → 85,311 of 87,048.

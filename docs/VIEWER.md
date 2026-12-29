@@ -541,6 +541,16 @@ server marks the hashed `.js`/`.wasm` (and their `.br`/`.gz`) `immutable` for a 
 manifest stays `no-store` ([cache policy](VIEWER-CACHE-POLICY.md)). Docker
 builds it in the `engine-wasm` stage. Without the module, `renderer=vello` falls back to Canvas2D.
 
+### Effects
+
+Blurs (`effects`, Task 65) are pictures the engine makes with `vello_cpu` and keeps as textures
+([ARCHITECTURE.md](ARCHITECTURE.md)). `render()` makes those in view for 4 ms at most, one at least;
+`unfinished()` then says whether some are left, and the worker draws again at the next animation frame until
+none is. A board at rest draws nothing. `status().lastRender.unfinished` is the same for tests. Textures are
+deleted when their frame is replaced or released, and a new surface (a lost device, another backend) gets
+pictures of its own. A 390 × 90 px bar takes 0.4 to 2.3 ms in WASM (radius 40 to 4, Apple M3 Pro), the very
+first one after the module loads up to 8.
+
 ### Font and image loading
 
 Task 36 item 4 (`web/src/engine/frameLoader.ts`, `fontFetches.ts`, `fontLookahead.ts`,

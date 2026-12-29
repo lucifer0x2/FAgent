@@ -40,6 +40,23 @@ The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` 
 [docs/VIEWER.md](VIEWER.md), [docs/SERVER.md](SERVER.md#render-backends-render_backend),
 [Task 34](../tasks/34-vello-cpu-export-unify.md).
 
+Blurs (`effects`, [Task 65](../tasks/65-figma-effects.md)) are **pictures made once on the CPU** and
+drawn as images by every backend, since a filter layer would be made anew in every frame. `Prepared`
+lists the pictures a scene needs (`paint-vello/src/effects.rs`) in the order in which they are drawn, so
+that one that shows others comes after them. `Prepared::make` (`made/make.rs`) draws them with
+`vello_cpu` through the same encoder: a layer blur is the node with everything in it, a backdrop what its
+group painted before it, up to the root frame's edge and mirrored there, with the solid fills of the node
+over it: a bar and its backdrop are one image, whose frame needs no layer for its edge. A blur is made at
+3 px for one standard deviation, a few kilobytes that serve every zoom, patch and export band. The host
+keeps them on its `Shelf` (textures, or pixels for `vello_cpu`), gives `make` a time limit per frame, and
+asks for another frame while some are left; until then the effect is left out. An export and a cover make
+all of them first. Pictures go with their `Prepared`: a new revision, a lost device or another backend
+drops them, and what a late font or image changes is made again. Images inside a picture, of nodes and of
+fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone, 512 px at most
+(`Resources::add_copy`). A picture is much smaller than what it shows, so the encoder takes the copy
+halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
+of its mean.
+
 A scene node of kind `vector` keeps its paint in a field of its own (`vector`), and its `fill` is
 transparent: Canvas2D and other code that fills boxes draws nothing for it. Paints are inherited when
 they are drawn, by one helper (`SceneVector::paints`), because an interaction state may replace the
@@ -119,7 +136,8 @@ Choosing:
   ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
   draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
-  only the first (the scene's `stroke`; `extraStrokes` are ignored).
+  only the first (the scene's `stroke`; `extraStrokes` are ignored). Blurs (`effects`, Task 65)
+  are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`.
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
   match"), where a 1–2% difference (text up to ~6.6%) can count. It needs the Node worker,

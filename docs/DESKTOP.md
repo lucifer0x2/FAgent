@@ -216,6 +216,13 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
+- **Blurs** (`effects`) are pictures made on the CPU, once, and kept as textures
+  ([ARCHITECTURE.md](ARCHITECTURE.md)). Before the board is drawn it makes those of the view and of the
+  68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
+  are left; the frame that makes the last one asks for none. A new picture is drawn where it shows, in
+  patches; more than 8 of them, or half the board, is a whole draw. The textures are freed with their
+  frame, tab or project. Frames out of view keep up to 64 MiB of them. An image that is on the
+  GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
   `direct` drawing instead (`crates/paint-vello/src/direct.rs`): a clip cuts each part that reaches
