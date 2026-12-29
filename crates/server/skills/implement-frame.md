@@ -78,6 +78,7 @@ the first frame.
 | `fill` `{type:"linear"\|"radial"}` | `linear-gradient(<angle>deg, …)` / `radial-gradient(… at x% y%, …)`, stops `[position, color]` → `color position%` (premultiplied alpha, as CSS) |
 | `vector` | An SVG file from `export_nodes` (below) |
 | `shadow` layers | `box-shadow`, first layer on top; `inset:true` → `inset` |
+| Any text | The declared font, loaded (`list_fonts` has its `downloadUrl`), at the authored size and line height. Set `-webkit-font-smoothing:antialiased` on the page: without it macOS browsers draw text heavier than FAgent, which draws it in grayscale |
 | `letterSpacing`, `textAlign`, `textTransform` | The CSS properties of those names (letter spacing in px), on the authored text |
 | `textDecoration` | `text-decoration` with `text-decoration-skip-ink:none` |
 | `maxLines` | `textOverflow:"ellipsis"` → `line-clamp`; `clip` → `max-height` with `overflow:hidden` |
@@ -107,12 +108,9 @@ dimensions in each layout, and check both sides of each threshold. Node
 
 ## Text and verification
 
-- Load the declared font and use the authored font size and line height. Read
-  `list_fonts`, `list_styles`, and `list_tokens` when mapping the design system.
 - Keep paragraphs from their full authored source strings and semantic styles/layout.
-  Read `skill://fagent/props.md` and `fagent://capabilities` before choosing
-  an approximation; cache static capabilities by fingerprint/pipeline version.
-  For character/line layers, read source and notes, grouping and intent first.
+  Read `skill://fagent/props.md` and `fagent://capabilities` before choosing an
+  approximation. For character/line layers, read source and notes, grouping and intent first.
   Measured positions alone do not require hundreds of positioned spans. Preserve
   intentional lettering/animation; do not automatically merge art. If spaces/order
   or source are missing, report the limitation instead of inventing copy.
@@ -122,13 +120,12 @@ dimensions in each layout, and check both sides of each threshold. Node
   y is its alphabetic baseline (half-leading included), its width is rounded up to
   1/64 px and its text is the transformed display text. Glyph diagnostics prove that the
   font maps the characters, not how they are shaped.
-- Render at the same revision, viewport, theme and state; compare `render_frame`
-  pixels with `inspect_layout` bounds/text lines for that scene key (paged;
-  `fields:["bounds"]` is smallest). Wait for a job with
-  `render_frame {projectId, jobId, waitMs}` (up to 10000), not a tight poll. Check declared
-  stacks at a second viewport; they alone do not promise that every width fits.
-  `get_design_context` with `viewports` (up to four) and `waitMs` returns the bounds at
-  those sizes in one read; repeat it while `computed.status` is pending.
+- Render at the same revision, viewport, theme, state and pixel ratio: a browser
+  screenshot at 2x compares only with a render or export at `scale:2`. Compare
+  `render_frame` pixels with `inspect_layout` bounds/text lines for that scene key (paged;
+  `fields:["bounds"]` is smallest). Check declared stacks at a second viewport; they alone
+  do not promise that every width fits. `get_design_context` with `viewports` (up to four)
+  and `waitMs` returns the bounds at those sizes in one read.
 - Check horizontal overflow and wrapping; ask about behavior the authored rules cannot
   express.
 - Declared motion is `props.animations`; `get_design_context` summarizes tracks
@@ -156,8 +153,8 @@ dimensions in each layout, and check both sides of each threshold. Node
   `EMPTY_BOUNDS`.
   Prefer `[{"format":"svg"}]` for icons (a `vector`), logos and shapes: one self-contained
   vector file. Text in SVG is not outlined (`SVG_TEXT_NOT_OUTLINED`);
-  production export embeds the used font bytes. Compare the actual job diagnostics
-  and capabilities. Use semantic text for UI labels and PNG when a raster reference is needed.
+  production export embeds the used font bytes. Check the file's diagnostics, and take PNG
+  when you need a raster reference.
 - Navigation is declared: `get_design_context.navigation` lists `out` links (from
   nodes in the frame), `in` links (from other screens) and `flowStart` (the
   initial route of that flow). `navigate` → the route built from frame `to`;
