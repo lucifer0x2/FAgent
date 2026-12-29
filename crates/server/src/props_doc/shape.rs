@@ -24,7 +24,8 @@ Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. Where an edge has no room fo
 In code: `RoundedRectangle(cornerRadius: 24, style: .continuous)` \
 in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
 browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
-superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1.\n\n";
+superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1. That is where the smoothing has its \
+room; with less it goes toward plain `border-radius`, which is what a pill takes.\n\n";
 
 /// The limits are those of `validate/stroke.rs` and `validate/vector.rs`.
 const DASHES: &str = "\
