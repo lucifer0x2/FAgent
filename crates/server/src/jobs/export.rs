@@ -3,6 +3,7 @@
 //! metadata, never the scene; `record` moves their bytes to the export store (`export_store`).
 use super::{export_svg, export_svg::AssetSource, painter::Painter, png::Painted, subtree, Entry};
 use crate::error::{ApiError, Result};
+use crate::vector_diagnostics;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -164,8 +165,13 @@ async fn png_file(
     let mut meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
     if let Painter::Chromium(_) = painter {
         let root = scene["nodes"][0]["id"].as_str().unwrap_or_default();
-        if let Some(missing) = crate::vector_diagnostics::not_drawn(scene, root) {
-            meta["diagnostics"] = json!([missing]);
+        let properties = vector_diagnostics::properties_not_drawn(scene, root);
+        let mut told: Vec<String> = vector_diagnostics::not_drawn(scene, root)
+            .into_iter()
+            .collect();
+        told.extend(properties.into_iter().map(|(_, line)| line));
+        if !told.is_empty() {
+            meta["diagnostics"] = json!(told);
         }
     }
     Ok(StoredFile {

@@ -340,7 +340,8 @@ Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-R
 Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
 the HTML preview uses CSS `border-style: dashed` for one pair of lengths, and a path for
-longer patterns, caps and offsets (Task 65). A stroke list (Task 55) reaches the scene as
+longer patterns, caps and offsets, which Canvas2D reports as `CANVAS_NOT_DRAWN` (Task 65), like
+round corners in place of smoothed ones. A stroke list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
 
@@ -351,8 +352,9 @@ faded out by `opacity:0` are left out, a board is counted as a whole) and says `
 by the Canvas2D fallback`. Like the notice of a renderer fallback, it shows in the notice bar even
 when the bar is switched off (`web/src/app/viewerNotice.ts`): beside the fallback's notice when
 both apply, and in front of missing resources and other diagnostics when the bar is on. The note
-that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`) is not repeated here or
-in the preview.
+that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`, and `CANVAS_NOT_DRAWN`) is not repeated here or
+in the preview. Of boxes the viewer itself says, when the bar is on,
+`CANVAS_NOT_DRAWN: boxes are without cornerSmoothing (2), stroke (1) in the Canvas2D fallback`.
 
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
 same). `?renderer=canvas2d` (or `localStorage["fagent.renderer"] = "canvas2d"`) keeps Canvas2D,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sceneModule } from "./scene-module.mjs";
 
-const { undrawnVectors } = await sceneModule("undrawnVectors");
+const { undrawnProperties, undrawnVectors } = await sceneModule("undrawnVectors");
 const { viewerNotice } = await sceneModule("../app/viewerNotice");
 
 const scene = (...kinds) => ({
@@ -51,6 +51,27 @@ test("what is faded out is not missed, as in the server's note about its PNG", (
   ]);
 });
 
+test("what boxes lack is counted by property over all scenes", () => {
+  const box = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, radius: 8, ...more });
+  const plain = { width: [1, 1, 1, 1], align: "inside", dash: [4, 2] };
+  const none = [undefined, scene("vector"), { nodes: [box("a", {}), box("b", { stroke: plain })] }];
+  assert.deepEqual(undrawnProperties(none), []);
+  const one = {
+    nodes: [
+      box("a", { cornerSmoothing: 0.6, stroke: plain }),
+      box("b", { cornerSmoothing: 1, stroke: { ...plain, cap: "round" } }),
+      box("c", { stroke: { ...plain, dashes: [4, 2, 1, 2] } }),
+      box("d", { cornerSmoothing: 1, hidden: true }),
+      box("e", { cornerSmoothing: 1, opacity: 0 }),
+    ],
+  };
+  const other = { nodes: [box("f", { stroke: { ...plain, dashOffset: 3 } })] };
+  assert.deepEqual(undrawnProperties([one, other]), [
+    "CANVAS_NOT_DRAWN: boxes are without cornerSmoothing (2), stroke (3) in the Canvas2D fallback",
+  ]);
+  assert.deepEqual(undrawnVectors([one, other]), []);
+});
+
 test("a scene is counted once, however often a board publishes", () => {
   let reads = 0;
   const counted = {
@@ -61,6 +82,7 @@ test("a scene is counted once, however often a board publishes", () => {
   };
   undrawnVectors([counted]);
   undrawnVectors([counted, scene("vector")]);
+  undrawnProperties([counted]);
   assert.equal(reads, 1);
 });
 

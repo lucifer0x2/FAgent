@@ -40,7 +40,10 @@ const node = (n, origin) => {
   }
   const lines = p.text === undefined ? []
     : [{ text: p.text, x: 0, y: p.fontSize, width: p.text.length * 10 }];
-  return { ...placed, bounds: { x, y, width: p.width, height: p.height }, lines };
+  const four = (value) => [value, value, value, value];
+  return { ...placed, bounds: { x, y, width: p.width, height: p.height }, lines,
+    radius: p.radius ?? 0, ...(p.cornerSmoothing && { cornerSmoothing: p.cornerSmoothing }),
+    ...(p.stroke && { stroke: { ...p.stroke, color: four(p.stroke.color), width: four(p.stroke.width) } }) };
 };
 const compute = (input) => {
   const at = new Map();

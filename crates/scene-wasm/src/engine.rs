@@ -164,6 +164,8 @@ impl SceneEngine {
         };
         let mut scene = serde_json::to_value(self.compute_input(input)?)?;
         scene_diagnostics::append(&mut scene, &intentional);
+        // The page draws this one with Canvas2D; the Vello engine takes the typed scene.
+        scene_diagnostics::report_canvas(&mut scene);
         Ok(serde_json::to_string(&scene)?)
     }
 }

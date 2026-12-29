@@ -162,9 +162,8 @@ fn vectors_are_reported_for_the_picture_that_shows_them() {
             "VECTOR_OUTSIDE_VIEW_BOX node=star the path covers 120,-840,720,720"
         )],
     );
-    let codes =
-        |scene: &Value, root: &str| -> Vec<(String, String)> { warnings(scene, root, &[]).found };
-    let pair = |code: &str, node: &str| (code.to_owned(), node.to_owned());
+    let codes = |scene: &Value, root: &str| warnings(scene, root, &[]).found;
+    let pair = |code: &str, node: &str| [code, node, ""].map(str::to_owned);
     let outside = pair("VECTOR_OUTSIDE_VIEW_BOX", "star");
     assert_eq!(codes(&scene, "card"), std::slice::from_ref(&outside));
     assert!(codes(&scene, "bar").is_empty());
@@ -210,4 +209,60 @@ fn missing_vectors_are_listed_past_other_warnings() {
     let two = listed(&[picture("a", LISTED), picture("b", LISTED)]);
     assert_eq!((two.len(), two.last()), (LISTED, Some(&undrawn)), "{two:?}");
     assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
+}
+
+/// One node may lack several properties, in one picture and in the next.
+#[test]
+fn each_missing_property_of_a_node_is_told() {
+    let mut boxed = frame("a", Some("frame"));
+    boxed["cornerSmoothing"] = json!(0.6);
+    boxed["stroke"] = json!({"dash":[0.01, 8],"cap":"round"});
+    let mut scene = scene(vec![frame("frame", None), boxed], vec![]);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    let of = |root: &str| warnings(&scene, root, &[]);
+    let (frame, alone) = (of("frame"), of("a"));
+    let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
+    assert_eq!(shown["total"], 2, "{shown}");
+    let items = shown["items"].as_array().unwrap().iter();
+    let properties: Vec<_> = items.map(|item| &item["property"]).collect();
+    assert_eq!(properties, ["cornerSmoothing", "stroke"], "{shown}");
+}
+
+/// What Canvas2D leaves out of boxes is told like a missing vector, beside one.
+#[test]
+fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
+    let smooth = |id: &str, parent: &str| {
+        let mut boxed = frame(id, Some(parent));
+        boxed["cornerSmoothing"] = json!(0.6);
+        boxed
+    };
+    let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
+    nodes.extend([smooth("a", "frame"), smooth("b", "card")]);
+    nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));
+    let outside: Vec<_> = (0..LISTED)
+        .map(|i| {
+            let id = format!("v{i}");
+            nodes.push(json!({"id":id,"parentId":"card","kind":"vector","opacity":1}));
+            json!(format!("VECTOR_OUTSIDE_VIEW_BOX node={id} the path"))
+        })
+        .collect();
+    let mut scene = scene(nodes, outside);
+    let codes = |scene: &Value, root: &str| -> Vec<String> {
+        let shown = report(vec![(root, Some(&warnings(scene, root, &[])))]);
+        let items = shown["items"].as_array().unwrap().iter();
+        items
+            .map(|item| format!("{} {}", item["code"], item["nodeId"]).replace('"', ""))
+            .collect()
+    };
+    // The scene of a `vello` server says nothing about it.
+    assert!(codes(&scene, "a").is_empty());
+    crate::vector_diagnostics::append(&mut scene, None);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    assert_eq!(codes(&scene, "a"), ["CANVAS_NOT_DRAWN a"]);
+    // Both are listed, whatever else there is.
+    let card = codes(&scene, "card");
+    assert_eq!(card.len(), LISTED, "{card:?}");
+    for code in ["CANVAS_NOT_DRAWN b", "VECTOR_NOT_DRAWN v"] {
+        assert!(card.contains(&code.to_owned()), "{card:?}");
+    }
 }

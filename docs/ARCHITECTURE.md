@@ -138,7 +138,8 @@ Choosing:
   drawn in row bands and streamed into the PNG
   ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
-  draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
+  draws them solid, and says so (`CANVAS_NOT_DRAWN`) of more than one pair, a cap or an offset, as of smoothed
+  corners, which it draws round. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
   only the first (the scene's `stroke`; `extraStrokes` are ignored).
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
