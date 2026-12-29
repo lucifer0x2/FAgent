@@ -24,3 +24,8 @@ serde_json = "=1.0.154"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 moxcms = { version = "=0.8.1", default-features = false, features = ["lut"] }
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
+
+# The fork that the product's export is built with (vendor/README.md): the patch of the root
+# manifest does not reach this workspace.
+[patch.crates-io]
+vello_common = { path = "../../vendor/vello_common" }

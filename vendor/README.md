@@ -1,6 +1,7 @@
 # Vendored crates
 
-`[patch.crates-io]` in the workspace's `Cargo.toml` replaces the published crates with these.
+`[patch.crates-io]` in the workspace's `Cargo.toml` replaces the published crates with these. A
+workspace of its own that builds one of our crates needs that as well (`spikes/native-icc-parity`).
 
 ## `vello_gpu`
 
@@ -84,5 +85,5 @@ shapes with `vello_cpu` and `vello_gpu`. `cargo test --release -p vello_common@0
 **License.** Its MIT notice is the one of `vello_gpu`, which goes with the web viewer's module (above).
 `web/tests/engine-package.test.mjs` fails if they ever differ.
 
-**Drop.** With 0.5.0 of all Vello crates: remove the directory and its line in `Cargo.toml`, and keep
-the test.
+**Drop.** With 0.5.0 of all Vello crates: remove the directory and its lines in `Cargo.toml` and
+`spikes/native-icc-parity/Cargo.toml`, and keep the test.
