@@ -33,6 +33,7 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod text_path;
 mod typeface;
 mod vector;
 

@@ -12,10 +12,10 @@ use vello_common::peniko::Color;
 
 /// What casts them.
 pub(crate) trait Cast {
-    /// Fills all of it with `color`. `camera` places scene px.
-    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color);
+    /// Fills all of it with `color`. `camera` places scene px. Returns the number of layers that took.
+    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) -> usize;
 
-    /// Whether parts of it may lie on one another.
+    /// Whether parts of it may lie on one another where [`Cast::fill`] does it.
     fn overlaps(&self) -> bool;
 
     /// The same as lines, moved by `by`, scene px.
@@ -57,17 +57,15 @@ pub(crate) fn paint<P: Painter, C: Cast>(
             sigma if sigma > 0.0 => {
                 p.set_transform(how.camera);
                 p.push_faint_filter_layer(blur(sigma), strength);
-                cast.fill(p, camera, opaque);
+                layers += 1 + cast.fill(p, camera, opaque);
                 p.pop_layer();
-                layers += 1;
             }
             _ if cast.overlaps() && strength < 1.0 => {
                 p.push_opacity_layer(strength);
-                cast.fill(p, camera, opaque);
+                layers += 1 + cast.fill(p, camera, opaque);
                 p.pop_layer();
-                layers += 1;
             }
-            _ => cast.fill(p, camera, color),
+            _ => layers += cast.fill(p, camera, color),
         }
     }
     p.set_transform(how.camera);

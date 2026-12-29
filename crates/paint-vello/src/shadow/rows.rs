@@ -4,6 +4,7 @@
 //! each a gradient from value to value.
 use crate::color;
 use crate::painter::Painter;
+use fagent_vector::{join::combine, Op};
 use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect};
 use vello_common::peniko::{Color, Gradient};
 
@@ -71,6 +72,8 @@ pub(crate) struct Filled {
     lines: Vec<(Point, Point)>,
     area: Rect,
     even_odd: bool,
+    /// With what those before it cover.
+    op: Op,
 }
 
 impl Filled {
@@ -101,7 +104,12 @@ impl Filled {
             lines,
             area: area?,
             even_odd,
+            op: Op::Union,
         })
+    }
+
+    pub fn joined(self, op: Op) -> Self {
+        Self { op, ..self }
     }
 }
 
@@ -170,6 +178,17 @@ impl Grid {
     }
 }
 
+/// `spans` in order, those that overlap as one.
+fn as_one(mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    spans.dedup_by(|next, kept| {
+        let meet = next.0 <= kept.1;
+        kept.1 = if meet { kept.1.max(next.1) } else { kept.1 };
+        meet
+    });
+    spans
+}
+
 /// The covered part of each cell: `size` columns and rows of `step`, the first with its middle at
 /// `first` steps.
 fn coverage(
@@ -189,6 +208,10 @@ fn coverage(
     let line = |y: f64| ((y - y0) / apart - 0.5).ceil().clamp(0.0, count as f64) as usize;
     let mut crossings: Vec<(usize, f64, i32)> = Vec::new();
     for shape in shapes {
+        let before = match shape.op {
+            Op::Union => None,
+            _ => Some(std::mem::replace(&mut spans, vec![Vec::new(); count])),
+        };
         crossings.clear();
         for &(a, b) in &shape.lines {
             let (upper, lower, turn) = if a.y < b.y { (a, b, 1) } else { (b, a, -1) };
@@ -210,6 +233,8 @@ fn coverage(
                 spans[pair[0].0].push((pair[0].1, pair[1].1));
             }
         }
+        let rows = spans.iter_mut().zip(before.into_iter().flatten());
+        rows.for_each(|(own, before)| *own = combine(&as_one(before), own, shape.op));
     }
     let mut cells = vec![0.0; columns * rows];
     for (i, spans) in spans.iter_mut().enumerate() {

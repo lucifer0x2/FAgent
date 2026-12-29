@@ -39,7 +39,7 @@ pub enum StrokeJoin {
 }
 
 /// What an entry does with what those before it cover ([`fagent_vector::join`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PathOp {
     #[default]

@@ -336,6 +336,8 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
     match n.kind.as_str() {
         "text" => {
             let size = f64::from(n.font_size);
+            let along = n.text_path.as_deref();
+            let along = along.map(|path| 0.55 * size * crate::text_path::shown(n, path));
             let bars: f64 = n
                 .lines
                 .iter()
@@ -346,6 +348,7 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
                     area(bar.intersect(r))
                 })
                 .sum();
+            let bars = along.map_or(bars, |bars| bars.min(total));
             if let Some(ink) = crate::text::mean(c) {
                 p = over(p, premul(ink.multiply_alpha(0.4)), bars / total);
             }
