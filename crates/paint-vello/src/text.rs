@@ -4,11 +4,15 @@
 //!
 //! The scene has the baselines of a 1x screen. A picture of a larger scale can have them where a
 //! browser puts them on such a screen ([`Placement::on_screen`]).
-use crate::color;
+use crate::decoration;
+use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
 use crate::resources::Font;
-use fagent_layout::SceneNode;
+use crate::typeface::Setting;
+use crate::{color, geometry};
+use fagent_layout::{SceneNode, TextLine};
 use fagent_text::LineExtents;
+use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect, Vec2};
 use vello_common::peniko::Color;
 
@@ -19,7 +23,7 @@ pub(crate) const FARTHEST: f64 = 2.5;
 
 /// Where the lines of a text go.
 #[derive(Clone, Copy, Debug)]
-struct Placement {
+pub(crate) struct Placement {
     /// Device px per CSS px.
     scale: f64,
     /// Added to a baseline of the scene, device px.
@@ -30,11 +34,17 @@ struct Placement {
 
 impl Placement {
     /// As the scene has them.
-    const SCENE: Self = Self {
+    pub const SCENE: Self = Self {
         scale: 1.0,
         shift: 0.0,
         whole: false,
     };
+
+    /// With `screen`, lines are where a browser has them on a screen of that scale, which has to be
+    /// the camera's.
+    fn of(n: &SceneNode, line: &LineExtents, screen: Option<f64>) -> Self {
+        screen.map_or(Self::SCENE, |scale| Self::on_screen(n, line, scale))
+    }
 
     /// As a browser has them on a screen of `scale`: laid out in device px, see
     /// [`LineExtents::baseline`], and then every baseline on a whole one, the upper half up to the
@@ -57,7 +67,7 @@ impl Placement {
     }
 
     /// The top of its underline or strike-through, `offset` under the baseline.
-    fn rule(&self, y: f64, offset: f64) -> f64 {
+    pub fn rule(&self, y: f64, offset: f64) -> f64 {
         self.round(y * self.scale + self.shift + offset * self.scale)
     }
 
@@ -69,33 +79,62 @@ impl Placement {
     }
 }
 
-/// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed. With `screen`, lines
-/// are where a browser has them on a screen of that scale, which has to be the camera's.
+/// That of text node `n`; the scene's where `font` has no such size.
+fn placement(n: &SceneNode, font: &mut Font, screen: Option<f64>) -> Placement {
+    let set = font.setting(n);
+    let size = screen.and_then(|_| font.size(set));
+    size.map_or(Placement::SCENE, |size| {
+        Placement::of(n, &size.line, screen)
+    })
+}
+
+/// How and where a text is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawing {
+    pub alpha: f32,
+    pub camera: Affine,
+    /// The scale of the screen whose baselines it gets, if not those of the scene.
+    pub screen: Option<f64>,
+}
+
+/// Returns the number of glyphs drawn. `fill` is `n.fill.as_solid()` parsed.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     fill: Option<Color>,
     font: &mut Font,
-    alpha: f32,
-    camera: Affine,
-    screen: Option<f64>,
+    drawing: Drawing,
 ) -> usize {
-    let Some(c) = color::solid_color(fill, alpha) else {
+    let placement = placement(n, font, drawing.screen);
+    decoration::paint_own(p, n, placement, true, drawing);
+    let drawn = plain(p, n, fill, font, drawing);
+    decoration::paint_own(p, n, placement, false, drawing);
+    drawn
+}
+
+/// The glyphs, and what is painted like them. `fill` is their color.
+fn plain<P: Painter>(
+    p: &mut P,
+    n: &SceneNode,
+    fill: Option<Color>,
+    font: &mut Font,
+    drawing: Drawing,
+) -> usize {
+    let camera = drawing.camera;
+    let Some(c) = color::solid_color(fill, drawing.alpha) else {
         return 0;
     };
-    let Some(size) = font.size(n.font_size) else {
+    let set = font.setting(n);
+    let Some(size) = font.size(set) else {
         return 0;
     };
     p.set_paint(c.into());
-    let placement = screen.map_or(Placement::SCENE, |scale| {
-        Placement::on_screen(n, &size.line, scale)
-    });
-    let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
+    let placement = Placement::of(n, &size.line, drawing.screen);
+    let decorated = decoration::is_like_text(n);
     let mut drawn = 0;
     for l in &n.lines {
-        let (lx, ly) = (bx + f64::from(l.x), by + f64::from(l.y));
-        let origin = (lx, placement.glyphs(ly));
-        if let Some(run) = font.run(&l.text, n.font_size, n.letter_spacing) {
+        let origin = origin(n, l, placement);
+        if let Some(run) = font.run(&l.text, set) {
             let line = GlyphRun {
                 font: &font.data,
                 size: n.font_size,
@@ -106,41 +145,71 @@ pub(crate) fn paint<P: Painter>(
             if p.fill_glyphs(&line) {
                 drawn += run.glyphs.len();
             } else {
-                let outlines = font.outlines(&run, n.font_size);
+                let outlines = font.outlines(&run, set);
                 p.fill_outlines(outlines, camera, origin, size.scale);
                 drawn += outlines.len();
             }
         }
-        if let Some(d) = &n.decoration {
+        if decorated {
             p.set_transform(camera);
-            let y = placement.rule(ly, f64::from(d.offset));
-            p.fill_rect(&Rect::new(
-                lx,
-                y,
-                lx + f64::from(l.width),
-                y + f64::from(d.thickness),
-            ));
+            decoration::fill(p, decoration::of_line(n, l, placement));
         }
     }
     p.set_transform(camera);
     drawn
 }
 
+/// Where the scene has the beginning of a line's baseline.
+pub(crate) fn baseline(n: &SceneNode, l: &TextLine) -> (f64, f64) {
+    let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
+    (bx + f64::from(l.x), by + f64::from(l.y))
+}
+
+/// Where the glyphs of a line begin, scene px.
+fn origin(n: &SceneNode, l: &TextLine, placement: Placement) -> (f64, f64) {
+    let (x, y) = baseline(n, l);
+    (x, placement.glyphs(y))
+}
+
+/// Outlines and the origin of their line.
+type Line = (Arc<Outlines>, (f64, f64));
+
+/// The glyphs of line `l` of `n`.
+fn line(
+    n: &SceneNode,
+    l: &TextLine,
+    font: &mut Font,
+    set: Setting,
+    placement: Placement,
+) -> Option<Line> {
+    let run = font.run(&l.text, set)?;
+    let outlines = font.outlines(&run, set).clone();
+    Some((outlines, origin(n, l, placement)))
+}
+
+/// The glyphs of every line of `n` where the scene has them, and CSS px for one font unit.
+pub(crate) fn outlines(n: &SceneNode, font: &mut Font) -> (Vec<Line>, f64) {
+    let set = font.setting(n);
+    let Some(size) = font.size(set) else {
+        return (Vec::new(), 0.0);
+    };
+    let lines = n.lines.iter();
+    let lines = lines.filter_map(|l| line(n, l, font, set, Placement::SCENE));
+    (lines.collect(), size.scale)
+}
+
 /// Everything [`paint`] covers without a `screen`, scene px.
 pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
-    let (bx, by) = (f64::from(n.bounds.x), f64::from(n.bounds.y));
+    let set = font.setting(n);
     let lines = n.lines.iter().filter_map(|l| {
-        let origin = Vec2::new(bx + f64::from(l.x), by + f64::from(l.y));
-        let ink = font.ink(&l.text, n.font_size, n.letter_spacing);
-        let rule = n.decoration.as_ref().map(|d| {
-            // `paint` rounds the offset by half a px at most.
-            let y = f64::from(d.offset) - 1.0;
-            Rect::new(0.0, y, f64::from(l.width), y + f64::from(d.thickness) + 2.0)
-        });
+        let at = baseline(n, l);
+        let ink = font.ink(&l.text, set);
+        let rule = n.decoration.as_ref().map(|d| decoration::extent(d, l));
         let both = ink.into_iter().chain(rule).reduce(|a, b| a.union(b))?;
-        Some(both + origin)
+        Some(both + Vec2::from(at))
     });
-    let none = Rect::from_origin_size((bx, by), (0.0, 0.0));
+    let bounds = geometry::rect(&n.bounds);
+    let none = Rect::from_origin_size(bounds.origin(), (0.0, 0.0));
     lines.reduce(|a, b| a.union(b)).unwrap_or(none)
 }
 

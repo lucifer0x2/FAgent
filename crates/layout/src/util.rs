@@ -81,6 +81,10 @@ pub(crate) fn request(
             .text_overflow
             .clone()
             .filter(|o| o == "ellipsis" && node.props.max_lines.is_some()),
+        font_features: node.props.font_features.clone().unwrap_or_default(),
+        font_variations: node.props.font_variations.clone().unwrap_or_default(),
+        ink_band: (node.props.text_decoration.as_ref())
+            .and_then(|d| d.ink_band(node.props.font_size.unwrap_or(16.0))),
     };
     r.key = hash(&(RENDERER_VERSION, &r));
     Ok(r)

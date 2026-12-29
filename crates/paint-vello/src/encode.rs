@@ -395,8 +395,12 @@ impl Encoder<'_> {
                     self.stats.greeked += text::greek(p, n, c.fill, alpha);
                 }
                 Some(font) => {
-                    let (camera, screen) = (self.camera, self.screen);
-                    self.stats.glyphs += text::paint(p, n, c.fill, font, alpha, camera, screen);
+                    let drawing = text::Drawing {
+                        alpha,
+                        camera: self.camera,
+                        screen: self.screen,
+                    };
+                    self.stats.glyphs += text::paint(p, n, c.fill, font, drawing);
                 }
                 None => self.placeholder(p, n, alpha),
             },

@@ -250,9 +250,10 @@ fn check_text(
         let Some(font) = n.font_id.as_ref().and_then(|id| paint.fonts.get_mut(id)) else {
             continue; // a placeholder (non-strict) or already a readiness failure
         };
+        let set = font.setting(n);
         for line in &n.lines {
             options.check()?;
-            font.check_line(&line.text, n.font_size, n.letter_spacing)
+            font.check_line(&line.text, set)
                 .map_err(|(code, message)| RenderError::new(code, message))?;
         }
     }

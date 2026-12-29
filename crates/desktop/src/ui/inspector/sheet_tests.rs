@@ -132,6 +132,59 @@ fn every_authored_property_has_a_place() {
 }
 
 #[test]
+fn how_a_text_is_set_reads_in_words_and_copies_as_css() {
+    let props = json!({"text":"1,204","fontId":"f","fontSize":14,"lineHeight":20,
+        "fontFeatures":{"aalt":2,"liga":0,"tnum":1},"fontVariations":{"wdth":{"tokenId":"narrow"}},
+        "textDecoration":{"line":"line-through","style":"wavy","color":"#ff000080","thickness":1.5,
+            "skipInk":false}});
+    let document = |props: Value| {
+        fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+            "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+                {"id":"t","parentId":"home","sortKey":0,"kind":"text","props":props}],
+            "tokens":[{"id":"narrow","name":"Narrow","type":"number","value":85}],
+            "styles":[],"assets":[],"fonts":[{"id":"f","family":"Lato","weight":400,"style":"normal"}]}))
+    };
+    let read = |props: Value| sheet(&document(props), "t", &default).unwrap();
+    let shown = read(props.clone());
+    assert_eq!(
+        section(&shown, "Text")[5..],
+        [
+            "Features=aalt 2, liga off, tnum",
+            "Axes=wdth Narrow",
+            "Decoration=Line through",
+            "Line style=Wavy",
+            "Line color=#FF0000 50%",
+            "Thickness=1.5 px",
+            "Skip ink=Off"
+        ]
+    );
+    let rows = &shown
+        .sections
+        .iter()
+        .find(|s| s.title == "Text")
+        .unwrap()
+        .rows;
+    let copied = |label: &str| {
+        let value = rows.iter().find_map(|row| match row {
+            Row::Value { label: own, value } if own == label => Some(value.copied()),
+            _ => None,
+        });
+        value.unwrap().to_owned()
+    };
+    assert_eq!(copied("Features"), r#""aalt" 2, "liga" 0, "tnum" 1"#);
+    assert_eq!(copied("Axes"), r#""wdth" 85"#);
+    assert!(shown.more.is_empty());
+
+    let mut other = props;
+    other["textDecoration"] = json!("underline");
+    let rows = section(&read(other.clone()), "Text");
+    assert_eq!(rows.last().unwrap(), "Decoration=Underline");
+    // What this version does not know is shown as it was written.
+    other["textDecoration"] = json!({"line":"underline","glow":1});
+    assert_eq!(read(other).more.len(), 1);
+}
+
+#[test]
 fn a_value_no_section_understands_stays_reachable() {
     let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[
         {"id":"odd","parentId":null,"sortKey":0,"kind":"rectangle",

@@ -1,15 +1,22 @@
 use serde::{Deserialize, Serialize};
+mod decoration;
 mod fill;
 mod layout;
 mod shadow;
 mod stroke;
 mod text;
 mod vector;
+pub use decoration::{
+    DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
+};
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
 pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
-pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
+pub use text::{
+    MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
+    Tags, TextLine, valid_tag,
+};
 pub use vector::{
     FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
     VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
@@ -42,6 +49,9 @@ fn normal() -> String {
 }
 fn default_theme() -> String {
     "default".into()
+}
+fn no_tags<T>(tags: &Option<impl std::borrow::Borrow<Tags<T>>>) -> bool {
+    tags.as_ref().is_none_or(|tags| tags.borrow().is_empty())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,12 +93,16 @@ pub struct Props {
     pub text_wrap: Option<String>,
     pub letter_spacing: Option<f32>,
     pub text_align: Option<String>,
-    pub text_decoration: Option<String>,
+    pub text_decoration: Option<TextDecoration>,
     pub text_transform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_overflow: Option<String>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_features: Option<Tags<u16>>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_variations: Option<Tags<f32>>,
     pub fill: Option<Paint>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,
@@ -162,8 +176,14 @@ pub struct SceneNode {
     pub line_height: f32,
     #[serde(default)]
     pub letter_spacing: f32,
+    /// This and `fontVariations`: Vello, SVG and the HTML preview only. Omitted when empty.
+    /// Boxed like the decoration: few texts have them, and walks over a scene pay for its size.
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_features: Option<Box<Tags<u16>>>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_variations: Option<Box<Tags<f32>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decoration: Option<SceneDecoration>,
+    pub decoration: Option<Box<SceneDecoration>>,
     pub fill: Paint,
     pub asset_id: Option<String>,
     pub fit: String,

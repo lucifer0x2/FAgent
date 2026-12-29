@@ -25,6 +25,18 @@ function element<K extends keyof SVGElementTagNameMap>(
   return created;
 }
 
+export interface Markup {
+  tag: "rect" | "path";
+  attributes: Record<string, string | number>;
+  children?: Markup[];
+}
+
+export function draw({ tag, attributes, children = [] }: Markup): SVGElement {
+  const created = element(tag, attributes);
+  created.append(...children.map(draw));
+  return created;
+}
+
 function gradient(id: string, { tag, attributes, stops }: GradientMarkup) {
   const created = element(tag, { id, ...attributes });
   for (const [offset, color] of stops)

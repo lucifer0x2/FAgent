@@ -10,10 +10,11 @@ use crate::missing::is_missing;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::vector::Vector;
-use crate::{color, geometry, image, lod, shadow, stroke, text};
+use crate::{color, decoration, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::BTreeSet;
 use vello_common::kurbo::Rect;
+use vello_common::peniko::Color;
 
 /// The side of a device pixel, with a quarter for the renderer's own tolerance.
 const PIXEL: f64 = 1.25;
@@ -180,21 +181,29 @@ impl Walk<'_> {
     /// texts that are not drawn.
     fn text(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
-        let fill = self.prepared.cached(i, n).get().fill;
-        let alpha = alpha * f64::from(fill.map_or(0.0, color::alpha));
-        if alpha <= 0.0 {
+        let shown = |color: Option<Color>| {
+            let alpha = alpha * f64::from(color.map_or(0.0, color::alpha));
+            Some(alpha).filter(|alpha| *alpha > 0.0)
+        };
+        let fill = shown(self.prepared.cached(i, n).get().fill);
+        let under = match decoration::own_color(n) {
+            Some(own) => shown(Some(own)),
+            None => fill.filter(|_| n.decoration.is_some()),
+        };
+        // Glyphs and underlines. The walk comes by thousands of texts: no list.
+        let mut looks = [fill, under];
+        let Some(first) = fill.or(under) else {
             return;
-        }
+        };
         let mut area = ink(n);
         if self.work.is_over() {
             // Every clip keeps its layer.
-            parts.push(Part::solid(area, alpha));
+            parts.push(Part::solid(area, first));
             return;
         }
         let room = room(n);
         let font = n.font_id.as_ref();
         let font = font.and_then(|id| self.resources.fonts.get_mut(id));
-        let mut lines = 1 + usize::from(n.decoration.is_some());
         if let Some(font) = font.filter(|_| !self.around.iter().all(|clip| clip.holds(room))) {
             let glyphs = n.lines.iter().map(|line| line.text.len()).sum::<usize>();
             // Shaping, if it was not drawn yet.
@@ -212,14 +221,16 @@ impl Walk<'_> {
                 self.work.ask();
                 let (pixel, work) = (self.pixel, &mut self.work);
                 // One part in its layer.
-                self.apart[i] = lines > 1
+                self.apart[i] = looks.iter().flatten().count() > 1
                     || glyphs::meet_at_an_edge(n, font, &cut, pixel, work).unwrap_or(true);
                 if self.apart[i] {
-                    lines = 1;
+                    let most = looks.iter().flatten().fold(0.0, |most, own| own.max(most));
+                    looks = [Some(most), None];
                 }
             }
         }
-        parts.extend(std::iter::repeat_n(Part::solid(area, alpha), lines));
+        let looks = looks.into_iter().flatten();
+        parts.extend(looks.map(|alpha| Part::solid(area, alpha)));
     }
 
     /// What vector `i` draws: each fill and stroke for itself, or all of them as one part in a layer

@@ -4,6 +4,12 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["gaps"]
+# Room for ink in underlines (`skipInk`) needs outlines: 78 KB of WASM (brotli) that a painter
+# without them does without. A measurer without it says so, and the scene then has a diagnostic.
+gaps = []
+
 [dependencies]
 fagent-layout = { path = "../layout" }
 harfrust = "=0.15.0"

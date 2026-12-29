@@ -188,11 +188,37 @@ fn decorations_move_with_the_glyphs() {
         ("underline", 1.0, [39..41, 75..77]),
         ("line-through", -6.083_333, [25..27, 61..63]),
     ] {
-        let decoration = json!({"line":line,"offset":offset,"thickness":1});
-        let nodes = vec![text(4.0, json!({"decoration":decoration}))];
-        let raster = export(nodes, 2.0);
-        // Right of the letters.
-        assert_eq!(rows(&raster, 2.0, 40.0..60.0), expected, "{line}");
+        // Painted like the text and in a color of its own.
+        for look in [json!({}), json!({"color":"#ff0000"})] {
+            let mut decoration = json!({"line":line,"offset":offset,"thickness":1});
+            let look = look.as_object().unwrap().clone();
+            decoration.as_object_mut().unwrap().extend(look);
+            let nodes = vec![text(4.0, json!({"decoration":decoration}))];
+            let raster = export(nodes, 2.0);
+            // Right of the letters.
+            assert_eq!(rows(&raster, 2.0, 40.0..60.0), expected, "{line}");
+        }
+    }
+}
+
+/// At 2x this text is one device px higher than the scene has it, and so is all that is drawn with it.
+#[test]
+fn every_look_of_a_line_moves_with_the_glyphs() {
+    for style in ["double", "dotted", "dashed", "wavy"] {
+        for color in [json!({}), json!({"color":"#ff000080"})] {
+            let mut d = json!({"line":"underline","offset":2,"thickness":4,"style":style});
+            let color = color.as_object().unwrap().clone();
+            d.as_object_mut().unwrap().extend(color);
+            let line = json!([{"text":"Hg","x":0,"y":15,"width":60,"gaps":[[8, 19.5]]}]);
+            let look = json!({"decoration": d, "lines": line});
+            let nodes = || vec![text(4.0, look.clone())];
+            let [moved, scene] = [export(nodes(), 2.0), viewed(nodes(), 2.0)];
+            let row = 4 * moved.width as usize;
+            let apart = moved.rgba.iter().zip(&scene.rgba[row..]);
+            let most = apart.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(most <= 1, "{look}: {most}");
+            assert_ne!(moved.rgba, scene.rgba);
+        }
     }
 }
 

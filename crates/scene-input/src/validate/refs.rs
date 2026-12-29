@@ -100,6 +100,9 @@ impl Resolver<'_> {
                     *v = self.resolve_value(v, expected)?;
                 }
             }
+            if super::text_look::KEYS.contains(&k.as_str()) {
+                self.resolve_text_look(k, v)?;
+            }
             if k == "responsive" {
                 self.resolve_responsive(v)?;
             }

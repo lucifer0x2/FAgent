@@ -7,10 +7,6 @@ pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
         (p.text_wrap.as_deref(), &["wrap", "nowrap"][..]),
         (p.text_align.as_deref(), &["left", "center", "right"][..]),
         (
-            p.text_decoration.as_deref(),
-            &["none", "underline", "line-through"][..],
-        ),
-        (
             p.text_transform.as_deref(),
             &["none", "uppercase", "lowercase", "capitalize"][..],
         ),
@@ -18,6 +14,16 @@ pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
         if value.is_some_and(|v| !allowed.contains(&v)) {
             return Err(err("Unsupported text property value"));
         }
+    }
+    if p.text_decoration.as_ref().is_some_and(|d| !d.valid()) {
+        return Err(err("Unsupported text decoration"));
+    }
+    if !known_tags(&p.font_features, MAX_FEATURES, |_, v| {
+        *v <= MAX_FEATURE_VALUE
+    }) || !known_tags(&p.font_variations, MAX_AXES, |tag, v| {
+        v.is_finite() && !OWN_AXES.contains(&tag)
+    }) {
+        return Err(err("Unsupported font feature or variation axis"));
     }
     if p.letter_spacing
         .is_some_and(|v| !v.is_finite() || !(-1000.0..=1000.0).contains(&v))
@@ -34,6 +40,12 @@ pub(crate) fn validate(p: &Props) -> Result<(), LayoutError> {
         return Err(err("Max lines must be an integer 1..10000"));
     }
     Ok(())
+}
+
+fn known_tags<T>(tags: &Option<Tags<T>>, most: usize, fits: impl Fn(&str, &T) -> bool) -> bool {
+    tags.as_ref().is_none_or(|tags| {
+        tags.len() <= most && tags.iter().all(|(tag, v)| valid_tag(tag) && fits(tag, v))
+    })
 }
 
 /// The lines kept under `maxLines`. A measurer that honours the request field already
@@ -71,21 +83,17 @@ pub(crate) fn align(m: &Measurement, p: &Props, width: f32) -> Vec<TextLine> {
 }
 
 pub(crate) fn decoration(p: &Props, ascent: f32) -> Option<SceneDecoration> {
-    let line = p.text_decoration.as_deref().unwrap_or("none");
-    let t = (p.font_size.unwrap_or(16.0) / 10.0).max(1.0);
-    let offset = match line {
-        "underline" => (t / 2.0).ceil().max(1.0),
-        "line-through" => -ascent / 3.0 - t / 2.0,
-        _ => return None,
-    };
-    Some(SceneDecoration {
-        line: line.into(),
-        offset,
-        thickness: t.trunc().max(1.0),
-    })
+    let decoration = p.text_decoration.as_ref()?;
+    decoration.scene(p.font_size.unwrap_or(16.0), ascent)
 }
 
-pub(crate) fn diagnostics(out: &mut Vec<String>, node: &AuthoredNode, m: &Measurement) {
+/// What `m`, which answers `request`, says about `node`.
+pub(crate) fn diagnostics(
+    out: &mut Vec<String>,
+    node: &AuthoredNode,
+    request: &MeasureRequest,
+    m: &Measurement,
+) {
     let font = node.props.font_id.as_deref().unwrap_or("font_bundled");
     if m.coverage_unavailable {
         out.push(format!("GLYPH_CHECK_UNAVAILABLE node={} font={font}: cmap format unavailable; coverage not verified", node.id));
@@ -108,6 +116,20 @@ pub(crate) fn diagnostics(out: &mut Vec<String>, node: &AuthoredNode, m: &Measur
     let p = &node.props;
     if p.text_overflow.as_deref() == Some("ellipsis") && visible(m, p).len() < m.lines.len() {
         out.push(format!("TEXT_ELLIPSIS_UNAVAILABLE node={}: measurer does not apply textOverflow:ellipsis; lines clipped at maxLines", node.id));
+    }
+    if request.is_typed() && !m.typed {
+        out.push(format!("TEXT_FEATURES_UNAVAILABLE node={}: measurer does not apply fontFeatures, fontVariations or skipInk; drawn without them", node.id));
+    }
+    if !m.missing_axes.is_empty() {
+        let axes = m.missing_axes.join(", ");
+        out.push(format!(
+            "FONT_AXIS_MISSING node={} font={font}: the face has no axis {axes}; drawn without it",
+            node.id
+        ));
+    }
+    if !m.missing_features.is_empty() {
+        let features = m.missing_features.join(", ");
+        out.push(format!("FONT_FEATURE_MISSING node={} font={font}: the face has no feature {features}; it changes nothing", node.id));
     }
 }
 

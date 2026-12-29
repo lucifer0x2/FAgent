@@ -2,6 +2,7 @@
 //! (`renderer/paint.ts`): scene order, fill then text or image, clip by every clipping ancestor,
 //! and CSS group opacity (`renderer/layers.ts`). Text keeps the scene's measured lines and is not
 //! outlined; images embed their original bytes; vectors keep their path data.
+mod decoration;
 mod elements;
 mod geometry;
 mod image_meta;
@@ -17,7 +18,7 @@ mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
-use fagent_layout::SceneVector;
+use fagent_layout::{SceneDecoration, SceneVector, Tags};
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -39,7 +40,11 @@ struct Node {
     font_size: f64,
     #[serde(default)]
     letter_spacing: f64,
-    decoration: Option<Decoration>,
+    decoration: Option<SceneDecoration>,
+    #[serde(default)]
+    font_features: Tags<u16>,
+    #[serde(default)]
+    font_variations: Tags<f32>,
     #[serde(default)]
     fill: Value,
     asset_id: Option<String>,
@@ -74,12 +79,8 @@ struct Line {
     width: f64,
     #[serde(rename = "inkBounds")]
     ink_bounds: Option<Bounds>,
-}
-
-#[derive(Deserialize)]
-struct Decoration {
-    offset: f64,
-    thickness: f64,
+    #[serde(default)]
+    gaps: Vec<[f32; 2]>,
 }
 
 #[derive(Deserialize)]

@@ -44,8 +44,19 @@ impl Resolver<'_> {
                         "letterSpacing" => {
                             super::text_props::text_property(k, &self.resolve_value(v, "number")?)?;
                         }
-                        "textWrap" | "textAlign" | "textDecoration" | "textTransform" => {
+                        "textWrap" | "textAlign" | "textTransform" => {
                             super::text_props::text_property(k, v)?;
+                        }
+                        "textDecoration" | "fontFeatures" | "fontVariations" => {
+                            if v["color"].get("styleId").is_some() {
+                                return Err(StorageError::validation(
+                                    "style.value",
+                                    "Style aliases are not supported",
+                                ));
+                            }
+                            let mut resolved = v.clone();
+                            self.resolve_text_look(k, &mut resolved)?;
+                            super::text_props::text_property(k, &resolved)?;
                         }
                         "fontFamily" | "fontWeight" | "fontStyle" => {
                             let resolved = if k == "fontWeight" {

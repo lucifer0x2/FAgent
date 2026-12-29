@@ -4,7 +4,7 @@ import type { Resources, Scene } from "../../../renderer/types";
 import { fetchSceneJob } from "../sceneJob";
 import { declaredStates, frameSize, rootFrames } from "./model";
 import type { PreviewSnapshot, StateName } from "./types";
-import { pageDiagnostics } from "../diagnostics";
+import { previewDiagnostics } from "../diagnostics";
 
 export interface PreviewScenes {
   status: "loading" | "ready" | "failed";
@@ -84,7 +84,7 @@ export function usePreviewScenes(
         resources,
         diagnostics: [
           ...new Set(
-            pageDiagnostics([...scene.diagnostics, ...resources.diagnostics]),
+            previewDiagnostics([...scene.diagnostics, ...resources.diagnostics]),
           ),
         ],
       });

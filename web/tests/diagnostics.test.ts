@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { diagnosticLabel, pageDiagnostics } from "../src/diagnostics.ts";
+import {
+  diagnosticLabel,
+  pageDiagnostics,
+  previewDiagnostics,
+} from "../src/diagnostics.ts";
 
 test("viewer labels mixed legacy and structured diagnostics without exposing evidence", () => {
   const labels = [
@@ -41,4 +45,14 @@ test("a page that draws the scene itself drops the server's note about its PNG o
     ]),
     ["VECTOR_OUTSIDE_VIEW_BOX node=search", "FONT_MISSING (title)"],
   );
+});
+
+test("the preview draws what Canvas2D leaves out, so only the viewer says so", () => {
+  const values = [
+    { code: "CANVAS_NOT_DRAWN", property: "fontFeatures", count: 2, nodeIds: ["a", "b"] },
+    "VECTOR_NOT_DRAWN node=search 12 vector nodes are missing from this PNG",
+    "MISSING_GLYPH node=title",
+  ];
+  assert.deepEqual(previewDiagnostics(values), ["MISSING_GLYPH node=title"]);
+  assert.deepEqual(pageDiagnostics(values), ["CANVAS_NOT_DRAWN", "MISSING_GLYPH node=title"]);
 });

@@ -25,10 +25,17 @@ pub(super) fn entries(
             if field == "styles" {
                 item["resolvedValue"] = resolve_style(&item["value"], tokens);
             }
+            if field == "fonts" {
+                without_axes(&mut item);
+            }
             entries.push((field.into(), item));
         }
     }
     Ok(entries)
+}
+/// Every context lists its fonts, few set an axis: those that a font has are in `list_fonts`.
+pub(super) fn without_axes(font: &mut Value) {
+    font.as_object_mut().map(|fields| fields.remove("axes"));
 }
 pub(super) fn resolve_style(
     value: &Value,

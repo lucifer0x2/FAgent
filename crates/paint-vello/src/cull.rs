@@ -41,6 +41,7 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
                 y + 2.0 * pad,
             ));
         }
+        r = crate::decoration::area(n).map_or(r, |area| r.union(area));
     }
     r
 }

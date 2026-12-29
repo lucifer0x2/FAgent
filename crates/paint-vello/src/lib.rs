@@ -5,6 +5,7 @@ mod card;
 mod color;
 mod cull;
 mod dash;
+pub mod decoration;
 mod direct;
 mod encode;
 #[cfg(feature = "export")]
@@ -25,6 +26,7 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod typeface;
 mod vector;
 
 pub use card::{card, CardShadow};

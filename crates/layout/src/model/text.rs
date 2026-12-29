@@ -2,6 +2,23 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// OpenType features by their tags, or variation axes.
+pub type Tags<T> = BTreeMap<String, T>;
+
+/// Most features one text sets.
+pub const MAX_FEATURES: usize = 16;
+/// Most axes one text sets.
+pub const MAX_AXES: usize = 8;
+/// The largest value of a feature: shapers keep eight bits, so 256 would be 0.
+pub const MAX_FEATURE_VALUE: u16 = 255;
+/// Axes with a property of their own: `fontWeight`, `fontStyle` and `fontSize`.
+pub const OWN_AXES: [&str; 3] = ["wght", "ital", "opsz"];
+
+/// Four printable ASCII characters, as OpenType has them.
+pub fn valid_tag(tag: &str) -> bool {
+    tag.len() == 4 && tag.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeasureRequest {
@@ -25,6 +42,22 @@ pub struct MeasureRequest {
     /// Only `Some("ellipsis")`, and only with `max_lines`: end a cut last line with a marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_overflow: Option<String>,
+    #[serde(default, skip_serializing_if = "Tags::is_empty")]
+    pub font_features: Tags<u16>,
+    #[serde(default, skip_serializing_if = "Tags::is_empty")]
+    pub font_variations: Tags<f32>,
+    /// Asks for [`TextLine::gaps`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink_band: Option<super::InkBand>,
+}
+
+impl MeasureRequest {
+    /// Whether it asks for what a browser's measurer does not know.
+    pub(crate) fn is_typed(&self) -> bool {
+        !self.font_features.is_empty()
+            || !self.font_variations.is_empty()
+            || self.ink_band.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +68,9 @@ pub struct TextLine {
     pub width: f32,
     #[serde(default, rename = "inkBounds", skip_serializing_if = "Option::is_none")]
     pub ink_bounds: Option<super::Bounds>,
+    /// From and to, px from the line's origin, in order: where an underline makes room for ink.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub gaps: Box<[[f32; 2]]>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -49,12 +85,14 @@ pub struct Measurement {
     pub missing: Vec<u32>,
     #[serde(default)]
     pub coverage_unavailable: bool,
+    /// The measurer knows `fontFeatures`, `fontVariations` and `inkBand`, and did what its request
+    /// asks. Only said when it asks for any of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
+    /// Those of the request that the face does not have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_axes: Vec<String>,
 }
 pub type MeasureCache = BTreeMap<String, Measurement>;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SceneDecoration {
-    pub line: String,
-    pub offset: f32,
-    pub thickness: f32,
-}

@@ -1,10 +1,11 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{attr, color, num};
-use super::{Node, Writer};
+use super::{decoration, Node, Writer};
+use fagent_layout::Tags;
 use std::fmt::Write;
 
 // Scene text uses a 1/64px grid: six decimals preserve every cached origin.
-fn coordinate(value: f64) -> String {
+pub(super) fn coordinate(value: f64) -> String {
     let fixed = format!("{value:.6}");
     let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
     if trimmed == "-0" {
@@ -45,6 +46,28 @@ pub(super) fn self_overlaps(node: &Node) -> bool {
 
 impl Writer<'_> {
     pub(super) fn text(&mut self, out: &mut String, node: &Node, opacity: f64) {
+        if node.lines.is_empty() {
+            return;
+        }
+        self.has_text = true;
+        let paint = node.fill.as_str().unwrap_or("transparent");
+        let face = Face {
+            node,
+            font: self.font(node),
+        };
+        // As in CSS, an underline is behind the glyphs where that shows.
+        let decoration = node.decoration.as_ref();
+        let under = decoration.is_some_and(|d| d.color.is_some() && d.line == "underline");
+        if under {
+            decoration::write(out, node, paint, opacity);
+        }
+        face.glyphs(out, &color(paint, opacity));
+        if !under {
+            decoration::write(out, node, paint, opacity);
+        }
+    }
+
+    fn font(&self, node: &Node) -> String {
         let font = node.font_id.as_deref().and_then(|id| self.fonts.get(id));
         let mut style = String::new();
         if let Some(font) = font {
@@ -67,32 +90,48 @@ impl Writer<'_> {
         }
         let _ = write!(
             style,
-            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal\"{}",
+            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal{}{}\"",
             num(node.font_size),
             num(node.letter_spacing),
-            color(node.fill.as_str().unwrap_or("transparent"), opacity)
+            settings("font-feature-settings", &node.font_features),
+            settings("font-variation-settings", &node.font_variations),
         );
+        style
+    }
+}
+
+/// A CSS property of a list of tags with a number each; nothing without any.
+fn settings<T: std::fmt::Display>(property: &str, tags: &Tags<T>) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let one = |(tag, value): (&String, &T)| {
+        let tag = tag.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{tag}' {value}")
+    };
+    let all: Vec<String> = tags.iter().map(one).collect();
+    attr(&format!(";{property}:{}", all.join(",")))
+}
+
+/// The lines of a text.
+struct Face<'a> {
+    node: &'a Node,
+    /// The attributes of its font.
+    font: String,
+}
+
+impl Face<'_> {
+    /// One `<text>` per line, with the attributes of its `look`.
+    fn glyphs(&self, out: &mut String, look: &str) {
+        let Self { node, font } = self;
         for line in &node.lines {
-            self.has_text = true;
-            let (x, y) = (
-                coordinate(node.bounds.x + line.x),
-                coordinate(node.bounds.y + line.y),
-            );
             let text = attr(&line.text);
             let _ = write!(
                 out,
-                "<text x=\"{x}\" y=\"{y}\"{style} xml:space=\"preserve\">{text}</text>"
+                "<text x=\"{}\" y=\"{}\"{font}{look} xml:space=\"preserve\">{text}</text>",
+                coordinate(node.bounds.x + line.x),
+                coordinate(node.bounds.y + line.y),
             );
-            if let Some(d) = &node.decoration {
-                let _ = write!(
-                    out,
-                    "<rect x=\"{x}\" y=\"{}\" width=\"{}\" height=\"{}\"{}/>",
-                    coordinate((node.bounds.y + line.y + d.offset).round()),
-                    coordinate(line.width),
-                    coordinate(d.thickness),
-                    color(node.fill.as_str().unwrap_or("transparent"), opacity)
-                );
-            }
         }
     }
 }

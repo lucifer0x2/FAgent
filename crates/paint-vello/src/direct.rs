@@ -19,7 +19,7 @@ use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::Shadows;
-use crate::{cull, geometry};
+use crate::{cull, decoration, geometry};
 use fagent_layout::SceneNode;
 use part::is_empty;
 pub(crate) use part::Part;
@@ -148,8 +148,8 @@ impl Seen {
     }
 }
 
-/// Where a text node's glyphs are, with room for what those of most fonts have outside their
-/// line.
+/// Where a text node's glyphs and its underlines are, with room for what those of most fonts have
+/// outside their line of text.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
@@ -163,7 +163,8 @@ pub(crate) fn ink(n: &SceneNode) -> Rect {
             y + 0.4 * size,
         )
     });
-    lines.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
+    let all = lines.chain(decoration::area(n));
+    all.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
 }
 
 /// Where the glyphs of any font are. A clip around all of it does not have to be compared with what
