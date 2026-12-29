@@ -1,6 +1,10 @@
 //! After a panic in the middle of an egui pass: nothing of that context can be used again.
 use super::App;
-use crate::{render::Gpu, scroll::Trackpad, ui};
+use crate::{
+    render::Gpu,
+    scroll::{Latch, Trackpad},
+    ui,
+};
 use std::sync::Arc;
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
@@ -52,6 +56,8 @@ impl App {
         win.egui = egui_state(&self.context, &win.window, event_loop, &graphics.gpu);
         win.egui.accesskit = accesskit;
         win.egui.egui_input_mut().focused = win.window.has_focus();
+        // What it knows are surfaces of the old context.
+        self.latch = Latch::default();
         self.trackpad = Trackpad::default();
         win.surface = None;
         win.pace.want();
