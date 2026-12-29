@@ -1,6 +1,7 @@
 //! The kinds of paint a box takes beyond a solid and the first two gradients (Task 65, P1).
-use crate::support::{both, cpu, gpu, node, Drawn, Pixels, PARITY};
+use crate::support::{both, cpu, gpu, node, Drawn, Picture, Pixels, PARITY};
 use fagent_paint_vello::vello_common::kurbo::Rect;
+use fagent_paint_vello::{shrunk, Image, Painter};
 use serde_json::{json, Value};
 
 const SIZE: (u16, u16) = (240, 200);
@@ -301,6 +302,60 @@ fn a_tile_has_its_size_at_any_scale() {
         assert_eq!(at(10.0, 5.0), [255, 0, 0, 255], "{tile} {scale}");
         assert_eq!(at(30.0, 5.0), [0, 255, 0, 255], "{tile} {scale}");
         assert_eq!(at(10.0, 15.0), [0, 0, 255, 255], "{tile} {scale}");
+    }
+}
+
+/// [`Drawn`] with every image averaged down to half its size.
+struct Halved(Drawn);
+
+impl Picture for Halved {
+    fn draw<P: Painter>(&self, p: &mut P, images: Vec<Image>) {
+        let sizes = self.0.images().into_iter();
+        let images = images.into_iter().zip(sizes);
+        let images = images.map(|(image, (width, height, _))| image.stretched(width, height));
+        self.0.draw(p, images.collect());
+    }
+
+    fn images(&self) -> Vec<(u32, u32, Vec<u8>)> {
+        let half = |(width, height, rgba): (u32, u32, Vec<u8>)| {
+            let (rgba, width, height) = shrunk(&rgba, width, height, width / 2).unwrap();
+            (width, height, rgba)
+        };
+        self.0.images().into_iter().map(half).collect()
+    }
+}
+
+/// An image for which there is no room is averaged down, and drawn where the whole one is.
+#[test]
+fn an_image_with_fewer_pixels_is_as_large_as_the_whole_one() {
+    for (name, fill) in [
+        ("tile", image(json!({"fit":"tile","scale":1.5}))),
+        ("cover", image(json!({"fit":"cover"}))),
+        ("contain", image(json!({"fit":"contain"}))),
+    ] {
+        let whole = cpu(&filled(fill.clone()), SIZE);
+        let halved = both(
+            &format!("halved-{name}"),
+            &Halved(filled(fill)),
+            SIZE,
+            PARITY,
+        );
+        // All but the pixels next to the edges between its colors.
+        let apart = whole.apart(&halved);
+        assert!(apart.share < 260.0, "{name}: {apart:?}");
+        for (x, y) in [
+            (27, 24),
+            (42, 24),
+            (27, 40),
+            (100, 60),
+            (150, 60),
+            (100, 144),
+        ] {
+            assert!(
+                near(whole.at(x, y), halved.at(x, y), 2),
+                "{name} at {x}, {y}"
+            );
+        }
     }
 }
 

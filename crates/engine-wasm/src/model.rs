@@ -9,9 +9,9 @@
 use crate::frame::{Frame, NodeBounds, Placement, Summary};
 use crate::record::{self, Expected};
 use accepted::Accepted;
-use fagent_paint_vello::{Image, Resources};
+use fagent_paint_vello::{asset_of, copy_side, Image, Resources};
 use fagent_scene_wasm::{check_viewport, SceneEngine, SceneOptions, Snapshot, StorageError};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 mod accepted;
 
@@ -384,6 +384,29 @@ impl Model {
         let frames = self.staged.values().chain(self.frames.values());
         let images = frames.flat_map(Frame::copied_images).map(String::as_str);
         images.filter(|id| !self.paint.has_copy(id))
+    }
+
+    /// The longest side that image `id` of `width` × `height` px may have on this board ([`copy_side`]).
+    pub fn longest_side(&self, id: &str, width: u32, height: u32) -> u32 {
+        let mut ways = HashMap::<&str, BTreeSet<&str>>::new();
+        for frame in self.staged.values().chain(self.frames.values()) {
+            for image in &frame.summary.assets {
+                ways.entry(asset_of(&image.id))
+                    .or_default()
+                    .insert(&image.id);
+            }
+        }
+        let own = asset_of(id);
+        if ways.get(own).is_none_or(|ways| ways.first() == Some(&id)) {
+            return width.max(height);
+        }
+        let assets = ways.iter().filter_map(|(asset, ways)| {
+            // One that is still loading counts when it is there.
+            let mut there = ways.iter().filter_map(|id| self.paint.image_size(id));
+            let size = (*asset == own).then_some((width, height));
+            Some((size.or_else(|| there.next())?, ways.len()))
+        });
+        copy_side((width, height), assets)
     }
 
     /// Whether a frame, shown or not yet, draws image `id`.

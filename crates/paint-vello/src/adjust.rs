@@ -3,6 +3,8 @@
 //! export and a cover have the same bytes, and nothing of it is left to do while drawing.
 //!
 //! [`image_key`]: fagent_layout::image_key
+#[cfg(feature = "cpu")]
+use crate::made::{longest_side, share};
 use fagent_layout::{image_of, SceneNode, ADJUST_STEPS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +16,26 @@ pub fn image_keys(nodes: &[SceneNode]) -> BTreeMap<String, BTreeSet<String>> {
         of.insert(key.into_owned());
     }
     keys
+}
+
+/// Pixels of all copies of images that there are because one asset is adjusted in several ways, 256 MB: four of the
+/// largest image there can be.
+#[cfg(feature = "cpu")]
+const COPIES: f64 = 64e6;
+
+/// The longest side that an asset of `width` × `height` px may have in all ways but one that it is shown in, for
+/// the copies of `assets` to fit into [`COPIES`]: pixels of each, and in how many ways it is shown. The first way
+/// of each, by its key, is no copy and has all pixels. If they do not fit, the largest become coarser.
+#[cfg(feature = "cpu")]
+pub fn copy_side(
+    (width, height): (u32, u32),
+    assets: impl Iterator<Item = ((u32, u32), usize)>,
+) -> u32 {
+    let wants = assets.flat_map(|((width, height), ways)| {
+        let pixels = f64::from(width) * f64::from(height);
+        std::iter::repeat_n(pixels, ways.saturating_sub(1))
+    });
+    longest_side(width, height, share(wants.collect(), COPIES))
 }
 
 /// The asset whose pixels an image is made of, by its [`fagent_layout::image_key`].
@@ -144,6 +166,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn copies_share_what_there_is_and_the_first_way_is_none() {
+        let photo = (4000, 3000);
+        let side = |size, assets: &[((u32, u32), usize)]| copy_side(size, assets.iter().copied());
+        // Four of them fit, and many assets that are adjusted in one way each are no copies.
+        assert_eq!(side(photo, &[(photo, 5)]), 4000);
+        assert_eq!(side(photo, &[(photo, 1); 100]), 4000);
+        assert_eq!(side(photo, &[(photo, 0), ((300, 200), 90)]), 4000);
+        let pixels = |side: u32| f64::from(side).powi(2) * 0.75;
+        for (assets, copies) in [
+            (vec![(photo, 41)], 40.0),
+            (vec![(photo, 11), ((3000, 4000), 11)], 20.0),
+        ] {
+            let side = side(photo, &assets);
+            let all = copies * pixels(side);
+            assert!((63e6..=64e6).contains(&all), "{side}: {all}");
+        }
+        // Small ones among them keep their pixels.
+        let mixed = [(photo, 41), ((300, 200), 91)];
+        assert_eq!(side((300, 200), &mixed), 300);
+        assert!((1300..1460).contains(&side(photo, &mixed)));
     }
 
     #[test]

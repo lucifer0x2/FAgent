@@ -45,7 +45,7 @@ pub(super) fn finest(area: Rect, largest: f64) -> f64 {
 
 /// The most that each of `wants` can have when all of them together get no more than `all`: those that
 /// want less leave the rest to the others. Infinite when there is enough for all.
-fn share(mut wants: Vec<f64>, all: f64) -> f64 {
+pub(crate) fn share(mut wants: Vec<f64>, all: f64) -> f64 {
     wants.sort_unstable_by(f64::total_cmp);
     let (mut left, count) = (all, wants.len());
     for (k, want) in wants.into_iter().enumerate() {

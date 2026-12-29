@@ -14,11 +14,7 @@ pub fn small_copy(rgba: &[u8], width: u32, height: u32) -> Result<Image, String>
         Some((rgba, to_width, to_height)) => pixmap_source(rgba, to_width, to_height)?,
         None => pixmap_source(rgba.to_vec(), width, height)?,
     };
-    Ok(Image {
-        width,
-        height,
-        ..copy
-    })
+    Ok(copy.stretched(width, height))
 }
 
 /// The pixels of `image` averaged down again and again, each time by half: all of its size.
@@ -36,11 +32,7 @@ pub(crate) fn halves(image: &Image) -> Vec<Image> {
         else {
             return all;
         };
-        all.push(Image {
-            width: image.width,
-            height: image.height,
-            ..half
-        });
+        all.push(half.stretched(image.width, image.height));
     }
 }
 
@@ -91,6 +83,13 @@ pub fn shrunk(rgba: &[u8], width: u32, height: u32, most: u32) -> Option<(Vec<u8
         }
     }
     Some((out, to_width, to_height))
+}
+
+/// The longest side of an image that is averaged down to `pixels`, or that of the image if it has no more.
+pub(crate) fn longest_side(width: u32, height: u32, pixels: f64) -> u32 {
+    let own = f64::from(width) * f64::from(height);
+    let by = (pixels / own).sqrt().min(1.0);
+    ((f64::from(width.max(height)) * by) as u32).max(1)
 }
 
 /// For each of `to` pixels in a row, which of the `from` pixels it covers and what share of it

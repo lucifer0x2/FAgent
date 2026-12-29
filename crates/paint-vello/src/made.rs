@@ -41,7 +41,9 @@ mod texture;
 #[cfg(feature = "export")]
 pub(crate) use make::square as paint_picture;
 #[cfg(feature = "cpu")]
-pub(crate) use shrink::halves;
+pub(crate) use room::share;
+#[cfg(feature = "cpu")]
+pub(crate) use shrink::{halves, longest_side};
 #[cfg(feature = "cpu")]
 pub use shrink::{shrunk, small_copy};
 #[cfg(feature = "export")]

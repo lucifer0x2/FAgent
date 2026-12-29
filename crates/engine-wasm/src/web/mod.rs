@@ -9,7 +9,7 @@ use crate::frame::Placement;
 use crate::model::Model;
 use backend::{premultiply, Surface};
 use fagent_layout::image_of;
-use fagent_paint_vello::{adjust, small_copy, GpuText};
+use fagent_paint_vello::{adjust, shrunk, small_copy, GpuText, Image};
 use fagent_scene_wasm::StorageError;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -51,6 +51,15 @@ struct RawImage {
     rgba: Vec<u8>,
     width: u32,
     height: u32,
+    /// Of the image itself, when these are fewer pixels ([`Model::longest_side`]).
+    size: (u32, u32),
+}
+
+impl RawImage {
+    /// `image`, made of these pixels, as large as the one they are of.
+    fn sized(&self, image: Image) -> Image {
+        image.stretched(self.size.0, self.size.1)
+    }
 }
 
 #[derive(Serialize)]
@@ -112,7 +121,7 @@ impl Engine {
             let uploaded = surface
                 .upload(&image.rgba, image.width, image.height)
                 .map_err(|e| JsError::new(&e))?;
-            self.model.add_image(id, uploaded);
+            self.model.add_image(id, image.sized(uploaded));
         }
         self.surface = Some(surface);
         self.copy_images();
@@ -351,22 +360,31 @@ impl Engine {
             return Err(JsError::new("image size mismatch"));
         }
         premultiply(&mut rgba);
-        adjust(id, &mut rgba);
+        let most = self.model.longest_side(id, width, height);
+        let smaller = shrunk(&rgba, width, height, most);
+        let (rgba, width, height, size) = match smaller {
+            Some((rgba, to_width, to_height)) => (rgba, to_width, to_height, (width, height)),
+            None => (rgba, width, height, (width, height)),
+        };
+        let mut image = RawImage {
+            hash: hash.to_owned(),
+            rgba,
+            width,
+            height,
+            size,
+        };
+        adjust(id, &mut image.rgba);
         if let Some(surface) = &mut self.surface {
-            let image = surface
-                .upload(&rgba, width, height)
+            let uploaded = surface
+                .upload(&image.rgba, width, height)
                 .map_err(|e| JsError::new(&e))?;
-            self.model.add_image(id, image);
+            // One of another content under the same name.
+            if let Some(old) = self.model.paint.remove_image(id) {
+                surface.free(&old);
+            }
+            self.model.add_image(id, image.sized(uploaded));
         }
-        self.images.insert(
-            id.to_owned(),
-            RawImage {
-                hash: hash.to_owned(),
-                rgba,
-                width,
-                height,
-            },
-        );
+        self.images.insert(id.to_owned(), image);
         self.copy_images();
         Ok(())
     }
@@ -500,8 +518,11 @@ impl Engine {
         let wanted: Vec<String> = self.model.copies_wanted().map(str::to_owned).collect();
         for id in wanted {
             let image = self.images.get(&id);
-            let copy = image.map(|image| small_copy(&image.rgba, image.width, image.height));
-            if let Some(Ok(copy)) = copy {
+            let copy = image.and_then(|image| {
+                let copy = small_copy(&image.rgba, image.width, image.height).ok()?;
+                Some(image.sized(copy))
+            });
+            if let Some(copy) = copy {
                 self.model.paint.add_copy(id, copy);
             }
         }

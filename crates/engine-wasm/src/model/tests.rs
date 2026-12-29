@@ -406,3 +406,53 @@ fn adjusted_images_are_images_of_their_own() {
     assert_eq!(images, [("photo", "abc"), (tinted, "abc")]);
     assert!(model.draws_image(tinted) && !model.draws_image("photo?0,0,0,0,0.25,0,0"));
 }
+
+/// Whatever is loaded first, the copies that takes have room together, and a small image keeps its pixels.
+#[test]
+fn adjusted_images_share_what_there_is_for_copies() {
+    use fagent_paint_vello::pixmap_source;
+    let mut snapshot = snapshot(1, "Hello");
+    let asset = |id: &str| {
+        json!({"id":id,"contentHash":"abc","mediaType":"image/png","byteSize":1,
+        "relativeKey":"k","status":"ready"})
+    };
+    snapshot["assets"] = json!([asset("photo"), asset("icon")]);
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["id"] != "text");
+    for asset in ["photo", "icon"] {
+        for k in 0..41 {
+            let adjust = json!({"tint": f64::from(k) / 64.0});
+            nodes.push(
+                json!({"id":format!("{asset}{k}"),"parentId":"frame","sortKey":5,"kind":"image",
+                "props":{"width":50,"height":50,"assetId":asset,"adjust":adjust}}),
+            );
+        }
+    }
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    let summary = model.compute(1, "frame", 200.0, 100.0, "d").unwrap();
+    assert_eq!(summary.assets.len(), 82);
+    let mut pixels = 0.0;
+    for asset in &summary.assets {
+        let (width, height) = if asset.id.starts_with("photo") {
+            (4000, 3000)
+        } else {
+            (40, 30)
+        };
+        let side = model.longest_side(&asset.id, width, height);
+        let is_whole = ["photo", "icon"].contains(&asset.id.as_str());
+        assert!(
+            side == width || width == 4000 && !is_whole,
+            "{}: {side}",
+            asset.id
+        );
+        if !is_whole {
+            pixels += f64::from(side).powi(2) * 0.75;
+        }
+        // It says how large the image is, whatever its pixels are.
+        let image = pixmap_source(vec![0; 4], 1, 1).unwrap();
+        model.add_image(&asset.id, image.stretched(width, height));
+    }
+    assert!((60e6..=64e6).contains(&pixels), "{pixels}");
+    assert_eq!(model.longest_side("elsewhere", 4000, 3000), 4000);
+}

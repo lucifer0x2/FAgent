@@ -35,6 +35,8 @@ mod text;
 mod turns;
 mod vector;
 
+#[cfg(feature = "cpu")]
+pub use adjust::copy_side;
 pub use adjust::{adjust, asset_of, image_keys};
 pub use card::{card, CardShadow};
 pub use encode::{

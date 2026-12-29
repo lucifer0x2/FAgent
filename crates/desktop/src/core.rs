@@ -237,7 +237,8 @@ impl Core {
                     }
                     let gpu = gpu.filter(|_| !tab.has_image(&resource));
                     let source = image.zip(gpu).map(|(image, (gpu, painter))| {
-                        let (source, id) = painter.upload(gpu, &image);
+                        let most = tab.longest_side(&resource, image.width, image.height);
+                        let (source, id) = painter.upload(gpu, &image, most);
                         self.images.entry(project).or_default().push(id);
                         source
                     });

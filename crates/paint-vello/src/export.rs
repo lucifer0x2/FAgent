@@ -9,12 +9,14 @@
 //! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
 use crate::adjust::{adjust, image_keys};
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
-use crate::{pixmap_source, CpuShelf, Resources, Shadows};
+use crate::{copy_side, pixmap_source, shrunk, CpuShelf, Resources, Shadows};
 use fagent_paint_core::{
-    encode_png, encode_png_bands, validate, DrawStats, PaintScene, Raster, RenderError,
-    RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex, PNG_BYTES_EXCEEDED,
+    encode_png, encode_png_bands, validate, DecodedImage, DrawStats, PaintScene, Raster,
+    RenderError, RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex,
+    PNG_BYTES_EXCEEDED,
 };
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext, RenderSettings};
@@ -186,24 +188,12 @@ impl<'s> Setup<'s> {
         let prepared = resources.prepare(scene, options)?;
         SceneIndex::new(&scene.nodes)?;
         let mut paint = Resources::new();
-        let keys = image_keys(&scene.nodes);
-        for (id, image) in prepared.images {
-            let (width, height) = (image.width, image.height);
-            let mut rgba = image.rgba;
-            let mut keys = keys.get(&id).into_iter().flatten().peekable();
-            while let Some(key) = keys.next() {
-                options.check()?;
-                let mut own = match keys.peek() {
-                    Some(_) => rgba.clone(),
-                    None => std::mem::take(&mut rgba),
-                };
-                adjust(key, &mut own);
-                let image = pixmap_source(own, width, height).map_err(|_| {
-                    RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
-                })?;
-                paint.add_image(key, image);
-            }
-        }
+        add_images(
+            &mut paint,
+            &image_keys(&scene.nodes),
+            prepared.images,
+            options,
+        )?;
         for font in &scene.fonts {
             if let Some(face) = prepared.fonts.get(&font.id) {
                 paint.insert_font(font.id.clone(), face.clone());
@@ -260,6 +250,50 @@ impl<'s> Setup<'s> {
             opacity_layer_fallbacks: 0,
         }
     }
+}
+
+/// Puts `images` into `paint` in every way of `keys` that they are shown in. The copies that takes are coarser
+/// where they would be more than fit ([`copy_side`]).
+fn add_images(
+    paint: &mut Resources,
+    keys: &BTreeMap<String, BTreeSet<String>>,
+    images: BTreeMap<String, DecodedImage>,
+    options: &RenderOptions<'_>,
+) -> Result<(), RenderError> {
+    let ways = |id: &String| keys.get(id).map_or(0, BTreeSet::len);
+    let assets = images
+        .iter()
+        .map(|(id, image)| ((image.width, image.height), ways(id)));
+    let assets: Vec<_> = assets.collect();
+    for (id, image) in images {
+        let size = (image.width, image.height);
+        let mut add = |key: &String, mut rgba: Vec<u8>, own: (u32, u32)| {
+            options.check()?;
+            adjust(key, &mut rgba);
+            let image = pixmap_source(rgba, own.0, own.1).map_err(|_| {
+                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
+            })?;
+            paint.add_image(key, image.stretched(size.0, size.1));
+            Ok(())
+        };
+        let mut keys = keys.get(&id).map(BTreeSet::iter).unwrap_or_default();
+        let Some(first) = keys.next() else {
+            continue;
+        };
+        if keys.len() > 0 {
+            let most = copy_side(size, assets.iter().copied());
+            let small = shrunk(&image.rgba, size.0, size.1, most);
+            let (rgba, own) = match &small {
+                Some((rgba, width, height)) => (rgba, (*width, *height)),
+                None => (&image.rgba, size),
+            };
+            for key in keys {
+                add(key, rgba.clone(), own)?;
+            }
+        }
+        add(first, image.rgba, size)?;
+    }
+    Ok(())
 }
 
 /// Makes every picture that an effect needs, or the export fails. They are the same for every band.

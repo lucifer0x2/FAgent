@@ -9,26 +9,45 @@ use fagent_text::{DrawMemory, LineExtents, PathSink, ScalerFont};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use vello_common::geometry::RectU16;
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape};
-use vello_common::paint::ImageSource;
+use vello_common::paint::{ImageSource, TextureRegion};
 use vello_common::peniko::{Blob, FontData};
 
 pub struct Image {
     pub source: ImageSource,
-    /// Its size. A pixmap of another size is stretched to it.
+    /// Its size. Pixels of another size are stretched to it ([`Image::stretched`]).
     pub width: u32,
     pub height: u32,
 }
 
 impl Image {
-    /// From the pixels of `source` to those of the image, which differ in a copy
-    /// ([`crate::small_copy`]).
+    /// The same pixels, stretched to an image of `width` × `height`: one that was averaged down
+    /// ([`crate::shrunk`]) is drawn like the larger one, and has tiles as large as that.
+    pub fn stretched(mut self, width: u32, height: u32) -> Self {
+        let own = (self.width, self.height);
+        if let ImageSource::ExternalTexture { source_region, .. } = &mut self.source {
+            // Only here is it known how large the texture is.
+            let sides = (u16::try_from(own.0), u16::try_from(own.1));
+            if let (true, (Ok(w), Ok(h))) = (own != (width, height), sides) {
+                *source_region = TextureRegion::Rect(RectU16::new(0, 0, w, h));
+            }
+        }
+        (self.width, self.height) = (width, height);
+        self
+    }
+
+    /// From the pixels of `source` to those of the image.
     pub(crate) fn stretch(&self) -> Affine {
-        let ImageSource::Pixmap(pixmap) = &self.source else {
-            return Affine::IDENTITY;
+        let (width, height) = match &self.source {
+            ImageSource::Pixmap(pixmap) => (pixmap.width(), pixmap.height()),
+            ImageSource::ExternalTexture {
+                source_region: TextureRegion::Rect(own),
+                ..
+            } => (own.width(), own.height()),
+            _ => return Affine::IDENTITY,
         };
         let by = |size: u32, own: u16| f64::from(size) / f64::from(own.max(1));
-        let (width, height) = (pixmap.width(), pixmap.height());
         Affine::scale_non_uniform(by(self.width, width), by(self.height, height))
     }
 }
@@ -214,6 +233,12 @@ impl Resources {
 
     pub fn has_font(&self, id: &str) -> bool {
         self.fonts.contains_key(id)
+    }
+
+    /// Width and height of an image that is there.
+    pub fn image_size(&self, id: &str) -> Option<(u32, u32)> {
+        let image = &self.images.get(id)?.image;
+        Some((image.width, image.height))
     }
 
     pub fn has_image(&self, id: &str) -> bool {

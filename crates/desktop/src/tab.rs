@@ -387,6 +387,11 @@ impl Tab {
         self.model.copies_wanted().any(|id| id == image.id)
     }
 
+    /// The longest side that `image` of `width` × `height` px may have on the GPU.
+    pub fn longest_side(&self, image: &Resource, width: u32, height: u32) -> u32 {
+        self.model.longest_side(&image.id, width, height)
+    }
+
     /// GPU images the project does not use any more, to be freed.
     pub fn take_released(&mut self) -> Vec<ImageId> {
         std::mem::take(&mut self.released)

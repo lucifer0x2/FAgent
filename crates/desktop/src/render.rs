@@ -42,13 +42,17 @@ impl Painter {
         }
     }
 
-    pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage) -> (Image, ImageId) {
-        let smaller = shrink::to_fit(image, gpu.device.limits().max_texture_dimension_2d);
-        let image = smaller.as_ref().unwrap_or(image);
-        let (width, height) = (image.width, image.height);
-        self.board
-            .vello
-            .upload_image(&gpu.device, &gpu.queue, &image.rgba, width, height)
+    /// Puts `image` on the GPU, averaged down where a side is longer than `most` or than a texture can be.
+    pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage, most: u32) -> (Image, ImageId) {
+        let most = most.min(gpu.device.limits().max_texture_dimension_2d);
+        let smaller = shrink::to_fit(image, most);
+        let pixels = smaller.as_ref().unwrap_or(image);
+        let (width, height) = (pixels.width, pixels.height);
+        let (uploaded, id) =
+            self.board
+                .vello
+                .upload_image(&gpu.device, &gpu.queue, &pixels.rgba, width, height);
+        (uploaded.stretched(image.width, image.height), id)
     }
 
     pub fn release_image(&mut self, image: ImageId) {
