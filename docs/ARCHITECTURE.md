@@ -137,7 +137,9 @@ Choosing:
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
   draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
   only the first (the scene's `stroke`; `extraStrokes` are ignored). Blurs (`effects`, Task 65)
-  are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`.
+  are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`. So it does with a
+  painted stroke, which it draws in its mean color, and with the paint, outline and shadows of a text,
+  which it leaves out.
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
   match"), where a 1–2% difference (text up to ~6.6%) can count. It needs the Node worker,

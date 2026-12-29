@@ -343,7 +343,8 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials) come as `extraFills` over a
-`transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`.
+`transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`. The same goes
+for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -1517,7 +1518,10 @@ its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` ca
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
 an image is placed in the node's box (`vectorServer.ts`). The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
-(`gradientPicture.ts`). Elements are created with `createElementNS`, never parsed, and only literal
+(`gradientPicture.ts`). A stroke with a paint is a path in an SVG over the box, one per stroke that some
+state has (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
+read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
+the shadows (`textLook.ts`). A text in one color has none of it. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled

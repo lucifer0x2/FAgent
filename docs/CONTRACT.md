@@ -69,7 +69,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners and report `CANVAS_NOT_DRAWN`), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners and report `CANVAS_NOT_DRAWN`), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -291,9 +291,10 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
 
 ### Paints
 
-The `fill` of a box or a `vector`, a fill style, and their states and overrides take a solid (hex,
-`{"tokenId"}`, `{"styleId"}`) or an object with a `type` (Task 65). Text, strokes, shadows and entries
-of a vector's `path` take solids.
+The `fill` of a box, a text or a `vector`, a fill style, the `fill` of a text style, the `color` of a
+stroke on a box or a text, and their states and overrides take a solid (hex, `{"tokenId"}`,
+`{"styleId"}`) or an object with a `type` (Task 65). Shadows, one side of a stroke, the stroke of a
+vector and entries of its `path` take solids.
 
 | `type` | Keys |
 | --- | --- |
@@ -312,6 +313,24 @@ of a vector's `path` take solids.
   turn) in `fill` and the others in `extraFills`; a vector has its own in `vector.fill`.
 - SVG files have no conic gradient and draw it in 64 steps (`SVG_PAINT_APPROXIMATED`). A PNG of a
   `chromium` server leaves out what is in `extraFills`; its file says `CANVAS_NOT_DRAWN node=…`.
+- A painted stroke is one for all sides, placed in the node's box also where the stroke lies outside of
+  it. Its scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
+
+### Outlines and shadows of text
+
+On a text, `stroke` and `shadow` are those of its glyphs (Task 65); states, overrides and `[]` work as on
+boxes.
+
+- `stroke`: one `{color, width?, align?}`, `color` a solid or a paint, `width` one number (1), `align`
+  `outside` (default, under the glyphs), `center` or `inside` (over them). No `dash`, no list of several,
+  no color or width per side. It takes no layout space and runs around what the glyphs of a line cover
+  together, corners mitered to 4 times its width. An underline has none.
+- `shadow`: 0..4 layers of `{x?, y?, blur?, color}`, no `spread` or `inset`. They follow the glyphs, the
+  outline and the underline, whatever the alpha of the fill. Under a fill that is seen through they show,
+  an outside outline does not.
+- A scene has them as `textStroke {paint, width, align}` and `textShadow`, never as `stroke` and `shadow`,
+  which are those of a box for every renderer. SVG files leave out the shadows (`SVG_SHADOW_NOT_EXPORTED`).
+  Canvas2D draws neither, nor a text whose fill is a paint, and says `CANVAS_NOT_DRAWN`.
 
 ### Hover animation sources
 

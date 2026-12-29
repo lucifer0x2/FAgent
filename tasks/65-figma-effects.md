@@ -120,7 +120,7 @@ in a list, `blendMode?`. A fill style may be any of them.
 - **`fill`** (10): a paint or a list of 0..8. Scene: `fill` is the bottom one, `extraFills` the others (built, drawn by Vello
   and SVG). `[]` is transparent. A state fill replaces all. Canvas draws the bottom one. A bottom one it does not know stands in
   `extraFills` over a transparent `fill`, because Canvas would fail on it or draw it as a radial gradient; a list of 8 then has 9.
-- **Text** (1): the same `fill`, over the node's box (CSS `background-clip: text`). Scene and preview unchanged in shape; SVG
+- **Text** (1): the same `fill`, over the node's box (CSS `background-clip: text`). Scene: `fill`; the preview's and SVG's
   text takes the same `url(#…)`. A text fill that is a gradient or an image is not one color, so greeked bars use its mean.
 - **`assetId`** inside a paint is found by the reference walkers of storage and the server; these look at the node only
   and P1 changes them: `scene-input/src/input.rs`, `node-memory/src/ops/references.rs`, `jobs/export_scope.rs`, `jobs/export_svg.rs`,
@@ -132,9 +132,10 @@ in a list, `blendMode?`. A fill style may be any of them.
 `{color, width?, align?, dash?, dashOffset?, cap?, join?, miterLimit?, taper?}`.
 
 - **`color`** (7) also takes one paint, for all sides, over the node's box. Scene: `stroke.paint`, with `stroke.color` its mean, which
-  Canvas draws. Preview: a masked overlay with the paint as background.
+  Canvas draws. Preview: a path in an SVG over the box.
 - **On text** (1): one width, one paint, no dash. `align` defaults to `outside`, drawn under the glyphs; `center` and `inside` as
-  named. Outlines grow by kurbo once per glyph and width. Extent grows by the width. Preview and SVG: `stroke` with `paint-order: stroke`.
+  named. Outlines grow by kurbo once per glyph and width. Extent grows by 4 widths, the miter limit. Scene: `textStroke`. Preview and SVG:
+  `stroke`, under or over the glyphs, with masks.
 - **`dash`** (15): 2, 4, 6 or 8 lengths. Scene: `dash` stays the first pair, `dashes` has all. **`cap`** `butt` (default), `round`, `square`,
   inside the ring as dashes are now. Preview: `round` dashes are `dotted` when on ≤ width, else approximate.
 - **`miterLimit`**: vectors only. **`taper: [start, end]`** 0..1 (31): vectors only, width along the path as a polygon.
@@ -143,7 +144,7 @@ in a list, `blendMode?`. A fill style may be any of them.
 ### Shadows (rows 1, 16)
 
 - **On text** (1): `shadow` without `spread` and `inset` (rejected with a reason), 0..4. Drawn from the glyphs through the filter,
-  as a made picture beyond `widest_blur`; not cut under the text, as in CSS. Greeked text has none. Preview `text-shadow`.
+  computed beyond `widest_blur`; not cut under the text, as in CSS. Greeked text has none. Scene: `textShadow`. Preview: a filter.
 - **`blendMode?`** and **`showBehind?: true`** (16), which leaves out the cut under a translucent box. Preview: the first as an
   overlay, the second `filter: drop-shadow`.
 
@@ -361,6 +362,37 @@ style, state and override. `Gradient::run` in `layout` has the geometry for Vell
 - **Bytes.** Engine WASM (brotli q11) 1,376,264 → 1,383,422 B, + 7.2 KB; raw 6,160,017 → 6,157,818 B. A derived reader of the enum of paints cost another 8 KB, so
   `model/paint/written.rs` reads all kinds as one record; a new kind adds its keys there. `effects.md` 740 → 1,706 B,
   `props.md` + 36 B; `capabilities` only points to `effects.md` for paints now and is 25 B smaller, 6,868 of 7,000.
+
+### P3 Text and stroke paints (2026-12-29)
+
+Rows 1 and 7: any paint on text and on the strokes of boxes, outlines and shadows of text; at rest, in states, overrides and text styles.
+The keys and limits are in `docs/CONTRACT.md`, "Outlines and shadows of text".
+
+- **Scene fields of their own**, `textStroke` and `textShadow`: Canvas2D would draw `stroke` and `shadow` of a text around its box. The mean of a painted
+  stroke is in `stroke.color`, which Canvas2D draws; all it leaves out it says (`CANVAS_NOT_DRAWN`).
+- **Outlines** (`paint-vello/src/contour.rs`). The glyphs of variable fonts overlap themselves, and kurbo strokes every contour: the line follows the boundary
+  of what a glyph covers, found once per glyph, size and width. Tight curves become lines first, or the offset turns back and leaves holes. Miter limit 4, as in SVG,
+  so an extent grows by 4 widths, not by one.
+- **Under a fill that is seen through** an outside outline is cut out and the two add up (`Plus`), so nothing of the ground shows between them. A line that lets
+  something through, or has a paint, is drawn as one path.
+- **Shadows** are as strong as their color, whatever the fill; glyphs, outline and underline cast one. Wider than the largest filter (400 device px on the desktop) they are
+  computed row by row (`text/wide.rs`), not a made picture: within 2 of 255 of a Gaussian. The rules of a text come from one function, `text::rules`.
+- **Strokes of boxes**: `stroke::Ink` is a color or a paint over the node's box, for rings and dashes, along smoothed corners as well.
+- **SVG**: `paint-order` for one line under an opaque fill, else passes, a mask or a clip path. **Preview**: the `<text>`s stay what is read, measured and
+  selected; `<use>` copies draw the outline and, through a filter, the shadows (not `text-shadow`, which cannot take in an outline). A stroke with a paint is a path.
+  A text in one color has the DOM it had.
+- **Measured.** `vello_cpu` and `vello_gpu` within 1 ‰; in Chromium WebGPU and WebGL2 alike to the bit, `vello_cpu` within 4 of 255. 3,000 random designs with dressed texts,
+  with and without `direct`, within 5 of 255. A layer blur over outline, shadow and painted strokes is within 4 of a Gaussian.
+  `npm --prefix web run test:paints` holds the PNG against the SVG file and the preview: rings at most 0.8 % of pixels over 16/255, texts up to 9.3 %, where plain text has 3.6 %,
+  because Chromium's glyphs differ at their edges and an outline has two of them.
+- **Speed**, measured in turns against the base before P2 was merged, load 3 to 12. 23,500 glyphs in one color take as long as before (`pan_bench` at 16 %: 10.7 ms to
+  record at best, both), and every picture of `paint_bench` is the same to the bit. It took boxing the new fields and no list per text in the layer plan: before that a
+  scene node was 30 % larger and texts 2 to 4 % slower. Whole frames of a pinch over `pan_bench --sheet text` at 100 %, 3 threads, when all its texts have the look: 5.0 ms
+  plain, 5.1 with a hard shadow, 6.4 with a gradient, 9.9 with an outline of 1.5 px, 11.7 with a soft shadow, 14.3 with an outline around a translucent fill. Wide outlines
+  cost most to record: 3 px around glyphs of 24 px take about 10 times as long as the glyphs alone.
+- **Limits.** A text has one outline; an underline has none. Greeked text has neither outline nor shadow. SVG files leave out shadows, and strokes of boxes as before.
+- **Bytes.** Engine WASM (brotli q11) 1,409,332 → 1,442,945 B, + 33.6 KB; raw 6,270,542 → 6,414,284 B. `effects.md` 3,756 → 4,487 B of 6,000,
+  `capabilities` 5,160 → 5,142 of 7,000, workflow 85,311 → 85,256 of 87,048.
 
 ### P13 Corner smoothing (2026-12-29)
 
