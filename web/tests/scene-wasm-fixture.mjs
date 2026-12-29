@@ -3,13 +3,20 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fixtureData } from "./fixture-data.mjs";
 
-/** Complete temporary authored snapshot; every font and scene request is recorded. */
-export async function startSceneFixture() {
+/**
+ * Complete temporary authored snapshot; every font and scene request is recorded. `nodes` stand in
+ * the place of the usual ones, and `image` is the PNG of an asset `photo`.
+ */
+export async function startSceneFixture({ nodes: own, image } = {}) {
   const bytes = await readFile(
     new URL("../../renderer/fonts/NotoSans.ttf", import.meta.url),
   );
   const hash = createHash("sha256").update(bytes).digest("hex");
   const data = fixtureData(hash, () => ({}));
+  const photo = image && {
+    id: "photo", contentHash: createHash("sha256").update(image).digest("hex"), mediaType: "image/png",
+    byteSize: image.length, relativeKey: "photo", status: "ready",
+  };
   const requests = [],
     streams = new Set(),
     held = [];
@@ -48,9 +55,9 @@ export async function startSceneFixture() {
     }
     if (url.pathname.endsWith("/snapshot")) {
       const respond = () => {
-        const nodes = structuredClone(data.nodes());
-        nodes.find((node) => node.id === "title").props.text =
-          `Accepted snapshot revision ${revision}`;
+        const nodes = structuredClone(own ?? data.nodes());
+        const title = nodes.find((node) => node.id === "title");
+        if (title) title.props.text = `Accepted snapshot revision ${revision}`;
         json(res, {
           schemaVersion: 1,
           projectId: "fixture",
@@ -60,7 +67,7 @@ export async function startSceneFixture() {
           nodes,
           tokens: [],
           styles: [],
-          assets: [],
+          assets: image ? [photo] : [],
           fonts: [
             {
               id: "font_bundled",
@@ -97,6 +104,10 @@ export async function startSceneFixture() {
       res.writeHead(200, { "content-type": "font/ttf" });
       res.end(corruptFont ? Buffer.from("corrupt font") : bytes);
       return;
+    }
+    if (image && url.pathname.endsWith("/assets/photo")) {
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(image);
     }
     if (url.pathname.endsWith("/scene")) {
       const rev = Number(url.searchParams.get("revision"));

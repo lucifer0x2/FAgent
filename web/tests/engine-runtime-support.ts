@@ -21,6 +21,8 @@ export function fakeModule(
     maxTexture?: number;
     /** Runs at each `compute` (a test clock advancing by one frame's computation). */
     onCompute?: () => void;
+    /** Draws that leave out effects for want of time, after which none does. */
+    unfinished?: number;
     /** Whether `reuse` keeps the shown frame (default: nothing is reused). */
     reuse?: (frameId: string) => boolean;
   } = {},
@@ -77,6 +79,7 @@ export function fakeModule(
       calls.push(`render:${attached}`);
       return "{}";
     },
+    unfinished: () => (options.unfinished = (options.unfinished ?? 0) - 1) >= 0,
     gpu_idle: () => true,
     frame_status: () => "{}",
     // Frame loading (sync): every frame computes and commits; nothing is reused.
