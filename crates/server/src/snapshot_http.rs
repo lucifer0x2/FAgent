@@ -149,17 +149,6 @@ impl Representation {
     }
 }
 
-/// The object-format representation for the in-process viewer: the bytes and `ETag` that
-/// `GET .../snapshot` answers for the same project, from the same representation cache.
-pub(crate) async fn local(state: &AppState, project: String) -> Result<(Bytes, String)> {
-    let Representation { bytes, etag } = represent(state, project, Format::Objects).await?;
-    let etag = etag
-        .to_str()
-        .expect("representation ETag uses only ASCII")
-        .to_owned();
-    Ok((bytes, etag))
-}
-
 async fn represent(state: &AppState, project: String, format: Format) -> Result<Representation> {
     let cache = state.snapshot_representations.clone();
     state

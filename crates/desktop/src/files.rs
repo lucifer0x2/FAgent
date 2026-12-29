@@ -29,7 +29,14 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(folder(path)?)?;
-    replace(path, bytes, &mut Builder::new())
+    replace(path, bytes, &mut Builder::new(), false)
+}
+
+/// [`write_bytes`] for a file the app does not start without: the contents are on the disk before
+/// they take the old file's place, so that a power failure leaves one of the two.
+pub fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(folder(path)?)?;
+    replace(path, bytes, &mut Builder::new(), true)
 }
 
 /// Replaces a file the user chose. It gets the permissions of any file they save.
@@ -41,16 +48,24 @@ pub fn export(path: &Path, bytes: &[u8]) -> io::Result<()> {
         // Less what the user's umask takes away.
         staged.permissions(fs::Permissions::from_mode(0o666));
     }
-    replace(path, bytes, &mut staged)
+    replace(path, bytes, &mut staged, false)
 }
 
 /// Replaces `path` in one step, so a failure leaves neither half a file nor a lost one. The
 /// new file is `tempfile`'s: created under a name nothing has, readable by the user only from
 /// the start unless `staged` says otherwise, and removed when it does not get its place.
-fn replace(path: &Path, bytes: &[u8], staged: &mut Builder<'_, '_>) -> io::Result<()> {
+fn replace(
+    path: &Path,
+    bytes: &[u8],
+    staged: &mut Builder<'_, '_>,
+    synced: bool,
+) -> io::Result<()> {
     let staged = staged.prefix(".fagent-").suffix(".part");
     let mut file = staged.tempfile_in(folder(path)?)?;
     file.write_all(bytes)?;
+    if synced {
+        file.as_file().sync_all()?;
+    }
     file.persist(path)?;
     Ok(())
 }
@@ -66,7 +81,7 @@ mod tests {
     use super::*;
 
     type Write = fn(&Path, &[u8]) -> io::Result<()>;
-    const WRITERS: [Write; 2] = [write_bytes, export];
+    const WRITERS: [Write; 3] = [write_bytes, write_synced, export];
 
     #[test]
     fn a_file_is_replaced_whole_and_its_neighbors_stay() {
@@ -103,7 +118,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outside = dir.path().join("outside");
         fs::write(&outside, "outside").unwrap();
-        for (write, expected) in WRITERS.into_iter().zip([0o600, mode(&outside)]) {
+        for (write, expected) in WRITERS.into_iter().zip([0o600, 0o600, mode(&outside)]) {
             let dir = tempfile::tempdir().unwrap();
             let link = dir.path().join("Card.png.tmp");
             symlink(&outside, &link).unwrap();

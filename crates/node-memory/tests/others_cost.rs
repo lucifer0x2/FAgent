@@ -107,3 +107,28 @@ fn a_rejected_batch_reads_the_project_a_few_times_only() {
         assert!(took < Duration::from_secs(9), "{name}: {took:?}");
     }
 }
+
+/// Every write to a token copied the map of all of them when each operation had a clone of its
+/// own to go back to.
+#[test]
+fn a_rejected_batch_of_token_writes_costs_a_few_times_the_accepted_one() {
+    let state = large();
+    let id = |i: usize| format!("{}{i:04}", "color-".repeat(18));
+    let mut ops: Vec<_> = (0..500)
+        .map(|i| token(&id(i), "color", json!("#111")))
+        .collect();
+    let time = |ops: &[Operation], accepted: bool| {
+        // The fastest of a few: other work on the machine only adds.
+        let times = (0..3).map(|_| {
+            let mut state = state.clone();
+            let started = Instant::now();
+            assert_eq!(state.apply(ops).is_ok(), accepted);
+            started.elapsed()
+        });
+        times.min().expect("a time")
+    };
+    let accepted = time(&ops, true);
+    ops.push(rect(0, json!("red")));
+    let rejected = time(&ops, false);
+    assert!(rejected < accepted * 15, "{rejected:?} for {accepted:?}");
+}

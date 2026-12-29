@@ -77,7 +77,8 @@ request hashes. Numeric sort keys preserve gaps from delete/reparent; ordering i
 `(sortKey,id)`. Digests establish integrity, not authentication.
 
 Validation and synced writes occur in private staging; a directory rename makes
-the validated destination visible. The root registry lock serializes activation
+the validated destination visible. Where the slug has an inbox already, that directory
+and the inbox stay in place and the project's files move in, `db.sql` last. The root registry lock serializes activation
 with create/open. Failed validation leaves no destination/staging directory.
 Malformed/unsupported bundles return `BUNDLE_INVALID`; path/conflict failures
 retain specific codes. Errors contain no private paths.

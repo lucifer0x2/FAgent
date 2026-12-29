@@ -121,6 +121,28 @@ pub struct Draft {
     pub viewer_password: Option<String>,
 }
 
+/// The settings file as it was before a [`Draft::commit`], which writes it first and may then
+/// wait for the keychain.
+pub struct Before {
+    file: PathBuf,
+    bytes: Option<Vec<u8>>,
+}
+
+impl Before {
+    pub fn read(dir: &Path) -> io::Result<Self> {
+        let file = dir.join(FILE);
+        let bytes = files::read_bytes(&file)?;
+        Ok(Self { file, bytes })
+    }
+
+    pub fn put_back(&self) -> io::Result<()> {
+        match &self.bytes {
+            Some(bytes) => files::write_synced(&self.file, bytes),
+            None => fs::remove_file(&self.file),
+        }
+    }
+}
+
 impl Settings {
     /// The saved settings, or the defaults on first run.
     pub fn load(dir: &Path) -> io::Result<Self> {
@@ -130,7 +152,8 @@ impl Settings {
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
-        files::write(&dir.join(FILE), &self.clone().without_secrets())
+        let settings = serde_json::to_vec_pretty(&self.clone().without_secrets())?;
+        files::write_synced(&dir.join(FILE), &settings)
     }
 
     /// The same with every address that could hold a password cut or dropped, whichever mode
@@ -281,10 +304,9 @@ impl Draft {
     /// was saved.
     pub fn commit(self, dir: &Path, secrets: &dyn SecretStore) -> Result<Settings, String> {
         let (settings, secret) = (self.saved()?, self.secret()?);
-        let file = dir.join(FILE);
         let unwritten =
             |error| format!("The settings could not be saved, so nothing was changed: {error}");
-        let before = files::read_bytes(&file).map_err(unwritten)?;
+        let before = Before::read(dir).map_err(unwritten)?;
         settings.save(dir).map_err(unwritten)?;
         // Last, because the user may be asked for it and refuse: the file is put back without
         // asking anybody.
@@ -296,11 +318,7 @@ impl Draft {
         let Err(error) = stored else {
             return Ok(settings);
         };
-        let back = match before {
-            Some(bytes) => files::write_bytes(&file, &bytes),
-            None => fs::remove_file(&file),
-        };
-        Err(match back {
+        Err(match before.put_back() {
             Ok(()) => format!("{error}, so nothing was changed"),
             Err(back) => format!(
                 "{error}. The old connection runs on, but the next launch uses the new one: \

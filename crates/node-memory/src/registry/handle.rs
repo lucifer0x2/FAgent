@@ -4,9 +4,9 @@ use super::Clock;
 use crate::ops::Rejection;
 use crate::{Delta, ProjectState, Staged};
 use fagent_scene_input::read_scope::ReadView;
-use fagent_scene_input::{Operation, Result};
+use fagent_scene_input::{bench_phase::time, Operation, Result};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 /// Identity of one load of a project into memory. Ids grow monotonically within a
@@ -83,8 +83,7 @@ impl ProjectHandle {
     /// Applies one atomic batch and holds it staged under the write lock: readers and
     /// other writers wait until the result is committed, aborted or dropped.
     pub fn begin(&self, ops: &[Operation]) -> Result<Staged<'_>> {
-        self.touch();
-        let state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        let state = self.writing();
         let (next, delta, names) = state
             .stage(ops, Some(&self.bytes))
             .map_err(Rejection::into_error)?;
@@ -107,8 +106,7 @@ impl ProjectHandle {
         expected: u64,
         ops: &[Operation],
     ) -> Option<(Arc<ReadView>, std::result::Result<Staged<'_>, Rejection>)> {
-        self.touch();
-        let state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        let state = self.writing();
         if state.revision() != expected {
             return None;
         }
@@ -125,10 +123,24 @@ impl ProjectHandle {
         Some((before, staged))
     }
 
-    /// Whether a reload would compact many deleted ids. Never waits for a writer and
-    /// never refreshes the access time.
-    pub(super) fn sparse(&self) -> bool {
-        self.state.try_read().is_ok_and(|state| state.sparse())
+    /// The state for one batch, without the ids of deleted nodes once they are many. The
+    /// published view keeps the old indexes until the batch replaces it; all nodes are
+    /// shared with it, so a holder of that view never holds a second copy of the project.
+    fn writing(&self) -> RwLockWriteGuard<'_, ProjectState> {
+        self.touch();
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        if state.sparse() {
+            *state = time("memory.compact", || state.compacted());
+            self.bytes.store(state.estimated_bytes(), Ordering::Relaxed);
+        }
+        state
+    }
+
+    /// Whether anybody holds the current view. Never refreshes the access time.
+    pub(super) fn in_use(&self) -> bool {
+        let published = self.published.read();
+        let published = published.unwrap_or_else(PoisonError::into_inner);
+        Arc::strong_count(&published) > 1
     }
 
     /// Estimated bytes as of the last load or successful batch, plus the names a
@@ -137,7 +149,8 @@ impl ProjectHandle {
         self.bytes.load(Ordering::Relaxed)
     }
 
-    /// Clock time of the last `get`, `read` or `apply`.
+    /// Clock time of the last `get`, `read` or `apply`, or of the last sweep that found the
+    /// current view held.
     pub fn last_access(&self) -> Duration {
         Duration::from_nanos(self.last_access_nanos.load(Ordering::Relaxed))
     }

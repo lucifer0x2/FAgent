@@ -2,9 +2,10 @@
 use super::{Message, Notify};
 use crate::{
     board::Document,
-    source::{Change, SnapshotRead, Source, SourceError},
+    source::{Change, Design, SnapshotRead, Source, SourceError},
 };
 use futures_util::{FutureExt, StreamExt};
+use serde::Deserialize;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -142,28 +143,44 @@ impl Follower {
     }
 
     async fn read(&self, etag: Option<&str>) -> Result<(), SourceError> {
-        let SnapshotRead::Snapshot { json, etag } =
+        let SnapshotRead::Snapshot { design, etag } =
             self.source.snapshot(&self.project, etag).await?
         else {
             return Ok(());
         };
-        let (json, document) = tokio::task::spawn_blocking(move || {
-            let document = Document::parse(&json);
-            (json, document)
-        })
-        .await
-        .map_err(|_| SourceError::new("INVALID_RESPONSE", "The project could not be read"))?;
-        let document = Arc::new(document?);
+        let project = self.project.clone();
+        let read = tokio::task::spawn_blocking(move || read(project, design)).await;
+        let failed = |_| SourceError::new("INVALID_RESPONSE", "The project could not be read");
+        let (revision, message) = read.map_err(failed)??;
         // Sent before the cursor moves: an abort in between cannot lose a revision.
-        (self.notify)(Message::Snapshot {
-            project: self.project.clone(),
-            document: document.clone(),
-            json,
-        });
+        (self.notify)(message);
         *self.cursor.lock().expect("cursor lock") = Cursor {
-            revision: Some(document.revision),
+            revision: Some(revision),
             etag: (!etag.is_empty()).then_some(etag),
         };
         Ok(())
+    }
+}
+
+/// The revision of `design` and what to say about it. An error means that it is no project.
+pub(super) fn read(project: String, design: Design) -> Result<(u64, Message), SourceError> {
+    #[derive(Deserialize)]
+    struct Header {
+        revision: u64,
+    }
+    let header = match &design {
+        Design::Json(json) => serde_json::from_str::<Header>(json).ok(),
+        Design::Shared(_) => None,
+    };
+    match (Document::read(design), header) {
+        (Ok(document), _) => {
+            let document = Arc::new(document);
+            Ok((document.revision, Message::Snapshot { project, document }))
+        }
+        (Err(error), Some(Header { revision })) => {
+            let error = error.message;
+            Ok((revision, Message::Unreadable { project, error }))
+        }
+        (Err(error), None) => Err(SourceError::new("INVALID_RESPONSE", error.message)),
     }
 }

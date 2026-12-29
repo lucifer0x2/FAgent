@@ -2,6 +2,7 @@
 //! with the configured limits, runs catalog and count queries in a READ ONLY transaction and
 //! rolls it back: it never creates the runtime schema, its tables or a project, so it never goes
 //! through `PostgresBackend::with_config` (which initializes the schema).
+use super::failure::connect;
 use super::*;
 use std::sync::mpsc;
 use tokio_postgres::{Client, NoTls};
@@ -29,8 +30,8 @@ pub enum PostgresProbe {
 /// under one deadline (`operation_timeout`, at most 10 s) on a private current-thread runtime,
 /// so a server that accepts but never answers is dropped at the deadline. Errors carry fixed,
 /// client-safe messages (`STORAGE_UNAVAILABLE`, `STORAGE_FAILED`, `VALIDATION_FAILED`,
-/// `SCHEMA_UNSUPPORTED`) and never echo the connection string. Blocking; safe to call from any
-/// thread.
+/// `SCHEMA_UNSUPPORTED`) and never echo the connection string; a refused login says whether the
+/// user or password, the database or TLS is in the way. Blocking; safe to call from any thread.
 pub fn probe_postgres(config: &PostgresConfig) -> Result<PostgresProbe> {
     let driver = config.async_driver()?;
     let schema = config.schema.clone();
@@ -52,7 +53,10 @@ fn run(
     bound: Duration,
 ) -> Result<PostgresProbe> {
     bounded(bound, async {
-        let (mut client, connection) = driver.connect(NoTls).await.map_err(sql)?;
+        let (mut client, connection) = driver
+            .connect(NoTls)
+            .await
+            .map_err(|error| connect(error, driver))?;
         tokio::spawn(connection);
         inspect(&mut client, schema).await
     })

@@ -51,6 +51,8 @@ struct Generator<'r> {
     odd: Vec<&'static str>,
     next: usize,
     image: String,
+    /// Pages with props of their own, and IDs that pass 128 characters inside an instance.
+    extras: bool,
     kinds: Kinds,
 }
 
@@ -70,8 +72,9 @@ enum Place {
     Screen,
 }
 
-/// A committed random project and the frames to read.
-pub fn project(r: &mut Random, kinds: Kinds) -> (Project, Vec<String>) {
+/// A committed random project and the frames to read. Without `extras` a seed still gives the
+/// project it always did.
+pub fn project(r: &mut Random, kinds: Kinds, extras: bool) -> (Project, Vec<String>) {
     let project = Project::empty();
     let odd = ODD.to_vec();
     let mut g = Generator {
@@ -82,15 +85,20 @@ pub fn project(r: &mut Random, kinds: Kinds) -> (Project, Vec<String>) {
         odd,
         next: 0,
         image: project.image.clone(),
+        extras,
         kinds,
     };
     g.resources();
     for page in ["library", "home"] {
-        let props = if g.r.one_in(2) {
+        let mut props = if g.r.one_in(2) {
             json!({"name":page})
         } else {
             json!({})
         };
+        if extras {
+            let own = g.r.page_props();
+            props.as_object_mut().unwrap().extend(own);
+        }
         g.create(page, "page", None, props);
     }
     for _ in 0..1 + g.r.below(4) {
@@ -150,7 +158,11 @@ impl Generator<'_> {
         }
         self.next += 1;
         // Not in creation order.
-        format!("{}{}", self.r.pick(&["a", "m-", "z_", "k"]), self.next)
+        let id = format!("{}{}", self.r.pick(&["a", "m-", "z_", "k"]), self.next);
+        match self.extras && self.r.one_in(4) {
+            true => format!("{id}{}", "-long".repeat(8 + self.r.below(10))),
+            false => id,
+        }
     }
 
     fn create(&mut self, id: &str, kind: &str, parent: Option<&str>, props: Value) {

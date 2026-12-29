@@ -70,7 +70,7 @@ impl Window {
                 settings: &Settings::default(),
                 opened: &Default::default(),
                 state: &mut self.state,
-                renderer: "",
+                memory: None,
             };
             build(ui, shell, &mut self.actions);
             if self.typing {
@@ -251,7 +251,7 @@ fn a_pan_and_a_zoom_in_one_frame_both_reach_the_board() {
     crate::scroll::Trackpad::default().arrange(&mut events, window.time);
     window.pass(events);
     let mut panned = start;
-    panned.pan(0.0, -20.0);
+    panned.y -= 20.0;
     let y = f64::from(at.y - super::super::layout::TOP_BAR);
     panned.zoom_at((-2.0_f64 / 200.0).exp(), at.x.into(), y);
     let camera = window.tab().camera;
@@ -292,11 +292,21 @@ fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
     window.key(Key::Num1, Modifiers::NONE);
     window.settle();
     assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
+    // Nor do they scale the shell while a menu or a text field has the keys.
+    window.click(pos2(714.0, 805.0));
+    assert!(egui::Popup::is_any_open(&window.context));
+    window.key(Key::Equals, Modifiers::COMMAND);
+    window.pass(Vec::new());
+    assert_eq!(window.context.zoom_factor(), 1.0);
+    window.key(Key::Escape, Modifiers::NONE);
     window.typing = true;
     window.pass(Vec::new());
     for key in [Key::Num0, Key::Minus, Key::H] {
         window.key(key, Modifiers::NONE);
     }
+    window.key(Key::Minus, Modifiers::COMMAND);
+    window.pass(Vec::new());
+    assert_eq!(window.context.zoom_factor(), 1.0);
     assert_eq!(window.state.tool, Tool::Select);
     assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
 }
@@ -332,8 +342,18 @@ fn the_zoom_menu_sets_the_zoom_and_the_detail_and_keeps_the_selection() {
         Some("box"),
         "that click closed the menu"
     );
+    // A click on the name of a frame is one beside the menu, too.
+    window.key(Key::Num0, Modifiers::NONE);
+    window.settle();
+    window.click(percentage);
+    window.pass(Vec::new());
+    window.click(window.name());
+    assert!(!egui::Popup::is_any_open(&window.context));
+    assert_eq!(window.tab().selection(), Some("box"));
+    window.click(window.name());
+    assert_eq!(window.tab().selection(), Some("left"));
     window.click(pos2(400.0, 140.0));
-    assert_ne!(window.tab().selection(), Some("box"));
+    assert_ne!(window.tab().selection(), Some("left"));
 }
 
 #[test]
@@ -372,5 +392,15 @@ fn a_pill_has_no_two_points_in_one_place() {
             assert!(at.distance(next) > 0.05, "{radius}: {at:?} {next:?}");
             assert!(rect.expand(0.01).contains(*at), "{radius}: {at:?}");
         }
+    }
+}
+
+#[test]
+fn a_corner_as_large_as_a_project_can_ask_for_has_a_bounded_number_of_points() {
+    // 60,000 px at 64 times their size, and what a server may send that checks nothing.
+    for side in [4e6, 1e12, f32::INFINITY] {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(side, side));
+        let points = rounded(rect, [side / 2.0; 4]);
+        assert!(points.len() < 20_000, "{side}: {}", points.len());
     }
 }

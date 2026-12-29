@@ -1,5 +1,6 @@
 //! Rows of one height that scroll inside a card, under its fixed header. Only the rows in view
 //! are laid out, so a list can have tens of thousands of them.
+use super::theme;
 use egui::{pos2, vec2, Align, Rect, Ui, UiBuilder};
 
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +70,38 @@ impl List {
             });
     }
 
+    /// As [`List::show`], for a list of a few rows in a popover: the Tab key also gets to those
+    /// out of view, and since nothing else tells that there are more, the bar stays. `track` is
+    /// where it runs, with its right edge.
+    pub fn show_few(
+        &self,
+        ui: &mut Ui,
+        (body, track): (Rect, Rect),
+        salt: impl egui::AsIdSalt,
+        count: usize,
+        mut add: impl FnMut(&mut Ui, usize, Rect),
+    ) {
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(body));
+        steady_bar(&mut ui, body.right() - track.right());
+        egui::ScrollArea::vertical()
+            .id_salt(salt)
+            .auto_shrink(false)
+            .min_scrolled_height(0.0)
+            .scroll_bar_rect(track)
+            .show(&mut ui, |ui| {
+                ui.set_height(self.height(count));
+                let first = ui.max_rect().top() + self.top;
+                for row in 0..count {
+                    let top = first + row as f32 * (self.row + self.gap);
+                    let rect = Rect::from_min_max(
+                        pos2(body.left() + self.side, top),
+                        pos2(body.right() - self.side, top + self.row),
+                    );
+                    add(ui, row, rect);
+                }
+            });
+    }
+
     /// The scroll offset that shows a row; `None` when nothing has to move.
     fn offset(&self, reveal: Reveal, count: usize, view: Rect) -> Option<f32> {
         let (Reveal::Center(row) | Reveal::Nearest(row)) = reveal;
@@ -97,6 +130,31 @@ fn scroll_bar(ui: &mut Ui) {
     style.interact_handle_opacity = 0.35;
     style.active_background_opacity = 0.0;
     style.interact_background_opacity = 0.0;
+}
+
+/// A thumb that is there whenever something is out of view.
+fn steady_bar(ui: &mut Ui, edge: f32) {
+    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+        bar_width: 4.0,
+        floating_width: 4.0,
+        bar_outer_margin: edge,
+        foreground_color: false,
+        dormant_handle_opacity: 1.0,
+        active_handle_opacity: 1.0,
+        interact_handle_opacity: 1.0,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        ..ui.spacing().scroll
+    };
+    let widgets = &mut ui.visuals_mut().widgets;
+    for (state, fill) in [
+        (&mut widgets.inactive, theme::OFF),
+        (&mut widgets.hovered, theme::FAINT),
+        (&mut widgets.active, theme::FAINT),
+    ] {
+        (state.bg_fill, state.corner_radius) = (fill, 2.into());
+    }
 }
 
 #[cfg(test)]

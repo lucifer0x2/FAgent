@@ -77,6 +77,34 @@ impl Memory {
         })
     }
 
+    /// The latest revision as a view, with the identity of the same read: the one memory
+    /// publishes, so the caller and memory hold the nodes once, also right after this read
+    /// loaded them. A project the engine refuses gets a view of its own.
+    pub fn view_read(
+        &self,
+        probe: impl FnOnce() -> Result<Option<SnapshotCacheIdentity>>,
+        load: impl FnOnce() -> Result<Full>,
+    ) -> Result<(Arc<ReadView>, Option<SnapshotCacheIdentity>)> {
+        let counters = &self.inner.counters;
+        let identity = probe().ok().flatten();
+        let hits = (&counters.full_hits, &counters.full_fallbacks);
+        let (latest, identity) = self.latest("", identity, load, |s| s.as_ref(), hits)?;
+        let view = match latest {
+            Latest::Memory(view) => view,
+            Latest::Database(snapshot) => {
+                let loaded = identity.as_ref().and_then(|identity| {
+                    let served = catch_unwind(AssertUnwindSafe(|| self.serve(identity, "")));
+                    match served {
+                        Ok(Served::Hit(view)) => Some(view),
+                        _ => None,
+                    }
+                });
+                loaded.unwrap_or_else(|| Arc::new(ReadView::new(Arc::unwrap_or_clone(snapshot))))
+            }
+        };
+        Ok((view, identity))
+    }
+
     /// A published view of `target` at `identity`, or `load`'s value, adopted into
     /// memory when memory was cold or behind. Returns the identity the result is at.
     fn latest<T>(

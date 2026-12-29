@@ -5,7 +5,7 @@ use crate::{
     failures,
     jobs::SceneRequest,
     projects, reads, schemas,
-    settle::settle,
+    settle::settle_at,
     state::AppState,
 };
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler};
@@ -125,7 +125,7 @@ pub(crate) async fn scene(
     let snapshot = state
         .db(move |store| Ok(store.reader_snapshot(&project)?.shared))
         .await?;
-    state.jobs.enqueue_shared(&snapshot, request).await
+    state.jobs.enqueue_shared(snapshot, request).await
 }
 pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     let project = args["projectId"]
@@ -155,7 +155,7 @@ pub(crate) async fn render(state: &AppState, mut args: Value) -> Result<Value> {
     object.insert("width".into(), viewport["width"].clone());
     object.insert("height".into(), viewport["height"].clone());
     let request: SceneRequest = serde_json::from_value(args)?;
-    let shared = reads::shared_at(state, &project, request.revision).await?;
-    let enqueue = || state.jobs.enqueue_shared(&shared, request.clone());
-    settle(state, wait.unwrap_or(0), enqueue).await
+    let at = (project.as_str(), request.revision);
+    let ask = |shared| state.jobs.enqueue_shared(shared, request.clone());
+    settle_at(state, at, wait.unwrap_or(0), ask).await
 }

@@ -113,26 +113,30 @@ pub fn card(painter: &Painter, rect: Rect) {
     painter.add(card_shape(rect));
 }
 
+/// [`card`] over other cards, where the hairline alone would not tell them apart.
+pub fn popover(painter: &Painter, rect: Rect) {
+    painter.add(surface(rect, Stroke::new(1.0, theme::OUTLINE)));
+}
+
 /// The surface alone, for a card whose height is known only after its content.
 pub fn card_shape(rect: Rect) -> Shape {
+    surface(rect, theme::card_outline())
+}
+
+fn surface(rect: Rect, outline: Stroke) -> Shape {
     let radius = CornerRadius::same(theme::CARD_RADIUS);
-    let surface = RectShape::new(
-        rect,
-        radius,
-        theme::CARD,
-        theme::card_outline(),
-        StrokeKind::Outside,
-    );
+    let surface = RectShape::new(rect, radius, theme::CARD, outline, StrokeKind::Outside);
     let shadows = theme::card_shadows().map(|shadow| shadow.as_shape(rect, radius).into());
     Shape::Vec(shadows.into_iter().chain([surface.into()]).collect())
 }
 
 /// A floating card over the board: draws the surface, keeps the pointer and the wheel from
-/// reaching the board, and returns a `Ui` clipped to it. `name` is its accessible name.
+/// reaching the board, and returns a `Ui` clipped to it. `name` tells it from the other cards.
+/// It is no stop for the Tab key, which has nothing to do there.
 pub fn card_ui(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
     card(ui.painter(), rect);
     let id = ui.scope_id().with(("card", name));
-    ui.interact(rect, id, Sense::click_and_drag());
+    ui.interact(rect, id, Sense::CLICK | Sense::DRAG);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("card-content", name))
@@ -167,21 +171,33 @@ pub fn hit(
     role: Role,
     name: &str,
 ) -> Response {
-    let id: Id = ui.scope_id().with(("hit", salt));
-    hit_as(ui, rect, id, Sense::click(), role, name)
+    hit_as(ui, rect, hit_id(ui, salt), Sense::click(), role, name)
+}
+
+fn hit_id(ui: &Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    ui.scope_id().with(("hit", salt))
 }
 
 /// [`hit`] with its own ID and sense: one of many rows takes clicks without a stop for the Tab
 /// key.
 pub fn hit_as(ui: &Ui, rect: Rect, id: Id, sense: Sense, role: Role, name: &str) -> Response {
+    let response = area(ui, rect, id, sense, role, name);
+    if response.has_focus() {
+        focus_ring(ui, rect);
+    }
+    response
+}
+
+fn focus_ring(ui: &Ui, rect: Rect) {
+    let ring = Stroke::new(2.0, theme::ACCENT.gamma_multiply(0.6));
+    ui.painter()
+        .rect_stroke(rect.expand(2.0), 10.0, ring, StrokeKind::Outside);
+}
+
+fn area(ui: &Ui, rect: Rect, id: Id, sense: Sense, role: Role, name: &str) -> Response {
     let enabled = ui.is_enabled();
     let response = ui.interact(rect, id, sense);
     response.widget_info(|| WidgetInfo::labeled(role, enabled, name));
-    if response.has_focus() {
-        let ring = Stroke::new(2.0, theme::ACCENT.gamma_multiply(0.6));
-        ui.painter()
-            .rect_stroke(rect.expand(2.0), 10.0, ring, StrokeKind::Outside);
-    }
     if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -207,10 +223,15 @@ pub enum Look {
     Soft,
     Quiet,
     Outlined,
+    /// The one main action, where it takes something away.
+    Danger,
 }
 
 pub struct Button<'a> {
     pub text: &'a str,
+    /// One name for a button whose `text` changes: to egui it is another button otherwise, and
+    /// the keyboard loses its place.
+    pub id: Option<&'static str>,
     /// An icon left of the text, and its size.
     pub icon: Option<(Icon, f32)>,
     /// Between the icon and the text.
@@ -219,6 +240,8 @@ pub struct Button<'a> {
     pub size: f32,
     pub radius: f32,
     pub enabled: bool,
+    /// Show the keyboard focus. Off for a button that has it before any key was pressed.
+    pub ring: bool,
 }
 
 impl<'a> Button<'a> {
@@ -226,24 +249,31 @@ impl<'a> Button<'a> {
     pub fn new(text: &'a str, look: Look) -> Self {
         Self {
             text,
+            id: None,
             icon: None,
             gap: 5.0,
             look,
             size: theme::TEXT,
             radius: 9.0,
             enabled: true,
+            ring: true,
         }
     }
 
     pub fn show(self, ui: &mut Ui, rect: Rect) -> Response {
         ui.add_enabled_ui(self.enabled, |ui| {
-            let response = hit(ui, rect, self.text, Role::Button, self.text);
+            let id = hit_id(ui, self.id.unwrap_or(self.text));
+            let response = area(ui, rect, id, Sense::click(), Role::Button, self.text);
+            if self.ring && response.has_focus() {
+                focus_ring(ui, rect);
+            }
             let hovered = response.hovered() && self.enabled;
             let (fill, ink, glyph) = match self.look {
                 Look::Primary => (theme::ACCENT, Color32::WHITE, Color32::WHITE),
                 Look::Soft => (theme::ACCENT_SOFT, theme::ACCENT, theme::ACCENT),
                 Look::Quiet => (theme::QUIET, theme::INK, theme::MUTED),
                 Look::Outlined => (theme::CARD, theme::INK, theme::MUTED),
+                Look::Danger => (theme::DANGER, Color32::WHITE, Color32::WHITE),
             };
             let fill = if hovered {
                 fill.lerp_to_gamma(theme::INK, 0.06)

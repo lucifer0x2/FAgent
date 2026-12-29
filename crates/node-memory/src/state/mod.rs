@@ -109,9 +109,18 @@ impl ProjectState {
         self.store.bytes()
     }
 
-    /// Whether a reload would compact the ids of many deleted nodes.
+    /// Whether deleted nodes left many ids behind; see [`Self::compacted`].
     pub(crate) fn sparse(&self) -> bool {
         self.store.sparse()
+    }
+
+    /// This version without the ids of deleted nodes. Nodes, resources, write stamps and
+    /// facts are the same.
+    pub(crate) fn compacted(&self) -> Self {
+        Self {
+            store: self.store.compacted(),
+            ..self.clone()
+        }
     }
 
     /// Applies `ops` atomically and keeps them: [`Self::begin`] then commit.

@@ -98,7 +98,7 @@ pub fn show(ui: &mut Ui, strip: Rect, shell: &Shell<'_>, actions: &mut Vec<Actio
         };
         let tabs = pill(0).union(pill(count - 1));
         // A press between two tabs is a near miss, not a drag of the window.
-        ui.interact(tabs, id.with("gaps"), Sense::click_and_drag());
+        ui.interact(tabs, id.with("gaps"), Sense::CLICK | Sense::DRAG);
         let margin = vec2(((shown.width() - side) / 2.0).clamp(0.0, PEEK), 0.0);
         let mut closed = None;
         for (index, tab) in shell.tabs.iter().enumerate() {
@@ -187,11 +187,13 @@ struct Used {
 }
 
 fn project(ui: &Ui, pill: Rect, tab: &Tab, front: bool) -> Used {
-    let response = hit(ui, pill, ("tab", &tab.project), Role::Tab, tab.name());
+    let response = hit(ui, pill, ("tab", tab.id()), Role::Tab, tab.name());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, true, front, tab.name()));
+    // Before the next control: asking again after it would lead the Tab key back here.
+    let selected = pressed(ui, &response);
     let close = Rect::from_min_max(pos2(pill.right() - CLOSE, pill.top()), pill.max);
     let name = format!("Close {}", tab.name());
-    let closing = hit(ui, close, ("close", &tab.project), Role::Button, &name);
+    let closing = hit(ui, close, ("close", tab.id()), Role::Button, &name);
     let painter = ui.painter();
     if front || response.hovered() || closing.hovered() {
         painter.rect_filled(pill, 10.0, theme::TAB);
@@ -214,7 +216,7 @@ fn project(ui: &Ui, pill: Rect, tab: &Tab, front: bool) -> Used {
     icon(painter, cross, Icon::Close, 14.0, color);
 
     let used = Used {
-        selected: pressed(ui, &response),
+        selected,
         closed: pressed(ui, &closing) || response.middle_clicked() || closing.middle_clicked(),
         focused: response.gained_focus() || closing.gained_focus(),
     };

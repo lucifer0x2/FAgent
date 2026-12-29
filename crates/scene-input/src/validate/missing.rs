@@ -3,7 +3,7 @@
 //! fixed without another read. `NodeErrorContext::missing` holds the reference as a
 //! [`super::reference_keys`] key, for callers that report several failures of one batch.
 use super::{scope::Resolver, Lookup};
-use crate::{distance_within, error::*, suggest_among};
+use crate::{distance_within, error::*, suggest_among, Node, Token};
 
 /// IDs a list shows; the message counts the rest.
 const LISTED: usize = 10;
@@ -27,15 +27,24 @@ struct Named<'a> {
 }
 
 impl Named<'_> {
-    fn missing<'k>(&self, id: &str, known: impl Iterator<Item = &'k str>) -> StorageError {
+    /// `without` are those of `known` that cannot be meant: taking one would be the next error.
+    fn missing<'k>(
+        &self,
+        id: &str,
+        known: impl Iterator<Item = &'k str>,
+        without: &[&str],
+    ) -> StorageError {
         let mut known: Vec<&str> = known.collect();
+        let all = known.len();
+        known.retain(|k| !without.contains(k));
+        let other = if known.len() < all { "other " } else { "" };
         // In one order whatever the store, since the first of two equally close wins.
         known.sort_unstable();
         let near = suggest_among(id, known.iter().copied());
         let shown: String = id.chars().take(ECHO).collect();
         let help = match near {
             Some(near) => format!("did you mean `{near}`?"),
-            None if known.is_empty() => format!("the project has no {}", self.choices),
+            None if known.is_empty() => format!("the project has no {other}{}", self.choices),
             None => {
                 // The closest first: a long list is cut to the likely ones.
                 if known.len() <= RANKED && shown.len() == id.len() {
@@ -62,15 +71,22 @@ impl Named<'_> {
 
 /// A `{tokenId}` whose property takes tokens of type `expected` (`None`: not known here).
 pub(super) fn token(lookup: &dyn Lookup, id: &str, expected: Option<&str>) -> StorageError {
-    token_at(lookup, id, expected, "tokenId")
+    token_at(lookup, id, expected, "tokenId", &[])
 }
 
-/// The target of a token alias, of the aliasing token's type.
-pub(super) fn alias(lookup: &dyn Lookup, id: &str, expected: &str) -> StorageError {
-    token_at(lookup, id, Some(expected), "token.aliasId")
+/// The target of an alias in `token`, of the same type and not itself.
+pub(super) fn alias(lookup: &dyn Lookup, id: &str, token: &Token) -> StorageError {
+    let expected = Some(token.token_type.as_str());
+    token_at(lookup, id, expected, "token.aliasId", &[&token.id])
 }
 
-fn token_at(lookup: &dyn Lookup, id: &str, expected: Option<&str>, field: &str) -> StorageError {
+fn token_at(
+    lookup: &dyn Lookup,
+    id: &str,
+    expected: Option<&str>,
+    field: &str,
+    without: &[&str],
+) -> StorageError {
     let choices = expected.map_or("tokens".into(), |kind| format!("{kind} tokens"));
     let known = lookup.tokens();
     let known = known.filter(|t| expected.is_none_or(|kind| t.token_type == kind));
@@ -81,7 +97,7 @@ fn token_at(lookup: &dyn Lookup, id: &str, expected: Option<&str>, field: &str) 
         field,
         remedy: CREATE,
     }
-    .missing(id, known.map(|t| t.id.as_str()))
+    .missing(id, known.map(|t| t.id.as_str()), without)
 }
 
 /// A `styleId`; `kind` is the only style kind its place takes, if there is one.
@@ -95,7 +111,7 @@ pub(super) fn style(lookup: &dyn Lookup, id: &str, kind: Option<&str>) -> Storag
         field: "styleId",
         remedy: CREATE,
     }
-    .missing(id, known.map(|s| s.id.as_str()))
+    .missing(id, known.map(|s| s.id.as_str()), &[])
 }
 
 pub(super) fn font(lookup: &dyn Lookup, id: &str) -> StorageError {
@@ -106,7 +122,12 @@ pub(super) fn font(lookup: &dyn Lookup, id: &str) -> StorageError {
         field: "fontId",
         remedy: IMPORT,
     }
-    .missing(id, lookup.fonts().map(|f| f.id.as_str()))
+    .missing(id, lookup.fonts().map(|f| f.id.as_str()), &[])
+}
+
+/// A `fontId` that is no string names no font.
+pub(super) fn no_font_id() -> StorageError {
+    StorageError::validation("fontId", "fontId takes a font ID")
 }
 
 /// Assets have no list to choose from: a lookup answers for one ID only.
@@ -122,7 +143,17 @@ pub(super) fn asset(id: &str) -> StorageError {
 pub(super) fn component(
     lookup: &dyn Lookup,
     id: Option<&str>,
-    named: Option<&crate::Node>,
+    named: Option<&Node>,
+) -> StorageError {
+    component_except(lookup, id, named, &[])
+}
+
+/// [`component`] for an instance below the nodes `above`: none of them can be its master.
+fn component_except(
+    lookup: &dyn Lookup,
+    id: Option<&str>,
+    named: Option<&Node>,
+    above: &[&str],
 ) -> StorageError {
     const FIELD: &str = "props.componentId";
     let Some(id) = id else {
@@ -145,12 +176,19 @@ pub(super) fn component(
         field: FIELD,
         remedy: CREATE,
     }
-    .missing(id, lookup.masters().into_iter())
+    .missing(id, lookup.masters().into_iter(), above)
 }
 
 impl Resolver<'_> {
-    pub(super) fn missing_component(&self, id: Option<&str>) -> StorageError {
-        component(self.lookup, id, id.and_then(|id| self.find(id)))
+    /// The error for instance `node`, whose `componentId` names no component master.
+    pub(super) fn missing_component(&self, node: &Node) -> StorageError {
+        let id = node.props["componentId"].as_str();
+        let named = id.and_then(|id| self.find(id));
+        let parent = node.parent_id.as_deref();
+        let above = parent.into_iter().flat_map(|id| self.ancestors(id));
+        let above = above.map(|node| node.id.as_str());
+        let above: Vec<&str> = parent.into_iter().chain(above).collect();
+        component_except(self.lookup, id, named, &above)
     }
 }
 
@@ -169,15 +207,15 @@ pub fn is_missing(lookup: &dyn Lookup, key: &str) -> bool {
 }
 
 /// The error for a key that [`is_missing`], else `None`. It compares the ID with every one the
-/// project has.
-pub fn missing_reference(lookup: &dyn Lookup, key: &str) -> Option<StorageError> {
+/// project has but `without`: the token that is written, or the nodes around the instance.
+pub fn missing_reference(lookup: &dyn Lookup, key: &str, without: &[&str]) -> Option<StorageError> {
     let (kind, id) = key.split_once(':').filter(|_| is_missing(lookup, key))?;
     Some(match kind {
-        "token" => token(lookup, id, None),
+        "token" => token_at(lookup, id, None, "tokenId", without),
         "style" => style(lookup, id, None),
         "font" => font(lookup, id),
         "asset" => asset(id),
-        _ => component(lookup, Some(id), None),
+        _ => component_except(lookup, Some(id), None, without),
     })
 }
 

@@ -14,7 +14,9 @@ const MCP_CLOSE: Duration = Duration::from_millis(500);
 pub enum Stopped {
     /// Every connection closed before the accept loop had to be aborted: on its own within
     /// [`SHUTDOWN_GRACE`], or right after its MCP streams were ended (an idle MCP session
-    /// stream only ends that way).
+    /// stream only ends that way). An MCP tool call that took longer than the grace period lost
+    /// its answer but still runs, and may commit: it keeps its clone of the `AppState` (and the
+    /// storage) until it ends.
     Drained,
     /// Connections were still open after the MCP streams were ended. The accept loop was
     /// aborted and the port is closed, but those connections are not dropped: each runs as its
@@ -100,11 +102,13 @@ impl ServerHandle {
     ///    event streams end) and waits up to [`SHUTDOWN_GRACE`] for open requests, so an MCP
     ///    tool call in flight still gets its answer;
     /// 2. ends every MCP stream of the state (an idle session stream would otherwise stay
-    ///    open) and waits briefly for the connections to close;
+    ///    open) and waits briefly for the connections to close. A tool call still in flight
+    ///    loses its answer, not its effect: it runs to its end and may commit after this
+    ///    returned. The state made with [`AppState::replacing`] tells its followers of that;
     /// 3. aborts the accept loop if connections are still open.
     ///
     /// Then it closes the MCP sessions, which otherwise keep the `AppState` and its storage
-    /// until their idle timeout.
+    /// until their idle timeout. Only a request that still runs keeps them after that.
     ///
     /// The port is closed when this returns. An error is the listener's own (an accept error or
     /// a panic). Render jobs are stopped separately (`AppState::stop_jobs`). `fagent-server`

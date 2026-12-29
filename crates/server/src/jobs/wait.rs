@@ -39,4 +39,28 @@ impl Jobs {
         // The job may have finished exactly at the deadline; report its state now.
         self.get(id).await
     }
+
+    pub(crate) async fn has_room(&self) -> bool {
+        self.table.lock().await.queue.has_room()
+    }
+
+    /// Whether a requested render finds a place in the queue before `deadline`: true as soon as
+    /// there is one, false at the deadline or when `cancel` resolves. The place is not kept, so
+    /// a caller that others were faster than waits again.
+    pub(crate) async fn room(&self, deadline: Instant, cancel: impl Future<Output = ()>) -> bool {
+        // As in `wait`: subscribed before the first look.
+        let mut done = self.done.subscribe();
+        tokio::pin!(cancel);
+        while Instant::now() < deadline {
+            if self.has_room().await {
+                return true;
+            }
+            tokio::select! {
+                changed = done.changed() => if changed.is_err() { break },
+                _ = sleep_until(deadline) => break,
+                _ = &mut cancel => break,
+            }
+        }
+        false
+    }
 }

@@ -6,8 +6,6 @@ use super::{
 };
 use crate::error::{ApiError, Result};
 use fagent_storage::SharedSnapshot;
-#[cfg(test)]
-use fagent_storage::Snapshot;
 use serde_json::{json, Value};
 
 /// Which existing record of the same work answers a request instead of a new job.
@@ -17,8 +15,8 @@ pub(super) enum Reuse {
     Any,
     /// Pending, or ready with its PNG: `render_frame`, exports and prerenders retry the rest.
     Clean,
-    /// Pending, or ready with a computed scene, at any output scale and even when painting it
-    /// failed: `inspect_layout` reads bounds, which no scale or paint error changes.
+    /// Ready with a computed scene, at any output scale and even when painting it failed:
+    /// `inspect_layout` reads bounds, which no scale or paint error changes. Else pending.
     Scene,
 }
 
@@ -31,23 +29,20 @@ impl Reuse {
             Self::Scene => entry.scene == scene && !failed && entry.value["kind"] != "export",
         }
     }
+
+    /// Which accepted records come first; the newest of those with the same rank does.
+    fn rank(self, entry: &Entry) -> u8 {
+        match self {
+            Self::Scene if entry.value["status"] == "ready" => {
+                1 + u8::from(entry.value.get("error").is_none())
+            }
+            _ => 0,
+        }
+    }
 }
 
 impl Jobs {
     /// Every frame validates against the same snapshot before any job is admitted.
-    #[cfg(test)]
-    pub(crate) async fn enqueue_batch(
-        &self,
-        snapshot: &Snapshot,
-        requests: Vec<super::SceneRequest>,
-    ) -> Result<Vec<Value>> {
-        let prepared = requests
-            .into_iter()
-            .map(|request| Prepared::new(snapshot, request, &self.config, None))
-            .collect::<Result<Vec<_>>>()?;
-        self.admit_batch(prepared).await
-    }
-
     pub(crate) async fn enqueue_shared_batch(
         &self,
         snapshot: &SharedSnapshot,
@@ -106,10 +101,15 @@ mod tests;
 
 impl Table {
     fn cached(&self, work: &Prepared, reuse: Reuse) -> Option<&Entry> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|e| reuse.accepts(e, &work.key, &work.scene))
+        self.reusable(reuse, &work.key, &work.scene)
+            .map(|index| &self.entries[index])
+    }
+
+    fn reusable(&self, reuse: Reuse, key: &str, scene: &str) -> Option<usize> {
+        let entries = self.entries.iter().enumerate();
+        let accepted = entries.filter(|(_, e)| reuse.accepts(e, key, scene));
+        let best = accepted.max_by_key(|(index, e)| (reuse.rank(e), *index));
+        best.map(|(index, _)| index)
     }
 
     fn queue_full(&self) -> ApiError {
@@ -135,8 +135,8 @@ impl Table {
             export,
         } = prepared;
         let direct = priority == Priority::Direct;
-        let mut entries = self.entries.iter_mut().rev();
-        if let Some(entry) = entries.find(|e| reuse.accepts(e, &key, &scene)) {
+        if let Some(index) = self.reusable(reuse, &key, &scene) {
+            let entry = &mut self.entries[index];
             let id = entry.value["jobId"].as_str().unwrap_or_default();
             // A prerender someone now waits for takes one of the requested renders' places.
             if direct && self.queue.is_background(id) && !self.queue.promote(id) {

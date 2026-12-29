@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 /// Adds `others` to `first` as `otherErrors`, in the order of the source or the operations,
-/// and `moreErrors:true` when there are `more` than were collected or some do not fit.
+/// and `moreErrors:true` when some do not fit or there are, or may be, `more` than `others`.
 pub fn report(first: ApiError, others: Vec<ApiError>, more: bool) -> ApiError {
     let told = first.value();
     // The keys a node kind takes are long: one copy per kind.
@@ -41,10 +41,10 @@ pub fn report(first: ApiError, others: Vec<ApiError>, more: bool) -> ApiError {
     }
     let more = more || list.len() >= MAX_FAILURES;
     list.truncate(MAX_FAILURES - 1);
-    if list.is_empty() {
-        return first;
-    }
-    let first = first.with_detail("otherErrors", json!(list));
+    let first = match list.is_empty() {
+        true => first,
+        false => first.with_detail("otherErrors", json!(list)),
+    };
     match more {
         true => first.with_detail("moreErrors", json!(true)),
         false => first,
@@ -62,7 +62,10 @@ fn repeated(list: &mut [Value], error: &Value) -> bool {
         Some(_) => ("line", "alsoLines"),
         None => ("opIndex", "alsoOpIndexes"),
     };
-    if listed[place] != error[place] {
+    // A line and an operation are never the same place: the `opIndex` of an error on a line
+    // counts the operations of the source.
+    let elsewhere = place == "opIndex" && listed.get("line").is_some();
+    if error.get(place).is_some() && (elsewhere || listed[place] != error[place]) {
         let places = &mut listed[also];
         match places.as_array_mut() {
             Some(places) if places.contains(&error[place]) => {}
@@ -125,7 +128,10 @@ mod tests {
     fn others_are_ordered_bounded_and_say_each_thing_once() {
         let first = error("first", 9);
         let plain = first.value();
-        assert_eq!(report(first.clone(), vec![], true).value(), plain);
+        assert_eq!(report(first.clone(), vec![], false).value(), plain);
+        let told = report(first.clone(), vec![], true).value();
+        assert_eq!(told["error"]["moreErrors"], true);
+        assert!(told["error"].get("otherErrors").is_none());
         let others = vec![error("b", 7), error("a", 3), error("b", 5), error("b", 7)];
         let told = report(first.clone(), others, false).value();
         // A node kind's keys are told once, here by the first error.

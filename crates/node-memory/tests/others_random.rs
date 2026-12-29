@@ -3,22 +3,25 @@
 mod support;
 
 use fagent_node_memory::Operation;
-use fagent_scene_input::validate::{is_missing, missing_reference, reference_keys, Candidate};
+use fagent_scene_input::validate::{
+    is_missing, missing_reference, reference_keys, structural::missing_node, Candidate,
+};
 use fagent_scene_input::{Node, NodeKind, Snapshot, StorageError};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use support::random_ops::Gen;
+use support::random_restructure::{nested, note, restructure};
 use support::scenario::{style, token};
 use support::*;
 
-/// A valid operation in the place of a failed one: the same thing written, plainly. The
+/// Valid operations in the place of a failed one: the same thing written, plainly. The
 /// overrides of an instance stay when `keep` is set.
-fn repaired(op: &Operation, keep: bool) -> Option<Operation> {
+fn repaired(op: &Operation, keep: bool, error: Option<&StorageError>) -> Vec<Operation> {
     let overrides = |props: &Value| match props.get("overrides").filter(|_| keep) {
         Some(overrides) => json!({ "overrides": overrides }),
         None => json!({}),
     };
-    Some(match op {
+    vec![match op {
         Operation::CreateNode {
             id,
             kind,
@@ -39,10 +42,31 @@ fn repaired(op: &Operation, keep: bool) -> Option<Operation> {
             new(id, kind.clone(), parent_id.as_deref(), props)
         }
         Operation::UpdateNode { id, props, merge } => update(id, overrides(props), *merge),
+        Operation::ReparentNode { id, parent_id, .. } => reparent(id, parent_id),
+        Operation::DeleteSubtree { id } => {
+            // What uses it shows something else first.
+            let users = error.and_then(|e| e.node.as_ref()?.instance_ids.as_ref());
+            let other = json!({"componentId": "other"});
+            let users = users.into_iter().flatten();
+            let users = users.map(|id| update(id, other.clone(), true));
+            return users.chain([delete(id)]).collect();
+        }
         Operation::UpsertToken { token: t } => token(&t.id, "color", json!("#123")),
         Operation::UpsertStyle { style: s } => style(&s.id, "fill", json!("#123")),
-        _ => return None,
-    })
+        Operation::CreateNote { id, node_id, .. } => note(id, node_id, "hi"),
+        _ => return Vec::new(),
+    }]
+}
+
+/// The same operation without what the generators add to make it fail.
+fn corrected(op: &Operation) -> Vec<Operation> {
+    let mut op = op.clone();
+    if let Operation::CreateNode { props, .. } | Operation::UpdateNode { props, .. } = &mut op {
+        if let Some(props) = props.as_object_mut() {
+            props.retain(|key, _| !["opacity", "bogus"].contains(&key.as_str()));
+        }
+    }
+    vec![op]
 }
 
 fn props(op: &Operation) -> Option<&Value> {
@@ -65,23 +89,45 @@ fn keys(op: &Operation) -> (BTreeSet<String>, BTreeSet<String>) {
     (overrides, reference_keys(&own))
 }
 
+/// The nodes `op` needs: one that does not exist is told whatever else is wrong with it.
+fn named(op: &Operation) -> Vec<&str> {
+    match op {
+        Operation::CreateNode { parent_id, .. } => parent_id.iter().map(String::as_str).collect(),
+        Operation::ReparentNode { id, parent_id, .. } => vec![id, parent_id],
+        Operation::DuplicateSubtree { id, parent_id, .. } => {
+            let parent = parent_id.iter().map(String::as_str);
+            parent.chain([id.as_str()]).collect()
+        }
+        Operation::UpdateNode { id, .. }
+        | Operation::ReorderNode { id, .. }
+        | Operation::DeleteSubtree { id } => vec![id],
+        _ => Vec::new(),
+    }
+}
+
 /// Applies `ops` to the reference, skipping the ones that fail. Returns each failure with each
-/// reference an operation writes to something that does not exist, and the end state.
+/// reference an operation writes to something that does not exist, each node it needs that
+/// does not, and the end state.
 fn reference(
     snapshot: &Snapshot,
-    ops: &[Option<Operation>],
+    ops: &[Vec<Operation>],
 ) -> (Vec<(usize, StorageError)>, Candidate) {
     let mut candidate = Candidate::from_snapshot(snapshot);
     let mut found = Vec::new();
-    for (index, op) in ops.iter().enumerate() {
-        let Some(op) = op else { continue };
+    let ops = ops.iter().enumerate();
+    for (index, op) in ops.flat_map(|(index, ops)| ops.iter().map(move |op| (index, op))) {
         let saved = candidate.clone();
         if let Err(error) = candidate.apply(op, &mut BTreeSet::new()) {
             candidate = saved;
             found.push((index, error));
+            let nodes = named(op).into_iter();
+            let missing = nodes.filter(|id| !candidate.nodes.contains_key(*id));
+            found.extend(missing.map(|id| (index, missing_node(id))));
         }
         let (_, keys) = keys(op);
-        let missing = keys.iter().filter_map(|k| missing_reference(&candidate, k));
+        let missing = keys
+            .iter()
+            .filter_map(|k| missing_reference(&candidate, k, &[]));
         found.extend(missing.map(|e| (index, e)));
     }
     (found, candidate)
@@ -151,10 +197,19 @@ fn overrides(rng: &mut Rng, n: usize) -> Operation {
     }
 }
 
+/// `SEEDS=7..300` tries others than the test does by itself.
+fn seeds() -> std::ops::Range<u64> {
+    let Ok(range) = std::env::var("SEEDS") else {
+        return 1..7;
+    };
+    let (from, to) = range.split_once("..").expect("SEEDS=from..to");
+    from.parse().unwrap()..to.parse().unwrap()
+}
+
 #[test]
 fn others_hold_whatever_becomes_of_the_failing_operations() {
     let (mut told, mut repairs, mut late) = (0, 0, 0);
-    for seed in 1..=6 {
+    for seed in seeds() {
         let mut rng = Rng::new(seed);
         let mut gen = Gen {
             rng: &mut rng,
@@ -163,9 +218,12 @@ fn others_hold_whatever_becomes_of_the_failing_operations() {
             invalid: true,
             cases: seed % 2 == 0,
             vectors: seed % 3 == 0,
-            icons: false,
+            icons: seed % 2 == 1,
         };
         let mut state = load(small());
+        let size = json!({"width": 10, "height": 10, "component": {"name": "Other"}});
+        let other = create("other", NodeKind::Frame, "lib", size);
+        state.apply(&[nested(), other]).expect("masters");
         for round in 0..100 {
             let snapshot = state.to_snapshot();
             // Several batches in one, so that more than one operation fails.
@@ -175,47 +233,57 @@ fn others_hold_whatever_becomes_of_the_failing_operations() {
                 let at = gen.rng.below(ops.len() + 1);
                 ops.insert(at, overrides(gen.rng, n));
             }
+            for _ in 0..gen.rng.below(3) {
+                gen.counter += 1;
+                let mut at = 0;
+                for op in restructure(gen.rng, &snapshot, gen.counter) {
+                    at += gen.rng.below(ops.len() + 1 - at);
+                    ops.insert(at, op);
+                    at += 1;
+                }
+            }
             let Err(first) = state.apply(&ops) else {
                 continue;
             };
             let Some(node) = &first.node else { continue };
-            let all: Vec<_> = ops.iter().cloned().map(Some).collect();
-            let failing: BTreeSet<usize> = {
-                let failures = reference(&snapshot, &all).0.into_iter();
-                failures
-                    .map(|(index, _)| index)
-                    .chain(first.op_index)
-                    .collect()
-            };
+            let all: Vec<_> = ops.iter().map(|op| vec![op.clone()]).collect();
+            // What the instances of a deleted component can show instead ([`repaired`]).
+            let other = !ops.iter().any(|op| named(op).contains(&"other"));
+            let failures = reference(&snapshot, &all).0;
+            let failing: BTreeSet<usize> = (failures.iter().map(|(index, _)| *index))
+                .chain(first.op_index)
+                .collect();
             for variant in 0..5 {
                 let mut ops = all.clone();
                 let mut replaced = BTreeSet::new();
                 for &index in failing.iter().filter(|_| variant > 0) {
-                    let choice = gen.rng.below(3);
+                    let choice = gen.rng.below(4);
                     if choice > 0 {
                         replaced.insert(index);
                     }
-                    match choice {
-                        0 => {}
-                        1 => ops[index] = None,
-                        _ => {
-                            let repaired = ops[index].as_ref().and_then(|op| repaired(op, false));
-                            repairs += usize::from(repaired.is_some());
-                            ops[index] = repaired.or(ops[index].take());
-                        }
-                    }
+                    let op = &all[index][0];
+                    let mut failures = failures.iter().filter(|(at, _)| *at == index);
+                    ops[index] = match choice {
+                        0 => continue,
+                        1 => Vec::new(),
+                        2 => corrected(op),
+                        _ if !other && matches!(op, Operation::DeleteSubtree { .. }) => Vec::new(),
+                        _ => repaired(op, false, failures.next().map(|(_, error)| error)),
+                    };
+                    repairs += usize::from(!ops[index].is_empty());
                 }
                 let (expected, end) = reference(&snapshot, &ops);
                 for other in &node.others {
                     let index = other.op_index.expect("index");
-                    let original = all[index].as_ref().unwrap();
+                    let original = &all[index][0];
                     let holds = if replaced.contains(&index) {
                         true
                     } else {
                         expected.iter().any(|(at, e)| {
+                            let same = (&other.code, &other.field) == (&e.code, &e.field);
                             index == *at
-                                && (&other.code, &other.field) == (&e.code, &e.field)
                                 && missing(other) == missing(e)
+                                && (same || missing(e).is_some())
                         }) || missing(other).is_some_and(|key| {
                             // Written by an operation that fails for something else: corrected,
                             // it writes the same overrides.
@@ -223,7 +291,7 @@ fn others_hold_whatever_becomes_of_the_failing_operations() {
                             let written = keys(original).0.contains(key);
                             let mut ops = ops.clone();
                             if failing.contains(&index) {
-                                ops[index] = repaired(original, true);
+                                ops[index] = repaired(original, true, None);
                             }
                             let (failures, mut corrected) = reference(&snapshot, &ops);
                             let mut op = original.clone();

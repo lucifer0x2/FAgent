@@ -44,6 +44,7 @@ brotli = "8"
 flate2 = "1"
 postgres = "0.19"
 tempfile = "3"
+tokio = { version = "1.48", features = ["test-util"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 rusqlite = "0.41.0"
 png = "0.18"

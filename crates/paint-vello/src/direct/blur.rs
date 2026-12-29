@@ -76,8 +76,16 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
     })
 }
 
-/// For each of `nodes`, how far its computed shadows are from what the filter draws, in 255ths, or
-/// `None` when the filter has to draw them; all at once. `shown` names those that are drawn.
+/// How far off `s`, a shadow of `n` in `color`, is at the most when it is computed in `band`.
+pub(super) fn most(n: &SceneNode, s: &Shadow, color: Color, band: Band) -> f64 {
+    if !band.filters || shadow::is_too_wide(s, band.scale, band.widest) {
+        return 0.0;
+    }
+    blur(0, n, s, color, band.scale).map_or(0.0, |blur| blur.near.1)
+}
+
+/// For each of `nodes`, whether its shadows can be computed, all at once, as close to what the
+/// filter draws as [`MOST`]. `shown` names those that are drawn.
 ///
 /// A blur too wide for the filter ([`shadow::is_too_wide`]) is computed with layers as well, so it
 /// is off by nothing here, however far it may be from a real blur.
@@ -87,8 +95,8 @@ pub(super) fn choose(
     colors: impl Fn(usize) -> Vec<Option<Color>>,
     band: Band,
     work: &mut Work,
-) -> Vec<Option<f64>> {
-    let mut errors: Vec<Option<f64>> = vec![Some(0.0); nodes.len()];
+) -> Vec<bool> {
+    let mut computed = vec![true; nodes.len()];
     let mut parts: Vec<(Rect, f64, usize)> = Vec::new();
     for (i, n) in nodes.iter().enumerate() {
         if n.shadow.is_empty() || !shown(i) {
@@ -111,12 +119,12 @@ pub(super) fn choose(
             !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_even(radius)
         };
         if !even(false) || !even(true) {
-            errors[i] = None;
+            computed[i] = false;
         } else if band.filters {
             let sum: f64 = own.iter().map(|blur| blur.near.1).sum();
-            errors[i] = (sum <= MOST).then_some(sum);
+            computed[i] = sum <= MOST;
             // What the filter draws adds nothing.
-            if sum <= MOST {
+            if computed[i] {
                 let near = |blur: &Blur| (blur.near.0, blur.near.1 - blur.far, blur.node);
                 let far = |blur: &Blur| (blur.area, blur.far, blur.node);
                 let both = own.iter().flat_map(|blur| [near(blur), far(blur)]);
@@ -125,24 +133,24 @@ pub(super) fn choose(
         }
     }
     // Neighbors add up: no node of a stack that is off too far is computed.
-    let errors = RefCell::new(errors);
+    let computed = RefCell::new(computed);
     work.ask();
     let done = each_stack(
         &mut parts,
         |part| part.0,
-        |part| errors.borrow()[part.2].is_some(),
+        |part| computed.borrow()[part.2],
         work,
         |stack, _| {
             if stack.iter().map(|part| part.1).sum::<f64>() > MOST {
-                let mut errors = errors.borrow_mut();
-                stack.iter().for_each(|part| errors[part.2] = None);
+                let mut computed = computed.borrow_mut();
+                stack.iter().for_each(|part| computed[part.2] = false);
             }
             Ok(ControlFlow::Continue(()))
         },
     );
-    let mut errors = errors.into_inner();
+    let mut computed = computed.into_inner();
     if done == Err(GaveUp) {
-        parts.iter().for_each(|part| errors[part.2] = None);
+        parts.iter().for_each(|part| computed[part.2] = false);
     }
-    errors
+    computed
 }

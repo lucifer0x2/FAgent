@@ -5,8 +5,7 @@ use super::{diagnostics, fields, nodes, page, pagination, rows, Request};
 use crate::{
     error::{ApiError, Result},
     jobs::{SceneRequest, MAX_WAIT_MS},
-    reads,
-    settle::settle,
+    settle::settle_at,
     state::AppState,
 };
 use serde_json::{json, Value};
@@ -24,9 +23,9 @@ pub(super) async fn inspect(state: &AppState, req: Request) -> Result<Value> {
     // is right after a commit, and after the job was evicted and made again.
     let identity = json!(["inspect_layout.frame", req.project_id, scene, req.node_ids]);
     let (scope, offset) = pagination::scope_of(&identity, req.cursor.as_deref())?;
-    let shared = reads::shared_at(state, &req.project_id, scene.revision).await?;
-    let enqueue = || state.jobs.scene_shared(&shared, scene.clone());
-    let job = settle(state, req.wait_ms.unwrap_or(MAX_WAIT_MS), enqueue).await?;
+    let at = (req.project_id.as_str(), scene.revision);
+    let ask = |shared| state.jobs.scene_shared(shared, scene.clone());
+    let job = settle_at(state, at, req.wait_ms.unwrap_or(MAX_WAIT_MS), ask).await?;
 
     let mut response = json!({"schemaVersion":VERSION,"projectId":job["projectId"],"revision":job["revision"],"jobId":job["jobId"],"sceneKey":job["sceneKey"],"status":job["status"]});
     if job["status"] != "ready" {
@@ -45,6 +44,9 @@ pub(super) async fn inspect(state: &AppState, req: Request) -> Result<Value> {
         if let Some(value) = job.get(key) {
             response[name] = value.clone();
         }
+    }
+    if let Some(pixels) = scaled(&job) {
+        response["image"] = pixels;
     }
     let unready: Vec<_> = job["readiness"]
         .as_array()
@@ -93,6 +95,15 @@ fn request(req: &Request) -> Result<SceneRequest> {
         state: or_default(&req.state),
         scale: 1.0,
     })
+}
+
+/// The size of the job's PNG when it was rendered at another scale than 1: rows, which are in
+/// frame pixels, do not lie on it as they are.
+fn scaled(job: &Value) -> Option<Value> {
+    let (image, frame) = (job.get("image")?, &job["scene"]["provenance"]["viewport"]);
+    let full = |side: &str| image[side].as_f64() == frame[side].as_f64().map(f64::ceil);
+    let same = full("width") && full("height");
+    (!same).then(|| json!({"width":image["width"],"height":image["height"]}))
 }
 
 /// What the scene was computed from, without what the response states next to it.

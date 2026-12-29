@@ -1,6 +1,6 @@
 //! An export over HTTP, as `web/src/nodeExport.ts` does it: request it, wait for its job, read
 //! its file.
-use super::{unreachable, Inner, REQUEST_TIMEOUT};
+use super::{read_json, Inner, MAX_FILE};
 use crate::source::{Export, Result, SourceError};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{json, Value};
@@ -9,11 +9,13 @@ use tokio::time::Instant;
 
 /// How long the server may hold the first answer until the file is ready.
 const WAIT_MS: u64 = 10_000;
+/// How long all of it may take.
+const DEADLINE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(500);
 
 impl Inner {
     pub(super) async fn export(&self, export: &Export) -> Result<Vec<u8>> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let deadline = Instant::now() + DEADLINE;
         let url = self.url(&["projects", &export.project, "exports"]);
         let body = json!({"nodeIds":[export.node],"revision":export.revision,
             "settings":[{"format":export.format.extension()}],"waitMs":WAIT_MS});
@@ -43,17 +45,10 @@ impl Inner {
             ));
         }
         // The address follows from the job; one the answer names is never requested.
-        self.bytes(&["jobs", &id, "files", "0"]).await
+        self.bytes(&["jobs", &id, "files", "0"], MAX_FILE).await
     }
 
     async fn json(&self, request: impl Fn() -> RequestBuilder) -> Result<Value> {
-        let text = self
-            .send(request)
-            .await?
-            .text()
-            .await
-            .map_err(unreachable)?;
-        serde_json::from_str(&text)
-            .map_err(|_| SourceError::new("INVALID_RESPONSE", "Invalid export answer"))
+        read_json(self.send(request).await?).await
     }
 }

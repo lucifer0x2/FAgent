@@ -1,26 +1,39 @@
 //! The app without its window: state, what backend messages do to it, and what the shell's
-//! actions start. The window (`app.rs`) and the offscreen check (`examples/shell_snapshot.rs`)
+//! actions start. The window (`app.rs`) and the offscreen check (`examples/shell_snapshot`)
 //! drive the same code.
 use crate::{
-    backend::{Backend, Command, Live, Message},
+    backend::{Backend, Command, Message},
     board::Camera,
-    lod::Preset,
     login::Login,
-    recent::{self, Recent},
+    memory::{Usage, Watched},
+    recent::Recent,
     render::{BoardView, Gpu, Painter},
     service::{Applied, ApplyError, Status},
     session::Session,
-    settings::{Draft, Mode, Settings},
+    settings::{Mode, Settings},
     source::{Export, ProjectRef, SourceError},
     tab::Tab,
-    ui::{self, Action, Pick, Problem, Section, SettingsForm, Shell, UiState},
+    ui::{self, Action, Pick, Problem, Shell, UiState},
 };
 use fagent_paint_vello::vello_common::TextureId as ImageId;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+#[cfg(test)]
+mod apply_tests;
+#[cfg(test)]
+mod restore_tests;
+mod settings;
+mod tabs;
+#[cfg(test)]
+mod tests;
+
+use settings::{Applying, Asked};
+#[cfg(test)]
+pub(crate) use tabs::front_after;
 
 /// Time one frame may spend computing scenes, so the window stays responsive while a board
 /// loads.
@@ -38,6 +51,10 @@ pub struct Core {
     problem: Option<Problem>,
     projects: Option<Result<Vec<ProjectRef>, SourceError>>,
     recent: Recent,
+    /// The projects in this process's RAM, as last told.
+    memory: Option<Usage>,
+    /// What of it is on screen, as last told to the backend.
+    watched: Watched,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub ui: UiState,
@@ -55,25 +72,19 @@ pub struct Core {
     /// The window's inner size, for the next launch.
     pub window: Option<[f64; 2]>,
     login: Login,
-    /// The Apply on its way, and what it still does once its settings run and are saved.
-    applying: Option<Applying>,
-}
-
-struct Applying {
-    /// The settings page sent it, and closes with it.
-    page: bool,
-    /// Launch at login, when it changes.
-    login: Option<bool>,
-    /// The level of detail that was sent; the board may change it meanwhile.
-    detail: Preset,
+    /// What was asked of the backend and has no answer yet, in the order it was sent.
+    asked: VecDeque<Asked>,
+    /// The launch ended for an Apply. If that fails, it begins again.
+    given_up: bool,
+    /// The level of detail is not in the settings file yet.
+    detail_unsaved: bool,
 }
 
 impl Core {
     /// Starts the saved settings on `backend`.
     pub fn new(backend: Backend, config_dir: PathBuf, settings: Settings) -> Self {
         let session = Session::load(&config_dir);
-        backend.send(Command::Start(Box::new(Draft::new(settings.clone()))));
-        Self {
+        let mut core = Self {
             recent: Recent::load(&config_dir),
             config_dir,
             backend,
@@ -81,6 +92,8 @@ impl Core {
             running: false,
             problem: None,
             projects: None,
+            memory: None,
+            watched: Watched::default(),
             tabs: Vec::new(),
             active: None,
             ui: UiState::default(),
@@ -93,8 +106,12 @@ impl Core {
             images: HashMap::new(),
             clipboard: None,
             login: Login::unavailable("Not available in this run"),
-            applying: None,
-        }
+            asked: VecDeque::new(),
+            given_up: false,
+            detail_unsaved: false,
+        };
+        core.start();
+        core
     }
 
     /// Lets the settings page change `login`. Without it the switch is disabled, so a test or
@@ -106,6 +123,11 @@ impl Core {
     /// The project list as last read; `None` until the first answer.
     pub fn projects(&self) -> Option<&Result<Vec<ProjectRef>, SourceError>> {
         self.projects.as_ref()
+    }
+
+    /// The projects in this process's RAM; `None` while another process has them.
+    pub fn memory(&self) -> Option<&Usage> {
+        self.memory.as_ref()
     }
 
     pub fn problem(&self) -> Option<&Problem> {
@@ -128,10 +150,16 @@ impl Core {
                 self.status = status;
                 // The backend starts over on its new source, if it has one.
                 self.stop_cover();
-                if result == Ok(Applied::Switched) {
+                let ended = self.running && !self.status.is_running();
+                if ended {
+                    self.running = false;
+                    self.problem = None;
+                }
+                if ended || result == Ok(Applied::Switched) {
                     self.close_all(gpu.map(|(_, painter)| painter));
                     self.ui.covers.clear();
                     self.projects = None;
+                    self.memory = None;
                 }
                 match result {
                     Ok(_) => self.applied(saved),
@@ -139,6 +167,7 @@ impl Core {
                 }
             }
             Message::Rejected(message) => self.failed(Problem::Rejected(message)),
+            Message::GivenUp => self.given_up(),
             Message::Projects(projects) => {
                 if let Ok(projects) = &projects {
                     self.ui.covers.listed(projects);
@@ -153,13 +182,14 @@ impl Core {
                 let now = Instant::now();
                 self.ui.covers.receive(&project, cover, last, now);
             }
-            Message::Snapshot {
-                project,
-                document,
-                json,
-            } => {
+            Message::Snapshot { project, document } => {
                 if let Some(tab) = self.tab(&project) {
-                    tab.receive(document, json);
+                    tab.receive(document);
+                }
+            }
+            Message::Unreadable { project, error } => {
+                if let Some(tab) = self.tab(&project) {
+                    tab.refuse(error);
                 }
             }
             Message::Live { project, live } => self.live(&project, live),
@@ -200,175 +230,8 @@ impl Core {
                     Err(message) => format!("{format} export failed: {message}"),
                 });
             }
+            Message::Memory(usage) => self.memory = Some(usage),
             Message::Stopped => {}
-        }
-    }
-
-    fn applied(&mut self, saved: Option<Box<Settings>>) {
-        self.running = true;
-        self.problem = None;
-        if let Some(settings) = saved {
-            self.saved(*settings);
-        }
-        self.restore();
-    }
-
-    fn saved(&mut self, settings: Settings) {
-        let now = self.settings.detail;
-        self.settings = settings;
-        let Some(Applying {
-            page,
-            login,
-            detail,
-        }) = self.applying.take()
-        else {
-            self.ui.settings = None;
-            return;
-        };
-        if now != detail {
-            self.set_detail(now);
-        }
-        match (login.map(|on| self.login.set(on)), &mut self.ui.settings) {
-            // The settings run; only the login item is left to try again.
-            (Some(Err(error)), Some(form)) => form.failed(error, Vec::new()),
-            (Some(Err(error)), None) => self.ui.notices.push(error),
-            // The tray's switch: what is typed on the page stays.
-            (_, Some(form)) if !page => form.switched(self.settings.mcp.enabled),
-            _ => self.ui.settings = None,
-        }
-    }
-
-    fn failed(&mut self, problem: Problem) {
-        let detail = self.settings.detail;
-        let sent = self.applying.take();
-        if sent.is_some_and(|sent| sent.detail != detail) {
-            // The backend may have put back the file from before this was chosen.
-            self.set_detail(detail);
-        }
-        let text = match &problem {
-            Problem::Apply(error) => error.to_string(),
-            Problem::Rejected(message) => message.clone(),
-        };
-        match &mut self.ui.settings {
-            Some(form) if form.is_applying() => {
-                let servers = match &problem {
-                    Problem::Apply(ApplyError::Locked { servers, .. }) => servers.clone(),
-                    _ => Vec::new(),
-                };
-                form.failed(text, servers);
-            }
-            // At launch the project list explains what blocks it, unless something runs.
-            _ if self.running => self.ui.notices.push(text),
-            _ => {}
-        }
-        self.problem = Some(problem);
-    }
-
-    /// Opens the saved tabs once, when the same database or server is up.
-    fn restore(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        if !self.settings.restore_session
-            || session.connection != Session::connection(&self.settings)
-        {
-            return;
-        }
-        for saved in session.tabs {
-            if self.position(&saved.project).is_none() {
-                self.backend.send(Command::Open(saved.project.clone()));
-                self.tabs.push(Tab::restored(saved));
-            }
-        }
-        self.active = session.active.and_then(|id| self.position(&id));
-    }
-
-    fn live(&mut self, project: &str, live: Live) {
-        let Some(index) = self.position(project) else {
-            return;
-        };
-        let tab = &mut self.tabs[index];
-        if let Live::Lost(error) = &live {
-            if error.code == "PROJECT_NOT_FOUND" && tab.document().is_none() {
-                // A restored tab whose project was deleted since.
-                let notice = format!("“{}” no longer exists; its tab was closed.", tab.name());
-                self.ui.notices.push(notice);
-                self.close(index, None);
-                return;
-            }
-        }
-        tab.set_live(live);
-    }
-
-    fn position(&self, project: &str) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.project == project)
-    }
-
-    fn tab(&mut self, project: &str) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|tab| tab.project == project)
-    }
-
-    pub fn open(&mut self, project: ProjectRef) {
-        let connection = Session::connection(&self.settings);
-        self.recent
-            .opened(&connection, &project.project_id, recent::now());
-        if let Err(error) = self.recent.save(&self.config_dir) {
-            eprintln!("recent projects: {error}");
-        }
-        let index = self.position(&project.project_id).unwrap_or_else(|| {
-            self.backend.send(Command::Open(project.project_id.clone()));
-            self.tabs.push(Tab::new(project.project_id, project.name));
-            self.tabs.len() - 1
-        });
-        self.active = Some(index);
-    }
-
-    /// Closes a tab; the one to its left comes to the front, else the next one.
-    pub fn close(&mut self, index: usize, painter: Option<&mut Painter>) {
-        if index >= self.tabs.len() {
-            return;
-        }
-        let tab = self.tabs.remove(index);
-        self.backend.send(Command::Close(tab.project.clone()));
-        self.release(&tab.project, painter);
-        self.active = front_after(self.active, index, self.tabs.len());
-    }
-
-    /// Closes the settings page or the tab in front. False when that is the library.
-    pub fn close_front(&mut self, painter: Option<&mut Painter>) -> bool {
-        if self.ui.settings.take().is_some() {
-            return true;
-        }
-        let Some(index) = self.active else {
-            return false;
-        };
-        self.close(index, painter);
-        true
-    }
-
-    fn close_all(&mut self, mut painter: Option<&mut Painter>) {
-        for tab in std::mem::take(&mut self.tabs) {
-            self.release(&tab.project, painter.as_deref_mut());
-        }
-        self.active = None;
-    }
-
-    /// The GPU is a new one: images and covers are fetched again, scenes are kept.
-    pub fn gpu_replaced(&mut self) {
-        self.images.clear();
-        for tab in &mut self.tabs {
-            tab.forget_images();
-        }
-        self.stop_cover();
-        self.ui.covers.clear();
-    }
-
-    fn release(&mut self, project: &str, painter: Option<&mut Painter>) {
-        let images = self.images.remove(project).unwrap_or_default();
-        if let Some(painter) = painter {
-            for image in images {
-                painter.release_image(image);
-            }
         }
     }
 
@@ -389,15 +252,11 @@ impl Core {
                     self.backend.send(Command::Reload(tab.project.clone()));
                 }
             }
+            Action::Unload(project) => self.unload(&project, painter),
             Action::Send(command) => self.backend.send(command),
             Action::Settings(section) => self.show_settings(section),
             Action::Apply { draft, login } => {
-                self.applying = Some(Applying {
-                    page: true,
-                    login,
-                    detail: draft.settings.detail,
-                });
-                self.backend.send(Command::Apply(draft));
+                self.send_apply(draft, Applying { page: true, login });
             }
             Action::CopyMcpUrl => self.clipboard = self.status.mcp_url(),
             Action::Copy(text) => self.clipboard = Some(text),
@@ -409,10 +268,12 @@ impl Core {
             }
             Action::Detail(preset) => self.set_detail(preset),
             Action::Retry => {
-                let draft = Draft::new(self.settings.clone());
-                self.projects = None;
-                self.problem = None;
-                self.backend.send(Command::Start(Box::new(draft)));
+                // The saved settings would undo an Apply that is still on its way.
+                if self.asked.is_empty() {
+                    self.projects = None;
+                    self.problem = None;
+                    self.start();
+                }
             }
             // The window's own: `App` answers them.
             Action::Pick(_) | Action::Window(_) => {}
@@ -441,53 +302,13 @@ impl Core {
             return self.ui.notices.push(notice.into());
         }
         // The project may have moved on while the dialog was open; only the latest revision
-        // can be exported, and it is what the board shows now.
+        // can be exported, and it is what the board shows now or with its next frame.
         let tab = self.tabs.iter().find(|tab| tab.project == export.project);
-        if let Some(document) = tab.and_then(Tab::document) {
-            export.revision = document.revision;
+        if let Some(revision) = tab.and_then(Tab::latest_revision) {
+            export.revision = revision;
         }
         self.ui.exporting = Some(export.clone());
         self.backend.send(Command::Export { export, path });
-    }
-
-    pub fn show_settings(&mut self, section: Section) {
-        match &mut self.ui.settings {
-            Some(form) => form.focus(section),
-            None => {
-                let form = SettingsForm::new(&self.settings, self.login.state(), section);
-                self.ui.settings = Some(form);
-            }
-        }
-    }
-
-    fn apply(&mut self, settings: Settings) {
-        // `settings` are from before an Apply that is still on its way, and would undo it.
-        if self.applying.is_some() {
-            return;
-        }
-        self.applying = Some(Applying {
-            page: false,
-            login: None,
-            detail: settings.detail,
-        });
-        let draft = Draft::new(settings);
-        self.backend.send(Command::Apply(Box::new(draft)));
-    }
-
-    /// A setting of the viewer alone: nothing that runs has to change for it.
-    fn set_detail(&mut self, detail: Preset) {
-        self.settings.detail = detail;
-        if let Err(error) = self.settings.save(&self.config_dir) {
-            let notice = format!("Settings could not be saved: {error}");
-            self.ui.notices.push(notice);
-        }
-    }
-
-    /// The tray's "Turn MCP on/off".
-    pub fn toggle_mcp(&mut self) {
-        let mut settings = self.settings.clone();
-        settings.mcp.enabled = self.status.listener.is_none();
-        self.apply(settings);
     }
 
     /// The app runs its own storage (not an external server).
@@ -533,12 +354,8 @@ impl Core {
     }
 
     /// Builds one egui pass; returns the canvas when a board is in front.
-    pub fn build(
-        &mut self,
-        ui: &mut egui::Ui,
-        renderer: &str,
-        actions: &mut Vec<Action>,
-    ) -> Option<egui::Rect> {
+    pub fn build(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) -> Option<egui::Rect> {
+        let local = self.status.database.is_some();
         let shell = Shell {
             tabs: &mut self.tabs,
             active: self.active,
@@ -548,8 +365,8 @@ impl Core {
             running: self.running,
             problem: self.problem.as_ref(),
             settings: &self.settings,
+            memory: self.memory.as_ref().filter(|_| local),
             state: &mut self.ui,
-            renderer,
         };
         let context = ui.ctx().clone();
         let canvas = ui::build(ui, shell, actions);
@@ -559,7 +376,24 @@ impl Core {
         }
         self.in_library = in_library;
         self.make_covers(&context);
+        self.watch(match self.ui.memory.is_open() {
+            true => Watched::Projects,
+            false => Watched::Total,
+        });
         canvas
+    }
+
+    /// The window is hidden: until it is drawn again nobody looks at the memory, and what was
+    /// asked about it is out of date by then.
+    pub fn hidden(&mut self) {
+        self.ui.memory.close();
+        self.watch(Watched::Nothing);
+    }
+
+    fn watch(&mut self, watched: Watched) {
+        if std::mem::replace(&mut self.watched, watched) != watched {
+            self.backend.send(Command::Watch(watched));
+        }
     }
 
     /// Has the covers made that the library shows, one at a time while it is in front.
@@ -632,13 +466,6 @@ impl Core {
         }
         self.backend.send(Command::Quit);
         self.backend.join();
+        self.save_last_detail();
     }
-}
-
-/// The tab in front after the one at `closed` is gone and `left` remain: the same project, or
-/// the one that takes the closed one's place, so its close button comes under the pointer.
-pub(crate) fn front_after(front: Option<usize>, closed: usize, left: usize) -> Option<usize> {
-    let front = front?;
-    let front = if front > closed { front - 1 } else { front };
-    Some(front.min(left.checked_sub(1)?))
 }

@@ -74,6 +74,26 @@ impl Storage {
         self.backend.memory_stats()
     }
 
+    /// The projects node memory holds and their estimated bytes. Reads only counters: it
+    /// touches no database, waits for no batch and does not count as an access.
+    pub fn resident_memory(&self) -> crate::ResidentMemory {
+        self.backend.resident_memory()
+    }
+
+    /// Drops the project with this ID (not its slug) from node memory; whether it was there.
+    /// A batch in flight commits as usual, whoever holds a view of the project keeps that copy
+    /// until they let go, and the next access loads the project again. Call it on a blocking
+    /// worker: it frees the project.
+    pub fn unload_project(&self, project_id: &str) -> bool {
+        self.backend.unload_project(project_id)
+    }
+
+    /// For the timer of a host, about once a minute: reads and batches apply the idle time and
+    /// the memory budget themselves, but with neither every project would stay in RAM.
+    pub fn memory_sweep(&self) -> crate::MemorySweep {
+        crate::MemorySweep::new(&self.backend)
+    }
+
     /// See [`StorageBackend::memory_read_failed`].
     pub fn memory_read_failed(&self) {
         self.backend.memory_read_failed()
@@ -93,6 +113,14 @@ impl Storage {
         key: &str,
     ) -> Result<(Arc<Snapshot>, Option<SnapshotCacheIdentity>)> {
         self.backend.snapshot_with_cache_identity(key)
+    }
+
+    /// See [`StorageBackend::latest_view`].
+    pub fn latest_view(
+        &self,
+        key: &str,
+    ) -> Result<(Arc<crate::ReadView>, Option<SnapshotCacheIdentity>)> {
+        self.backend.latest_view(key)
     }
 
     /// See [`StorageBackend::database_snapshot`].

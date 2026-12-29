@@ -220,6 +220,7 @@ fn a_typed_database_has_its_own_covers_and_needs_the_keychain() {
             project: project.clone(),
             revision: 1,
             shown: None,
+            kept_only: false,
         }));
         loop {
             let message = messages.recv_timeout(Duration::from_secs(20)).unwrap();

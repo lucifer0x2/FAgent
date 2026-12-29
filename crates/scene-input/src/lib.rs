@@ -7,7 +7,7 @@ mod error;
 mod export_settings;
 mod image_fit;
 mod input;
-mod instance_paint;
+pub mod instance_paint;
 pub mod instances;
 mod links;
 mod merge_patch;

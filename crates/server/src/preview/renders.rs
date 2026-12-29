@@ -4,23 +4,20 @@
 use super::{draw, turn, File, Picture, Preview};
 use crate::{
     error::{ApiError, Result},
-    jobs::SceneRequest,
-    reads,
+    jobs::{Prepared, SceneRequest},
+    reads::{self, REBUILDS},
     settle::settle,
     state::AppState,
 };
-use fagent_storage::SharedSnapshot;
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::{
-    sync::{Semaphore, SemaphorePermit},
+    sync::SemaphorePermit,
     time::{timeout_at, Instant},
 };
 
-/// Previews that hold projects at a time. A replay rebuilds two past revisions, each a copy of
-/// the whole project, so concurrent ones must not add up.
-static READERS: Semaphore = Semaphore::const_new(2);
-
-/// The right to hold the revisions a preview compares and renders.
+/// The right to hold the revisions a preview compares and renders: a replay rebuilds two past
+/// ones, so previews take turns with every other render of a past revision.
 pub(super) struct Reading {
     _reader: SemaphorePermit<'static>,
 }
@@ -28,9 +25,9 @@ pub(super) struct Reading {
 impl Reading {
     /// Fails when the turn does not come until `deadline`.
     pub(super) async fn turn(deadline: Instant) -> Result<Self> {
-        match timeout_at(deadline, READERS.acquire()).await {
+        match timeout_at(deadline, REBUILDS.acquire()).await {
             Ok(reader) => Ok(Self {
-                _reader: reader.expect("the readers are never closed"),
+                _reader: reader.expect("the turns are never closed"),
             }),
             Err(_) => Err(ApiError::new(
                 "PREVIEW_UNAVAILABLE",
@@ -78,20 +75,22 @@ impl From<ApiError> for Fate {
 /// Every requested frame, in request order.
 pub(super) struct Renders(pub Vec<(String, Fate)>);
 
+/// A frame of a preview, prepared from its revision or with the error that stopped it.
+pub(super) type Render = (SceneRequest, Result<Prepared>);
+
 /// The frames of a preview and what became of asking for each.
 pub(super) struct Asked(pub Vec<(SceneRequest, Result<Fate>)>);
 
 impl Asked {
-    /// Asks for every frame of `shared`. The jobs are those of `render_frame` at this revision,
+    /// Asks for every one of `renders`. The jobs are those of `render_frame` at this revision,
     /// so the prerenders of the commit are taken over.
-    pub(super) async fn of(
-        state: &AppState,
-        shared: SharedSnapshot,
-        requests: Vec<SceneRequest>,
-    ) -> Self {
-        let mut asked = Vec::with_capacity(requests.len());
-        for request in requests {
-            let job = state.jobs.enqueue_shared(&shared, request.clone()).await;
+    pub(super) async fn of(state: &AppState, renders: Vec<Render>) -> Self {
+        let mut asked = Vec::with_capacity(renders.len());
+        for (request, prepared) in renders {
+            let job = match prepared {
+                Ok(prepared) => state.jobs.enqueue_prepared(prepared).await,
+                Err(error) => Err(error),
+            };
             asked.push((request, job.map(|job| Fate::of(&job))));
         }
         Self(asked)
@@ -100,10 +99,9 @@ impl Asked {
     /// Waits for all of them together until `deadline`. The few frames that have to be asked for
     /// again read the project once more, in a turn of their own.
     pub(super) async fn wait(self, state: &AppState, project: &str, deadline: Instant) -> Renders {
-        let mut renders = Vec::with_capacity(self.0.len());
         let left = || deadline.saturating_duration_since(Instant::now());
-        for (request, fate) in self.0 {
-            let waited = match fate {
+        let frames = self.0.into_iter().map(|(request, fate)| async move {
+            let mut fate = match fate {
                 Ok(Fate::Pending(id)) => {
                     let job = state.jobs.wait(&id, left(), state.shutting_down()).await;
                     job.map(|job| Fate::of(&job))
@@ -112,31 +110,36 @@ impl Asked {
             };
             let enqueue = || async {
                 let _reading = Reading::turn(deadline).await?;
-                let shared = reads::shared_at(state, project, request.revision).await?;
-                state.jobs.enqueue_shared(&shared, request.clone()).await
-            };
-            let fate = match waited {
-                // The queue was full, or the record is gone again: the frames waited for since
-                // then have made room.
-                Err(e) if lost(&e) && !left().is_zero() => {
-                    let job = settle(state, left().as_millis() as u64, enqueue).await;
-                    job.map(|job| Fate::of(&job))
+                // Others may have been faster: then there is nothing to read the project for.
+                if !state.jobs.has_room().await {
+                    return Err(ApiError::new("QUEUE_FULL", "Render queue is full"));
                 }
-                fate => fate,
+                let shared = reads::shared_at(state, project, request.revision).await?;
+                state.jobs.enqueue_shared(shared, request.clone()).await
             };
+            // The queue was full, or the record is gone again.
+            while matches!(&fate, Err(e) if lost(e))
+                && state.jobs.room(deadline, state.shutting_down()).await
+            {
+                let job = settle(state, left().as_millis() as u64, enqueue).await;
+                fate = job.map(|job| Fate::of(&job));
+            }
             let fate = match fate {
                 Err(e) if lost(&e) => Fate::Pending(String::new()),
                 fate => fate.unwrap_or_else(Fate::from),
             };
-            renders.push((request.frame_id, fate));
-        }
-        Renders(renders)
+            (request.frame_id, fate)
+        });
+        Renders(join_all(frames).await)
     }
 }
 
-/// Whether a frame has no job only because of the other jobs: asked for again it gets one.
+/// Whether a frame has no job only because of the other calls: asked for again it gets one.
 fn lost(error: &ApiError) -> bool {
-    matches!(error.0.code.as_str(), "QUEUE_FULL" | "JOB_NOT_FOUND")
+    matches!(
+        error.0.code.as_str(),
+        "QUEUE_FULL" | "JOB_NOT_FOUND" | "PREVIEW_UNAVAILABLE"
+    )
 }
 
 impl Renders {

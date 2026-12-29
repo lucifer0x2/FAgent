@@ -3,7 +3,7 @@
 use super::edge::{self, Edge};
 use super::part::{is_empty, Part};
 use super::sweep::{GaveUp, Work};
-use super::{blur, glyphs, ink, Band};
+use super::{blur, glyphs, ink, room, Band};
 use crate::cull::Shape;
 use crate::encode::overlaps;
 use crate::missing::is_missing;
@@ -39,7 +39,7 @@ impl Plan {
         band: Band,
     ) -> Self {
         let mut work = Work::new();
-        let errors = blur::choose(
+        let computed = blur::choose(
             nodes,
             |i| lod::paints(&nodes[i]),
             |i| prepared.cached(i, &nodes[i]).get().shadows.to_vec(),
@@ -53,7 +53,7 @@ impl Plan {
             band,
             pixel: PIXEL / band.scale,
             around: Vec::new(),
-            errors: &errors,
+            computed: &computed,
             layers: vec![false; nodes.len()],
             apart: vec![false; nodes.len()],
             overlap: BTreeSet::new(),
@@ -63,7 +63,7 @@ impl Plan {
         Self {
             layers: walk.layers,
             apart: walk.apart,
-            computed: errors.iter().map(Option::is_some).collect(),
+            computed,
         }
     }
 
@@ -90,7 +90,7 @@ struct Walk<'a> {
     resources: &'a mut Resources,
     band: Band,
     /// [`blur::choose`].
-    errors: &'a [Option<f64>],
+    computed: &'a [bool],
     /// In scene px.
     pixel: f64,
     /// The clips that the walk is in.
@@ -112,7 +112,7 @@ impl Walk<'_> {
         for _ in 0..WALKS {
             let mut parts = Vec::new();
             for &root in &prepared.roots {
-                self.node(root, 0, &mut parts);
+                self.node(root, 1.0, 0, &mut parts);
             }
             self.settle(&parts);
             // Without an answer to everything none is safe.
@@ -146,8 +146,9 @@ impl Walk<'_> {
         parts.extend(layer.map(|layer| Part { error, ..layer }));
     }
 
-    /// Appends what node `i` draws into the layer around it, in order.
-    fn node(&mut self, i: usize, depth: usize, parts: &mut Vec<Part>) {
+    /// Appends what node `i` draws into the layer around it, in order. `alpha` is the opacity of the
+    /// nodes around it that have no layer for it.
+    fn node(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
         if depth > MAX_DEPTH || !lod::paints(n) {
@@ -156,33 +157,41 @@ impl Walk<'_> {
         let lod = &prepared.lod;
         if f64::from(lod.longest(i)) * self.band.lod_scale < self.band.collapse {
             let [x0, y0, x1, y1] = lod.rect(i).map(f64::from);
-            let alpha = f64::from(lod.premul(i)[3]);
+            let alpha = alpha * f64::from(lod.premul(i)[3]);
             parts.push(Part::filled(Rect::new(x0, y0, x1, y1), 0.0, alpha));
             return;
         }
         let start = parts.len();
-        self.shadows(i, false, parts);
-        self.own(i, parts);
-        self.shadows(i, true, parts);
-        self.children(i, depth, parts);
-        self.strokes(i, parts);
+        let all = alpha * f64::from(n.opacity);
         let fill = prepared.cached(i, n).get().fill;
-        if n.opacity < 1.0 && overlaps(nodes, prepared, i, fill) {
-            self.layer(parts, start, f64::from(n.opacity));
+        let layer = all < 1.0 && overlaps(nodes, prepared, i, fill);
+        let alpha = if layer { 1.0 } else { all };
+        self.shadows(i, false, alpha, parts);
+        self.own(i, alpha, parts);
+        self.shadows(i, true, alpha, parts);
+        self.children(i, alpha, depth, parts);
+        self.strokes(i, alpha, parts);
+        if layer {
+            self.layer(parts, start, all);
         }
     }
 
     /// What text node `i` draws. Outlines are only measured where it matters: the walk also comes by
     /// texts that are not drawn.
-    fn text(&mut self, i: usize, parts: &mut Vec<Part>) {
+    fn text(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
-        let (mut area, size) = (ink(n), f64::from(n.font_size));
-        if self.work.is_over() {
-            // Every clip keeps its layer.
-            parts.push(Part::solid(area, 1.0));
+        let fill = self.prepared.cached(i, n).get().fill;
+        let alpha = alpha * f64::from(fill.map_or(0.0, color::alpha));
+        if alpha <= 0.0 {
             return;
         }
-        let room = area.inflate(size, size);
+        let mut area = ink(n);
+        if self.work.is_over() {
+            // Every clip keeps its layer.
+            parts.push(Part::solid(area, alpha));
+            return;
+        }
+        let room = room(n);
         let font = n.font_id.as_ref();
         let font = font.and_then(|id| self.resources.fonts.get_mut(id));
         let mut lines = 1 + usize::from(n.decoration.is_some());
@@ -210,50 +219,53 @@ impl Walk<'_> {
                 }
             }
         }
-        parts.extend(std::iter::repeat_n(Part::solid(area, 1.0), lines));
+        parts.extend(std::iter::repeat_n(Part::solid(area, alpha), lines));
     }
 
     /// What vector `i` draws: each fill and stroke for itself, or all of them as one part in a layer
     /// of their own where a clip's edge crosses them, as with the lines of a text.
-    fn vector(&mut self, i: usize, vector: &Vector, parts: &mut Vec<Part>) {
+    fn vector(&mut self, i: usize, vector: &Vector, alpha: f64, parts: &mut Vec<Part>) {
         let near = vector.ink.inflate(self.pixel, self.pixel);
         let cut = !self.around.iter().all(|clip| clip.holds(near));
         self.apart[i] = cut && vector.count() > 1;
         if self.apart[i] {
-            parts.push(Part::solid(vector.ink, 0.999));
+            parts.push(Part::solid(vector.ink, 0.999 * alpha));
             return;
         }
-        parts.extend(vector.parts().map(|(area, alpha, even)| {
-            let part = Part::solid(area, f64::from(alpha));
-            match even || alpha >= 1.0 {
-                true => part,
-                false => Part::solid(area, 0.999).uneven(),
+        parts.extend(vector.parts().map(|(area, own, even)| {
+            let own = f64::from(own);
+            let even = even || own >= 1.0;
+            let part = Part::solid(area, alpha * if even { own } else { 0.999 });
+            if even {
+                part
+            } else {
+                part.uneven()
             }
         }));
     }
 
-    fn own(&mut self, i: usize, parts: &mut Vec<Part>) {
+    fn own(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
         let missing = is_missing(n, self.resources);
         let label = image::placeholder_box(n).filter(|_| missing);
-        let label = label.map(|area| Part::solid(area, 1.0));
+        let label = label.map(|area| Part::solid(area, alpha));
         if n.kind == "text" {
             if missing {
                 parts.extend(label);
                 return;
             }
-            self.text(i, parts);
+            self.text(i, alpha, parts);
             return;
         }
         if let Some(vector) = self.prepared.vectors.get(i) {
-            self.vector(i, vector, parts);
+            self.vector(i, vector, alpha, parts);
             return;
         }
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
         if color::visible(&n.fill, c.fill) {
-            let alpha = match &n.fill {
+            let fill = match &n.fill {
                 Paint::Solid(_) => c.fill.map_or(0.0, color::alpha),
                 Paint::Gradient(_) => {
                     let alphas = c.stops.iter().flatten().map(|c| color::alpha(*c));
@@ -262,66 +274,62 @@ impl Walk<'_> {
             };
             // A gradient is as strong as its strongest stop where it matters, and lets something
             // through when one does.
-            let alpha = f64::from(alpha);
-            let solid = matches!(n.fill, Paint::Solid(_));
-            let alpha = if solid || alpha >= 1.0 { alpha } else { 0.999 };
+            let fill = f64::from(fill);
+            let even = matches!(n.fill, Paint::Solid(_)) || fill >= 1.0;
+            let alpha = alpha * if even { fill } else { 0.999 };
             let corners = geometry::corners(n);
             let radius = corners.iter().flatten().fold(0.0, |m, &v| v.max(m));
             let radius = radius.min(bounds.width() / 2.0).min(bounds.height() / 2.0);
-            let fill = Part::filled(bounds, radius, alpha);
-            parts.push(if solid || alpha >= 1.0 {
-                fill
-            } else {
-                fill.uneven()
-            });
+            let part = Part::filled(bounds, radius, alpha);
+            parts.push(if even { part } else { part.uneven() });
         }
         if n.kind == "image" {
             // It may let its fill through, or the placeholder may.
-            parts.push(Part::solid(bounds, 0.999).uneven());
+            parts.push(Part::solid(bounds, 0.999 * alpha).uneven());
             parts.extend(label);
         }
     }
 
-    fn shadows(&self, i: usize, inset: bool, parts: &mut Vec<Part>) {
+    fn shadows(&self, i: usize, inset: bool, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let lookup = self.prepared.cached(i, n);
         let shadows = n.shadow.iter().zip(lookup.get().shadows);
-        let mut own: Vec<Part> = shadows
+        let own: Vec<Part> = shadows
             .filter(|(s, _)| s.inset == inset)
             .filter_map(|(s, color)| {
-                let alpha = f64::from(color::alpha((*color)?));
-                (alpha > 0.0).then(|| shadow::part(n, s, alpha))
+                let color = (*color)?;
+                let strength = alpha * f64::from(color::alpha(color));
+                (strength > 0.0).then(|| Part {
+                    blur: alpha * blur::most(n, s, color, self.band),
+                    ..shadow::part(n, s, strength)
+                })
             })
             .collect();
-        match self.errors[i] {
-            // Those of a filter are cut as one, in a layer.
-            None => parts.extend(whole(&own, 1.0).map(|all| Part {
-                steps: own.iter().map(|part| part.steps).sum::<f64>() + 0.5,
-                ..all
-            })),
-            Some(error) => {
-                if let Some(first) = own.first_mut() {
-                    first.blur = error;
-                }
-                parts.extend(own);
-            }
+        if self.computed[i] {
+            parts.extend(own);
+            return;
         }
+        // Those of a filter are cut as one, in a layer.
+        parts.extend(whole(&own, 1.0).map(|all| Part {
+            steps: own.iter().map(|part| part.steps).sum::<f64>() + 0.5,
+            ..all
+        }));
     }
 
-    fn strokes(&self, i: usize, parts: &mut Vec<Part>) {
+    fn strokes(&self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let lookup = self.prepared.cached(i, n);
         let colors = lookup.get().strokes.as_chunks::<4>().0;
         for (s, colors) in n.strokes().zip(colors) {
             let strongest = colors.iter().flatten().map(|c| color::alpha(*c));
-            let strongest = f64::from(strongest.fold(0.0, f32::max));
+            let strongest = alpha * f64::from(strongest.fold(0.0, f32::max));
             if let Some(edges) = stroke::edges(n, s).filter(|_| strongest > 0.0) {
                 parts.push(Part::solid(edges.outer, strongest));
             }
         }
     }
 
-    fn children(&mut self, i: usize, depth: usize, parts: &mut Vec<Part>) {
+    fn children(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
         let prepared = self.prepared;
         let kids = &prepared.children[i];
         if kids.is_empty() {
@@ -335,10 +343,10 @@ impl Walk<'_> {
         }
         let start = parts.len();
         match prepared.groups.top(i, kids.len()) {
-            Some(top) => self.groups(kids, top, depth, parts),
+            Some(top) => self.groups(kids, top, alpha, depth, parts),
             None => {
                 for &k in kids {
-                    self.node(k, depth + 1, parts);
+                    self.node(k, alpha, depth + 1, parts);
                 }
             }
         }
@@ -373,22 +381,23 @@ impl Walk<'_> {
         &mut self,
         kids: &[usize],
         range: std::ops::Range<usize>,
+        alpha: f64,
         depth: usize,
         parts: &mut Vec<Part>,
     ) {
         let groups = &self.prepared.groups;
         for g in range {
             if f64::from(groups.longest(g)) * self.band.lod_scale < self.band.collapse {
-                parts.push(Part::filled(groups.rect(g), 0.0, groups.alpha(g)));
+                parts.push(Part::filled(groups.rect(g), 0.0, alpha * groups.alpha(g)));
                 continue;
             }
             let span = groups.span(g);
             if span.leaf {
                 for &k in &kids[span.range()] {
-                    self.node(k, depth + 1, parts);
+                    self.node(k, alpha, depth + 1, parts);
                 }
             } else {
-                self.groups(kids, span.range(), depth, parts);
+                self.groups(kids, span.range(), alpha, depth, parts);
             }
         }
     }

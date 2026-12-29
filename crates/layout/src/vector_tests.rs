@@ -482,6 +482,32 @@ fn a_path_far_outside_its_view_box_is_reported() {
     );
 }
 
+/// One icon in many places says the same many times. The text after them keeps its warning.
+#[test]
+fn many_wrong_view_boxes_leave_a_missing_glyph_on_the_list() {
+    struct WithoutGlyph;
+    impl TextMeasurer for WithoutGlyph {
+        fn measure(&mut self, _: &MeasureRequest) -> Result<Measurement, LayoutError> {
+            Ok(Measurement {
+                missing: vec![0x2603],
+                ..Measurement::default()
+            })
+        }
+    }
+    let wrong = json!({"path": "M480-120 120-480l360-360 360 360z", "viewBox": [24, 24]});
+    let icons = (0..25).map(|k| icon(&format!("i{k}"), "f", wrong.clone()));
+    let text = node("t", "f", "text", json!({"text": "\u{2603}"}));
+    let kids: Vec<Value> = icons.chain([text]).collect();
+    let input = input((400., 300.), json!({"mode": "row"}), json!(kids));
+    let input: LayoutInput = serde_json::from_value(input).unwrap();
+    let scene = compute_with_measurer(&input, &mut WithoutGlyph).unwrap();
+    let said = scene.diagnostics;
+    assert!(said[0].starts_with("MISSING_GLYPH node=t "), "{said:?}");
+    assert!(said[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX node=i0 "));
+    assert_eq!(said.len(), 21);
+    assert_eq!(said[20], "GLYPH_DIAGNOSTICS_LIMIT +6 more warnings");
+}
+
 #[test]
 fn a_hidden_vector_keeps_its_field_and_takes_no_space() {
     let icon = icon("i", "f", json!({"visible": false}));

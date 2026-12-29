@@ -116,20 +116,33 @@ fn revealing_a_node_of_another_page_opens_it_there() {
 
 #[test]
 fn the_first_look_jumps_to_the_page_and_follows_it_while_it_loads() {
-    let mut tab = tab();
+    let column = json!({"width":390,"height":"hug","layout":{"mode":"column"}});
+    let body = json!({"width":390,"height":900,"fill":"#112233"});
+    let mut tab = fixture::tab(json!([
+        node("home", None, "page", json!({})),
+        node(
+            "first",
+            Some("home"),
+            "frame",
+            json!({"width":1000,"height":700})
+        ),
+        node("tall", Some("home"), "frame", column),
+        node("tall-body", Some("tall"), "rectangle", body),
+    ]));
     tab.steer(0.0, AREA);
     assert!(!tab.placed, "nothing to show yet");
     step(&mut tab);
     tab.steer(0.0, AREA);
     assert!(tab.placed && !tab.is_moving());
     let early = tab.board().extent();
+    assert_centered(&tab, early, UNDER_LABEL);
     load(&mut tab);
     let extent = tab.board().extent();
-    assert_eq!(tab.board().frames[0].height, 900.0);
+    assert_eq!(tab.board().frames[1].height, 900.0);
+    assert_ne!(early, extent, "its height was not known at the first look");
     tab.steer(0.0, AREA);
     assert!(!tab.is_moving());
     assert_centered(&tab, extent, UNDER_LABEL);
-    assert!(early[3] <= extent[3]);
     // Settled: a later pass, even at another size, leaves the camera alone.
     let camera = tab.camera;
     tab.steer(
@@ -140,6 +153,24 @@ fn the_first_look_jumps_to_the_page_and_follows_it_while_it_loads() {
         },
     );
     assert_eq!(tab.camera, camera);
+}
+
+#[test]
+fn a_page_without_frames_gets_its_first_look_when_they_come() {
+    let home = node("home", None, "page", json!({}));
+    let mut tab = fixture::tab(json!([home]));
+    load(&mut tab);
+    tab.steer(0.0, AREA);
+    assert!(!tab.placed && !tab.is_moving());
+    assert_eq!(tab.saved().camera, None);
+    let frame = json!({"width":3000,"height":900});
+    let frame = node("frame", Some("home"), "frame", frame);
+    fixture::receive(&mut tab, 2, json!([home, frame]));
+    load(&mut tab);
+    tab.steer(1.0, AREA);
+    assert!(tab.placed && !tab.is_moving());
+    assert_centered(&tab, tab.board().extent(), UNDER_LABEL);
+    assert!(3000.0 * tab.camera.zoom < AREA.width, "all of it shows");
 }
 
 #[test]
@@ -194,6 +225,52 @@ fn a_node_that_is_not_computed_yet_shows_its_frame_first() {
     assert!(tab.is_moving(), "now it goes on to the node");
     tab.steer(2.0 * LATER, AREA);
     assert_centered(&tab, tab.shape("button").unwrap().rect, MIDDLE);
+}
+
+#[test]
+fn a_move_to_a_node_goes_on_to_where_the_latest_revision_has_it() {
+    // No frame hugs its content: the board itself is known at once.
+    let page = |y: u32, photo: bool| {
+        let look = json!({"x":100,"y":y,"width":200,"height":60,"fill":"#112233"});
+        let mut nodes = vec![
+            node("home", None, "page", json!({})),
+            node(
+                "long",
+                Some("home"),
+                "frame",
+                json!({"width":400,"height":3600}),
+            ),
+            node("button", Some("long"), "rectangle", look),
+        ];
+        if photo {
+            let look = json!({"assetId":"photo","width":30,"height":20});
+            nodes.push(node("photo", Some("long"), "image", look));
+        }
+        json!(nodes)
+    };
+    let mut tab = fixture::tab(page(100, false));
+    load(&mut tab);
+    tab.steer(0.0, AREA);
+    fixture::receive(&mut tab, 2, page(3000, true));
+    while tab.has_work() {
+        step(&mut tab);
+    }
+    let mut requests = tab.take_requests();
+    assert_eq!((requests.len(), tab.remaining()), (1, 1));
+    tab.focus("button".into());
+    tab.steer(1.0, AREA);
+    tab.steer(LATER, AREA);
+    let before = tab.shape("button").unwrap().rect;
+    assert_centered(&tab, before, MIDDLE);
+    assert!(!tab.is_moving(), "it rests until there is news");
+    tab.image(requests.remove(0), None);
+    load(&mut tab);
+    tab.steer(LATER, AREA);
+    tab.steer(2.0 * LATER, AREA);
+    let after = tab.shape("button").unwrap().rect;
+    assert_eq!(after[1] - before[1], 2900.0);
+    assert_centered(&tab, after, MIDDLE);
+    assert!(!tab.is_moving() && tab.steering.pending.is_none());
 }
 
 #[test]

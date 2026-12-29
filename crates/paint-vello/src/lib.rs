@@ -60,10 +60,14 @@ mod lod_edge_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod nesting_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
 #[cfg(test)]
 mod shaped_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod strokes_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod tall_text_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod tests;

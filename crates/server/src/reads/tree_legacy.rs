@@ -63,15 +63,16 @@ pub(super) fn read(
     let full_scope = expanded_ordered.as_deref().unwrap_or(&ordered);
     let compact = (context && (ocd || req.compact == Some(true)))
         .then(|| {
+            let masters = instances::definition_nodes(s, &ordered);
+            let pages = tree_ocd::pages(&TreeIndex::new(&s.nodes), ordered[0].0, &masters, &req);
+            let shown = full_scope.iter().map(|(n, _)| *n).chain(masters);
+            let shown: Vec<_> = shown.collect();
             compact::Referenced::collect(
                 s,
-                full_scope
+                shown.iter().copied().chain(pages),
+                shown
                     .iter()
-                    .map(|(n, _)| *n)
-                    .chain(instances::definition_nodes(s, &ordered)),
-                full_scope
-                    .iter()
-                    .filter_map(|(n, _)| by_id.get(n.id.as_str()))
+                    .filter_map(|n| by_id.get(n.id.as_str()))
                     .filter_map(|n| n.props["effectiveTheme"].as_str())
                     .chain(std::iter::once(theme)),
             )

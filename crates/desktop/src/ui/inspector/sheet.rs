@@ -7,6 +7,7 @@ use super::{
     value::{words, Paint, Shown, Values},
 };
 use crate::board::{Document, Node};
+use fagent_storage::instance_paint::{merge_overrides, merge_props};
 use serde_json::{Map, Value};
 
 /// Longest text one block shows; the rest is reached by copying it.
@@ -100,15 +101,19 @@ pub struct Master {
     pub name: String,
 }
 
-/// `theme` is the one in effect at the node. `None` when the document has no such node.
-pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
+/// Tells the theme in effect at a node, by its ID.
+pub type Themes<'a> = &'a dyn Fn(&str) -> String;
+
+/// `None` when the document has no such node.
+pub fn sheet(document: &Document, id: &str, themes: Themes<'_>) -> Option<Sheet> {
     let node = document.node(id)?;
+    let theme = themes(id);
     let values = Values {
         registry: document.registry(),
-        theme,
+        theme: &theme,
     };
-    let overridden = overridden(document, id);
-    let mut reader = Reader::new(effective(document, node, &overridden), values);
+    let patches = patches(document, id);
+    let mut reader = Reader::new(effective(document, node, &patches), values);
     let name = reader.take("name", |value| value.as_str().map(str::to_owned));
     let motions = reader.props.get("animations").and_then(|value| {
         let motions = motions(value, &reader.props, document, values)?;
@@ -117,17 +122,18 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     if motions.is_some() {
         reader.props.remove("animations");
     }
-    let master = (node.kind == "instance").then(|| master(document, &mut reader.props));
+    let master = (node.kind() == "instance").then(|| master(document, &mut reader.props));
     let mut sections = reader.sections(document, drawn_as(document, node));
+    let overridden = patched(&Map::new(), &patches);
     let own = reader.take("overrides", |value| value.as_object().cloned());
     let inside = inside(document, id, own.unwrap_or_default());
     sections.push(Section {
         title: "Changed from the component",
-        rows: changes(document, values, node, overridden, &inside),
+        rows: changes(document, id, overridden, &inside, themes),
     });
     sections.retain(|section| !section.rows.is_empty());
     Some(Sheet {
-        name: name.unwrap_or_else(|| node.id.clone()),
+        name: name.unwrap_or_else(|| node.id().to_owned()),
         kind: kind(node),
         master: master.flatten(),
         sections,
@@ -140,32 +146,32 @@ pub fn sheet(document: &Document, id: &str, theme: &str) -> Option<Sheet> {
     })
 }
 
-pub fn kind(node: &Node) -> String {
-    match node.kind.as_str() {
-        "frame" | "vector" if node.props.contains_key("component") => "Component".into(),
+pub fn kind(node: Node<'_>) -> String {
+    match node.kind() {
+        "frame" | "vector" if node.props().contains_key("component") => "Component".into(),
         kind => words(kind),
     }
 }
 
 /// The kind whose words a node's properties take: an instance of an icon has a stroke as the
 /// icon has, not one around a box.
-pub fn drawn_as<'a>(document: &'a Document, node: &'a Node) -> &'a str {
-    let master = node.props.get("componentId").and_then(Value::as_str);
+pub fn drawn_as(document: &Document, node: Node<'_>) -> &'static str {
+    let master = node.props().get("componentId").and_then(Value::as_str);
     let master = master.and_then(|id| document.node(id));
-    &master.unwrap_or(node).kind
+    master.unwrap_or(node).kind()
 }
 
 /// Takes `componentId` when it leads somewhere.
 fn master(document: &Document, props: &mut Map<String, Value>) -> Option<Master> {
     let master = document.node(props.get("componentId")?.as_str()?)?;
-    document.locate(&master.id)?;
+    document.locate(master.id())?;
     props.remove("componentId");
     // A component has a name of its own, which its frame may lack.
-    let own = master.props.get("name");
-    let name = own.or_else(|| master.props.get("component")?.get("name"));
+    let own = master.props().get("name");
+    let name = own.or_else(|| master.props().get("component")?.get("name"));
     Some(Master {
-        id: master.id.clone(),
-        name: name.and_then(Value::as_str).unwrap_or(&master.id).into(),
+        id: master.id().to_owned(),
+        name: name.and_then(Value::as_str).unwrap_or(master.id()).into(),
     })
 }
 
@@ -177,32 +183,16 @@ fn around<'a>(
     id: &'a str,
 ) -> impl Iterator<Item = (&'a Map<String, Value>, &'a str)> {
     id.rmatch_indices('/').filter_map(move |(at, _)| {
-        let overrides = document.node(&id[..at])?.props.get("overrides")?;
+        let overrides = document.node(&id[..at])?.props().get("overrides")?;
         Some((overrides.as_object()?, &id[at + 1..]))
     })
 }
 
-/// What the instances around a virtual child change on it. Of two that change the same property,
-/// the outer one wins.
-fn overridden(document: &Document, id: &str) -> Map<String, Value> {
-    let patches = around(document, id);
-    let patches = patches.filter_map(|(overrides, path)| overrides.get(path)?.as_object());
-    onto(patches.cloned().collect(), merge)
-}
-
-/// `patches`, the innermost first, as one. Expansion takes an outer patch into the one inside of
-/// it before that is applied, which is not the same as one after the other where a list of
-/// strokes is replaced.
-fn onto(
-    patches: Vec<Map<String, Value>>,
-    patch: impl Fn(&mut Map<String, Value>, &Map<String, Value>),
-) -> Map<String, Value> {
-    let outside_in = patches.into_iter().rev();
-    let all = outside_in.reduce(|outer, mut inner| {
-        patch(&mut inner, &outer);
-        inner
-    });
-    all.unwrap_or_default()
+/// What the instances around a virtual child change on it, the innermost first.
+pub fn patches<'a>(document: &'a Document, id: &'a str) -> Vec<&'a Map<String, Value>> {
+    around(document, id)
+        .filter_map(|(overrides, path)| overrides.get(path)?.as_object())
+        .collect()
 }
 
 /// What an instance changes on the nodes of its component: its `own` overrides under those that
@@ -215,67 +205,72 @@ fn inside(document: &Document, id: &str, own: Map<String, Value>) -> Map<String,
         let patches = patches.filter_map(|(key, patch)| Some((below(key)?, patch.clone())));
         patches.collect()
     }));
+    onto(all, merge_overrides)
+}
+
+/// `props` as expansion patches them. Where two instances change the same, the outer one wins.
+pub fn patched(props: &Map<String, Value>, patches: &[&Map<String, Value>]) -> Map<String, Value> {
+    let mut all = vec![props.clone()];
+    all.extend(patches.iter().map(|patch| (*patch).clone()));
     onto(all, |inner, outer| {
-        for (key, patch) in outer {
-            patch_one(inner, key, patch);
+        let mut props = Value::Object(std::mem::take(inner));
+        merge_props(&mut props, &outer);
+        if let Value::Object(props) = props {
+            *inner = props;
         }
     })
 }
 
-/// Patches `props` as expansion does: a stroke and a layout key by key, states one by one, and
-/// the rest is replaced.
-fn merge(props: &mut Map<String, Value>, patch: &Map<String, Value>) {
-    for (key, value) in patch {
-        let base = props.get_mut(key).and_then(Value::as_object_mut);
-        match (key.as_str(), base, value) {
-            ("stroke" | "layout", Some(base), Value::Object(patch)) => base.extend(patch.clone()),
-            ("states", Some(states), Value::Object(patches)) => {
-                for (state, patch) in patches {
-                    patch_one(states, state, patch);
-                }
-            }
-            _ => {
-                props.insert(key.clone(), value.clone());
-            }
-        }
-    }
-}
-
-/// Patches the properties that `all` has under `key`, or adds them.
-fn patch_one(all: &mut Map<String, Value>, key: &str, patch: &Value) {
-    match (all.get_mut(key).and_then(Value::as_object_mut), patch) {
-        (Some(props), Value::Object(patch)) => merge(props, patch),
-        _ => {
-            all.insert(key.to_owned(), patch.clone());
-        }
-    }
+/// `patches`, the innermost first, as one. Expansion takes an outer patch into the one inside of
+/// it before that is applied, which is not the same as one after the other where a list of
+/// strokes is replaced.
+fn onto(
+    patches: Vec<Map<String, Value>>,
+    merge: impl Fn(&mut Map<String, Value>, Map<String, Value>),
+) -> Map<String, Value> {
+    let outside_in = patches.into_iter().rev();
+    let all = outside_in.reduce(|outer, mut inner| {
+        merge(&mut inner, outer);
+        inner
+    });
+    all.unwrap_or_default()
 }
 
 /// The node's own properties over its style's, under the overrides of its instances.
 fn effective(
     document: &Document,
-    node: &Node,
-    overridden: &Map<String, Value>,
+    node: Node<'_>,
+    patches: &[&Map<String, Value>],
 ) -> Map<String, Value> {
-    let mut props = node.props.clone();
-    merge(&mut props, overridden);
+    let mut props = patched(node.props(), patches);
+    if !props.contains_key("fill") {
+        style_as_fill(document, &mut props);
+    }
     let id = props.get("styleId").and_then(Value::as_str);
-    let Some(style) = id.and_then(|id| document.registry().style(id)) else {
+    let style = id.and_then(|id| document.registry().style(id));
+    let style = style.filter(|style| style.kind == "text");
+    let Some(Value::Object(styled)) = style.map(|style| &style.value) else {
         return props;
     };
-    match (style.kind.as_str(), &style.value) {
-        ("text", Value::Object(styled)) => {
-            for (key, value) in styled {
-                props.entry(key.clone()).or_insert_with(|| value.clone());
-            }
+    // A font of its own replaces the style's, whichever of the two keys each of them has.
+    let is_font = |key: &String| matches!(key.as_str(), "fontId" | "fontFamily");
+    let has_font = props.keys().any(is_font);
+    for (key, value) in styled {
+        if !(has_font && is_font(key)) {
+            props.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        ("fill", _) if !props.contains_key("fill") => {
-            let id = props.remove("styleId").unwrap_or_default();
-            props.insert("fill".into(), serde_json::json!({"styleId":id}));
-        }
-        _ => {}
     }
     props
+}
+
+/// A fill style is the fill of a node that has none of its own.
+pub fn style_as_fill(document: &Document, props: &mut Map<String, Value>) {
+    let id = props.get("styleId").and_then(Value::as_str);
+    let style = id.and_then(|id| document.registry().style(id));
+    if style.is_some_and(|style| style.kind == "fill") {
+        let id = props.remove("styleId").unwrap_or_default();
+        props.insert("fill".into(), serde_json::json!({"styleId":id}));
+    }
 }
 
 #[cfg(test)]

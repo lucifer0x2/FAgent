@@ -4,7 +4,8 @@ use egui::{pos2, vec2, Rect};
 
 pub const TOP_BAR: f32 = 58.0;
 pub const STATUS_BAR: f32 = 36.0;
-const SIDE: f32 = 18.0;
+/// From the window's edge to the cards.
+pub const SIDE: f32 = 18.0;
 const MARGIN: f32 = 20.0;
 const GAP: f32 = 16.0;
 const LEFT_WIDTH: f32 = 260.0;

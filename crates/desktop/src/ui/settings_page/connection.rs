@@ -107,7 +107,7 @@ fn mcp(
     copy_button(ui, copy, form, shell, actions);
     let holder = form.port().ok().filter(|_| form.port_test.held_by_fagent());
     if let Some(port) = answer_row(ui, card, &form.port_test, holder.as_slice()) {
-        footer::connect(form, port, shell, actions);
+        footer::connect(ui, form, port, shell, actions);
     }
     card.space(20.0);
 }
@@ -192,7 +192,10 @@ fn external(
         hint: "http://127.0.0.1:3847",
         ..Field::default()
     };
-    let mut changed = field(ui, row, "Base URL", &mut form.settings.external_url, hint).changed();
+    let url = field(ui, row, "Base URL", &mut form.settings.external_url, hint);
+    // It may have a password in it, too.
+    form.secrets.hold(&url);
+    let mut changed = url.changed();
     if parse_origin(&form.settings.external_url).is_ok_and(|url| is_exposed(&url)) {
         let warning = "This URL is not encrypted: others on the network can read your designs.";
         card.space(8.0);
@@ -240,7 +243,8 @@ fn password(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
         right: 26.0,
     };
     let text = &mut form.viewer_password;
-    let changed = field(ui, row, "Password (optional)", text, options).changed();
+    let password = field(ui, row, "Password (optional)", text, options);
+    form.secrets.hold(&password);
     let field = control(row);
     let eye = Rect::from_center_size(
         pos2(field.right() - 22.0, field.center().y),
@@ -261,7 +265,7 @@ fn password(ui: &mut Ui, card: &mut Card, form: &mut SettingsForm) -> bool {
     if response.on_hover_text(name).clicked() {
         form.password_shown = !form.password_shown;
     }
-    changed
+    password.changed()
 }
 
 /// "Test connection" with its answer beside it.

@@ -41,11 +41,11 @@ async fn explain(
     mut rejected: Box<crate::ocd::Rejected>,
 ) -> ApiError {
     let mut found = None;
-    if let Some(partial) = &rejected.partial {
-        let mut operations = partial.operations.clone();
+    if let Some(partial) = &mut rejected.partial {
         if let Some(inline) = args["operations"].as_array_mut() {
-            operations.append(inline);
+            partial.operations.append(inline);
         }
+        let operations = &partial.operations;
         // Of a batch that is too long only a part could be previewed, or was compiled: what
         // that part refers to may be created by the rest.
         let whole = operations.len() <= fagent_storage::MAX_BATCH_OPS;

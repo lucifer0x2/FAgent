@@ -9,7 +9,10 @@ use axum::{
     response::Response,
     Router,
 };
-use fagent_desktop::source::{Change, RemoteSource, SnapshotRead, Source};
+use fagent_desktop::{
+    board::Document,
+    source::{Change, Design, RemoteSource, SnapshotRead, Source},
+};
 use fagent_server::{embed::ServerHandle, AppState, Config, PublicViewer, RenderBackend};
 use fagent_storage::Store;
 use serde_json::json;
@@ -34,20 +37,25 @@ async fn both_sources_answer_the_same_reads_and_changes() {
     assert_eq!(projects[0].slug, "shared");
     assert_eq!(remote.projects().await.unwrap(), projects);
 
-    let snapshot = local.snapshot(&project, None).await.unwrap();
-    assert_eq!(remote.snapshot(&project, None).await.unwrap(), snapshot);
-    let SnapshotRead::Snapshot { json: text, etag } = snapshot else {
-        panic!("a first read has a body");
-    };
-    let body: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(body["revision"], projects[0].revision);
+    let mut answers = Vec::new();
     for source in [&local as &dyn AsSource, &remote] {
         let source = source.as_source();
+        let first = source.snapshot(&project, None).await.unwrap();
+        let SnapshotRead::Snapshot { design, etag } = first else {
+            panic!("a first read has a body");
+        };
+        let is_shared = matches!(design, Design::Shared(_));
+        let document = Document::read(design).unwrap();
+        assert_eq!(document.revision, projects[0].revision);
+        answers.push((is_shared, document.view().to_snapshot()));
         let again = source.snapshot(&project, Some(&etag)).await.unwrap();
-        assert_eq!(again, SnapshotRead::Unchanged);
+        assert!(matches!(again, SnapshotRead::Unchanged));
         let missing = source.snapshot("p_missing", None).await.unwrap_err();
         assert_eq!(missing.code, "PROJECT_NOT_FOUND");
     }
+    // The same project, but only this process's own is the copy that node memory holds.
+    assert_eq!(answers[0].1, answers[1].1);
+    assert!(answers[0].0 && !answers[1].0);
     let font = local.font(&project, "font_bundled").await.unwrap();
     assert!(font.len() > 1000);
     assert_eq!(remote.font(&project, "font_bundled").await.unwrap(), font);

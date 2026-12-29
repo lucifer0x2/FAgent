@@ -1,6 +1,6 @@
 //! A deterministic protocol process in place of Chromium, so every outcome of the `chromium`
 //! backend can be produced at will. The frame ID picks it: `slow…` computes for a second,
-//! `hang…` never answers, `broken…` fails to compute and `unpaintable…` computes but fails to
+//! `brief…` for a quarter of one, `hang…` never answers, `broken…` fails to compute and `unpaintable…` computes but fails to
 //! paint. Any other frame computes from authored x/y/width/height, each character of a text
 //! 10 px wide on one line, and paints as one color.
 const SCRIPT: &str = r#"
@@ -57,7 +57,8 @@ const answer = async (r) => {
   const frame = r.op === 'compute' ? r.input.frameId : r.scene.nodes[0].id;
   if (frame.startsWith('hang')) await new Promise(() => setInterval(() => {}, 1000));
   if (r.op === 'compute') {
-    if (frame.startsWith('slow')) await new Promise((resolve) => setTimeout(resolve, 1000));
+    const time = frame.startsWith('slow') ? 1000 : frame.startsWith('brief') ? 250 : 0;
+    if (time) await new Promise((resolve) => setTimeout(resolve, time));
     if (frame.startsWith('broken')) return { status: 'failed', code: 'LAYOUT_WORKER_FAILED', message: 'No layout' };
     return { status: 'ready', ...compute(r.input) };
   }

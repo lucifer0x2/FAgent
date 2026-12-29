@@ -1,7 +1,7 @@
 //! Reads a node's authored properties into the rows of its sections, in plain words.
 use super::{
     sheet::{Row, Section},
-    value::{decimal, words, Paint, Shown, Values},
+    value::{only, words, Paint, Shown, Values},
     vector,
 };
 use crate::board::Document;
@@ -126,6 +126,7 @@ impl<'a> Reader<'a> {
     }
 
     fn image(&mut self, document: &Document) -> Section {
+        let values = self.values;
         let media = self.props.get("assetId").and_then(Value::as_str);
         if let Some(media) = media.and_then(|id| document.media_type(id)) {
             let format = media.trim_start_matches("image/").to_uppercase();
@@ -134,11 +135,14 @@ impl<'a> Reader<'a> {
         self.row("assetId", "Asset", |v| Some(v.as_str()?.into()));
         self.row("fit", "Fit", |v| Some(words(v.as_str()?).into()));
         self.row("crop", "Crop", |v| {
-            let side = |key: &str| Some(decimal(v.get(key)?.as_f64()? * 100.0) + "%");
-            let sides = [side("x")?, side("y")?, side("width")?, side("height")?];
+            let sides = ["x", "y", "width", "height"];
+            only(v.as_object()?, &sides)?;
+            let sides = sides.iter().map(|key| values.percent(v.get(key)?));
+            let sides: Option<Vec<_>> = sides.collect();
+            let sides = Shown::list(&sides?, "");
             Some(Shown {
-                note: Some(format!("x, y, width, height: {}", sides.join(", "))),
-                ..sides.join(", ").into()
+                note: Some(format!("x, y, width, height: {}", sides.copied())),
+                ..sides
             })
         });
         self.section("Image")
@@ -164,19 +168,23 @@ impl<'a> Reader<'a> {
         self.row("styleId", "Style", |v| {
             Some(registry.style(v.as_str()?)?.name.as_str().into())
         });
-        if let Some(font) = self.take("fontId", |v| registry.font(v.as_str()?)) {
-            self.rows.push(Row::value("Font", font.family.as_str()));
-            let slant = if font.style == "normal" {
-                ""
-            } else {
-                " italic"
-            };
-            let weight = format!("{}{slant}", font.weight);
-            self.rows.push(Row::value("Weight", weight));
-        }
         let named = |v: &Value| Some(words(v.as_str()?).into());
-        self.row("fontFamily", "Font", |v| Some(v.as_str()?.into()));
-        self.row("fontWeight", "Weight", |v| values.number(v, ""));
+        let font = self.take("fontId", |v| registry.font(v.as_str()?));
+        match font {
+            Some(font) => self.rows.push(Row::value("Font", font.family.as_str())),
+            None => self.row("fontFamily", "Font", |v| Some(v.as_str()?.into())),
+        }
+        // A weight or style beside the font wins over the font's own.
+        let weight = self.take("fontWeight", |v| values.number(v, ""));
+        let weight = weight.or_else(|| Some(font?.weight.to_string().into()));
+        let is_slanted = font.is_some_and(|font| font.style != "normal");
+        let slant = match is_slanted && !self.props.contains_key("fontStyle") {
+            true => " italic",
+            false => "",
+        };
+        let weight = weight.map(|weight| Shown::list(&[weight], slant));
+        self.rows
+            .extend(weight.map(|weight| Row::value("Weight", weight)));
         self.row("fontStyle", "Font style", named);
         self.row("fontSize", "Size", |v| values.number(v, " px"));
         self.row("lineHeight", "Line height", |v| values.number(v, " px"));
@@ -220,6 +228,7 @@ pub fn numbered(label: &str, index: usize, count: usize) -> String {
 }
 
 fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    only(stroke, &["color", "width", "align", "dash"])?;
     let color = stroke.get("color")?;
     let paint = match color.as_array() {
         // One color per side.
@@ -237,20 +246,23 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
         None => values.paint(color)?,
     };
     let mut rows = vec![Row::Paint { label, paint }];
-    let mut row = |label: &str, value: Option<Shown>| {
-        rows.extend(value.map(|value| Row::value(label, value)));
-    };
-    row("Width", stroke.get("width").and_then(|v| values.pixels(v)));
-    let align = stroke.get("align").and_then(Value::as_str);
-    row("Align", align.map(|align| words(align).into()));
+    if let Some(width) = stroke.get("width") {
+        rows.push(Row::value("Width", values.pixels(width)?));
+    }
+    if let Some(align) = stroke.get("align") {
+        rows.push(Row::value("Align", words(align.as_str()?)));
+    }
     let dash = stroke
         .get("dash")
         .filter(|dash| *dash != &Value::Array(Vec::new()));
-    row("Dash", dash.and_then(|v| values.pixels(v)));
+    if let Some(dash) = dash {
+        rows.push(Row::value("Dash", values.pixels(dash)?));
+    }
     Some(rows)
 }
 
 fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
+    only(layer, &["color", "x", "y", "blur", "spread", "inset"])?;
     let paint = values.paint(layer.get("color")?)?;
     let mut rows = vec![Row::Paint { label, paint }];
     let side = |key: &str| match layer.get(key) {

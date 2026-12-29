@@ -59,11 +59,13 @@ impl Flow<'_> {
         self.next = self.next.max(if self.next == ROW { GROUP } else { 0.0 });
         self.line();
         let row = self.row();
-        let center = row.min + vec2(7.0, 10.0);
-        let painter = self.ui.painter();
-        icon(painter, center, Icon::of_kind(kind), 15.0, theme::MUTED);
         let text = row.with_min_x(row.left() + 20.0);
-        label(painter, text, Align::Min, name, &ink());
+        if self.is_in_view(row) {
+            let center = row.min + vec2(7.0, 10.0);
+            let painter = self.ui.painter();
+            icon(painter, center, Icon::of_kind(kind), 15.0, theme::MUTED);
+            label(painter, text, Align::Min, name, &ink());
+        }
         describe(self.ui, text, (self.section, self.y as i32), name, None);
     }
 
@@ -75,18 +77,37 @@ impl Flow<'_> {
     /// A label at the left of `rect` and its value at the right.
     pub fn pair(&mut self, rect: Rect, name: &str, value: &Shown) {
         let area = self.copies(rect, &format!("{name}: {}", value.spelled()));
-        let room = self.label(rect, name);
+        if !self.is_in_view(rect) {
+            return self.copied(area, None, value.copied());
+        }
+        let needed = width(self.ui.painter(), &value.text, &ink()).ceil() + 1.0;
+        let (room, cut) = self.label(rect, name, needed);
         let text = if area.done { COPIED } else { &value.text };
         label(self.ui.painter(), room, Align::Max, text, &ink());
-        let hovered = area.response.hovered();
-        let more = hovered.then(|| self.more(value, room.width())).flatten();
+        let more = area.response.hovered().then(|| {
+            let name = cut.then(|| name.to_owned());
+            let more = self.more(value, room.width());
+            name.into_iter().chain(more).collect::<Vec<_>>().join("\n")
+        });
+        let more = more.filter(|more| !more.is_empty());
         self.copied(area, more, value.copied());
     }
 
-    /// A row's label; returns what is left for its value.
-    fn label(&self, rect: Rect, name: &str) -> Rect {
-        let drawn = label(self.ui.painter(), rect, Align::Min, name, &muted());
-        rect.with_min_x((drawn.right() + GAP).min(rect.right()))
+    /// A row's label, which leaves its value the room that `needed` says, but has half of the row at
+    /// least. Returns what is left for the value, and whether the label is cut.
+    fn label(&self, rect: Rect, name: &str, needed: f32) -> (Rect, bool) {
+        let painter = self.ui.painter();
+        let most = (rect.width() - GAP - needed).max(rect.width() / 2.0);
+        let place = rect.with_max_x(rect.left() + most);
+        let drawn = label(painter, place, Align::Min, name, &muted());
+        let cut = width(painter, name, &muted()) > most;
+        (rect.with_min_x(drawn.right() + GAP), cut)
+    }
+
+    /// Every row reacts and has its name for screen readers, but texts are laid out only for those
+    /// that are seen: an instance can have a thousand rows.
+    fn is_in_view(&self, rect: Rect) -> bool {
+        self.ui.is_rect_visible(rect)
     }
 
     /// What a value in `room` points does not say: the rest of it, and what is behind it.
@@ -113,6 +134,10 @@ impl Flow<'_> {
         let opacity = paint.opacity.as_deref().unwrap_or_default();
         let spoken = format!("{name}: {} {opacity}", shown.spelled());
         let mut area = self.copies(row, spoken.trim_end());
+        let copied = data.unwrap_or(shown.copied());
+        if !self.is_in_view(row) {
+            return self.copied(area, None, copied);
+        }
         if data.is_some() {
             area.tip = "Click to copy the path data";
         }
@@ -139,7 +164,7 @@ impl Flow<'_> {
         label(painter, room, Align::Min, text, &ink());
         let hovered = area.response.hovered();
         let more = hovered.then(|| self.more(shown, room.width())).flatten();
-        self.copied(area, more, data.unwrap_or(shown.copied()));
+        self.copied(area, more, copied);
     }
 
     /// An animation: what it is called and what starts it, then its rows.
@@ -153,6 +178,10 @@ impl Flow<'_> {
         let name = &motion.name;
         let spoken = format!("animation name: {}, {}", name.spelled(), motion.trigger);
         let area = self.copies(row, &spoken);
+        if !self.is_in_view(row) {
+            self.copied(area, None, name.copied());
+            return self.rows(&motion.rows);
+        }
         let painter = self.ui.painter();
         let center = row.min + vec2(9.0, 10.0);
         icon(painter, center, Icon::Animation, 18.0, theme::ACCENT);
@@ -171,7 +200,7 @@ impl Flow<'_> {
         self.rows(&motion.rows);
     }
 
-    /// Values with arrows between them, as many as fit.
+    /// Values with arrows between them, as many as fit; the last one is cut when it is alone too long.
     fn change(&mut self, name: &str, steps: &[Shown], note: &str) {
         self.line();
         let row = self.row();
@@ -180,13 +209,16 @@ impl Flow<'_> {
             steps.join(between)
         };
         let area = self.copies(row, &format!("{name}: {}", all(Shown::spelled, " to ")));
-        let room = self.label(row, name);
+        let value = all(|step| step.copied().to_owned(), " → ");
+        if !self.is_in_view(row) {
+            return self.copied(area, None, &value);
+        }
+        let (room, _) = self.label(row, name, 0.0);
         if area.done {
             label(self.ui.painter(), room, Align::Max, COPIED, &ink());
         } else {
             self.steps(room, steps);
         }
-        let value = all(|step| step.copied().to_owned(), " → ");
         self.copied(area, Some(note.to_owned()), &value);
     }
 
@@ -205,13 +237,13 @@ impl Flow<'_> {
             let texts: f32 = shown.iter().map(|text| measure(text)).sum();
             texts + ARROW * shown.len().saturating_sub(1) as f32
         };
-        let shown = [all, ends, last]
+        let shown = [all, ends, last.clone()]
             .into_iter()
             .find(|shown| !shown.is_empty() && total(shown) <= rect.width())
-            .unwrap_or_default();
+            .unwrap_or(last);
         let mut right = rect.right();
         for (index, text) in shown.iter().rev().enumerate() {
-            let size = measure(text);
+            let size = measure(text).min(rect.width() - 1.0);
             let at = Rect::from_min_max(
                 pos2(right - size - 1.0, rect.top()),
                 pos2(right, rect.bottom()),

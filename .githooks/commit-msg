@@ -1,0 +1,37 @@
+#!/bin/sh
+# Drops the lines AI tools add about themselves (co-author trailers, "Generated with", session
+# links) from a commit message; the commit goes on without them. People stay: an AI is known by
+# its tool's address or full product name, never by a first name or an employer alone. So does a
+# sentence that only begins like such a line.
+# Git runs this for `git commit` and for merges, not for a plain rebase or cherry-pick.
+# Enable once per clone: git config core.hooksPath .githooks
+set -eu
+message=$1
+kept=$(mktemp "${TMPDIR:-/tmp}/commit-msg.XXXXXX")
+trap 'rm -f "$kept"' EXIT
+
+dropped=$(LC_ALL=C awk '
+  function by_ai(line) {
+    if (line ~ /^[ \t]*co-authored-by:/)
+      return line ~ /<(noreply|claude|codex)@(anthropic|openai)\.com>/ ||
+        line ~ /cursoragent@cursor\.com>/ ||
+        line ~ /[+<]copilot@(users\.noreply\.)?github\.com>/ ||
+        line ~ /: *(claude (code|opus|sonnet|haiku|fable)|openai codex|github copilot)([^a-z]|$)/
+    if (line ~ /^[^a-z]*generated (with|by) /)
+      # The product with a link, or nothing after it but a version, a mark or its address.
+      return line ~ /(with|by) \[(claude( code)?|(openai )?codex( cli)?|github copilot|cursor)\]\(/ ||
+        line ~ /(with|by) (claude( (code|opus|sonnet|haiku|fable))?|(openai )?codex( cli)?|github copilot|cursor)[^a-z]*(https?:[^ ]*)?$/
+    return line ~ /^[ \t]*claude-session:/ ||
+      line ~ /^[^a-z]*made(-with: *cursor[ \t]*$| with \[cursor\]\()/ ||
+      line ~ /^[ \t]*https:\/\/claude\.ai\/(code|chat)\/[^ ]*[ \t]*$/
+  }
+  by_ai(tolower($0)) { dropped++; next }
+  { print >kept }
+  END { print dropped + 0 }
+' kept="$kept" "$message")
+
+if [ "$dropped" -gt 0 ]; then
+  # In place, so the file keeps its owner and mode.
+  cat "$kept" >"$message"
+  echo "commit-msg: dropped the lines an AI tool added about itself" >&2
+fi

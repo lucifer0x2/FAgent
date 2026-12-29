@@ -2,12 +2,12 @@
 //! finishes, and nothing is admitted afterwards.
 use super::*;
 use crate::{jobs::SceneRequest, state::Config, RenderBackend};
-use fagent_storage::{Snapshot, Storage, Store};
+use fagent_storage::{SharedSnapshot, Storage, Store};
 use serde_json::Value;
 use std::{future::pending, sync::Arc, time::Instant};
 use tokio::sync::broadcast;
 
-fn fixture(frames: usize) -> (tempfile::TempDir, Storage, Snapshot) {
+fn fixture(frames: usize) -> (tempfile::TempDir, Storage, SharedSnapshot) {
     let root = tempfile::tempdir().unwrap();
     let store: Storage = Store::open(root.path().join("data")).unwrap().into();
     let project = store.create_project("stop", "Stop").unwrap();
@@ -23,7 +23,7 @@ fn fixture(frames: usize) -> (tempfile::TempDir, Storage, Snapshot) {
         "expectedRevision":0,"idempotencyKey":"design","operations":operations}))
     .unwrap();
     project.apply_batch(request).unwrap();
-    let snapshot = project.snapshot().unwrap();
+    let snapshot = store.reader_snapshot(project.id()).unwrap().shared;
     (root, store, snapshot)
 }
 
@@ -59,13 +59,8 @@ async fn queued_jobs_fail_cleanly_and_nothing_is_admitted_after_stop() {
     let (root, store, snapshot) = fixture(3);
     let jobs = start(&root, &store);
     // A current-thread runtime runs the loop only when this task yields: all three are queued.
-    let mut ids = Vec::new();
-    for frame in 0..3 {
-        ids.push(id(&jobs
-            .enqueue(snapshot.clone(), request(frame))
-            .await
-            .unwrap()));
-    }
+    let queued = jobs.enqueue_shared_batch(&snapshot, (0..3).map(request).collect());
+    let ids: Vec<_> = queued.await.unwrap().iter().map(id).collect();
     let started = Instant::now();
     assert!(jobs.stop(Duration::from_secs(5)).await);
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -75,7 +70,7 @@ async fn queued_jobs_fail_cleanly_and_nothing_is_admitted_after_stop() {
         assert_eq!(job["error"]["code"], STOPPED, "{job}");
         assert_eq!(job["error"]["retryable"], true, "{job}");
     }
-    let late = jobs.enqueue(snapshot, request(0)).await.unwrap_err();
+    let late = jobs.enqueue_shared(snapshot, request(0)).await.unwrap_err();
     assert_eq!(late.0.code, STOPPED);
     // Stopping again is harmless and returns at once.
     assert!(jobs.stop(Duration::from_millis(100)).await);
@@ -85,8 +80,9 @@ async fn queued_jobs_fail_cleanly_and_nothing_is_admitted_after_stop() {
 async fn the_running_job_finishes_before_the_runner_exits() {
     let (root, store, snapshot) = fixture(2);
     let jobs = start(&root, &store);
-    let first = id(&jobs.enqueue(snapshot.clone(), request(0)).await.unwrap());
-    let second = id(&jobs.enqueue(snapshot, request(1)).await.unwrap());
+    let queued = jobs.enqueue_shared_batch(&snapshot, (0..2).map(request).collect());
+    let queued = queued.await.unwrap();
+    let (first, second) = (id(&queued[0]), id(&queued[1]));
     // Yield until the runner has taken the first job; it is now running.
     let deadline = Instant::now() + Duration::from_secs(5);
     while jobs.table.lock().await.queue.direct_len() == 2 {

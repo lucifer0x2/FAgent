@@ -3,6 +3,7 @@
 //!
 //! - `source`, `service`, `backend`: where the data comes from and what runs behind the viewer;
 //! - `covers`, `recent`: what the project library shows besides the list;
+//! - `memory`: the projects in RAM, as the status bar shows them;
 //! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it;
 //! - `app`, `pace`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
@@ -16,6 +17,7 @@ pub mod instance;
 pub mod layers;
 pub mod lod;
 pub mod login;
+pub mod memory;
 pub mod pace;
 pub mod paths;
 mod platform;

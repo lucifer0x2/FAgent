@@ -4,28 +4,28 @@
 use crate::{
     error::Result,
     events::{project_events, ProjectEvent, Start},
-    export, schemas, snapshot_http,
+    export, schemas,
     workspace_events::{classify, Signal},
     ApiError, AppState,
 };
 use axum::body::Bytes;
-use fagent_storage::ProjectMeta;
+use fagent_storage::{ProjectMeta, ReadView, ResidentMemory, SnapshotCacheIdentity};
 use futures_util::{Stream, StreamExt};
 use serde_json::json;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 /// Bound on one [`LocalViewer::export`], the time the web viewer gives an export.
 const EXPORT_WAIT: Duration = Duration::from_secs(60);
 
-/// The answer to a snapshot read that named an `ETag` it already holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SnapshotRead {
+/// The answer to a project read that named the version it already holds.
+#[derive(Clone)]
+pub enum ViewRead {
     Unchanged,
-    /// The JSON body and strong `ETag` that `GET /api/v1/projects/{project}/snapshot` answers.
-    Snapshot {
-        json: Bytes,
-        etag: String,
+    View {
+        view: Arc<ReadView>,
+        /// Names this version of the project; empty when the storage cannot tell versions apart.
+        version: String,
     },
 }
 
@@ -39,8 +39,9 @@ pub enum ProjectChange {
     Reset { revision: u64 },
 }
 
-/// The in-process viewer of one `AppState`. After a host replaces the `AppState`, it builds a
-/// new `LocalViewer` and follows each project from the last revision it has seen.
+/// The in-process viewer of one `AppState`. After a host replaces the `AppState`
+/// ([`AppState::replacing`]), it builds a new `LocalViewer` and follows each project from the
+/// last revision it has seen.
 #[derive(Clone)]
 pub struct LocalViewer {
     state: AppState,
@@ -56,17 +57,40 @@ impl LocalViewer {
         self.state.db(|store| store.list_projects()).await
     }
 
-    /// The latest snapshot of `project` (ID or slug), unless it still has `etag`.
-    pub async fn snapshot(&self, project: &str, etag: Option<&str>) -> Result<SnapshotRead> {
-        let (json, current) = snapshot_http::local(&self.state, project.to_owned()).await?;
-        Ok(if etag == Some(current.as_str()) {
-            SnapshotRead::Unchanged
-        } else {
-            SnapshotRead::Snapshot {
-                json,
-                etag: current,
-            }
-        })
+    /// The latest revision of `project` (ID or slug), unless it still is `version`. The view is
+    /// the one node memory publishes: keeping it costs no second copy, and its nodes are shared
+    /// with the revisions after it.
+    pub async fn view(&self, project: &str, version: Option<&str>) -> Result<ViewRead> {
+        let (project, held) = (project.to_owned(), version.map(str::to_owned));
+        self.state
+            .db(move |store| {
+                if let Some(held) = held {
+                    let current = store.snapshot_cache_identity(&project)?;
+                    if current.is_some_and(|current| version_of(&current) == held) {
+                        return Ok(ViewRead::Unchanged);
+                    }
+                }
+                let (view, identity) = store.latest_view(&project)?;
+                let version = identity.as_ref().map(version_of).unwrap_or_default();
+                Ok(ViewRead::View { view, version })
+            })
+            .await
+    }
+
+    /// The projects node memory holds, by ID, with the bytes of each. Never blocks: it reads
+    /// counters only, so a host may ask every second, on any thread. It touches no database and
+    /// keeps no project in memory.
+    pub fn resident_memory(&self) -> ResidentMemory {
+        self.state.store.resident_memory()
+    }
+
+    /// Drops the project with this ID (not its slug) from node memory; whether it was there.
+    /// It waits for no batch, and one in flight still commits. A caller that keeps a view of
+    /// the project keeps that copy until it lets go; the next read or batch loads the project
+    /// again. Without such a view this frees the project before it returns, tens of
+    /// milliseconds for a large one: call it on a blocking worker, not on a UI thread.
+    pub fn unload_project(&self, project_id: &str) -> bool {
+        self.state.store.unload_project(project_id)
     }
 
     /// The exact bytes of a registered font (project or bundled).
@@ -181,6 +205,12 @@ impl LocalViewer {
             }
         }
     }
+}
+
+/// Everything a snapshot can differ in: the revision, which project had it, and which assets
+/// have their bytes.
+fn version_of(identity: &SnapshotCacheIdentity) -> String {
+    format!("{identity:?}")
 }
 
 impl ApiError {

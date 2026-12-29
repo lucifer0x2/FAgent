@@ -1,9 +1,9 @@
 //! An independent reader of the OCD form: from the pages alone it rebuilds what the object
 //! form of the same read says. It uses the compiler for the props of one statement and
 //! nothing else of the printer.
-use crate::ocd::compile;
+use crate::ocd::{compile, print::UNSAYABLE};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Read {
@@ -22,7 +22,12 @@ pub struct Read {
     pub pages: Vec<String>,
     /// The printed children of each node, in the order their lines and `index=` give.
     pub children: BTreeMap<String, Vec<String>>,
+    /// Parents with a child that has no line: where it stands among them is not said.
+    pub incomplete: BTreeSet<String>,
 }
+
+/// The end of the comment in place of a node without a line.
+pub const ELSEWHERE: &str = " is in nodes: OCD cannot say it";
 
 /// Splits a line at the `//` that starts its comment: outside strings, after a space.
 fn split(line: &str) -> (&str, &str) {
@@ -107,9 +112,19 @@ pub fn read(pages: &[Value]) -> Read {
         assert_eq!(page["nodeFormat"], "ocd-v1");
         // Nothing is open at the start of a page: each one nests on its own.
         let mut open: Vec<(String, String)> = Vec::new();
+        let mut items = page["nodes"].as_array().into_iter().flatten();
         for line in page["source"].as_str().unwrap().lines() {
             let depth = (line.len() - line.trim_start().len()) / 2;
             let (statement, comment) = split(line.trim_start());
+            if let Some(id) = comment.strip_suffix(ELSEWHERE) {
+                let item = items.next().expect("the item of the comment");
+                assert_eq!((statement, item["id"].as_str()), ("", Some(id)));
+                assert!(UNSAYABLE.with_borrow(|ids| ids.contains(id)), "{item}");
+                out.incomplete
+                    .extend(item["parentId"].as_str().map(str::to_owned));
+                out.nodes.push(item.clone());
+                continue;
+            }
             if statement.is_empty() {
                 out.about_a_node(comment, viewports);
                 continue;
@@ -183,8 +198,10 @@ pub fn read(pages: &[Value]) -> Read {
             out.nodes.push(value);
             open.push((id, theme));
         }
+        assert_eq!(items.next(), None);
     }
     if outline {
+        out.nodes = out.nodes.into_iter().map(outline_item).collect();
         return out;
     }
     let nodes = std::mem::take(&mut out.nodes);
@@ -194,6 +211,21 @@ pub fn read(pages: &[Value]) -> Read {
         .map(|node| out.resolve(node, &fonts))
         .collect();
     out
+}
+
+/// An outline entry as its line would be read: name, component and overrides among the props.
+fn outline_item(mut node: Value) -> Value {
+    if node.get("sortKey").is_some() {
+        if node.get("props").is_none() {
+            node["props"] = json!({});
+        }
+        for key in ["name", "componentId", "overrides"] {
+            if let Some(value) = node.get(key).filter(|value| !value.is_null()) {
+                node["props"][key] = value.clone();
+            }
+        }
+    }
+    node
 }
 
 pub fn all(pages: &[Value], field: &str) -> Vec<Value> {
@@ -206,8 +238,9 @@ pub fn all(pages: &[Value], field: &str) -> Vec<Value> {
 fn node(statement: &str) -> (String, String, Value, Option<usize>) {
     let (head, rest) = statement.split_once(' ').unwrap_or((statement, ""));
     let (word, id) = head.split_once('#').unwrap();
-    // A component takes its name from its ID; the one of a virtual node compiles without `/`.
-    let own = id.replace('/', "-");
+    // A component takes its name from its ID. The path of a virtual node, which is none, may be
+    // longer than any ID.
+    let own = if id.contains('/') { "x" } else { id };
     let source = match word {
         "page" => format!("page#{own} {rest}"),
         _ => format!("@in -above-\n  {word}#{own} {rest}"),
@@ -292,6 +325,21 @@ impl Read {
     fn resolve(&self, mut node: Value, fonts: &[Value]) -> Value {
         if node["kind"] == "instance" {
             node.as_object_mut().unwrap().remove("resolvedProps");
+        }
+        // An item of `nodes` has only the resolved props that differ, and no line to read.
+        if node.get("sortKey").is_some() {
+            if let Some(Value::Object(differing)) = node.get("resolvedProps").cloned() {
+                let mut props = node["props"].as_object().unwrap().clone();
+                props.remove("styleId");
+                props.extend(differing);
+                node["resolvedProps"] = Value::Object(props);
+            }
+            let object = node.as_object_mut().unwrap();
+            object.remove("sortKey");
+            object.remove("textEscaped");
+            return node;
+        }
+        if node["kind"] == "instance" {
             return node;
         }
         let theme = node["effectiveTheme"].as_str().unwrap();

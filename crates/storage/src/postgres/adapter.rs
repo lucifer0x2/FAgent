@@ -130,6 +130,16 @@ impl StorageBackend for PostgresBackend {
         )
     }
 
+    fn latest_view(
+        &self,
+        project: &str,
+    ) -> Result<(Arc<crate::ReadView>, Option<SnapshotCacheIdentity>)> {
+        self.memory.view_read(
+            || self.snapshot_cache_identity(project),
+            || self.database_snapshot(project),
+        )
+    }
+
     fn database_snapshot(
         &self,
         project: &str,
@@ -168,6 +178,18 @@ impl StorageBackend for PostgresBackend {
 
     fn memory_stats(&self) -> crate::NodeMemoryStats {
         self.memory.stats()
+    }
+
+    fn resident_memory(&self) -> crate::ResidentMemory {
+        self.memory.resident_memory()
+    }
+
+    fn unload_project(&self, project_id: &str) -> bool {
+        self.memory.evict(project_id)
+    }
+
+    fn expire_memory(&self) {
+        self.memory.expire()
     }
 
     fn memory_read_failed(&self) {

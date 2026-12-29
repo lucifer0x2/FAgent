@@ -24,7 +24,7 @@ impl Resolver<'_> {
                 for (k, v) in o {
                     match k.as_str() {
                         "fontId" => {
-                            let id = v.as_str().unwrap_or("");
+                            let id = v.as_str().ok_or_else(super::missing::no_font_id)?;
                             if self.lookup.font(id).is_none() {
                                 return Err(super::missing::font(self.lookup, id));
                             }

@@ -46,7 +46,7 @@ access say so and use the design context you have.
 4. Send 1–500 ordered operations as one atomic batch with your own IDs, a stable
    `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
    An error names the node, field and current value; `otherErrors` has the failures it
-   does not cause (`alsoLines`: where one repeats; `moreErrors`: there are more). Fix
+   does not cause (`alsoLines`: where one repeats; `moreErrors`: there may be more). Fix
    them all, then resend without rereading. After a lost response replay the exact body;
    never change a body under a key that committed.
 5. A result names at most 20 `collateralIds` of `collateralCount`. `dryRun:true`

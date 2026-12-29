@@ -4,16 +4,16 @@
 //! whatever happens to the picture is told in `preview`.
 use super::{
     frames,
-    renders::{Asked, Fate, Reading},
+    renders::{Asked, Fate, Reading, Render},
     result,
 };
 use crate::{
     domain,
     error::{ApiError, Result},
     export::Source,
-    jobs::{SceneRequest, MAX_WAIT_MS},
+    jobs::MAX_WAIT_MS,
     reads,
-    state::AppState,
+    state::{AppState, Config},
 };
 use fagent_storage::SharedSnapshot;
 use rmcp::model::CallToolResult;
@@ -96,15 +96,16 @@ async fn show(
     };
     let compared = before.is_some();
     let ids: Vec<String> = serde_json::from_value(done["changedIds"].clone()).unwrap_or_default();
-    let (after, frames) = tokio::task::spawn_blocking(move || {
-        let frames = frames::changed(before.as_ref(), &after, &ids);
-        (after, frames)
-    })
-    .await
-    .map_err(|_| ApiError::new("INTERNAL_ERROR", "Preview task failed"))?;
-
-    let (requests, mut omitted) = requests(&after, frames?)?;
-    let asked = Asked::of(state, after, requests).await;
+    // All that needs the two revisions, off the async threads: a past one is validated as a
+    // whole, and both are let go with this step.
+    let config = state.config.clone();
+    let renders = tokio::task::spawn_blocking(move || {
+        let frames = frames::changed(before.as_ref(), &after, &ids)?;
+        renders(&after, frames, &config)
+    });
+    let failed = |_| ApiError::new("INTERNAL_ERROR", "Preview task failed");
+    let (renders, mut omitted) = renders.await.map_err(failed)??;
+    let asked = Asked::of(state, renders).await;
     drop(reading);
     let mut renders = asked.wait(state, project, deadline).await;
     let mut about = json!({"nodeIds":[]});
@@ -143,23 +144,27 @@ async fn show(
     Ok((about, png))
 }
 
-/// The renders of the first [`MAX_FRAMES`] `frames` at their authored size, and the frames
-/// without one.
-fn requests(
+/// The renders of the first [`MAX_FRAMES`] `frames` at their authored size, from one view of the
+/// project, and the frames without one.
+fn renders(
     after: &SharedSnapshot,
     frames: Vec<String>,
-) -> Result<(Vec<SceneRequest>, Vec<String>)> {
-    let source = Source::new(after, "default")?;
-    let (mut requests, mut omitted) = (Vec::new(), Vec::new());
+    config: &Config,
+) -> Result<(Vec<Render>, Vec<String>)> {
+    let source = Source::viewed(after, "default")?;
+    let (mut renders, mut omitted) = (Vec::new(), Vec::new());
     for frame in frames {
-        let room = requests.len() < MAX_FRAMES;
+        let room = renders.len() < MAX_FRAMES;
         // A component master may have no size of its own; its instances show it.
         match room.then(|| source.resolve(&frame, "default", None)) {
-            Some(Ok((request, _))) => requests.push(request),
+            Some(Ok((request, _))) => {
+                let prepared = source.prepare(request.clone(), config);
+                renders.push((request, prepared));
+            }
             _ => omitted.push(frame),
         }
     }
-    Ok((requests, omitted))
+    Ok((renders, omitted))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Random numbers and props for the projects of `tests_generate`.
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// A small deterministic generator (xorshift), so a failure repeats.
 pub struct Random(u64);
@@ -138,6 +138,25 @@ impl Random {
                 7 => props["responsive"] = json!([{"maxWidth":320,"props":{"visible":true}}]),
                 _ => props["opacity"] = json!({"tokenId":"half"}),
             }
+        }
+        props
+    }
+
+    pub fn page_props(&mut self) -> Map<String, Value> {
+        let mut props = Map::new();
+        for _ in 0..self.below(5) {
+            let (key, value) = match self.below(6) {
+                0 => ("fill", self.color()),
+                1 => ("styleId", json!(self.pick(&["f1", "5x1"]))),
+                2 => ("layout", self.layout()),
+                3 => (
+                    "opacity",
+                    self.pick(&[json!(0.5), json!({"tokenId":"a-half"})]),
+                ),
+                4 => ("radius", json!({"tokenId":"a-gap"})),
+                _ => ("minWidth", json!({"tokenId":"gap"})),
+            };
+            props.insert(key.into(), value);
         }
         props
     }

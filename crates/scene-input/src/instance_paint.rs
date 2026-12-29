@@ -22,7 +22,7 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
 /// Applies `patch` to `base`: `stroke` and `layout` merge key by key (a `layout` patch's
 /// `breakpoints` replace the master's whole list), `states` merge per state, the rest
 /// replace.
-pub(crate) fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
+pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
             "stroke" | "layout" => merge_object(&mut base[key], value),
@@ -52,7 +52,7 @@ pub(crate) fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
 
 /// Merges two override sets of one master: per descendant, `outer` patches on top of
 /// `inner` with [`merge_props`], so the outer instance wins key by key.
-pub(crate) fn merge_overrides(inner: &mut Map<String, Value>, outer: Map<String, Value>) {
+pub fn merge_overrides(inner: &mut Map<String, Value>, outer: Map<String, Value>) {
     for (target, patch) in outer {
         match (inner.get_mut(&target), patch) {
             (Some(base @ Value::Object(_)), Value::Object(patch)) => merge_props(base, &patch),

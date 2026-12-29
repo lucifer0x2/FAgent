@@ -21,6 +21,8 @@ pub(crate) fn build(
     let mut misses = BTreeMap::new();
     let mut nodes = Vec::new();
     let mut diagnostics = Vec::new();
+    // Behind those of texts: many instances of one icon must not push them off the list.
+    let mut outside = Vec::new();
     let mut positions: HashMap<usize, (f32, f32)> = HashMap::new();
     // `order` lists parents before their children, so a parent's flag is always known.
     let mut hidden_nodes: HashSet<usize> = HashSet::new();
@@ -70,7 +72,7 @@ pub(crate) fn build(
             _ => None,
         };
         if let Some(vector) = vector.as_deref().filter(|_| !hidden) {
-            vectors.diagnostics(&mut diagnostics, &n.id, vector);
+            vectors.diagnostics(&mut outside, &n.id, vector);
         }
         // The paint of a vector is in its own field: whatever fills boxes would fill its bounds.
         let boxed = vector.is_none();
@@ -139,6 +141,7 @@ pub(crate) fn build(
             requests: misses.into_values().collect(),
         });
     }
+    diagnostics.append(&mut outside);
     let viewport = surface(input, &nodes[0], root_idx)?;
     let source_scene_key = hash(&(input, SCENE_VERSION, RENDERER_VERSION));
     Ok(LayoutStep::Ready {

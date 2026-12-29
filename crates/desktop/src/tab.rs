@@ -8,8 +8,8 @@ use crate::{
     layers::Layers,
     session::SavedTab,
 };
-use fagent_engine_wasm::{Model, NodeBounds};
-use fagent_paint_vello::Image;
+use fagent_engine_wasm::{Model, NodeBounds, Placement};
+use fagent_paint_vello::{vello_common::TextureId as ImageId, Image};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -23,6 +23,12 @@ pub(crate) mod fixture;
 #[cfg(test)]
 #[path = "tab/loading_tests.rs"]
 mod loading_tests;
+#[cfg(test)]
+#[path = "tab/order_tests.rs"]
+mod order_tests;
+#[cfg(test)]
+#[path = "tab/revision_tests.rs"]
+mod revision_tests;
 mod steering;
 
 pub use steering::LABEL_ROOM;
@@ -50,7 +56,7 @@ pub struct Tab {
     loader: Loader,
     document: Option<Arc<Document>>,
     /// The newest snapshot, not yet handed to the engine.
-    incoming: Option<(Arc<Document>, String)>,
+    incoming: Option<Arc<Document>>,
     page: String,
     board: Board,
     pub camera: Camera,
@@ -66,8 +72,10 @@ pub struct Tab {
     grid: Grid,
     /// What the user's pans still owe, less than a pixel.
     owed: (f64, f64),
+    /// GPU images the model has no more.
+    released: Vec<ImageId>,
     pub live: Live,
-    /// The engine refused the snapshot.
+    /// The latest revision could not be read.
     pub error: Option<String>,
     /// Grows whenever the board shows something else at the same camera: the pixels of the same
     /// `content` always fit together.
@@ -97,6 +105,7 @@ impl Tab {
             steering: Steering::default(),
             grid: Grid::default(),
             owed: (0.0, 0.0),
+            released: Vec::new(),
             live: Live::On,
             error: None,
             content: 0,
@@ -141,6 +150,12 @@ impl Tab {
         self.document.as_deref()
     }
 
+    /// The newest revision that has arrived. The board shows it from its next frame on.
+    pub fn latest_revision(&self) -> Option<u64> {
+        let newest = self.incoming.as_ref().or(self.document.as_ref());
+        newest.map(|document| document.revision)
+    }
+
     pub fn page(&self) -> Option<&Page> {
         self.document.as_ref()?.page(&self.page)
     }
@@ -159,30 +174,44 @@ impl Tab {
     }
 
     /// A newer snapshot; [`Tab::run`] hands it to the engine when the tab is next drawn.
-    pub fn receive(&mut self, document: Arc<Document>, json: String) {
-        self.incoming = Some((document, json));
+    pub fn receive(&mut self, document: Arc<Document>) {
+        self.incoming = Some(document);
+        self.error = None;
+    }
+
+    /// There is a newer revision that cannot be shown; the last one that can stays, or is shown
+    /// when the tab is next drawn.
+    pub fn refuse(&mut self, error: String) {
+        self.error = Some(error);
     }
 
     fn accept(&mut self) {
-        let Some((document, json)) = self.incoming.take() else {
+        let Some(document) = self.incoming.take() else {
             return;
         };
-        if let Err(error) = self.model.load_snapshot(&json) {
-            self.error = Some(error.message);
-            return;
-        }
-        self.error = None;
+        self.model.load_view(Arc::clone(document.view()));
         if document.page(&self.page).is_none() {
             self.page = first_page(&document);
             self.placed = false;
-        }
-        if let Some(selected) = &self.selection {
-            if document.locate(selected).is_none() {
-                self.selection = None;
+            // What was asked for before the first document is still to come.
+            if self.document.is_some() {
+                self.steering.stop();
             }
         }
         self.document = Some(document);
+        let gone = |selected: &String| !self.has(selected);
+        if self.selection.as_ref().is_some_and(gone) {
+            self.selection = None;
+        }
         self.load_page();
+    }
+
+    /// Whether the page on show has the node; `id` may be a virtual instance child.
+    fn has(&self, id: &str) -> bool {
+        self.document.as_ref().is_some_and(|document| {
+            let place = document.locate(id);
+            place.is_some_and(|(page, _)| page.id == self.page) && document.has(id)
+        })
     }
 
     fn load_page(&mut self) {
@@ -228,6 +257,7 @@ impl Tab {
     /// The GPU's images are gone; they are fetched again when the tab is next drawn.
     pub fn forget_images(&mut self) {
         self.loader.forget_images(&mut self.model);
+        self.released.clear();
         self.load_page();
     }
 
@@ -246,11 +276,18 @@ impl Tab {
         self.accept();
         let pass = self.loader.run(&mut self.model, deadline);
         self.computes += pass.computed;
-        if pass.shown > 0 {
+        if pass.shown + pass.images > 0 {
             self.content += 1;
         }
         if pass.resized {
             self.place();
+        }
+        if let Some(document) = self.document.as_ref().filter(|_| self.remaining() == 0) {
+            // An agent that works with images brings more and more of them. Those of pages that
+            // were left stay, so coming back takes no time.
+            let is_used = |image: &str| document.uses_asset(image);
+            let released = self.loader.release(&mut self.model, is_used);
+            self.released.extend(released);
         }
     }
 
@@ -268,11 +305,19 @@ impl Tab {
     }
 
     pub fn font(&mut self, font: Resource, bytes: Option<&[u8]>) {
-        self.loader.font(&mut self.model, font, bytes);
+        // It may have failed for a closed tab of the project, whose answer came here.
+        if self.loader.font(&mut self.model, font, bytes) {
+            self.load_page();
+        }
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
         self.loader.image(image, source);
+    }
+
+    /// GPU images the project does not use any more, to be freed.
+    pub fn take_released(&mut self) -> Vec<ImageId> {
+        std::mem::take(&mut self.released)
     }
 
     pub fn frame_error(&self, frame: &str) -> Option<&str> {
@@ -319,12 +364,14 @@ impl Tab {
     /// nothing.
     pub fn select_at(&mut self, px: f64, py: f64) {
         let (x, y) = self.camera.scene(px, py);
-        let revision = self.model.snapshot_revision().unwrap_or_default();
-        self.selection = self
-            .model
-            .hit_test(x, y, revision)
-            .map(|node| node.id)
-            .or_else(|| self.frame_at(px, py).map(str::to_owned));
+        // Not `Model::hit_test`: it passes over frames that still show an earlier revision.
+        let drawn = self.board.frames.iter().rev().find_map(|at| {
+            let frame = self.model.frame(&at.id)?;
+            frame.hit_test(x - at.x, y - at.y)
+        });
+        // What an earlier revision had there may be gone.
+        let node = drawn.filter(|node| self.has(node));
+        self.selection = node.or_else(|| self.frame_at(px, py)).map(str::to_owned);
     }
 
     /// The root frame at a canvas point.
@@ -368,12 +415,18 @@ impl Tab {
             return Some(shape);
         }
         let at = self.board.frames.iter().find(|at| at.id == frame)?;
-        let radius = self.document()?.node(frame)?.props.get("radius");
-        let radius = radius.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-        Some(Shape {
+        Some(self.empty_shape(at))
+    }
+
+    /// Where a root frame is as long as it is not computed.
+    pub fn empty_shape(&self, at: &Placement) -> Shape {
+        let node = self.document().and_then(|document| document.node(&at.id));
+        let radius = node.and_then(|node| node.props().get("radius")?.as_f64());
+        let radius = radius.unwrap_or(0.0);
+        Shape {
             rect: [at.x, at.y, at.width, at.height],
             radii: [radius.min(at.width.min(at.height) / 2.0); 4],
-        })
+        }
     }
 
     /// The page frame that holds the selection.

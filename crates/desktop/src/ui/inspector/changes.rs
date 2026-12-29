@@ -2,7 +2,7 @@
 //! The project holds it as JSON by the nodes' IDs, which says little to most people.
 use super::{
     reader::{raw, Reader},
-    sheet::{drawn_as, kind, Row},
+    sheet::{drawn_as, kind, patched, patches, style_as_fill, Row, Themes},
     value::{words, Shown, Values},
 };
 use crate::board::{Document, Node};
@@ -13,17 +13,27 @@ const CONTENT: &str = "Content";
 /// A longer one gets lines of its own.
 const SHORT: usize = 24;
 
-/// First what the instances around `node` change on it, then what it changes `inside` itself, by
-/// the path to the node there: texts that only say something else, then a group for every other
+/// First what the instances around the node `id` change on it, then what it changes `inside` itself,
+/// by the path to the node there: texts that only say something else, then a group for every other
 /// node, so that no row looks like a part of the group above it.
 pub fn changes(
     document: &Document,
-    values: Values<'_>,
-    node: &Node,
+    id: &str,
     own: Map<String, Value>,
     inside: &Map<String, Value>,
+    themes: Themes<'_>,
 ) -> Vec<Row> {
-    let mut rows = changed(document, values, Some(node), own);
+    let changed = |node: Option<Node<'_>>, id: &str, before: &Map<String, Value>, patch| {
+        let theme = themes(id);
+        let values = Values {
+            registry: document.registry(),
+            theme: &theme,
+        };
+        changed(document, values, node, before, patch)
+    };
+    let node = document.node(id);
+    let before = node.map(|node| node.props().clone()).unwrap_or_default();
+    let mut rows = changed(node, id, &before, own);
     let mut groups = Vec::new();
     for (path, patch) in inside {
         let Some(patch) = patch.as_object() else {
@@ -31,10 +41,14 @@ pub fn changes(
             continue;
         };
         let target = document.node(path);
-        let authored = target.and_then(|node| node.props.get("name")?.as_str());
+        let authored = target.and_then(|node| node.props().get("name")?.as_str());
         let kind = target.map(kind);
         let name = authored.or(kind.as_deref()).unwrap_or(path);
-        let mut found = changed(document, values, target, patch.clone());
+        // The component may have other instances in it, which change the same node before.
+        let before = target.map(|node| patched(node.props(), &patches(document, path)));
+        let before = before.unwrap_or_default();
+        let at = format!("{id}/{path}");
+        let mut found = changed(target, &at, &before, patch.clone());
         // A text that only says something else is one row, under the node's name.
         if let [Row::Value { label, .. }
         | Row::Block {
@@ -48,7 +62,7 @@ pub fn changes(
             }
         }
         if !found.is_empty() {
-            let kind = target.map_or(String::new(), |node| node.kind.clone());
+            let kind = target.map_or(String::new(), |node| node.kind().to_owned());
             let name = name.to_owned();
             groups.push(Row::Node { name, kind });
             groups.append(&mut found);
@@ -58,14 +72,19 @@ pub fn changes(
     rows
 }
 
+/// `before`: the properties that `patch` changes.
 fn changed(
     document: &Document,
     values: Values<'_>,
-    node: Option<&Node>,
-    patch: Map<String, Value>,
+    node: Option<Node<'_>>,
+    before: &Map<String, Value>,
+    mut patch: Map<String, Value>,
 ) -> Vec<Row> {
+    if !patch.contains_key("fill") && !before.contains_key("fill") {
+        style_as_fill(document, &mut patch);
+    }
     let mut reader = Reader::new(patch, values);
-    let before = node.and_then(|node| node.props.get("text")?.as_str());
+    let before = before.get("text").and_then(Value::as_str);
     let text = reader.take("text", |value| value.as_str().map(str::to_owned));
     let mut rows: Vec<Row> = text.map(|text| content(text, before)).into_iter().collect();
     let sections = reader.sections(document, node.map_or("", |node| drawn_as(document, node)));

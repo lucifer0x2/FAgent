@@ -97,6 +97,21 @@ async fn explicit_conflict_reread_rebuild_and_valid_repetition() {
     assert_eq!(replay["replayed"], true);
     // Task28 I3: a stale base commits (last writer wins per props key) and lists
     // what it overwrote; untouched keys keep the later commit's values.
+    // A dry run does not look for that, and its description says so.
+    let mut dry = arguments(&calls[1], &p);
+    dry["dryRun"] = json!(true);
+    let dry = s.call("apply_batch", dry).await;
+    assert_eq!(dry["dryRun"], true, "{dry}");
+    let mut fields = dry.as_object().unwrap().keys();
+    assert!(!fields.any(|key| key.starts_with("concurrent")), "{dry}");
+    let tools = s.rpc("tools/list", json!({})).await;
+    let mut tools = tools["tools"].as_array().unwrap().iter();
+    let tool = tools.find(|tool| tool["name"] == "apply_batch").unwrap();
+    let text = tool["description"].as_str().unwrap();
+    assert!(
+        text.contains("dryRun:true returns the same minus concurrent"),
+        "{text}"
+    );
     let stale = s.call("apply_batch", arguments(&calls[1], &p)).await;
     assert_eq!(stale["committedRevision"], 3, "{stale}");
     let overwritten = json!([{"nodeId":"label","key":"text","revision":2}]);

@@ -1,7 +1,7 @@
 //! Authored values as one short line. A token or style shows its name; what it stands for is
 //! in the note, and is what a click copies.
 use crate::board::Registry;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// A value as its row says it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -92,17 +92,19 @@ pub struct Values<'a> {
 impl Values<'_> {
     /// A number in `unit` (`" px"`), or the token it comes from.
     pub fn number(&self, value: &Value, unit: &str) -> Option<Shown> {
-        self.token(value, |value| Some(decimal(value.as_f64()?) + unit))
+        self.token(value, |value| Some(rounded(value.as_f64()?, unit)))
     }
 
     /// A number as it was written, whatever its size: not in pixels.
     pub fn exact(&self, value: &Value) -> Option<Shown> {
-        self.token(value, |value| Some((value.as_f64()? + 0.0).to_string()))
+        self.token(value, |value| {
+            Some((value.as_f64()? + 0.0).to_string().into())
+        })
     }
 
     /// 0–1 as a percentage.
     pub fn percent(&self, value: &Value) -> Option<Shown> {
-        self.token(value, |value| Some(decimal(value.as_f64()? * 100.0) + "%"))
+        self.token(value, |value| Some(rounded(percents(value.as_f64()?), "%")))
     }
 
     /// A width or height: pixels, a percentage, `fill` or `hug`.
@@ -123,12 +125,13 @@ impl Values<'_> {
         Some(Shown::list(&shown, " px"))
     }
 
-    fn token(&self, value: &Value, show: impl Fn(&Value) -> Option<String>) -> Option<Shown> {
+    fn token(&self, value: &Value, show: impl Fn(&Value) -> Option<Shown>) -> Option<Shown> {
         let Some(id) = reference(value, "tokenId") else {
-            return show(value).map(Shown::from);
+            return show(value);
         };
         let name = self.registry.token(id).map_or(id, |token| &token.name);
         let literal = self.registry.literal(id, self.theme).and_then(show);
+        let literal = literal.map(|shown| shown.copied().to_owned());
         Some(Shown {
             text: name.to_owned(),
             note: literal.as_ref().map(|value| format!("{name} = {value}")),
@@ -195,18 +198,28 @@ impl Values<'_> {
     fn gradient(&self, value: &Value) -> Option<Paint> {
         let kind = value.get("type")?.as_str()?;
         let stops = value.get("stops")?.as_array()?;
+        let known = ["type", "stops", "angle", "center", "radius"];
+        only(value.as_object()?, &known)?;
         let mut colors = Vec::with_capacity(stops.len());
         let (mut values, mut notes) = (Vec::new(), Vec::new());
         for stop in stops {
-            let (at, color) = (stop.get(0)?.as_f64()?, stop.get(1)?);
+            let [at, color] = stop.as_array()?.as_slice() else {
+                return None;
+            };
+            // Only a color or a color token stands here. A style would lead on to another
+            // gradient, and in a broken project back to this one without an end.
+            if reference(color, "styleId").is_some() {
+                return None;
+            }
+            let (at, rgba) = (at.as_f64()?, self.color(color)?);
             let shown = self.paint(color)?.shown;
-            let place = decimal(at * 100.0);
+            let place = percents(at);
             values.push(format!("{place}% {}", shown.copied()));
             notes.push(format!("{place}% {}", shown.spelled()));
-            colors.push((at as f32, self.color(color)?));
+            colors.push((at as f32, rgba));
         }
         let text = format!("{} gradient", words(kind));
-        let shape = gradient_shape(value);
+        let shape = gradient_shape(value)?;
         let whole = |stops: Vec<String>| Some(format!("{text}{shape}: {}", stops.join(", ")));
         Some(Paint {
             swatch: Some(Swatch::Gradient(colors)),
@@ -235,29 +248,29 @@ impl Values<'_> {
     }
 }
 
-/// Where a gradient runs, as far as it says so: ` 90°`, ` 120 × 80 px at 30% 20%`.
-fn gradient_shape(value: &Value) -> String {
-    let pair = |value: &Value, scale: f64| {
-        let at = |index: usize| Some(decimal(value.get(index)?.as_f64()? * scale));
-        Some((at(0)?, at(1)?))
+/// Where a gradient runs, as far as it says so: ` 90°`, ` 120 × 80 px at 30% 20%`. `None` when it
+/// says so in a way that is not known here.
+fn gradient_shape(value: &Value) -> Option<String> {
+    let pair = |value: &Value| match value.as_array()?.as_slice() {
+        [x, y] => Some((x.as_f64()?, y.as_f64()?)),
+        _ => None,
     };
-    let angle = value.get("angle").and_then(Value::as_f64);
-    let radius = value
-        .get("radius")
-        .and_then(|radius| match radius.as_f64() {
-            Some(radius) => Some(format!(" {} px", decimal(radius))),
-            None => pair(radius, 1.0).map(|(x, y)| format!(" {x} × {y} px")),
-        });
+    let mut shape = String::new();
+    if let Some(angle) = value.get("angle") {
+        shape += &format!(" {}°", angle.as_f64()? + 0.0);
+    }
+    if let Some(radius) = value.get("radius") {
+        shape += &match radius.as_f64() {
+            Some(radius) => format!(" {radius} px"),
+            None => pair(radius).map(|(x, y)| format!(" {x} × {y} px"))?,
+        };
+    }
     // Parts of the node's bounds.
-    let center = value.get("center").and_then(|center| pair(center, 100.0));
-    [
-        angle.map(|angle| format!(" {}°", decimal(angle))),
-        radius,
-        center.map(|(x, y)| format!(" at {x}% {y}%")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    if let Some(center) = value.get("center") {
+        let (x, y) = pair(center)?;
+        shape += &format!(" at {}% {}%", percents(x), percents(y));
+    }
+    Some(shape)
 }
 
 fn reference<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -269,6 +282,29 @@ pub fn decimal(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
     // `-0` would show its sign.
     (rounded + 0.0).to_string()
+}
+
+/// An authored number: with a click it is copied as it is where the row only has its [`decimal`].
+pub fn rounded(value: f64, unit: &str) -> Shown {
+    let (text, exact) = (decimal(value), (value + 0.0).to_string());
+    Shown {
+        value: (exact != text).then(|| exact + unit),
+        text: text + unit,
+        note: None,
+    }
+}
+
+/// A part of one as percents, without the digits that only the multiplication brings in.
+fn percents(share: f64) -> f64 {
+    let percents = share * 100.0;
+    format!("{percents:.9}").parse().unwrap_or(percents) + 0.0
+}
+
+/// `None` when `part` has a key that nobody would see: the property then stays whole, among those
+/// without a section.
+pub fn only(part: &Map<String, Value>, known: &[&str]) -> Option<()> {
+    let known = |key: &String| known.contains(&key.as_str());
+    part.keys().all(known).then_some(())
 }
 
 /// `space-between` as `Space between`.
@@ -315,23 +351,20 @@ fn alpha([.., a]: Rgba) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tab::fixture;
     use serde_json::json;
 
     fn registry() -> Registry {
-        let parse = |value: Value| serde_json::from_value(value).unwrap();
-        Registry::new(
-            vec![
-                parse(json!({"id":"t1","name":"space/4","type":"dimension","value":16})),
-                parse(json!({"id":"t2","name":"Ink","type":"color",
-                    "value":{"default":"#111","themes":{"dark":"#eeeeee80"}}})),
+        let document = fixture::document(json!({
+            "tokens":[
+                {"id":"t1","name":"space/4","type":"dimension","value":16},
+                {"id":"t2","name":"Ink","type":"color",
+                    "value":{"default":"#111","themes":{"dark":"#eeeeee80"}}}
             ],
-            vec![
-                serde_json::from_value(json!({"id":"s1","name":"Sky","kind":"fill",
-                "value":{"type":"linear","stops":[[0,"#fff"],[1,{"tokenId":"t2"}]]}}))
-                .unwrap(),
-            ],
-            Vec::new(),
-        )
+            "styles":[{"id":"s1","name":"Sky","kind":"fill",
+                "value":{"type":"linear","stops":[[0,"#fff"],[1,{"tokenId":"t2"}]]}}]
+        }));
+        Registry::new(document.view().metadata().clone())
     }
 
     #[test]

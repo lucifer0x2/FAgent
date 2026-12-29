@@ -111,4 +111,38 @@ fn more_than_500_operations_fail_at_the_crossing_line() {
     let source = "@del a\n".repeat(501);
     assert_eq!(at(&source), (501, 1));
     assert!(compile(&"@del a\n".repeat(500)).is_ok());
+    // The rest is not read, so the `@in` above it is not told to have no child.
+    let before = "@set r x=1\n".repeat(499);
+    let after = "@in f\n  @set r x=1\n  @set r x=1\n  rect#z 1x1\n";
+    let failed = super::compile(&format!("{before}{after}")).unwrap_err();
+    let errors = failed.issues.errors.iter();
+    let places: Vec<_> = errors.map(|e| (e.line, e.column)).collect();
+    assert_eq!(places, [(502, 3)]);
+}
+
+/// With a space after `=` the value is another word: a name or text left empty that way was
+/// stored empty, and the word became the name of the node.
+#[test]
+fn a_text_value_left_empty_is_missing() {
+    for (source, column) in [
+        ("page#p\n  use#a m ph= \"Email\"\n", 14),
+        ("page#p\n  use#a m ph.family= \"Lato\"\n", 21),
+        ("page#p\n  rect#a 1x1 name=\n", 19),
+        ("page#p\n  comp#a 1x1 name= \"Card\"\n", 19),
+        ("page#p\n  frame#a 1x1 theme=\n", 21),
+    ] {
+        let e = error(source);
+        assert_eq!((e.line, e.column), (2, column), "{source}");
+        assert_eq!(e.message, "Missing value", "{source}");
+    }
+    for (source, column) in [
+        ("@set t text=\n", 13),
+        ("@token ink #fff name=\n", 22),
+        ("@style s size=2 name=\n", 22),
+        ("@note n \"x\" author=\n", 20),
+    ] {
+        assert_eq!(at(source), (1, column), "{source}");
+    }
+    let empty = compile("@set t text=\"\"\n").unwrap();
+    assert_eq!(empty.operations[0]["props"]["text"], "");
 }

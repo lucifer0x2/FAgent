@@ -4,12 +4,16 @@ mod clock;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod reopen;
+#[cfg(target_os = "macos")]
 pub use clock::ScreenClock;
 #[cfg(target_os = "macos")]
 pub use macos::{
     keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, tray_icon, ui_font,
     ui_tracking, with_the_window,
 };
+#[cfg(target_os = "macos")]
+pub use reopen::on_reopen;
 
 #[cfg(not(target_os = "macos"))]
 use winit::window::{Window, WindowAttributes};
@@ -32,6 +36,10 @@ impl ScreenClock {
 /// No dock/taskbar change outside macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn set_hidden(_hidden: bool) {}
+
+/// Elsewhere opening the app again starts a second process, which asks this one (`instance`).
+#[cfg(not(target_os = "macos"))]
+pub fn on_reopen(_reopened: impl Fn() + 'static) {}
 
 /// Elsewhere every thread is scheduled like the one of the window.
 #[cfg(not(target_os = "macos"))]

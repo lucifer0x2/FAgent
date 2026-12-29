@@ -73,8 +73,9 @@ impl How {
             None
         } else if analytic(self.shadows, r) {
             Some(sigma)
-        } else if (self.computed && is_even(r)) || is_too_wide(s, scale, widest) {
-            // Vello 0.4 blurs a rounded rect by `std_dev / √2`.
+        } else if self.computed || is_too_wide(s, scale, widest) {
+            // What was found holds, also when a spread makes more of radii that were as good as the
+            // same. Vello 0.4 blurs a rounded rect by `std_dev / √2`.
             Some(sigma * std::f64::consts::SQRT_2)
         } else {
             None
@@ -126,14 +127,14 @@ pub(crate) fn part(n: &SceneNode, s: &Shadow, alpha: f64) -> Part {
         return whole;
     }
     if s.inset {
-        return whole.uneven();
+        return whole.blurred();
     }
     let spread = f64::from(s.spread);
     let moved = geometry::rect(&n.bounds) + Vec2::new(f64::from(s.x), f64::from(s.y));
     Part {
         core: moved.inflate(spread, spread),
         sigma: std_dev(s),
-        ..whole.uneven()
+        ..whole.blurred()
     }
 }
 

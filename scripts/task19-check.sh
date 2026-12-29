@@ -60,7 +60,7 @@ else
   cargo test --offline -p fagent-storage --test postgres_contract \
     --test postgres_domain --test postgres_transactions --test postgres_resources --test postgres_full_reads \
     --test postgres_unavailable --test postgres_full_read_writes --test postgres_namespace --test postgres_fidelity \
-    --test postgres_schema_setting --test full_snapshots --test postgres_memory_freshness --test postgres_past_revisions \
+    --test postgres_schema_setting --test postgres_refused_login --test full_snapshots --test postgres_memory_freshness --test postgres_past_revisions \
     -- --ignored --test-threads=1
   cargo test --offline -p fagent-server --test postgres_backend --test embed_probes --test preview_warnings -- --ignored --test-threads=1
   cargo test --offline -p fagent-desktop --test postgres -- --ignored

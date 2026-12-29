@@ -20,7 +20,7 @@ impl Resolver<'_> {
             let master = id
                 .and_then(|id| self.find(id))
                 .filter(|n| n.is_component_master())
-                .ok_or_else(|| self.missing_component(id))?;
+                .ok_or_else(|| self.missing_component(n))?;
             // It is drawn as its master is, so it stands only where that could.
             if let Some(parent) = n.parent_id.as_ref().and_then(|id| self.find(id)) {
                 placed(&n.id, &master.kind, &parent.kind)?;
@@ -125,13 +125,15 @@ impl Resolver<'_> {
                     }
                 }
                 "fontId" => {
-                    let id = v.as_str().unwrap_or("");
+                    let id = v.as_str().ok_or_else(missing::no_font_id)?;
                     if self.lookup.font(id).is_none() {
                         return Err(missing::font(self.lookup, id));
                     }
                 }
                 "assetId" => {
-                    let id = v.as_str().unwrap_or("");
+                    let id = v.as_str().ok_or_else(|| {
+                        StorageError::validation("assetId", "assetId takes an asset ID")
+                    })?;
                     if self.lookup.asset(id).is_none() {
                         return Err(missing::asset(id));
                     }

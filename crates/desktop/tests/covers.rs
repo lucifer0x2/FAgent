@@ -65,7 +65,7 @@ impl App {
         self.core.load();
         let mut actions = Vec::new();
         let mut output = self.context.run_ui(egui::RawInput::default(), |ui| {
-            self.core.build(ui, "test", &mut actions);
+            self.core.build(ui, &mut actions);
         });
         output.textures_delta.clear();
     }

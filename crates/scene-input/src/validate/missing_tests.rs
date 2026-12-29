@@ -31,7 +31,7 @@ fn project(tokens: usize, masters: usize) -> Candidate {
 }
 
 fn told(lookup: &dyn Lookup, key: &str) -> (String, Option<String>) {
-    let error = missing_reference(lookup, key).expect(key);
+    let error = missing_reference(lookup, key, &[]).expect(key);
     (error.message, error.node.unwrap().suggestion)
 }
 
@@ -58,6 +58,96 @@ fn the_closest_come_first_and_a_long_list_is_cut() {
     assert!(message.contains(": t0000, t0001, "), "{message}");
     let (_, near) = told(&lookup, "token:T19999");
     assert_eq!(near.as_deref(), Some("t1999"));
+}
+
+fn rejected(project: &Candidate, op: serde_json::Value) -> StorageError {
+    let op = serde_json::from_value(op).expect("an operation");
+    let applied = project.clone().apply(&op, &mut Default::default());
+    applied.expect_err("rejected")
+}
+
+/// A caller that takes the suggestion must not run into the next error: a token that is an alias
+/// of itself, an instance inside its own component.
+#[test]
+fn what_is_being_written_is_not_offered() {
+    let empty = project(0, 0);
+    let token = |id: &str, target: &str| {
+        json!({"op": "upsert_token", "token": {"id": id, "name": id, "type": "color",
+            "value": {"aliasId": target}}})
+    };
+    for (id, target) in [("brand-600", "brand-500"), ("accent", "ink")] {
+        let error = rejected(&empty, token(id, target));
+        assert!(
+            error
+                .message
+                .ends_with("; the project has no other color tokens"),
+            "{error}"
+        );
+        assert_eq!(error.node.unwrap().suggestion, None);
+    }
+    let error = rejected(&project(2, 0), token("t0002", "t0009"));
+    assert_eq!(error.node.unwrap().suggestion.as_deref(), Some("t0000"));
+
+    let instance = |parent: &str| {
+        json!({"op": "create_node", "id": "i", "kind": "instance", "parentId": parent,
+            "props": {"componentId": "cards"}})
+    };
+    let mut masters = project(0, 0);
+    for (id, parent, kind, props) in [
+        ("f", "p", "frame", json!({"width": 1, "height": 1})),
+        (
+            "card",
+            "f",
+            "frame",
+            json!({"width": 1, "height": 1, "component": {"name": "C"}}),
+        ),
+        ("g", "card", "group", json!({})),
+    ] {
+        let op = json!({"op": "create_node", "id": id, "kind": kind, "parentId": parent,
+            "props": props});
+        let op = serde_json::from_value(op).unwrap();
+        masters.apply(&op, &mut Default::default()).unwrap();
+    }
+    let error = rejected(&masters, instance("g"));
+    assert!(
+        error
+            .message
+            .ends_with("; the project has no other components"),
+        "{error}"
+    );
+    assert_eq!(error.node.unwrap().suggestion, None);
+    let error = rejected(&masters, instance("f"));
+    assert_eq!(error.node.unwrap().suggestion.as_deref(), Some("card"));
+}
+
+/// The mistake is the type: there is nothing to import.
+#[test]
+fn an_id_that_is_no_string_is_not_missing() {
+    let font = |font: serde_json::Value| {
+        json!({"op": "create_node", "id": "t", "kind": "text", "parentId": "f0",
+            "props": {"text": "T", "fontId": font, "fontSize": 12, "lineHeight": 16}})
+    };
+    let image = json!({"op": "create_node", "id": "i", "kind": "image", "parentId": "f0",
+        "props": {"width": 1, "height": 1, "assetId": {"id": "logo"}}});
+    let style = json!({"op": "upsert_style", "style": {"id": "s", "name": "S", "kind": "text",
+        "value": {"fontId": 7}}});
+    for (op, field, message) in [
+        (font(json!(7)), "fontId", "fontId takes a font ID"),
+        (
+            font(json!({"tokenId": "font"})),
+            "fontId",
+            "fontId takes a font ID",
+        ),
+        (style, "fontId", "fontId takes a font ID"),
+        (image, "assetId", "assetId takes an asset ID"),
+    ] {
+        let error = rejected(&project(0, 1), op);
+        assert_eq!(
+            (error.field.as_deref(), &*error.message),
+            (Some(field), message)
+        );
+        assert!(error.node.is_none_or(|node| node.missing.is_none()));
+    }
 }
 
 /// A reference takes any string: as many characters as a text holds against as many tokens as a

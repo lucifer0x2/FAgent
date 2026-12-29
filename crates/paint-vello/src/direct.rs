@@ -165,3 +165,10 @@ pub(crate) fn ink(n: &SceneNode) -> Rect {
     });
     lines.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
 }
+
+/// Where the glyphs of any font are. A clip around all of it does not have to be compared with what
+/// they really cover.
+pub(crate) fn room(n: &SceneNode) -> Rect {
+    let size = f64::from(n.font_size);
+    ink(n).inflate(size, size)
+}

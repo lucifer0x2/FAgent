@@ -91,7 +91,12 @@ impl Encoder<'_> {
         let missing = is_missing(n, self.resources);
         let apart = self.plan.as_ref().is_some_and(|plan| plan.cuts_apart(i));
         let layered = missing || apart || inset && self.has_filter(i);
-        self.cut(p, i, layered, |e| e.own_extent(i, n))
+        // The plan measures a text for every clip that is this close, and counts on its cut.
+        let near = match n.kind.as_str() {
+            "text" => self.extent(i).union(direct::room(n)),
+            _ => self.extent(i),
+        };
+        self.cut_near(p, near, layered, |e| e.own_extent(i, n))
     }
 
     pub(super) fn cut_strokes<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
@@ -109,8 +114,19 @@ impl Encoder<'_> {
         layered: bool,
         area: impl FnOnce(&mut Self) -> Rect,
     ) -> Held {
-        let extent = |e: &Self| e.extent(i);
-        if self.cut.is_empty() || !self.is_cut(layered, extent(self)) {
+        let near = self.extent(i);
+        self.cut_near(p, near, layered, area)
+    }
+
+    /// [`Encoder::cut`] of something in `near`: only a clip that cuts that asks for its `area`.
+    fn cut_near<P: Painter>(
+        &mut self,
+        p: &mut P,
+        near: Rect,
+        layered: bool,
+        area: impl FnOnce(&mut Self) -> Rect,
+    ) -> Held {
+        if self.cut.is_empty() || !self.is_cut(layered, near) {
             return Held::default();
         }
         let area = area(self);

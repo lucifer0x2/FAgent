@@ -47,15 +47,18 @@ pub fn with_text(nodes: Value) -> Tab {
 /// The tab receives `nodes` as `revision` of its project.
 pub fn receive(tab: &mut Tab, revision: u64, nodes: Value) {
     let json = snapshot(&tab.project, tab.name(), revision, nodes);
-    tab.receive(Arc::new(Document::parse(&json).unwrap()), json);
+    tab.receive(Arc::new(Document::parse(&json).unwrap()));
+}
+
+/// As manifests name content.
+pub fn hash(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// What a server sends for a project with `nodes`.
 pub fn snapshot(project: &str, name: &str, revision: u64, nodes: Value) -> String {
-    static FONT_HASH: LazyLock<String> = LazyLock::new(|| {
-        let hash = Sha256::digest(FONT_BYTES);
-        hash.iter().map(|byte| format!("{byte:02x}")).collect()
-    });
+    static FONT_HASH: LazyLock<String> = LazyLock::new(|| hash(FONT_BYTES));
     let images = IMAGES.map(|id| {
         json!({"id":id,"contentHash":format!("hash of {id}"),"mediaType":"image/png",
             "byteSize":1,"relativeKey":id,"width":3,"height":2,"status":"ready"})
@@ -68,6 +71,36 @@ pub fn snapshot(project: &str, name: &str, revision: u64, nodes: Value) -> Strin
         "retention":{"oldestCommitRevision":0,"idempotencyPolicy":"bounded"}
     })
     .to_string()
+}
+
+/// A document of what `partial` has of a snapshot; what a snapshot must have besides is made up.
+pub fn document(partial: Value) -> Document {
+    let mut snapshot: Value = serde_json::from_str(&snapshot("p", "P", 1, json!([]))).unwrap();
+    snapshot["assets"] = json!([]);
+    snapshot["fonts"] = json!([]);
+    let given = partial.as_object().unwrap().clone();
+    snapshot.as_object_mut().unwrap().extend(given);
+    for (list, rest) in [
+        ("tokens", json!({"type":"color"})),
+        (
+            "assets",
+            json!({"contentHash":"h","byteSize":1,"relativeKey":"k","width":null,"height":null,
+                "status":"ready"}),
+        ),
+        (
+            "fonts",
+            json!({"assetId":null,"bundledId":null,"contentHash":null,"license":null,
+                "status":"ready"}),
+        ),
+    ] {
+        for item in snapshot[list].as_array_mut().unwrap() {
+            for (key, value) in rest.as_object().unwrap() {
+                let item = item.as_object_mut().unwrap();
+                item.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    Document::parse(&snapshot.to_string()).unwrap()
 }
 
 /// Computes one frame at most.

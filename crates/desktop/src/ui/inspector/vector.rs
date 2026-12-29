@@ -183,7 +183,11 @@ fn entry(values: Values<'_>, value: &Value, label: String) -> Option<Row> {
     if let Some(value) = entry.get("opacity") {
         let own = values.percent(value)?;
         note.push(format!("Opacity: {}", own.spelled()));
-        opacity = Some(own.copied().to_owned());
+        // Of a token its value, and of a number no more digits than its row has room for.
+        opacity = Some(match own.note {
+            Some(_) => own.copied().to_owned(),
+            None => own.text,
+        });
     }
     note.push(format!("{} ({})", start(data, START), length(data)));
     let text = match (&paints[..], &*absent) {
@@ -249,19 +253,16 @@ pub fn long_path() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::Registry;
+    use crate::{board::Registry, tab::fixture};
     use serde_json::json;
 
     /// Asks `read` in a project with a color token and a dimension.
     fn with_tokens<T>(read: impl FnOnce(Values<'_>) -> T) -> T {
-        let token = |id: &str, name: &str, value: Value| {
-            serde_json::from_value(json!({"id":id,"name":name,"value":value})).unwrap()
-        };
-        let tokens = vec![
-            token("ink", "Ink", json!("#111827")),
-            token("thin", "line/thin", json!(1.125)),
-        ];
-        let registry = Registry::new(tokens, Vec::new(), Vec::new());
+        let document = fixture::document(json!({"tokens":[
+            {"id":"ink","name":"Ink","type":"color","value":"#111827"},
+            {"id":"thin","name":"line/thin","type":"dimension","value":1.125}
+        ]}));
+        let registry = Registry::new(document.view().metadata().clone());
         read(Values {
             registry: &registry,
             theme: "default",

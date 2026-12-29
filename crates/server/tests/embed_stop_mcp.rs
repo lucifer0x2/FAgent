@@ -1,8 +1,9 @@
 //! `ServerHandle::stop` with MCP clients connected: a tool call in flight still gets its answer
 //! within the grace period, and an idle MCP session stream is ended after it, so the stop still
-//! drains instead of leaving a connection (and its `AppState`) behind.
+//! drains instead of leaving a connection (and its `AppState`) behind. A tool call that takes
+//! longer loses its answer but not its commit, which the next `AppState` tells its followers.
 use fagent_server::{
-    embed::{ServerHandle, Stopped, SHUTDOWN_GRACE},
+    embed::{LocalViewer, ProjectChange, ServerHandle, Stopped, SHUTDOWN_GRACE},
     AppState, Config, RenderBackend,
 };
 use fagent_storage::{
@@ -22,8 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// SQLite storage whose first `list_projects` reports that it started and then waits for the
-/// test to release it: a tool call the test holds in flight.
+/// SQLite storage whose first `list_projects` or `apply_batch` reports that it started and then
+/// waits for the test to release it: a tool call the test holds in flight.
 struct Gated {
     inner: SqliteBackend,
     armed: AtomicBool,
@@ -31,16 +32,38 @@ struct Gated {
     release: Mutex<mpsc::Receiver<()>>,
 }
 
-impl StorageBackend for Gated {
-    fn list_projects(&self) -> Result<Vec<ProjectMeta>> {
+/// The test's side of a [`Gated`] storage.
+struct Gate {
+    entered: mpsc::Receiver<()>,
+    release: mpsc::Sender<()>,
+}
+
+impl Gated {
+    fn over(store: Store) -> (Storage, Gate) {
+        let (entered, entered_rx) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let gated = Self {
+            inner: SqliteBackend::new(store),
+            armed: AtomicBool::new(true),
+            entered: Mutex::new(entered),
+            release: Mutex::new(release_rx),
+        };
+        let entered = entered_rx;
+        (Storage::new(gated), Gate { entered, release })
+    }
+
+    fn wait(&self) {
         if self.armed.swap(false, Ordering::SeqCst) {
             let _ = self.entered.lock().unwrap().send(());
-            let _ = self
-                .release
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(10));
+            let release = self.release.lock().unwrap();
+            let _ = release.recv_timeout(Duration::from_secs(20));
         }
+    }
+}
+
+impl StorageBackend for Gated {
+    fn list_projects(&self) -> Result<Vec<ProjectMeta>> {
+        self.wait();
         self.inner.list_projects()
     }
     fn create_project(&self, slug: &str, name: &str) -> Result<ProjectMeta> {
@@ -53,6 +76,7 @@ impl StorageBackend for Gated {
         self.inner.snapshot(project)
     }
     fn apply_batch(&self, project: &str, request: BatchRequest) -> Result<BatchResult> {
+        self.wait();
         self.inner.apply_batch(project, request)
     }
     fn dry_run_batch(&self, project: &str, request: BatchRequest) -> Result<DryRunResult> {
@@ -128,44 +152,76 @@ async fn session(handle: &ServerHandle) -> (Client, String, HeaderValue) {
     (client, url, session)
 }
 
+/// A tool call that storage holds back: what its client gets in the end.
+async fn held(
+    handle: &ServerHandle,
+    entered: mpsc::Receiver<()>,
+    tool: &'static str,
+    arguments: Value,
+) -> tokio::task::JoinHandle<String> {
+    let (client, url, session) = session(handle).await;
+    let call = tokio::spawn(async move {
+        let request = client
+            .post(&url)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-session-id", session)
+            .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":tool,"arguments":arguments}}));
+        let response = request.send().await.unwrap();
+        response.text().await.unwrap_or_default()
+    });
+    tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("the tool call never reached storage");
+    call
+}
+
+/// A tool call that outlives the stop is cut off, yet it commits. Whoever follows the project
+/// on the state that came after is told, as nothing else would tell them.
+#[tokio::test]
+async fn a_commit_that_outlives_the_stop_reaches_the_followers_of_the_next_state() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("data")).unwrap();
+    let project = store.create_project("kept", "Kept").unwrap();
+    let id = project.id().to_owned();
+    drop(project);
+    let (storage, gate) = Gated::over(store);
+    let config = Config::for_backend(root.path().into(), 0, RenderBackend::Vello);
+    let old = AppState::new(storage, config.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let handle = ServerHandle::serve(listener, old.clone());
+    let page = json!({"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}});
+    let batch = json!({"projectId":id,"idempotencyKey":"late","operations":[page]});
+    let call = held(&handle, gate.entered, "apply_batch", batch).await;
+    assert_eq!(handle.stop().await.unwrap(), Stopped::Drained);
+    assert!(!call.await.unwrap().contains("\"id\":2"), "cut off");
+
+    let next = AppState::replacing(&old, config);
+    drop(old);
+    let changes = LocalViewer::new(next).follow(&id, 0).await.unwrap();
+    let mut changes = std::pin::pin!(changes);
+    let early = tokio::time::timeout(Duration::from_millis(300), changes.next()).await;
+    assert!(early.is_err(), "nothing is committed yet");
+    gate.release.send(()).unwrap();
+    let change = tokio::time::timeout(Duration::from_secs(10), changes.next()).await;
+    let change = change.expect("the late commit is told");
+    assert_eq!(change, Some(ProjectChange::Commit { revision: 1 }));
+}
+
 #[tokio::test]
 async fn a_tool_call_in_flight_at_stop_still_gets_its_answer() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("data")).unwrap();
     store.create_project("kept", "Kept").unwrap();
-    let (entered, entered_rx) = mpsc::channel();
-    let (release, release_rx) = mpsc::channel();
-    let storage = Storage::new(Gated {
-        inner: SqliteBackend::new(store),
-        armed: AtomicBool::new(true),
-        entered: Mutex::new(entered),
-        release: Mutex::new(release_rx),
-    });
+    let (storage, gate) = Gated::over(store);
     let handle = serve(storage).await;
-    let (client, url, session) = session(&handle).await;
-    let call = tokio::spawn(async move {
-        client
-            .post(&url)
-            .header("accept", "application/json, text/event-stream")
-            .header("mcp-session-id", session)
-            .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
-                "params":{"name":"list_projects","arguments":{}}}))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap()
-    });
-    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(10)))
-        .await
-        .unwrap()
-        .expect("the tool call never reached storage");
+    let call = held(&handle, gate.entered, "list_projects", json!({})).await;
     let started = Instant::now();
     let stop = tokio::spawn(handle.stop());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!stop.is_finished(), "stop must wait for the tool call");
-    release.send(()).unwrap();
+    gate.release.send(()).unwrap();
     let answer = call.await.unwrap();
     let message: Value = answer
         .lines()

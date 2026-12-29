@@ -84,7 +84,9 @@ pub(super) fn show(ui: &mut Ui, page: Rect, shell: &mut Shell<'_>, actions: &mut
             detail: grid::detail(pages.or(shown.pages), project, at, seconds),
         }
     });
-    if let Some(project) = clicked {
+    // As on the board, a click beside the list of the projects in memory only closes it.
+    let closes = state.memory.is_open() && ui.input(|input| input.pointer.any_click());
+    if let Some(project) = clicked.filter(|_| !closes) {
         actions.push(Action::Open(project.clone()));
     }
     // "12 min ago" goes on while nothing else happens.
@@ -112,7 +114,7 @@ fn field(ui: &Ui, rect: Rect, active: bool) {
     let border = if active {
         Stroke::new(1.5, theme::ACCENT)
     } else {
-        Stroke::new(1.0, art::rgb(0xdde1e8))
+        Stroke::new(1.0, theme::OUTLINE)
     };
     ui.painter()
         .rect(rect, 11.0, theme::CARD, border, StrokeKind::Inside);

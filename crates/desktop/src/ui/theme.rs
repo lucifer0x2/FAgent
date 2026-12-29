@@ -45,6 +45,8 @@ pub const WARN: Color32 = rgb(0xe0982d);
 pub const WARN_SOFT: Color32 = rgb(0xfdf0da);
 pub const DANGER: Color32 = rgb(0xc93a3a);
 pub const DANGER_SOFT: Color32 = rgb(0xfdecec);
+/// Around popovers and the library's fields.
+pub const OUTLINE: Color32 = rgb(0xdde1e8);
 
 /// Corner radius of a floating card.
 pub const CARD_RADIUS: u8 = 16;
@@ -88,6 +90,11 @@ pub fn thumb_shadow() -> Shadow {
     }
 }
 
+/// Over the window under a question that has to be answered first.
+pub fn scrim() -> Color32 {
+    INK.gamma_multiply_u8(0x66)
+}
+
 /// The hairline around a floating card.
 pub fn card_outline() -> Stroke {
     Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x15, 0x23, 0x2a, 0x0c))
@@ -97,6 +104,8 @@ pub fn install(context: &Context) {
     context.set_fonts(super::fonts::definitions());
     context.set_theme(Theme::Light);
     context.set_visuals_of(Theme::Light, visuals());
+    // Cmd with + and - zooms the board. egui would scale the shell wherever no board takes them.
+    context.options_mut(|options| options.zoom_with_keyboard = false);
     context.style_mut_of(Theme::Light, |style| {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(12.0, 6.0);

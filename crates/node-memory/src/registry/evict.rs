@@ -1,5 +1,9 @@
-//! Eviction policy: TTL and sparse projects first, then least-recently-used until
-//! within budget.
+//! Eviction policy: idle projects first, then least-recently-used until within budget. A
+//! project whose current view is held outside (an open tab of the desktop app) is in use: its
+//! idle time starts again at each sweep that finds it held, so it counts from the moment the
+//! last holder let go, to within one sweep. Dropping it would free nothing, and the next read
+//! would load a second copy. It does not count against the budget either, or it could push out
+//! every other project at each sweep.
 use super::Registry;
 
 /// Why a project was dropped from memory.
@@ -7,9 +11,14 @@ use super::Registry;
 pub enum Eviction {
     Expired(String),
     OverBudget(String),
-    /// Most interned ids belong to deleted nodes: the next access reloads the live
-    /// rows, which compacts them.
-    Sparse(String),
+}
+
+impl Eviction {
+    fn project(&self) -> &str {
+        match self {
+            Self::Expired(id) | Self::OverBudget(id) => id,
+        }
+    }
 }
 
 impl Registry {
@@ -17,38 +26,36 @@ impl Registry {
         let now = self.clock.now();
         let mut map = self.map_mut();
         let mut evicted = Vec::new();
-        map.retain(|id, handle| {
-            if Some(id.as_str()) == keep {
-                return true;
+        let mut lru = Vec::new();
+        let mut total = 0;
+        for (id, handle) in map.iter() {
+            if handle.in_use() {
+                handle.touch();
+                continue;
             }
-            let eviction = if now.saturating_sub(handle.last_access()) >= self.config.ttl {
-                Eviction::Expired(id.clone())
-            } else if handle.sparse() {
-                Eviction::Sparse(id.clone())
-            } else {
-                return true;
-            };
-            evicted.push(eviction);
-            false
-        });
-        let mut total: usize = map.values().map(|h| h.estimated_bytes()).sum();
-        if total <= self.config.budget_bytes {
-            return evicted;
+            let (accessed, bytes) = (handle.last_access(), handle.estimated_bytes());
+            let kept = Some(id.as_str()) == keep;
+            if !kept && now.saturating_sub(accessed) >= self.config.ttl {
+                evicted.push(Eviction::Expired(id.clone()));
+                continue;
+            }
+            total += bytes;
+            if !kept {
+                lru.push((accessed, id.clone(), bytes));
+            }
         }
-        let mut lru: Vec<_> = map
-            .iter()
-            .filter(|(id, _)| Some(id.as_str()) != keep)
-            .map(|(id, h)| (h.last_access(), id.clone(), h.estimated_bytes()))
-            .collect();
         lru.sort();
         for (_, id, bytes) in lru {
             if total <= self.config.budget_bytes {
                 break;
             }
-            map.remove(&id);
             total -= bytes;
             evicted.push(Eviction::OverBudget(id));
         }
+        let dropped: Vec<_> = evicted.iter().map(|e| map.remove(e.project())).collect();
+        // Freeing a large project takes tens of milliseconds: not while others wait.
+        drop(map);
+        drop(dropped);
         evicted
     }
 }

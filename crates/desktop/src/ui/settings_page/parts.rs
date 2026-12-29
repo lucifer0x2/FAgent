@@ -3,14 +3,14 @@
 use super::form::Tested;
 use crate::ui::{
     icons::Icon,
+    prose::LINE,
     theme,
-    widgets::{self, bold, regular, Button, Field, Look, Type},
+    widgets::{self, bold, regular, Button, Field, Look},
 };
-use egui::{
-    pos2, text::LayoutJob, vec2, Align, Color32, Galley, Pos2, Rect, Response, Role, Sense, Shape,
-    Ui, WidgetInfo,
-};
+use egui::{pos2, vec2, Align, Color32, Galley, Pos2, Rect, Response, Shape, Ui};
 use std::sync::Arc;
+
+pub use crate::ui::prose::{text, wrapped};
 
 /// Left and right padding of a card.
 pub const PAD: f32 = 24.0;
@@ -25,7 +25,6 @@ pub const CONTROL: f32 = 38.0;
 /// "Test port", "Browse…" and the wider button beside each.
 pub const SMALL_BUTTON: f32 = 109.0;
 pub const WIDE_BUTTON: f32 = 158.0;
-const LINE: f32 = 20.0;
 
 /// A card filled from its top. Its surface is painted when its height is known.
 pub struct Card {
@@ -144,31 +143,6 @@ pub fn test_button(ui: &mut Ui, rect: Rect, text: &str, tested: &Tested) -> bool
     let mut button = Button::new(text, Look::Quiet);
     button.enabled = !matches!(tested, Tested::Running(_));
     button.show(ui, rect).clicked()
-}
-
-/// Text of a few lines, cut with an ellipsis after `rows`.
-pub fn wrapped(ui: &Ui, text: &str, style: &Type, width: f32, rows: usize) -> Arc<Galley> {
-    let mut format = style.format();
-    format.line_height = Some(LINE);
-    let mut job = LayoutJob::single_section(text.into(), format);
-    job.wrap.max_width = width.max(1.0);
-    job.wrap.max_rows = rows;
-    ui.painter().layout_job(job)
-}
-
-/// Paints `galley` in the vertical center of `rect`, readable by a screen reader; what was cut
-/// shows on hover.
-pub fn text(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
-    let at = pos2(rect.left(), widgets::line_top(rect, &galley));
-    let area = Rect::from_min_size(at, galley.size());
-    let full = galley.job.text.clone();
-    let id = ui.scope_id().with(("text", &full));
-    let response = ui.interact(area, id, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &full));
-    if galley.elided {
-        response.on_hover_text(full);
-    }
-    ui.painter().galley(at, galley, theme::INK);
 }
 
 /// A test's answer, laid out before its row is made: a dot and a text.

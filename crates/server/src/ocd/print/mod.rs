@@ -16,4 +16,12 @@ pub use resource::{style, token};
 pub use value::scalar;
 
 #[cfg(test)]
+thread_local! {
+    /// The IDs of nodes that get no line, whatever they hold: no node a write leaves is without
+    /// one, but its callers have an answer for it.
+    pub static UNSAYABLE: std::cell::RefCell<std::collections::HashSet<String>> =
+        Default::default();
+}
+
+#[cfg(test)]
 mod tests;

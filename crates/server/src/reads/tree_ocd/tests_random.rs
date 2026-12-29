@@ -7,9 +7,10 @@ use super::tests_decode::all;
 use super::tests_fixture::Project;
 use super::tests_generate::{project, Kinds};
 use super::tests_values::Random;
+use crate::ocd::print::UNSAYABLE;
 use fagent_storage::{NodeKind, Snapshot};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Seeds that each found a fault: masters printed twice, filtered or out of order, one split
 /// over pages, and one inside another left without its values.
@@ -19,9 +20,13 @@ const VECTORS: [u64; 6] = [1, 2, 3, 4, 5, 6];
 /// Seeds for projects whose vectors are components too.
 const ICONS: [u64; 6] = [1, 2, 3, 4, 5, 6];
 
+/// Seeds that each test runs too, with what `project` calls extras: the tokens of a page, long
+/// IDs and nodes without a line.
+const EXTRAS: [u64; 3] = [100, 101, 102];
+
 fn seeds(committed: &[u64]) -> Vec<u64> {
     let Ok(range) = std::env::var("OCD_SEEDS") else {
-        return committed.to_vec();
+        return [committed, &EXTRAS].concat();
     };
     let (first, end) = range.split_once("..").unwrap();
     (first.parse().unwrap()..end.parse().unwrap()).collect()
@@ -86,6 +91,13 @@ fn options(r: &mut Random, s: &Snapshot, frame: &str) -> Value {
         _ => {}
     }
     args
+}
+
+/// Some nodes of `s`, virtual ones among them, for `UNSAYABLE`.
+fn some_nodes(r: &mut Random, s: &Snapshot) -> HashSet<String> {
+    let nodes = fagent_storage::instances::expand(&s.nodes).unwrap();
+    let nodes = nodes.into_iter().filter(|_| r.one_in(5));
+    nodes.map(|node| node.id).collect()
 }
 
 /// Whether a copy can hold everything the source names: each parent and master comes before
@@ -187,7 +199,8 @@ fn read_and_copy(committed: &[u64], kinds: Kinds) {
     let (mut reads, mut made, mut nodes) = (0, 0, 0);
     for seed in seeds(committed) {
         let r = &mut Random::new(seed);
-        let (project, frames) = project(r, kinds);
+        let extras = !committed.contains(&seed);
+        let (project, frames) = project(r, kinds, extras);
         let s = project.snapshot();
         nodes += s.nodes.len();
         println!("seed {seed}: {} nodes", s.nodes.len());
@@ -203,6 +216,16 @@ fn read_and_copy(committed: &[u64], kinds: Kinds) {
                 }
                 same_outline(&s, args);
             }
+        }
+        if extras {
+            UNSAYABLE.set(some_nodes(r, &s));
+            for _ in 0..6 {
+                let frame = r.pick(&frames);
+                same_as_objects(&s, options(r, &s, &frame));
+                same_outline(&s, json!({"nodeId":frame,"depth":r.below(3)}));
+                reads += 1;
+            }
+            UNSAYABLE.take();
         }
         for _ in 0..2 {
             let frame = r.pick(&frames);

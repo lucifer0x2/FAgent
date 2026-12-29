@@ -20,7 +20,7 @@ Later on 2026-12-28, before phase 3:
 5. **SVG files and the symbol of phases 4 and 5 come from Google's icons** (Material Symbols,
    Apache-2.0), not from the packages under "Token costs". The two phases below say what follows.
 6. **This `vector` is the only one.** It goes into `feat/native-desktop` before the visual effects
-   work (Task 63, on a branch of its own), whose package for vectors keeps only what this task
+   work (branch `feat/effects`), whose package for vectors keeps only what this task
    does not have.
 7. **Delivery:** as under "Order" above, instead of one PR per phase.
 
@@ -506,7 +506,7 @@ Where the code differs from the plan above, or fills in what it leaves open:
 | Reach | A path that ends more than 1,000,000 px away from its node's box is not drawn by Vello. `VECTOR_OUTSIDE_VIEW_BOX` reports it | The same |
 | Subpaths without a length (`M5 5h0`, `M5 5z`) | A dot with round or square caps; nothing when dashed | Browsers do so, and icon sets use it. `kurbo` draws nothing |
 | Covered area | Subpaths inside one another count by the fill rule, strokes by length × width; within 0.08 for all test icons | The sum of \|area\| gives 1.0 instead of 0.28 for an icon with holes |
-| Diagnostics | `VECTOR_OUTSIDE_VIEW_BOX` shares the scene's limit of 20 with the glyph warnings | |
+| Diagnostics | `VECTOR_OUTSIDE_VIEW_BOX` shares the scene's limit of 20 with the glyph warnings and comes after them | One icon in 25 places would push a missing glyph off the list |
 | `5.` in path data | Refused | SVG 2 and Chromium do not take it; `kurbo` does |
 
 ### Phase 1, both halves together (2026-12-28)

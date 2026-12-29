@@ -4,13 +4,14 @@
 //! An adapter loads snapshots with [`NodeMemory::load`], reads through
 //! [`HotProject::view`], and commits through [`HotProject::begin`] (see `batch`). The
 //! engine reads time only through [`Clock`], never reads the environment and never
-//! spawns tasks: expiry runs when the adapter calls [`NodeMemory::maybe_expire`].
+//! spawns tasks: expiry runs when the adapter calls [`NodeMemory::maybe_expire`] (at each
+//! read and batch) or [`NodeMemory::expire`] (from a timer of its host).
 mod admission;
 mod config;
 mod project;
 mod stats;
 
-use crate::{Clock, Eviction, Registry, RegistryConfig};
+use crate::{Clock, Eviction, ProjectInfo, Registry, RegistryConfig};
 pub use config::MemoryConfig;
 use fagent_scene_input::{read_scope::ReadView, Result, Snapshot};
 pub use project::HotProject;
@@ -80,7 +81,8 @@ impl NodeMemory {
         Some(self.registry.peek(project_id)?.load_id())
     }
 
-    /// Drops a project. Holders of its [`HotProject`] keep it until they drop it.
+    /// Drops a project. Holders of its [`HotProject`] or view keep it until they drop it,
+    /// and a batch staged in it commits there: the next access loads the project again.
     pub fn evict(&self, project_id: &str) -> bool {
         let removed = self.registry.remove(project_id).is_some();
         if removed {
@@ -89,13 +91,13 @@ impl NodeMemory {
         removed
     }
 
-    /// Applies the TTL, then the byte budget.
+    /// Applies the TTL, then the byte budget. A host calls it about once per `expire_every`,
+    /// or projects nobody reads any more would stay; it frees what it drops, which can take
+    /// tens of milliseconds.
     pub fn expire(&self) -> Vec<Eviction> {
         self.last_expire
             .store(nanos(&*self.clock), Ordering::Relaxed);
-        let evicted = self.registry.evict();
-        self.count(&evicted);
-        evicted
+        self.sweep()
     }
 
     /// [`Self::expire`] at most once per `expire_every`; empty when skipped. Call it on
@@ -113,6 +115,11 @@ impl NodeMemory {
         if !claimed {
             return Vec::new();
         }
+        self.sweep()
+    }
+
+    fn sweep(&self) -> Vec<Eviction> {
+        Stats::bump(&self.stats.sweeps);
         let evicted = self.registry.evict();
         self.count(&evicted);
         evicted
@@ -127,6 +134,11 @@ impl NodeMemory {
         self.stats.snapshot()
     }
 
+    /// The resident projects by id. Waits for no batch and refreshes no access time.
+    pub fn projects(&self) -> Vec<ProjectInfo> {
+        self.registry.list()
+    }
+
     /// Sum of estimated bytes of resident projects.
     pub fn total_bytes(&self) -> usize {
         self.registry.total_bytes()
@@ -137,7 +149,6 @@ impl NodeMemory {
             let counter = match eviction {
                 Eviction::Expired(_) => &self.stats.expired,
                 Eviction::OverBudget(_) => &self.stats.over_budget,
-                Eviction::Sparse(_) => &self.stats.sparse,
             };
             Stats::bump(counter);
         }

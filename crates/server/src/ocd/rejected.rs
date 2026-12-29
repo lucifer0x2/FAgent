@@ -1,6 +1,7 @@
 //! A source that was not applied: its errors, and what is needed to find references to nothing
 //! in the lines that did compile. Those lines are previewed on their own; what they miss is
-//! only told when no wrong line can be what provides it.
+//! only told when no wrong line can be what provides it. Where that is in doubt, the answer
+//! says that there may be more errors.
 use super::apply::Positions;
 use super::node::UNKNOWN;
 use super::Failed;
@@ -20,11 +21,25 @@ pub struct Rejected {
 
 /// The lines of a rejected source that compiled, and the words of those that did not.
 pub struct Partial {
+    /// What is previewed: the operations of those lines, then the JSON ones sent with them.
     pub operations: Vec<Value>,
     positions: Positions,
     words: HashSet<String>,
-    /// First words of wrong `@dup` lines, one of which is the prefix of the copies.
+    /// First words of wrong lines that may be a `@dup`, one of which is the prefix of the
+    /// copies.
     copies: Vec<String>,
+    /// The lines that could not be read as a statement, or whose ID could not.
+    unread: Vec<String>,
+}
+
+/// What a reference to nothing says about the lines that compiled.
+enum Miss {
+    /// A mistake of its own: no wrong line can be what provides it.
+    Certain,
+    /// A wrong line names it.
+    Caused,
+    /// It may be either.
+    Doubtful,
 }
 
 impl Partial {
@@ -32,14 +47,17 @@ impl Partial {
         let lines = failed.issues.lines;
         let wrong = source.lines().enumerate();
         let wrong = wrong.filter(|(i, _)| lines.contains(&(i + 1)));
-        let (mut words, mut copies) = (HashSet::new(), Vec::new());
-        for (_, line) in wrong {
+        let (mut words, mut copies, mut unread) = (HashSet::new(), Vec::new(), Vec::new());
+        for (i, line) in wrong {
             let directive = line.trim_start().starts_with('@');
+            let read = !failed.issues.unread.contains(&(i + 1));
             let found = words_of(line, !directive);
-            if line.trim_start().starts_with("@dup") {
+            // `@copy` is no directive, but may be meant as one that copies.
+            if directive && (!read || line.trim_start().starts_with("@dup")) {
                 copies.extend(found.iter().take(4).cloned());
             }
             words.extend(found);
+            unread.extend((!read).then(|| line.to_owned()));
         }
         let (operations, positions) = Positions::of(failed.partial);
         Self {
@@ -47,26 +65,40 @@ impl Partial {
             positions,
             words,
             copies,
+            unread,
         }
     }
 
-    /// Whether `error`, met by the lines that compiled, is a reference to something that no
-    /// wrong line can provide: its ID stands in none of them.
-    fn certain(&self, error: &ApiError) -> bool {
+    /// What `error`, met by the lines that compiled, says when it is a reference to nothing.
+    fn miss(&self, error: &ApiError) -> Option<Miss> {
         let missing = error.0.node.as_ref().and_then(|n| n.missing.as_deref());
-        let Some((kind, id)) = missing.and_then(|key| key.split_once(':')) else {
-            return false;
-        };
+        let (kind, id) = missing.and_then(|key| key.split_once(':'))?;
         let node = matches!(kind, "node" | "component");
+        if !node && !matches!(kind, "token" | "style" | "font" | "asset") {
+            return None;
+        }
         let generated = || {
             let hash = id.rsplit('-').next().unwrap_or_default();
             hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit())
         };
-        let copied = || self.copies.iter().any(|prefix| id.starts_with(prefix));
-        let known = matches!(kind, "token" | "style" | "font" | "asset");
-        (known || node)
-            && !self.words.contains(id)
-            && !(node && (id == UNKNOWN || generated() || copied()))
+        // A copy lacks what a wrong line keeps from its original.
+        let prefixes = self
+            .operations
+            .iter()
+            .filter_map(|op| op["prefix"].as_str());
+        let prefixes = prefixes.chain(self.copies.iter().map(String::as_str));
+        let originals = prefixes.filter_map(|prefix| id.strip_prefix(prefix).filter(|_| node));
+        let originals: Vec<_> = originals.collect();
+        let named = |id: &str| self.words.contains(id);
+        let caused = named(id) || originals.iter().any(|id| named(id)) || (node && id == UNKNOWN);
+        let doubtful = (node && generated())
+            || !originals.is_empty()
+            || self.unread.iter().any(|line| line.contains(id));
+        Some(match (caused, doubtful) {
+            (true, _) => Miss::Caused,
+            (false, true) => Miss::Doubtful,
+            (false, false) => Miss::Certain,
+        })
     }
 }
 
@@ -118,10 +150,13 @@ impl Rejected {
             let node = found.0.node.as_mut();
             let others = node.map(|n| std::mem::take(&mut n.others));
             let others = others.unwrap_or_default().into_iter().map(ApiError::from);
-            let certain = std::iter::once(found).chain(others);
-            let certain = certain.filter(|e| partial.certain(e));
-            let certain = certain.map(|e| partial.positions.locate(e));
-            self.others.extend(certain);
+            for error in std::iter::once(found).chain(others) {
+                match partial.miss(&error) {
+                    Some(Miss::Certain) => self.others.push(partial.positions.locate(error)),
+                    Some(Miss::Doubtful) => self.more = true,
+                    Some(Miss::Caused) | None => {}
+                }
+            }
         }
         failures::report(self.first, self.others, self.more)
     }

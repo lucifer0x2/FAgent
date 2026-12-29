@@ -56,6 +56,20 @@ fn line(node: &Node, parent: Option<&Node>) -> String {
     text
 }
 
+/// The path of a virtual node may be longer than the one ID a project takes.
+#[test]
+fn a_virtual_node_with_a_long_path_has_a_line() {
+    let id = format!("{}/{}", "a".repeat(100), "b".repeat(100));
+    let node = new(
+        &id,
+        NodeKind::Rectangle,
+        Some("p"),
+        json!({"width":1,"height":2}),
+    );
+    let line = super::node(&node, &object(node.props.clone()), None, None);
+    assert_eq!(line, Some(format!("rect#{id} 1x2")));
+}
+
 /// Values of every shape the catalog takes, and strings that look like something else.
 fn samples() -> Vec<Value> {
     vec![

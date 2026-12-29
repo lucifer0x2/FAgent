@@ -71,28 +71,28 @@ fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
             app::explain(app::NO_START, &error.to_string());
         }
     })?;
-    let Some((event_loop, core, _instance)) = started else {
+    let Some((event_loop, core, instance)) = started else {
         return Ok(());
     };
-    app::run(event_loop, core, launch)?;
+    app::run(event_loop, core, launch, Some(instance))?;
     Ok(())
 }
 
 type Started = (EventLoop<UserEvent>, Core, Instance);
 
-/// `None` when the app runs already; its window is in front now.
+/// `None` when the app runs already; its window is in front now, unless this launch is a hidden one.
 fn start(launch: Launch) -> Result<Option<Started>, Box<dyn Error>> {
     let config_dir = paths::config_dir()?;
     let event_loop = app::event_loop(launch)?;
     let proxy = event_loop.create_proxy();
     let focus = proxy.clone();
-    let claim = instance::claim(&config_dir, move || {
+    let claim = instance::claim(&config_dir, launch == Launch::Window, move || {
         let _ = focus.send_event(UserEvent::Command(AppCommand::Open));
     })?;
     let instance = match claim {
         Claim::First(instance) => instance,
-        Claim::Running { focused: true } => return Ok(None),
-        Claim::Running { focused: false } => {
+        Claim::Running { answered: true } => return Ok(None),
+        Claim::Running { answered: false } => {
             return Err("FAgent already runs but does not answer".into())
         }
     };

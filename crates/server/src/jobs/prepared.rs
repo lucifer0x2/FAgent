@@ -5,7 +5,7 @@ use fagent_storage::Snapshot;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-pub(super) struct Prepared {
+pub(crate) struct Prepared {
     pub key: String,
     /// What the computed scene depends on: `key` without the output scale and export settings.
     pub scene: String,

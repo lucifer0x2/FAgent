@@ -5,6 +5,7 @@ pub use crate::tray::AppCommand;
 use crate::{
     backend::Message,
     core::Core,
+    instance::Instance,
     pace::Pace,
     paths, platform,
     render::{self, Gpu, Painter},
@@ -96,7 +97,6 @@ impl AppWindow {
 struct Graphics {
     gpu: Gpu,
     painter: Painter,
-    renderer: String,
 }
 
 impl Graphics {
@@ -118,7 +118,6 @@ impl Graphics {
         surface.configure(&gpu.device, &config);
         let graphics = Self {
             painter: Painter::new(&gpu, config.format),
-            renderer: gpu.describe(),
             gpu,
         };
         Ok((graphics, surface, config))
@@ -127,6 +126,7 @@ impl Graphics {
 
 pub struct App {
     core: Core,
+    instance: Option<Instance>,
     proxy: EventLoopProxy<UserEvent>,
     context: egui::Context,
     window: Option<AppWindow>,
@@ -155,9 +155,15 @@ pub fn event_loop(launch: Launch) -> Result<EventLoop<UserEvent>, String> {
     builder.build().map_err(|error| error.to_string())
 }
 
-/// Runs the app until it quits; returns its last state.
-pub fn run(event_loop: EventLoop<UserEvent>, core: Core, launch: Launch) -> Result<Core, String> {
-    run_watched(event_loop, core, launch, None)
+/// Runs the app until it quits; returns its last state. It lets go of `instance` as soon as
+/// another one can start.
+pub fn run(
+    event_loop: EventLoop<UserEvent>,
+    core: Core,
+    launch: Launch,
+    instance: Option<Instance>,
+) -> Result<Core, String> {
+    run_watched(event_loop, core, launch, instance, None)
 }
 
 /// [`run`], followed by `watch`.
@@ -165,6 +171,7 @@ pub fn run_watched(
     event_loop: EventLoop<UserEvent>,
     core: Core,
     launch: Launch,
+    instance: Option<Instance>,
     watch: Option<Watch>,
 ) -> Result<Core, String> {
     let proxy = event_loop.create_proxy();
@@ -172,10 +179,15 @@ pub fn run_watched(
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let _ = menu.send_event(UserEvent::Menu(event));
     })));
+    let reopen = proxy.clone();
+    platform::on_reopen(move || {
+        let _ = reopen.send_event(UserEvent::Command(AppCommand::Open));
+    });
     let context = egui::Context::default();
     ui::install(&context);
     let mut app = App {
         core,
+        instance,
         proxy,
         context,
         window: None,
@@ -274,6 +286,7 @@ impl App {
         let (Some(win), Some(graphics)) = (&mut self.window, &mut self.graphics) else {
             return;
         };
+        self.core.hidden();
         if self.tray.is_none() {
             // Nothing could bring a hidden window back except a second launch.
             win.window.set_minimized(true);
@@ -367,10 +380,16 @@ impl App {
         if !command || event.state != ElementState::Pressed {
             return false;
         }
+        if self.core.ui.memory.is_asking() {
+            // No key passes a question.
+            return true;
+        }
         let Key::Character(key) = &event.logical_key else {
             return false;
         };
         match key.as_str() {
+            // Held a little too long, it would close the next tab, and then hide the window.
+            "w" if event.repeat => {}
             "w" => {
                 let painter = self.graphics.as_mut().map(|g| &mut g.painter);
                 if !self.core.close_front(painter) {
@@ -443,11 +462,7 @@ impl App {
         let Some(surface) = &win.surface else {
             return;
         };
-        let Graphics {
-            gpu,
-            painter,
-            renderer,
-        } = graphics;
+        let Graphics { gpu, painter } = graphics;
         self.core.ui.fullscreen = win.window.fullscreen().is_some();
         if !self.core.ui.fullscreen {
             platform::place_buttons(&win.window, BUTTONS_LEFT, ui::TITLE_BAR);
@@ -459,7 +474,7 @@ impl App {
         let mut actions = Vec::new();
         let mut canvas = None;
         let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, renderer, &mut actions);
+            canvas = self.core.build(ui, &mut actions);
         });
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
@@ -678,8 +693,12 @@ impl ApplicationHandler<UserEvent> for App {
             if let Some(surface) = &win.surface {
                 surface.configure(&graphics.gpu.device, &win.config);
             }
-            let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
-            self.core.window = Some([logical.width, logical.height]);
+            // In full screen it is the screen's, which is no size to open a window with. winit
+            // sets that state before the window grows and clears it after it has shrunk.
+            if win.window.fullscreen().is_none() {
+                let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
+                self.core.window = Some([logical.width, logical.height]);
+            }
         }
         let response = win.egui.on_window_event(&win.window, &event);
         if matches!(
@@ -711,10 +730,17 @@ impl ApplicationHandler<UserEvent> for App {
 
     /// Reached by the tray, the app menu's Quit (Cmd+Q) and logout alike.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Nothing asked of this app is carried out any more.
+        let instance = self.instance.take();
+        if let Some(instance) = &instance {
+            instance.leave();
+        }
         self.tray = None;
         if let Some(win) = &self.window {
             win.window.set_visible(false);
         }
         self.core.quit();
+        // Another one can start, also while this one still says why it closed.
+        drop(instance);
     }
 }

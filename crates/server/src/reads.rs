@@ -41,6 +41,7 @@ use crate::{error::Result, state::AppState};
 use fagent_storage::SharedSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -162,18 +163,54 @@ pub(crate) async fn snapshot_at<T>(
     latest: impl std::future::Future<Output = Result<T>>,
     revision_of: impl Fn(&T) -> u64,
 ) -> Result<At<T>> {
+    match latest_at(state, project, revision, latest, revision_of).await? {
+        Some(latest) => Ok(At::Latest(latest)),
+        None => past(state, project, revision).await.map(At::Past),
+    }
+}
+
+/// `latest` when `revision` is the latest one.
+async fn latest_at<T>(
+    state: &AppState,
+    project: &str,
+    revision: u64,
+    latest: impl std::future::Future<Output = Result<T>>,
+    revision_of: impl Fn(&T) -> u64,
+) -> Result<Option<T>> {
     let id = project.to_owned();
     let current = state
         .db(move |store| store.project_meta(&id))
         .await?
         .revision;
-    if current == revision {
-        let latest = latest.await?;
-        if revision_of(&latest) == revision {
-            return Ok(At::Latest(latest));
-        }
+    if current != revision {
+        return Ok(None);
     }
-    past(state, project, revision).await.map(At::Past)
+    let latest = latest.await?;
+    Ok((revision_of(&latest) == revision).then_some(latest))
+}
+
+/// Calls that hold a rebuilt revision for a render at a time. Each is a copy of the whole
+/// project, so concurrent ones must not add up. Whoever has a turn waits for nothing else in it.
+pub(crate) static REBUILDS: Semaphore = Semaphore::const_new(2);
+
+/// A revision and, when it was rebuilt, the turn that lasts as long as it is held.
+pub(crate) struct Held {
+    pub shared: SharedSnapshot,
+    pub turn: Option<SemaphorePermit<'static>>,
+}
+
+/// [`shared_at`], but a past revision is rebuilt only in a turn.
+pub(crate) async fn held_at(state: &AppState, project: &str, revision: u64) -> Result<Held> {
+    let id = project.to_owned();
+    let latest = state.db(move |store| Ok(store.reader_snapshot(&id)?.shared));
+    let latest = latest_at(state, project, revision, latest, |s| s.snapshot.revision);
+    if let Some(shared) = latest.await? {
+        return Ok(Held { shared, turn: None });
+    }
+    let turn = REBUILDS.acquire().await;
+    let turn = Some(turn.expect("the turns are never closed"));
+    let shared = SharedSnapshot::past(past(state, project, revision).await?);
+    Ok(Held { shared, turn })
 }
 
 /// The read capability of exactly `revision` for a render: the reader view when it is the

@@ -14,8 +14,12 @@ pub fn reads_back(
     index: Option<usize>,
     line: &str,
 ) -> bool {
-    // A virtual ID (`card/title`) is readable, but no batch may create it: check the rest.
-    let id = node.id.replace('/', "-");
+    // A virtual ID (`card/title`) is readable, but no batch may create it, and its path may be
+    // longer than any ID: check the rest.
+    let id = match node.id.contains('/') {
+        true => "n",
+        false => &node.id,
+    };
     let line = line.replacen(&format!("#{}", node.id), &format!("#{id}"), 1);
     let above = if id == "p" { "q" } else { "p" };
     let source = match parent.map(|p| (&p.kind, p.props.as_object())) {
@@ -34,7 +38,7 @@ pub fn reads_back(
     let Some(op) = last_operation(&source) else {
         return false;
     };
-    op["id"] == *id
+    op["id"] == id
         && op["kind"] == node.kind.as_str()
         && op.get("index").and_then(Value::as_u64) == index.map(|at| at as u64)
         && op["props"]

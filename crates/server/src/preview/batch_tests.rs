@@ -2,8 +2,8 @@ use super::{
     super::{renders::Renders, turn, File},
     *,
 };
-use crate::{state::Config, RenderBackend};
-use fagent_storage::Store;
+use crate::{jobs::Prepared, RenderBackend};
+use fagent_storage::{read_scope::resource_builds, Store};
 
 struct Design {
     root: tempfile::TempDir,
@@ -155,14 +155,37 @@ async fn a_preview_reads_no_revision_before_its_turn() {
     assert_eq!(about["nodeIds"], json!(["a"]));
 }
 
+/// A replay shows a past revision, which has to be validated as a whole: once for all of its
+/// frames. Their jobs are the ones they had when it was the latest.
+#[tokio::test]
+async fn the_frames_of_a_past_revision_are_prepared_from_one_view() {
+    let d = Design::new().await;
+    let latest = d.read();
+    let past = SharedSnapshot::past(d.state.store.snapshot(&d.project).unwrap());
+    let config = &d.state.config;
+    let before = resource_builds();
+    let frames = ["b", "page", "a"].map(String::from).to_vec();
+    let (ready, omitted) = renders(&past, frames, config).unwrap();
+    assert_eq!(resource_builds() - before, 1);
+    assert_eq!(omitted, ["page"]);
+    assert_eq!(ready.len(), 2);
+    for (request, prepared) in ready {
+        let one = Prepared::shared(&latest, request.clone(), config, None).unwrap();
+        let alone = Prepared::shared(&past, request, config, None).unwrap();
+        let prepared = prepared.unwrap();
+        assert_eq!((&prepared.key, &prepared.scene), (&one.key, &one.scene));
+        assert_eq!(prepared.key, alone.key);
+        assert_eq!(prepared.input, one.input);
+    }
+}
+
 /// After the deadline a frame that lost its job is not asked for again, which would read the
 /// project once more.
 #[tokio::test]
 async fn a_frame_without_a_job_is_pending_after_the_deadline() {
     let d = Design::new().await;
-    let source = d.read();
-    let (requests, _) = requests(&source, vec!["a".into()]).unwrap();
-    let asked = Asked::of(&d.state, source, requests).await;
+    let (renders, _) = renders(&d.read(), vec!["a".into()], &d.state.config).unwrap();
+    let asked = Asked::of(&d.state, renders).await;
     let Ok(Fate::Pending(job) | Fate::Ready(job, _)) = &asked.0[0].1 else {
         panic!("the frame has a job");
     };

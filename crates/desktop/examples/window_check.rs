@@ -3,6 +3,8 @@
 //! Everything lives in a temporary directory. Prints resident memory at each step.
 //!
 //! `cargo run --release -p fagent-desktop --example window_check -- [screens]`
+#[path = "support/quit.rs"]
+mod quit;
 mod support;
 
 use fagent_desktop::{
@@ -16,6 +18,7 @@ use fagent_desktop::{
     settings::Settings,
 };
 use fagent_storage::Store;
+use quit::Script;
 use std::{
     net::{TcpListener, TcpStream},
     process::Command,
@@ -59,7 +62,7 @@ fn main() {
 
     let event_loop = app::event_loop(Launch::Window).unwrap();
     let proxy = event_loop.create_proxy();
-    let script = event_loop.create_proxy();
+    let script = Script(event_loop.create_proxy());
     let notify: Notify = Arc::new(move |message| {
         let _ = proxy.send_event(UserEvent::Backend(Box::new(message)));
     });
@@ -82,14 +85,13 @@ fn main() {
             ("window hidden", AppCommand::Hide),
             ("window back", AppCommand::Open),
         ] {
-            let _ = script.send_event(UserEvent::Command(command));
+            script.send(command);
             thread::sleep(Duration::from_secs(3));
             report(step, &mut ok, answers());
         }
-        let _ = script.send_event(UserEvent::Command(AppCommand::Quit));
         ok
     });
-    let core = app::run(event_loop, core, Launch::Window).unwrap();
+    let core = app::run(event_loop, core, Launch::Window, None).unwrap();
     assert!(steps.join().unwrap(), "the port closed while the app ran");
 
     let tab = &core.tabs[0];

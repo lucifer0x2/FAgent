@@ -1,5 +1,6 @@
 //! `get_design_context {viewports, waitMs}`: a cold read returns its bounds in one call. Ready
 //! jobs come from the native renderer; a worker that never answers stands in for slow ones.
+mod fake_worker;
 #[allow(dead_code)]
 #[path = "native_support/mod.rs"]
 mod native_support;
@@ -66,6 +67,40 @@ async fn a_cold_read_returns_every_bound_in_one_call() {
         "{text}"
     );
     assert!(ocd["computed"]["boundsFormat"].is_string());
+}
+
+/// With the queue full of what others asked for, a waiting read waits for places in it.
+#[tokio::test]
+async fn a_waiting_read_waits_for_places_in_a_queue_that_is_full() {
+    let workspace = fake_worker::workspace();
+    let s = Server::configured(|c| c.workspace = workspace.path().into()).await;
+    let p = s.project().await;
+    let frame = |id: &str| json!({"op":"create_node","id":id,"kind":"frame","parentId":"page","props":{"width":320,"height":200}});
+    let page = json!({"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}});
+    let request = json!({"projectId":p,"expectedRevision":0,"idempotencyKey":"design",
+        "operations":[page, frame("frame"), frame("slow"), frame("brief")]});
+    let request = serde_json::from_value(request).unwrap();
+    let project = p.clone();
+    s.state
+        .db(move |store| store.open_project(&project)?.apply_batch(request))
+        .await
+        .unwrap();
+    let render = |id: &str, width: u32| {
+        s.call(
+            "render_frame",
+            json!({"projectId":p,"revision":1,"frameId":id,"viewport":{"width":width,"height":10}}),
+        )
+    };
+    assert_eq!(render("slow", 1).await["status"], "pending");
+    let mut width = 1;
+    while render("brief", width).await["error"]["code"] != "QUEUE_FULL" {
+        width += 1;
+        assert!(width < 12);
+    }
+    let (full, _) = timed(&s, args(&p, Value::Null)).await;
+    assert_eq!(full["computed"]["status"], "failed", "{full}");
+    let (ready, _) = timed(&s, args(&p, json!(10_000))).await;
+    assert_eq!(ready["computed"]["status"], "ready", "{ready}");
 }
 
 /// A server whose worker never answers, with the design committed through storage.

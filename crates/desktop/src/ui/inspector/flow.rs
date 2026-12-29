@@ -243,9 +243,13 @@ impl<'u> Flow<'u> {
         }
         self.front = Some(self.copies[to]);
         if to != at {
-            // It takes the focus in the next pass, when it is the row in front.
-            self.ui
-                .memory_mut(|memory| memory.request_focus(self.copies[to]));
+            // It takes the focus in the next pass, when it is the row in front, and by then egui no
+            // longer says that it gained it.
+            let to = self.copies[to];
+            self.ui.memory_mut(|memory| memory.request_focus(to));
+            if let Some(row) = self.ui.ctx().read_response(to) {
+                row.scroll_to_me(None);
+            }
             self.ui.ctx().request_repaint();
         }
     }

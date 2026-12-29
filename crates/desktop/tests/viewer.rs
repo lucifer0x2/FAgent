@@ -77,16 +77,13 @@ impl App {
                 }
             }
             Message::Projects(projects) => self.projects = projects.unwrap(),
-            Message::Snapshot {
-                project,
-                document,
-                json,
-            } => {
+            Message::Snapshot { project, document } => {
                 self.snapshots += 1;
                 if let Some(tab) = self.tab_mut(&project) {
-                    tab.receive(document, json);
+                    tab.receive(document);
                 }
             }
+            Message::Unreadable { error, .. } => panic!("{error}"),
             Message::Live { project, live } => {
                 if let Some(tab) = self.tab_mut(&project) {
                     tab.set_live(live);
@@ -105,8 +102,9 @@ impl App {
             Message::Exported { .. } => panic!("nothing is exported"),
             Message::Cover { .. } => panic!("nothing asked for a cover"),
             Message::Rejected(message) => panic!("{message}"),
+            Message::GivenUp => panic!("nothing was asked during the launch"),
             Message::Tested { id, test } => self.tested.push((id, test)),
-            Message::Stopped => {}
+            Message::Memory(_) | Message::Stopped => {}
         }
     }
 
@@ -251,7 +249,7 @@ fn an_agent_edit_reaches_the_open_tab_and_only_its_frame_is_computed() {
 }
 
 #[test]
-fn a_session_restores_tabs_and_drops_a_project_that_is_gone() {
+fn a_session_restores_tabs_and_a_project_that_is_gone_is_reported() {
     let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let agent = tokio::runtime::Runtime::new().unwrap();
     let mut app = App::launch(config.path(), root.path());

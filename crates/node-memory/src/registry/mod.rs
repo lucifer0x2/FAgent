@@ -20,7 +20,7 @@ pub use handle::{LoadId, ProjectHandle};
 #[derive(Debug, Clone, Copy)]
 pub struct RegistryConfig {
     pub ttl: Duration,
-    /// Soft cap on the sum of estimated project bytes.
+    /// Soft cap on the sum of estimated project bytes, without projects whose view is held.
     pub budget_bytes: usize,
 }
 

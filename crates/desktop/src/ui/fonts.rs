@@ -82,7 +82,7 @@ mod tests {
     fn ui_text_and_icons_have_glyphs() {
         let samples = [
             "All projects · Pages Layers Inspect 100% 12.5% 0% #FAFBF6",
-            "Local SQLite MCP on 127.0.0.1:3847 wgpu Metal r128",
+            "Local SQLite MCP on 127.0.0.1:3847 356 MB 1.2 GB r128",
             "Reconnecting… Loading 3 of 229 × “Quoted” ••••",
             "tiếng Việt Đường phố ơ ư ă â ê ô ỹ ậ ữ",
         ];

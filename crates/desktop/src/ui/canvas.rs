@@ -23,6 +23,9 @@ const LABEL_TEXT: f32 = 25.0;
 /// The shortest name worth showing.
 const LABEL_MIN_TEXT: f32 = 24.0;
 
+/// The most lines a rounded corner is drawn with; one of a million points needs about 2,000.
+const MAX_STEPS: f32 = 4096.0;
+
 /// The selection outline, as wide as the web viewer's.
 const OUTLINE: f32 = 1.5;
 
@@ -151,10 +154,8 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
         }
         let error = tab.frame_error(&frame.id);
         if tab.model.frame(&frame.id).is_none() {
-            if let Some(shape) = tab.frame_shape(&frame.id) {
-                let points = rounded(rect, scaled(&shape, tab.camera.zoom));
-                states::placeholder(&ui.painter_at(canvas), rect, points, error);
-            }
+            let radii = scaled(&tab.empty_shape(at), tab.camera.zoom);
+            states::placeholder(&ui.painter_at(canvas), rect, rounded(rect, radii), error);
         }
         let Some(label) = label.filter(|rect| rect.width() >= LABEL_TEXT + LABEL_MIN_TEXT) else {
             continue;
@@ -172,7 +173,8 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
             }
         }
     }
-    if let Some((frame, fit)) = picked {
+    // Beside an open menu it only closes that, like any click on the board.
+    if let Some((frame, fit)) = picked.filter(|_| !egui::Popup::is_any_open(ui)) {
         tab.select(Some(frame.clone()));
         if fit {
             tab.focus(frame);
@@ -274,9 +276,11 @@ fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
             continue;
         }
         let center = corner + inward * radius;
-        // At most a twentieth of a point off the true arc.
+        // At most a twentieth of a point off the true arc. A very large radius, for which that is
+        // no turn at all in an `f32`, still gets a number of steps.
         let turn = 2.0 * (1.0 - 0.05 / radius).acos();
-        let steps = (FRAC_PI_2 / turn).ceil().max(1.0) as usize;
+        let steps = (FRAC_PI_2 / turn).ceil().min(MAX_STEPS) as usize;
+        let steps = steps.max(1);
         let start = std::f32::consts::PI + FRAC_PI_2 * index as f32;
         points.extend((0..=steps).map(|step| {
             let angle = start + FRAC_PI_2 * step as f32 / steps as f32;
