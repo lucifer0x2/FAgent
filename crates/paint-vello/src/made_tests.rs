@@ -21,6 +21,9 @@ struct Gpu {
     puts: Vec<(u32, u32)>,
     /// It gives out textures, as a real one does, which `vello_cpu` cannot draw.
     textures: bool,
+    /// It takes nothing that is wider.
+    widest: u32,
+    refused: usize,
 }
 
 impl Gpu {
@@ -30,6 +33,8 @@ impl Gpu {
             bin: Arc::default(),
             puts: Vec::new(),
             textures: false,
+            widest: u32::MAX,
+            refused: 0,
         }
     }
 }
@@ -39,6 +44,10 @@ impl Shelf for Gpu {
         self.id
     }
     fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+        if width > self.widest {
+            self.refused += 1;
+            return Err("too wide".into());
+        }
         self.puts.push((width, height));
         let id = TextureId(self.puts.len() as u64);
         let mut image = pixmap_source(rgba, width, height)?;
@@ -122,6 +131,31 @@ fn a_frame_has_time_for_some_and_the_last_one_asks_for_no_other() {
     let rest = host.make(None, 0);
     assert_eq!((tops(&rest), rest.left), (vec![], false));
     assert_eq!(host.gpu.puts.len(), 5);
+}
+
+/// It would be the first one again in every frame, and the board would never rest.
+#[test]
+fn what_the_shelf_refuses_is_not_tried_again() {
+    let mut nodes = vec![photo("rectangle", "behind", 0.0)];
+    nodes.extend((0..4).map(|i| bar(&i.to_string(), 80.0 * i as f32)));
+    nodes[1]["effects"] = json!([{"type": "glass"}]);
+    let mut host = Host::new(frame(nodes));
+    host.gpu.widest = 300;
+    let first = host.make(None, 1);
+    assert!(first.failed.is_some() && first.shown.is_empty() && first.left);
+    let others = host.make(None, 9);
+    assert_eq!(tops(&others), [80.0, 160.0, 240.0]);
+    assert!(others.failed.is_none() && !others.left);
+    let rest = host.make(None, 0);
+    assert!(rest.failed.is_none() && !rest.left && host.gpu.refused == 1);
+
+    // Before something else is missing, or there is another backend.
+    let red = || pixmap_source([200, 0, 0, 255].repeat(16), 4, 4).unwrap();
+    host.resources.add_copy("behind", red());
+    assert!(host.make(None, 9).failed.is_some());
+    assert!(host.make(None, 9).failed.is_none());
+    host.gpu = Gpu::new();
+    assert_eq!(host.make(None, 9).shown.len(), 4);
 }
 
 #[test]

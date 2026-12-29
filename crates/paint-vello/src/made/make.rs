@@ -2,7 +2,7 @@
 use super::growing::{self, Ramp};
 use super::sampled::Sampled;
 use super::texture::Grid;
-use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf};
+use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf, Slot};
 use crate::cull;
 use crate::effects::{bent, Cell, Growing, Item, Recipe, Step};
 use crate::encode::{EncodeOptions, Encoder};
@@ -70,10 +70,10 @@ impl Prepared {
         let (made, id) = (&self.effects.made, shelf.id());
         made.with(|made| {
             if made.shelf != id {
-                made.pictures.clear();
+                made.slots.clear();
                 made.shelf = id;
             }
-            made.pictures.resize(items.len(), None);
+            made.slots.resize_with(items.len(), Slot::default);
         });
         resources.on_cpu(|resources| {
             let missing = self.missing.key(nodes, resources);
@@ -82,11 +82,11 @@ impl Prepared {
                 Recipe::Drawn(_) => 0,
                 _ => missing,
             };
-            let is_new = |k: usize| made.is_new(k, missing(k));
+            let is_tried = |k: usize| made.is_tried(k, missing(k));
             let mut needed: Vec<bool> = items
                 .iter()
                 .enumerate()
-                .map(|(k, item)| !is_new(k) && self.is_seen(item, seen))
+                .map(|(k, item)| !is_tried(k) && self.is_seen(item, seen))
                 .collect();
             if needed.contains(&true) {
                 resources.halve(&self.copied_images(nodes));
@@ -96,13 +96,14 @@ impl Prepared {
                 .filter(|&k| needed[k])
                 .collect::<Vec<_>>()
             {
-                self.need(k, &is_new, &mut needed);
+                self.need(k, &is_tried, &mut needed);
             }
             for (k, item) in items.iter().enumerate().filter(|&(k, _)| needed[k]) {
                 if !more() {
                     making.left = true;
                     break;
                 }
+                made.with(|made| made.slots[k].tried = Some(missing(k)));
                 let Some((rgba, size, area)) = self.picture(nodes, resources, item) else {
                     continue;
                 };
@@ -113,12 +114,8 @@ impl Prepared {
                         continue;
                     }
                 };
-                let picture = Picture {
-                    levels,
-                    area,
-                    missing: missing(k),
-                };
-                made.with(|made| made.pictures[k] = Some(Arc::new(picture)));
+                let picture = Arc::new(Picture { levels, area });
+                made.with(|made| made.slots[k].picture = Some(picture));
                 making.shown.push(item.seen);
             }
         });
@@ -163,11 +160,11 @@ impl Prepared {
     }
 
     /// Marks what picture `k` shows and is not there yet.
-    fn need(&self, k: usize, is_new: &dyn Fn(usize) -> bool, needed: &mut [bool]) {
+    fn need(&self, k: usize, is_tried: &dyn Fn(usize) -> bool, needed: &mut [bool]) {
         for &other in &self.effects.items[k].within {
-            if !needed[other] && !is_new(other) {
+            if !needed[other] && !is_tried(other) {
                 needed[other] = true;
-                self.need(other, is_new, needed);
+                self.need(other, is_tried, needed);
             }
         }
     }

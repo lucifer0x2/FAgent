@@ -119,8 +119,6 @@ pub(crate) struct Picture {
     levels: Vec<Level>,
     /// What it covers, scene px; for the tile of a paint, from the corner where the tiles begin.
     area: Rect,
-    /// [`crate::missing::Missing::key`] of when it was made.
-    missing: u64,
 }
 
 impl std::fmt::Debug for Picture {
@@ -221,7 +219,16 @@ pub(crate) struct Pictures(Mutex<Made>);
 struct Made {
     /// [`Shelf::id`] of the shelf they are on.
     shelf: u64,
-    pictures: Vec<Option<Arc<Picture>>>,
+    slots: Vec<Slot>,
+}
+
+/// The place of one picture.
+#[derive(Clone, Debug, Default)]
+struct Slot {
+    picture: Option<Arc<Picture>>,
+    /// [`crate::missing::Missing::key`] of when it was made, or when that came to nothing: there is nothing to
+    /// see, or the shelf did not take it. It is not tried again before something else is missing.
+    tried: Option<u64>,
 }
 
 impl Pictures {
@@ -233,25 +240,25 @@ impl Pictures {
     /// another picture needs ([`crate::effects::Item::within`]). The canvas of that is a little larger, and what
     /// lies there is drawn as if its own picture were still to be made.
     pub fn get(&self, item: usize, screen: Screen) -> Option<Arc<Picture>> {
-        let picture = self.with(|made| made.pictures.get(item).cloned().flatten());
+        let picture = self.with(|made| made.slots.get(item)?.picture.clone());
         picture.filter(|picture| !screen.on_cpu || picture.has_pixels())
     }
 
-    /// Whether there is one of `item` that was made when as much was `missing`.
+    /// Whether that of `item` was tried when as much was `missing`.
     #[cfg(feature = "cpu")]
-    fn is_new(&self, item: usize, missing: u64) -> bool {
-        let is_new = |picture: &Arc<Picture>| picture.missing == missing;
-        self.with(|made| made.pictures.get(item)?.as_ref().map(is_new))
-            .unwrap_or_default()
+    fn is_tried(&self, item: usize, missing: u64) -> bool {
+        let tried = self.with(|made| made.slots.get(item)?.tried);
+        tried == Some(missing)
     }
 
     /// Of the pictures, wherever they are.
     pub fn bytes(&self) -> usize {
-        self.with(|made| made.pictures.iter().flatten().map(|p| p.bytes()).sum())
+        let of = |slot: &Slot| slot.picture.as_ref().map_or(0, |picture| picture.bytes());
+        self.with(|made| made.slots.iter().map(of).sum())
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.with(|made| made.pictures.capacity() * size_of::<Option<Arc<Picture>>>())
+        self.with(|made| made.slots.capacity() * size_of::<Slot>())
     }
 }
 
@@ -262,7 +269,7 @@ pub struct Making {
     pub shown: Vec<Rect>,
     /// There was no time for all of them.
     pub left: bool,
-    /// The shelf did not take one; it is left out.
+    /// The shelf did not take one; it is left out, and only named this once.
     pub failed: Option<String>,
 }
 
@@ -285,6 +292,6 @@ impl Prepared {
 
     /// Drops every picture. They are made again when they are next needed.
     pub fn drop_pictures(&self) {
-        self.effects.made.with(|made| made.pictures.clear());
+        self.effects.made.with(|made| made.slots.clear());
     }
 }
