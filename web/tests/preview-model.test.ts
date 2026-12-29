@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ImagePaint, Scene, SceneNode, ScenePaint } from "../../renderer/types.ts";
 import { declaredStates, rootFrames } from "../src/preview/model.ts";
-import { insetDeclarations } from "../src/preview/paintStyle.ts";
+import {
+  boxDeclarations,
+  insetDeclarations,
+  nodeDeclarations,
+} from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
 import { backgroundDeclarations } from "../src/preview/fillStyle.ts";
 import type { DesignNode } from "../src/types.ts";
@@ -303,4 +307,26 @@ test("a state may bring an image, or take the size of the resting one away", () 
   assert.match(box(tile, plain), /background-size:100% 100% !important/);
   assert.match(box(tile, plain), /background-repeat:no-repeat !important/);
   assert.match(box(tile, scene([sceneNode("a")])), /background-image:none !important/);
+});
+
+test("blurs are CSS filters of the node and of what is behind its box; a state replaces them", () => {
+  const glass = sceneNode("bar", {
+    effects: [
+      { type: "backdrop-blur", radius: 12.5 },
+      { type: "blur", radius: 3 },
+    ],
+  });
+  assert.equal(nodeDeclarations(glass).filter, "blur(3px)");
+  assert.equal(boxDeclarations(glass)["backdrop-filter"], "blur(12.5px)");
+  assert.equal(nodeDeclarations(sceneNode("bar")).filter, "none");
+  assert.equal(boxDeclarations(sceneNode("bar"))["backdrop-filter"], "none");
+
+  const sharp = sceneNode("bar");
+  const icon = (radius: number) =>
+    sceneNode("icon", { kind: "vector", effects: [{ type: "blur", radius }] });
+  const hover = scene([sharp, icon(8)]);
+  const css = stateStyles(scene([glass, icon(2)]), { hover }, photo).css;
+  assert.match(css, /"bar"\]:hover\{filter:none !important\}/);
+  assert.match(css, /"bar"\]:hover>\.oc-box\{backdrop-filter:none !important\}/);
+  assert.match(css, /"icon"\]:hover\{filter:blur\(8px\) !important\}/);
 });

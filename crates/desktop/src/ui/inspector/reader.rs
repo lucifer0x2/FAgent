@@ -86,6 +86,9 @@ impl<'a> Reader<'a> {
         {
             self.rows.extend(rows);
         }
+        if let Some(rows) = self.take("effects", |v| each(v, "", |v, _| effect(values, v))) {
+            self.rows.extend(rows);
+        }
         self.section("Layout")
     }
 
@@ -283,6 +286,16 @@ fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Opti
         rows.push(Row::value("Inset", on_off(inset)?));
     }
     Some(rows)
+}
+
+fn effect(values: Values<'_>, effect: &Map<String, Value>) -> Option<Vec<Row>> {
+    let label = match effect.get("type")?.as_str()? {
+        "blur" => "Layer blur",
+        "backdrop-blur" => "Background blur",
+        _ => return None,
+    };
+    let radius = values.number(effect.get("radius")?, " px")?;
+    Some(vec![Row::value(label, radius)])
 }
 
 fn on_off(value: &Value) -> Option<Shown> {

@@ -1,8 +1,8 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, Paint, SceneNode, SceneVector, MAX_FILLS, MAX_STROKES, RENDERER_VERSION,
-    SCENE_VERSION,
+    valid_dash, valid_effects, Paint, SceneNode, SceneVector, MAX_FILLS, MAX_STROKES,
+    RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -239,6 +239,9 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
             return Err(invalid());
         }
         color::rgba8(&s.color)?;
+    }
+    if !valid_effects(&n.effects, &n.kind) {
+        return Err(invalid());
     }
     // Text has one fill until a scene can say how several share its glyphs.
     let most = if n.kind == "text" { 1 } else { MAX_FILLS };

@@ -17,7 +17,7 @@ mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
-use fagent_layout::SceneVector;
+use fagent_layout::{Effect, SceneVector};
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -44,6 +44,8 @@ struct Node {
     fill: Value,
     #[serde(default)]
     extra_fills: Vec<Value>,
+    #[serde(default)]
+    effects: Vec<Effect>,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
@@ -130,12 +132,18 @@ pub fn scene_to_svg(
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\">"
     );
+    // In the units of the file, which are those of the view box for a vector alone.
+    let alone = root.vector.as_ref();
+    let alone = alone.and_then(|vector| vector::in_its_units(vector, root.bounds));
+    let (picture, unit) = alone.unwrap_or((root.bounds, 1.0));
     let mut writer = Writer {
         fonts: fonts.iter().map(|f| (f.id.as_str(), f)).collect(),
         children,
         images,
         id_attribute,
         clips: 0,
+        picture,
+        unit,
         has_text: false,
         depth: nodes.len(),
     };
@@ -153,6 +161,10 @@ struct Writer<'a> {
     images: &'a HashMap<String, Image>,
     id_attribute: bool,
     clips: usize,
+    /// What the file shows.
+    picture: Bounds,
+    /// Units of the file for one px.
+    unit: f64,
     has_text: bool,
     depth: usize,
 }
@@ -172,16 +184,29 @@ impl Writer<'_> {
         // its opacity on its own elements.
         let fills = std::iter::once(&node.fill).chain(&node.extra_fills);
         let fills: Vec<_> = fills.filter(|fill| **fill != "transparent").collect();
-        let group = node.opacity < 1.0
-            && (children.as_ref().is_some_and(|c| !c.is_empty())
-                || fills.len() > 1
-                || text::self_overlaps(node));
+        let blur = node.effects.iter().find_map(|effect| match effect {
+            Effect::Blur { radius } if *radius > 0.0 => Some(f64::from(*radius)),
+            _ => None,
+        });
+        let group = blur.is_some()
+            || node.opacity < 1.0
+                && (children.as_ref().is_some_and(|c| !c.is_empty())
+                    || fills.len() > 1
+                    || text::self_overlaps(node));
         let opacity = if group { 1.0 } else { node.opacity };
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
         }
+        let filter = blur.map(|radius| self.blur_filter(out, radius));
         if group {
-            let _ = write!(out, "<g opacity=\"{}\">", num(node.opacity));
+            out.push_str("<g");
+            if let Some(id) = &filter {
+                let _ = write!(out, " filter=\"url(#{id})\"");
+            }
+            if node.opacity < 1.0 {
+                let _ = write!(out, " opacity=\"{}\"", num(node.opacity));
+            }
+            out.push('>');
         }
         if node.kind != "text" {
             for fill in fills {
@@ -215,6 +240,25 @@ impl Writer<'_> {
             out.push_str("</g>");
         }
         Ok(())
+    }
+
+    /// Writes the `<filter>` of a layer blur and returns its ID. It holds everything that can show in
+    /// the picture, and what is close enough to blur into it.
+    fn blur_filter(&mut self, out: &mut String, radius: f64) -> String {
+        self.clips += 1;
+        let id = format!("oc-blur-{}", self.clips);
+        let radius = radius * self.unit;
+        let (b, reach) = (self.picture, 3.0 * radius + self.unit);
+        let _ = write!(
+            out,
+            "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{}\"/></filter>",
+            num(b.x - reach),
+            num(b.y - reach),
+            num(b.width + 2.0 * reach),
+            num(b.height + 2.0 * reach),
+            num(radius)
+        );
+        id
     }
 
     /// Writes a `<clipPath>` with the outline of a box and returns its ID, prefixed apart from node IDs.

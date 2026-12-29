@@ -1,14 +1,14 @@
 //! `skill://fagent/effects.md`: the paints beyond a solid color, the limits of shadow layers, and
-//! the place for every effect a node can have. The kinds come from the validator's table, so they
+//! the place for every effect a node can have. The kinds come from the validator's tables, so they
 //! are the ones a commit accepts.
 use super::key_table;
-use fagent_storage::PAINTS;
+use fagent_storage::{EFFECTS, PAINTS};
 use std::fmt::Write;
 
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &["cornerSmoothing"];
+pub(super) const KEYS: &[&str] = &["cornerSmoothing", "effects"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
@@ -23,6 +23,11 @@ pub(super) fn render() -> String {
     out.push_str(REST);
     key_table(&mut out, |key| KEYS.contains(&key));
     out.push_str(CORNERS);
+    out.push_str("\n| Type of effect | Of |\n| --- | --- |\n");
+    for spec in EFFECTS {
+        writeln!(out, "| `{}` | {} |", spec.kind, spec.value).unwrap();
+    }
+    out.push_str(EFFECT_NOTES);
     out
 }
 
@@ -50,6 +55,17 @@ In code: iOS calls it a continuous corner, `RoundedRectangle(cornerRadius: 24, s
 in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
 browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
 superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1.\n";
+
+const EFFECT_NOTES: &str = "\n\
+`radius` is px or a dimension token, the number of CSS `blur()`: half of what Figma shows. A \
+state's or an override's list replaces the resting one.\n\n\
+Glass bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
+siblings, so that it lies over them. What is behind it is what the frame painted before it; in a \
+layer with `opacity` below 1 or a `blur`, only what that layer painted. At most 32 backdrops per \
+root frame (`EFFECT_LIMIT`); an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
+In code: `filter: blur(20px)`, `backdrop-filter: blur(20px)`. SVG files leave `backdrop-blur` out \
+(`SVG_EFFECT_NOT_EXPORTED`), `?renderer=canvas2d` and Chromium exports both \
+(`CANVAS_NOT_DRAWN`).\n";
 
 #[cfg(test)]
 mod tests {

@@ -84,6 +84,10 @@ export interface SceneNode {
    * `CANVAS_NOT_DRAWN`. */
   cornerSmoothing?: number;
   shadow?: SceneShadow[];
+  /** Effects on the node and on what is behind it, at most one of each type. Drawn by the Vello
+   * engine and the HTML preview (SVG: `blur` alone); Canvas2D and Chromium export report
+   * `CANVAS_NOT_DRAWN`. */
+  effects?: Effect[];
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
@@ -120,6 +124,8 @@ export interface ImagePaint {
   crop?: { x: number; y: number; width: number; height: number }; scale?: number;
 }
 export interface SceneShadow { x: number; y: number; blur: number; spread: number; color: string; inset: boolean }
+/** `radius` is the standard deviation, as in CSS `blur()`. */
+export interface Effect { type: "blur" | "backdrop-blur"; radius: number }
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */
 export interface SceneStroke {
   color: [string, string, string, string];

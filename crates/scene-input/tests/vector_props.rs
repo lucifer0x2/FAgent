@@ -481,7 +481,7 @@ fn a_state_patches_the_resting_stroke() {
     let error = refused(state(json!({"radius":4})));
     assert_eq!(error.field.as_deref(), Some("props.states.hover.radius"));
     let allowed = error.node.unwrap().allowed_keys.unwrap();
-    assert_eq!(allowed, ["fill", "opacity", "stroke"]);
+    assert_eq!(allowed, ["fill", "opacity", "stroke", "effects"]);
     let error = refused(state(json!({"shadow":[]})));
     assert!(
         error.message.contains("wrap the vector in a frame"),

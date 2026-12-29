@@ -75,6 +75,12 @@ const LOOKS: &[Look] = &[
         check: |v, _| super::shadow::shadow(v),
         states: true,
     },
+    Look {
+        key: "effects",
+        resolve: |r, v, _| r.resolve_effects(v),
+        check: super::effects::effects,
+        states: true,
+    },
 ];
 
 /// The row of `key`, when it is about paint alone.

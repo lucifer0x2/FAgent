@@ -68,6 +68,31 @@ fn a_state_fill_that_canvas_does_not_know_goes_over_a_transparent_one() {
 }
 
 #[test]
+fn state_effects_replace_the_resting_ones() {
+    let resting = json!([{"type":"blur","radius":4.0}]);
+    let run = |kind: &str, state: Value| {
+        let mut scene = json!({"diagnostics":[],"nodes":[{"id":"a","effects":resting}]});
+        if kind == "vector" {
+            scene["nodes"][0]["vector"] = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}]});
+        }
+        let states = json!({"hover":state});
+        let input = json!({"state":"hover","nodes":[{"id":"a","props":{"states":states}}]});
+        apply(&mut scene, &input);
+        scene["nodes"][0].get("effects").cloned()
+    };
+    for kind in ["rectangle", "vector"] {
+        assert_eq!(run(kind, json!({"opacity":0.5})), Some(resting.clone()));
+        let more = json!([{"type":"backdrop-blur","radius":0},{"type":"blur","radius":9}]);
+        let shown = json!([{"type":"blur","radius":9.0}]);
+        assert_eq!(run(kind, json!({"effects":more})), Some(shown), "{kind}");
+        assert_eq!(run(kind, json!({"effects":[]})), None, "{kind}");
+        // Validation refuses it; the resting one stays.
+        let bad = json!([{"type":"blur"}]);
+        assert_eq!(run(kind, json!({"effects":bad})), Some(resting.clone()));
+    }
+}
+
+#[test]
 fn state_shadow_replaces_resting_layers_with_normalized_defaults() {
     let node = run(
         json!({"shadow":[{"y":8,"color":"#000"},{"inset":true,"spread":2,"color":"#fff"}]}),

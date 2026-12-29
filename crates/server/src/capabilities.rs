@@ -92,6 +92,7 @@ fn facts(key: &str) -> Value {
         "links" => ("metadata", "supported", "metadata"),
         "animations" => ("resting", "supported", "resting"),
         "states" => ("supported", "supported", "supported"),
+        "effects" => ("supported", "supported", "diagnostic"),
         "stroke" | "shadow" => ("supported", "supported", "diagnostic"),
         "text" => ("supported", "supported", "diagnostic"),
         // Chromium-backend exports clip with TEXT_ELLIPSIS_UNAVAILABLE.
@@ -206,6 +207,8 @@ mod tests {
             .unwrap()
             .contains("overrideKeys"));
         assert_eq!(facts("states")["svg"], "supported");
+        // Its code is where the property is explained.
+        assert_eq!(facts("effects")["svg"], "diagnostic");
         let svg_export = [
             include_str!("jobs/export_svg.rs"),
             include_str!("jobs/undrawn.rs"),

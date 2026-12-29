@@ -580,6 +580,7 @@ fn authored(key: &str) -> Value {
         "responsive" => json!([{"maxWidth":400,"props":{"width":16}}]),
         "fill" => json!("none"),
         "opacity" => json!(0.5),
+        "effects" => json!([{"type":"blur","radius":6}]),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
         "path" => json!([{"d":"M0 0h5"}, {"d":"M0 5h5","fill":"#f00","opacity":0.4}]),
@@ -642,7 +643,7 @@ fn every_key_of_a_vector_stands_in_one_place() {
         let lines = all.iter().filter(|line| line.0 == part);
         lines.map(|(_, line)| &**line).collect()
     };
-    assert_eq!(part("Layout").last(), Some(&"Fill=None -"));
+    assert!(part("Layout").ends_with(&["Fill=None -", "Layer blur=6 px"]));
     assert_eq!(
         part("Vector"),
         [

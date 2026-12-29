@@ -134,6 +134,7 @@ pub(crate) fn build(
             radius,
             corner_smoothing: p.corner_smoothing.filter(|_| round).unwrap_or(0.0),
             shadow: p.shadow.clone().unwrap_or_default(),
+            effects: crate::model::shown_effects(p.effects.as_deref().unwrap_or_default()),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,

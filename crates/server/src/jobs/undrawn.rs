@@ -12,6 +12,10 @@ const SVG: &[Omission] = &[
     ("SVG_PAINT_APPROXIMATED", |n| {
         fills(n).any(|fill| fill["type"] == "conic")
     }),
+    ("SVG_EFFECT_NOT_EXPORTED", |n| {
+        let mut effects = n["effects"].as_array().into_iter().flatten();
+        effects.any(|effect| effect["type"] != "blur")
+    }),
 ];
 
 fn fills(node: &Value) -> impl Iterator<Item = &Value> {
@@ -54,5 +58,10 @@ mod tests {
         assert!(by_svg(&filled("conic")).eq(["SVG_PAINT_APPROXIMATED"]));
         let icon = json!({"nodes":[{"fill":"transparent","vector":{"fill":{"type":"conic"}}}]});
         assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
+        let effects = |kind: &str| {
+            let scene = json!({"nodes":[{"effects":[{"type":kind,"radius":4}]}]});
+            by_svg(&scene).count()
+        };
+        assert_eq!((effects("blur"), effects("backdrop-blur")), (0, 1));
     }
 }

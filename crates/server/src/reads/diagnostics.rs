@@ -39,6 +39,52 @@ pub(super) fn for_scope(nodes: &[(&Node, usize)]) -> Value {
     }])
 }
 
+/// Boxes named by one diagnostic.
+const LISTED: usize = 20;
+
+/// `EFFECT_HIDDEN` for the boxes of the scope whose own fill hides what an effect shows behind them.
+/// `resolved` finds a node with literals in the place of its tokens and styles.
+pub(super) fn hidden_effects<'a>(
+    nodes: &[(&Node, usize)],
+    resolved: impl Fn(&str) -> Option<&'a Node>,
+) -> Option<Value> {
+    let hides = |node: &Node| {
+        let effects = node.props["effects"].as_array();
+        let mut effects = effects.into_iter().flatten();
+        effects.any(|effect| {
+            let spec = effect["type"]
+                .as_str()
+                .and_then(fagent_storage::effect_spec);
+            spec.is_some_and(|spec| spec.boxes) && effect["radius"].as_f64() != Some(0.0)
+        }) && is_opaque(&node.props["fill"])
+    };
+    let nodes = nodes.iter().filter_map(|(node, _)| resolved(&node.id));
+    let ids: Vec<&str> = nodes
+        .filter(|node| hides(node))
+        .map(|node| node.id.as_str())
+        .collect();
+    (!ids.is_empty()).then(|| {
+        json!({"code":"EFFECT_HIDDEN","count":ids.len(),"nodeIds":ids[..ids.len().min(LISTED)],
+            "message":"The opaque fill of these boxes hides their backdrop effect. Give the fill some transparency, such as #ffffffb3."})
+    })
+}
+
+/// Whether nothing shows through a resolved `fill`.
+fn is_opaque(fill: &Value) -> bool {
+    let color = |color: &Value| {
+        let hex = color.as_str().and_then(|color| color.strip_prefix('#'));
+        hex.is_some_and(|hex| match hex.len() {
+            4 => hex.ends_with(['f', 'F']),
+            8 => hex[6..].eq_ignore_ascii_case("ff"),
+            length => length == 3 || length == 6,
+        })
+    };
+    match fill["stops"].as_array() {
+        Some(stops) => !stops.is_empty() && stops.iter().all(|stop| color(&stop[1])),
+        None => color(fill),
+    }
+}
+
 fn stack(layout: &Value) -> bool {
     matches!(layout["mode"].as_str(), Some("row" | "column"))
 }
@@ -56,4 +102,38 @@ pub(super) fn unchanged(nodes: &[(&Node, usize)]) -> Value {
         "authoredSize":{"width":frame.props["width"],"height":frame.props["height"]},
         "message":message
     }])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backdrop_under_an_opaque_fill_is_named() {
+        let node = |id: &str, fill: Value, kind: &str, radius: f64| -> Node {
+            let effects = json!([{"type":kind,"radius":radius}]);
+            serde_json::from_value(
+                json!({"id":id,"parentId":"f","kind":"rectangle","sortKey":0,
+                "props":{"fill":fill,"effects":effects}}),
+            )
+            .unwrap()
+        };
+        let fade = |end: &str| json!({"type":"linear","stops":[[0,"#fff"],[1,end]]});
+        let nodes = [
+            node("solid", json!("#ffffff"), "backdrop-blur", 8.0),
+            node("full", json!("#FFFFFFFF"), "backdrop-blur", 8.0),
+            node("fade", fade("#000"), "backdrop-blur", 8.0),
+            node("glass", json!("#ffffffb3"), "backdrop-blur", 8.0),
+            node("clear", fade("#0000"), "backdrop-blur", 8.0),
+            node("none", Value::Null, "backdrop-blur", 8.0),
+            node("layer", json!("#ffffff"), "blur", 8.0),
+            node("off", json!("#ffffff"), "backdrop-blur", 0.0),
+        ];
+        let scope: Vec<(&Node, usize)> = nodes.iter().map(|n| (n, 1)).collect();
+        let find = |id: &str| nodes.iter().find(|n| n.id == id);
+        let found = hidden_effects(&scope, find).unwrap();
+        assert_eq!(found["code"], "EFFECT_HIDDEN");
+        assert_eq!(found["nodeIds"], json!(["solid", "full", "fade"]));
+        assert!(hidden_effects(&scope[3..], find).is_none());
+    }
 }

@@ -132,6 +132,7 @@ impl SceneEngine {
             "diagnostics": serde_json::to_value(&scene.diagnostics)?,
         });
         scene_diagnostics::append(&mut light, &intentional);
+        scene_diagnostics::report_effects(&mut light);
         let diagnostics = match light["diagnostics"].take() {
             serde_json::Value::Array(items) => items,
             _ => Vec::new(),
@@ -164,6 +165,7 @@ impl SceneEngine {
         };
         let mut scene = serde_json::to_value(self.compute_input(input)?)?;
         scene_diagnostics::append(&mut scene, &intentional);
+        scene_diagnostics::report_effects(&mut scene);
         // The page draws this one with Canvas2D; the Vello engine takes the typed scene.
         scene_diagnostics::report_canvas(&mut scene);
         Ok(serde_json::to_string(&scene)?)

@@ -8,6 +8,7 @@ mod crop;
 pub mod delta;
 mod duplicate;
 mod easing;
+mod effects;
 mod font_face;
 mod font_references;
 mod index;

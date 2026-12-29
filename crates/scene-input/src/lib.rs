@@ -3,6 +3,7 @@
 mod animation_catalog;
 pub mod bench_phase;
 mod content_key;
+mod effect_catalog;
 mod error;
 mod export_settings;
 mod image_fit;
@@ -27,6 +28,7 @@ mod viewport;
 
 pub use animation_catalog::{AnimationKey, ANIMATED_PROPS, ANIMATION_KEYS, KEYFRAME_KEYS};
 pub use content_key::{frame_content_bases, frame_content_basis, CONTENT_BASIS_VERSION};
+pub use effect_catalog::{effect_spec, EffectSpec, EFFECTS};
 pub use error::{NodeErrorContext, Result, StorageError, MAX_FAILURES};
 pub use export_settings::{
     check_export_settings, export_format, export_suffix, EXPORT_FORMATS, MAX_EXPORT_SETTINGS,

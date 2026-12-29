@@ -133,6 +133,7 @@ fn prepare(computed: &mut Value, work: &Work) {
     computed["scene"]["provenance"]["sourceSceneKey"] = json!(work.key);
     super::states::apply(&mut computed["scene"], &work.input);
     crate::text_diagnostics::append(&mut computed["scene"], &work.text_overflow_intent);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut computed["scene"]);
 }
 
 async fn run_native(

@@ -278,3 +278,21 @@ fn writes_the_files_of_the_parity_run() {
         std::fs::write(path.with_file_name(format!("{name}.svg")), svg.markup).unwrap();
     }
 }
+
+/// Its file has the units of the view box, in which the blur is another length.
+#[test]
+fn a_blurred_vector_alone_blurs_as_far_as_in_its_frame() {
+    let mut icon = vector(None, [10.0, 10.0, 96.0, 48.0], json!({"fill": "#111827"}));
+    icon["effects"] = json!([{"type": "blur", "radius": 4}]);
+    let file = markup(vec![icon.clone()], false);
+    let doc = roxmltree::Document::parse(&file).unwrap();
+    let tag = |name: &str| doc.descendants().find(|n| n.has_tag_name(name)).unwrap();
+    // 24 units are 48 px high; the box is twice as wide as the view box, which is in its middle.
+    assert_eq!(tag("feGaussianBlur").attribute("stdDeviation"), Some("2"));
+    let area = ["x", "y", "width", "height"].map(|side| tag("filter").attribute(side).unwrap());
+    assert_eq!(area, ["-18.5", "-6.5", "61", "37"]);
+    let used = format!("url(#{})", tag("filter").attribute("id").unwrap());
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("filter") == Some(&*used)));
+}

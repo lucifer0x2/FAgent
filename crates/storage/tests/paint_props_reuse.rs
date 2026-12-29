@@ -76,7 +76,11 @@ fn state_paint_and_state_shadow_are_validated_with_state_paths() {
     let allowed = e.node.as_ref().and_then(|c| c.allowed_keys.clone());
     assert_eq!(
         allowed,
-        Some(vec!["fill".into(), "opacity".into(), "radius".into()])
+        Some(
+            ["fill", "opacity", "radius", "effects"]
+                .map(String::from)
+                .to_vec()
+        )
     );
     assert!(
         e.message.contains("requires a frame") && e.message.contains("wrap text in a frame"),

@@ -244,6 +244,7 @@ fn screen(image: &str) -> Vec<Value> {
             "main",
             json!({"name":"Panel","theme":"night","width":"fill","height":200,"maxHeight":400,"fill":{"tokenId":"ink"},"opacity":{"tokenId":"half"},
             "stroke":{"color":["#111","#222","#333",{"tokenId":"brand"}],"width":[1,2,1,2]},
+            "effects":[{"type":"backdrop-blur","radius":{"tokenId":"tight"}},{"type":"blur","radius":0.5}],
             "shadow":[{"y":8,"blur":24,"color":"#00000033"},{"inset":true,"spread":1,"color":{"tokenId":"brand"}}]}),
         ),
         node(

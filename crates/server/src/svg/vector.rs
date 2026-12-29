@@ -8,12 +8,34 @@ use crate::error::Result;
 use fagent_layout::{
     FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
 };
-use fagent_vector::kurbo::{Affine, Rect};
+use fagent_vector::kurbo::{Affine, Point, Rect};
 use std::fmt::Write;
 
 /// The `viewBox` attribute of a file that is only this vector.
 pub(super) fn view_box(vector: &SceneVector) -> String {
     vector.view_box.map(|v| exact(short(v))).join(" ")
+}
+
+/// `bounds`, those of its node, in the units of its view box, and how many of these are one px.
+pub(super) fn in_its_units(vector: &SceneVector, bounds: Bounds) -> Option<(Bounds, f64)> {
+    let Bounds {
+        x,
+        y,
+        width,
+        height,
+    } = bounds;
+    let at = vector
+        .view()?
+        .place(Rect::new(x, y, x + width, y + height))?;
+    let unit = 1.0 / at.as_coeffs()[0];
+    let origin = at.inverse() * Point::new(x, y);
+    let bounds = Bounds {
+        x: origin.x,
+        y: origin.y,
+        width: width * unit,
+        height: height * unit,
+    };
+    Some((bounds, unit))
 }
 
 /// The digits that make it this `f32`, not those of the `f64` next to it.

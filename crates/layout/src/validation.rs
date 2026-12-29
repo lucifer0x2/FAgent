@@ -57,6 +57,10 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         }) {
             return Err(err("Invalid box shadow"));
         }
+        let effects = p.effects.as_deref().unwrap_or_default();
+        if !effects.is_empty() && (n.kind == "page" || !valid_effects(effects, &n.kind)) {
+            return Err(err("Invalid effects"));
+        }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {
             match d {

@@ -1,10 +1,14 @@
 use serde::{Deserialize, Serialize};
+mod effects;
 mod layout;
 mod paint;
 mod shadow;
 mod stroke;
 mod text;
 mod vector;
+pub use effects::{
+    Effect, MAX_BACKDROPS, MAX_BLUR, backdrops_beyond_limit, shown_effects, valid_effects,
+};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use paint::{Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
 pub use shadow::Shadow;
@@ -105,6 +109,8 @@ pub struct Props {
     #[serde(default, skip_serializing_if = "none_or_zero")]
     pub corner_smoothing: Option<f32>,
     pub shadow: Option<Vec<Shadow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<Effect>>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeProp>,
@@ -193,6 +199,10 @@ pub struct SceneNode {
     pub corner_smoothing: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
+    /// Effects on the node and on what is behind it, as authored (Vello and the HTML preview; SVG
+    /// the layer blur). Omitted when none shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,

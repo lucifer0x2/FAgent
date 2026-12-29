@@ -129,7 +129,11 @@ mod tests {
         for node in scene["nodes"].as_array_mut().unwrap() {
             let id = node["id"].as_str().unwrap();
             if ["hidden", "under", "bar", "box"].contains(&id) {
+                node["kind"] = json!("rectangle");
                 node["extraFills"] = json!([{"type":"conic"}]);
+            } else if id == "search" {
+                // A vector is missing with its blur.
+                node["effects"] = json!([{"type":"blur","radius":4}]);
             }
         }
         let start = "CANVAS_NOT_DRAWN node=";

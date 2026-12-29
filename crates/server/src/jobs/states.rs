@@ -83,6 +83,17 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                     // Validation should have caught it; never let a bad list erase the resting one.
                     None => invalid_shadow = true,
                 }
+            } else if key == "effects" {
+                // As a shadow's. Validation rejects a value that does not read.
+                let effects = Vec::<fagent_layout::Effect>::deserialize(value);
+                let shown = effects.map(|effects| fagent_layout::shown_effects(&effects));
+                match shown {
+                    Ok(shown) if shown.is_empty() => {
+                        node.as_object_mut().unwrap().remove(key);
+                    }
+                    Ok(shown) => node[key] = json!(shown),
+                    Err(_) => {}
+                }
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
             } else if key == "fill" && value.is_object() {

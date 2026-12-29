@@ -8,10 +8,11 @@ use serde_json::{json, Value};
 const CANVAS: &[(&str, &str)] = &[
     ("extraFills", "fill"),
     ("cornerSmoothing", "cornerSmoothing"),
+    ("effects", "effects"),
 ];
 
 /// Nodes named per property; the diagnostic counts them all.
-const LISTED: usize = 20;
+pub(super) const LISTED: usize = 20;
 
 pub const CANVAS_NOT_DRAWN: &str = "CANVAS_NOT_DRAWN";
 
@@ -20,7 +21,9 @@ pub const CANVAS_NOT_DRAWN: &str = "CANVAS_NOT_DRAWN";
 pub fn left_out_by_canvas(scene: &Value) -> impl Iterator<Item = (&'static str, Vec<&Value>)> {
     CANVAS.iter().filter_map(|(field, property)| {
         let nodes = scene["nodes"].as_array().into_iter().flatten();
-        let ids = nodes.filter(|n| n["hidden"] != true && n.get(field).is_some());
+        // Of a vector it draws nothing at all, which has a code of its own.
+        let ids = nodes.filter(|n| n["hidden"] != true && n["kind"] != "vector");
+        let ids = ids.filter(|n| n.get(field).is_some());
         let ids: Vec<&Value> = ids.map(|n| &n["id"]).collect();
         (!ids.is_empty()).then_some((*property, ids))
     })
@@ -65,6 +68,15 @@ mod tests {
         report_canvas(&mut scene);
         let expected = json!({"code":"CANVAS_NOT_DRAWN","property":"cornerSmoothing","count":1,
             "nodeIds":["e"]});
+        assert_eq!(scene["diagnostics"], json!([expected]));
+
+        let effects = json!([{"type":"blur","radius":4}]);
+        scene["nodes"] = json!([{"id":"e","effects":effects},
+            {"id":"v","kind":"vector","effects":effects}]);
+        scene["diagnostics"] = json!([]);
+        report_canvas(&mut scene);
+        let expected =
+            json!({"code":"CANVAS_NOT_DRAWN","property":"effects","count":1,"nodeIds":["e"]});
         assert_eq!(scene["diagnostics"], json!([expected]));
     }
 }

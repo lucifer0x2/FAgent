@@ -2,7 +2,7 @@
  * CSS declarations (kebab-case) for the paint of one scene node, shared by the DOM builder
  * (resting inline styles) and the state stylesheet (overrides). Pure.
  */
-import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import type { Effect, Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
@@ -21,9 +21,18 @@ export function applyDeclarations(
     element.style.setProperty(key, value);
 }
 
-/** Declarations of the node element: group opacity (CSS composites it like the renderer). */
+/** The CSS filter of the node's effect of `type`. */
+function blurCSS(node: SceneNode, type: Effect["type"]) {
+  const radius = node.effects?.find((effect) => effect.type === type)?.radius;
+  return radius ? `blur(${px(radius)})` : "none";
+}
+
+/**
+ * Declarations of the node element: group opacity and the layer blur (CSS composites them like the
+ * renderer).
+ */
 export function nodeDeclarations(node: SceneNode): Declarations {
-  return { opacity: String(node.opacity ?? 1) };
+  return { opacity: String(node.opacity ?? 1), filter: blurCSS(node, "blur") };
 }
 
 /** Declarations of the paint box: fill (background, or text colour) and corner radius. */
@@ -34,7 +43,8 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
     : { ...backgroundDeclarations([fill, ...(node.extraFills ?? [])], node.bounds, image),
       "border-radius": corners(node.radius).map(px).join(" "),
       ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
-      "box-shadow": shadowCSS(node, false) };
+      "box-shadow": shadowCSS(node, false),
+      "backdrop-filter": blurCSS(node, "backdrop-blur") };
 }
 function shadowCSS(n: SceneNode,inset: boolean) {
   return n.shadow?.filter(s=>s.inset === inset).map(s=>`${inset ? "inset " : ""}${px(s.x)} ${px(s.y)} ${px(s.blur)} ${px(s.spread)} ${s.color}`).join(",") || "none";

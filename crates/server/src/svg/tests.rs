@@ -434,3 +434,63 @@ fn smoothed_corners_are_a_path_for_fills_clips_and_images() {
         "its fill and its clip: {markup}"
     );
 }
+
+/// A layer blur is one filter around everything in the node; the picture's edge does not cut it.
+#[test]
+fn a_blurred_layer_is_a_group_with_a_filter() {
+    let blurred = |radius: f64, opacity: f64| {
+        let effects = json!([{"type":"backdrop-blur","radius":9},{"type":"blur","radius":radius}]);
+        let look = json!({"fill":"#ffffff","effects":effects,"opacity":opacity});
+        let vector = json!({"viewBox":[0,0,24,24],"fill":"#123456","parts":[{"d":"M0 0h24v24z"}]});
+        let scene = json!({"provenance":{"viewport":{"width":120,"height":80}},"fonts":[],
+        "assets":[],"nodes":[
+            node("frame", None, "frame", [0.0, 0.0, 120.0, 80.0], json!({"fill":"#3d6bd9"})),
+            node("card", Some("frame"), "frame", [10.0, 10.0, 60.0, 40.0], look),
+            node("dot", Some("card"), "rectangle", [12.0, 12.0, 9.0, 9.0], json!({"fill":"#ff0000"})),
+            node("icon", Some("frame"), "vector", [80.0, 10.0, 24.0, 24.0], json!({"vector":vector,
+                "effects":[{"type":"blur","radius":radius}]})),
+        ]});
+        scene_to_svg(&scene, &HashMap::new(), true).unwrap().markup
+    };
+    let markup = blurred(2.5, 0.5);
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let filters = named(&doc, "filter");
+    assert_eq!(filters.len(), 2);
+    let area = ["x", "y", "width", "height"].map(|side| filters[0].attribute(side).unwrap());
+    assert_eq!(
+        area,
+        ["-8.5", "-8.5", "137", "97"],
+        "3 deviations around the picture"
+    );
+    let blur = filters[0].first_element_child().unwrap();
+    assert_eq!(blur.attribute("stdDeviation"), Some("2.5"));
+    let find = |id: &str| {
+        doc.descendants()
+            .find(|n| n.attribute("id") == Some(id))
+            .unwrap()
+    };
+    for (id, filter, opacity, shapes) in [
+        ("card", filters[0], Some("0.5"), 2),
+        ("icon", filters[1], None, 1),
+    ] {
+        let group = find(id)
+            .children()
+            .find(|n| n.has_attribute("filter"))
+            .unwrap();
+        let named = format!("url(#{})", filter.attribute("id").unwrap());
+        assert_eq!(group.attribute("filter"), Some(&*named), "{id}");
+        assert_eq!(
+            group.attribute("opacity"),
+            opacity,
+            "{id}: the filter comes first"
+        );
+        let shape = |n: &roxmltree::Node<'_, '_>| n.has_tag_name("rect") || n.has_tag_name("path");
+        let inside = group.descendants().filter(shape);
+        assert_eq!(inside.count(), shapes, "{id}");
+    }
+    let plain = blurred(0.0, 1.0);
+    assert!(
+        !plain.contains("filter") && !plain.contains("<g opacity"),
+        "{plain}"
+    );
+}
