@@ -41,6 +41,13 @@ Append-only. Rules for entries:
 - Result: boxes and computed blurs without strips, upstream's fix for vanishing paths in a vendored `vello_common`, a depth texture without memory ([`docs/DESKTOP.md`](../DESKTOP.md), [`vendor/README.md`](../../vendor/README.md)).
 - Open: the memoryless depth was drawn on an M3 Pro only; 120 Hz on an idle M5.
 
+### Task 65 (visual effects) — 2026-12-29
+
+- Assignment (user): build the effects of `docs/research/figma-effects-list.md` with subagents on `feat/effects`; corner smoothing first when they asked for it by name. The lead reviews, reruns the tests and merges.
+- Wave 1 is merged: paint kinds and image fills, corner smoothing, blur and backdrop blur, paints, outlines and shadows of text, painted strokes. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
+- Open: nothing was tried in a real desktop window, in Safari or in Firefox; `npm --prefix web run test:preview` fails at its last step, also on `main`.
+
 ### Plans waiting for the user — 2026-12-29
 
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
