@@ -47,10 +47,14 @@ impl Dashes {
     }
 
     /// `offset` in the first period. One at the end of a dash or a gap, give or take what rounding
-    /// makes of it, is in the next one: a dash of no length would still have its caps.
+    /// makes of it, is in the next one: a dash of no length would still have its caps. None at all is
+    /// where the first dash begins, however short that is.
     fn within(&self, offset: f64) -> f64 {
         let period = self.period();
         let offset = offset.rem_euclid(period);
+        if offset == 0.0 {
+            return 0.0;
+        }
         let mut end = 0.0;
         for length in self.lengths() {
             end += length;
@@ -136,6 +140,18 @@ mod tests {
         for offset in [8.0, 8.0 - 1e-9, 12.0 - 1e-9, 24.0] {
             let whole = if offset < 9.0 { 1.0 } else { 6.0 };
             assert!((at(offset).first() - whole).abs() < 1e-6, "{offset}");
+        }
+    }
+
+    /// A dot, which is a dash that round caps make, is shorter than what rounding may take.
+    #[test]
+    fn a_line_that_begins_with_a_dot_has_it() {
+        for lengths in [[0.01, 10_000.0], [1e-5, 12.0], [1e-7, 1.0]] {
+            for offset in [0.0, -0.0] {
+                let dashes = Dashes::new(&lengths, offset).unwrap();
+                assert_eq!(dashes.offset(), 0.0, "{lengths:?}");
+                assert_eq!(dashes.first(), lengths[0], "{lengths:?}");
+            }
         }
     }
 
