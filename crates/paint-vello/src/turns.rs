@@ -117,3 +117,28 @@ pub(crate) fn inward(turn: Affine, r: Rect) -> Rect {
 fn is_empty(r: Rect) -> bool {
     !(r.width() > 0.0 && r.height() > 0.0)
 }
+
+/// By node, from its own space to every place in the root frame where it is painted. Parents come before what is in
+/// them. Empty when nothing is turned or repeated.
+#[cfg(feature = "export")]
+pub(crate) fn ways(nodes: &[SceneNode]) -> Vec<Vec<Affine>> {
+    let turns = Turns::new(nodes);
+    if turns.is_empty() {
+        return Vec::new();
+    }
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    let mut all: Vec<Vec<Affine>> = Vec::with_capacity(nodes.len());
+    for (i, n) in nodes.iter().enumerate() {
+        let parent = n.parent_id.as_deref().and_then(|id| index.get(id));
+        let around = parent.map_or([Affine::IDENTITY].as_slice(), |&parent| &all[parent]);
+        let turn = turns.of(i).unwrap_or_default();
+        let places = turns.places(i).unwrap_or(&[Affine::IDENTITY]);
+        let each = |way: &Affine| {
+            let own = *way * turn;
+            places.iter().map(move |place| own * *place)
+        };
+        all.push(around.iter().flat_map(each).collect());
+        index.insert(&n.id, i);
+    }
+    all
+}

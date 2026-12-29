@@ -363,8 +363,8 @@ strokes of boxes and draw those of vectors.
 refused with the name that is meant.
 
 - A node is put as one picture on what its **group** painted before it. Groups are the root frame, on which a
-  mode has no effect, nodes with a mode of their own, a `mask`, `opacity` below 1 or an effect on the layer, and what is
-  seen through a sibling. A frame that only
+  mode has no effect, nodes with a mode of their own, a `mask`, `opacity` below 1 or an effect on the layer, turned and
+  repeated ones, and what is seen through a sibling. A frame that only
   clips is none, whatever its fill. `normal` is the same as no mode.
 - A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
   that through.
@@ -416,6 +416,31 @@ refused with the name that is meant.
 - Scenes have `mask` as a paint and `isMask` as `"alpha"` or `"luminance"`, only where they do something and never `isMask` on the
   root. SVG files have both as `<mask>`. Canvas2D draws the mask like any node and all of its siblings, and says
   `CANVAS_NOT_DRAWN`.
+
+### Turns and copies
+
+`rotate`, `flip` and `repeat` (Task 65) on any node but a page and what stands on one, also on instances and as overrides;
+interaction states take none of them. All three are paint alone: layout, `bounds`, `hug`, `fill` and what is beside the
+node are those of the upright node, once.
+
+- **`rotate`**: -360..360 degrees clockwise about the middle of the box, or a number token. **`flip`**: `"x"` (left and right
+  change places), `"y"`, `"xy"`; `"none"` takes away that of a component. A node is mirrored first and then turned, as by
+  CSS `scale` and `rotate`, with everything in it: children, clip, shadows, mask and effects. A keyframe's `rotate` adds to it.
+- **`repeat`** of a frame or group: `{type:"linear", count, offset:[x,y]}` paints it `count` times (2..100, itself
+  included), each `offset` px (-10000..10000, or dimension tokens) further than the one before; `{type:"radial", count,
+  center?, angle?}` turns each by `angle` degrees more (number token; 360 / `count` without it) about `center`, in parts of the box
+  (`[0.5,0.5]`). It is one value: an override and a merge write replace it, `"none"` takes it away. All copies are one
+  picture for the `rotate`, `mask`, `effects`, `opacity` and `blendMode` of the node. They are no nodes: they have no IDs,
+  take no space and are not hit.
+- **Limits.** The repeats of a root frame, components and overrides included, paint at most 2,000 nodes more than it has: each node in
+  a repeated one counts, times the repeats around it. A commit that would paint more is refused at `repeat`, and so is one
+  with an effect on what is behind a box (`backdrop-blur`) in a repeated node: there is something else behind every copy.
+- **Groups.** What blends in a turned or repeated node ends there, as in CSS. A `backdrop-blur` in or on a turned
+  node still shows what is behind that, wherever its root frame has it.
+- A pattern repeats the upright node, and an export of a node has it upright and once: whoever places it turns it.
+- Scenes have the three only where they do something, and never on the root. `bounds` in a scene, also of what is in a
+  turned node, are those of layout; the engine's `NodeBounds` has the corners as they are seen (`quad`) beside them. SVG files have them as `transform` and
+  `<use>`. Canvas2D draws every node upright and once, hits it there and says `CANVAS_NOT_DRAWN`.
 
 ### Adjusted images
 

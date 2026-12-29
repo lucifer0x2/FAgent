@@ -121,11 +121,15 @@ title bar.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
-- **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
+- **Turns and copies**: under Layout are `Rotation`, `Flip` and `Repeat` with its step. "Computed bounds" are those of layout, the
+  upright box; a turned node has the place of the box around what is seen of it below them.
+- **The selection outline** is a plain rectangle on the node's edge, as in the web viewer; that of a turned node, or of one in a
+  turned node, is turned (`tab::Shape::quad`). A click finds a node where it is seen; copies of a repeated node are not hit.
 - **Size and place of the selected node** are written on the board (`src/ui/canvas/overlay.rs`; the
   geometry is in `measure.rs`, the free places in `room.rs`): a badge `W × H`, and dashed lines to
   the top and left edges of its root frame with the distances. The numbers are X, Y, W and H of the
-  inspector's "Computed bounds", measured from the root frame. "Position" under "Layout" is what was
+  inspector's "Computed bounds", measured from the root frame; for a turned node the lines go to the box around it, whose
+  distances they have, while the badge has the size it was given. "Position" under "Layout" is what was
   authored: it counts from the parent, and a parent that stacks its children ignores it. A line
   under 0.5 px is left out, a node that sticks out has a negative number, and a root frame has only
   the badge. All labels stay between the cards and off each other and the frame names. A distance

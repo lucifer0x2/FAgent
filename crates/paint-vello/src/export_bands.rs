@@ -7,6 +7,7 @@
 //! a few levels. So a band grows until every blurred shadow reaching its kept rows lies inside
 //! it whole (exactly as in one pass), up to [`Bands::span`]; past that it falls back to an
 //! overlap of the widest blur's visible reach.
+use crate::turns;
 use crate::vector::Vectors;
 use crate::{direct, geometry};
 use fagent_layout::{SceneNode, Shadow};
@@ -114,7 +115,7 @@ impl Plan {
 /// viewport culling assumes) of any shadow at `scale`, plus a strip, in whole strips.
 pub(super) fn shadow_pad(scene: &PaintScene, scale: f64) -> u32 {
     let blur = blurred(scene, None)
-        .map(|(_, s)| s.blur)
+        .map(|(_, _, s)| s.blur)
         .fold(0.0_f32, f32::max);
     ((1.5 * f64::from(blur) * scale).ceil() as u32 + STRIP).next_multiple_of(STRIP)
 }
@@ -138,7 +139,8 @@ pub(super) fn band_rows(width: u32, bands: Bands, pad: u32) -> Option<u32> {
 
 /// Device rows a node's blurred shadows can draw into, over-estimated: the shape moved by
 /// its offset and spread, an inset ring grown by 3 sigma + 1, the filter's own 3 sigma
-/// padding and tile rounding (the same reach as `shadow.rs` and vello's `blur_radius`).
+/// padding and tile rounding (the same reach as `shadow.rs` and vello's `blur_radius`), wherever the node is
+/// painted.
 fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
     let grow = 2.0 * f64::from(STRIP);
     let casts = |n: &SceneNode| n.vector.is_some() && !n.cast_shadows().is_empty();
@@ -146,14 +148,20 @@ fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
         true => Vectors::new(&scene.nodes),
         false => Vectors::default(),
     };
+    let ways = turns::ways(&scene.nodes);
     blurred(scene, Some(&vectors))
-        .map(|(of, s)| {
+        .flat_map(|(i, of, s)| {
             let offset = s.x.abs().max(s.y.abs()) + s.spread.abs();
             let reach = f64::from(offset) + 3.0 * f64::from(s.blur) + 1.0;
-            (
-                (of.y0 - reach) * scale - grow,
-                (of.y1 + reach) * scale + grow,
-            )
+            let all = of.inflate(reach, reach);
+            let rows = move |r: Rect| (r.y0 * scale - grow, r.y1 * scale + grow);
+            let ways = ways.get(i).map(Vec::as_slice).unwrap_or_default();
+            let upright = ways.is_empty().then(|| rows(all));
+            let turned = ways
+                .iter()
+                .map(move |way| rows(way.transform_rect_bbox(all)));
+            // Few of them, so a list for each does no harm.
+            upright.into_iter().chain(turned).collect::<Vec<_>>()
         })
         .collect()
 }
@@ -162,19 +170,19 @@ fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
 /// `hidden` covers hidden ancestors too) nor when the shadow's source rectangle is empty (an
 /// outer one grown by its spread, an inner one shrunk by it, over-estimated from the bounds). With
 /// what casts them: the box, where the glyphs of a text are, or the ink of a vector, which is
-/// somewhere without `vectors`.
+/// somewhere without `vectors`; before them the place of the node in the scene.
 fn blurred<'a>(
     scene: &'a PaintScene,
     vectors: Option<&'a Vectors>,
-) -> impl Iterator<Item = (Rect, &'a Shadow)> {
+) -> impl Iterator<Item = (usize, Rect, &'a Shadow)> {
     let shown = || scene.nodes.iter().enumerate().filter(|(_, n)| !n.hidden);
-    let boxes = (shown().map(|(_, n)| n))
-        .flat_map(|n| n.shadow.iter().map(move |s| (n, s)))
-        .filter(|(n, s)| {
+    let boxes = shown()
+        .flat_map(|(i, n)| n.shadow.iter().map(move |s| (i, n, s)))
+        .filter(|(_, n, s)| {
             let spread = if s.inset { -s.spread } else { s.spread };
             n.bounds.width + 2.0 * spread > 0.0 && n.bounds.height + 2.0 * spread > 0.0
         })
-        .map(|(n, s)| (geometry::rect(&n.bounds), s));
+        .map(|(i, n, s)| (i, geometry::rect(&n.bounds), s));
     let cast = shown().flat_map(move |(i, n)| {
         let ink = match (&n.vector, vectors) {
             (None, _) => Some(direct::room(n)),
@@ -182,7 +190,7 @@ fn blurred<'a>(
             (Some(_), Some(vectors)) => vectors.ink(i),
         };
         let shadows = n.cast_shadows().iter();
-        shadows.filter_map(move |s| Some((ink?, s)))
+        shadows.filter_map(move |s| Some((i, ink?, s)))
     });
-    boxes.chain(cast).filter(|(_, s)| s.blur > 0.0)
+    boxes.chain(cast).filter(|(_, _, s)| s.blur > 0.0)
 }

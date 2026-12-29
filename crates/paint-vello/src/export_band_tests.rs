@@ -890,3 +890,51 @@ fn large_export_of_64_mpx_finishes_inside_the_job_timeout() {
         assert!(elapsed.as_secs() < 45, "{elapsed:?}");
     });
 }
+
+/// Turned and repeated cards with shadows, blurs and what is behind them, over every seam. A shadow that a card
+/// casts to its side is above it or below when the card is turned.
+#[test]
+fn turned_nodes_are_the_same_in_bands_and_in_one_pass() {
+    let mut nodes = scene(120.0, 300.0)["nodes"].as_array().unwrap().clone();
+    let shadow = json!([{"x":60,"y":0,"blur":16,"color":"#000000c0"}]);
+    let more = [
+        node(
+            "tall",
+            Some("bg"),
+            "frame",
+            [-20.0, 60.0, 160.0, 24.0],
+            json!({"fill":"#ffcc00","rotate":90,"shadow":shadow}),
+        ),
+        node(
+            "word",
+            Some("tall"),
+            "rectangle",
+            [0.0, 66.0, 90.0, 4.0],
+            json!({"fill":"#13182a","rotate":-7,"shadow":shadow}),
+        ),
+        node(
+            "steps",
+            Some("bg"),
+            "frame",
+            [10.0, 30.0, 26.0, 18.0],
+            json!({"fill":"#38c5b0","radius":6,"rotate":4,"shadow":shadow,
+                "repeat":{"type":"linear","count":7,"offset":[3, 37]}}),
+        ),
+        node(
+            "soft",
+            Some("bg"),
+            "rectangle",
+            [40.0, 130.0, 90.0, 30.0],
+            json!({"fill":"#d02080","flip":"x","rotate":70,"effects":[{"type":"blur","radius":3}]}),
+        ),
+        node(
+            "glass",
+            Some("bg"),
+            "frame",
+            [-60.0, 150.0, 240.0, 30.0],
+            json!({"fill":"#ffffff50","rotate":80,"effects":[{"type":"backdrop-blur","radius":5}]}),
+        ),
+    ];
+    nodes.extend(more);
+    same_in_bands(nodes);
+}

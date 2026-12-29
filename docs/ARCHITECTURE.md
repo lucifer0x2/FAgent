@@ -82,6 +82,16 @@ node with one extent, and only who comes to it asks what is seen through it. An 
 second layer. Luminance has no layer in Vello: a single fill is drawn in white with its luminance as alpha, which is
 the same for gradients too, and any other mask is a made picture of 2 pixels per px.
 
+**Turns** (`paint-vello/src/turns.rs`, `encode/turn.rs`). A scene has every node where it is as long as nothing is turned, and
+the painter keeps it so: boxes, paths, colors and pictures of a node and of all that is in it are in the px of its *own*
+space, and the encoder's camera takes the way from there to its parent, and so on up. So whatever paints knows nothing of
+turns; what others ask of a node, its extent and its stand-in, is the box around it in its parent. A turned node is one
+part for the clips around it, a group for blend modes, as in CSS, and for the plans of `direct` drawing, which keep every
+layer in it. The picture of a layer effect is made upright and drawn turned. That of a backdrop is in the space of its node
+too, drawn from its group on with a camera that ends upright at the node, and mirrored at the edges of the root frame where those are. The
+copies of a repeated node are the same calls under other cameras, below its effects and its opacity. Who looks for a node by
+its place (`engine-wasm/src/spaces.rs`: hits, outlines) goes the same way back.
+
 **Adjusted images** (`paint-vello/src/adjust.rs`) are images of their own. Their name is that of the asset with the
 sliders behind it (`fagent_layout::image_key`), the frame's summary lists them under it, and whoever decodes one applies
 them once, before anything else is done with the pixels: exports, covers and boards have the same bytes. An image

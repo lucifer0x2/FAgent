@@ -443,3 +443,53 @@ fn a_turned_node_is_one_part_for_a_plan() {
     assert_eq!(layers(155.0, json!({"fill": "#2456d6", "rotate": 60})), 0);
     assert_eq!(layers(157.0, json!({"fill": "#2456d6", "rotate": 45})), 1);
 }
+
+/// The images whose pixels pictures need are those that show in them, where nodes are seen.
+#[test]
+fn only_images_that_show_in_a_picture_are_copied() {
+    let photo = |id: &str, parent: &str, [x, y]: [f32; 2], look: Value| {
+        let mut own = json!({"assetId": id});
+        own.as_object_mut()
+            .unwrap()
+            .extend(look.as_object().unwrap().clone());
+        node(id, Some(parent), "image", [x, y, 20.0, 20.0], own)
+    };
+    let bar = |angle: f64| {
+        let effects = json!([{"type": "backdrop-blur", "radius": 2}]);
+        let look = json!({"fill": "#ffffff40", "rotate": angle, "effects": effects});
+        let place = [0.0, 90.0, 200.0, 20.0];
+        node("bar", Some("ground"), "rectangle", place, look)
+    };
+    let copied = |nodes: Vec<Value>| {
+        let scene = scene(ground(nodes), 400.0, 300.0);
+        let prepared = Prepared::new(&scene);
+        let mut found = prepared.copied_images(&scene.nodes);
+        found.sort();
+        found.iter().map(|id| id.to_string()).collect::<Vec<_>>()
+    };
+    let photos = || {
+        vec![
+            photo("left", "ground", [10.0, 90.0], json!({})),
+            photo("above", "ground", [90.0, 10.0], json!({})),
+        ]
+    };
+    let with = |angle| copied(photos().into_iter().chain([bar(angle)]).collect());
+    assert_eq!(with(0.0), ["left"]);
+    assert_eq!(with(90.0), ["above"]);
+    // In a turned group the one that is laid out to the left is seen above.
+    let group = |look: Value| {
+        let place = [0.0, 0.0, 200.0, 200.0];
+        let mut nodes = vec![node("group", Some("ground"), "group", place, look)];
+        nodes.extend(photos());
+        nodes[1]["parentId"] = json!("group");
+        nodes[2]["parentId"] = json!("group");
+        nodes.push(bar(0.0));
+        copied(nodes)
+    };
+    assert_eq!(group(json!({})), ["left"]);
+    assert_eq!(group(json!({"rotate": 90})), ["above"]);
+    assert!(group(json!({"rotate": 45})).is_empty());
+    // A copy of it is under the bar.
+    let down = json!({"repeat": {"type": "linear", "count": 2, "offset": [0, 80]}});
+    assert_eq!(group(down), ["above", "left"]);
+}
