@@ -1,6 +1,6 @@
 # Task 63 — Load without the full validation, and survive a broken project
 
-**Status:** Planned on 2026-12-28, no code yet. Start when the user says so.
+**Status:** Phase 1 done on 2026-12-29 (results below). Phase 3 waits for two decisions of the user.
 **Depends on:** the native app ([Task 47](47-native-desktop-app.md), PR #27) with one shared copy of a project (`Storage::latest_view`, `Model::load_view`).
 **Order:** 1 → 2 → 3, one commit series each. Phase 1 is independent and brings the memory and the time. Phase 3 has to be done before the node kind `vector` ([Task 61](61-vector-node.md) on its own branch) is released.
 **Owned scope:** `crates/node-memory/src/{engine,state}`, `crates/storage/src/{memory,backend,migration,postgres}`, `crates/scene-input/src/scoped`, `crates/engine-wasm/src/model`, `crates/desktop`, the flags of `fagent-server`. Not owned: `renderer/`, `worker/`, `vendor/`, the rules of validation themselves.
@@ -79,6 +79,33 @@ saved on Quit only, so a project that crashes the app is opened again at every s
 4. The switch changes a running app and is saved; External mode does not show it.
 5. Recorded on a synthetic project of 44k nodes: time to the first drawn frame, peak and resting
    memory of the app, switch on and off.
+
+**Results (2026-12-29).** All five met.
+
+| Opening a project in the app's window | First frame | Page drawn | Highest memory | At rest |
+| --- | --- | --- | --- | --- |
+| 124,611 placed nodes, 1 theme: before | 851–870 ms | 1,063–1,082 ms | 693–696 MB | 410 MB |
+| — now, switch off | 301–320 ms | 512–527 ms | 331 MB | 225–230 MB |
+| — now, switch on | 299–340 ms | 515–557 ms | 676 MB | 358 MB |
+| 425,211 placed nodes, 4 themes: before | 5,384–5,509 ms | 6,031–6,157 ms | 1,236–1,238 MB | 674–743 MB |
+| — now, switch off | 297–314 ms | 944–961 ms | 360–369 MB | 268–337 MB |
+| — now, switch on | 298–312 ms | 946–982 ms | 1,235–1,274 MB | 619–628 MB |
+
+Both projects have about 45,000 stored nodes and 20,000 instances on ten pages. Release build, macOS,
+Apple M5, load average 4 to 6, 2 to 5 runs each; "at rest" is 12 s after the start:
+`cargo run --release -p fagent-desktop --example open_check -- 3 19 4`. After the check the system does
+not get all its memory back at once.
+
+- AC 1: `tests/admission.rs` and the `begin` runs of `tests/differential.rs` (node memory) go through the
+  same batches with and without the validation. AC 2: `state/validation.rs`. AC 3:
+  `engine/admission_tests.rs`, with a validation that ends only after the write. AC 4: `tests/core.rs`
+  and the settings page's own tests (desktop); `tests/validate_on_load.rs` (storage).
+- Turning the switch on also checks the projects that are in memory: opening a tab again loads nothing.
+- One check runs at a time, because each needs several times the memory of its project.
+- A check that ends because an agent wrote is not started again before the next load.
+- `Candidate::validate_while` was added so that a check can stop; the rules are as they were.
+- The settings page does not fit a window of 1440 × 900 any more and scrolls there, as it did with
+  PostgreSQL.
 
 ## Phase 2 — A broken project stays in its tab (M)
 

@@ -188,7 +188,7 @@ database remains the source of truth. On a 200k-node project (PostgreSQL, releas
 | Commit of a props edit on a master child (929 instances), median of 30 | 988 ms | **21 ms** |
 | Commit of a props edit on a plain node, median of 30 | – | **2.1–2.5 ms** (validation 0.01 ms) |
 | Full snapshot of the latest revision, median of 30 | 178–243 ms (database read) | **42–53 ms** (memory copy) |
-| First access to a cold project (load + full validation once) | – | **1.2–1.4 s** |
+| First access to a cold project, with the full validation that a load no longer runs by default | – | **1.2–1.4 s** |
 | RAM per authored node | – | **~1.25 KB** |
 
 A commit validates only what it changes and what depends on that, and every read of the latest

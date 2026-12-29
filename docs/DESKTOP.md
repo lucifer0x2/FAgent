@@ -155,6 +155,15 @@ title bar.
 - **An unloaded project stays out** until somebody asks for it: a tab, or an agent, whose next call
   loads it without a word. The library alone does not: the card shows the cover on disk, also an
   older one or none, until the project has a newer revision or is opened.
+- **Check a project when it opens** (settings, "Startup and session"; Local mode, off by default)
+  has every rule checked over a project once it is in memory, one project at a time, beside
+  everything else. Turning it on needs no restart, closes no tab and also checks what is in memory
+  already. It needs several times the memory of the project while it runs, so it ends early when the
+  project changes or leaves memory: one an agent is working on may never be checked to the end.
+  What it finds comes as a message with the rule, the code and "Show node"; the message goes with
+  the tab, and is there again when the tab is opened again. Nothing depends on the check: a frame
+  that cannot be drawn says so on its own, and a batch is judged on what it changes. The log gets
+  the code and the IDs, never the message, which can hold text of the project.
 - **The library** shows up to three frames of a project's first page. Pictures are made one at a
   time in the background; projects over 48 MB, or whose frames take over 5 s, keep a drawn cover.
   One that took too long, or lacks a font or image that could not be read, is not kept on disk: the
@@ -208,6 +217,10 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and follows open projects. The UI thread waits for no server, database or keychain. It does read
   and write small files of its own, and the settings page looks both data folders up on their disk
   when it is edited while tabs are open.
+- **After a load** node memory works on a thread of its own (`crates/storage/src/memory/checks.rs`):
+  it computes the sizes of the components, which the first batch needs, and then runs the check of
+  projects if that is on. A batch that comes before the sizes are there waits for them. What the
+  check finds stays with the load it is about; `source/local/findings.rs` hands it to the tabs.
 - **Unloading** closes the tabs, ends what follows the project, and only then drops it from node
   memory (`Core::unload`, `Worker::unload`). Stopping a follower or a cover does not stop its read,
   which would load the project again: `source/local/reads.rs` counts the reads on their way, the
@@ -373,6 +386,7 @@ scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignore
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a large project
 cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
