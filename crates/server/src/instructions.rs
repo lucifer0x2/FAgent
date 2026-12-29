@@ -8,7 +8,7 @@ the resource of your task with resources/read, or the read_guide tool if you hav
 call, and the others only when their case comes up:
 - skill://fagent/author-frame.md, skill://fagent/ocd.md (batch syntax): author or edit a design
 - skill://fagent/implement-frame.md: design to code; viewer links
-- skill://fagent/props.md, skill://fagent/effects.md: every property; gradients, effects
+- skill://fagent/props.md, skill://fagent/effects.md: every key; gradients, effects
 - skill://fagent/instances.md: masters, instances, overrides, slots
 - skill://fagent/animations.md, skill://fagent/states.md: motion; hover, pressed, focus, disabled
 - skill://fagent/json-operations.md: JSON instead of OCD
@@ -17,8 +17,8 @@ call, and the others only when their case comes up:
 Authoring: write with apply_batch (atomic), not with a JS, shell or HTTP client of your own; \
 prefer its source input (OCD). Read get_outline or the scoped context before \
 editing. Create a page, a frame, then descendants; a page shows only frames, so icons go in \
-one too. Default to row/column stacks; keep free for overlays and decoration. Reuse tokens, styles and component masters (kind instance, componentId) \
-before copying trees. One text node per paragraph or label, with its real copy; it needs a font, \
+one too. Default to row/column stacks; keep free for overlays and decoration. Reuse tokens, \
+styles and component masters (kind instance, componentId) before copying trees. One text node per paragraph or label, with its real copy; it needs a font, \
 size and line height, its own or from a text style.
 
 Commits: choose node IDs (A-Za-z0-9_-) yourself, one idempotencyKey per batch, and pass \
