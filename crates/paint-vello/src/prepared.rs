@@ -11,12 +11,13 @@ use crate::mask::{self, Masks};
 use crate::missing::Missing;
 use crate::paint::{self, Parsed};
 use crate::resources::Resources;
+use crate::turns::Turns;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
 use fagent_layout::{BlendMode, MadePaint, Paint, SceneNode};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use vello_common::kurbo::{BezPath, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::peniko::Color;
 
 /// Scene structure and paint caches the encoder walks. Build it once per scene and
@@ -63,6 +64,7 @@ pub struct Prepared {
     pub(crate) effects: Effects,
     pub(crate) blends: Blends,
     pub(crate) masks: Masks,
+    pub(crate) turns: Turns,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -354,7 +356,13 @@ impl Prepared {
         }
         let vectors = Vectors::new(nodes);
         let mut masks = Masks::new(nodes, &mut children);
-        let extents = cull::extents(nodes, &children, &roots, &vectors, &mut masks);
+        let turns = Turns::new(nodes);
+        let tree = cull::Tree {
+            children: &children,
+            roots: &roots,
+            turns: &turns,
+        };
+        let extents = cull::extents(nodes, tree, &vectors, &mut masks);
         let mut colors = Vec::new();
         let paints = nodes
             .iter()
@@ -395,6 +403,7 @@ impl Prepared {
             effects: Effects::default(),
             blends: Blends::default(),
             masks,
+            turns,
         }
     }
 
@@ -411,12 +420,23 @@ impl Prepared {
         kids.take_while(move |&k| k != next)
     }
 
+    /// From the space that the last node of `path` is put into to that of the first, a root frame or what a
+    /// pattern repeats, from which `path` leads down.
+    pub(crate) fn way(&self, path: &[usize]) -> Affine {
+        let steps = path.windows(2).skip(1);
+        // What is seen through a mask is beside it.
+        let inside = steps.filter(|pair| !self.masks(pair[0], pair[1]));
+        let turns = inside.filter_map(|pair| self.turns.of(pair[0]));
+        turns.fold(Affine::IDENTITY, |way, turn| way * turn)
+    }
+
     /// Whether what is seen through node `i` has `next`, not node `i` itself.
     pub(crate) fn masks(&self, i: usize, next: usize) -> bool {
         self.masks.run(i).is_some_and(|run| run.contains(&next))
     }
 
-    /// What node `i` paints with all that is in it, before anything masks it.
+    /// What node `i` paints with all that is in it, before anything masks it, in its own space
+    /// ([`crate::turns`]).
     pub(crate) fn painted(&self, i: usize) -> Rect {
         let whole = self.masks.whole(i);
         whole.map_or(self.extents[i], |whole| whole.painted)
@@ -514,6 +534,7 @@ impl Prepared {
             + self.effects.heap_bytes()
             + self.blends.heap_bytes()
             + self.masks.heap_bytes()
+            + self.turns.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

@@ -1,5 +1,6 @@
 //! One computed frame: the paint scene, its prepared tree for the encoder, a node index
 //! for hit testing/bounds, its board placement and the small summary the page receives.
+use crate::spaces::{Quad, Spaces};
 use fagent_layout::{Asset, Scene, SceneNode};
 use fagent_paint_vello::{image_keys, PaintScene, Prepared, Provenance, Viewport};
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,7 @@ pub struct Summary {
     pub diagnostics: Vec<serde_json::Value>,
     pub fonts: Vec<String>,
     pub assets: Vec<AssetRef>,
-    /// Union of node bounds `[x, y, width, height]` (frame-local): nothing outside it can
+    /// The box `[x, y, width, height]` around all nodes as they are seen (frame-local): nothing outside it can
     /// be hit, so the page can treat such clicks as background without a round trip.
     pub hit_area: Option<[f32; 4]>,
 }
@@ -63,6 +64,9 @@ pub struct NodeBounds {
     /// `visible:false` here or on an ancestor: a zero box that takes no layout space.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Where the corners of that box are seen, when it or something around it is turned (`rotate`, `flip`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quad: Option<Quad>,
 }
 
 /// What a persistent record (`record.rs`) needs besides the paint scene and the summary.
@@ -80,6 +84,7 @@ pub struct Frame {
     pub scene: PaintScene,
     pub prepared: Prepared,
     index: HashMap<String, usize>,
+    spaces: Spaces,
     pub placement: Placement,
     pub summary: Summary,
     pub revision: u64,
@@ -107,6 +112,20 @@ fn images(scene: &Scene) -> Vec<AssetRef> {
     images.collect()
 }
 
+/// `[left, top, right, bottom]` of the box around `quad`.
+fn around(quad: Quad) -> [f64; 4] {
+    let of = |k: usize, pick: fn(f64, f64) -> f64| {
+        let side = quad.iter().map(|corner| corner[k]);
+        side.reduce(pick).unwrap_or_default()
+    };
+    [
+        of(0, f64::min),
+        of(1, f64::min),
+        of(0, f64::max),
+        of(1, f64::max),
+    ]
+}
+
 impl Frame {
     /// `request` is the viewport the frame was asked for (`compute`'s width and height).
     pub fn new(
@@ -116,6 +135,10 @@ impl Frame {
         request: [f64; 2],
     ) -> Self {
         let p = &scene.provenance;
+        let index: HashMap<String, usize> = (scene.nodes.iter().enumerate())
+            .map(|(i, n)| (n.id.clone(), i))
+            .collect();
+        let spaces = Spaces::new(&scene.nodes, &index);
         let summary = Summary {
             project_id: p.project_id.clone(),
             frame_id: p.frame_id.clone(),
@@ -130,12 +153,13 @@ impl Frame {
             diagnostics,
             fonts: scene.fonts.iter().map(|f| f.id.clone()).collect(),
             assets: images(&scene),
-            hit_area: scene
-                .nodes
-                .iter()
-                .map(|n| {
+            hit_area: (scene.nodes.iter().enumerate())
+                .map(|(i, n)| {
                     let b = &n.bounds;
-                    [b.x, b.y, b.x + b.width, b.y + b.height]
+                    let own = [b.x, b.y, b.x + b.width, b.y + b.height];
+                    spaces
+                        .quad(i, n)
+                        .map_or(own, |quad| around(quad).map(|v| v as f32))
                 })
                 .reduce(|a, b| {
                     [
@@ -164,12 +188,6 @@ impl Frame {
             fonts: scene.fonts,
             assets: scene.assets,
         };
-        let index = paint
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (n.id.clone(), i))
-            .collect();
         let prepared = Prepared::new(&paint);
         let copied = prepared.copied_images(&paint.nodes);
         Self {
@@ -185,6 +203,7 @@ impl Frame {
             summary,
             scene: paint,
             index,
+            spaces,
             digest,
             source,
         }
@@ -204,40 +223,46 @@ impl Frame {
         self.index.get(id).map(|&i| &self.scene.nodes[i])
     }
 
+    /// Where the corners of node `id` are seen, frame-local, when it or something around it is turned.
+    pub fn quad(&self, id: &str) -> Option<Quad> {
+        let i = *self.index.get(id)?;
+        self.spaces.quad(i, &self.scene.nodes[i])
+    }
+
     /// Topmost node containing frame-local (`x`, `y`) whose clipping ancestors also
     /// contain it, skipping hidden nodes; the same rule as `web/src/canvasHitTest.ts`
-    /// (edges inclusive).
+    /// (edges inclusive), which knows no turns, as its painter does. Copies of a repeated node are not hit.
     pub fn hit_test(&self, x: f64, y: f64) -> Option<&str> {
-        let inside = |n: &SceneNode| {
-            let b = &n.bounds;
+        let nodes = &self.scene.nodes;
+        let inside = |i: usize| {
+            let b = &nodes[i].bounds;
+            let (x, y) = self.spaces.back(i, (x, y));
             let (x0, y0) = (f64::from(b.x), f64::from(b.y));
             x >= x0 && y >= y0 && x <= x0 + f64::from(b.width) && y <= y0 + f64::from(b.height)
         };
-        let limit = self.scene.nodes.len();
-        self.scene
-            .nodes
-            .iter()
-            .rev()
-            .find(|n| {
+        let limit = nodes.len();
+        let above = |n: &SceneNode| self.index.get(n.parent_id.as_deref()?).copied();
+        (nodes.iter().enumerate().rev())
+            .find(|(i, n)| {
                 // Hidden nodes carry `hidden` down their subtree and are never hit.
-                if n.hidden || !inside(n) {
+                if n.hidden || !inside(*i) {
                     return false;
                 }
-                let mut parent = n.parent_id.as_deref().and_then(|id| self.node(id));
+                let mut parent = above(n);
                 let mut guard = 0;
                 while let Some(p) = parent {
                     if guard > limit {
                         break;
                     }
                     guard += 1;
-                    if p.clip && !inside(p) {
+                    if nodes[p].clip && !inside(p) {
                         return false;
                     }
-                    parent = p.parent_id.as_deref().and_then(|id| self.node(id));
+                    parent = above(&nodes[p]);
                 }
                 true
             })
-            .map(|n| n.id.as_str())
+            .map(|(_, n)| n.id.as_str())
     }
 
     pub fn bounds(&self, ids: &[String]) -> Vec<NodeBounds> {
@@ -253,6 +278,7 @@ impl Frame {
                 height: n.bounds.height,
                 lines: n.lines.len(),
                 hidden: n.hidden,
+                quad: self.quad(&n.id),
             })
             .collect()
     }

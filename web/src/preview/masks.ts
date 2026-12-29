@@ -4,6 +4,7 @@
  */
 import type { Bounds, SceneNode } from "../../../renderer/types.ts";
 import { reachBehind } from "./backdrop.ts";
+import { seenBox, waysOf, type Way } from "./turns.ts";
 
 /** A hidden mask is none, for the siblings after it as well. */
 const masks = (node: SceneNode) => !!node.isMask && !node.hidden;
@@ -55,13 +56,17 @@ export function backdropReach(nodes: SceneNode[], children: Map<string, SceneNod
 /** Holds everything that `node` lets through as a mask, and `more` px around it, in those of the scene. */
 export function areaOf(node: SceneNode, children: Map<string, SceneNode[]>, more = 0): Bounds {
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  const add = (one: SceneNode, more: number) => {
+  const add = (one: SceneNode, more: number, around?: Way) => {
     if (one.hidden) return;
     const { x, y, width, height } = one.bounds;
     const all = more + reach(one);
-    [left, top] = [Math.min(left, x - all), Math.min(top, y - all)];
-    [right, bottom] = [Math.max(right, x + width + all), Math.max(bottom, y + height + all)];
-    for (const child of children.get(one.id) ?? []) add(child, all);
+    const own = { x: x - all, y: y - all, width: width + 2 * all, height: height + 2 * all };
+    for (const way of waysOf(one, around)) {
+      const seen = seenBox(own, way);
+      [left, top] = [Math.min(left, seen.left), Math.min(top, seen.top)];
+      [right, bottom] = [Math.max(right, seen.right), Math.max(bottom, seen.bottom)];
+      for (const child of children.get(one.id) ?? []) add(child, all, way);
+    }
   };
   add(node, more);
   [left, top] = [Math.floor(left), Math.floor(top)];

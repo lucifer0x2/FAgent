@@ -44,7 +44,8 @@ impl<'a> Blends<'a> {
             if own || found.open.contains(id) {
                 found.holding.insert(id);
             }
-            let group = node.opacity < 1.0 || node.has_filter() || node.mask.is_some();
+            let one = node.opacity < 1.0 || node.has_filter() || node.mask.is_some();
+            let group = one || node.is_placed();
             let within = found.holding.contains(id) && !group;
             // There is nothing behind the root.
             if let Some(parent) = node.parent_id.as_ref().filter(|_| !masked.contains(id)) {

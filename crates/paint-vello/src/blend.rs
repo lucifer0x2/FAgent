@@ -48,11 +48,16 @@ pub(crate) fn layer_mode(mode: BlendMode) -> Option<peniko::BlendMode> {
     Some(mix.into())
 }
 
-/// Whether `n` is a group: what is in it only meets what is in it, for blend modes and for effects on
-/// what is behind a node, as in CSS. Whatever makes a node one picture that is not just put over what
-/// is there belongs here. A root frame is a group as well, and so are siblings behind a mask
-/// ([`crate::mask`]).
+/// Whether `n` is a group: what blends in it only meets what is in it, as in CSS. That is so for whatever
+/// makes a node [`one_picture`], and for a node that is turned or repeated ([`crate::turns`]). A root frame
+/// is a group as well, and so are siblings behind a mask ([`crate::mask`]).
 pub(crate) fn isolates(n: &SceneNode) -> bool {
+    one_picture(n) || n.is_turned() || n.repeat.is_some()
+}
+
+/// Whether `n` is one picture that is not just put over what is there. Effects on what is behind a node
+/// show no more than such a picture either; they do see through a turn, again as in CSS.
+pub(crate) fn one_picture(n: &SceneNode) -> bool {
     n.opacity < 1.0 || n.layer_effect().is_some() || !n.blend_mode.is_normal() || n.mask.is_some()
 }
 

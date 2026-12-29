@@ -11,6 +11,7 @@ import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts"
 import { backgroundDeclarations, maskDeclarations, type FindImage } from "./fillStyle.ts";
 import { smoothCorners } from "./cornerShape.ts";
 import { layerFilter } from "./made.ts";
+import { turnDeclarations } from "./turns.ts";
 
 export type Declarations = Record<string, string>;
 
@@ -32,7 +33,7 @@ function backdropFilter(node: SceneNode) {
 }
 
 /**
- * Declarations of the node element: group opacity, its effects, the mask and the blend mode (CSS
+ * Declarations of the node element: group opacity, its effects, the mask, the blend mode and the turn (CSS
  * composites them like the renderer). A mask ends at the corners of its element.
  */
 export function nodeDeclarations(node: SceneNode, image: FindImage = () => undefined): Declarations {
@@ -40,6 +41,7 @@ export function nodeDeclarations(node: SceneNode, image: FindImage = () => undef
     opacity: String(node.opacity ?? 1),
     filter: layerFilter(node, image.made),
     ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
+    ...turnDeclarations(node),
     ...(node.mask && { ...maskDeclarations(node.mask, node.bounds, image), ...cornersCSS(node) }),
   };
 }

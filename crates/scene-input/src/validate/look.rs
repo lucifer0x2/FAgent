@@ -100,6 +100,29 @@ const LOOKS: &[Look] = &[
         states: false,
     },
     Look {
+        key: "rotate",
+        resolve: |r, v, _| {
+            if v.is_object() {
+                *v = r.resolve_value(v, "number")?;
+            }
+            Ok(())
+        },
+        check: |v, _| super::turn::rotate(v),
+        states: false,
+    },
+    Look {
+        key: "flip",
+        resolve: |_, _, _| Ok(()),
+        check: |v, _| super::turn::flip(v),
+        states: false,
+    },
+    Look {
+        key: "repeat",
+        resolve: |r, v, _| r.resolve_repeat(v),
+        check: |v, _| super::turn::repeat(v),
+        states: false,
+    },
+    Look {
         key: "adjust",
         resolve: |r, v, _| r.resolve_adjust(v, "adjust"),
         check: |v, _| super::adjust::check(v, "adjust"),

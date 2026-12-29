@@ -16,7 +16,14 @@ pub(super) struct Quarter {
     pub radius: f64,
 }
 
-/// For the blur over `area` of `source` with corners `r`. `camera` moves and scales.
+/// Whether level lines are neither level nor upright under `camera`.
+pub(super) fn is_askew(camera: Affine) -> bool {
+    let [a, b, c, d, ..] = camera.as_coeffs();
+    !(b == 0.0 && c == 0.0 || a == 0.0 && d == 0.0)
+}
+
+/// For the blur over `area` of `source` with corners `r`. Under a `camera` that is askew the seams are not
+/// between pixels.
 pub(super) fn quarters(source: Rect, r: Corners, area: Rect, camera: Affine) -> [Quarter; 4] {
     let [top_left, top_right, bottom_right, bottom_left] = r.radii().map(|r| (r[0] + r[1]) / 2.0);
     let Rect { x0, y0, x1, y1 } = source;

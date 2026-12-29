@@ -4,7 +4,7 @@ import { useViewerOverscan } from "../hooks/useViewerAccess";
 import { engineClient, type EngineState } from "./client";
 import { maxDrawHz } from "./drawPacing";
 import { rendererChoice, type RendererChoice } from "./flag";
-import type { GpuFault, NodeBounds } from "./protocol";
+import type { Corners, GpuFault, NodeBounds } from "./protocol";
 import { useEngineLod } from "./useEngineLod";
 
 export function useEngineState(): EngineState {
@@ -81,6 +81,7 @@ export interface Inspection {
     kind: string;
     lines: number;
     hidden?: boolean;
+    quad?: Corners;
   };
   source?: { rendererVersion: string; coordinateSpace: string };
 }
@@ -128,6 +129,7 @@ export function useEngineInspection(
       kind: value.kind,
       lines: value.lines,
       hidden: value.hidden,
+      quad: value.quad,
     },
   };
 }

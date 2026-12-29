@@ -52,7 +52,7 @@ Instance descendant paint patches use shared expansion/validation semantics:
 stroke object merge (a stroke list, or an object over a list, replaces whole); shadow
 whole-array replace; states per-state property merge,
 including stroke object merge inside each state; scalar opacity/radius replacement.
-The instance itself accepts fill/stroke/shadow/radius/cornerSmoothing/opacity/blendMode/mask/isMask for its expanded
+The instance itself accepts fill/stroke/shadow/radius/cornerSmoothing/opacity/blendMode/mask/isMask/rotate/flip/repeat for its expanded
 root.
 Full merged values and target kinds are validated atomically; layout/sizing,
 structure and component references remain non-overridable. A state shadow, also in

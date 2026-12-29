@@ -117,6 +117,7 @@ impl Masks {
             && n.layer_effect().is_none()
             && n.shadow.iter().all(|shadow| shadow.inset)
             && prepared.children[i].is_empty()
+            && !prepared.turns.is_one(i)
             && prepared.blends.own(i) != Own::Through
             && !self.needs_picture(i)
             && prepared.cached(i, n).get().fills().any(|fill| fill.hides())
@@ -165,6 +166,7 @@ fn is_alone(n: &SceneNode) -> bool {
         && matches!(n.fill, Paint::Solid(_) | Paint::Gradient(_))
         && n.stroke.is_none()
         && n.shadow.is_empty()
+        && n.repeat.is_none()
         && n.effects.iter().all(|e| matches!(e, Effect::Blur { .. }))
 }
 

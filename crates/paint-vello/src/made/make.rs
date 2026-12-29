@@ -24,6 +24,9 @@ const FINENESS: f64 = 3.0;
 /// pixels' own size and from what is between them.
 const SPREAD: f64 = 0.25;
 
+/// Of a blur that changes nothing, px.
+const SHARP: f64 = 0.01;
+
 /// Pixels per px, of blurs too fine to need more and of pictures with edges.
 const FINEST: f64 = 2.0;
 
@@ -116,7 +119,7 @@ impl Prepared {
                     missing: missing(k),
                 };
                 made.with(|made| made.pictures[k] = Some(Arc::new(picture)));
-                making.shown.push(item.display);
+                making.shown.push(item.seen);
             }
         });
         making
@@ -179,7 +182,7 @@ impl Prepared {
             return false;
         }
         let view = options.viewport;
-        if view.is_some_and(|view| !cull::visible(item.display, camera, view)) {
+        if view.is_some_and(|view| !cull::visible(item.seen, camera, view)) {
             return false;
         }
         if let Recipe::Drawn(MadePaint::Noise { size, .. }) = &item.recipe {
@@ -241,14 +244,17 @@ impl Prepared {
         resources.picture_begins(scale);
         // In pixels it is `FINENESS`, or less for the finest and the largest.
         let blur = blur(sharper(sigma, SPREAD / (scale * scale)));
-        let whole = !item.recipe.is_backdrop() || item.root.contains_rect(from.area);
+        let frame = frame(nodes, item);
+        let seen = item.outward(from.area);
+        let whole = !item.recipe.is_backdrop() || frame.contains_rect(seen);
         let rgba = if whole {
             self.layer(nodes, resources, &from, item, Some(blur))
         } else {
-            // What is in the frame, and that mirrored at its edges.
-            let inside = Canvas::fitting(from.area.intersect(item.root), scale)?;
-            let sharp = self.layer(nodes, resources, &inside, item, None);
-            from.filtered(sharp, &inside, Extend::Reflect, blur)?
+            // What is in the frame, in the space of that, and mirrored at its edges.
+            let inside = Canvas::fitting(seen.intersect(frame), scale)?;
+            let sharp = self.drawn(nodes, resources, &inside, item, (inside.camera(), None));
+            let turn = item.turn.map(|turn| turn.inverse());
+            from.filtered_from(sharp, &inside, turn, Extend::Reflect, blur)?
         };
         from.cut(&rgba, shown, 1)
     }
@@ -288,8 +294,12 @@ impl Prepared {
         let [.., furthest] = bent(glass);
         let seen = item.display.inflate(furthest, furthest);
         let seen = seen.intersect(bounds).intersect(item.root);
+        // Turned, its box may have corners beyond the root frame, where that is mirrored.
+        let beyond = item.turn.is_some() && !frame(nodes, item).contains_rect(item.outward(seen));
         let behind = if glass.radius > 0.0 {
             self.blurred(nodes, resources, item, seen, glass.radius.into())
+        } else if glass.bends() && beyond {
+            self.blurred(nodes, resources, item, seen, SHARP)
         } else if glass.bends() {
             let sharp = Canvas::fitting(seen, scale)?;
             resources.picture_begins(scale);
@@ -309,7 +319,7 @@ impl Prepared {
         canvas.cut(&rgba, item.display, WHOLE)
     }
 
-    /// What `item` is made from, on `canvas` and through `blur`.
+    /// What `item` is made from, on `canvas`, which is in the space of its node, and through `blur`.
     fn layer(
         &self,
         nodes: &[SceneNode],
@@ -318,13 +328,28 @@ impl Prepared {
         item: &Item,
         blur: Option<Filter>,
     ) -> Vec<u8> {
+        // What is behind it is drawn from the root frame on.
+        let turn = item.turn.filter(|_| item.recipe.is_backdrop());
+        let camera = turn.map_or(canvas.camera(), |turn| canvas.camera() * turn.inverse());
+        self.drawn(nodes, resources, canvas, item, (camera, blur))
+    }
+
+    /// The same with the camera that [`Encoder::picture_of`] wants.
+    fn drawn(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        canvas: &Canvas,
+        item: &Item,
+        (camera, blur): (Affine, Option<Filter>),
+    ) -> Vec<u8> {
         let mut context = canvas.context();
         context.set_transform(canvas.camera());
         let blurred = blur.is_some();
         if let Some(blur) = blur {
             context.push_filter_layer(blur);
         }
-        let mut encoder = self.encoder(nodes, resources, canvas, canvas.camera());
+        let mut encoder = self.encoder(nodes, resources, canvas, camera);
         encoder.picture_of(&mut context, item);
         if blurred {
             context.pop_layer();
@@ -490,6 +515,12 @@ pub(crate) fn square(paint: &MadePaint) -> Option<Drawn> {
         MadePaint::Pattern { .. } => return None,
     };
     Some((rgba, (side, side), Rect::new(0.0, 0.0, length, length)))
+}
+
+/// The box of the root frame that `item` is in, in the space of that.
+fn frame(nodes: &[SceneNode], item: &Item) -> Rect {
+    let root = item.path.first();
+    root.map_or(item.root, |&root| geometry::rect(&nodes[root].bounds))
 }
 
 /// Puts `colors` over premultiplied `rgba`, one after the other.
@@ -661,9 +692,22 @@ impl Canvas {
         extend: Extend,
         filter: Filter,
     ) -> Option<Vec<u8>> {
+        self.filtered_from(rgba, from, None, extend, filter)
+    }
+
+    /// The same when `from` is in another space, from which `turn` leads into this one.
+    fn filtered_from(
+        &self,
+        rgba: Vec<u8>,
+        from: &Self,
+        turn: Option<Affine>,
+        extend: Extend,
+        filter: Filter,
+    ) -> Option<Vec<u8>> {
         let (width, height) = from.size;
         let sharp = pixmap_source(rgba, width.into(), height.into()).ok()?;
         let (paint, at) = brush(&sharp, from.area, extend, 1.0);
+        let at = turn.map_or(at, |turn| turn * at);
         let mut context = self.context();
         context.set_transform(self.camera());
         context.push_filter_layer(filter);

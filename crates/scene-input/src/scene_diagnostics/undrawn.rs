@@ -33,6 +33,10 @@ const CANVAS: &[(&str, &str)] = &[
     ("mask", "mask"),
     // It draws the mask like any other node, and all of what that masks.
     ("isMask", "isMask"),
+    // It draws the node upright, and once.
+    ("rotate", "rotate"),
+    ("flip", "flip"),
+    ("repeat", "repeat"),
 ];
 
 /// Whether `node` has what `field` names. A gradient is no news to that painter, but it fills boxes

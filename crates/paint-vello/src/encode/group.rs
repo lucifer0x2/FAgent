@@ -69,8 +69,7 @@ impl Encoder<'_> {
             // The clips around it cut it as one.
             self.cut_whole(p, i, |e, p| {
                 p.push_opacity_layer(group.opacity);
-                e.contents(p, i, c, 1.0, depth);
-                e.through_paint(p, i);
+                e.seen_through(p, i, c, depth);
                 p.pop_layer();
             });
             return;
@@ -78,16 +77,26 @@ impl Encoder<'_> {
         // A layer around this one would leave it nothing to blend with: they are in it.
         p.push_blend_layer(blend, group.opacity);
         let kids = &self.prepared.children[i];
-        let is_masked = self.nodes[i].mask.is_some();
-        if kids.is_empty() && !is_masked && !overlaps(self.nodes, self.prepared, i, c) {
+        let is_one = self.nodes[i].mask.is_some() || self.prepared.turns.is_one(i);
+        if kids.is_empty() && !is_one && !overlaps(self.nodes, self.prepared, i, c) {
             self.contents(p, i, c, 1.0, depth);
         } else {
-            self.cut_whole(p, i, |e, p| {
-                e.contents(p, i, c, 1.0, depth);
-                e.through_paint(p, i);
-            });
+            self.cut_whole(p, i, |e, p| e.seen_through(p, i, c, depth));
         }
         p.pop_layer();
+    }
+
+    /// Paints node `i` with all that is in it, where that is seen, into a layer of its own: through its
+    /// `mask`, if it has one.
+    fn seen_through<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, depth: usize) {
+        let all = |e: &mut Self, p: &mut P| {
+            e.contents(p, i, c, 1.0, depth);
+            e.through_paint(p, i);
+        };
+        match self.prepared.turns.is_one(i) {
+            true => self.in_place(p, i, all),
+            false => all(self, p),
+        }
     }
 
     /// Has `draw` paint node `i` with all that is in it as one part for the clips around it.
@@ -119,7 +128,8 @@ fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Cached<'_>) -
         + n.shadow.len()
         + usize::from(n.backdrop().is_some())
         + usize::from(n.text_stroke.is_some())
-        + n.cast_shadows().len();
+        + n.cast_shadows().len()
+        + prepared.turns.places(i).map_or(0, <[_]>::len);
     units >= 2
         || units
             + prepared.children[i]

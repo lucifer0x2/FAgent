@@ -213,6 +213,8 @@ Hidden nodes (`visible:false`, scene `hidden: true`) take no layout space and ar
 every paint path (Vello, Canvas2D, Chromium export, SVG, the DOM preview with
 `display:none`) and by both hit tests (`web/src/canvasHitTest.ts`, the engine's `hit_test`);
 selecting one in Layers shows a zero-size outline at its parent's origin.
+Turned nodes (`rotate`, `flip`) are hit and outlined where the engine draws them: `bounds` keep the upright box of layout, and `quad`
+has the four corners as they are seen (`crates/engine-wasm/src/spaces.rs`). The inspector says where that is. Copies of a repeated node are not hit.
 
 See [ALL-FRAMES-REPORT.md](ALL-FRAMES-REPORT.md) for checks and the macOS Chromium
 launch limitation. Unit regressions run in `npm --prefix web test`; the isolated
@@ -350,7 +352,8 @@ for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it 
 with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
 a solid line in the color of the text. The scene module built for it finds no `gaps` (`skipInk`): that needs
 outlines, 78 KB of WASM (brotli) that only the engine has.
-Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`.
+Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`. Turned nodes (`rotate`, `flip`) it draws
+upright and repeated ones once, and `web/src/canvasHitTest.ts` finds them there.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -1554,7 +1557,11 @@ images use the shared `placeImage` with crop. A `mask` is CSS
 `mask-image`. What is seen through a sibling is in an `.oc-masked` in the place of that, as large as it can let
 through, behind an SVG `<mask>` (`masks.ts`, `maskContent.ts`): browsers draw no HTML in one, so the boxes of a mask are
 paths there, and its texts and vectors the SVGs they are anyway. It lacks inset shadows, and a stroke with a color for
-each side has the first of them. The element of the mask itself is not in the document, so neither its states nor its animations play. An adjusted
+each side has the first of them. The element of the mask itself is not in the document, so neither its states nor its animations play. A turned node has CSS
+`rotate` and `scale` (`turns.ts`), to which its animations add; its text stays text. Every copy of a repeated node is an
+`.oc-copy` in its element, which the pointer and queries do not find. A state of the node itself shows in all of
+them, those of what is in it and its animations only in the node. A copy that is turned is a group in CSS, so what blends in it
+does not meet the copies before it, as it does on the board. An adjusted
 image is the original behind an SVG filter (`adjust.ts`), one for each way that some state has it, within 2/255 of the
 board. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the server's PNG in under 1% of pixels (text

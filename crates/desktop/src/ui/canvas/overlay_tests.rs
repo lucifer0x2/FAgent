@@ -25,6 +25,8 @@ struct Window {
     texts: Vec<(String, Rect)>,
     /// Those with a surface of their own, and that.
     tags: Vec<(String, Rect)>,
+    /// Closed lines with four corners that are neither level nor upright.
+    turned: usize,
 }
 
 /// Of the symbol font.
@@ -128,6 +130,7 @@ impl Window {
             time: 0.0,
             texts: Vec::new(),
             tags: Vec::new(),
+            turned: 0,
         };
         window.settle();
         window
@@ -161,6 +164,7 @@ impl Window {
         output.textures_delta.clear();
         self.texts.clear();
         self.tags.clear();
+        self.turned = 0;
         let mut under = None;
         for shape in output.shapes {
             let surface = under.take();
@@ -173,6 +177,11 @@ impl Window {
                 }
                 Shape::Rect(shape) if shape.fill != Color32::TRANSPARENT => {
                     under = Some(shape.rect);
+                }
+                Shape::Path(path) if path.closed && path.points.len() == 4 => {
+                    let sides = path.points.windows(2).map(|side| side[1] - side[0]);
+                    let is_askew = |side: Vec2| side.x.abs() > 1.0 && side.y.abs() > 1.0;
+                    self.turned += usize::from(sides.into_iter().all(is_askew));
                 }
                 _ => {}
             }
@@ -240,6 +249,11 @@ impl Window {
             );
         }
         places
+    }
+
+    /// The outlines of turned nodes on show.
+    fn outlines(&self) -> usize {
+        self.turned
     }
 
     /// X, Y, W and H under "Computed bounds" of the inspector.
@@ -463,4 +477,88 @@ fn the_names_to_keep_off_are_where_they_are_painted() {
             assert!((line.center().y - rect.center().y).abs() < 2.0, "{place}");
         }
     }
+}
+
+/// The outline of a turned node goes along its sides, and the distances are those of what is seen: the box
+/// around it. Its size is the one it was given.
+#[test]
+fn a_turned_node_is_measured_where_it_is_seen() {
+    let paint = "#112233";
+    let turned = |props: serde_json::Value| {
+        let mut all = json!({"x":100,"y":200,"width":80,"height":40,"fill":paint});
+        let props = props.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(props);
+        Window::of(json!([
+            node("home", None, "page", json!({})),
+            node(
+                "screen",
+                Some("home"),
+                "frame",
+                json!({"width":390,"height":600})
+            ),
+            node("card", Some("screen"), "frame", all),
+            node(
+                "dot",
+                Some("card"),
+                "rectangle",
+                json!({"width":10,"height":10,"fill":paint})
+            ),
+        ]))
+    };
+    let mut window = turned(json!({"rotate":90}));
+    window.look_at("card", 1.0);
+    let shape = window.tab.shape("card").unwrap();
+    let [x, y, width, height] = shape.rect;
+    // Its middle stays at 140, 220.
+    let frame = window.tab.shape("screen").unwrap();
+    assert_eq!([x - frame.rect[0], y - frame.rect[1]], [120.0, 180.0]);
+    assert_eq!([width, height], [40.0, 80.0]);
+    assert_eq!(window.inspected(), ["100", "200", "80", "40"]);
+    let mut written = window.on_board();
+    written.sort_unstable();
+    assert_eq!(written, ["120", "180", "80 × 40"]);
+    // The camera goes to what is seen of it.
+    window.tab.select(None);
+    window.tab.camera.x += 5000.0;
+    window.tab.reveal("card");
+    window.settle();
+    let (px, py) = (window.tab.camera).canvas(x + width / 2.0, y + height / 2.0);
+    let middle = pos2(px as f32, py as f32 + layout::TOP_BAR);
+    let free = free(&Window::cards());
+    assert!(
+        middle.distance(free.center()) < 40.0,
+        "{middle:?} in {free:?}"
+    );
+
+    // What is in it is turned with it: at its top left corner, which is at the top right now.
+    window.look_at("dot", 1.0);
+    let dot = window.tab.shape("dot").unwrap();
+    assert_eq!(
+        [dot.rect[0] - frame.rect[0], dot.rect[1] - frame.rect[1]],
+        [150.0, 180.0]
+    );
+    assert!(dot.quad.is_some());
+
+    // A click finds it there, and nothing where layout has it.
+    let click = |window: &mut Window, x: f64, y: f64| {
+        let (px, py) = window
+            .tab
+            .camera
+            .canvas(frame.rect[0] + x, frame.rect[1] + y);
+        window.tab.select_at(px, py);
+        window.tab.selection().map(str::to_owned)
+    };
+    assert_eq!(click(&mut window, 130.0, 250.0).as_deref(), Some("card"));
+    assert_eq!(click(&mut window, 105.0, 220.0).as_deref(), Some("screen"));
+
+    // Its outline has four corners, none of them on the box around it.
+    let mut window = turned(json!({"rotate":45}));
+    window.look_at("card", 1.0);
+    let quad = window.tab.shape("card").unwrap().quad.unwrap();
+    let sides = (0..4).map(|k| {
+        let ([ax, ay], [bx, by]) = (quad[k], quad[(k + 1) % 4]);
+        (ax - bx).hypot(ay - by).round()
+    });
+    assert_eq!(sides.collect::<Vec<_>>(), [80.0, 40.0, 80.0, 40.0]);
+    assert_eq!(window.outlines(), 1);
 }

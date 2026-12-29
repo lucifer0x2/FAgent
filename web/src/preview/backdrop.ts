@@ -1,8 +1,8 @@
 /**
  * What a box shows of what is behind it, beyond one even blur: elements under the box, each with a
  * `backdrop-filter`. A blur that grows is a few of them, each twice as wide as the one before and let in by
- * a mask. Glass is a blur with a light on its edge: CSS cannot bend what is behind a box. (Chromium takes
- * an SVG filter as a `backdrop-filter`; others take the declaration too and then do nothing at all.) Pure.
+ * a mask. Glass is a blur with a light on its edge: CSS cannot bend what is behind a box. (An SVG
+ * filter as a `backdrop-filter` could, but is documented as working in Chromium alone.) Pure.
  */
 import type { Effect, SceneNode } from "../../../renderer/types.ts";
 import type { Declarations } from "./paintStyle.ts";

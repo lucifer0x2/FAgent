@@ -133,6 +133,7 @@ fn keys_a_vector_does_not_take_fail_on_the_instance_by_name() {
         ("clip", json!(true)),
         ("radius", json!(4)),
         ("cornerSmoothing", json!(0.6)),
+        ("repeat", json!({"type":"radial","count":4})),
     ];
     let left: Vec<&str> = INSTANCE_KEYS
         .iter()

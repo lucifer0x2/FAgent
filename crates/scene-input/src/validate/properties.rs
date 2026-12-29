@@ -39,12 +39,12 @@ impl Resolver<'_> {
         if let Some(list) = p.get("responsive") {
             self.check_responsive_node(n, list)?;
         }
-        let root = n.kind == NodeKind::Frame
-            && n.props.get("component").is_none()
-            && n.parent_id
-                .as_ref()
-                .and_then(|p| self.find(p))
-                .is_some_and(|p| p.kind == NodeKind::Page);
+        let on_page = n
+            .parent_id
+            .as_ref()
+            .and_then(|p| self.find(p))
+            .is_some_and(|p| p.kind == NodeKind::Page);
+        let root = n.kind == NodeKind::Frame && n.props.get("component").is_none() && on_page;
         self.layout_properties(n, p).map_err(|e| match root {
             true => super::root_size::in_root_words(e, p),
             false => e,
@@ -143,6 +143,9 @@ impl Resolver<'_> {
         }
         if root {
             super::root_size::check_root_size(p)?;
+        }
+        if on_page {
+            super::turn::not_on_a_page(p, &n.kind)?;
         }
         Ok(())
     }

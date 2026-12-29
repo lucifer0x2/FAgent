@@ -33,6 +33,7 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod turns;
 mod typeface;
 mod vector;
 
@@ -95,3 +96,5 @@ mod strokes_tests;
 mod tall_text_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod tests;
+#[cfg(all(test, feature = "cpu"))]
+mod turn_tests;

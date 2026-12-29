@@ -1,8 +1,8 @@
 //! Which node a `pattern` paint may repeat, checked on the result of a batch: one of the same root
 //! frame, in a component one of that component, not the node itself or one around it, and no chain
 //! of patterns that needs itself. Checked per root frame with its instances expanded, as a scene
-//! draws it, so that overrides count.
-use super::{Candidate, Lookup};
+//! draws it, so that overrides count. What a `repeat` may do ([`super::copies`]) is checked with it.
+use super::{copies, Candidate, Lookup};
 use crate::instances::{expand_with, Children, Lookup as Expansion};
 use crate::patterns::{each, has_pattern, meant, painted};
 use crate::{error::*, suggest_among, Node};
@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 const MAX_CHAIN: usize = 8;
 
 impl Candidate {
-    /// Every root frame; nothing to check in a project without patterns. Ends early once `go_on` is
+    /// Every root frame; nothing to check in a project without patterns and repeats. Ends early once `go_on` is
     /// false.
     pub(super) fn validate_patterns(&self, go_on: &dyn Fn() -> bool) -> Result<()> {
-        let has_some = || self.nodes.values().any(|n| has_pattern(&n.props)) || in_a_style(self);
+        let has = |n: &Node| has_pattern(&n.props) || copies::has_repeat(&n.props);
+        let has_some = || self.nodes.values().any(has) || in_a_style(self);
         if !go_on() || !has_some() {
             return Ok(());
         }
@@ -47,7 +48,8 @@ pub(super) fn check_around<'a>(
     changed: impl Iterator<Item = &'a str>,
     max_nodes: usize,
 ) -> Result<()> {
-    if after.referencing(KEY).is_empty() && !in_a_style(after) {
+    let mut keys = [KEY, copies::KEY].into_iter();
+    if keys.all(|key| after.referencing(key).is_empty()) && !in_a_style(after) {
         return Ok(());
     }
     let mut roots = BTreeSet::new();
@@ -80,6 +82,7 @@ fn check<'a>(
             pending.extend(lookup.children(&node.id).into_iter().rev());
         }
         let nodes = expand_with(&Authored(lookup), &authored, max_nodes)?;
+        copies::check(&nodes)?;
         Frame::new(lookup, &nodes).check()?;
     }
     Ok(())

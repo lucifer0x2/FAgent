@@ -12,6 +12,7 @@ import { runsOf } from "./masks";
 import { applyDeclarations as apply, nodeDeclarations, sceneStrokes } from "./paintStyle";
 import { outline, ringMarkup } from "./strokeRing";
 import { appendText } from "./textContent";
+import { copyTransforms, turnTransform } from "./turns";
 import { appendVector, draw } from "./vectorContent";
 import { hexColor, type FillServer } from "./vectorPaint";
 import { serverMarkup, type Markup } from "./vectorServer";
@@ -66,7 +67,7 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
   if (node.hidden) return [];
   const { bounds } = node;
   const key = source.index.get(node.id)!;
-  const place = `translate(${bounds.x - origin.x} ${bounds.y - origin.y})`;
+  const place = `translate(${bounds.x - origin.x} ${bounds.y - origin.y}) ${turnTransform(node)}`;
   const content = group();
   const defs = draw({ tag: "defs", attributes: {} });
   const url = (paint: ScenePaint, name: string) => {
@@ -126,7 +127,15 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
       content.append(draw(ringMarkup({ ...node, stroke }, [], paint)));
     });
 
-  const { mask, ...look } = node;
+  const places = picture ? [] : copyTransforms(node);
+  if (places.length) {
+    const id = `oc-mask-copy-${key}`;
+    const once = group({ id }, ...content.children);
+    content.append(once, ...places.map((transform) => draw({ tag: "use", attributes: { href: `#${id}`, transform } })));
+  }
+
+  // The turn is about the middle of the box, not of the drawing.
+  const { mask, rotate, flip, ...look } = node;
   const blendMode = alone ? undefined : node.blendMode;
   apply(content, { ...nodeDeclarations({ ...look, blendMode }), ...(picture && { filter: "none" }) });
   const placed = group({ transform: place }, defs);

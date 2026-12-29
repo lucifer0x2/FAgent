@@ -122,6 +122,16 @@
 .oc-node[data-oc-pictured] > :not(.oc-picture) {
   opacity: 0;
 }
+/* A repeated node once more, on top of itself. */
+.oc-copy {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.oc-copy * {
+  pointer-events: none;
+}
 /* The siblings seen through a mask, and an SVG for what is only referred to: a `<mask>` (`maskContent.ts`)
  * or filters. */
 .oc-masked {

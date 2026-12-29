@@ -50,7 +50,7 @@ pub(crate) fn paint<P: Painter, C: Cast>(
         let camera = how.camera * Affine::translate(moved);
         let (widest, scale) = how.widest;
         if is_too_wide(s, scale, widest) {
-            rows::paint(p, &cast.lines(moved), std_dev(s), color, how.camera, view);
+            layers += rows::paint(p, &cast.lines(moved), std_dev(s), color, how.camera, view);
             continue;
         }
         match std_dev(s) {

@@ -300,6 +300,25 @@ pub(crate) fn fits(parts: &[Part], pixel: f64, work: &mut Work) -> Result<bool, 
     Ok(fits)
 }
 
+/// What the deepest of `parts` that share a pixel round away together, or more than [`MOST`].
+pub(crate) fn deepest(parts: &[Part], pixel: f64, work: &mut Work) -> f64 {
+    let mut most = 0.0_f64;
+    let done = each_stack(
+        &mut spots(parts.iter(), pixel),
+        |spot| spot.area,
+        |_| true,
+        work,
+        |stack, _| {
+            most = most.max(Spot::sum(stack));
+            Ok(match most <= MOST {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            })
+        },
+    );
+    done.map_or(f64::INFINITY, |()| most)
+}
+
 /// How far `parts` in a layer, or on the board, are from the layered drawing, and the clips that
 /// have to keep their layers so that it is no more than [`MOST`]. Within one clip it is no more.
 pub(crate) fn overlapping(parts: &[Part], pixel: f64, work: &mut Work) -> (f64, BTreeSet<usize>) {

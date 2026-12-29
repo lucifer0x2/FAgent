@@ -8,7 +8,7 @@ use super::{blur, glyphs, ink, room, Band};
 use crate::blend::Own;
 use crate::cull::Shape;
 use crate::encode::is_one;
-use crate::missing::is_missing;
+use crate::missing::{is_missing, Labels};
 use crate::paint::Parsed;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
@@ -17,6 +17,7 @@ use crate::vector::Vector;
 use crate::{color, decoration, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::SceneNode;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use vello_common::kurbo::Rect;
 
 /// The side of a device pixel, with a quarter for the renderer's own tolerance.
@@ -59,6 +60,9 @@ impl Plan {
         for i in (0..nodes.len()).filter(|&i| is_exact(i)) {
             (computed[i], layers[i]) = (false, true);
         }
+        let whole = (!prepared.turns.is_empty())
+            .then(|| prepared.missing.labels(nodes, prepared, resources))
+            .flatten();
         let mut walk = Walk {
             nodes,
             prepared,
@@ -71,6 +75,7 @@ impl Plan {
             layers,
             apart: vec![false; nodes.len()],
             overlap: BTreeSet::new(),
+            whole,
             work,
         };
         walk.roots();
@@ -127,6 +132,8 @@ struct Walk<'a> {
     apart: Vec<bool>,
     /// Clips that need a layer because of others they overlap.
     overlap: BTreeSet<usize>,
+    /// With the labels of what is missing, where that matters.
+    whole: Option<Arc<Labels>>,
     work: Work,
 }
 
@@ -220,8 +227,48 @@ impl Walk<'_> {
         }
     }
 
-    /// What node `i` with all that is in it draws.
+    /// What node `i` with all that is in it draws. One that is turned or repeated is one part, which clips
+    /// cut in a layer. Everything in it is drawn as without a plan, but it rounds on what is below it.
     fn itself(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
+        let turns = &self.prepared.turns;
+        if !turns.is_one(i) {
+            self.upright(i, alpha, depth, parts);
+            return;
+        }
+        let around = (std::mem::take(&mut self.around), self.enter(true));
+        let mut own = Vec::new();
+        self.upright(i, alpha, depth, &mut own);
+        (self.around, self.open) = around;
+        let error = self.settle(&own);
+        if let Some(places) = turns.places(i) {
+            let once = std::mem::take(&mut own);
+            own.extend(places.iter().flat_map(|at| {
+                once.iter().map(|part| Part {
+                    area: at.transform_rect_bbox(part.area),
+                    ..*part
+                })
+            }));
+        }
+        self.work.ask();
+        let steps = edge::deepest(&own, self.pixel, &mut self.work);
+        let area = self
+            .whole
+            .as_ref()
+            .map_or(self.prepared.extents[i], |own| own.extents[i]);
+        if !is_empty(area) {
+            let all = alpha * f64::from(self.nodes[i].opacity);
+            let one = Part::solid(area, 0.999 * all).uneven();
+            let steps = steps.max(one.steps);
+            parts.push(Part {
+                steps,
+                error,
+                ..one
+            });
+        }
+    }
+
+    /// [`Walk::itself`] in its own space.
+    fn upright(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
         let start = parts.len();
