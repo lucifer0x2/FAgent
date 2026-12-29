@@ -1,7 +1,8 @@
-//! What a project that breaks the app leaves behind, in the real window. After a panic in the work
-//! of its tab, in the drawing and in the cards the app goes on with an error in that tab, and
-//! shows the project again once the cause is gone. An app that is killed while it opens a project
-//! starts again without it and says so. Everything lives in a temporary directory.
+//! What a project that breaks the app leaves behind, in the real window. After a panic in the
+//! cards and in the drawing the app goes on with an error in that tab, and shows the project again
+//! once the cause is gone; after a third one it leaves the project to the user. An app that is
+//! killed while it opens a project starts again without it and says so. Everything lives in a
+//! temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --features fault-injection --example panic_check`
 #[path = "support/quit.rs"]
@@ -194,7 +195,12 @@ fn break_and_mend(script: &Script, seen: &Mutex<Seen>, project: &str, view: &Arc
     };
     let is_whole = |seen: &Seen| !seen.broken && seen.placed == FRAMES;
     until("the board is drawn", seen, &is_whole);
-    for fault in [Fault::Tab, Fault::Drawing, Fault::Panels] {
+    let is_drawn_after = |frames: usize| {
+        until("the window is drawn again", seen, &|seen| {
+            seen.frames > frames
+        });
+    };
+    for fault in [Fault::Panels, Fault::Drawing, Fault::Tab] {
         plan(fault, project, true);
         commit();
         let is_broken = |seen: &Seen| seen.broken && seen.placed == 0;
@@ -204,9 +210,17 @@ fn break_and_mend(script: &Script, seen: &Mutex<Seen>, project: &str, view: &Arc
         script.send(AppCommand::Hide);
         thread::sleep(Duration::from_millis(500));
         script.send(AppCommand::Open);
-        let is_drawn = |seen: &Seen| seen.frames > frames;
-        until("the window is drawn again", seen, &is_drawn);
+        is_drawn_after(frames);
         plan(fault, project, false);
+        if fault == Fault::Tab {
+            // The third one within a minute.
+            let frames = seen.lock().unwrap().frames;
+            commit();
+            is_drawn_after(frames);
+            thread::sleep(Duration::from_millis(500));
+            assert!(seen.lock().unwrap().broken, "it is tried by itself again");
+            break;
+        }
         commit();
         until("the project is back", seen, &is_whole);
         // The GPU half is made anew once a second at most.

@@ -60,6 +60,7 @@ impl App {
         self.latch = Latch::default();
         self.trackpad = Trackpad::default();
         win.surface = None;
+        self.revival.broke();
         win.pace.want();
     }
 }

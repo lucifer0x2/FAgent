@@ -5,6 +5,7 @@ use crate::{
     board::{
         fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Pass, Resource,
     },
+    lately::Lately,
     layers::Layers,
     session::SavedTab,
 };
@@ -66,6 +67,8 @@ pub struct Tab {
     pub placed: bool,
     /// The selected node; may be a virtual instance child.
     selection: Option<String>,
+    /// The node to go to once the newest revision is on the board.
+    sought: Option<String>,
     /// What the layers card shows of the page.
     pub layers: Layers,
     /// The inspector card is put away.
@@ -80,6 +83,8 @@ pub struct Tab {
     /// The latest revision could not be read, or the project made the app panic.
     pub error: Option<String>,
     broken: Option<Broken>,
+    /// Its panics since the user last tried it again.
+    panics: Lately,
     /// Grows whenever the board shows something else at the same camera: the pixels of the same
     /// `content` always fit together.
     pub content: u64,
@@ -105,6 +110,7 @@ impl Tab {
             camera: Camera::default(),
             placed: false,
             selection: None,
+            sought: None,
             layers: Layers::default(),
             inspector_hidden: false,
             steering: Steering::default(),
@@ -114,6 +120,7 @@ impl Tab {
             live: Live::On,
             error: None,
             broken: None,
+            panics: Lately::default(),
             content: 0,
             computes: 0,
             was_shown: false,
@@ -182,6 +189,9 @@ impl Tab {
 
     /// A newer snapshot; [`Tab::run`] hands it to the engine when the tab is next drawn.
     pub fn receive(&mut self, document: Arc<Document>) {
+        let Some(document) = self.put_by(document) else {
+            return;
+        };
         self.incoming = Some(document);
         self.error = None;
         // It may be a revision that repairs the project.
@@ -213,6 +223,9 @@ impl Tab {
             self.selection = None;
         }
         self.load_page();
+        if let Some(node) = self.sought.take() {
+            self.reveal(&node);
+        }
     }
 
     /// Whether the page on show has the node; `id` may be a virtual instance child.
@@ -247,6 +260,7 @@ impl Tab {
     }
 
     pub fn show_page(&mut self, page: &str) {
+        self.sought = None;
         if self.page == page {
             return;
         }
@@ -257,8 +271,9 @@ impl Tab {
         self.load_page();
     }
 
-    /// Asks for everything that failed again.
+    /// The user asks for everything that failed again.
     pub fn retry(&mut self) {
+        self.panics = Lately::default();
         self.mend();
         self.guard(|tab| {
             tab.loader.retry_failed();
@@ -357,7 +372,20 @@ impl Tab {
     }
 
     pub fn select(&mut self, node: Option<String>) {
+        self.sought = None;
         self.selection = node;
+    }
+
+    /// [`Tab::reveal`] for a tab that was not in front, outside of a pass: what is not on the
+    /// board yet is revealed once it is, unless the user goes elsewhere first.
+    pub fn go_to(&mut self, id: &str) {
+        self.guard(|tab| {
+            if tab.incoming.is_some() || tab.document.is_none() {
+                tab.sought = Some(id.to_owned());
+            } else {
+                tab.reveal(id);
+            }
+        });
     }
 
     /// Selects a node on whichever page it is and moves the camera to it. An ID that is nowhere
@@ -395,7 +423,8 @@ impl Tab {
     /// Selects what is drawn at a canvas point: the topmost node, else the frame there, else
     /// nothing.
     pub fn select_at(&mut self, px: f64, py: f64) {
-        self.selection = self.guard(|tab| tab.hit(px, py)).flatten();
+        let hit = self.guard(|tab| tab.hit(px, py)).flatten();
+        self.select(hit);
     }
 
     fn hit(&self, px: f64, py: f64) -> Option<String> {

@@ -81,14 +81,15 @@ impl Core {
         });
     }
 
-    /// Brings a tab to the front, at a node of any of its pages.
+    /// Brings a tab to the front, at a node of any of its pages. The project was just found
+    /// damaged, and no pass is there to catch a panic.
     pub(super) fn show(&mut self, project: &str, node: &str) {
         let Some(index) = self.position(project) else {
             return;
         };
         self.ui.settings = None;
         self.active = Some(index);
-        self.tabs[index].reveal(node);
+        self.tabs[index].go_to(node);
     }
 
     pub(super) fn position(&self, project: &str) -> Option<usize> {

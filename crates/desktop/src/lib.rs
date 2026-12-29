@@ -19,6 +19,7 @@ pub mod guard;
 #[cfg(test)]
 mod hunt_tests;
 pub mod instance;
+mod lately;
 pub mod layers;
 pub mod lod;
 pub mod login;

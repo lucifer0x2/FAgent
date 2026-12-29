@@ -1,11 +1,16 @@
 //! A project that made the app panic. The tab lets go of everything that was made of it, says
-//! so where its board was, and tries again when the user or a new revision asks for it.
+//! so where its board was, and tries again when the user asks for it or a new revision comes, up
+//! to a number of times.
 use super::{Board, Document, Model, Tab};
 use crate::{
     guard::{guarded, reach, Fault},
     layers::Layers,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
+
+/// So many panics within a minute, and only the user tries again: every one takes the GPU half
+/// and its pictures along, and an agent may commit all the time.
+const PANICS: usize = 3;
 
 const TEXT: &str = "FAgent ran into an error with it. Your other tabs are not affected.";
 
@@ -13,6 +18,8 @@ const TEXT: &str = "FAgent ran into an error with it. Your other tabs are not af
 pub(super) struct Broken {
     /// What to try again.
     document: Option<Arc<Document>>,
+    /// A new revision is no reason to.
+    is_given_up: bool,
 }
 
 impl Tab {
@@ -58,9 +65,26 @@ impl Tab {
         self.board = Board::default();
         self.steering.stop();
         self.selection = None;
+        self.sought = None;
         self.error = Some(TEXT.into());
-        self.broken = Some(Broken { document });
+        let is_given_up = self.panics.add(Instant::now()) >= PANICS;
+        self.broken = Some(Broken {
+            document,
+            is_given_up,
+        });
         self.content += 1;
+    }
+
+    /// Keeps a new revision for the user's next try when the tab does not try by itself any more;
+    /// else gives it back.
+    pub(super) fn put_by(&mut self, document: Arc<Document>) -> Option<Arc<Document>> {
+        match &mut self.broken {
+            Some(broken) if broken.is_given_up => {
+                broken.document = Some(document);
+                None
+            }
+            _ => Some(document),
+        }
     }
 
     /// Begins again with what the tab had, unless something newer came.

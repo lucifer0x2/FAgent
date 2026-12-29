@@ -207,6 +207,56 @@ fn a_new_revision_is_tried_without_being_asked() {
     assert_eq!(tab.document().unwrap().revision, 2);
 }
 
+/// An agent that commits every few seconds would otherwise have the GPU half made anew all day.
+#[test]
+fn a_project_that_keeps_breaking_is_left_to_the_user() {
+    let mut shell = Shell::new("bad again", "good again");
+    let page = || json!([node("page", None, "page", json!({"name":"Home"}))]);
+    plan(Fault::Tab, "bad again", true);
+    let commit = |shell: &mut Shell, revision| {
+        fixture::receive(&mut shell.app.core.tabs[0], revision, page());
+        let is_tried = !shell.tab(0).is_broken();
+        shell.frame(Vec::new());
+        assert!(shell.tab(0).is_broken() && shell.tab(0).error.is_some());
+        is_tried
+    };
+    let tried = [2, 3, 4, 5, 6].map(|revision| commit(&mut shell, revision));
+    assert_eq!(tried, [true, true, true, false, false]);
+    assert!(!shell.tab(0).has_work(), "it waits quietly");
+
+    // The user's try counts from the start again.
+    shell.app.core.act(Action::Reload(0), None);
+    assert!(shell.tab(0).is_broken());
+    let tried = [7, 8, 9].map(|revision| commit(&mut shell, revision));
+    assert_eq!(tried, [true, true, false]);
+    plan(Fault::Tab, "bad again", false);
+    shell.app.core.act(Action::Reload(0), None);
+    shell.frames(2);
+    let tab = shell.tab(0);
+    assert!(!tab.is_broken() && tab.error.is_none());
+    let revision = tab.document().map(|document| document.revision);
+    assert_eq!(revision, Some(9), "the newest that came meanwhile");
+}
+
+/// The button of a message about damaged data: no pass is there to catch it.
+#[test]
+fn a_panic_on_the_way_to_a_node_stays_in_the_tab() {
+    let mut shell = Shell::new("bad way", "good way");
+    shell.app.core.act(Action::Select(Some(1)), None);
+    let show = |project: &str| Action::Show {
+        project: project.into(),
+        node: "frame".into(),
+    };
+    plan(Fault::Tab, "bad way", true);
+    shell.app.core.act(show("bad way"), None);
+    assert!(shell.tab(0).is_broken() && !shell.tab(1).is_broken());
+    assert_eq!(shell.app.core.active, Some(0));
+    shell.app.core.act(show("good way"), None);
+    shell.frame(Vec::new());
+    assert_eq!(shell.tab(1).selection(), Some("frame"));
+    plan(Fault::Tab, "bad way", false);
+}
+
 #[test]
 fn a_panic_without_a_project_in_front_goes_on() {
     let mut app = App::new(&["library"]);
