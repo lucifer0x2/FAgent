@@ -190,3 +190,7 @@ pub(super) fn fill<P: Painter>(p: &mut P, drawn: &Drawn, even_odd: bool, at: Aff
         p.set_fill_rule(Fill::NonZero);
     }
 }
+
+#[cfg(all(test, feature = "cpu"))]
+#[path = "boolean_tests.rs"]
+mod tests;

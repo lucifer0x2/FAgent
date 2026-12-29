@@ -941,6 +941,114 @@ fn random_designs_with_masks_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), change, false);
 }
 
+/// Joins the parts of many vectors to one shape, tapers strokes, and puts texts of one line on a curve.
+fn bend(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(450_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    for node in nodes {
+        if node["kind"] == "text" && rng.chance(0.6) {
+            let side = |key: &str| node["bounds"][key].as_f64().unwrap();
+            let (w, h) = (side("width"), side("height"));
+            let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
+                0 => (
+                    format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),
+                    [0.0, 0.0, w, h],
+                ),
+                1 => (format!("M0 0V{h}H{w}"), [0.0, 0.0, w, h]),
+                2 => (format!("M{w} {h}L0 0"), [0.0, 0.0, w, h]),
+                _ => (format!("M0 {}h{w}", h / 2.0), [0.0, h / 2.0, w, h / 2.0]),
+            };
+            let bounds = json!({"x":x0,"y":y0,"width":x1 - x0,"height":y1 - y0});
+            let offset = w * pick(&mut rng, &[0.0, 0.0, 0.3, -0.2]);
+            node["textPath"] = json!({"path":path,"offset":offset,"bounds":bounds});
+            node["lines"] = json!(node["lines"]
+                .as_array()
+                .unwrap()
+                .first()
+                .into_iter()
+                .collect::<Vec<_>>());
+            node.as_object_mut().unwrap().remove("decoration");
+        }
+        if node["kind"] != "vector" {
+            continue;
+        }
+        let vector = &mut node["vector"];
+        let [x, y, w, h] = [0, 1, 2, 3].map(|i| vector["viewBox"][i].as_f64().unwrap());
+        let stroked = vector["stroke"].is_object();
+        if stroked && rng.chance(0.5) {
+            let stroke = vector["stroke"].as_object_mut().unwrap();
+            stroke.remove("dash");
+            stroke.insert(
+                "cap".into(),
+                json!(["butt", "round", "square"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "join".into(),
+                json!(["miter", "round", "bevel"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "taper".into(),
+                json!([
+                    pick(&mut rng, &[1.0, 0.4]),
+                    pick(&mut rng, &[0.0, 0.2, 1.0])
+                ]),
+            );
+        } else if rng.chance(0.6) {
+            let vector = vector.as_object_mut().unwrap();
+            let fill = vector
+                .remove("stroke")
+                .map(|stroke| stroke["color"].clone());
+            if let (false, Some(fill)) = (vector.contains_key("fill"), fill) {
+                vector.insert("fill".into(), fill);
+            }
+            let shape = |rng: &mut Rng| {
+                let (a, b) = (x + w * rng.range(-0.1, 0.5), y + h * rng.range(-0.1, 0.5));
+                let r = w * rng.range(0.1, 0.4);
+                match rng.next() % 3 {
+                    0 => format!("M{a} {b}h{}v{}h{}z", w / 2.0, h / 2.0, -w / 2.0),
+                    1 => format!("M{a} {b}v{}h{}v{}z", h / 2.0, w / 2.0, -h / 2.0),
+                    _ => format!(
+                        "M{a} {}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0z",
+                        b + r,
+                        2.0 * r,
+                        -2.0 * r
+                    ),
+                }
+            };
+            let count = 1 + rng.next() as usize % 3;
+            let more: Vec<_> = (0..count).map(|_| json!({"d":shape(&mut rng)})).collect();
+            let parts = vector["parts"].as_array_mut().unwrap();
+            parts.extend(more);
+            for (i, part) in parts.iter_mut().enumerate() {
+                let rule = part.get("fillRule").cloned();
+                *part = json!({"d":part["d"]});
+                if let Some(rule) = rule {
+                    part["fillRule"] = rule;
+                }
+                if i > 0 {
+                    let op = ["union", "subtract", "intersect", "exclude"][rng.next() as usize % 4];
+                    part["op"] = json!(op);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_joined_shapes_and_curved_texts_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+            line(nodes, seed);
+        }
+        bend(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
+    };
+    look_the_same(&seeds(), change, false);
+}
+
 /// Masks over made textures, patterns of masked things, shadows of vectors in both, and what blends
 /// with any of them.
 #[test]
@@ -951,6 +1059,7 @@ fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
         }
         line(nodes, seed);
         roughen(nodes, seed);
+        bend(nodes, seed);
         mask_some(nodes, seed);
         if seed.is_multiple_of(3) {
             mix(nodes, seed);

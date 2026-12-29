@@ -318,7 +318,7 @@ fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
     };
     let sheet = scene((0..200).map(icon).collect(), 600.0, 300.0);
     let prepared = Prepared::new(&sheet);
-    let piece = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    let piece = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!((1..200).all(|i| Arc::ptr_eq(piece(0), piece(i))));
     let bytes = prepared.vectors.heap_bytes();
     let mut context = RenderContext::new(600, 300);
@@ -351,7 +351,7 @@ fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
         .enumerate();
     let nodes = nodes.map(|(i, v)| vector(&i.to_string(), [0.0, 0.0, 24.0, 24.0], v));
     let prepared = Prepared::new(&scene(nodes.collect(), 24.0, 24.0));
-    let piece = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    let piece = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!(Arc::ptr_eq(piece(0), piece(3)));
     assert!(!Arc::ptr_eq(piece(0), piece(1)) && !Arc::ptr_eq(piece(0), piece(2)));
 }
@@ -417,7 +417,7 @@ fn equal_paths_with_equal_strokes_share_an_outline() {
         node("box", None, "rectangle", [0.0, 0.0, 9.0, 9.0], json!({})),
     ];
     let prepared = Prepared::new(&scene(nodes, 100.0, 24.0));
-    let outline = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    let outline = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!(
         Arc::ptr_eq(outline(0), outline(1)),
         "color and size are apart"
@@ -448,7 +448,7 @@ fn an_icon_in_several_sizes_keeps_its_lines_between_pictures() {
         let lines = |i: usize| {
             let vector = prepared.vectors.get(i).unwrap();
             let [scale, ..] = vector.at.as_coeffs();
-            vector.pieces[0].drawn.lines(zoom * scale)
+            vector.pieces[0].drawn().lines(zoom * scale)
         };
         (0..sizes.len()).map(lines).collect::<Vec<_>>()
     };

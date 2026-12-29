@@ -434,6 +434,11 @@ impl cast::Cast for &Vector {
 }
 
 impl Piece {
+    #[cfg(test)]
+    fn drawn(&self) -> &Arc<Drawn> {
+        self.body.drawn().next().unwrap()
+    }
+
     /// The one fill of joined parts as a piece for each of them, where they only add up and the fill hides
     /// what is under it: then no layer is needed.
     fn apart(pieces: Vec<Self>, paints: &[&Paint]) -> Vec<Self> {
