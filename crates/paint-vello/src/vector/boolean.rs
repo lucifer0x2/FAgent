@@ -7,7 +7,7 @@ use crate::color;
 use crate::lines::Drawn;
 use crate::painter::Painter;
 use fagent_layout::{FillRule, PathOp, SceneVector};
-use fagent_vector::join::{self, covered, Joined as Shape};
+use fagent_vector::join::{self, around, covered, Joined as Shape};
 use fagent_vector::{Op, Outline, ViewBox};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape as _};
@@ -77,7 +77,9 @@ pub(super) fn body<'a>(
         even_odd: step.even_odd,
         op: step.op,
     });
-    let (area, ink) = covered(&shapes.collect::<Vec<_>>());
+    let shapes: Vec<Shape> = shapes.collect();
+    let ink = around(&shapes)?;
+    let area = covered(&shapes, &mut outlines.budget.area);
     let steps = steps.iter().zip(&whole).map(|(step, path)| Step {
         op: step.op,
         even_odd: step.even_odd,
@@ -85,7 +87,7 @@ pub(super) fn body<'a>(
     });
     Some(Body::Joined(Arc::new(Joined {
         steps: steps.collect(),
-        ink: ink?,
+        ink,
         area,
     })))
 }

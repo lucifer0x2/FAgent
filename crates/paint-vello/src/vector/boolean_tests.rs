@@ -124,6 +124,27 @@ fn extents_and_stand_ins_know_the_shape() {
     }
 }
 
+/// Only what is too small to have a shape shows the difference.
+#[test]
+fn beyond_the_budget_of_a_scene_a_shape_counts_as_full() {
+    let looks = (0..800).map(|i| {
+        let eight = format!("M2 {}L22 22V2L2 22z", f64::from(i) * 1e-3);
+        json!({"parts":[{"d":DISC},{"d":eight,"op":"subtract"}],"fill":"#ff0000"})
+    });
+    let prepared = Prepared::new(&sheet(looks.collect()));
+    // Of the box around both, which is the view box and what reaches out of it.
+    let share = |i: usize| f64::from(prepared.lod.premul(i)[3]) * 24.0 * 24.0;
+    let full = 20.0 * 20.0;
+    let known = share(0);
+    assert!(known < 0.6 * full, "{known}");
+    assert!((share(400) - known).abs() < 0.05 * full, "{}", share(400));
+    assert!((share(799) - full).abs() < 0.01 * full, "{}", share(799));
+    // The shape itself is the same.
+    let ink = |i: usize| prepared.vectors.ink(i).unwrap().size();
+    let apart = ink(0) - ink(799);
+    assert!(apart.width.abs() + apart.height.abs() < 1e-6);
+}
+
 /// A clip around it is a layer as well: it may not be a path around those of the shape.
 #[test]
 fn a_shape_with_layers_is_cut_at_an_edge_like_any_other() {

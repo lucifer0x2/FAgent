@@ -1,5 +1,6 @@
 //! What joined shapes cover, against a look at places in each of them.
 use super::*;
+use crate::limits::MAX_SCENE_AREA;
 use crate::scan;
 use crate::tests::{icons, lines as fine, Random};
 use Op::*;
@@ -260,17 +261,54 @@ fn random_shapes_cover_the_same_in_fewer_steps() {
     assert!(after < before * 4 / 5, "{before} {after}");
 }
 
+/// Its rows are as fine as it is high, however wide the curves are that cross them.
+#[test]
+fn the_area_of_a_flat_shape_takes_no_longer() {
+    let curve = "C1e5 0-1e5 1e-9 0 1e-9".repeat(100);
+    let (one, two) = (format!("M0 0{curve}M0 0"), format!("M1 0{curve}z"));
+    let cases = cases(&[(&one, false, Union), (&two, false, Intersect)]);
+    let mut left = usize::MAX;
+    let area = covered(&joined(&cases), &mut left);
+    assert!(area.is_finite(), "{area}");
+    let taken = usize::MAX - left;
+    assert!((1_000..100_000).contains(&taken), "{taken}");
+    // As far as it is not that flat, it is as exact as others.
+    let flat = "M0 0h1000v1h-1000zM100 .25h100v.5h-100z";
+    let cases = self::cases(&[(flat, true, Union), ("M0 0h500v1h-500z", false, Intersect)]);
+    let area = covered(&joined(&cases), &mut MAX_SCENE_AREA.clone());
+    assert!((area - 450.0).abs() < 5.0, "{area}");
+}
+
+#[test]
+fn without_work_left_a_shape_counts_as_full() {
+    let ring = cases(&[(CIRCLE, false, Union), (SMALL, false, Subtract)]);
+    let ring = joined(&ring);
+    let mut left = MAX_SCENE_AREA;
+    let area = covered(&ring, &mut left);
+    let taken = MAX_SCENE_AREA - left;
+    assert!((800..1_000).contains(&taken), "{taken}");
+    // The last one that begins with some left is still looked at.
+    let mut left = 1;
+    assert_eq!(covered(&ring, &mut left), area);
+    assert_eq!(left, 0);
+    let whole = covered(&ring, &mut left);
+    assert!((whole - 400.0).abs() < 1e-6, "{whole}");
+    let apart = cases(&[(CIRCLE, false, Union), (FAR, false, Intersect)]);
+    assert_eq!(covered(&joined(&apart), &mut left), 0.0);
+}
+
 #[test]
 fn the_covered_area_is_known() {
     let mut random = Random::new(5);
     let near = |name: &str, shapes: &[(&str, bool, Op)], real: f64| {
         let cases = cases(shapes);
-        let (area, ink) = covered(&joined(&cases));
+        let shapes = joined(&cases);
+        let area = covered(&shapes, &mut MAX_SCENE_AREA.clone());
         assert!(
             (area - real).abs() < 0.04 * real.max(20.0),
             "{name}: {area} {real}"
         );
-        ink
+        around(&shapes)
     };
     let circle = std::f64::consts::PI * 100.0;
     near("one", &[(CIRCLE, false, Union)], circle);

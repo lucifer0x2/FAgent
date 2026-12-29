@@ -3,7 +3,7 @@
 use crate::coarse::{has_curves, work, Coarse, COARSER, DASH, JOIN};
 use crate::dots::hole;
 use crate::joints::{end_at, strands};
-use crate::limits::{MAX_DASHES, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
+use crate::limits::{MAX_DASHES, MAX_SCENE_AREA, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
 use crate::taper::taper;
 use crate::{Dashes, ViewBox};
 use kurbo::{
@@ -37,13 +37,15 @@ pub struct Outline {
     pub area: f64,
 }
 
-/// What the strokes of a scene may still take. The same scene in the same order gets the same.
+/// What the vectors of a scene may still take. The same scene in the same order gets the same.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     /// Dash periods ([`MAX_SCENE_DASHES`]).
     pub dashes: usize,
-    /// See [`MAX_SCENE_WORK`]. Without any left a stroke is as coarse as it gets.
+    /// Of strokes ([`MAX_SCENE_WORK`]). Without any left one is as coarse as it gets.
     pub work: usize,
+    /// See [`MAX_SCENE_AREA`].
+    pub area: usize,
 }
 
 impl Default for Budget {
@@ -51,6 +53,7 @@ impl Default for Budget {
         Self {
             dashes: MAX_SCENE_DASHES,
             work: MAX_SCENE_WORK,
+            area: MAX_SCENE_AREA,
         }
     }
 }

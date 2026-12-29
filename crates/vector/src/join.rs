@@ -364,24 +364,11 @@ pub fn combine(one: &[(f64, f64)], other: &[(f64, f64)], op: Op) -> Spans {
 /// How many lines across the ink say how much of it is covered.
 const ROWS: usize = 96;
 
-/// The area that `shapes` cover together, to within a few hundredths, and a box around that.
-pub fn covered(shapes: &[Joined<'_>]) -> (f64, Option<Rect>) {
-    let inks = shapes.iter().filter_map(|shape| ink(shape.path));
-    let Some(all) = inks
-        .reduce(|a, b| a.union(b))
-        .filter(|all| all.area() > 0.0)
-    else {
-        return (0.0, None);
-    };
-    let step = all.height() / ROWS as f64;
-    let mut rows: Vec<Spans> = vec![Spans::new(); ROWS];
+/// A box around what `shapes` cover together; `None` when that is nothing.
+pub fn around(shapes: &[Joined<'_>]) -> Option<Rect> {
     let mut around: Option<Rect> = None;
     for (index, shape) in shapes.iter().enumerate() {
-        let own = across(shape, all.y0, step);
         let op = if index == 0 { Op::Union } else { shape.op };
-        for (row, own) in rows.iter_mut().zip(own) {
-            *row = combine(row, &own, op);
-        }
         around = match (around, ink(shape.path), op) {
             (Some(around), Some(ink), Op::Intersect) => {
                 Some(around.intersect(ink)).filter(|r| r.area() > 0.0)
@@ -391,13 +378,44 @@ pub fn covered(shapes: &[Joined<'_>]) -> (f64, Option<Rect>) {
             (around, Some(ink), _) => Some(around.map_or(ink, |around| around.union(ink))),
         };
     }
-    let long = rows.iter().flatten().map(|(from, to)| to - from);
-    (long.sum::<f64>() * step, around)
+    around
 }
 
-/// What `shape` covers of [`ROWS`] lines, `step` apart below `top`.
-fn across(shape: &Joined<'_>, top: f64, step: f64) -> Vec<Spans> {
+/// The area that `shapes` cover together, to within a few hundredths. What finding it out takes of `left`
+/// ([`MAX_SCENE_AREA`](crate::limits::MAX_SCENE_AREA)) is subtracted; with nothing left it is that of the
+/// box [`around`] them.
+pub fn covered(shapes: &[Joined<'_>], left: &mut usize) -> f64 {
+    if *left == 0 {
+        return around(shapes).map_or(0.0, |around| around.area());
+    }
+    let inks = shapes.iter().filter_map(|shape| ink(shape.path));
+    let all = inks.reduce(|a, b| a.union(b));
+    let Some(all) = all.filter(|all| all.area() > 0.0) else {
+        return 0.0;
+    };
+    let step = all.height() / ROWS as f64;
+    let mut rows: Vec<Spans> = vec![Spans::new(); ROWS];
+    for (index, shape) in shapes.iter().enumerate() {
+        let (own, work) = across(shape, all.y0, step);
+        let op = if index == 0 { Op::Union } else { shape.op };
+        for (row, own) in rows.iter_mut().zip(own) {
+            *row = combine(row, &own, op);
+        }
+        // What is there is gone through again with each shape.
+        let there: usize = rows.iter().map(Vec::len).sum();
+        *left = left.saturating_sub(work + there);
+    }
+    let long = rows.iter().flatten().map(|(from, to)| to - from);
+    long.sum::<f64>() * step
+}
+
+/// What `shape` covers of [`ROWS`] lines, `step` apart below `top`, and the work that took: those, the
+/// lines of its outline and the places where they cross.
+fn across(shape: &Joined<'_>, top: f64, step: f64) -> (Vec<Spans>, usize) {
     let mut crossings: Vec<Vec<(f64, i32)>> = vec![Vec::new(); ROWS];
+    // Curves that are far wider than all of it is high would become any number of lines.
+    let widest = ink(shape.path).map_or(0.0, |ink| ink.width().max(ink.height()));
+    let tolerance = (step / 32.0).max(widest * 1e-4);
     let row = |y: f64| ((y - top) / step - 0.5).ceil().clamp(0.0, ROWS as f64) as usize;
     let mut line = |a: Point, b: Point| {
         let (upper, lower, turn) = if a.y < b.y { (a, b, 1) } else { (b, a, -1) };
@@ -409,11 +427,11 @@ fn across(shape: &Joined<'_>, top: f64, step: f64) -> Vec<Spans> {
             crossings.push((x, turn));
         }
     };
-    let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+    let (mut start, mut last, mut lines) = (Point::ZERO, Point::ZERO, 0);
     // A fill closes what is open.
     let close = [PathEl::ClosePath];
     let all = subpaths(shape.path).flat_map(|subpath| subpath.iter().chain(&close));
-    kurbo::flatten(all.copied(), step / 32.0, |el| {
+    kurbo::flatten(all.copied(), tolerance, |el| {
         let to = match el {
             PathEl::MoveTo(p) => {
                 (start, last) = (p, p);
@@ -424,12 +442,14 @@ fn across(shape: &Joined<'_>, top: f64, step: f64) -> Vec<Spans> {
         };
         line(last, to);
         last = to;
+        lines += 1;
     });
+    let work = ROWS + lines + crossings.iter().map(Vec::len).sum::<usize>();
     let spans = crossings.into_iter().map(|mut row| {
         row.sort_by(|a, b| a.0.total_cmp(&b.0));
         spans(&row, shape.even_odd)
     });
-    spans.collect()
+    (spans.collect(), work)
 }
 
 /// What a fill covers of a line that its outline crosses at `crossings`, in order, each up or down.

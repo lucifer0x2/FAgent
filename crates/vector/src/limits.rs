@@ -21,3 +21,6 @@ pub const MAX_SCENE_DASHES: usize = 65_536;
 pub const MAX_WORK: usize = 1 << 14;
 /// Work for all strokes of a scene together.
 pub const MAX_SCENE_WORK: usize = 1 << 19;
+/// Work for the areas of all shapes that are joined in a scene ([`crate::join::covered`]). A disc with a
+/// hole takes 900. Beyond that a shape counts as full.
+pub const MAX_SCENE_AREA: usize = 1 << 19;

@@ -80,7 +80,8 @@ mod tests {
                 even_odd: false,
                 op: part.op.unwrap_or_default().into(),
             });
-        let (area, _) = fagent_vector::join::covered(&shapes.collect::<Vec<_>>());
+        let mut left = fagent_vector::limits::MAX_SCENE_AREA;
+        let area = fagent_vector::join::covered(&shapes.collect::<Vec<_>>(), &mut left);
         assert!(
             (area - (std::f64::consts::PI * 100.0 - 64.0)).abs() < 5.0,
             "{area}"

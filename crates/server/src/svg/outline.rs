@@ -6,7 +6,7 @@ use super::{
 };
 use fagent_layout::{FillRule, Gradient, Paint, PathOp, SceneVector, VectorPart, VectorStroke};
 use fagent_vector::{
-    join::{covered, steps, Joined, Step},
+    join::{around, steps, Joined, Step},
     kurbo::{BezPath, PathEl, Point},
     scan, Budget, Op, Outline, ViewBox,
 };
@@ -107,7 +107,7 @@ impl Writer<'_> {
                 mask: None,
             });
         }
-        let ink = covered(&shapes).1?;
+        let ink = around(&shapes)?;
         let more = view.longest() / 50.0;
         let ink = ink.inflate(more, more);
         let [x, y, w, h] = [ink.x0, ink.y0, ink.width(), ink.height()].map(exact);
