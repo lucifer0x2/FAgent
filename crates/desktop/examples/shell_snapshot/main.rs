@@ -3,6 +3,7 @@
 //! tray and no server.
 //!
 //! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [--1x] [name…]`
+mod measure;
 mod memory;
 mod settings;
 mod stories;
@@ -57,6 +58,21 @@ const SHOTS: &[&str] = &[
     "settings-small",
     "settings-login-off",
     "locked",
+    "measure",
+    "measure-instance",
+    "measure-edge",
+    "measure-out",
+    "measure-short",
+    "measure-short-low",
+    "measure-above",
+    "measure-beside",
+    "measure-inside",
+    "measure-dark",
+    "measure-low",
+    "measure-high",
+    "measure-frame",
+    "measure-frame-inside",
+    "measure-frame-low",
     "memory",
     "memory-empty",
     "memory-question",
@@ -147,6 +163,9 @@ fn main() {
         stories::many_tabs(&dir.path().join("tabs"), &wanted, &path);
     }
 
+    if SHOTS.iter().any(|n| measure::is_shot(n) && wanted(n)) {
+        measure::shots(&dir.path().join("measure"), &wanted, &path);
+    }
     if memory::SHOTS.iter().any(|name| wanted(name)) {
         memory::shots(&dir.path().join("memory"), &wanted, &path);
     }

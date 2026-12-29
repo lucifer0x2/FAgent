@@ -12,6 +12,8 @@ use egui::{
     StrokeKind, Ui,
 };
 
+mod measure;
+mod overlay;
 mod states;
 #[cfg(test)]
 mod tests;
@@ -79,6 +81,7 @@ pub(super) fn show(
     ui.painter().add(board_picture(rect));
     frames(ui, rect, tab, hand);
     selection(ui, rect, tab);
+    overlay::show(ui, rect, cards, tab);
     states::notice(ui, free(cards), tab, index, actions);
 }
 

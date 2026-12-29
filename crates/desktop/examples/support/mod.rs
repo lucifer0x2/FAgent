@@ -7,6 +7,11 @@ mod icons;
 #[allow(unused_imports)]
 pub use icons::icons;
 
+#[allow(dead_code)] // Only one of the examples draws it.
+mod measures;
+#[allow(unused_imports)]
+pub use measures::measures;
+
 /// Six projects. `storefront` has a phone app of three detailed screens on its first page, a
 /// page of `screens` instance screens with an image, and a components page; three are two plain
 /// screens and two have an empty page. Returns the ID of `storefront`.
