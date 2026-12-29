@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts the FAgent server that lies beside this file. It may be started through a symlink.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname -- "$self")/$link ;;
+  esac
+done
+root=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd -P)
+case ${1:-} in
+  -V | --version)
+    printf 'fagent %s (%s)\n' "$(cat "$root/VERSION")" "$(cut -c 1-12 "$root/REVISION")"
+    exit 0
+    ;;
+  -h | --help)
+    printf 'fagent [options]: the FAgent server with its web viewer. Ctrl-C stops it.\n\n'
+    exec "$root/bin/fagent-server" --help
+    ;;
+esac
+exec "$root/bin/fagent-server" --workspace "$root" "$@"
