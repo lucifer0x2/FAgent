@@ -14,7 +14,7 @@ import {
   type FrameTarget,
 } from "../scene/staleFrames";
 import { publishScheduler } from "../scene/publishScheduler";
-import { undrawnVectors } from "../scene/undrawnVectors";
+import { undrawnProperties, undrawnVectors } from "../scene/undrawnVectors";
 import { sceneWorker } from "../scene/workerClient";
 import type { FrameSceneView, SceneView } from "./useScene";
 
@@ -211,10 +211,11 @@ export function usePageScenes(
   );
 }
 
-/** A Canvas2D board also reports the vectors missing from the frames it shows. */
+/** A Canvas2D board also reports the vectors and properties missing from the frames it shows. */
 function canvasPageView(...args: Parameters<typeof pageView>): SceneView {
   const view = pageView(...args);
-  const undrawn = undrawnVectors(args[0].map((frame) => frame.scene));
+  const scenes = args[0].map((frame) => frame.scene);
+  const undrawn = [...undrawnVectors(scenes), ...undrawnProperties(scenes)];
   return { ...view, diagnostics: [...view.diagnostics, ...undrawn] };
 }
 
