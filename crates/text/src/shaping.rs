@@ -48,6 +48,14 @@ fn features(spacing: f32, own: &[Feature]) -> Cow<'_, [Feature]> {
     Cow::Owned(TRACKED.iter().filter(kept).chain(own).copied().collect())
 }
 
+/// Where each cluster of a shaped item begins, once.
+fn clusters(shaped: &Buffer) -> Vec<usize> {
+    let starts = shaped.glyph_infos().iter();
+    let mut starts: Vec<usize> = starts.map(|info| info.cluster as usize).collect();
+    starts.dedup();
+    starts
+}
+
 impl Font {
     /// The single shaping/positioning implementation for both wrapping and painting.
     /// Kerning stays enabled; nonzero tracking disables optional ligatures, as in Blink, unless
@@ -90,29 +98,35 @@ impl Font {
                 .filter(|(_, g)| g.chars().any(|c| !crate::coverage::default_ignorable(c)))
                 .map(|(at, _)| item.range.start + at)
                 .collect();
-            let mut buffer = Buffer::new();
-            // Preserve original UTF-8 cluster offsets through Canvas normalization.
-            for (offset, c) in text[item.range.clone()].char_indices() {
-                let c = if matches!(c, '\t' | '\n' | '\r' | '\u{c}' | '\u{2028}' | '\u{2029}') {
-                    ' '
-                } else {
-                    c
-                };
-                buffer.push(c as u32, (item.range.start + offset) as u32);
-            }
-            buffer.set_direction(Direction::LeftToRight);
-            buffer.set_language(language.clone());
-            buffer.set_script(Some(item.script));
-            // The plan `harfrust::shape` would compile for these properties, reused.
-            let plan = self.plans.get(
-                &instance,
-                Direction::LeftToRight,
-                Some(item.script),
-                language.as_ref(),
-                features,
-            );
-            let options = ShapeOptions::new().plan(Some(&plan)).features(features);
-            harfrust::shape(&scaled, &mut buffer, options).map_err(|_| TextError::Shape)?;
+            let shape = |features: &[Feature]| {
+                let mut buffer = Buffer::new();
+                // Preserve original UTF-8 cluster offsets through Canvas normalization.
+                for (offset, c) in text[item.range.clone()].char_indices() {
+                    let c = if matches!(c, '\t' | '\n' | '\r' | '\u{c}' | '\u{2028}' | '\u{2029}') {
+                        ' '
+                    } else {
+                        c
+                    };
+                    buffer.push(c as u32, (item.range.start + offset) as u32);
+                }
+                buffer.set_direction(Direction::LeftToRight);
+                buffer.set_language(language.clone());
+                buffer.set_script(Some(item.script));
+                // The plan `harfrust::shape` would compile for these properties, reused.
+                let plan = self.plans.get(
+                    &instance,
+                    Direction::LeftToRight,
+                    Some(item.script),
+                    language.as_ref(),
+                    features,
+                );
+                let options = ShapeOptions::new().plan(Some(&plan)).features(features);
+                harfrust::shape(&scaled, &mut buffer, options).map_err(|_| TextError::Shape)?;
+                Ok(buffer)
+            };
+            let buffer = shape(features)?;
+            // Where clusters begin without authored features, found when it is asked for.
+            let mut apart: Option<Vec<usize>> = None;
             let infos = buffer.glyph_infos();
             let positions = buffer.glyph_positions();
             for (i, (info, pos)) in infos.iter().zip(positions).enumerate() {
@@ -142,12 +156,18 @@ impl Font {
                 let tracking = if cluster_end > info.cluster as usize {
                     let lo = starts.partition_point(|at| *at < info.cluster as usize);
                     let hi = starts.partition_point(|at| *at < cluster_end);
-                    let count = match self.features.is_empty() {
-                        true => hi - lo,
-                        // Only a feature joins letters that are tracked. Blink then spaces the
-                        // ligature, not each letter in it.
-                        false => (hi - lo).min(1),
-                    };
+                    let mut count = hi - lo;
+                    if count > 1 && spacing != 0.0 && !self.features.is_empty() {
+                        // Blink spaces the ligature that a feature makes, not each letter in it.
+                        // What is joined without one is spaced as in a text that has none.
+                        let apart = match &mut apart {
+                            Some(apart) => apart,
+                            none => none.insert(clusters(&shape(&TRACKED)?)),
+                        };
+                        let joined = info.cluster as usize + 1..cluster_end;
+                        let joined = apart.iter().filter(|at| joined.contains(at)).count();
+                        count = count.saturating_sub(joined).max(1);
+                    }
                     count as f64 * spacing as f64
                 } else {
                     0.0

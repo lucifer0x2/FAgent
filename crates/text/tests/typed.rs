@@ -108,6 +108,27 @@ fn an_authored_ligature_survives_letter_spacing() {
     assert_eq!(glyphs(&other, "office", 1.0).len(), 6);
 }
 
+/// What a script joins without being asked is spaced as in a text without features.
+#[test]
+fn a_feature_leaves_the_space_of_other_letters_alone() {
+    let plain = font();
+    let long = |font: &Font, text: &str| font.positioned_run(text, 20.0, 4.0).unwrap().advance;
+    // Four letters with their marks, of which two are one cluster.
+    for text in ["\u{1019}\u{103c}\u{1014}\u{103a}\u{1019}\u{102c}", "office"] {
+        for feature in ["zzzz", "tnum"] {
+            let set = typed(&plain, &[(feature, 1)], &[]);
+            assert_eq!(long(&set, text), long(&plain, text), "{text} {feature}");
+        }
+    }
+    let joined = typed(&plain, &[("liga", 1)], &[]);
+    let both = "\u{1019}\u{103c}\u{1014}\u{103a}\u{1019}\u{102c} office";
+    let apart = joined.positioned_run(both, 20.0, 0.0).unwrap().advance;
+    let spaces =
+        (long(&plain, both) - plain.positioned_run(both, 20.0, 0.0).unwrap().advance) / 4.0;
+    // Two less, for the ligature.
+    assert!((long(&joined, both) - apart - 4.0 * (spaces.round() - 2.0)).abs() < 1e-3);
+}
+
 /// Why `MAX_FEATURE_VALUE` is 255.
 #[test]
 fn the_shaper_keeps_eight_bits_of_a_value() {
