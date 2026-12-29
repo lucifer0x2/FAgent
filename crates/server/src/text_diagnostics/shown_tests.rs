@@ -211,3 +211,41 @@ fn missing_vectors_are_listed_past_other_warnings() {
     assert_eq!((two.len(), two.last()), (LISTED, Some(&undrawn)), "{two:?}");
     assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
 }
+
+/// The fill that Canvas2D leaves out of boxes is told like a missing vector, beside one.
+#[test]
+fn a_missing_fill_is_told_for_the_picture_that_lacks_it() {
+    let filled = |id: &str, parent: &str| {
+        json!({"id":id,"parentId":parent,"kind":"rectangle","opacity":1,
+            "extraFills":[{"type":"conic"}]})
+    };
+    let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
+    nodes.extend([filled("a", "frame"), filled("b", "card")]);
+    nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));
+    let outside: Vec<_> = (0..LISTED)
+        .map(|i| {
+            let id = format!("v{i}");
+            nodes.push(json!({"id":id,"parentId":"card","kind":"vector","opacity":1}));
+            json!(format!("VECTOR_OUTSIDE_VIEW_BOX node={id} the path"))
+        })
+        .collect();
+    let mut scene = scene(nodes, outside);
+    let codes = |scene: &Value, root: &str| -> Vec<String> {
+        let shown = report(vec![(root, Some(&warnings(scene, root, &[])))]);
+        let items = shown["items"].as_array().unwrap().iter();
+        items
+            .map(|item| format!("{} {}", item["code"], item["nodeId"]).replace('"', ""))
+            .collect()
+    };
+    // The scene of a `vello` server says nothing about it.
+    assert!(codes(&scene, "a").is_empty());
+    crate::vector_diagnostics::append(&mut scene, None);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    assert_eq!(codes(&scene, "a"), ["CANVAS_NOT_DRAWN a"]);
+    // Both are listed, whatever else there is.
+    let card = codes(&scene, "card");
+    assert_eq!(card.len(), LISTED, "{card:?}");
+    for code in ["CANVAS_NOT_DRAWN b", "VECTOR_NOT_DRAWN v"] {
+        assert!(card.contains(&code.to_owned()), "{card:?}");
+    }
+}

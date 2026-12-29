@@ -24,7 +24,8 @@ pub(super) fn differing(props: &Value, kind: &fagent_storage::NodeKind) -> Optio
                         let default = match key.as_str() {
                             "opacity" => Value::from(1),
                             "radius" => Value::from(0),
-                            "shadow" => Value::Array(Vec::new()),
+                            "shadow" | "effects" => Value::Array(Vec::new()),
+                            "blendMode" => Value::from("normal"),
                             "fill" if *kind == fagent_storage::NodeKind::Text => {
                                 Value::from("#182230")
                             }

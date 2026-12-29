@@ -127,3 +127,31 @@ fn stored_items_are_capped_at_500_with_a_count_beyond() {
     assert_eq!(stored[500]["reportedNodes"], 500);
     assert_eq!(stored[500]["omittedNodes"], 2);
 }
+
+/// A label that stands upright in a narrow bar is laid out across it, and one that fits as it is laid out may
+/// reach out of the bar once it is turned.
+#[test]
+fn a_turned_text_is_cut_where_it_is_seen() {
+    let label = |bounds: Value, look: Value| {
+        let mut value = scene(json!({"x":0,"y":-7,"width":60,"height":8}));
+        value["nodes"][0]["bounds"] = json!({"x":0,"y":0,"width":20,"height":80});
+        value["nodes"][1]["lines"][0]["width"] = json!(60);
+        value["nodes"][1]["bounds"] = bounds;
+        let look = look.as_object().unwrap().clone();
+        value["nodes"][1].as_object_mut().unwrap().extend(look);
+        append(&mut value, &[]);
+        value["diagnostics"].as_array().unwrap().len()
+    };
+    let across = json!({"x":-20,"y":34,"width":60,"height":12});
+    assert_eq!(label(across.clone(), json!({})), 2, "and the summary");
+    assert_eq!(label(across.clone(), json!({"rotate":90})), 0);
+    assert_eq!(label(across.clone(), json!({"rotate":-90,"flip":"x"})), 0);
+    assert_eq!(label(across, json!({"rotate":45})), 2);
+
+    // In a turned bar an upright one is seen as it is laid out there.
+    let mut value = scene(json!({"x":0,"y":-7,"width":15,"height":8}));
+    value["nodes"][1]["lines"][0]["width"] = json!(15);
+    value["nodes"][0]["rotate"] = json!(30);
+    append(&mut value, &[]);
+    assert_eq!(value["diagnostics"], json!([]));
+}

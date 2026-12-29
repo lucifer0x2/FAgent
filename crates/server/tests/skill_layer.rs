@@ -41,7 +41,7 @@ async fn resources_are_advertised_embedded_and_read_only_with_tool_compatibility
     assert!(instructions.chars().count() <= 4_096);
     let resources = s.rpc("resources/list", json!({})).await;
     let listed = resources["resources"].as_array().unwrap();
-    assert_eq!(listed.len(), 9);
+    assert_eq!(listed.len(), 11);
     assert!(resources["nextCursor"].is_null());
     for (index, (uri, expected)) in [
         (

@@ -16,7 +16,8 @@ pub(super) fn resources(scene: &mut Value, readiness: &Value) -> Value {
         .collect();
     let assets: HashSet<String> = nodes
         .iter()
-        .filter_map(|n| n["assetId"].as_str().map(str::to_owned))
+        .flat_map(|n| fagent_scene_input::asset_ids(n))
+        .map(str::to_owned)
         .collect();
     for (field, ids) in [("fonts", &fonts), ("assets", &assets)] {
         if let Some(list) = scene[field].as_array_mut() {
@@ -63,5 +64,23 @@ mod tests {
         assert_eq!(kept, json!([{"id":"body","kind":"font","status":"ready"}]));
         assert_eq!(scene["fonts"], json!([{"id":"body"}]));
         assert_eq!(scene["assets"], json!([]));
+    }
+
+    #[test]
+    fn an_asset_that_only_a_fill_names_stays_in_the_export() {
+        let fill = |id: &str| json!([{"type":"image","assetId":id,"fit":"tile"}]);
+        let mut scene = json!({
+            "nodes":[{"id":"a","kind":"frame","assetId":null,"extraFills":fill("shown")},
+                {"id":"b","kind":"frame","assetId":null,"extraFills":fill("ghost"),"hidden":true}],
+            "fonts":[],"assets":[{"id":"shown"},{"id":"ghost"},{"id":"elsewhere"}]});
+        let readiness = json!([
+            {"id":"shown","kind":"asset","status":"ready"},
+            {"id":"ghost","kind":"asset","status":"failed"}]);
+        let kept = super::resources(&mut scene, &readiness);
+        assert_eq!(
+            kept,
+            json!([{"id":"shown","kind":"asset","status":"ready"}])
+        );
+        assert_eq!(scene["assets"], json!([{"id":"shown"}]));
     }
 }
