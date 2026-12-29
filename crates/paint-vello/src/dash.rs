@@ -2,7 +2,7 @@
 //! ends and drawn through a clip to the solid ring, so the ring's edges and radii stay
 //! exact and dash ends run across the ring (radially on rounded corners).
 //! The pattern starts where the top-left corner ends and runs clockwise (SVG `<rect>`).
-use crate::geometry::{self, Radii};
+use crate::geometry;
 use crate::painter::Painter;
 use crate::stroke::{self, Edges};
 use vello_common::kurbo::{
@@ -81,7 +81,7 @@ pub(crate) fn paint<P: Painter>(
 /// (mitred) and the clip restores the outer curve. A radius of at least `h` can only invert
 /// the overshoot beyond the ring's inner edge, which the clip removes.
 pub(crate) fn centreline(mid: Rect, e: &Edges, h: f64) -> BezPath {
-    let mid_r: Radii = e.outer_r.map(|r| {
+    let mid_r = e.outer_r.radii().map(|r| {
         let r = [r[0] - h, r[1] - h];
         if r[0] < h || r[1] < h {
             [0.0; 2]
@@ -89,7 +89,8 @@ pub(crate) fn centreline(mid: Rect, e: &Edges, h: f64) -> BezPath {
             r
         }
     });
-    without_empty(&geometry::rounded(mid, geometry::reduced(mid, mid_r)))
+    let mid_r = geometry::reduced(mid, e.outer_r.with_radii(mid_r));
+    without_empty(&geometry::rounded(mid, mid_r))
 }
 
 /// Drops zero-length segments (square corners, pill sides), which have no tangent.

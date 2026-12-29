@@ -11,7 +11,7 @@ fn keys(kind: &NodeKind) -> Vec<&'static str> {
     }
     let mut keys = vec!["fill", "opacity", "radius"];
     if PropScope::Box.allows(kind) {
-        keys.extend(["stroke", "shadow"]);
+        keys.extend(["cornerSmoothing", "stroke", "shadow"]);
     }
     keys
 }
@@ -85,7 +85,7 @@ impl Resolver<'_> {
                 let result = match key.as_str() {
                     "fill" if vector => super::vector::fill(value),
                     "fill" => super::paint::paint(value, kind),
-                    "opacity" => number(value, 0., 1., key),
+                    "opacity" | "cornerSmoothing" => number(value, 0., 1., key),
                     "radius" => super::quad::radius(value),
                     "stroke" if vector => super::vector::stroke(value, "stroke"),
                     "stroke" => validate_stroke(value),

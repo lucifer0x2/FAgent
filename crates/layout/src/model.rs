@@ -43,6 +43,12 @@ fn normal() -> String {
 fn default_theme() -> String {
     "default".into()
 }
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn none_or_zero(v: &Option<f32>) -> bool {
+    v.is_none_or(|v| v == 0.0)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +101,9 @@ pub struct Props {
     pub opacity: Option<f32>,
     pub clip: Option<bool>,
     pub radius: Option<Sides<f32>>,
+    /// 0..1, for boxes. 0 is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_zero")]
+    pub corner_smoothing: Option<f32>,
     pub shadow: Option<Vec<Shadow>>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,6 +182,11 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_authored: bool,
     pub radius: Sides<f32>,
+    /// 0..1: how much of each corner's arc gives way to curves that ease into the edges (Vello, SVG
+    /// and the HTML preview only; the others draw round corners). Omitted when 0 and where
+    /// no corner has a radius.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub corner_smoothing: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
     pub crop: Option<Crop>,

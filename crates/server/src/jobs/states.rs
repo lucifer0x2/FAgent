@@ -20,6 +20,7 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 (
                     node["props"]["states"][state].as_object()?,
                     node["props"]["visible"] == false,
+                    &node["props"]["cornerSmoothing"],
                 ),
             ))
         })
@@ -32,7 +33,8 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
     }
     let mut invalid_shadow = false;
     for node in scene["nodes"].as_array_mut().unwrap() {
-        let Some((overrides, hidden)) = variants.get(node["id"].as_str().unwrap()) else {
+        let Some((overrides, hidden, smoothing)) = variants.get(node["id"].as_str().unwrap())
+        else {
             continue;
         };
         // The box of a vector stays empty: its paint is in a field of its own.
@@ -40,7 +42,12 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             vector_paint(vector, overrides);
         }
         let painted = node.get("vector").is_some();
-        let boxed = |key: &str| matches!(key, "fill" | "stroke" | "shadow" | "radius");
+        let boxed = |key: &str| {
+            matches!(
+                key,
+                "fill" | "stroke" | "shadow" | "radius" | "cornerSmoothing"
+            )
+        };
         for (key, value) in overrides.iter().filter(|(key, _)| !(painted && boxed(key))) {
             if key == "stroke" {
                 // A state stroke (object or list) replaces every resting stroke, through the
@@ -80,6 +87,9 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 node[key] = value.clone();
             }
         }
+        if !painted {
+            corner_smoothing(node, overrides.get("cornerSmoothing").unwrap_or(smoothing));
+        }
         // Expansion encodes visible:false as opacity zero; a variant must not unhide it.
         if *hidden {
             node["opacity"] = json!(0);
@@ -90,6 +100,20 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             .as_array_mut()
             .unwrap()
             .push(json!(STATE_SHADOW_INVALID));
+    }
+}
+
+/// A scene has `cornerSmoothing` only where it shows, which a state's radius may change too.
+fn corner_smoothing(node: &mut Value, value: &Value) {
+    let above_zero = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
+    let round = match &node["radius"] {
+        Value::Array(radii) => radii.iter().any(above_zero),
+        radius => above_zero(radius),
+    };
+    if round && above_zero(value) {
+        node["cornerSmoothing"] = value.clone();
+    } else {
+        node.as_object_mut().unwrap().remove("cornerSmoothing");
     }
 }
 

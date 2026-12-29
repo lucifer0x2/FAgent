@@ -2,8 +2,8 @@
 
 Every non-page drawing node may author `props.states`, an object keyed by `hover`,
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
-Only `fill`, `opacity` and `radius`, plus `stroke` and `shadow` on box kinds
-(frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity` and
+Only `fill`, `opacity` and `radius`, plus `stroke`, `shadow` and `cornerSmoothing` on box
+kinds (frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity` and
 `stroke` ([below](#vectors)). Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
 `{color,width?,align?,dash?}`, including four-side arrays; `strokeColor` and

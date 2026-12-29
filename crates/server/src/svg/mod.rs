@@ -49,7 +49,7 @@ struct Node {
     opacity: f64,
     #[serde(default)]
     clip: bool,
-    #[serde(default)]
+    #[serde(flatten)]
     radius: Radius,
     crop: Option<Bounds>,
     #[serde(default)]
@@ -209,7 +209,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Writes a rounded-rect `<clipPath>` and returns its ID, prefixed apart from node IDs.
+    /// Writes a `<clipPath>` with the outline of a box and returns its ID, prefixed apart from node IDs.
     fn clip_path(&mut self, out: &mut String, bounds: Bounds, radius: Radius) -> String {
         self.clips += 1;
         let id = format!("oc-clip-{}", self.clips);

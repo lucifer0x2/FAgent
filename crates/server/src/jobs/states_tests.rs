@@ -172,3 +172,50 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
         assert!(node.get("radius").is_none() && node.get("shadow").is_none());
     }
 }
+
+#[test]
+fn a_state_smooths_corners_where_it_leaves_any() {
+    let after = |props: Value, state: Value| {
+        let mut node = json!({"id":"a","radius":props["radius"]});
+        if props["radius"] != 0 && !props["cornerSmoothing"].is_null() {
+            node["cornerSmoothing"] = props["cornerSmoothing"].clone();
+        }
+        let mut scene = json!({"diagnostics":[],"nodes":[node]});
+        let mut props = props;
+        props["states"] = json!({"hover":state});
+        apply(
+            &mut scene,
+            &json!({"state":"hover","nodes":[{"id":"a","props":props}]}),
+        );
+        let node = &scene["nodes"][0];
+        (node["radius"].clone(), node.get("cornerSmoothing").cloned())
+    };
+    let round = json!({"radius":8});
+    let smooth = json!({"radius":8,"cornerSmoothing":0.6});
+    let square = json!({"radius":0,"cornerSmoothing":0.6});
+    for (props, state, radius, smoothing) in [
+        (
+            &round,
+            json!({"cornerSmoothing":1}),
+            json!(8),
+            Some(json!(1)),
+        ),
+        (&smooth, json!({"cornerSmoothing":0}), json!(8), None),
+        (&smooth, json!({"radius":20}), json!(20), Some(json!(0.6))),
+        (&smooth, json!({"radius":0}), json!(0), None),
+        (&smooth, json!({"radius":[0,0]}), json!([0, 0, 0, 0]), None),
+        (
+            &square,
+            json!({"radius":[0,9]}),
+            json!([0, 9, 0, 9]),
+            Some(json!(0.6)),
+        ),
+        (&smooth, json!({"opacity":0.5}), json!(8), Some(json!(0.6))),
+    ] {
+        assert_eq!(
+            after(props.clone(), state.clone()),
+            (radius, smoothing),
+            "{props} {state}"
+        );
+    }
+}

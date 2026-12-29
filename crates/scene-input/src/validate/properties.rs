@@ -74,7 +74,7 @@ impl Resolver<'_> {
                 "fontSize" | "lineHeight" => number(v, 1., 10000., k)?,
                 "letterSpacing" | "textWrap" | "textAlign" | "textDecoration" | "textTransform"
                 | "maxLines" | "textOverflow" => super::text_props::text_property(k, v)?,
-                "opacity" => number(v, 0., 1., k)?,
+                "opacity" | "cornerSmoothing" => number(v, 0., 1., k)?,
                 "fill" if vector => super::vector::fill(v)?,
                 "fill" => super::paint::paint(v, &n.kind)?,
                 "shadow" => super::shadow::shadow(v)?,

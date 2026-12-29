@@ -1,11 +1,8 @@
-//! CSS corner overlap reduction and elliptical rounded-rect paths (same curve
-//! constants as the Canvas2D and tiny-skia painters).
+//! The outline of a node's box. How its corners are cut, and the outlines at a distance that strokes
+//! and shadows need, are [`Corners`], which the SVG export and the desktop app's outlines share.
 use fagent_layout::{Bounds, SceneNode};
-use vello_common::kurbo::{BezPath, Rect};
-
-/// Per corner [rx, ry], clockwise from top-left.
-pub(crate) type Radii = [[f64; 2]; 4];
-const K: f64 = 0.552_284_8;
+pub(crate) use fagent_vector::Corners;
+use vello_common::kurbo::{BezPath, Rect, Size};
 
 pub(crate) fn rect(b: &Bounds) -> Rect {
     let (x, y) = (f64::from(b.x), f64::from(b.y));
@@ -13,82 +10,24 @@ pub(crate) fn rect(b: &Bounds) -> Rect {
 }
 
 /// CSS: all radii shrink by one factor so adjacent corners never overlap.
-pub(crate) fn corners(n: &SceneNode) -> Radii {
-    let b = &n.bounds;
-    let r = n.radius.each().map(f64::from);
-    let (w, h) = (f64::from(b.width), f64::from(b.height));
-    let mut f = 1.0_f64;
-    for (side, sum) in [
-        (w, r[0] + r[1]),
-        (w, r[2] + r[3]),
-        (h, r[0] + r[3]),
-        (h, r[1] + r[2]),
-    ] {
-        if sum > 0.0 {
-            f = f.min(side / sum);
-        }
-    }
-    r.map(|r| [r * f.max(0.0); 2])
+pub(crate) fn corners(n: &SceneNode) -> Corners {
+    let size = Size::new(n.bounds.width.into(), n.bounds.height.into());
+    let radii = n.radius.each().map(f64::from);
+    Corners::new(size, radii, n.corner_smoothing.into())
 }
 
 /// Canvas roundRect overlap reduction for arbitrary elliptical radii.
-pub(crate) fn reduced(b: Rect, r: Radii) -> Radii {
-    let mut f = 1.0_f64;
-    for (side, sum) in [
-        (b.width(), r[0][0] + r[1][0]),
-        (b.width(), r[2][0] + r[3][0]),
-        (b.height(), r[0][1] + r[3][1]),
-        (b.height(), r[1][1] + r[2][1]),
-    ] {
-        if sum > 0.0 {
-            f = f.min(side / sum);
-        }
-    }
-    r.map(|r| [r[0] * f.max(0.0), r[1] * f.max(0.0)])
+pub(crate) fn reduced(b: Rect, r: Corners) -> Corners {
+    r.reduced(b.size())
 }
 
 /// Appends a closed rounded rect; nothing for an empty rect. Radii are used as given.
-pub(crate) fn append(p: &mut BezPath, b: Rect, r: Radii) {
-    if b.width() <= 0.0 || b.height() <= 0.0 {
-        return;
-    }
-    let [a, c, d, e] = r;
-    let (x, y, right, bottom) = (b.x0, b.y0, b.x1, b.y1);
-    p.move_to((x + a[0], y));
-    p.line_to((right - c[0], y));
-    p.curve_to(
-        (right - c[0] + c[0] * K, y),
-        (right, y + c[1] - c[1] * K),
-        (right, y + c[1]),
-    );
-    p.line_to((right, bottom - d[1]));
-    p.curve_to(
-        (right, bottom - d[1] + d[1] * K),
-        (right - d[0] + d[0] * K, bottom),
-        (right - d[0], bottom),
-    );
-    p.line_to((x + e[0], bottom));
-    p.curve_to(
-        (x + e[0] - e[0] * K, bottom),
-        (x, bottom - e[1] + e[1] * K),
-        (x, bottom - e[1]),
-    );
-    p.line_to((x, y + a[1]));
-    p.curve_to(
-        (x, y + a[1] - a[1] * K),
-        (x + a[0] - a[0] * K, y),
-        (x + a[0], y),
-    );
-    p.close_path();
+pub(crate) fn append(p: &mut BezPath, b: Rect, r: Corners) {
+    r.append(p, b);
 }
 
-/// How many elements [`append`] adds.
-pub(crate) const ROUNDED: usize = 10;
-
-pub(crate) fn rounded(b: Rect, r: Radii) -> BezPath {
-    let mut p = BezPath::with_capacity(ROUNDED);
-    append(&mut p, b, r);
-    p
+pub(crate) fn rounded(b: Rect, r: Corners) -> BezPath {
+    r.path(b)
 }
 
 pub(crate) fn node_path(n: &SceneNode) -> BezPath {
@@ -110,6 +49,6 @@ pub(crate) fn polygon(points: &[[f64; 2]]) -> BezPath {
 
 /// The circular radius Vello's blurred rounded rect accepts: exact when every
 /// corner matches, otherwise the mean (documented P0 approximation).
-pub(crate) fn single_radius(r: Radii) -> f32 {
-    (r.iter().map(|c| c[0] + c[1]).sum::<f64>() / 8.0) as f32
+pub(crate) fn single_radius(r: Corners) -> f32 {
+    (r.radii().iter().map(|c| c[0] + c[1]).sum::<f64>() / 8.0) as f32
 }

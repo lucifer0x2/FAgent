@@ -28,6 +28,9 @@ mod text;
 mod vector;
 
 pub use card::{card, CardShadow};
+/// How the corners of a node's box are cut, for what is drawn along them outside of a scene.
+pub use fagent_vector::Corners;
+
 pub use encode::{
     encode, encode_nodes, encode_prepared, EncodeOptions, EncodeStats, PaintScene, Prepared,
     Provenance, Viewport,

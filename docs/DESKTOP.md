@@ -294,7 +294,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
   its own fill, or a card with its photo end at or cross the same edge. A blur keeps its filter when
-  it is narrow, strong, or on uneven corners. A text whose letters or lines share a pixel at such an
+  it is narrow, strong, or on uneven corners; smoothed corners are computed as round ones, and what
+  that is off by counts too. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
   another plan once those have arrived.

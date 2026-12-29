@@ -82,7 +82,7 @@ impl PropScope {
             Self::Image => "Image properties require an image node",
             Self::Vector => "Path properties require a vector node",
             Self::NotVector => "A vector has no corners and clips nothing; put it in a frame for that",
-            Self::Box => "Shadow requires a frame, group, rectangle or image node",
+            Self::Box => "Only a frame, group, rectangle or image has a box to paint",
             Self::Stroked => "Stroke requires a frame, group, rectangle, image or vector node; wrap text in a frame to give it a border",
         }
     }
@@ -156,6 +156,7 @@ pub const PROPS: &[PropSpec] = &[
     prop("opacity", Any, false, "number 0..1 or number token; on a container, fades the subtree as one group (CSS opacity)", &["alpha"]),
     prop("clip", NotVector, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
     prop("radius", NotVector, false, "number 0..100000 or dimension token, or 1–4 values with CSS shorthand [top-left,top-right,bottom-right,bottom-left]; each value can be a dimension token; overlapping radii scale together like CSS", &["cornerRadius", "borderRadius", "corner_radius", "rx"]),
+    prop("cornerSmoothing", PropScope::Box, false, "number 0..1 or number token; eases the corners of `radius` into the edges (squircle); 0.6 is Figma's iOS preset", &["squircle", "cornerShape", "corner-shape", "smoothCorners", "continuousCorners", "cornerCurve"]),
     prop("stroke", PropScope::Stroked, false, "{color, width?, align?, dash?} or a list (≤4, bottom first; [] none): color a solid hex, color token or solid fill style, or 1–4 in CSS shorthand [top,right,bottom,left]; width (default 1) 0..100000 or dimension token, or 1–4 values; align \"inside\" (default; layout space like a CSS border, widest in a list), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color. Painted above children. On a vector one {color, width?, cap?, join?, dash?} in viewBox units; cap round (default), butt, square; join round (default), miter, bevel", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline"]),
     prop("shadow", PropScope::Box, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top. x/y -10000..10000 and spread -1000..1000 accept number tokens; blur 0..1000 accepts dimension tokens; color accepts solid hex/color token/solid fill style. Wrap text in a frame for a box shadow; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "effects", "elevation"]),
     prop("path", Vector, true, "SVG path data, or a list of 1..64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first; a paint left out is the node's, \"none\" draws nothing", &["d", "paths", "pathData", "svg", "svgPath"]),
@@ -168,7 +169,7 @@ pub const PROPS: &[PropSpec] = &[
     prop("links", Layer, false, "array of {to?, on?: \"click\" (default) | \"hover\", action?: \"navigate\" (default) | \"overlay\" | \"back\" | \"close\"}; to = a root frame ID, required for navigate/overlay, absent for back/close; one link per on; hover needs overlay; [] = none", &["reactions", "interactions", "prototype", "onClick", "href", "link", "navigation"]),
     prop("flowStart", Frame, false, "flow name 1–64 bytes, unique in the project; marks this root frame as the first screen of that flow", &["startingPoint", "flowStartingPoint", "start", "entry", "initialRoute"]),
     prop("animations", Rendered, false, "array of at most 8 {name, on?, triggerNodeId?, duration, delay?, easing?, iterations?, direction?, fillMode?, keyframes}; keyframes animate opacity, translateX/Y, scale, rotate and fill from the authored (resting) props; see Animations below; [] = none", &["animation", "motion", "transitions", "transition", "keyframes"]),
-    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, radius, stroke and shadow (box kinds only; vector: fill, opacity, stroke); refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
+    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, radius; boxes also stroke, shadow, cornerSmoothing; a vector only fill, opacity, stroke; refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
 ];
 
 pub fn prop_spec(key: &str) -> Option<&'static PropSpec> {

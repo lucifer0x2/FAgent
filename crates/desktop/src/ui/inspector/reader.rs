@@ -59,6 +59,7 @@ impl<'a> Reader<'a> {
         self.row("width", "Width", |v| values.size(v));
         self.row("height", "Height", |v| values.size(v));
         self.row("radius", "Corner radius", |v| values.pixels(v));
+        self.row("cornerSmoothing", "Corner smoothing", |v| values.percent(v));
         self.row("clip", "Clip content", on_off);
         self.position();
         for (key, label) in [

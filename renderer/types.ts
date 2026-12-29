@@ -75,6 +75,9 @@ export interface SceneNode {
   /** Present when the author set `clip: true` (not a frame default); diagnostics only. */
   clipAuthored?: boolean;
   radius: number | Quad;
+  /** 0..1, only when above 0: the corners ease into the edges. Drawn by the Vello engine, SVG export
+   * and the HTML preview; Canvas2D and Chromium export draw round corners. */
+  cornerSmoothing?: number;
   shadow?: SceneShadow[];
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;

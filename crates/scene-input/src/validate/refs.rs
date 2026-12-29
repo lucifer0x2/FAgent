@@ -168,7 +168,9 @@ fn expected_kind(key: &str) -> Option<&'static str> {
     match key {
         "width" | "height" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight" | "fontSize"
         | "lineHeight" => Some("dimension"),
-        "x" | "y" | "opacity" | "fontWeight" | "letterSpacing" => Some("number"),
+        "x" | "y" | "opacity" | "cornerSmoothing" | "fontWeight" | "letterSpacing" => {
+            Some("number")
+        }
         _ => None,
     }
 }

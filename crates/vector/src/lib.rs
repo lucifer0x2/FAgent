@@ -1,10 +1,12 @@
 //! The geometry of `vector` nodes (Task 61), apart from scenes, layout and painters: a strict
 //! parser for SVG path data ([`scan`]), the limits of a node ([`limits`]), the view box and where
-//! it goes ([`ViewBox`]), and outlines ready to fill ([`Outline`]).
+//! it goes ([`ViewBox`]), and outlines ready to fill ([`Outline`]). Also the outline of boxes with
+//! round and smoothed corners ([`Corners`]), which every painter shares.
 //!
 //! Path data comes from outside. Nothing here panics on it, gives a number that is not finite, or
 //! does work that the limits do not bound.
 mod coarse;
+mod corners;
 mod dots;
 mod joints;
 pub mod limits;
@@ -15,6 +17,7 @@ mod scan;
 mod tests;
 mod view_box;
 
+pub use corners::{Corners, Radii};
 pub use kurbo;
 pub use lines::flatten;
 pub use outline::{ink, Budget, Outline, StrokeStyle};

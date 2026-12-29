@@ -1684,12 +1684,14 @@ dependencies = [
  "fagent-vector",
  "glifo 0.5.0",
  "png",
+ "pollster 1.0.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "vello_common 0.4.0",
  "vello_cpu 0.4.0",
  "vello_gpu",
+ "wgpu",
 ]
 
 [[package]]

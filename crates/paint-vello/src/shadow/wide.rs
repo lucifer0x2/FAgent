@@ -5,7 +5,7 @@
 //! the plane is divided into four parts, and each gets the blur of a box with the radius of its
 //! corner. The seams are where the edges are straight, as far as there is such a place, and between
 //! device pixels: there both sides have the same value but for what the corners add to it.
-use crate::geometry::Radii;
+use crate::geometry::Corners;
 use vello_common::kurbo::{Affine, Point, Rect};
 
 /// A part of the plane, and the box whose blur it shows.
@@ -17,8 +17,8 @@ pub(super) struct Quarter {
 }
 
 /// For the blur over `area` of `source` with corners `r`. `camera` moves and scales.
-pub(super) fn quarters(source: Rect, r: Radii, area: Rect, camera: Affine) -> [Quarter; 4] {
-    let [top_left, top_right, bottom_right, bottom_left] = r.map(|r| (r[0] + r[1]) / 2.0);
+pub(super) fn quarters(source: Rect, r: Corners, area: Rect, camera: Affine) -> [Quarter; 4] {
+    let [top_left, top_right, bottom_right, bottom_left] = r.radii().map(|r| (r[0] + r[1]) / 2.0);
     let Rect { x0, y0, x1, y1 } = source;
     // The middle, moved out of the corners.
     let between = |low: f64, high: f64, middle: f64| match low <= high {
@@ -87,7 +87,7 @@ mod tests {
             [800.0, 0.0, 800.0, 0.0],
         ];
         for radii in shapes {
-            let parts = quarters(source, radii.map(|r| [r, r]), area, camera);
+            let parts = quarters(source, Corners::round(radii.map(|r| [r, r])), area, camera);
             let sum: f64 = parts.iter().map(|part| part.area.area()).sum();
             assert!((sum - area.area()).abs() < 1e-3, "{radii:?}: {sum}");
             for (i, part) in parts.iter().enumerate() {
@@ -111,7 +111,7 @@ mod tests {
         }
         let parts = quarters(
             source,
-            [[800.0; 2], [0.0; 2], [0.0; 2], [0.0; 2]],
+            Corners::round([[800.0; 2], [0.0; 2], [0.0; 2], [0.0; 2]]),
             area,
             camera,
         );

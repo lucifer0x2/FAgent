@@ -112,7 +112,8 @@ fn subtree_extents(
 }
 
 /// A node's box with every corner rounded by its largest radius (a larger radius only
-/// shrinks a rounded rect).
+/// shrinks a rounded rect). Of a smoothed corner that is all it takes of an edge: a box with round
+/// corners of that radius lies within it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shape {
     bounds: Rect,
@@ -146,10 +147,7 @@ impl Shape {
     pub fn of(n: &SceneNode) -> Self {
         Self {
             bounds: geometry::rect(&n.bounds),
-            radius: geometry::corners(n)
-                .iter()
-                .flatten()
-                .fold(0.0_f64, |m, &v| m.max(v)),
+            radius: geometry::corners(n).reach(),
         }
     }
 
@@ -212,6 +210,29 @@ mod tests {
         .unwrap();
         n.parent_id = parent.map(Into::into);
         n
+    }
+
+    #[test]
+    fn what_a_shape_holds_is_within_the_outline() {
+        use vello_common::kurbo::{Point, Shape as _};
+        let mut held = 0;
+        for (radius, smoothing) in [(40.0, 0.0), (40.0, 0.6), (40.0, 1.0), (50.0, 1.0)] {
+            let mut n = node("a", None, 0.0, 200.0, true);
+            n.bounds.height = 200.0;
+            n.radius = fagent_layout::Sides::All(radius);
+            n.corner_smoothing = smoothing;
+            let (shape, outline) = (Shape::of(&n), geometry::node_path(&n));
+            // Boxes from anywhere near a corner to the middle.
+            for i in 0..60 * 60 {
+                let corner = Point::new(f64::from(i % 60) + 0.5, f64::from(i / 60) + 0.5);
+                if shape.holds(Rect::from_points(corner, (100.0, 100.0))) {
+                    let within = corner.lerp(Point::new(100.0, 100.0), 1e-3);
+                    assert!(outline.contains(within), "{radius} {smoothing}: {corner:?}");
+                    held += 1;
+                }
+            }
+        }
+        assert!(held > 9000, "{held}");
     }
 
     #[test]

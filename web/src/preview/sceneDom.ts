@@ -122,7 +122,7 @@ export function buildSceneDom(
     for (let k = 0; k < (strokeCounts.get(node.id) ?? 0); k++) {
       const stroke = document.createElement("div");
       stroke.className = `oc-stroke oc-stroke-${k}`;
-      apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds));
+      apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds, node.cornerSmoothing));
       element.append(stroke);
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);

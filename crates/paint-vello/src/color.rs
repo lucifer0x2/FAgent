@@ -1,7 +1,7 @@
 //! Scene colors and gradients as Vello paints. Gradients interpolate in
 //! premultiplied sRGB (peniko's default), which is what CSS specifies.
 //! Callers pass colors parsed once by [`crate::prepared::Prepared`], before any alpha.
-use crate::geometry::Radii;
+use crate::geometry::Corners;
 use fagent_layout::{Gradient, Paint, Radius};
 use vello_common::color::DynamicColor;
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -153,8 +153,8 @@ pub(crate) fn gradient(
 
 /// Spread changes corner radii like Chrome's box-shadow (the cubic falloff for
 /// radii smaller than the spread).
-pub(crate) fn spread_radii(r: Radii, s: f64) -> Radii {
-    r.map(|c| c.map(|r| spread_radius(r, s)))
+pub(crate) fn spread_radii(r: Corners, s: f64) -> Corners {
+    r.with_radii(r.radii().map(|c| c.map(|r| spread_radius(r, s))))
 }
 
 fn spread_radius(r: f64, s: f64) -> f64 {

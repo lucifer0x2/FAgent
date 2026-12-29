@@ -31,7 +31,7 @@ fn tab() -> Tab {
             "wide",
             Some("home"),
             "frame",
-            json!({"width":1000,"height":700,"radius":32})
+            json!({"width":1000,"height":700,"radius":32,"cornerSmoothing":0.5})
         ),
         node(
             "button",
@@ -239,7 +239,15 @@ fn a_frame_is_fitted_and_an_inner_node_centered_after_a_move() {
     tab.steer(LATER, AREA);
     assert!(!tab.is_moving(), "no more passes are needed");
     let wide = tab.frame_shape("wide").unwrap();
-    assert_eq!(wide.radii, [32.0; 4]);
+    assert_eq!((wide.radii, wide.smoothing), ([32.0; 4], 0.5));
+    // The same from what was authored, for as long as the frame is not computed.
+    let at = tab
+        .board()
+        .frames
+        .iter()
+        .find(|at| at.id == "wide")
+        .unwrap();
+    assert_eq!(tab.empty_shape(at), wide);
     assert_centered(&tab, wide.rect, UNDER_LABEL);
     assert!((wide.rect[2] * tab.camera.zoom - 816.0).abs() < 1e-6);
 
