@@ -190,14 +190,14 @@ async fn sqlite_reports_inbox_dir_and_accepts_absolute_paths_under_it() {
     assert_eq!(committed["committedRevision"], 1, "{committed}");
 }
 
-/// Up to 20 generated IDs come back as the `autoIds` map; from 21 on only their number does,
+/// Up to 200 generated IDs come back as the `autoIds` map; from 201 on only their number does,
 /// the same inline and from a file, for a dry run, a commit and its replay.
 #[tokio::test]
-async fn results_list_twenty_generated_ids_and_count_more() {
+async fn results_list_two_hundred_generated_ids_and_count_more() {
     let s = Server::start().await;
     let p = s.project().await;
     let mut revision = 0;
-    for count in [20, 21] {
+    for count in [200, 201] {
         let rects: String = (0..count)
             .map(|i| format!("  rect 1x1 \"r{i}\"\n"))
             .collect();
@@ -224,11 +224,14 @@ async fn results_list_twenty_generated_ids_and_count_more() {
         assert_eq!(results[3]["replayed"], true, "{}", results[3]);
         assert_eq!(results[4]["replayed"], true, "{}", results[4]);
         for result in &results {
-            if count == 20 {
-                assert_eq!(result["autoIds"].as_object().unwrap().len(), 20, "{result}");
+            if count == 200 {
+                let ids = result["autoIds"].as_object().unwrap();
+                assert_eq!(ids.len(), 200, "{result}");
+                // By line of the source; the page is on the first.
+                assert!((2..=201).all(|line| ids.contains_key(&line.to_string())));
                 assert!(result.get("autoIdCount").is_none(), "{result}");
             } else {
-                assert_eq!(result["autoIdCount"], 21, "{result}");
+                assert_eq!(result["autoIdCount"], 201, "{result}");
                 assert!(result.get("autoIds").is_none(), "{result}");
             }
         }
@@ -241,8 +244,12 @@ async fn results_list_twenty_generated_ids_and_count_more() {
             )
             .await;
         assert_eq!(inline["replayed"], false, "{inline}");
-        assert_eq!(inline.get("autoIds").is_some(), count == 20, "{inline}");
-        assert_eq!(inline.get("autoIdCount").is_some(), count == 21, "{inline}");
+        assert_eq!(inline.get("autoIds").is_some(), count == 200, "{inline}");
+        assert_eq!(
+            inline.get("autoIdCount").is_some(),
+            count == 201,
+            "{inline}"
+        );
         revision += 2;
     }
 }

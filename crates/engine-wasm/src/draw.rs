@@ -145,6 +145,8 @@ impl View {
             direct: self.direct && self.lod_on(),
             widest_blur: self.widest_blur,
             whole_labels: self.whole_labels,
+            // Text would jump while the view zooms.
+            device_baselines: false,
         }
     }
 }

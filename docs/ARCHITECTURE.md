@@ -114,7 +114,7 @@ compare the two backends rather than set a baseline.
 | Frame, warm (p50 / p95) | ~125 / 162 ms | ~132 / 151 ms |
 | Vectors (icons and shapes) | Drawn | Left out; the PNG says so with `VECTOR_NOT_DRAWN` |
 | Image, conic and diamond fills, gradient handles, turned radials | Drawn | Left out; the PNG says so with `CANVAS_NOT_DRAWN` |
-| Pixels match | What the FAgent viewer draws: the same layout → text → `paint-vello` path | What a Chromium browser draws (Canvas2D in headless Chromium) |
+| Pixels match | What the FAgent viewer draws: the same layout → text → `paint-vello` path (baselines above scale 1: see below) | What a Chromium browser draws (Canvas2D in headless Chromium) |
 
 **Two renderers, one design.** The backends differ the way two browser engines do (Firefox's
 WebRender and Chromium's Skia drawing the same page): geometry, colour, layout and text
@@ -123,7 +123,26 @@ and numeric precision. Measured against Chromium, 44 of 75 non-text parity cases
 strict gate (< 0.5% of pixels differing by more than 8/255); the others differ in low-alpha
 gradient and shadow tails, stroke edges at scale 1 and image sampling (0.5–1.8% of pixels on
 white). Text differs in up to ~6.6% of pixels (Vello outlines vs CoreText glyphs), with identical
-line positions and geometry.
+line positions and geometry at scale 1; above it, see the next section.
+
+**Baselines above scale 1** ([Task 65](../tasks/65-benchmark-followups.md), part D). Layout is that of
+a 1x screen: ascent, descent and half-leading are whole CSS pixels. Chrome rounds them to device
+pixels, and puts each baseline on one, so on a 2x screen half of all texts sit a little higher or
+lower than at 1x, nearly always by half a CSS pixel. PNGs of the `vello` backend (`render_frame`,
+`export_nodes`) follow it at every scale above 1 (`LineExtents::baseline` in `crates/text` has the
+rule, `Placement` in `crates/paint-vello/src/text.rs` applies it). Underlines and strike-throughs
+move along and keep their distance and thickness, which Chrome also takes from device pixels: at 2x
+its line can be one device pixel thicker or closer to the text.
+
+- Unchanged: line breaks, boxes and every number of `inspect_layout` and `get_design_context`, whose
+  line `y` stays the baseline of scale 1; pictures of scale 1 and below; `chromium` PNGs; SVG files,
+  which have no scale.
+- The viewers keep the baselines of the layout at every zoom, because texts would jump by a device
+  pixel while zooming. So a 2x export and the same frame at 200% may differ by half a CSS pixel in
+  the height of a text, seldom by a whole one.
+- To compare HTML with a 2x PNG, give Chrome a real scale (`--force-device-scale-factor=2`). An
+  emulated one (`deviceScaleFactor` of Playwright, the device mode of the developer tools) enlarges
+  the layout of 1x and does not show what a 2x screen does.
 
 Choosing:
 

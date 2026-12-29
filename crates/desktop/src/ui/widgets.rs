@@ -432,10 +432,9 @@ pub fn hash(painter: &Painter, center: Pos2, side: f32, color: Color32) {
     }
 }
 
-/// The dark square with the FAgent mark.
+/// The FAgent mark, a dark square with round corners.
 pub fn brand(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, rect.width() * 2.0 / 7.0, theme::INK);
-    hash(painter, rect.center(), rect.width() * 0.58, Color32::WHITE);
+    outlines::show_mark(painter, rect.center(), rect.width());
 }
 
 /// Surface and glyph colors of a project's badge and generated cover.

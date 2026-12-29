@@ -28,6 +28,11 @@ Append-only. Rules for entries:
 - Phases 1–5 are merged (PR #32). Decisions, results and what SVG files may hold: [Task 61](../../tasks/61-vector-node.md).
 - Open: not tried in a real window, nor with a real export of a drawing program. [Task 63](../../tasks/63-load-without-full-validation.md) wants its phase 3, the version of the data, done before `vector` is released.
 
+### App icon — 2026-12-29
+
+- The user chose the mark: two hands that frame a view with two eyes. It replaces the `#` in the Dock, the tab bar and the menu bar or tray, with a drawing for each: [`assets/app-icon`](../../crates/desktop/assets/app-icon/README.md).
+- Open: the user has not confirmed it in the real Dock, app switcher and menu bar; a dark Dock may want a light edge. The favicon of the web viewer is still the `#`.
+
 ### Task 34 phase 4 step 1 (`vello` by default) — 2026-12-28
 
 - Decided by the user: `vello` is the default PNG backend of Docker, Compose and dev builds; `chromium` stays as `FAGENT_RENDER_BACKEND=chromium`. The Kubernetes probes run `bash`, because a `vello` image has no Node.
@@ -48,8 +53,15 @@ Append-only. Rules for entries:
 - Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
 - Open: nothing was tried in a real desktop window, in Safari or in Firefox; `npm --prefix web run test:preview` fails at its last step, also on `main`.
 
+### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29
+
+- Parts A (guides), B (up to 200 generated IDs in a batch result) and D (baselines of PNGs above scale 1 where Chrome has them) are on `feat/agent-efficiency`; part C (`export_nodes` leaves its files on disk) is on `feat/export-files`, on top of it. Decisions: [Task 65](../../tasks/65-benchmark-followups.md) and the revised section of [Task 60](../../tasks/60-mcp-session-tokens.md).
+- D follows a real screen of that scale and `--force-device-scale-factor`. A screenshot with an emulated `deviceScaleFactor` is laid out for 1x and now differs by up to a pixel. The viewers keep the baselines of scale 1, so text does not jump while zooming.
+- Open: the user runs the benchmark. The whole server suite, PostgreSQL and containers were not run for this change.
+
 ### Plans waiting for the user — 2026-12-29
 
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
 - [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
+- [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.

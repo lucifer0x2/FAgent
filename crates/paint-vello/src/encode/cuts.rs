@@ -108,7 +108,13 @@ impl Encoder<'_> {
         let held = self.cut(p, i, true, area);
         let view = (self.options.viewport).map(|v| self.camera.inverse().transform_rect_bbox(v));
         if let Some(font) = id.and_then(|id| self.resources.fonts.get_mut(id)) {
-            self.stats.layers += text::shadows(p, n, c, font, alpha, how, view);
+            let drawing = text::Drawing {
+                images: &self.resources.images,
+                alpha,
+                camera: self.camera,
+                screen: self.screen,
+            };
+            self.stats.layers += text::shadows(p, n, c, font, drawing, how, view);
         }
         held.end(p);
     }

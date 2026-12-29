@@ -4,7 +4,7 @@ use crate::contour;
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
 use crate::shaped::{Run, Shaped};
-use fagent_text::{DrawMemory, PathSink, ScalerFont};
+use fagent_text::{DrawMemory, LineExtents, PathSink, ScalerFont};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape};
@@ -86,6 +86,7 @@ pub(crate) struct Size {
     pub(crate) coords: Arc<[i16]>,
     /// Font units per CSS px.
     pub(crate) scale: f64,
+    pub(crate) line: LineExtents,
 }
 
 #[derive(Default)]
@@ -311,6 +312,7 @@ impl Font {
                     .map(|c| c.to_bits())
                     .collect(),
                 scale: f64::from(size) / f64::from(instance.units_per_em()),
+                line: font.line_extents(size).ok()?,
             })
         };
         self.sizes

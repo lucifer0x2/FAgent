@@ -5,11 +5,10 @@ run alone or after a `source` in one batch.
 
 These are ordered `tools/call` parameter objects for a fresh project whose
 `create_project` response supplied revision 0. Replace `PROJECT_ID` with its ID;
-sample IDs, colors and text are illustrative. The first batch creates a reusable
-master, a shared text style, two instances and a named scheme; the second instance sets
-the master root's `fill` on itself and overrides the descendant `label`. The second
-batch edits text with `update_node`, `id` and `props.text`/`fontSize`; there is no
-`update_text`, `nodeId` or `props.content`.
+sample IDs, colors and text are illustrative. The instance `second` sets the master
+root's `fill` on itself and overrides the descendant `label`. The second batch edits text
+with `update_node`, `id` and `props.text`/`fontSize`; there is no `update_text`, `nodeId`
+or `props.content`.
 
 <!-- structured-authoring-calls -->
 ```json

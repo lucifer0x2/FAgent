@@ -1,7 +1,8 @@
 //! Strict native PNG export with `vello_cpu`. The scene contract (validation, hash-checked
 //! fonts, shared image decode with EXIF + ICC→sRGB, readiness, `MISSING_GLYPH`) comes from
 //! `fagent-paint-core` (the contract the removed tiny-skia painter also used); drawing is the viewer's encoder
-//! with export options fixed: glyph outlines, Gaussian filter shadows, no greeking, no culling.
+//! with export options fixed: glyph outlines, Gaussian filter shadows, no greeking, no culling,
+//! and above scale 1 baselines on the device pixels where a browser puts them.
 //!
 //! [`render_png`] (Task 57) paints a target above 16 Mpx in full-width row bands, each
 //! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
@@ -36,6 +37,7 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     direct: false,
     widest_blur: 0.0,
     whole_labels: false,
+    device_baselines: true,
 };
 
 /// A strict export already encoded as PNG: [`Raster`] without the pixels.
@@ -282,3 +284,7 @@ fn check_text(
 #[cfg(test)]
 #[path = "export_band_tests.rs"]
 mod band_tests;
+
+#[cfg(test)]
+#[path = "export_baseline_tests.rs"]
+mod baseline_tests;

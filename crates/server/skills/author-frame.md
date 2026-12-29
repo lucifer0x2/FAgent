@@ -35,8 +35,9 @@ access say so and use the design context you have.
 1. Change designs with the MCP tools, not with a JS, shell or HTTP client of your own.
    This does not limit application code, tests, or files in the inbox and design memory.
 2. For a new project use `create_project`, then a page, a root frame and its
-   descendants. Before editing one read `get_outline` and the scoped context;
-   `find_nodes` finds a node by name, visible text, kind or ID.
+   descendants. A page shows only frames: icons and all else go inside one. Before
+   editing a project read `get_outline` and the scoped context; `find_nodes` finds a node
+   by name, visible text, kind or ID.
 3. Plan containers and sizes before placing nodes. Reuse tokens, styles, component
    masters and instances before copying trees: near-identical items (rows, cards, tabs)
    are one `comp` and a `use` each, overriding the size, style or text that differs.
@@ -44,29 +45,26 @@ access say so and use the design context you have.
    scope wins, the render/export theme is the fallback, and at least one token must
    declare it. Keep scheme differences in tokens and text/style overrides.
 4. Send 1–500 ordered operations as one atomic batch with your own IDs, a stable
-   `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
+   `idempotencyKey`, the `expectedRevision` of the read or commit it is based on, and
+   `preview:1024`: the result then shows the changed screens, so make no call to look.
    An error names the node, field and current value; `otherErrors` has the failures it
    does not cause (`alsoLines`: where one repeats; `moreErrors`: there may be more). Fix
    them all, then resend without rereading. After a lost response replay the exact body;
-   never change a body under a key that committed.
-5. A result names at most 20 `collateralIds` of `collateralCount`. `dryRun:true`
-   reserves no key.
-6. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
+   never change a body under a key that committed (`dryRun:true` reserves none).
+5. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
    after your revision wrote and this batch overwrote (`key`: a props key, `placement`,
    `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
    `concurrentUnknown` when that history is gone). If one matters, re-read it
    (`find_nodes {ids}`, `get_changes {sinceRevision}`) and send a follow-up batch with
    a **new** key.
-7. `strict:true` rejects a stale revision with `REVISION_CONFLICT` and `changedSince`
+6. `strict:true` rejects a stale revision with `REVISION_CONFLICT` and `changedSince`
    with its `conflictKeys` (changed keys this batch also writes): rebuild from a fresh
    read with a new key, never just raise the revision. `strict` with `pageIds` (every
    page the batch touches; a note's is its node's) conflicts only with changes to those
-   pages and their dependencies, but cannot write tokens, styles or `flowStart`,
-   delete, reorder or edit pages, delete, reparent or reorder root frames, or add a
-   project's first page or root frame.
+   pages and their dependencies, but cannot write tokens, styles or `flowStart`, nor
+   restructure pages or root frames (the error names the case).
 
-Split work over 500 operations or 2 MiB into batches with their own keys. Images and
-fonts can also be copied from another project (`import_assets`).
+Split work over 500 operations or 2 MiB into batches with their own keys.
 
 ## Layout
 
@@ -105,13 +103,14 @@ Pitfalls:
 
 ## Icons and shapes
 
-Draw an icon once, in a frame, as `icon#…`: a `vector` that is its own component. If you
-have its SVG file, copy that to the inbox: `icon#search stroke=$ink svg=search.svg`, or
-write `svg="<svg viewBox='0 0 24 24'>…</svg>"`. Else use `path`, SVG path data in a 24x24
-`viewBox` by default: `icon#check stroke=$ink,2 path="M20 6 9 17l-5-5"`. `use#s search`
-places it, `use#s search 16x16 stroke=$pri` resizes and recolors it. Outline icons take
-`stroke`, solid ones `fill`; for files the result's `svg` lists which. The other key
-does not recolor. Never build an icon font.
+Draw an icon once, inside a frame (`frame#icons`), as `icon#…`: a `vector` that is its own
+component. If you have its SVG file, copy that to the inbox:
+`icon#search stroke=$ink svg=search.svg`, or write `svg="<svg viewBox='0 0 24 24'>…</svg>"`.
+Else use `path`, SVG path data in a 24x24 `viewBox` by default:
+`icon#check stroke=$ink,2 path="M20 6 9 17l-5-5"`. `use#s search` places it,
+`use#s search 16x16 stroke=$pri` resizes and recolors it. Outline icons take `stroke`,
+solid ones `fill`; for files the result's `svg` lists which. The other key does not
+recolor. Never build an icon font.
 
 ## Responsive frames
 
@@ -163,14 +162,13 @@ change the design; do not merge existing layers without evidence of source and i
 
 ## Check the result
 
-1. Write with `preview` (such as 1024): the changed screens come back as one image in the
-   same call, so download files only when you need them. Gray: nothing is drawn there.
-   Fix what looks off and the `warnings`; see `pending` frames with `export_nodes` `preview`
-   at the same `revision`.
+1. Look at the `preview` image the batch returned (gray: nothing is drawn there). Fix what
+   looks off and the `warnings` in one batch, again with `preview`; see `pending` frames
+   with `export_nodes` `preview` at the same `revision`.
 2. `inspect_layout {revision, frameId, viewport}` reads bounds and text lines: check the
    authored size, a second, narrower viewport and both sides of each breakpoint for
-   overflow, wrapping and clipping, and look at its `imageUrl` too. Never guess a missing
-   measurement.
+   overflow, wrapping and clipping; its `imageUrl` shows a size the preview did not. Never
+   guess a missing measurement.
 3. `render_frame` gives a state or the exact pixels.
 
 A free frame does not rearrange its children (`NO_REFLOW_INFORMATION`), and a stack

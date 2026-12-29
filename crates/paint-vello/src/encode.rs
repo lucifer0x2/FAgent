@@ -88,12 +88,22 @@ pub struct EncodeOptions {
     /// boxes they are for, and a view that is drawn in parts needs all of them. The web viewer and
     /// exports, which keep it off, leave out those of boxes that are out of view.
     pub whole_labels: bool,
+    /// Baselines are where a browser has them on a screen of the camera's scale, when that is
+    /// above 1 ([`crate::text`]); up to 1 they are where the scene has them. For pictures of one
+    /// scale: in a view, every text would jump by a device px now and then while it zooms. Not
+    /// with `direct`, whose plan looks for texts where the scene has them.
+    pub device_baselines: bool,
 }
 
 impl EncodeOptions {
     /// Whether the text `n` is drawn as bars.
     fn is_greek(&self, n: &SceneNode, device_scale: f64) -> bool {
         f64::from(n.font_size) * device_scale < self.greek_below_px
+    }
+
+    /// The scale of the screen whose baselines texts get, if not those of the scene.
+    fn screen(&self, device_scale: f64) -> Option<f64> {
+        (self.device_baselines && device_scale > 1.0).then_some(device_scale)
     }
 }
 
@@ -170,6 +180,11 @@ pub fn encode_nodes<P: Painter>(
     if options.lod_scale.is_nan() || options.lod_scale <= 0.0 {
         options.lod_scale = device_scale;
     }
+    debug_assert!(!(options.direct && options.device_baselines));
+    if let (Some(scale), Some(view)) = (options.screen(device_scale), options.viewport) {
+        // Extents are those of the scene: also draw a text that only its move brings into view.
+        options.viewport = Some(view.inflate(0.0, text::FARTHEST * scale));
+    }
     let plan = options.direct.then(|| {
         let band = Band::of(&options, device_scale);
         prepared.plans.get(nodes, prepared, resources, band)
@@ -197,6 +212,8 @@ pub struct Encoder<'a> {
     camera: Affine,
     options: EncodeOptions,
     device_scale: f64,
+    /// See [`EncodeOptions::screen`].
+    screen: Option<f64>,
     stats: EncodeStats,
     seen: Seen,
     /// With [`EncodeOptions::direct`].
@@ -229,6 +246,7 @@ impl<'a> Encoder<'a> {
             camera,
             options,
             device_scale,
+            screen: options.screen(device_scale),
             stats: EncodeStats::default(),
             seen: Seen::new(options.viewport, camera, device_scale),
             plan: None,
@@ -432,7 +450,13 @@ impl Encoder<'_> {
                     let images = &self.resources.images;
                     let paints = std::iter::once(c.fill()).chain(c.text().0);
                     self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
-                    let drawn = text::paint(p, n, c, font, images, alpha, self.camera);
+                    let drawing = text::Drawing {
+                        images,
+                        alpha,
+                        camera: self.camera,
+                        screen: self.screen,
+                    };
+                    let drawn = text::paint(p, n, c, font, drawing);
                     self.stats.glyphs += drawn.glyphs;
                     self.stats.layers += drawn.layers;
                 }
