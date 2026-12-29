@@ -13,6 +13,10 @@ name = "fagent_desktop"
 name = "fagent-desktop"
 path = "src/main.rs"
 
+[features]
+# Panics on purpose, for tests and `examples/panic_check.rs`. Never in a release.
+fault-injection = []
+
 [dependencies]
 fagent-engine-wasm = { path = "../engine-wasm" }
 fagent-paint-core = { path = "../paint-core" }
@@ -68,3 +72,7 @@ block2 = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSEvent", "NSGraphicsContext"] }
 objc2-metal = { version = "=0.3.2", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CABase", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
+
+[[example]]
+name = "panic_check"
+required-features = ["fault-injection"]

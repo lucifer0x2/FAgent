@@ -1,12 +1,10 @@
 //! One wgpu instance, adapter, device and queue for the whole process: egui and
 //! `vello_gpu` both draw on this device, so the board texture never leaves the GPU.
 //! Native backends only (Metal, Vulkan, DX12).
-use std::{
-    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+use crate::guard::{guarded, Panic};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 pub struct Gpu {
@@ -72,13 +70,14 @@ impl Gpu {
         self.lost.load(Ordering::Relaxed)
     }
 
-    /// Runs `draw`; `None` when the GPU went away under it. `vello_gpu` and egui panic then, in
-    /// the middle of their own work: nothing they hold may be used again.
-    pub fn draw<R>(&self, draw: impl FnOnce() -> R) -> Option<R> {
-        match catch_unwind(AssertUnwindSafe(draw)) {
-            Ok(drawn) => Some(drawn),
-            Err(_) if self.is_lost() => None,
-            Err(panic) => resume_unwind(panic),
+    /// Runs `draw`; `None` when the GPU went away under it, where `vello_gpu` and egui panic, and
+    /// the panic when it was something else. Either way it was in the middle of their work:
+    /// nothing they hold may be used again.
+    pub fn draw<R>(&self, draw: impl FnOnce() -> R) -> Result<Option<R>, Panic> {
+        match guarded("the drawing", draw) {
+            Ok(drawn) => Ok(Some(drawn)),
+            Err(_) if self.is_lost() => Ok(None),
+            Err(panic) => Err(panic),
         }
     }
 

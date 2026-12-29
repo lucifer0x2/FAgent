@@ -137,17 +137,19 @@ impl Loader {
             resource.kind != ResourceKind::Image || !unused.contains(&resource.id)
         });
         let released = unused.iter().filter_map(|id| self.held.remove(id));
-        let released = released.filter_map(|image| match image.source {
-            ImageSource::ExternalTexture { id, .. } => Some(id),
-            _ => None,
-        });
-        let released = released.collect();
+        let released = released.filter_map(|image| texture(&image)).collect();
         // The model forgets all images or none.
         model.paint.clear_images();
         for (id, image) in &self.held {
             model.add_image(id, same(image));
         }
         released
+    }
+
+    /// The textures of the images it brought, when neither it nor the model is used any more.
+    pub fn into_images(self) -> Vec<TextureId> {
+        let new = self.images.iter().map(|(_, image)| image);
+        new.chain(self.held.values()).filter_map(texture).collect()
     }
 
     /// Work that `run` can do now or soon (not only waiting for resources).
@@ -358,6 +360,13 @@ impl Loader {
 
 fn names(images: &[AssetRef], id: &str) -> bool {
     images.iter().any(|image| image.id == id)
+}
+
+fn texture(image: &Image) -> Option<TextureId> {
+    match image.source {
+        ImageSource::ExternalTexture { id, .. } => Some(id),
+        _ => None,
+    }
 }
 
 /// The same picture; its pixels are not copied.

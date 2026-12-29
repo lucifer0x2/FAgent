@@ -18,6 +18,7 @@ use std::{
     time::Instant,
 };
 
+mod broken;
 #[cfg(test)]
 pub(crate) mod fixture;
 #[cfg(test)]
@@ -31,6 +32,7 @@ mod order_tests;
 mod revision_tests;
 mod steering;
 
+use broken::Broken;
 pub use steering::LABEL_ROOM;
 use steering::{Grid, Steering};
 
@@ -75,8 +77,9 @@ pub struct Tab {
     /// GPU images the model has no more.
     released: Vec<ImageId>,
     pub live: Live,
-    /// The latest revision could not be read.
+    /// The latest revision could not be read, or the project made the app panic.
     pub error: Option<String>,
+    broken: Option<Broken>,
     /// Grows whenever the board shows something else at the same camera: the pixels of the same
     /// `content` always fit together.
     pub content: u64,
@@ -108,6 +111,7 @@ impl Tab {
             released: Vec::new(),
             live: Live::On,
             error: None,
+            broken: None,
             content: 0,
             computes: 0,
         }
@@ -177,6 +181,8 @@ impl Tab {
     pub fn receive(&mut self, document: Arc<Document>) {
         self.incoming = Some(document);
         self.error = None;
+        // It may be a revision that repairs the project.
+        self.mend();
     }
 
     /// There is a newer revision that cannot be shown; the last one that can stays, or is shown
@@ -250,15 +256,20 @@ impl Tab {
 
     /// Asks for everything that failed again.
     pub fn retry(&mut self) {
-        self.loader.retry_failed();
-        self.load_page();
+        self.mend();
+        self.guard(|tab| {
+            tab.loader.retry_failed();
+            tab.load_page();
+        });
     }
 
     /// The GPU's images are gone; they are fetched again when the tab is next drawn.
     pub fn forget_images(&mut self) {
-        self.loader.forget_images(&mut self.model);
+        self.guard(|tab| {
+            tab.loader.forget_images(&mut tab.model);
+            tab.load_page();
+        });
         self.released.clear();
-        self.load_page();
     }
 
     /// Work [`Tab::run`] can do now.
@@ -273,6 +284,10 @@ impl Tab {
 
     /// Computes frames until `deadline`; at least one step when there is work.
     pub fn run(&mut self, deadline: Instant) {
+        self.guard(|tab| tab.work(deadline));
+    }
+
+    fn work(&mut self, deadline: Instant) {
         self.accept();
         let pass = self.loader.run(&mut self.model, deadline);
         self.computes += pass.computed;
@@ -296,7 +311,7 @@ impl Tab {
         let back = self.live != Live::On && live == Live::On;
         self.live = live;
         if back && self.loader.retry_failed() {
-            self.load_page();
+            self.guard(Self::load_page);
         }
     }
 
@@ -305,14 +320,16 @@ impl Tab {
     }
 
     pub fn font(&mut self, font: Resource, bytes: Option<&[u8]>) {
-        // It may have failed for a closed tab of the project, whose answer came here.
-        if self.loader.font(&mut self.model, font, bytes) {
-            self.load_page();
-        }
+        self.guard(|tab| {
+            // It may have failed for a closed tab of the project, whose answer came here.
+            if tab.loader.font(&mut tab.model, font, bytes) {
+                tab.load_page();
+            }
+        });
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.loader.image(image, source);
+        self.guard(|tab| tab.loader.image(image, source));
     }
 
     /// GPU images the project does not use any more, to be freed.
@@ -363,6 +380,10 @@ impl Tab {
     /// Selects what is drawn at a canvas point: the topmost node, else the frame there, else
     /// nothing.
     pub fn select_at(&mut self, px: f64, py: f64) {
+        self.selection = self.guard(|tab| tab.hit(px, py)).flatten();
+    }
+
+    fn hit(&self, px: f64, py: f64) -> Option<String> {
         let (x, y) = self.camera.scene(px, py);
         // Not `Model::hit_test`: it passes over frames that still show an earlier revision.
         let drawn = self.board.frames.iter().rev().find_map(|at| {
@@ -371,7 +392,7 @@ impl Tab {
         });
         // What an earlier revision had there may be gone.
         let node = drawn.filter(|node| self.has(node));
-        self.selection = node.or_else(|| self.frame_at(px, py)).map(str::to_owned);
+        node.or_else(|| self.frame_at(px, py)).map(str::to_owned)
     }
 
     /// The root frame at a canvas point.

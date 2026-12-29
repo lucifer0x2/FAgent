@@ -25,12 +25,16 @@ use std::{
 #[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
+mod broken_tests;
+mod pass;
+#[cfg(test)]
 mod restore_tests;
 mod settings;
 mod tabs;
 #[cfg(test)]
 mod tests;
 
+pub use pass::{Front, Pass};
 use settings::{Applying, Asked};
 #[cfg(test)]
 pub(crate) use tabs::front_after;

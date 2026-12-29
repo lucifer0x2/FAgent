@@ -4,7 +4,7 @@
 pub use crate::tray::AppCommand;
 use crate::{
     backend::Message,
-    core::Core,
+    core::{Core, Pass},
     instance::Instance,
     pace::Pace,
     paths, platform,
@@ -15,6 +15,7 @@ use crate::{
 };
 use egui_winit::accesskit_winit;
 use std::{
+    panic::resume_unwind,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -28,6 +29,8 @@ use winit::{
     keyboard::{Key, ModifiersState},
     window::{Fullscreen, Window, WindowId},
 };
+
+mod recovery;
 
 const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
 /// The title bar buttons' distance from the window's edge (macOS).
@@ -129,6 +132,8 @@ pub struct App {
     instance: Option<Instance>,
     proxy: EventLoopProxy<UserEvent>,
     context: egui::Context,
+    /// A screen reader or the like asked for the window's tree.
+    reader: bool,
     window: Option<AppWindow>,
     graphics: Option<Graphics>,
     tray: Option<Tray>,
@@ -191,6 +196,7 @@ pub fn run_watched(
         instance,
         proxy,
         context,
+        reader: false,
         window: None,
         graphics: None,
         tray: None,
@@ -250,14 +256,7 @@ impl App {
         platform::keep_presses(&window);
         let window = Arc::new(window);
         let (graphics, surface, config) = Graphics::new(&window)?;
-        let mut egui = egui_winit::State::new(
-            self.context.clone(),
-            egui::ViewportId::ROOT,
-            event_loop,
-            Some(window.scale_factor() as f32),
-            window.theme(),
-            Some(graphics.gpu.device.limits().max_texture_dimension_2d as usize),
-        );
+        let mut egui = recovery::egui_state(&self.context, &window, event_loop, &graphics.gpu);
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
         self.graphics = Some(graphics);
@@ -475,11 +474,15 @@ impl App {
         let now = input.time.unwrap_or_default();
         self.latch.hold(&self.context, &mut input.events, now);
         self.trackpad.arrange(&mut input.events, now);
-        let mut actions = Vec::new();
-        let mut canvas = None;
-        let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, &mut actions);
-        });
+        let Pass {
+            output,
+            actions,
+            canvas,
+        } = match self.core.pass(&self.context, input) {
+            Ok(Some(pass)) => pass,
+            Ok(None) => return self.renew(event_loop, now),
+            Err(panic) => resume_unwind(panic),
+        };
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
         let ppp = output.pixels_per_point;
@@ -493,6 +496,7 @@ impl App {
         if let Some(watch) = &mut self.watch {
             (watch.frame)(&self.core);
         }
+        let front = self.core.front();
         let drawn = gpu.draw(|| {
             if let Some(canvas) = canvas {
                 self.core
@@ -501,9 +505,17 @@ impl App {
             painter.textures(gpu, &output.textures_delta);
             present(gpu, painter, surface, &win.config, &jobs, ppp)
         });
-        // The next frame starts with a new GPU when this one was lost.
+        let is_broken = drawn.is_err();
+        let drawn = drawn.unwrap_or_else(|panic| match self.core.blame(front, panic) {
+            Ok(()) => None,
+            Err(panic) => resume_unwind(panic),
+        });
+        // The next frame starts with a new GPU when this one was lost, or what draws is broken.
         let shown = drawn.filter(|_| !gpu.is_lost()).unwrap_or(Shown::No);
         painter.free_textures(output.textures_delta);
+        if is_broken {
+            win.surface = None;
+        }
         if shown == Shown::Lost {
             win.open_surface(gpu);
         }
@@ -526,7 +538,7 @@ impl App {
                     }
                 }
                 Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
-                action => self.core.act(action, Some(painter)),
+                action => self.core.act(action, (!is_broken).then_some(&mut *painter)),
             }
         }
         let delay = output
@@ -667,12 +679,14 @@ impl ApplicationHandler<UserEvent> for App {
                 let Some(win) = &mut self.window else { return };
                 match event.window_event {
                     accesskit_winit::WindowEvent::InitialTreeRequested => {
+                        self.reader = true;
                         self.context.enable_accesskit();
                     }
                     accesskit_winit::WindowEvent::ActionRequested(request) => {
                         win.egui.on_accesskit_action_request(request);
                     }
                     accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                        self.reader = false;
                         self.context.disable_accesskit();
                     }
                 }

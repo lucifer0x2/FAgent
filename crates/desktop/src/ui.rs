@@ -7,6 +7,7 @@
 use crate::{
     backend::Command,
     covers::Covers,
+    guard::Fault,
     lod::Preset,
     memory::Usage,
     recent::Opened,
@@ -206,6 +207,7 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         canvas::show(ui, rect, &cards, index, &mut shell, actions);
         pages::show(ui, cards.pages, index, &mut shell, actions);
         layers::show(ui, cards.layers, &mut shell.tabs[index]);
+        shell.tabs[index].reach(Fault::Panels);
         inspector::show(ui, &cards, index, &mut shell, actions);
         controls::show(ui, &cards, rect, index, &mut shell, actions);
         Some(rect)
