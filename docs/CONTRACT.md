@@ -307,7 +307,7 @@ vector's `path` take solids.
 | `linear` | `angle?` (180), or `from` and `to`; `stops` |
 | `radial`, `diamond` | `center?` ([0.5, 0.5]), `radius?` px or [rx, ry] (to the farthest corner), `angle?` (0, turns it), `stops` |
 | `conic` | `angle?` (0, up), `center?`, `stops` |
-| `solid` | `color`; only needed for an `opacity` or a `blendMode` |
+| `solid` | `color`, in a fill style no other style; only needed for an `opacity` or a `blendMode` |
 | `image` | `assetId`; `fit?` `cover` (default), `contain`, `fit` or `tile`; `crop?` (not for tiles); `scale?` 0.01..100 (tiles, px per image pixel); `adjust?` as on [image nodes](#adjusted-images) |
 | `noise` | `size?` 0.5..100 (1, px of a grain), `density?` 0..1 (0.5, places that have one), `colors?` 1..3 (black), `seed?` 0..4294967295 (0) |
 | `pattern` | `nodeId`, `scale?` 0.01..100 (1), `gap?` 0..10000 px (0), `offset?` `row` or `column` |
