@@ -4,7 +4,7 @@ use crate::Painter;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::Fill;
+use vello_common::peniko::{BlendMode, Fill};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Open {
@@ -47,7 +47,13 @@ impl Painter for Nesting {
     fn push_opacity_layer(&mut self, _: f32) {
         self.layer();
     }
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {
+        self.layer();
+    }
     fn push_filter_layer(&mut self, _: Filter) {
+        self.layer();
+    }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
         self.layer();
     }
     fn pop_layer(&mut self) {

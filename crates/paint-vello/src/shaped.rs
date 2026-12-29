@@ -4,7 +4,7 @@
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use vello_common::kurbo::{BezPath, PathEl, Rect};
 
 /// One shaped line.
@@ -15,6 +15,8 @@ pub(crate) struct Run {
     pub(crate) outlines: OnceLock<Arc<Outlines>>,
     /// See `Font::ink`.
     pub(crate) ink: OnceLock<Option<Rect>>,
+    /// See `Font::stroked`, by the bits of the width.
+    stroked: Mutex<Vec<(u32, Arc<Outlines>)>>,
 }
 
 impl Run {
@@ -23,19 +25,42 @@ impl Run {
             glyphs,
             outlines: OnceLock::new(),
             ink: OnceLock::new(),
+            stroked: Mutex::default(),
         }
     }
 
     /// With the outlines' places, which come later.
     fn bytes(&self) -> usize {
-        size_of::<Self>() + self.glyphs.len() * (size_of::<Glyph>() + size_of::<Outline>())
+        let runs = 1 + self.lines().len();
+        size_of::<Self>() + self.glyphs.len() * (size_of::<Glyph>() + runs * size_of::<Outline>())
+    }
+
+    fn lines(&self) -> std::sync::MutexGuard<'_, Vec<(u32, Arc<Outlines>)>> {
+        self.stroked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The outlines of a line as wide as the bits `width` say, which `draw` makes if they are not
+    /// known.
+    pub(crate) fn stroked(&self, width: u32, draw: impl FnOnce() -> Outlines) -> Arc<Outlines> {
+        let mut lines = self.lines();
+        if let Some((_, known)) = lines.iter().find(|(of, _)| *of == width) {
+            return known.clone();
+        }
+        // Texts that differ in this alone are few; an animation of it would not be.
+        if lines.len() == 4 {
+            lines.remove(0);
+        }
+        let new = Arc::new(draw());
+        lines.push((width, new.clone()));
+        new
     }
 }
 
 /// Bits of the font size and the letter spacing.
 pub(crate) type Style = (u32, u32);
-/// Glyph ID and bits of the font size: optical size varies outlines.
-pub(crate) type GlyphKey = (u32, u32);
+/// Glyph ID, bits of the font size (optical size varies outlines), and those of the width of the
+/// line along the outline, which is 0 for the outline itself.
+pub(crate) type GlyphKey = (u32, u32, u32);
 
 /// `None` is a glyph without ink.
 type Path = Option<Arc<BezPath>>;

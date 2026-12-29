@@ -1,8 +1,8 @@
 //! What a viewer may put under a frame so it reads as a card: soft shadows in the frame's own
 //! rounded shape, and white where the frame does not hide what is under it. Not part of a
 //! scene: export and parity never draw it.
-use crate::color;
 use crate::geometry;
+use crate::paint::{self, Parsed};
 use crate::painter::Painter;
 use fagent_layout::{Paint, SceneNode};
 use vello_common::kurbo::{Shape, Vec2};
@@ -48,9 +48,11 @@ pub fn card<P: Painter>(p: &mut P, n: &SceneNode, shadows: impl IntoIterator<Ite
 
 /// Whether nothing under `n`'s box shows through it.
 fn hides(n: &SceneNode) -> bool {
-    let solid = match &n.fill {
-        Paint::Solid(fill) => color::parse(fill),
-        Paint::Gradient(_) => None,
+    let opaque = |fill: &Paint| {
+        let colors: Vec<_> = paint::colors(fill).collect();
+        Parsed::split(fill, &colors).0.is_opaque()
     };
-    n.opacity >= 1.0 && color::opaque(&n.fill, solid)
+    n.opacity >= 1.0
+        && n.fills()
+            .any(|(fill, mode)| mode.is_normal() && opaque(fill))
 }

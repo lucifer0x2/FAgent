@@ -7,8 +7,9 @@
 //! [`render_png`] (Task 57) paints a target above 16 Mpx in full-width row bands, each
 //! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
 //! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
+use crate::adjust::{adjust, image_keys};
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
-use crate::{pixmap_source, Resources, Shadows};
+use crate::{pixmap_source, CpuShelf, Resources, Shadows};
 use fagent_paint_core::{
     encode_png, encode_png_bands, validate, DrawStats, PaintScene, Raster, RenderError,
     RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex, PNG_BYTES_EXCEEDED,
@@ -21,6 +22,11 @@ use vello_cpu::{Pixmap, RenderContext, RenderSettings};
 #[path = "export_bands.rs"]
 mod bands;
 use bands::{Bands, Plan, BANDS};
+#[path = "export_pictures.rs"]
+mod pictures;
+/// Of the noise that a texture is moved by, for SVG's `feTurbulence`.
+pub use crate::made::{frequency, OCTAVES};
+pub use pictures::{picture, pictures, Embedded, Pictures};
 
 /// Provenance `engineVersion` of PNGs from [`render`].
 pub const ENGINE_VERSION: &str = "fagent-paint-vello-0.1.0/vello_cpu-0.4.0";
@@ -178,12 +184,23 @@ impl<'s> Setup<'s> {
         let prepared = resources.prepare(scene, options)?;
         SceneIndex::new(&scene.nodes)?;
         let mut paint = Resources::new();
+        let keys = image_keys(&scene.nodes);
         for (id, image) in prepared.images {
-            options.check()?;
-            let image = pixmap_source(image.rgba, image.width, image.height).map_err(|_| {
-                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
-            })?;
-            paint.add_image(id, image);
+            let (width, height) = (image.width, image.height);
+            let mut rgba = image.rgba;
+            let mut keys = keys.get(&id).into_iter().flatten().peekable();
+            while let Some(key) = keys.next() {
+                options.check()?;
+                let mut own = match keys.peek() {
+                    Some(_) => rgba.clone(),
+                    None => std::mem::take(&mut rgba),
+                };
+                adjust(key, &mut own);
+                let image = pixmap_source(own, width, height).map_err(|_| {
+                    RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
+                })?;
+                paint.add_image(key, image);
+            }
         }
         for font in &scene.fonts {
             if let Some(face) = prepared.fonts.get(&font.id) {
@@ -191,9 +208,11 @@ impl<'s> Setup<'s> {
             }
         }
         check_text(scene, &mut paint, options)?;
+        let pictures = Prepared::from_nodes(&scene.nodes);
+        make_pictures(&pictures, scene, &mut paint, options)?;
         Ok(Self {
             nodes: &scene.nodes,
-            prepared: Prepared::from_nodes(&scene.nodes),
+            prepared: pictures,
             paint,
             diagnostics: prepared.diagnostics,
             readiness: prepared.readiness,
@@ -237,6 +256,26 @@ impl<'s> Setup<'s> {
             opacity_layers,
             opacity_layer_fallbacks: 0,
         }
+    }
+}
+
+/// Makes every picture that an effect needs, or the export fails. They are the same for every band.
+fn make_pictures(
+    prepared: &Prepared,
+    scene: &PaintScene,
+    paint: &mut Resources,
+    options: &RenderOptions<'_>,
+) -> Result<(), RenderError> {
+    let mut stopped = Ok(());
+    let mut more = || {
+        stopped = options.check();
+        stopped.is_ok()
+    };
+    let making = prepared.make(&scene.nodes, paint, &mut CpuShelf, None, &mut more);
+    stopped?;
+    match making.failed {
+        None => Ok(()),
+        Some(error) => Err(RenderError::new("RESOURCE_LIMIT", &error)),
     }
 }
 

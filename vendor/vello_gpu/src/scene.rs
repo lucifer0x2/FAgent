@@ -467,7 +467,8 @@ impl Scene {
 
     /// Fill the paths of `run` one after the other. Each has the transform
     /// `transform * translate(origin + offset) * scale_non_uniform(scale.x, scale.y)`, with its own
-    /// offset in the run. The transform of the scene does not count, and stays what it is.
+    /// offset in the run. The transform of the scene does not count, and stays what it is; that of
+    /// the paint is applied before `transform`, so that a gradient runs over all paths as one.
     ///
     /// Other threads place the paths as well as generating their strips, if there are some.
     pub fn fill_path_run(
@@ -477,35 +478,80 @@ impl Scene {
         origin: Vec2,
         scale: Vec2,
     ) {
+        let previous = self.transforms().scene_transform();
+        let solid = match self.render_state.paint {
+            PaintType::Solid(color) => Some(color),
+            _ => None,
+        };
         #[cfg(feature = "multithreading")]
-        if let Some(parallel) = &mut self.parallel
-            && let PaintType::Solid(color) = &self.render_state.paint
+        if self.parallel.is_some()
+            && let Some(color) = solid
             && self.render_state.blend_mode == BlendMode::default()
             && self.filter.is_none()
         {
+            let paint = Paint::Solid(PremulColor::from_alpha_color(color));
+            self.record_path_run(run, transform, origin, scale, paint);
+            return;
+        }
+
+        if solid.is_some() {
+            for index in 0..run.count() {
+                let (path, offset) = run.path(index);
+                self.set_transform(place_path(transform, origin + offset, scale));
+                self.fill_path(path);
+            }
+        } else {
+            // The paint is encoded once for all of them.
+            self.set_transform(transform);
+            if self.paint_has_area() {
+                self.with_optional_filter_or_blend_layer(|ctx| {
+                    if let Some(paint) = ctx.encode_current_paint() {
+                        ctx.record_path_run(run, transform, origin, scale, paint);
+                    }
+                });
+            }
+        }
+        self.set_transform(previous);
+    }
+
+    /// [`Self::fill_path_run`] with what the paint was encoded to.
+    fn record_path_run(
+        &mut self,
+        run: &Arc<dyn PathRun>,
+        transform: Affine,
+        origin: Vec2,
+        scale: Vec2,
+        paint: Paint,
+    ) {
+        let root = self.root_transforms.root_transform();
+        #[cfg(feature = "multithreading")]
+        if let Some(parallel) = &mut self.parallel {
             parallel.fill_path_run(
                 run,
                 PathRunPlace {
-                    root: self.root_transforms.root_transform(),
+                    root,
                     transform,
                     origin,
                     scale,
                 },
                 self.render_state.fill_rule,
                 self.aliasing_threshold,
-                Paint::Solid(PremulColor::from_alpha_color(*color)),
+                paint,
                 &self.viewport_state,
             );
             return;
         }
 
-        let previous = self.transforms().scene_transform();
         for index in 0..run.count() {
             let (path, offset) = run.path(index);
-            self.set_transform(place_path(transform, origin + offset, scale));
-            self.fill_path(path);
+            self.fill_path_with(
+                path,
+                root * place_path(transform, origin + offset, scale),
+                self.render_state.fill_rule,
+                paint.clone(),
+                self.aliasing_threshold,
+            );
         }
-        self.set_transform(previous);
     }
 
     /// Build strips for a filled path with the given properties and record the draw.
