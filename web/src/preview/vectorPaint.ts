@@ -12,6 +12,7 @@ import type {
   Bounds,
   Paint,
   Scene,
+  ScenePaint,
   SceneVector,
   VectorPart,
 } from "../../../renderer/types.ts";
@@ -25,10 +26,10 @@ const JOINS = ["miter", "round", "bevel"];
 
 export type Gradient = Exclude<Paint, string>;
 
-/** A gradient some fill of a vector refers to, at rest or in a state. */
+/** A paint that some fill of a vector refers to, at rest or in a state. */
 export interface FillServer {
   id: string;
-  paint: Gradient;
+  paint: Exclude<ScenePaint, string>;
 }
 
 export interface VectorDeclarations {
@@ -44,10 +45,10 @@ const finite = (value: unknown, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 const oneOf = (allowed: string[], value: unknown) =>
   allowed.includes(value as string) ? (value as string) : "round";
-const same = (a: Gradient, b: Gradient) =>
+const same = (a: FillServer["paint"], b: FillServer["paint"]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** Every distinct gradient fill per vector of `base`, with the element ID it gets in the DOM. */
+/** Every distinct fill per vector of `base` that is no color, with the element ID it gets in the DOM. */
 export function fillServers(
   base: Scene,
   states: Scene[] = [],

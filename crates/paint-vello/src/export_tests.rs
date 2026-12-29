@@ -417,3 +417,26 @@ fn hidden_nodes_need_no_font_or_image() {
         assert_eq!(outcome["code"], "RESOURCE_NOT_READY", "{outcome}");
     }
 }
+
+/// An image that only a fill refers to is needed like one of an image node.
+#[test]
+fn the_image_of_a_fill_has_to_be_there() {
+    let png = png_bytes();
+    let mut s = scene();
+    s["nodes"].as_array_mut().unwrap().remove(2);
+    s["nodes"][0]["fill"] = json!("transparent");
+    s["nodes"][0]["extraFills"] = json!([{"type":"image","assetId":"img","fit":"tile"}]);
+    let there = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+    assert_eq!(there["readiness"][0]["status"], "ready", "{there}");
+    let gone = export_outcome(&parse(s.clone()), Some(FONT), None, 1.0);
+    assert_eq!(gone["code"], "RESOURCE_NOT_READY", "{gone}");
+
+    // Not in the manifest at all, which says nothing about it.
+    s["nodes"][0]["extraFills"][0]["assetId"] = json!("other");
+    let unknown = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+    assert_eq!(unknown["code"], "RESOURCE_NOT_READY", "{unknown}");
+    s["nodes"][0]["hidden"] = json!(true);
+    s["nodes"][1]["hidden"] = json!(true);
+    let hidden = export_outcome(&parse(s), Some(FONT), Some(&png), 1.0);
+    assert!(hidden.get("code").is_none(), "{hidden}");
+}

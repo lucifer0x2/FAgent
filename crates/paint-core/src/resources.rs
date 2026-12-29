@@ -144,12 +144,10 @@ impl Resources<'_> {
         for n in scene.nodes.iter().filter(|n| !n.hidden) {
             options.check()?;
             let font = n.font_id.as_ref().and_then(|id| p.fonts.get(id));
+            let own = (n.kind == "image").then_some(n.asset_id.as_deref());
+            let mut images = own.into_iter().chain(n.paint_assets().map(Some));
             let missing = (n.kind == "text" && font.is_none())
-                || (n.kind == "image"
-                    && !n
-                        .asset_id
-                        .as_ref()
-                        .is_some_and(|id| p.images.contains_key(id)));
+                || images.any(|id| id.is_none_or(|id| !p.images.contains_key(id)));
             if missing {
                 not_ready = true;
                 p.diagnostics

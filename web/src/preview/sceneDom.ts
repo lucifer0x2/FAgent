@@ -21,6 +21,7 @@ import {
 } from "./paintStyle";
 import { appendVector } from "./vectorContent";
 import { fillServers } from "./vectorPaint";
+import type { FindImage } from "./fillStyle";
 
 export interface NodeElements {
   node: HTMLElement;
@@ -80,6 +81,7 @@ export function buildSceneDom(
   resources: Resources,
   strokeCounts: Map<string, number>,
   insetIds: Set<string>,
+  image: FindImage,
   servers = fillServers(scene),
 ): SceneDom {
   const root = document.createElement("div");
@@ -107,12 +109,12 @@ export function buildSceneDom(
     if (node.hidden) element.style.display = "none";
     const box = document.createElement("div");
     box.className = "oc-box";
-    apply(box, boxDeclarations(node));
+    apply(box, boxDeclarations(node, image));
     // An image always clips to its rounded bounds, like renderer/paint.ts.
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
     if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, servers.get(node.id));
+    const vector = appendVector(box, node, servers.get(node.id) ?? [], image);
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);

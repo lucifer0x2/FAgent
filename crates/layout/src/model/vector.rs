@@ -1,9 +1,9 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
+use super::Paint;
 use super::paint::solid;
 use super::stroke::{dash_or_solid, valid_dash};
-use super::{Gradient, Paint};
 use fagent_vector::{ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -155,7 +155,7 @@ pub enum PathProp {
 pub struct SceneVector {
     /// `[x, y, width, height]`, shown whole and centered in the bounds.
     pub view_box: [f32; 4],
-    /// Of all parts without their own. A gradient spans the bounds.
+    /// Of all parts without their own: any paint of a box, placed in the bounds as in that box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Paint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,8 +168,8 @@ pub struct SceneVector {
 #[derive(Clone, Copy, Debug)]
 pub enum VectorFill<'a> {
     Solid(&'a str),
-    /// Over the node's bounds.
-    Gradient(&'a Gradient),
+    /// The vector's, which is no solid, in the node's bounds.
+    Paint(&'a Paint),
 }
 
 /// A part with the paint it gets from its vector: the fill, then the stroke over it.
@@ -207,7 +207,7 @@ impl SceneVector {
         match (&part.fill, &self.fill) {
             (Some(own), _) => color(own),
             (None, Some(Paint::Solid(all))) => color(all),
-            (None, Some(Paint::Gradient(all))) => Some(VectorFill::Gradient(all)),
+            (None, Some(all)) => Some(VectorFill::Paint(all)),
             (None, None) if self.stroke.is_none() && part.stroke.is_none() => {
                 Some(VectorFill::Solid(DEFAULT_FILL))
             }
@@ -231,7 +231,7 @@ impl SceneVector {
         let good = match &self.fill {
             None => true,
             Some(Paint::Solid(color)) => named(color),
-            Some(gradient) => gradient.check(false).is_ok(),
+            Some(paint) => paint.check(false).is_ok(),
         };
         if !good {
             return Err(FILL);

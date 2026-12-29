@@ -170,9 +170,11 @@ impl Writer<'_> {
         // CSS group opacity, as the renderer composites it: a node with children or several fills, or
         // text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
         // its opacity on its own elements.
+        let fills = std::iter::once(&node.fill).chain(&node.extra_fills);
+        let fills: Vec<_> = fills.filter(|fill| **fill != "transparent").collect();
         let group = node.opacity < 1.0
             && (children.as_ref().is_some_and(|c| !c.is_empty())
-                || !node.extra_fills.is_empty()
+                || fills.len() > 1
                 || text::self_overlaps(node));
         let opacity = if group { 1.0 } else { node.opacity };
         if self.id_attribute {
@@ -182,15 +184,14 @@ impl Writer<'_> {
             let _ = write!(out, "<g opacity=\"{}\">", num(node.opacity));
         }
         if node.kind != "text" {
-            let fills = std::iter::once(&node.fill).chain(&node.extra_fills);
-            for fill in fills.filter(|fill| **fill != "transparent") {
-                self.paint(out, node, fill, opacity);
+            for fill in fills {
+                self.paint(out, node, fill, opacity)?;
             }
         }
         match node.kind.as_str() {
             "text" => self.text(out, node, opacity),
             "image" => self.image(out, node, opacity)?,
-            "vector" => self.vector(out, node, opacity, depth == 0),
+            "vector" => self.vector(out, node, opacity, depth == 0)?,
             _ => {}
         }
         if let Some(children) = children.filter(|c| !c.is_empty()) {

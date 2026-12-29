@@ -5,6 +5,7 @@
 import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
 
 export type Declarations = Record<string, string>;
 
@@ -25,21 +26,13 @@ export function nodeDeclarations(node: SceneNode): Declarations {
 }
 
 /** Declarations of the paint box: fill (background, or text colour) and corner radius. */
-export function boxDeclarations(node: SceneNode): Declarations {
+export function boxDeclarations(node: SceneNode, image: FindImage): Declarations {
   const fill = node.fill || "transparent";
   return node.kind === "text"
     ? { color: typeof fill === "string" ? fill : "transparent", "background-color": "transparent" }
-    : { "background-color": typeof fill === "string" ? fill : "transparent",
-      "background-image": typeof fill === "string" ? "none" : paintCSS(fill),
+    : { ...backgroundDeclarations([fill, ...(node.extraFills ?? [])], node.bounds, image),
       "border-radius": corners(node.radius).map(px).join(" "),
       "box-shadow": shadowCSS(node, false) };
-}
-export function paintCSS(paint: Exclude<SceneNode["fill"],string>) {
-  const stops=paint.stops.map(([at,color])=>`${color} ${at*100}%`).join(",");
-  if (paint.type === "linear") return `linear-gradient(${paint.angle ?? 180}deg,${stops})`;
-  const [x,y]=paint.center ?? [0.5,0.5], r=paint.radius;
-  const shape=typeof r === "number" ? `circle ${px(r)}` : r ? `${px(r[0])} ${px(r[1])}` : "ellipse farthest-corner";
-  return `radial-gradient(${shape} at ${x*100}% ${y*100}%,${stops})`;
 }
 function shadowCSS(n: SceneNode,inset: boolean) {
   return n.shadow?.filter(s=>s.inset === inset).map(s=>`${inset ? "inset " : ""}${px(s.x)} ${px(s.y)} ${px(s.blur)} ${px(s.spread)} ${s.color}`).join(",") || "none";

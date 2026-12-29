@@ -182,6 +182,64 @@ fn a_gradient_spans_the_box_in_the_units_of_the_path() {
     );
 }
 
+/// The kinds of paint that SVG has no gradient for are patterns, in the units of the path too.
+#[test]
+fn every_other_paint_is_a_pattern_in_the_units_of_the_path() {
+    let stops = json!([[0, "#ff0000"], [1, "#0000ff"]]);
+    let parts = json!([{"d": D}, {"d": D, "opacity": 0.5}, {"d": D, "fill": "#fff"}]);
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend([0, 0, 0, 20, 0, 0, 0, 10]);
+    let image = super::Image::new("image/png", png).unwrap();
+    let images = HashMap::from([("photo".to_owned(), image)]);
+    for (fill, cell) in [
+        (
+            json!({"type":"conic","stops":stops}),
+            ["-96", "-48", "288", "144"],
+        ),
+        (
+            json!({"type":"diamond","stops":stops}),
+            ["-96", "-48", "288", "144"],
+        ),
+        (
+            json!({"type":"image","assetId":"photo"}),
+            ["-96", "-48", "288", "144"],
+        ),
+        (
+            json!({"type":"image","assetId":"photo","fit":"tile","scale":2}),
+            ["0", "0", "40", "20"],
+        ),
+    ] {
+        let own = json!({"fill": fill, "parts": parts});
+        let scene = json!({"nodes":[vector(None, [0.0, 0.0, 96.0, 48.0], own)],"fonts":[]});
+        let file = scene_to_svg(&scene, &images, false).unwrap().markup;
+        let doc = roxmltree::Document::parse(&file).unwrap();
+        let pattern = doc
+            .descendants()
+            .find(|n| n.tag_name().name() == "pattern")
+            .unwrap();
+        let get = |name: &str| pattern.attribute(name).unwrap();
+        assert_eq!(get("patternTransform"), "matrix(0.5 0 0 0.5 -12 0)");
+        assert_eq!(
+            [get("x"), get("y"), get("width"), get("height")],
+            cell,
+            "{fill}"
+        );
+        // The paths of the pattern come before those of the vector.
+        let all = paths(&file);
+        let own = &all[all.len() - 3..];
+        let used = format!("url(#{})", get("id"));
+        assert_eq!([&own[0]["fill"], &own[1]["fill"]], [&used, &used]);
+        assert_eq!(
+            (&*own[1]["fill-opacity"], &*own[2]["fill"]),
+            ("0.5", "#ffffff")
+        );
+    }
+    let gone = json!({"fill":{"type":"image","assetId":"gone"}});
+    let scene = json!({"nodes":[vector(None, [0.0, 0.0, 48.0, 48.0], gone)],"fonts":[]});
+    let error = scene_to_svg(&scene, &images, false).err().unwrap();
+    assert_eq!(error.0.code, "RESOURCE_NOT_READY");
+}
+
 /// Layout refuses such a path; the file has to hold what it is given all the same.
 #[test]
 fn path_data_stays_in_its_attribute() {

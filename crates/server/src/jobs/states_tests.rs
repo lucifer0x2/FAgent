@@ -44,6 +44,29 @@ fn a_state_fill_replaces_every_resting_one() {
     );
 }
 
+/// A state fill goes where the same fill goes at rest, with its defaults.
+#[test]
+fn a_state_fill_that_canvas_does_not_know_goes_over_a_transparent_one() {
+    let mut scene = json!({"diagnostics":[],"nodes":[{"id":"a","kind":"frame","fill":"#fff"}]});
+    let input = |fill: Value| json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":{"fill":fill}}}}]});
+    apply(
+        &mut scene,
+        &input(json!({"type":"image","assetId":"photo"})),
+    );
+    assert_eq!(scene["nodes"][0]["fill"], "transparent");
+    assert_eq!(
+        scene["nodes"][0]["extraFills"],
+        json!([{"type":"image","assetId":"photo","fit":"cover"}])
+    );
+    let stops = json!([[0., "#fff"], [1., "#000"]]);
+    apply(&mut scene, &input(json!({"type":"radial","stops":stops})));
+    assert_eq!(
+        scene["nodes"][0]["fill"],
+        json!({"type":"radial","center":[0.5,0.5],"radius":null,"stops":stops})
+    );
+    assert!(scene["nodes"][0].get("extraFills").is_none());
+}
+
 #[test]
 fn state_shadow_replaces_resting_layers_with_normalized_defaults() {
     let node = run(
@@ -166,8 +189,19 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
     assert_eq!(filled["vector"]["fill"], "#00ff00");
     assert_eq!(filled["fill"], "transparent", "its box is not filled");
     let stops = json!([[0, "#fff"], [1, "#000"]]);
-    let faded = state_vector(json!({"fill":{"type":"linear","stops":stops}}), resting);
-    assert_eq!(faded["vector"]["fill"]["angle"], 180);
+    let faded = state_vector(
+        json!({"fill":{"type":"linear","stops":stops}}),
+        resting.clone(),
+    );
+    assert_eq!(faded["vector"]["fill"]["angle"], 180.0);
+    // Any paint stays in that field, also one that a box has over a transparent fill.
+    let photo = json!({"type":"image","assetId":"photo"});
+    let pictured = state_vector(json!({"fill":photo}), resting);
+    assert_eq!(
+        pictured["vector"]["fill"],
+        json!({"type":"image","assetId":"photo","fit":"cover"})
+    );
+    assert!(pictured.get("extraFills").is_none());
 
     // Without a resting stroke it needs a color, and gets the defaults of a vector.
     let bare = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}]});

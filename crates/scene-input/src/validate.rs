@@ -4,6 +4,7 @@ mod animation_triggers;
 mod animations;
 mod breakpoints;
 mod candidate;
+mod crop;
 pub mod delta;
 mod duplicate;
 mod easing;

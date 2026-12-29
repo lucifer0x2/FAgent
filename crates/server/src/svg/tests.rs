@@ -233,3 +233,151 @@ fn every_fill_is_a_shape_and_opacity_takes_them_as_one() {
         .iter()
         .all(|r| r.attribute("opacity").is_none()));
 }
+
+/// The markup of a 40 × 20 box at (10, 5) with `paint`.
+fn painted(paint: Value, more: Value) -> String {
+    let mut look = json!({"extraFills":[paint],"radius":4});
+    look.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let scene = json!({"provenance":{"viewport":{"width":60,"height":30}},"fonts":[],"assets":[],
+        "nodes":[node("a", None, "rectangle", [10.0, 5.0, 40.0, 20.0], look)]});
+    scene_to_svg(&scene, &images(), false).unwrap().markup
+}
+
+/// The element that `fill` of the only box refers to.
+fn server<'a>(doc: &'a roxmltree::Document) -> roxmltree::Node<'a, 'a> {
+    let rect = named(doc, "rect")[0];
+    assert_eq!(rect.attribute("rx"), Some("4"));
+    let id = rect.attribute("fill").unwrap();
+    let id = id.strip_prefix("url(#").and_then(|id| id.strip_suffix(")"));
+    let found = doc.descendants().find(|n| n.attribute("id") == id);
+    found.expect("the paint is defined")
+}
+
+fn two() -> Value {
+    json!([[0, "#ff0000"], [1, "#0000ff80"]])
+}
+
+#[test]
+fn gradients_that_svg_has_are_its_own() {
+    let markup = painted(
+        json!({"type":"linear","from":[0,0.5],"to":[0.5,1],"stops":two()}),
+        json!({"opacity":0.5}),
+    );
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let line = server(&doc);
+    let ends = ["x1", "y1", "x2", "y2"].map(|key| line.attribute(key).unwrap());
+    assert_eq!(ends, ["10", "15", "30", "25"]);
+    // One fill needs no group for its opacity.
+    assert_eq!(named(&doc, "rect")[0].attribute("opacity"), Some("0.5"));
+    let markup = painted(
+        json!({"type":"radial","radius":[30,10],"angle":-30,"stops":two()}),
+        json!({}),
+    );
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let ring = server(&doc);
+    assert_eq!(ring.tag_name().name(), "radialGradient");
+    assert_eq!(
+        ring.attribute("gradientTransform"),
+        Some("translate(30 15) rotate(-30) scale(3 1)")
+    );
+}
+
+#[test]
+fn a_diamond_is_two_mirrored_gradients_in_a_pattern() {
+    let markup = painted(
+        json!({"type":"diamond","angle":10,"stops":two()}),
+        json!({}),
+    );
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let pattern = server(&doc);
+    let cell = ["x", "y", "width", "height"].map(|key| pattern.attribute(key).unwrap());
+    assert_eq!(cell, ["10", "5", "40", "20"]);
+    assert_eq!(pattern.attribute("viewBox"), Some("10 5 40 20"));
+    let lines = named(&doc, "linearGradient");
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        assert_eq!(
+            line.attribute("gradientTransform"),
+            Some("translate(30 15) rotate(10) scale(40 20)")
+        );
+        let stops: Vec<_> = line.children().filter(|n| n.is_element()).collect();
+        let [first, last] = [stops[0], *stops.last().unwrap()];
+        assert_eq!(first.attribute("stop-color"), last.attribute("stop-color"));
+        let middle = stops.iter().find(|n| n.attribute("offset") == Some("0.5"));
+        assert_eq!(middle.unwrap().attribute("stop-color"), Some("#ff0000"));
+    }
+    let parts = named(&doc, "path");
+    assert!(parts
+        .iter()
+        .all(|p| p.attribute("shape-rendering") == Some("crispEdges")));
+}
+
+#[test]
+fn a_conic_gradient_is_wedges_that_end_at_its_stops() {
+    let stops = json!([
+        [0, "#ff0000"],
+        [0.3, "#ff0000"],
+        [0.3, "#00ff00"],
+        [1, "#00ff00"]
+    ]);
+    let markup = painted(json!({"type":"conic","stops":stops}), json!({}));
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    assert_eq!(server(&doc).tag_name().name(), "pattern");
+    let wedges = named(&doc, "path");
+    assert_eq!(wedges.len(), 65, "one is cut at 0.3");
+    let red = wedges
+        .iter()
+        .filter(|w| w.attribute("fill") == Some("#ff0000"));
+    // 19 whole ones of 1/64 up to 0.297, and the rest of the 20th.
+    assert_eq!(red.count(), 20);
+    let green = wedges
+        .iter()
+        .filter(|w| w.attribute("fill") == Some("#00ff00"));
+    assert_eq!(green.count(), 45);
+}
+
+#[test]
+fn image_paints_are_patterns_of_the_original_file() {
+    let image = |more: Value| {
+        let mut paint = json!({"type":"image","assetId":"a1"});
+        paint
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        painted(paint, json!({}))
+    };
+    let markup = image(json!({"fit":"tile","scale":0.05}));
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    // 200 × 100 pixels.
+    let of = |node: roxmltree::Node, keys: [&str; 4]| {
+        keys.map(|key| node.attribute(key).unwrap().to_owned())
+    };
+    let place = ["x", "y", "width", "height"];
+    assert_eq!(of(server(&doc), place), ["10", "5", "10", "5"]);
+    assert_eq!(of(named(&doc, "image")[0], place), ["10", "5", "10", "5"]);
+    let href = named(&doc, "image")[0].attribute("href").unwrap();
+    assert!(href.starts_with("data:image/png;base64,"));
+
+    let markup = image(json!({"fit":"contain"}));
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    assert_eq!(of(server(&doc), place), ["10", "5", "40", "20"]);
+    let fit = named(&doc, "image")[0].attribute("preserveAspectRatio");
+    assert_eq!(fit, Some("xMidYMid meet"));
+
+    let markup = image(json!({"crop":{"x":0.5,"y":0,"width":0.5,"height":1}}));
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let part = server(&doc).first_element_child().unwrap();
+    assert_eq!(part.attribute("viewBox"), Some("100 0 100 100"));
+    assert_eq!(
+        part.attribute("preserveAspectRatio"),
+        Some("xMidYMid slice")
+    );
+
+    let scene = json!({"provenance":{"viewport":{"width":60,"height":30}},"fonts":[],"assets":[],
+        "nodes":[node("a", None, "rectangle", [0.0, 0.0, 9.0, 9.0],
+            json!({"extraFills":[{"type":"image","assetId":"gone"}]}))]});
+    let error = scene_to_svg(&scene, &images(), false).err().unwrap();
+    assert_eq!(error.0.code, "RESOURCE_NOT_READY");
+}

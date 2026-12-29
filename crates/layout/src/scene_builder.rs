@@ -80,6 +80,13 @@ pub(crate) fn build(
             Some(s) if n.kind != "text" && boxed => s.scene(),
             _ => (None, Vec::new()),
         };
+        let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
+            None if n.kind == "text" => ("#182230".into(), Vec::new()),
+            None => ("transparent".into(), Vec::new()),
+            // Glyphs have one fill, whatever its kind.
+            Some(fill) if n.kind == "text" => (fill.clone(), Vec::new()),
+            Some(fill) => fill.scene(),
+        };
         nodes.push(SceneNode {
             id: n.id.clone(),
             effective_theme: p
@@ -110,14 +117,8 @@ pub(crate) fn build(
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
             decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
-            fill: p.fill.clone().filter(|_| boxed).unwrap_or_else(|| {
-                if n.kind == "text" {
-                    "#182230".into()
-                } else {
-                    "transparent".into()
-                }
-            }),
-            extra_fills: Vec::new(),
+            fill,
+            extra_fills,
             asset_id: p.asset_id.clone(),
             fit: crate::scene_fit(p.fit.as_deref())
                 .unwrap_or("contain")

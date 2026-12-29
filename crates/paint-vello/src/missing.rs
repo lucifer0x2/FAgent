@@ -1,5 +1,6 @@
 //! What a scene needs and does not have yet. In place of a text without its font or an image there
-//! is a placeholder, whose label is not where the text or image would be.
+//! is a placeholder, whose label is not where the text or image would be. A paint without its image
+//! is one color, in the shape of whatever it paints.
 use crate::cull;
 use crate::groups::{self, Groups};
 use crate::prepared::Prepared;
@@ -31,6 +32,7 @@ impl Needs {
     fn of(nodes: &[SceneNode]) -> Self {
         let (mut fonts, mut images, mut unnamed) = (Vec::new(), Vec::new(), false);
         for n in nodes {
+            images.extend(n.paint_assets().map(str::to_owned));
             let (ids, id) = match n.kind.as_str() {
                 "text" => (&mut fonts, &n.font_id),
                 "image" => (&mut images, &n.asset_id),

@@ -228,7 +228,7 @@ fn entry(value: &Value, index: usize) -> Result<&str> {
             "d" => {}
             "fill" if is_none(value) => {}
             "fill" if value.get("type").is_some() => {
-                return Err(invalid(&field, "The fill of an entry is solid; put a gradient on the vector's own fill"))
+                return Err(invalid(&field, "The fill of an entry is solid; put any other paint on the vector's own fill"))
             }
             "fill" => color(value).map_err(|_| {
                 invalid(&field, "The fill of an entry must be #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a solid fill style or \"none\"")

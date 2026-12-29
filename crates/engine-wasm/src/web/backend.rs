@@ -20,12 +20,13 @@ use web_sys::{
     OffscreenCanvasRenderingContext2d, WebGl2RenderingContext as Gl,
 };
 
-/// What scene-3 needs from the renderer (no sweep gradients or bicubic images).
+/// What scene-3 needs from the renderer (no bicubic images).
 const PROBE: &[ProbeFeature] = &[
     ProbeFeature::SolidRect,
     ProbeFeature::AlphaBlending,
     ProbeFeature::LinearGradient,
     ProbeFeature::RadialGradient,
+    ProbeFeature::SweepGradient,
     ProbeFeature::ImageBilinear,
     ProbeFeature::OpacityLayer,
     ProbeFeature::Filter,

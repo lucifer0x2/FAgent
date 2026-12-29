@@ -9,4 +9,4 @@ pub use intent::{overflow_ids, Intent};
 pub use overflow::{
     append, of_picture, TEXT_CLIPPED_BY_ANCESTOR, TEXT_CONTENT_OUTSIDE_BOX, TEXT_OVERFLOW_SUMMARY,
 };
-pub use undrawn::report_canvas;
+pub use undrawn::{left_out_by_canvas, report_canvas, CANVAS_NOT_DRAWN};

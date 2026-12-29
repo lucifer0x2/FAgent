@@ -1,0 +1,121 @@
+/**
+ * What the `fill` of a vector refers to when it is no solid color: SVG's own gradients, or a
+ * `<pattern>` with a picture. Everything is placed in the node's box, in px, and brought into the
+ * view box units of the paths by one transform. Pure.
+ */
+import type { Bounds, ImagePaint, SceneVector } from "../../../renderer/types.ts";
+import { MISSING, type FindImage } from "./fillStyle.ts";
+import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPicture.ts";
+import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
+
+export interface Markup {
+  tag: "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect";
+  attributes: Record<string, string | number>;
+  children?: Markup[];
+}
+
+const marks = (stops: Stops): Markup[] =>
+  stops.map(([offset, color]) => ({
+    tag: "stop",
+    attributes: { offset, "stop-color": color },
+  }));
+
+/** Nothing for a box without an area, which shows no path. */
+export function serverMarkup(
+  { id, paint }: FillServer,
+  bounds: Bounds,
+  viewBox: SceneVector["viewBox"],
+  image: FindImage,
+): Markup | undefined {
+  const { width, height } = bounds;
+  const [left, top, across, down] = viewBox;
+  const scale = Math.min(width / across, height / down);
+  if (!(scale > 0) || !Number.isFinite(scale)) return;
+  const [x, y] = [(width - across * scale) / 2, (height - down * scale) / 2];
+  const units = `translate(${left} ${top}) scale(${1 / scale}) translate(${-x} ${-y})`;
+  const box = { x: 0, y: 0, width, height };
+  const gradient = (
+    tag: "linearGradient" | "radialGradient",
+    place: string,
+    attributes: Markup["attributes"],
+    stops: Stops,
+  ): Markup => ({
+    tag,
+    attributes: {
+      id,
+      gradientUnits: "userSpaceOnUse",
+      gradientTransform: `${units}${place}`,
+      ...attributes,
+    },
+    children: marks(svgStops(stops)),
+  });
+  const pattern = (cell: Bounds, content: Markup): Markup => ({
+    tag: "pattern",
+    attributes: {
+      id,
+      patternUnits: "userSpaceOnUse",
+      patternTransform: units,
+      ...cell,
+      // Without it the content starts at the corner of the cell.
+      viewBox: `${cell.x} ${cell.y} ${cell.width} ${cell.height}`,
+    },
+    children: [content],
+  });
+  // Paths may reach out of the box, and a pattern repeats.
+  const around = { x: -width, y: -height, width: 3 * width, height: 3 * height };
+
+  if (paint.type === "image") return imageServer(paint, box, around, image, pattern);
+  if (paint.type === "linear" && "from" in paint) {
+    const [x1, y1] = [paint.from[0] * width, paint.from[1] * height];
+    const [x2, y2] = [paint.to[0] * width, paint.to[1] * height];
+    return gradient("linearGradient", "", { x1, y1, x2, y2 }, paint.stops);
+  }
+  if (paint.type === "radial" && "angle" in paint && paint.angle) {
+    const { cx, cy, rx, ry } = ringRadii(paint, box);
+    const place = ` translate(${cx} ${cy}) rotate(${paint.angle}) scale(${rx} ${ry})`;
+    return gradient("radialGradient", place, { cx: 0, cy: 0, r: 1 }, paint.stops);
+  }
+  if (paint.type === "conic" || paint.type === "diamond")
+    return pattern(around, {
+      tag: "image",
+      attributes: { href: gradientPicture(paint, box, around), ...around },
+    });
+  const plain = gradientMarkup(paint, bounds, viewBox);
+  return (
+    plain && {
+      tag: plain.tag,
+      attributes: { id, ...plain.attributes },
+      children: marks(plain.stops),
+    }
+  );
+}
+
+function imageServer(
+  { assetId, fit, crop, scale = 1 }: ImagePaint,
+  box: Bounds,
+  around: Bounds,
+  image: FindImage,
+  pattern: (cell: Bounds, content: Markup) => Markup,
+): Markup {
+  const found = image(assetId);
+  if (!found) return pattern(around, { tag: "rect", attributes: { ...around, fill: MISSING } });
+  if (fit === "tile") {
+    const tile = { ...box, width: found.width * scale, height: found.height * scale };
+    const attributes = { href: found.url, preserveAspectRatio: "none", ...tile };
+    return pattern(tile, { tag: "image", attributes });
+  }
+  const preserveAspectRatio =
+    fit === "fit" ? "none" : `xMidYMid ${fit === "cover" ? "slice" : "meet"}`;
+  if (!crop)
+    return pattern(around, {
+      tag: "image",
+      attributes: { href: found.url, preserveAspectRatio, ...box },
+    });
+  const { width, height } = found;
+  const part = [crop.x * width, crop.y * height, crop.width * width, crop.height * height];
+  return pattern(around, {
+    tag: "svg",
+    attributes: { viewBox: part.join(" "), preserveAspectRatio, ...box },
+    children: [{ tag: "image", attributes: { href: found.url, width, height } }],
+  });
+}

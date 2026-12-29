@@ -1,5 +1,5 @@
-//! What an SVG file leaves out of a scene, one row per property, so that nothing is left out in
-//! silence. `fagent_scene_input::scene_diagnostics` has the same for Canvas2D.
+//! What an SVG file leaves out of a scene or only comes near to, one row each, so that nothing is
+//! left out in silence. `fagent_scene_input::scene_diagnostics` has the same for Canvas2D.
 use serde_json::Value;
 
 /// A diagnostic code of an SVG file, and whether a scene node has what it is about.
@@ -8,7 +8,18 @@ type Omission = (&'static str, fn(&Value) -> bool);
 const SVG: &[Omission] = &[
     ("SVG_STROKE_NOT_EXPORTED", |n| !n["stroke"].is_null()),
     ("SVG_SHADOW_NOT_EXPORTED", |n| has_items(&n["shadow"])),
+    // A turn in steps: SVG has no conic gradient.
+    ("SVG_PAINT_APPROXIMATED", |n| {
+        fills(n).any(|fill| fill["type"] == "conic")
+    }),
 ];
+
+fn fills(node: &Value) -> impl Iterator<Item = &Value> {
+    let extra = node["extraFills"].as_array().into_iter().flatten();
+    [&node["fill"], &node["vector"]["fill"]]
+        .into_iter()
+        .chain(extra)
+}
 
 fn has_items(value: &Value) -> bool {
     value.as_array().is_some_and(|items| !items.is_empty())
@@ -38,5 +49,10 @@ mod tests {
             codes,
             ["SVG_STROKE_NOT_EXPORTED", "SVG_SHADOW_NOT_EXPORTED"]
         );
+        let filled = |kind: &str| json!({"nodes":[{"extraFills":["#fff",{"type":kind}]}]});
+        assert_eq!(by_svg(&filled("diamond")).count(), 0);
+        assert!(by_svg(&filled("conic")).eq(["SVG_PAINT_APPROXIMATED"]));
+        let icon = json!({"nodes":[{"fill":"transparent","vector":{"fill":{"type":"conic"}}}]});
+        assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
     }
 }

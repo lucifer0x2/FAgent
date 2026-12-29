@@ -83,7 +83,7 @@ fn direct_inputs_cannot_bypass_storage_paint_rules() {
         ("rectangle", json!({"radius":100001})),
         (
             "rectangle",
-            json!({"fill":{"type":"conic","stops":stops(2)}}),
+            json!({"fill":{"type":"mesh","stops":stops(2)}}),
         ),
         (
             "rectangle",
@@ -195,4 +195,124 @@ fn extra_fills_are_in_a_scene_only_when_there_are_some() {
     assert_eq!(wire["nodes"][0]["extraFills"][0], "#0003");
     let read: Scene = serde_json::from_value(wire).unwrap();
     assert_eq!(read.nodes[0].extra_fills.len(), 2);
+}
+
+/// `fill` of the only box in a scene, and what is painted over it.
+fn scene_fills(fill: &Value) -> (Value, Value) {
+    let LayoutStep::Ready { scene } =
+        compute(&input(json!({ "fill": fill })), &MeasureCache::new()).unwrap()
+    else {
+        panic!()
+    };
+    let mut wire = serde_json::to_value(&scene).unwrap();
+    let read: Scene = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(read).unwrap(),
+        wire,
+        "reads as written"
+    );
+    let node = &mut wire["nodes"][0];
+    (node["fill"].take(), node["extraFills"].take())
+}
+
+#[test]
+fn a_paint_that_canvas_does_not_know_goes_over_a_transparent_fill() {
+    let stops = json!([[0., "#fff"], [1., "#0000"]]);
+    for (fill, expected) in [
+        (
+            json!({"type":"linear","from":[0,0],"to":[1,0.5],"stops":stops}),
+            json!({"type":"linear","angle":180.,"from":[0.,0.],"to":[1.,0.5],"stops":stops}),
+        ),
+        (
+            json!({"type":"radial","angle":30,"stops":stops}),
+            json!({"type":"radial","center":[0.5,0.5],"radius":null,"angle":30.,"stops":stops}),
+        ),
+        (
+            json!({"type":"conic","stops":stops}),
+            json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":stops}),
+        ),
+        (
+            json!({"type":"diamond","radius":40,"stops":stops}),
+            json!({"type":"diamond","center":[0.5,0.5],"radius":40.,"stops":stops}),
+        ),
+        (
+            json!({"type":"image","assetId":"a"}),
+            json!({"type":"image","assetId":"a","fit":"cover"}),
+        ),
+        (
+            json!({"type":"image","assetId":"a","fit":"tile","scale":0.5}),
+            json!({"type":"image","assetId":"a","fit":"tile","scale":0.5}),
+        ),
+    ] {
+        assert_eq!(
+            scene_fills(&fill),
+            (json!("transparent"), json!([expected]))
+        );
+    }
+    // One without a turn is the radial gradient that every painter draws.
+    let plain = json!({"type":"radial","center":[0.5,0.5],"radius":null,"stops":stops});
+    let turned_by_nothing = json!({"type":"radial","angle":0,"stops":stops});
+    assert_eq!(scene_fills(&turned_by_nothing), (plain, Value::Null));
+}
+
+#[test]
+fn new_paints_have_limits_without_storage() {
+    let stops = json!([[0, "#fff"], [1, "#000"]]);
+    for fill in [
+        json!({"type":"linear","from":[0,0],"stops":stops}),
+        json!({"type":"linear","from":[0,0],"to":[0,0],"stops":stops}),
+        json!({"type":"linear","from":[0,0],"to":[11,0],"stops":stops}),
+        json!({"type":"conic","angle":361,"stops":stops}),
+        json!({"type":"conic","radius":4,"stops":stops}),
+        json!({"type":"diamond","radius":0,"stops":stops}),
+        json!({"type":"image"}),
+        json!({"type":"image","assetId":""}),
+        json!({"type":"image","assetId":"a","scale":2}),
+        json!({"type":"image","assetId":"a","fit":"tile","scale":0}),
+        json!({"type":"image","assetId":"a","fit":"tile","crop":{"x":0,"y":0,"width":1,"height":1}}),
+        json!({"type":"image","assetId":"a","crop":{"x":0.5,"y":0,"width":0.6,"height":1}}),
+        json!({"type":"image","assetId":"a","stops":stops}),
+        json!({"type":"conic","from":[0,0],"to":[1,1],"stops":stops}),
+        json!({"type":"radial","assetId":"a","stops":stops}),
+        json!({"type":"linear","center":[0,0],"stops":stops}),
+        json!({"type":"image","assetId":"a","tint":1}),
+        json!({"assetId":"a"}),
+        json!(["#fff"]),
+        json!(4),
+    ] {
+        assert!(rejected("rectangle", json!({ "fill": fill })), "{fill}");
+    }
+}
+
+#[test]
+fn gradients_run_where_css_puts_them() {
+    let run = |fill: Value, size: [f64; 2]| {
+        let Paint::Gradient(gradient) = serde_json::from_value(fill).unwrap() else {
+            panic!()
+        };
+        gradient.run(size)
+    };
+    let near = |a: [f64; 2], b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    let Some(Run::Line { from, to }) = run(
+        json!({"type":"linear","angle":90,"stops":[]}),
+        [200.0, 100.0],
+    ) else {
+        panic!()
+    };
+    assert!(near(from, [0.0, 50.0]) && near(to, [200.0, 50.0]));
+    let handles = json!({"type":"linear","from":[0.25,0],"to":[1,1],"stops":[]});
+    let line = Run::Line {
+        from: [50.0, 0.0],
+        to: [200.0, 100.0],
+    };
+    assert_eq!(run(handles.clone(), [200.0, 100.0]), Some(line));
+    assert_eq!(run(handles, [0.0, 0.0]), None, "a line without a length");
+    // The farthest corner is on the last ring: 150 and 50 px from the center.
+    for (kind, reach) in [("radial", 2f64.sqrt()), ("diamond", 2.0)] {
+        let fill = json!({"type":kind,"center":[0.25,0.5],"stops":[]});
+        let Some(Run::Rings { radii, center, .. }) = run(fill, [200.0, 100.0]) else {
+            panic!()
+        };
+        assert!(near(center, [50.0, 50.0]) && near(radii, [150.0 * reach, 50.0 * reach]));
+    }
 }

@@ -309,7 +309,7 @@ fn paints(value: Value) -> Vec<String> {
         let fill = match part.fill {
             None => "none",
             Some(VectorFill::Solid(color)) => color,
-            Some(VectorFill::Gradient(_)) => "gradient",
+            Some(VectorFill::Paint(_)) => "gradient",
         };
         let stroke = part.stroke.map_or("none".into(), |s| s.color);
         format!("{fill} / {stroke}")

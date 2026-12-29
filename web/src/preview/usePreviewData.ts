@@ -4,7 +4,7 @@ import type { Resources, Scene } from "../../../renderer/types";
 import { fetchSceneJob } from "../sceneJob";
 import { declaredStates, frameSize, rootFrames } from "./model";
 import type { PreviewSnapshot, StateName } from "./types";
-import { pageDiagnostics } from "../diagnostics";
+import { previewDiagnostics } from "../diagnostics";
 
 export interface PreviewScenes {
   status: "loading" | "ready" | "failed";
@@ -29,7 +29,7 @@ const LOADING: PreviewScenes = {
 
 /**
  * The default scene of the frame plus one scene per interaction state declared in it, and the
- * default scene's fonts and images (fonts register in `document.fonts`).
+ * default scene's fonts and the images of all of them (fonts register in `document.fonts`).
  */
 export function usePreviewScenes(
   snapshot: PreviewSnapshot | null,
@@ -71,7 +71,10 @@ export function usePreviewScenes(
         ...names.map((name) => fetchSceneJob(request, controller.signal, name)),
       ]);
       const scene = base.scene!;
-      const resources = await loadResources(scene.fonts, scene.assets, {
+      // A state may fill with an image that nothing shows at rest.
+      const all = [base, ...variants].flatMap((job) => job.scene?.assets ?? []);
+      const assets = [...new Map(all.map((asset) => [asset.id, asset])).values()];
+      const resources = await loadResources(scene.fonts, assets, {
         strict: false,
       });
       if (controller.signal.aborted) return;
@@ -84,7 +87,10 @@ export function usePreviewScenes(
         resources,
         diagnostics: [
           ...new Set(
-            pageDiagnostics([...scene.diagnostics, ...resources.diagnostics]),
+            previewDiagnostics([
+              ...scene.diagnostics,
+              ...resources.diagnostics,
+            ]),
           ),
         ],
       });

@@ -4,6 +4,7 @@ use super::{
     markup::{attr, exact, paint},
     Bounds, Node, Writer,
 };
+use crate::error::Result;
 use fagent_layout::{
     FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
 };
@@ -26,8 +27,16 @@ fn matrix(at: Affine) -> String {
 
 impl Writer<'_> {
     /// `alone`: the file has the view box of the vector already.
-    pub(super) fn vector(&mut self, out: &mut String, node: &Node, opacity: f64, alone: bool) {
-        let Some(vector) = &node.vector else { return };
+    pub(super) fn vector(
+        &mut self,
+        out: &mut String,
+        node: &Node,
+        opacity: f64,
+        alone: bool,
+    ) -> Result<()> {
+        let Some(vector) = &node.vector else {
+            return Ok(());
+        };
         let Bounds {
             x,
             y,
@@ -36,15 +45,25 @@ impl Writer<'_> {
         } = node.bounds;
         let bounds = Rect::new(x, y, x + width, y + height);
         let Some(at) = vector.view().and_then(|view| view.place(bounds)) else {
-            return;
+            return Ok(());
         };
-        let gradient = vector.paints().find_map(|part| match part.fill {
-            Some(VectorFill::Gradient(all)) => serde_json::to_value(all).ok(),
+        let shared = vector.paints().find_map(|part| match part.fill {
+            Some(VectorFill::Paint(all)) => Some(all),
             _ => None,
         });
-        // It spans the box of the node, in the units of the paths.
-        let gradient =
-            gradient.map(|all| self.gradient(out, &all, node.bounds, Some(&matrix(at.inverse()))));
+        // It is placed in the box of the node, in the units of the paths, which may reach out of
+        // that box.
+        let around = Bounds {
+            x: x - width,
+            y: y - height,
+            width: 3.0 * width,
+            height: 3.0 * height,
+        };
+        let units = matrix(at.inverse());
+        let shared = match shared {
+            Some(all) => self.fill(out, all, node.bounds, around, Some(&units))?,
+            None => None,
+        };
         // All parts fade as one.
         let group = !alone || opacity < 1.0;
         if group {
@@ -58,21 +77,21 @@ impl Writer<'_> {
             out.push('>');
         }
         for part in vector.paints() {
-            path(out, &part, gradient.as_deref());
+            path(out, &part, shared.as_deref());
         }
         if group {
             out.push_str("</g>");
         }
+        Ok(())
     }
 }
 
-fn path(out: &mut String, part: &PaintedPart<'_>, gradient: Option<&str>) {
+/// `shared` is the `fill` for the parts that take the vector's.
+fn path(out: &mut String, part: &PaintedPart<'_>, shared: Option<&str>) {
     let opacity = short(part.opacity);
     let fill = match part.fill {
         Some(VectorFill::Solid(color)) => paint("fill", color, opacity),
-        Some(VectorFill::Gradient(_)) => {
-            gradient.and_then(|id| paint("fill", &format!("url(#{id})"), opacity))
-        }
+        Some(VectorFill::Paint(_)) => shared.and_then(|shared| paint("fill", shared, opacity)),
         None => None,
     };
     let stroke = part.stroke.as_ref();

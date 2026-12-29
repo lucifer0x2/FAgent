@@ -1,6 +1,6 @@
 //! Text and image elements of one scene node.
 use super::markup::num;
-use super::{Node, Writer};
+use super::{Bounds, Image, Node, Writer};
 use crate::error::{ApiError, Result};
 use std::fmt::Write;
 
@@ -26,39 +26,38 @@ impl Writer<'_> {
             let _ = write!(out, " opacity=\"{}\"", num(opacity));
         }
         out.push('>');
-        let fit = match node.fit.as_str() {
-            "cover" => "xMidYMid slice",
-            "fit" | "fill" => "none",
-            _ => "xMidYMid meet",
-        };
-        let b = node.bounds;
-        let place = format!(
-            "x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"{fit}\"",
-            num(b.x),
-            num(b.y),
-            num(b.width),
-            num(b.height)
-        );
-        let href = image.data_uri();
-        match node.crop {
-            None => {
-                let _ = write!(out, "<image {place} href=\"{href}\"/>");
-            }
-            Some(c) => {
-                let (w, h) = (f64::from(image.width), f64::from(image.height));
-                let _ = write!(
-                    out,
-                    "<svg {place} viewBox=\"{} {} {} {}\"><image width=\"{}\" height=\"{}\" href=\"{href}\"/></svg>",
-                    num(c.x * w),
-                    num(c.y * h),
-                    num(c.width * w),
-                    num(c.height * h),
-                    num(w),
-                    num(h)
-                );
-            }
-        }
+        out.push_str(&placed(image, node.bounds, &node.fit, node.crop));
         out.push_str("</g>");
         Ok(())
     }
+}
+
+/// `image`, or the part of it that `crop` selects (normalized), fitted into `b`, which cuts it.
+pub(super) fn placed(image: &Image, b: Bounds, fit: &str, crop: Option<Bounds>) -> String {
+    let fit = match fit {
+        "cover" => "xMidYMid slice",
+        "fit" | "fill" => "none",
+        _ => "xMidYMid meet",
+    };
+    let place = format!(
+        "x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"{fit}\"",
+        num(b.x),
+        num(b.y),
+        num(b.width),
+        num(b.height)
+    );
+    let href = image.data_uri();
+    let Some(c) = crop else {
+        return format!("<image {place} href=\"{href}\"/>");
+    };
+    let (w, h) = (f64::from(image.width), f64::from(image.height));
+    format!(
+        "<svg {place} viewBox=\"{} {} {} {}\"><image width=\"{}\" height=\"{}\" href=\"{href}\"/></svg>",
+        num(c.x * w),
+        num(c.y * h),
+        num(c.width * w),
+        num(c.height * h),
+        num(w),
+        num(h)
+    )
 }

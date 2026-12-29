@@ -38,6 +38,8 @@ pub struct Drawn {
     pub options: EncodeOptions,
     /// Device pixels per px.
     pub scale: f64,
+    /// The images that are there: asset, width, height and premultiplied RGBA8.
+    pub assets: Vec<(&'static str, u32, u32, Vec<u8>)>,
 }
 
 impl Drawn {
@@ -47,14 +49,26 @@ impl Drawn {
             scene: serde_json::from_value(json!({ "nodes": nodes })).unwrap(),
             options: EncodeOptions::default(),
             scale: 1.0,
+            assets: Vec::new(),
         }
     }
 }
 
 impl Picture for Drawn {
-    fn draw<P: Painter>(&self, p: &mut P, _: Vec<Image>) {
+    fn draw<P: Painter>(&self, p: &mut P, images: Vec<Image>) {
         let camera = Affine::scale(self.scale);
-        encode(p, &self.scene, &mut Resources::new(), camera, self.options);
+        let mut resources = Resources::new();
+        for ((id, ..), image) in self.assets.iter().zip(images) {
+            resources.add_image(*id, image);
+        }
+        encode(p, &self.scene, &mut resources, camera, self.options);
+    }
+
+    fn images(&self) -> Vec<(u32, u32, Vec<u8>)> {
+        let assets = self.assets.iter();
+        assets
+            .map(|(_, w, h, rgba)| (*w, *h, rgba.clone()))
+            .collect()
     }
 }
 

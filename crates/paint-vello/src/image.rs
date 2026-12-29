@@ -3,7 +3,7 @@ use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
 use crate::resources::Image;
-use fagent_layout::SceneNode;
+use fagent_layout::{Crop, SceneNode};
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::{self, PaintType};
 use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
@@ -13,9 +13,70 @@ pub(crate) const PLACEHOLDER_BACKGROUND: Color = Color::from_rgba8(0xff, 0xe4, 0
 pub(crate) const MISSING_IMAGE_INK: Color = Color::from_rgba8(0x9f, 0x12, 0x39, 0xff);
 pub(crate) const MISSING_FONT_INK: Color = Color::from_rgba8(0xbe, 0x12, 0x3c, 0xff);
 
-/// `fit`/`fill` stretch, `contain` letterboxes, `cover` crops; always centered and
-/// clipped to the node's rounded box. `crop` selects a normalized source rect first.
-/// Returns the number of layers pushed; none with `direct`.
+/// How an image is made to fit a box; always centered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// `fit`, once `fill`.
+    Stretch,
+    Contain,
+    Cover,
+}
+
+impl Fit {
+    fn of(node: &SceneNode) -> Self {
+        match node.fit.as_str() {
+            "cover" => Self::Cover,
+            "contain" => Self::Contain,
+            _ => Self::Stretch,
+        }
+    }
+}
+
+/// Where `image`, or the part of it that `crop` selects first (normalized), is drawn in the box
+/// `b`, and the paint transform for that. `None` when there is nothing to draw.
+pub(crate) fn place(
+    image: &Image,
+    b: Rect,
+    fit: Fit,
+    crop: Option<&Crop>,
+) -> Option<(Rect, Affine)> {
+    let [cx, cy, cw, ch] = crop
+        .map_or([0.0, 0.0, 1.0, 1.0], |c| [c.x, c.y, c.width, c.height])
+        .map(f64::from);
+    let (iw, ih) = (f64::from(image.width), f64::from(image.height));
+    let (sw, sh) = (iw * cw, ih * ch);
+    if sw <= 0.0 || sh <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
+        return None;
+    }
+    let (fx, fy) = (b.width() / sw, b.height() / sh);
+    let (w, h) = match fit {
+        Fit::Cover => (sw * fx.max(fy), sh * fx.max(fy)),
+        Fit::Contain => (sw * fx.min(fy), sh * fx.min(fy)),
+        Fit::Stretch => (b.width(), b.height()),
+    };
+    let x = b.x0 + (b.width() - w) / 2.0;
+    let y = b.y0 + (b.height() - h) / 2.0;
+    let at = Affine::translate((x, y))
+        * Affine::scale_non_uniform(w / sw, h / sh)
+        * Affine::translate((-iw * cx, -ih * cy));
+    Some((Rect::new(x, y, x + w, y + h), at))
+}
+
+/// `image` as a paint; beyond its edges it goes on as `extend` says.
+pub(crate) fn brush(image: &Image, extend: Extend, alpha: f32) -> PaintType {
+    PaintType::Image(paint::Image {
+        image: image.source.clone(),
+        sampler: ImageSampler {
+            x_extend: extend,
+            y_extend: extend,
+            // With `Low` the backends choose other texels at scales below 1.
+            quality: ImageQuality::Medium,
+            alpha,
+        },
+    })
+}
+
+/// Clipped to the node's rounded box. Returns the number of layers pushed; none with `direct`.
 pub(crate) fn draw<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -25,51 +86,17 @@ pub(crate) fn draw<P: Painter>(
     direct: bool,
 ) -> usize {
     let b = geometry::rect(&n.bounds);
-    let [cx, cy, cw, ch] = n
-        .crop
-        .as_ref()
-        .map_or([0.0, 0.0, 1.0, 1.0], |c| [c.x, c.y, c.width, c.height])
-        .map(f64::from);
-    let (iw, ih) = (f64::from(image.width), f64::from(image.height));
-    let (sw, sh) = (iw * cw, ih * ch);
-    if sw <= 0.0 || sh <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
+    let Some((shown, at)) = place(image, b, Fit::of(n), n.crop.as_ref()) else {
         return 0;
-    }
-    let (w, h) = match n.fit.as_str() {
-        "cover" | "contain" => {
-            let (fx, fy) = (b.width() / sw, b.height() / sh);
-            let r = if n.fit == "cover" {
-                fx.max(fy)
-            } else {
-                fx.min(fy)
-            };
-            (sw * r, sh * r)
-        }
-        _ => (b.width(), b.height()),
-    };
-    let x = b.x0 + (b.width() - w) / 2.0;
-    let y = b.y0 + (b.height() - h) / 2.0;
-    let brush = paint::Image {
-        image: image.source.clone(),
-        sampler: ImageSampler {
-            x_extend: Extend::Pad,
-            y_extend: Extend::Pad,
-            quality: ImageQuality::Medium,
-            alpha,
-        },
     };
     if direct {
         p.push_clip_path(path);
     } else {
         p.push_clip_layer(path);
     }
-    p.set_paint(PaintType::Image(brush));
-    p.set_paint_transform(
-        Affine::translate((x, y))
-            * Affine::scale_non_uniform(w / sw, h / sh)
-            * Affine::translate((-iw * cx, -ih * cy)),
-    );
-    p.fill_rect(&Rect::new(x, y, x + w, y + h));
+    p.set_paint(brush(image, Extend::Pad, alpha));
+    p.set_paint_transform(at);
+    p.fill_rect(&shown);
     p.reset_paint_transform();
     if direct {
         p.pop_clip();

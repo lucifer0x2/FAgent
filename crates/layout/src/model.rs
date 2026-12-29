@@ -6,7 +6,7 @@ mod stroke;
 mod text;
 mod vector;
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
-pub use paint::{Gradient, MAX_FILLS, Paint, Radius, Stop};
+pub use paint::{Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
 pub use shadow::Shadow;
 pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
@@ -198,6 +198,11 @@ impl SceneNode {
     /// Every fill, bottom first: `fill`, then `extraFills`.
     pub fn fills(&self) -> impl Iterator<Item = &Paint> {
         std::iter::once(&self.fill).chain(&self.extra_fills)
+    }
+    /// The assets whose images it paints with; that of an image node itself is `asset_id`.
+    pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
+        let vector = self.vector.iter().filter_map(|vector| vector.fill.as_ref());
+        self.fills().chain(vector).filter_map(Paint::asset_id)
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {

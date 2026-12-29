@@ -6,6 +6,7 @@ use crate::direct;
 use crate::missing::is_missing;
 use crate::painter::Painter;
 use crate::prepared::Cached;
+use crate::vector::Vector;
 use crate::{geometry, image, shadow, stroke, text};
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
@@ -84,13 +85,17 @@ impl Encoder<'_> {
     }
 
     /// Cuts what node `i` paints under its children, without its outer shadows.
-    pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
+    pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>) -> Held {
         let n = &self.nodes[i];
         let inset = n.shadow.iter().any(|s| s.inset);
         // The cells of a placeholder's label meet: they are one part only in a layer.
         let missing = is_missing(n, self.resources);
         let apart = self.plan.as_ref().is_some_and(|plan| plan.cuts_apart(i));
-        let layered = missing || apart || inset && self.has_filter(i);
+        let layered = missing
+            || apart
+            || inset && self.has_filter(i)
+            || c.fills().any(|fill| fill.has_layers())
+            || (self.prepared.vectors.get(i)).is_some_and(Vector::has_layers);
         // The plan measures a text for every clip that is this close, and counts on its cut.
         let near = match n.kind.as_str() {
             "text" => self.extent(i).union(direct::room(n)),

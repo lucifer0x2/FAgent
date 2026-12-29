@@ -68,10 +68,10 @@ export interface SceneNode {
   letterSpacing?: number;
   decoration?: { line: string; offset: number; thickness: number };
   fill: Paint;
-  /** Fills painted over `fill`, in order. Drawn by the Vello engine and SVG export; Canvas2D and
-   * Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. No authored value gives one
-   * yet (Task 65); the HTML preview has to draw them when one does. */
-  extraFills?: Paint[];
+  /** Fills painted over `fill`, in order. Drawn by the Vello engine, the HTML preview and SVG
+   * export; Canvas2D and Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. A box
+   * whose fill Canvas2D cannot draw has it here, over a transparent `fill`. */
+  extraFills?: ScenePaint[];
   assetId: string | null;
   fit: string;
   opacity: number;
@@ -97,6 +97,24 @@ export interface SceneNode {
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }
   | { type: "radial"; center: [number, number]; radius: number | [number, number] | null; stops: [number, string][] };
+type Stops = [number, string][];
+/** Every kind of paint; `from`, `to` and `center` are parts of the box, `angle`s degrees. */
+export type ScenePaint = Paint
+  | { type: "linear"; angle?: number; from: [number, number]; to: [number, number]; stops: Stops }
+  | RingPaint
+  | { type: "conic"; angle: number; center: [number, number]; stops: Stops }
+  | ImagePaint;
+/** `radius` null reaches the farthest corner; `angle` turns the rings about the center. */
+interface Rings<Type> {
+  type: Type; center: [number, number]; radius: number | [number, number] | null;
+  angle?: number; stops: Stops;
+}
+export type RingPaint = Rings<"radial"> | Rings<"diamond">;
+/** `scale` is px per image pixel, for tiles; `crop` a part of the image, for the others. */
+export interface ImagePaint {
+  type: "image"; assetId: string; fit: "cover" | "contain" | "fit" | "tile";
+  crop?: { x: number; y: number; width: number; height: number }; scale?: number;
+}
 export interface SceneShadow { x: number; y: number; blur: number; spread: number; color: string; inset: boolean }
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */
 export interface SceneStroke {
@@ -109,8 +127,8 @@ export interface SceneStroke {
 /** Outlines in the units of `viewBox`, drawn whole and centered in the node's bounds. */
 export interface SceneVector {
   viewBox: Quad;
-  /** Of every part without its own; "none" paints nothing, a gradient spans the bounds. */
-  fill?: Paint;
+  /** Of every part without its own, placed in the bounds; "none" paints nothing. */
+  fill?: ScenePaint;
   stroke?: VectorStroke;
   /** Bottom first. Without any fill or stroke a part is filled like text (`#182230`). */
   parts: VectorPart[];

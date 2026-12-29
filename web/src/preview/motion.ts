@@ -135,7 +135,9 @@ export function wireMotion(
           : "transparent",
       text: node.kind === "text",
       vector: !!node.vector,
-      gradient: typeof fill === "object" && fill !== null,
+      gradient:
+        (typeof fill === "object" && fill !== null) ||
+        !!node.extraFills?.length,
     };
     const themed = {
       ...table,

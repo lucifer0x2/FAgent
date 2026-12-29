@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Resources, Scene } from "../../../renderer/types";
 import type { NodeMotion } from "./model";
 import { wireMotion } from "./motion";
+import { findImage } from "./fillStyle";
 import { buildSceneDom } from "./sceneDom";
 import { stateStyles } from "./stateStyles";
 import type { TokenTable } from "./tokens";
@@ -57,12 +58,14 @@ export function PreviewStage(props: StageProps) {
 
   useEffect(() => {
     const target = host.current!;
-    const styles = stateStyles(scene, states);
+    const image = findImage([scene, ...Object.values(states)], resources);
+    const styles = stateStyles(scene, states, image);
     const dom = buildSceneDom(
       scene,
       resources,
       styles.strokeCounts,
       styles.insetIds,
+      image,
       styles.servers,
     );
     for (const id of styles.changedIds.get("focus") ?? [])

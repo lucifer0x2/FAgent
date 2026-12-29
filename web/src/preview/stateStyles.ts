@@ -19,6 +19,7 @@ import {
   vectorDeclarations,
   type FillServer,
 } from "./vectorPaint.ts";
+import type { FindImage } from "./fillStyle.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -102,13 +103,14 @@ function nodeRules(
   base: SceneNode,
   state: SceneNode,
   overlays: number,
+  image: FindImage,
   servers?: FillServer[],
 ) {
   return [
     rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
     rule(
       `${selector}>.oc-box`,
-      changed(boxDeclarations(base), boxDeclarations(state)),
+      changed(boxDeclarations(base, image), boxDeclarations(state, image)),
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...strokeRules(selector, base, state, overlays),
@@ -119,6 +121,7 @@ function nodeRules(
 export function stateStyles(
   base: Scene,
   states: Partial<Record<StateName, Scene>>,
+  image: FindImage,
 ): StateStyles {
   const strokeCounts = new Map<string, number>();
   const count = (node: SceneNode) => {
@@ -151,6 +154,7 @@ export function stateStyles(
         resting,
         node,
         strokeCounts.get(node.id) ?? 0,
+        image,
         servers.get(node.id),
       );
       if (rules.length) {

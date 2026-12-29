@@ -5,13 +5,9 @@
  */
 import type { SceneNode } from "../../../renderer/types.ts";
 import { applyDeclarations } from "./paintStyle.ts";
-import {
-  gradientMarkup,
-  strokesOnly,
-  vectorDeclarations,
-  type FillServer,
-  type GradientMarkup,
-} from "./vectorPaint.ts";
+import type { FindImage } from "./fillStyle.ts";
+import { strokesOnly, vectorDeclarations, type FillServer } from "./vectorPaint.ts";
+import { serverMarkup, type Markup } from "./vectorServer.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -25,10 +21,9 @@ function element<K extends keyof SVGElementTagNameMap>(
   return created;
 }
 
-function gradient(id: string, { tag, attributes, stops }: GradientMarkup) {
-  const created = element(tag, { id, ...attributes });
-  for (const [offset, color] of stops)
-    created.append(element("stop", { offset, "stop-color": color }));
+function draw({ tag, attributes, children = [] }: Markup): SVGElement {
+  const created = element(tag, attributes);
+  created.append(...children.map(draw));
   return created;
 }
 
@@ -39,7 +34,8 @@ function gradient(id: string, { tag, attributes, stops }: GradientMarkup) {
 export function appendVector(
   box: HTMLElement,
   node: SceneNode,
-  servers: FillServer[] = [],
+  servers: FillServer[],
+  image: FindImage,
 ): { paint: SVGSVGElement; unfilled: SVGPathElement[] } | undefined {
   const { vector, bounds } = node;
   if (!vector) return;
@@ -53,8 +49,8 @@ export function appendVector(
   const paint = vectorDeclarations(vector, servers);
   applyDeclarations(svg, paint.svg);
   for (const server of servers) {
-    const markup = gradientMarkup(server.paint, bounds, vector.viewBox);
-    if (markup) svg.append(gradient(server.id, markup));
+    const markup = serverMarkup(server, bounds, vector.viewBox, image);
+    if (markup) svg.append(draw(markup));
   }
   const unfilled: SVGPathElement[] = [];
   vector.parts.forEach((part, k) => {

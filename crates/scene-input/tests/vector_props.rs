@@ -219,7 +219,7 @@ fn the_paint_of_an_entry_names_its_place() {
     check(
         at("fill", gradient()),
         "props.path[2].fill",
-        "The fill of an entry is solid; put a gradient on the vector's own fill",
+        "The fill of an entry is solid; put any other paint on the vector's own fill",
     );
     let color = "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style";
     check(
@@ -235,7 +235,7 @@ fn the_paint_of_an_entry_names_its_place() {
     check(
         at("fill", json!({"styleId":"fade"})),
         "props.path[2].fill",
-        "Color must be a solid color; the fill style is a gradient",
+        "Color must be a solid color; the fill style is a linear gradient",
     );
     check(
         at("fillRule", json!("odd")),

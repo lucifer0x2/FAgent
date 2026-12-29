@@ -3,10 +3,10 @@
 use crate::color;
 use crate::lines::{Drawn, Kept};
 use crate::lod::{self, Premul};
-use crate::paint::gradient;
+use crate::paint::{self, Images, Parsed};
 use crate::painter::Painter;
 use fagent_layout::{
-    FillRule, Gradient, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin, VectorFill,
+    FillRule, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin, VectorFill,
     VectorStroke,
 };
 use fagent_vector::limits::MAX_PARTS;
@@ -32,8 +32,9 @@ pub(crate) struct Vectors {
 pub(crate) struct Vector {
     /// Bottom first, at least one.
     pieces: Vec<Piece>,
-    /// Of the pieces that take the node's fill.
-    gradient: Option<(Gradient, Vec<Option<Color>>)>,
+    /// Of the pieces that take the node's fill, when that is no solid, with its
+    /// [`paint::colors`].
+    fill: Option<(Paint, Vec<Option<Color>>)>,
     /// View box units to scene px.
     at: Affine,
     /// Everything it covers, scene px.
@@ -45,9 +46,9 @@ pub(crate) struct Vector {
 struct Piece {
     drawn: Arc<Drawn>,
     even_odd: bool,
-    /// `None` for the gradient.
+    /// `None` for the vector's [`Vector::fill`].
     color: Option<Color>,
-    /// Of the gradient; a color has it already.
+    /// Of that fill; a color has it already.
     opacity: f32,
 }
 
@@ -99,11 +100,11 @@ impl Vector {
         let view = vector.view()?;
         let at = view.place(bounds)?;
         let mut pieces = Vec::new();
-        let mut gradient = None;
+        let mut fill = None;
         for part in vector.paints().take(MAX_PARTS) {
             pieces.extend(Piece::fill(&part, &view, outlines));
-            if let Some(VectorFill::Gradient(all)) = part.fill {
-                gradient.get_or_insert(all);
+            if let Some(VectorFill::Paint(all)) = part.fill {
+                fill.get_or_insert(all);
             }
             pieces.extend(Piece::stroke(&part, &view, outlines));
         }
@@ -117,7 +118,7 @@ impl Vector {
         pieces.iter().for_each(|piece| piece.drawn.add_size(scale));
         Some(Self {
             pieces,
-            gradient: gradient.map(|all| (all.clone(), stops(all))),
+            fill: fill.map(|all| (all.clone(), paint::colors(all).collect())),
             at,
             ink,
         })
@@ -128,45 +129,62 @@ impl Vector {
         self.pieces.len()
     }
 
-    /// Paints it into the box `bounds` of its node. The transform is `camera` before and after.
-    pub fn paint<P: Painter>(&self, p: &mut P, bounds: Rect, alpha: f32, camera: Affine) {
+    fn fill(&self) -> Option<Parsed<'_>> {
+        let (all, colors) = self.fill.as_ref()?;
+        Some(Parsed::split(all, colors).0)
+    }
+
+    /// Whether [`Vector::paint`] pushes layers.
+    pub fn has_layers(&self) -> bool {
+        self.fill().is_some_and(|fill| fill.has_layers())
+    }
+
+    /// Whether an image it is filled with is not there.
+    pub fn is_missing(&self, images: &Images) -> bool {
+        self.fill().is_some_and(|fill| fill.is_missing(images))
+    }
+
+    /// Paints it into the box `bounds` of its node and returns the number of layers that took. The
+    /// transform is `camera` before and after.
+    pub fn paint<P: Painter>(
+        &self,
+        p: &mut P,
+        bounds: Rect,
+        alpha: f32,
+        camera: Affine,
+        images: &Images,
+    ) -> usize {
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
+        let mut layers = 0;
         for piece in &self.pieces {
-            let over_box = match piece.color {
-                Some(own) => {
-                    let Some(own) = color::solid_color(Some(own), alpha) else {
-                        continue;
-                    };
-                    p.set_paint(own.into());
-                    false
+            let lines = |p: &mut P| {
+                if piece.even_odd {
+                    p.set_fill_rule(Fill::EvenOdd);
                 }
-                None => {
-                    let paint = self.gradient.as_ref().and_then(|(all, stops)| {
-                        gradient::brush(all, stops, bounds, alpha * piece.opacity)
-                    });
-                    let Some((paint, placed)) = paint else {
-                        continue;
-                    };
-                    p.set_paint(paint);
-                    // It spans the box of the node, which is in scene px.
-                    p.set_paint_transform(self.at.inverse() * placed);
-                    true
+                p.fill_lines(&piece.drawn.lines(scale), at);
+                // Everything else is drawn with these as they were.
+                if piece.even_odd {
+                    p.set_fill_rule(Fill::NonZero);
                 }
+                p.set_transform(camera);
             };
-            if piece.even_odd {
-                p.set_fill_rule(Fill::EvenOdd);
+            if let Some(own) = piece.color {
+                if let Some(own) = color::solid_color(Some(own), alpha) {
+                    p.set_paint(own.into());
+                    lines(p);
+                }
+                continue;
             }
-            p.fill_lines(&piece.drawn.lines(scale), at);
-            // Everything else is drawn with these as they were.
-            if piece.even_odd {
-                p.set_fill_rule(Fill::NonZero);
-            }
-            if over_box {
-                p.reset_paint_transform();
-            }
+            let Some(fill) = self.fill() else { continue };
+            let brushes = fill.brushes(bounds, alpha * piece.opacity, images);
+            layers += brushes.paint(p, |p, placed| {
+                // It is placed in the box of the node, which is in scene px.
+                p.set_paint_transform(self.at.inverse() * placed);
+                lines(p);
+            });
         }
-        p.set_transform(camera);
+        layers
     }
 
     /// What it looks like from too far away to have a shape: each color with the area in scene
@@ -184,28 +202,29 @@ impl Vector {
         self.pieces.iter().rev().find_map(|piece| self.color(piece))
     }
 
-    /// The area and alpha of each piece, and whether that is the same everywhere.
-    pub fn parts(&self) -> impl Iterator<Item = (Rect, f32, bool)> + '_ {
+    /// The area and least alpha of each piece, and whether that is the same everywhere.
+    pub fn parts(&self) -> impl Iterator<Item = (Rect, f64, bool)> + '_ {
         self.pieces.iter().filter_map(|piece| {
             let area = self.at.transform_rect_bbox(piece.drawn.outline.ink?);
-            let faintest = |stops: &[Option<Color>]| {
-                let alphas = stops.iter().flatten().map(|c| color::alpha(*c));
-                alphas.fold(1.0, f32::min) * piece.opacity
+            let (alpha, even) = match piece.color {
+                Some(own) => (color::alpha(own).into(), true),
+                None => {
+                    let (alpha, even) = self.fill()?.strength();
+                    (
+                        alpha * f64::from(piece.opacity),
+                        even && piece.opacity >= 1.0,
+                    )
+                }
             };
-            Some(match (piece.color, &self.gradient) {
-                (Some(own), _) => (area, color::alpha(own), true),
-                (None, Some((_, stops))) => (area, faintest(stops), false),
-                (None, None) => return None,
-            })
+            Some((area, alpha, even))
         })
     }
 
-    /// The color of a piece, a gradient as the mean of its stops.
+    /// The color of a piece, the mean of a paint that has several.
     fn color(&self, piece: &Piece) -> Option<Color> {
-        piece.color.or_else(|| {
-            let (_, stops) = self.gradient.as_ref()?;
-            Some(gradient::mean(stops)?.multiply_alpha(piece.opacity))
-        })
+        piece
+            .color
+            .or_else(|| Some(self.fill()?.mean()?.multiply_alpha(piece.opacity)))
     }
 }
 
@@ -218,8 +237,8 @@ impl Piece {
     ) -> Option<Self> {
         let color = match part.fill? {
             VectorFill::Solid(own) => Some(visible(own, part.opacity)?),
-            VectorFill::Gradient(_) if part.opacity > 0.0 => None,
-            VectorFill::Gradient(_) => return None,
+            VectorFill::Paint(_) if part.opacity > 0.0 => None,
+            VectorFill::Paint(_) => return None,
         };
         let even_odd = part.fill_rule == FillRule::Evenodd;
         let drawn = outlines.get(part.d, Shape::Fill { even_odd }, view)?;
@@ -251,14 +270,6 @@ impl Piece {
 
 fn visible(color: &str, opacity: f32) -> Option<Color> {
     color::solid_color(color::parse(color), opacity)
-}
-
-fn stops(gradient: &Gradient) -> Vec<Option<Color>> {
-    gradient
-        .stops()
-        .iter()
-        .map(|(_, c)| color::parse(c))
-        .collect()
 }
 
 /// What is made of a path.

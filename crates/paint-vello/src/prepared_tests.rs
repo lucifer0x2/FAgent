@@ -276,16 +276,8 @@ fn cached_colors_equal_parsing_each_string() {
         assert_eq!(parsed(c.strokes), want, "{} strokes", n.id);
         let want: Vec<_> = n.shadow.iter().map(|s| bits(old_parse(&s.color))).collect();
         assert_eq!(parsed(c.shadows), want, "{} shadows", n.id);
-        let stops = match &n.fill {
-            fagent_layout::Paint::Gradient(
-                fagent_layout::Gradient::Linear { stops, .. }
-                | fagent_layout::Gradient::Radial { stops, .. },
-            ) => {
-                gradients += 1;
-                stops.clone()
-            }
-            fagent_layout::Paint::Solid(_) => Vec::new(),
-        };
+        let stops = n.fill.stops();
+        gradients += usize::from(!stops.is_empty());
         let want: Vec<_> = stops.iter().map(|(_, c)| bits(old_parse(c))).collect();
         assert_eq!(parsed(c.stops), want, "{} stops", n.id);
     }

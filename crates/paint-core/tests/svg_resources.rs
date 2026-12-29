@@ -220,4 +220,20 @@ fn hidden_nodes_need_no_svg_resource() {
             .unwrap_err();
         assert_eq!(error.code, "RESOURCE_NOT_READY", "{kind}");
     }
+    // So does an image that only a fill, or the fill of a vector, refers to.
+    let image = json!({"type":"image","assetId":"gone"});
+    let mut filled = node("filled", "rectangle", false);
+    filled["extraFills"] = json!([image]);
+    let mut icon = node("icon", "vector", false);
+    icon["vector"] = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h9v9z"}],"fill":image});
+    for mut nodes in [json!([filled]), json!([icon])] {
+        let mut scene = hidden.clone();
+        scene.nodes = serde_json::from_value(nodes.clone()).unwrap();
+        let options = RenderOptions::default();
+        let error = inspect_svg_resources(&scene, &Resources::default(), &options).unwrap_err();
+        assert_eq!(error.code, "RESOURCE_NOT_READY", "{nodes}");
+        nodes[0]["hidden"] = json!(true);
+        scene.nodes = serde_json::from_value(nodes).unwrap();
+        assert!(inspect_svg_resources(&scene, &Resources::default(), &options).is_ok());
+    }
 }

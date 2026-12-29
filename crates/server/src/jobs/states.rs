@@ -79,7 +79,18 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
             } else if key == "fill" && value.is_object() {
-                node[key] = gradient(value);
+                let Some(paint) = paint(value) else {
+                    continue;
+                };
+                if node["kind"] == "text" {
+                    node[key] = json!(paint);
+                    continue;
+                }
+                let (fill, extra) = paint.scene();
+                node[key] = json!(fill);
+                if !extra.is_empty() {
+                    node["extraFills"] = json!(extra);
+                }
             } else {
                 node[key] = value.clone();
             }
@@ -102,10 +113,7 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
 /// it is one of its own if it has a color.
 fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) {
     if let Some(fill) = overrides.get("fill") {
-        vector["fill"] = match fill.is_object() {
-            true => gradient(fill),
-            false => fill.clone(),
-        };
+        vector["fill"] = paint(fill).map_or(Value::Null, |fill| json!(fill));
     }
     // A list would be read by position.
     let patch = overrides.get("stroke").filter(|stroke| stroke.is_object());
@@ -118,18 +126,10 @@ fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) 
     }
 }
 
-/// A gradient with the paint defaults of the layout.
-fn gradient(value: &Value) -> Value {
-    let mut paint = value.clone();
-    let props = paint.as_object_mut().unwrap();
-    if value["type"] == "linear" {
-        props.entry("angle").or_insert(json!(180));
-    }
-    if value["type"] == "radial" {
-        props.entry("center").or_insert(json!([0.5, 0.5]));
-        props.entry("radius").or_insert(Value::Null);
-    }
-    paint
+/// A state's paint as the layout reads it at rest, with its defaults. Validation rejects a value that
+/// does not read.
+fn paint(value: &Value) -> Option<fagent_layout::Paint> {
+    fagent_layout::Paint::deserialize(value).ok()
 }
 
 /// Reported once per scene when a state shadow cannot be painted; the resting shadow stays.

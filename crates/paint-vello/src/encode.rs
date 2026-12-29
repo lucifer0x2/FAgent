@@ -106,8 +106,8 @@ pub struct EncodeStats {
     pub nodes: usize,
     pub glyphs: usize,
     /// Every layer pushed: node clips, group opacity, image clips, outer shadow cuts
-    /// and blur filters, inset shadow clips and blurs, dash clips and per-side stroke
-    /// wedge clips.
+    /// and blur filters, inset shadow clips and blurs, dash clips, per-side stroke
+    /// wedge clips and the parts of diamond gradients.
     pub layers: usize,
     /// Clips that cut single parts instead of a layer (`direct`).
     pub cuts: usize,
@@ -343,16 +343,16 @@ impl Encoder<'_> {
             || c.fills().any(|fill| fill.is_visible())
             || n.shadow.iter().any(|s| s.inset);
         let held = match paints {
-            true => self.cut_own(p, i),
+            true => self.cut_own(p, i, c),
             false => Held::default(),
         };
         if n.kind != "text" {
             let b = geometry::rect(&n.bounds);
-            for (paint, at) in c.fills().filter_map(|fill| fill.brush(b, alpha)) {
-                p.set_paint(paint);
-                p.set_paint_transform(at);
-                p.fill_path(c.path());
-                p.reset_paint_transform();
+            let images = &self.resources.images;
+            for fill in c.fills() {
+                self.stats.placeholders += usize::from(fill.is_missing(images));
+                let brushes = fill.brushes(b, alpha, images);
+                self.stats.layers += brushes.paint(p, |p, _| p.fill_path(c.path()));
             }
         }
         match n.kind.as_str() {
@@ -382,7 +382,9 @@ impl Encoder<'_> {
             },
             "vector" => {
                 if let Some(vector) = prepared.vectors.get(i) {
-                    vector.paint(p, geometry::rect(&n.bounds), alpha, self.camera);
+                    let (b, images) = (geometry::rect(&n.bounds), &self.resources.images);
+                    self.stats.placeholders += usize::from(vector.is_missing(images));
+                    self.stats.layers += vector.paint(p, b, alpha, self.camera, images);
                 }
             }
             _ => {}

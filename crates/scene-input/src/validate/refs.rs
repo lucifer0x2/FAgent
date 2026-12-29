@@ -40,10 +40,12 @@ impl Resolver<'_> {
                             "Style aliases are not supported",
                         ));
                     }
-                    if style.value.get("type").is_some() {
+                    if let Some(kind) = style.value.get("type") {
+                        let spec = kind.as_str().and_then(crate::paint_spec);
+                        let noun = spec.map_or("no solid color".into(), |spec| spec.noun());
                         return Err(StorageError::validation(
                             "color",
-                            "Color must be a solid color; the fill style is a gradient",
+                            &format!("Color must be a solid color; the fill style is {noun}"),
                         ));
                     }
                     return self.resolve_value(&style.value, "color");

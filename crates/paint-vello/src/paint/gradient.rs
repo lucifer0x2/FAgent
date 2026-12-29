@@ -1,13 +1,18 @@
 //! Gradients interpolate in premultiplied sRGB (peniko's default), which is what CSS specifies.
 use crate::lod;
-use fagent_layout::{Gradient, Radius, Stop};
+use fagent_layout::{Gradient, Run, Stop};
+use std::f64::consts::FRAC_PI_2;
 use vello_common::color::DynamicColor;
-use vello_common::kurbo::{Affine, Point, Rect};
+use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::PaintType;
 use vello_common::peniko::{self, Color, ColorStop};
 
 /// All stops or none: one unparsable stop color drops the whole gradient.
-fn color_stops(source: &[Stop], colors: &[Option<Color>], alpha: f32) -> Option<Vec<ColorStop>> {
+pub(super) fn color_stops(
+    source: &[Stop],
+    colors: &[Option<Color>],
+    alpha: f32,
+) -> Option<Vec<ColorStop>> {
     source
         .iter()
         .zip(colors)
@@ -21,58 +26,38 @@ fn color_stops(source: &[Stop], colors: &[Option<Color>], alpha: f32) -> Option<
         .collect()
 }
 
-pub(crate) fn brush(
+/// Those that are one gradient for Vello too. [`super::diamond`] is not.
+pub(super) fn brush(
     g: &Gradient,
     colors: &[Option<Color>],
     b: Rect,
     alpha: f32,
 ) -> Option<(PaintType, Affine)> {
-    match g {
-        Gradient::Linear { angle, .. } => {
-            // CSS: the gradient line passes through the center at `angle` (0 = up) and
-            // is long enough that the corners get the end colors.
-            let a = f64::from(*angle).to_radians();
-            let (dx, dy) = (a.sin(), -a.cos());
-            let len = (b.width() * dx).abs() + (b.height() * dy).abs();
-            let c = b.center();
-            let half = (dx * len / 2.0, dy * len / 2.0);
-            let start = Point::new(c.x - half.0, c.y - half.1);
-            let end = Point::new(c.x + half.0, c.y + half.1);
-            let line = peniko::Gradient::new_linear(start, end)
-                .with_stops(&color_stops(g.stops(), colors, alpha)?[..]);
-            Some((PaintType::Gradient(line), Affine::IDENTITY))
+    let place = |[x, y]: [f64; 2]| (b.x0 + x, b.y0 + y);
+    let (gradient, at) = match g.run([b.width(), b.height()])? {
+        Run::Line { from, to } => {
+            let line = peniko::Gradient::new_linear(place(from), place(to));
+            (line, Affine::IDENTITY)
         }
-        Gradient::Radial {
-            center: [cx, cy],
-            radius,
+        Run::Rings {
+            center,
+            radii: [rx, ry],
+            angle,
             ..
-        } => {
-            let (cx, cy) = (f64::from(*cx), f64::from(*cy));
-            let [rx, ry] = match radius {
-                Some(Radius::Circle(r)) => [f64::from(*r); 2],
-                Some(Radius::Ellipse([x, y])) => [f64::from(*x), f64::from(*y)],
-                // CSS `farthest-corner` for an ellipse with the box's aspect ratio.
-                None => [
-                    2f64.sqrt()
-                        * (cx * b.width())
-                            .abs()
-                            .max((b.width() - cx * b.width()).abs()),
-                    2f64.sqrt()
-                        * (cy * b.height())
-                            .abs()
-                            .max((b.height() - cy * b.height()).abs()),
-                ],
-            };
-            if rx <= 0.0 || ry <= 0.0 {
-                return None;
-            }
-            let circle = peniko::Gradient::new_radial((0.0, 0.0), 1.0)
-                .with_stops(&color_stops(g.stops(), colors, alpha)?[..]);
-            let at = Affine::translate((b.x0 + cx * b.width(), b.y0 + cy * b.height()))
-                * Affine::scale_non_uniform(rx, ry);
-            Some((PaintType::Gradient(circle), at))
-        }
-    }
+        } => (
+            peniko::Gradient::new_radial((0.0, 0.0), 1.0),
+            Affine::translate(place(center))
+                * Affine::rotate(angle)
+                * Affine::scale_non_uniform(rx, ry),
+        ),
+        Run::Turn { center, angle } => (
+            peniko::Gradient::new_sweep((0.0, 0.0), 0.0, std::f32::consts::TAU),
+            // Vello starts at the right, and goes clockwise too where y is down.
+            Affine::translate(place(center)) * Affine::rotate(angle - FRAC_PI_2),
+        ),
+    };
+    let stops = color_stops(g.stops(), colors, alpha)?;
+    Some((PaintType::Gradient(gradient.with_stops(&stops[..])), at))
 }
 
 /// Premultiplied mean of `colors`; `None` when one does not parse (the painter then

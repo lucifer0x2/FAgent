@@ -6,6 +6,13 @@
 export const pageDiagnostics = (values: unknown[]): string[] =>
   values.map(diagnosticLabel).filter((label) => !/^VECTOR_NOT_DRAWN\b/.test(label));
 
+/**
+ * The same for the HTML preview, which also draws the properties that Canvas2D leaves out of a
+ * server's PNG and of the viewer's own canvas.
+ */
+export const previewDiagnostics = (values: unknown[]): string[] =>
+  pageDiagnostics(values).filter((label) => !/^CANVAS_NOT_DRAWN\b/.test(label));
+
 /** Compact display text; the structured evidence stays in the scene/job response. */
 export function diagnosticLabel(value: unknown): string {
   if (typeof value === "string") return value;

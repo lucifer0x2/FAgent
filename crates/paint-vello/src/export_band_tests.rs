@@ -221,6 +221,43 @@ fn banded_pixels_match_the_single_pass_across_seams() {
     });
 }
 
+/// Tiles, and gradients around, along and across a line, go on over a seam at fractional scales.
+#[test]
+fn every_paint_goes_on_across_the_seams_of_bands() {
+    let stops = json!([[0, "#ff2d55"], [0.5, "#ffcc0080"], [1, "#1d4ed8"]]);
+    let paints = [
+        json!({"type":"image","assetId":"img","fit":"tile","scale":3.7}),
+        json!({"type":"image","assetId":"img"}),
+        json!({"type":"image","assetId":"img","fit":"contain"}),
+        json!({"type":"conic","angle":20,"center":[0.4,0.55],"stops":stops}),
+        json!({"type":"diamond","angle":33,"center":[0.4,0.55],"stops":stops}),
+        json!({"type":"radial","angle":33,"radius":[70,25],"stops":stops}),
+        json!({"type":"linear","from":[0.1,0.1],"to":[0.7,0.9],"stops":stops}),
+    ];
+    for paint in paints {
+        let mut s = scene(120.0, 300.0);
+        let look = json!({"radius":14,"fill":"transparent","extraFills":[paint]});
+        s["nodes"] = json!([node("a", None, "rectangle", [7.3, 5.1, 100.0, 281.0], look)]);
+        let s = parse(s);
+        for scale in [1.0, 1.3, 2.0] {
+            let o = scaled(scale);
+            with_resources(|r| {
+                let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+                let bands = Bands {
+                    single_pass: 0,
+                    pixels: u64::from(single.0) * 60,
+                    span: u64::MAX,
+                    redraw: u64::MAX,
+                };
+                let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+                let (most, count) = diff(&decode(&banded.png).2, &single.2);
+                println!("{paint} at {scale}: {most} of 255, {count} pixels");
+                assert!(most <= 2, "{paint} at {scale}: {most}, {count} pixels");
+            });
+        }
+    }
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

@@ -245,7 +245,7 @@ fn of_props(props: &Value) -> Vec<Paint> {
                 let even_odd = part.fill_rule == FillRule::Evenodd;
                 paints.push(fill_paint(part.d, even_odd, color, opacity));
             }
-            Some(VectorFill::Gradient(_)) => panic!("{props}: a gradient"),
+            Some(VectorFill::Paint(_)) => panic!("{props}: no solid"),
             None => {}
         }
         if let Some(stroke) = &part.stroke {

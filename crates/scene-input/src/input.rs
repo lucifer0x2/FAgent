@@ -125,10 +125,15 @@ pub fn frame_input(
         .filter(|n| n.kind == NodeKind::Text)
         .map(|n| n.props["fontId"].as_str().unwrap_or("font_bundled"))
         .collect();
-    let assets_used: HashSet<_> = nodes
-        .iter()
-        .filter_map(|n| n.props["assetId"].as_str())
-        .collect();
+    let mut assets_used = HashSet::new();
+    for (key, value) in nodes.iter().filter_map(|n| n.props.as_object()).flatten() {
+        match key.as_str() {
+            "assetId" => assets_used.extend(value.as_str()),
+            // Only the state that is drawn; there is none for `default`.
+            "states" => assets_used.extend(asset_ids(&value[&options.state])),
+            _ => assets_used.extend(asset_ids(value)),
+        }
+    }
     let fonts: Vec<_> = snapshot
         .fonts
         .iter()
@@ -155,6 +160,24 @@ pub fn frame_input(
         "frameId":options.frame_id,"viewport":{"width":options.width,"height":height},
         "theme":options.theme,"state":options.state,"nodes":nodes,"fonts":fonts,"assets":assets}),
     )
+}
+
+/// Every asset that something in `value` names: resolved props or a scene node, whose paints may
+/// be images.
+pub fn asset_ids(value: &Value) -> HashSet<&str> {
+    let mut found = HashSet::new();
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(map) => {
+                found.extend(map.get("assetId").and_then(Value::as_str));
+                pending.extend(map.values());
+            }
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether a scene root of these resolved props takes its content height at `width`

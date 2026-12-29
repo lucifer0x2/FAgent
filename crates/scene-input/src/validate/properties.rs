@@ -93,37 +93,7 @@ impl Resolver<'_> {
                         return Err(StorageError::validation(k, "Clip must be a boolean"));
                     }
                 }
-                "crop" => {
-                    let crop = v.as_object().ok_or_else(|| {
-                        StorageError::validation("crop", "Crop must be an object")
-                    })?;
-                    if crop.len() != 4 {
-                        return Err(StorageError::validation(
-                            "crop",
-                            "Crop requires normalized x, y, width and height",
-                        ));
-                    }
-                    for key in ["x", "y", "width", "height"] {
-                        number(
-                            crop.get(key).unwrap_or(&Value::Null),
-                            if key == "width" || key == "height" {
-                                0.000001
-                            } else {
-                                0.
-                            },
-                            1.,
-                            "crop",
-                        )?;
-                    }
-                    if crop["x"].as_f64().unwrap() + crop["width"].as_f64().unwrap() > 1.
-                        || crop["y"].as_f64().unwrap() + crop["height"].as_f64().unwrap() > 1.
-                    {
-                        return Err(StorageError::validation(
-                            "crop",
-                            "Normalized crop must stay inside the source image",
-                        ));
-                    }
-                }
+                "crop" => super::crop::check(v, "crop")?,
                 "fontId" => {
                     let id = v.as_str().ok_or_else(missing::no_font_id)?;
                     if self.lookup.font(id).is_none() {

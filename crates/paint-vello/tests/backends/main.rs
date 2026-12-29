@@ -5,5 +5,6 @@
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
 mod fills;
 mod means;
+mod paints;
 mod soft;
 mod support;

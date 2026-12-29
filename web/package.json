@@ -17,6 +17,7 @@
     "test:all-frames": "node --test tests/all-frames.test.mjs && node tests/all-frames-smoke.mjs",
     "test:actions": "node tests/node-actions-smoke.mjs",
     "test:preview": "node tests/preview-smoke.mjs",
+    "test:paints": "node tests/paints-smoke.mjs",
     "test:vector": "node tests/vector-smoke.mjs && node tests/vector-scenes.mjs",
     "test:browser": "node tests/smoke.mjs",
     "test:continuity": "node tests/canvas-continuity.mjs",

@@ -193,6 +193,16 @@ fn coverage_colors_average_paint_by_area_in_paint_order() {
     );
     let gray = crate::lod::IMAGE_STAND_IN.to_rgba8().to_u8_array();
     assert_eq!(coverage(&s, 2), gray);
+    // A box with a paint of another kind has one too, and is not empty.
+    let conic = json!({"type": "conic", "stops": [[0, "#000"], [1, "#fff"]]});
+    let photo = json!({"type": "image", "assetId": "x", "fit": "tile"});
+    for (paint, expected) in [(conic, [128, 128, 128, 255]), (photo, gray)] {
+        let look = json!({"fill": "transparent", "extraFills": [paint]});
+        let s = scene(vec![node("a", None, "frame", box_, look)], 100.0, 100.0);
+        assert!(near(coverage(&s, 0), expected), "{:?}", coverage(&s, 0));
+        let own = crate::lod::own_fill(&Prepared::new(&s), 0, &s.nodes[0]);
+        assert!(near(own.to_rgba8().to_u8_array(), expected), "{own:?}");
+    }
     // Text: one bar of 100 × 0.55 · 16 px at 40% over a 100 × 20 box.
     let lines = json!([{"text": "Hi", "x": 0, "y": 16, "width": 100}]);
     let s = scene(

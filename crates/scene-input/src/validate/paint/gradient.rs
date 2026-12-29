@@ -1,25 +1,26 @@
-//! Linear and radial gradients.
+//! Gradients: where they run and their stops.
 use super::super::values::*;
 use crate::error::*;
 use serde_json::{Map, Value};
 
-/// `o` is one of the two and has only keys that it takes.
+/// `o` is one of them and has only keys that it takes.
 pub(super) fn check(o: &Map<String, Value>, field: &str) -> Result<()> {
     let bad =
         |key: &str, message: &str| StorageError::validation(&format!("{field}.{key}"), message);
     if let Some(angle) = o.get("angle") {
         number(angle, -360., 360., &format!("{field}.angle"))?;
     }
-    if let Some(center) = o.get("center") {
-        if !center.as_array().is_some_and(|a| {
-            a.len() == 2 && a.iter().all(|v| number(v, -10., 10., "center").is_ok())
-        }) {
-            return Err(bad(
-                "center",
-                "Radial center is [x, y] as fractions of the node bounds",
-            ));
-        }
+    let place = |v: &Value| {
+        let pair = v.as_array().filter(|a| a.len() == 2);
+        pair.is_some_and(|a| a.iter().all(|v| number(v, -10., 10., "place").is_ok()))
+    };
+    if o.get("center").is_some_and(|center| !place(center)) {
+        return Err(bad(
+            "center",
+            "Gradient center is [x, y] as fractions of the node bounds, -10..10",
+        ));
     }
+    handles(o, place).map_err(|(key, message)| bad(key, message))?;
     if let Some(radius) = o.get("radius") {
         let valid = |v: &Value| {
             v.as_f64()
@@ -30,7 +31,7 @@ pub(super) fn check(o: &Map<String, Value>, field: &str) -> Result<()> {
                 .as_array()
                 .is_some_and(|a| a.len() == 2 && a.iter().all(valid)))
         {
-            return Err(bad("radius", "Radial radius is a positive pixel number (circle) or [rx, ry] (ellipse); omit it for the CSS default"));
+            return Err(bad("radius", "Gradient radius is a positive pixel number or [rx, ry]; omit it to reach the farthest corner"));
         }
     }
     let stops = o
@@ -60,6 +61,33 @@ pub(super) fn check(o: &Map<String, Value>, field: &str) -> Result<()> {
             )
         })?;
         previous = pair[0].as_f64().unwrap();
+    }
+    Ok(())
+}
+
+/// Checks `from` and `to`, which a linear gradient takes instead of `angle`.
+fn handles(
+    o: &Map<String, Value>,
+    place: impl Fn(&Value) -> bool,
+) -> std::result::Result<(), (&'static str, &'static str)> {
+    let (from, to) = (o.get("from"), o.get("to"));
+    if from.is_none() && to.is_none() {
+        return Ok(());
+    }
+    for (key, end) in [("from", from), ("to", to)] {
+        if !end.is_some_and(&place) {
+            return Err((
+                key,
+                "Gradient handles are from and to, both [x, y] as fractions of the node bounds, -10..10",
+            ));
+        }
+    }
+    if o.contains_key("angle") {
+        return Err(("angle", "Use either angle or from and to"));
+    }
+    let numbers = |end: Option<&Value>| [0, 1].map(|i| end.and_then(|v| v[i].as_f64()));
+    if numbers(from) == numbers(to) {
+        return Err(("to", "from and to must be different points"));
     }
     Ok(())
 }

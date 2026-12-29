@@ -2,9 +2,13 @@
 //! its keys and limits in a file below this one. Errors name the place in the property that the
 //! paint is for (`fill.stops[1]`). Color-only contexts still use `resolve_value`.
 mod gradient;
+mod image;
 
 use super::{scope::Resolver, values::*};
-use crate::{error::*, paint_catalog::paint_spec};
+use crate::{
+    error::*,
+    paint_catalog::{paint_spec, PAINTS},
+};
 use serde_json::Value;
 
 impl Resolver<'_> {
@@ -36,6 +40,9 @@ impl Resolver<'_> {
         if value.get("type").is_none() && (!value.is_object() || value.get("tokenId").is_some()) {
             return self.resolve_value(value, "color");
         }
+        if value["type"] == "image" {
+            return self.resolve_image(value, field);
+        }
         let mut resolved = value.clone();
         if let Some(stops) = resolved.get_mut("stops").and_then(Value::as_array_mut) {
             for (i, stop) in stops.iter_mut().enumerate() {
@@ -66,14 +73,25 @@ pub(super) fn check_paint(v: &Value, field: &str, text: bool) -> Result<()> {
         |key: &str, message: &str| StorageError::validation(&format!("{field}{key}"), message);
     let o = v
         .as_object()
-        .ok_or_else(|| bad("", "Fill must be a solid color or gradient object"))?;
+        .ok_or_else(|| bad("", "Fill must be a solid color or an object with a type"))?;
     let spec = o.get("type").and_then(Value::as_str).and_then(paint_spec);
-    let spec = spec.ok_or_else(|| bad(".type", "Gradient type must be linear or radial"))?;
+    let spec = spec.ok_or_else(|| {
+        let kinds: Vec<_> = PAINTS.iter().map(|spec| spec.kind).collect();
+        bad(
+            ".type",
+            &format!("Paint type must be one of {}", kinds.join(", ")),
+        )
+    })?;
     if text {
         return Err(bad(".type", "Gradient fill is not supported on text yet; use a solid color, or put the gradient on a frame behind the text"));
     }
     if let Some(key) = o.keys().find(|k| !spec.keys.contains(&k.as_str())) {
-        return Err(bad(&format!(".{key}"), "Unsupported gradient key"));
+        let takes = spec.keys[1..].join(", ");
+        let message = format!("Unsupported key of {}, which takes {takes}", spec.noun());
+        return Err(bad(&format!(".{key}"), &message));
     }
-    gradient::check(o, field)
+    match spec.kind {
+        "image" => image::check(o, field),
+        _ => gradient::check(o, field),
+    }
 }

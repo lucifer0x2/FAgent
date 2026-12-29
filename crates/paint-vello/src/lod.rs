@@ -11,12 +11,12 @@
 //! arrays: the collapse test reads one `f32` per visited node before any other cache.
 //!
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
-//! in paint order like the encoder draws: the own fill (a gradient as the mean of its
-//! stops), text as its greek bars (0.55 × font size per line at 40% alpha), an image as
-//! a neutral gray, a vector as its colors over the area each one covers, then the children's stand-ins composited source-over as one layer
-//! ([`children`]: side by side they add up by area, as child groups do, and a child over
-//! a full-size one composites over it), then the stroke ring by its area; the node
-//! opacity is applied last.
+//! in paint order like the encoder draws: the own fills (a gradient as the mean of its
+//! stops, an image as a neutral gray), text as its greek bars (0.55 × font size per line at
+//! 40% alpha), an image node as that gray too, a vector as its colors over the area each one
+//! covers, then the children's stand-ins composited source-over as one layer ([`children`]:
+//! side by side they add up by area, as child groups do, and a child over a full-size one
+//! composites over it), then the stroke ring by its area; the node opacity is applied last.
 //! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
 use crate::color;
 use crate::geometry;
@@ -361,13 +361,18 @@ pub(crate) const IMAGE_STAND_IN: Color = Color::from_rgba8(0xc8, 0xcc, 0xd2, 0xf
 pub(crate) fn own_fill(prepared: &Prepared, i: usize, n: &SceneNode) -> Color {
     let lookup = prepared.cached(i, n);
     let fill = match n.kind.as_str() {
-        "text" => None,
-        "image" => Some(IMAGE_STAND_IN),
-        "vector" => prepared.vectors.get(i).and_then(Vector::top_color),
-        _ => lookup.get().fill().mean(),
+        "text" => Color::TRANSPARENT,
+        "image" => IMAGE_STAND_IN,
+        "vector" => (prepared.vectors.get(i))
+            .and_then(Vector::top_color)
+            .unwrap_or(Color::TRANSPARENT),
+        _ => {
+            let fills = lookup.get().fills();
+            let means = fills.filter_map(|fill| fill.mean().map(premul));
+            unpremultiply(means.fold([0.0; 4], |under, fill| over(under, fill, 1.0)))
+        }
     };
-    fill.unwrap_or(Color::TRANSPARENT)
-        .multiply_alpha(n.opacity.clamp(0.0, 1.0))
+    fill.multiply_alpha(n.opacity.clamp(0.0, 1.0))
 }
 
 /// Premultiplied components rounded to RGBA8, each color channel at most its alpha.

@@ -483,15 +483,62 @@ fn seeds() -> Vec<u64> {
     (from.parse().unwrap()..to.parse().unwrap()).collect()
 }
 
+/// Paints of the other kinds (Task 65, P1) for a third of the boxes and vectors, as a scene has them.
+fn repaint(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(90_000 + seed);
+    let boxes = nodes.iter_mut().filter(|n| n["kind"] != "text");
+    for node in boxes {
+        if !rng.chance(0.35) {
+            continue;
+        }
+        let mut color = || {
+            let alpha = ["", "", "ff", "80", "33", "00"][rng.next() as usize % 6];
+            json!(format!(
+                "{}{alpha}",
+                FILLS[rng.next() as usize % FILLS.len()]
+            ))
+        };
+        let stops = json!([[0, color()], [0.4, color()], [1, color()]]);
+        let center = [rng.range(-0.2, 1.2), rng.range(-0.2, 1.2)];
+        let angle = rng.range(-90.0, 90.0);
+        let paint = match rng.next() % 7 {
+            0 => json!({"type":"conic","angle":angle,"center":center,"stops":stops}),
+            1 | 2 => json!({"type":"diamond","angle":angle,"center":center,"stops":stops}),
+            3 => json!({"type":"radial","angle":angle,"radius":[80, 30],"stops":stops}),
+            4 => json!({"type":"linear","from":center,"to":[0.5, 0.4],"stops":stops}),
+            5 => json!({"type":"image","assetId":"half","fit":"tile","scale":3}),
+            _ => {
+                let asset = ["white", "half", "missing"][rng.next() as usize % 3];
+                let fit = ["cover", "contain", "fit"][rng.next() as usize % 3];
+                json!({"type":"image","assetId":asset,"fit":fit})
+            }
+        };
+        if node["kind"] == "vector" {
+            node["vector"]["fill"] = paint;
+            continue;
+        }
+        node["fill"] = json!("transparent");
+        node["extraFills"] = json!([paint]);
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), |_, _| {});
+}
+
+#[test]
+fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), repaint);
+}
+
+fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
     let mut resources = resources();
     let show = std::env::var_os("SHOW").is_some();
     let (mut far, mut worst, mut strips, mut coarse) = (0, 0, 0, 0);
     let (mut before, mut after) = (0, 0);
-    let seeds = seeds();
-    for &seed in &seeds {
+    for &seed in seeds {
         let number = match seed >= ICONS {
             true => seed - (ICONS - WIDE),
             false => seed,
@@ -503,7 +550,8 @@ fn random_designs_look_the_same_whole_and_in_parts() {
             false => Vec::new(),
         };
         let wide = (WIDE..ICONS).contains(&seed) || seed >= WIDE_ICONS;
-        let nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
+        let mut nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
+        change(&mut nodes, seed);
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",
