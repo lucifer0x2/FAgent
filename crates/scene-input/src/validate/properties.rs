@@ -84,7 +84,8 @@ impl Resolver<'_> {
                 }
                 "exportSettings" => crate::check_export_settings(v, "exportSettings")?,
                 "path" => super::vector::path(v, !by_instance())?,
-                "viewBox" => super::vector::view_box(v)?,
+                "viewBox" => super::vector::view_box(v, "props.viewBox")?,
+                "textPath" => super::text_path::check(v)?,
                 "fillRule" => super::vector::fill_rule(v, "props.fillRule")?,
                 "links" => check_links(v)?,
                 "flowStart" => self.check_flow_start(n, v)?,
@@ -122,7 +123,10 @@ impl Resolver<'_> {
         }
         if vector {
             super::vector::stroke_colors(p)?;
+            super::vector::joined(p)?;
+            super::vector::tapered(p)?;
         }
+        super::text_path::check_text(p)?;
         super::animated_fill::check_animated_fill(p)?;
         check_required(&n.kind, p)?;
         self.check_axes(p)?;

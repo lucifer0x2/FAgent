@@ -12,13 +12,14 @@ use std::collections::HashSet;
 const LISTED: usize = 5;
 /// Diagnostics that are text, `CODE node=<id> …`: a glyph, an ellipsis, a font, a vector or a property
 /// that does not look as authored.
-const NAMED: [&str; 9] = [
+const NAMED: [&str; 10] = [
     "MISSING_GLYPH",
     "GLYPH_CHECK_UNAVAILABLE",
     "TEXT_ELLIPSIS_UNAVAILABLE",
     "TEXT_FEATURES_UNAVAILABLE",
     "FONT_AXIS_MISSING",
     "FONT_FEATURE_MISSING",
+    "TEXT_PATH_TOO_SHORT",
     "VECTOR_OUTSIDE_VIEW_BOX",
     NOT_DRAWN,
     CANVAS_NOT_DRAWN,

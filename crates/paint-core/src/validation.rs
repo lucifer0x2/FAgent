@@ -261,6 +261,11 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         }
         paint::check(&s.paint)?;
     }
+    if let Some(path) = &n.text_path {
+        if n.kind != "text" || n.lines.len() > 1 || n.decoration.is_some() || !path.valid() {
+            return Err(invalid());
+        }
+    }
     let of_text = n.text_shadow.iter().all(|s| s.valid_on_outline()) && n.kind == "text";
     if n.shadow.len() > 8
         || n.text_shadow.len() > MAX_TEXT_SHADOWS

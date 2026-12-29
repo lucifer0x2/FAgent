@@ -75,7 +75,9 @@ fn measured(scene: &Value, picture: Option<&str>, intentional: &[String]) -> Vec
         .collect();
     let intentional: HashSet<_> = intentional.iter().map(String::as_str).collect();
     let mut issues = Vec::new();
-    for node in nodes.iter().filter(|n| n["kind"] == "text") {
+    // Along a path the lines are not where their `x` and `y` say; layout reports what does not fit.
+    let straight = |n: &&Value| n["kind"] == "text" && n["textPath"].is_null();
+    for node in nodes.iter().filter(straight) {
         let id = node["id"].as_str().unwrap_or("");
         let Some(own) = rect(&node["bounds"]) else {
             continue;
