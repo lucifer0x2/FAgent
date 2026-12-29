@@ -1,9 +1,13 @@
-//! What has to be drawn as the layered drawing does it, because something blends with it.
+//! What has to be drawn as the layered drawing does it, because something blends with it or because it is
+//! turned.
 //!
 //! The bounds in [`super::edge`] hold for parts that are put over one another: what is off below a part
 //! shows less through it, never more. A blend mode has no such limit. Under `color-dodge` one step
 //! of 255 can become all of them. So nothing below what blends, and nothing in it, may be off at all: it
 //! keeps its layers and filters. What is painted after it is free again.
+//!
+//! What a plan knows of edges is about level and upright ones, and about boxes that lie in one space. So
+//! everything in a node that is turned or repeated ([`crate::turns`]) keeps its layers too.
 use super::sweep::{GaveUp, Work};
 use crate::blend::{isolates, Blends, Detail, Own};
 use crate::lod;
@@ -17,7 +21,7 @@ const MAX_DEPTH: usize = 128;
 /// What asking about one node costs, in the steps of [`Work`].
 const STEP: usize = 10;
 
-/// By node; empty when nothing blends. All of them when there is no time to find out.
+/// By node; empty when nothing blends or is turned. All of them when there is no time to find out.
 pub(super) fn exact(
     nodes: &[SceneNode],
     prepared: &Prepared,
@@ -25,8 +29,8 @@ pub(super) fn exact(
     pixel: f64,
     work: &mut Work,
 ) -> Vec<bool> {
-    let blends = &prepared.blends;
-    if blends.is_empty() {
+    let (blends, turns) = (&prepared.blends, &prepared.turns);
+    if blends.is_empty() && turns.is_empty() {
         return Vec::new();
     }
     let mut walk = Walk {
@@ -39,8 +43,10 @@ pub(super) fn exact(
         found: vec![Found::No; nodes.len()],
     };
     work.ask();
-    let mut roots = prepared.roots.iter();
-    match roots.try_for_each(|&root| walk.node(root, 0, EVERYWHERE, work)) {
+    let mut roots = prepared.roots.iter().filter(|_| !blends.is_empty());
+    let found = roots.try_for_each(|&root| walk.node(root, 0, EVERYWHERE, work));
+    let found = found.and_then(|()| turns.nodes().try_for_each(|i| walk.whole(i, work)));
+    match found {
         Ok(()) => walk.found.iter().map(|found| *found != Found::No).collect(),
         Err(GaveUp) => vec![true; nodes.len()],
     }
@@ -111,11 +117,16 @@ impl Walk<'_> {
             } else {
                 group
             };
+            let prepared = self.prepared;
+            let clip = match prepared.turns.is_one(i) {
+                // It is a group, all of which is drawn exactly.
+                true => EVERYWHERE,
+                false => clip,
+            };
             let clip = match n.clip {
                 true => clip.intersect(crate::geometry::rect(&n.bounds)),
                 false => clip,
             };
-            let prepared = self.prepared;
             for &k in &prepared.children[i] {
                 self.node(k, group, clip, work)?;
             }
@@ -149,7 +160,8 @@ impl Walk<'_> {
         if self.found[k] == Found::Whole || !is_there(extent.intersect(area)) {
             return Ok(());
         }
-        if area.contains_rect(extent) {
+        // In a turned one `area` is somewhere else.
+        if area.contains_rect(extent) || self.prepared.turns.is_one(k) {
             return self.whole(k, work);
         }
         self.found[k] = Found::Node;

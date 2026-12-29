@@ -114,7 +114,7 @@ impl Prepared {
                     missing: missing(k),
                 };
                 made.with(|made| made.pictures[k] = Some(Arc::new(picture)));
-                making.shown.push(item.display);
+                making.shown.push(item.seen);
             }
         });
         making
@@ -174,7 +174,7 @@ impl Prepared {
             return false;
         }
         let view = options.viewport;
-        if view.is_some_and(|view| !cull::visible(item.display, camera, view)) {
+        if view.is_some_and(|view| !cull::visible(item.seen, camera, view)) {
             return false;
         }
         if let Recipe::Drawn(MadePaint::Noise { size, .. }) = &item.recipe {
@@ -228,14 +228,20 @@ impl Prepared {
         let pixels = (sigma * scale).max(1e-3);
         let sharper = (1.0 - SPREAD / (pixels * pixels)).max(0.25).sqrt();
         let blur = blur(sigma * sharper);
-        let whole = !item.recipe.is_backdrop() || item.root.contains_rect(from.area);
+        let frame = item
+            .path
+            .first()
+            .map_or(item.root, |&root| geometry::rect(&nodes[root].bounds));
+        let seen = item.outward(from.area);
+        let whole = !item.recipe.is_backdrop() || frame.contains_rect(seen);
         let rgba = if whole {
             self.layer(nodes, resources, &from, item, Some(blur))
         } else {
-            // What is in the frame, and that mirrored at its edges.
-            let inside = Canvas::fitting(from.area.intersect(item.root), scale)?;
-            let sharp = self.layer(nodes, resources, &inside, item, None);
-            from.filtered(sharp, &inside, Extend::Reflect, blur)?
+            // What is in the frame, in the space of that, and mirrored at its edges.
+            let inside = Canvas::fitting(seen.intersect(frame), scale)?;
+            let sharp = self.drawn(nodes, resources, &inside, item, (inside.camera(), None));
+            let turn = item.turn.map(|turn| turn.inverse());
+            from.filtered_from(sharp, &inside, turn, Extend::Reflect, blur)?
         };
         let (mut rgba, size, area) = from.cut(&rgba, item.display, 1)?;
         if item.filled {
@@ -246,7 +252,7 @@ impl Prepared {
         Some((rgba, size, area))
     }
 
-    /// What `item` is made from, on `canvas` and through `blur`.
+    /// What `item` is made from, on `canvas`, which is in the space of its node, and through `blur`.
     fn layer(
         &self,
         nodes: &[SceneNode],
@@ -255,13 +261,28 @@ impl Prepared {
         item: &Item,
         blur: Option<Filter>,
     ) -> Vec<u8> {
+        // What is behind it is drawn from the root frame on.
+        let turn = item.turn.filter(|_| item.recipe.is_backdrop());
+        let camera = turn.map_or(canvas.camera(), |turn| canvas.camera() * turn.inverse());
+        self.drawn(nodes, resources, canvas, item, (camera, blur))
+    }
+
+    /// The same with the camera that [`Encoder::picture_of`] wants.
+    fn drawn(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        canvas: &Canvas,
+        item: &Item,
+        (camera, blur): (Affine, Option<Filter>),
+    ) -> Vec<u8> {
         let mut context = canvas.context();
         context.set_transform(canvas.camera());
         let blurred = blur.is_some();
         if let Some(blur) = blur {
             context.push_filter_layer(blur);
         }
-        let mut encoder = self.encoder(nodes, resources, canvas, canvas.camera());
+        let mut encoder = self.encoder(nodes, resources, canvas, camera);
         encoder.picture_of(&mut context, item);
         if blurred {
             context.pop_layer();
@@ -537,9 +558,22 @@ impl Canvas {
         extend: Extend,
         filter: Filter,
     ) -> Option<Vec<u8>> {
+        self.filtered_from(rgba, from, None, extend, filter)
+    }
+
+    /// The same when `from` is in another space, from which `turn` leads into this one.
+    fn filtered_from(
+        &self,
+        rgba: Vec<u8>,
+        from: &Self,
+        turn: Option<Affine>,
+        extend: Extend,
+        filter: Filter,
+    ) -> Option<Vec<u8>> {
         let (width, height) = from.size;
         let sharp = pixmap_source(rgba, width.into(), height.into()).ok()?;
         let (paint, at) = brush(&sharp, from.area, extend, 1.0);
+        let at = turn.map_or(at, |turn| turn * at);
         let mut context = self.context();
         context.set_transform(self.camera());
         context.push_filter_layer(filter);

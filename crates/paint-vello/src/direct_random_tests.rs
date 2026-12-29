@@ -476,7 +476,7 @@ const WIDE_ICONS: u64 = 4_000_000;
 const SOFT: u64 = 5_000_000;
 
 /// Gives some of the nodes blurs of themselves and of what is behind them.
-fn soften(rng: &mut Rng, nodes: &mut [Value], scale: f64) {
+pub(crate) fn soften(rng: &mut Rng, nodes: &mut [Value], scale: f64) {
     for n in nodes.iter_mut() {
         let radius = rng.range(1.0, 14.0) / scale.min(1.0);
         let boxed = n["kind"] != "text" && n["kind"] != "vector";
@@ -564,7 +564,7 @@ fn smooth(nodes: &mut [Value], seed: u64) {
 }
 
 /// Paints, outlines and shadows for most texts, and paints for half of the strokes (Task 65, P3).
-fn dress(nodes: &mut [Value], seed: u64) {
+pub(crate) fn dress(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(130_000 + seed);
     for node in nodes {
         let paint = |rng: &mut Rng| {
@@ -665,7 +665,7 @@ fn underline(nodes: &mut [Value], seed: u64) {
 
 /// Long dash patterns with every cap for half of the strokes, and paints, patterns and shadows for most
 /// vectors (Task 65, P5).
-fn line(nodes: &mut [Value], seed: u64) {
+pub(crate) fn line(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(210_000 + seed);
     let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
     let dashes = |rng: &mut Rng, stroke: &mut Value, unit: f64| {
@@ -844,7 +844,7 @@ fn random_designs_with_dashes_and_shadowed_vectors_look_the_same_whole_and_in_pa
 
 /// Gives some of the nodes paints and effects that are made textures (Task 65, P10). What patterns
 /// repeat is the first box that is not one of those around them, wherever it is.
-fn roughen(nodes: &mut [Value], seed: u64) {
+pub(crate) fn roughen(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(110_000 + seed);
     let parents: Vec<Option<String>> = (nodes.iter())
         .map(|n| n["parentId"].as_str().map(str::to_owned))
@@ -941,6 +941,53 @@ fn random_designs_with_masks_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), change, false);
 }
 
+/// Turns and mirrors some of the nodes, and has some frames painted several times (Task 65, P8).
+pub(crate) fn turn_some(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(250_000 + seed);
+    let often = [0.04, 0.12, 0.35][rng.next() as usize % 3];
+    let mut copied = 0;
+    for node in nodes.iter_mut().filter(|node| !node["parentId"].is_null()) {
+        if rng.chance(often) {
+            let angle = match rng.next() % 8 {
+                0 | 1 => [90.0, 180.0, 270.0, -90.0][rng.next() as usize % 4],
+                2 => [45.0, 0.2, -1.0, 89.5][rng.next() as usize % 4],
+                _ => rng.range(-180.0, 180.0),
+            };
+            node["rotate"] = json!(angle);
+        }
+        if rng.chance(often) {
+            node["flip"] = json!(["x", "y", "xy"][rng.next() as usize % 3]);
+        }
+        if copied < 3 && node["kind"] == "frame" && rng.chance(0.4 * often) {
+            copied += 1;
+            let count = 2 + rng.next() % 4;
+            let side = |rng: &mut Rng, of: &str| {
+                rng.range(-1.2, 1.2) * node["bounds"][of].as_f64().unwrap()
+            };
+            let offset = [side(&mut rng, "width"), side(&mut rng, "height")];
+            node["repeat"] = match rng.next() % 3 {
+                0 => json!({"type":"linear","count":count,"offset":offset}),
+                1 => json!({"type":"radial","count":count,"center":[rng.range(-0.5, 1.5), 1]}),
+                _ => json!({"type":"radial","count":count,"angle":rng.range(-60.0, 60.0)}),
+            };
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_turned_nodes_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        if seed.is_multiple_of(3) {
+            line(nodes, seed);
+        }
+        turn_some(nodes, seed);
+    };
+    look_the_same(&seeds(), change, false);
+}
+
 /// Masks over made textures, patterns of masked things, shadows of vectors in both, and what blends
 /// with any of them.
 #[test]
@@ -954,6 +1001,9 @@ fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
         mask_some(nodes, seed);
         if seed.is_multiple_of(3) {
             mix(nodes, seed);
+        }
+        if !seed.is_multiple_of(5) {
+            turn_some(nodes, seed);
         }
     };
     look_the_same(&seeds(), change, false);

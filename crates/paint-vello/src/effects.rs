@@ -11,20 +11,25 @@
 //!
 //! What a pattern repeats is drawn like a root frame of its own: a node in it that needs a picture
 //! may need another one there than where it is.
-use crate::blend::isolates;
+//!
+//! The picture of a turned node, or of what is behind one, is upright, in the space of that ([`crate::turns`]), so
+//! it is as sharp as any other. The copies of a repeated node share the pictures in it.
+use crate::blend::one_picture;
 use crate::color;
 use crate::cull;
 use crate::geometry;
 use crate::lod;
 use crate::made::Pictures;
+use crate::mask;
 use crate::paint::key;
 use crate::prepared::Prepared;
+use crate::turns::inward;
 use fagent_layout::{
     backdrops_beyond_limit, Effect, MadePaint, Paint, PatternOffset, SceneNode, MAX_DITHER_COLORS,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
-use vello_common::kurbo::Rect;
+use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Color;
 
 /// Deeper nodes are not painted, in what a pattern repeats neither.
@@ -191,10 +196,16 @@ pub(crate) struct Item {
     /// The one that is repeated, for a pattern.
     pub node: usize,
     pub recipe: Recipe,
-    /// Everything of it that can be seen, scene px. For a paint everything it is seen on.
+    /// Everything of it that can be seen, in the space of its node.
     pub display: Rect,
-    /// The root frame's box: a backdrop ends there.
+    /// Where in the root frame that is. For a paint everything it is seen on.
+    pub seen: Rect,
+    /// The box around the root frame in that space: a backdrop ends there.
     pub root: Rect,
+    /// From that space to the one of the root frame; `None` when they are the same.
+    pub turn: Option<Affine>,
+    /// It is in a node that is repeated, so in more places than that.
+    pub copied: bool,
     /// The nodes from the root down to `node`.
     pub path: Vec<usize>,
     /// Where in `path` the group begins that a backdrop belongs to.
@@ -217,6 +228,11 @@ impl Item {
     pub fn source(&self) -> Rect {
         let reach = self.recipe.reach();
         self.display.inflate(reach, reach)
+    }
+
+    /// The box around `r`, in the space of its node, in that of the root frame.
+    pub fn outward(&self, r: Rect) -> Rect {
+        self.turn.map_or(r, |turn| turn.transform_rect_bbox(r))
     }
 }
 
@@ -335,11 +351,16 @@ impl Effects {
                 Recipe::Tile(_) => item.root,
                 _ => item.source(),
             };
-            let mut left = Vec::new();
+            let source = item.outward(source);
+            let turns = &prepared.turns;
+            // With the way from there to the root frame; none for what is painted in many places.
+            let mut left: Vec<(usize, Option<Affine>)> = Vec::new();
             if item.recipe.is_backdrop() {
                 // Everything before the path that leads to the node.
-                for pair in item.path[item.group..].windows(2) {
-                    left.extend(prepared.before(pair[0], pair[1]));
+                for at in item.group + 1..item.path.len() {
+                    let pair = [item.path[at - 1], item.path[at]];
+                    let way = Some(prepared.way(&item.path[..=at]));
+                    left.extend(prepared.before(pair[0], pair[1]).map(|k| (k, way)));
                     if !prepared.masks(pair[0], pair[1]) {
                         add(&nodes[pair[0]]);
                     }
@@ -348,14 +369,23 @@ impl Effects {
                 // Not what is seen through it, when it is a mask. What a pattern repeats need not be
                 // seen itself.
                 add(&nodes[item.node]);
-                left.extend(&prepared.children[item.node]);
+                let mut way = item.turn.unwrap_or_default();
+                if matches!(item.recipe, Recipe::Luminance) {
+                    way *= turns.of(item.node).unwrap_or_default();
+                }
+                let once = !item.copied && turns.places(item.node).is_none();
+                let way = once.then_some(way);
+                left.extend(prepared.children[item.node].iter().map(|&k| (k, way)));
             }
-            while let Some(i) = left.pop() {
-                let shown = lod::paints(&nodes[i])
-                    && cull::visible(prepared.extents[i], Default::default(), source);
-                if shown {
+            while let Some((i, way)) = left.pop() {
+                let in_sight = |way| cull::visible(prepared.extents[i], way, source);
+                if lod::paints(&nodes[i]) && way.is_none_or(in_sight) {
                     add(&nodes[i]);
-                    left.extend(prepared.below(i));
+                    let inside = way.filter(|_| turns.places(i).is_none());
+                    let inside = inside.map(|way| way * turns.of(i).unwrap_or_default());
+                    left.extend(prepared.children[i].iter().map(|&k| (k, inside)));
+                    let run = prepared.masks.run(i).unwrap_or_default();
+                    left.extend(run.iter().map(|&k| (k, way)));
                 }
             }
         }
@@ -389,9 +419,13 @@ const EVERYWHERE: Rect = Rect::new(-1e9, -1e9, 1e9, 1e9);
 /// What is around a node.
 #[derive(Clone, Copy)]
 struct Around {
+    /// The box around the root frame, and what can be seen of the node, in the space that the node is in.
     root: Rect,
-    /// What can be seen of it.
     clip: Rect,
+    /// From there to the root frame; `None` when that is the same.
+    turn: Option<Affine>,
+    /// Where in the root frame everything is that a repeated node paints which this is in.
+    copies: Option<Rect>,
     /// Where in `Walk::path` the group begins that it belongs to, and how much of `Walk::shown` was
     /// before that group.
     group: usize,
@@ -403,9 +437,27 @@ impl Around {
         Self {
             root,
             clip,
+            turn: None,
+            copies: None,
             group: 0,
             since: 0,
         }
+    }
+
+    /// In the space from which `turn` leads into this one.
+    fn within(self, turn: Affine) -> Self {
+        Self {
+            root: inward(turn, self.root),
+            clip: inward(turn, self.clip),
+            turn: Some(self.turn.unwrap_or_default() * turn),
+            ..self
+        }
+    }
+
+    /// Where in the root frame `r` is seen.
+    fn seen(&self, r: Rect) -> Rect {
+        let turned = self.turn.map_or(r, |turn| turn.transform_rect_bbox(r));
+        self.copies.unwrap_or(turned)
     }
 }
 
@@ -466,11 +518,11 @@ impl Walk<'_> {
             // Its edge is in the picture, and that of the clip is cut from all that is masked.
             let shown = own.inflate(1.0, 1.0);
             let shown = shown.intersect(around.clip.inflate(1.0, 1.0));
-            self.push(i, Recipe::Luminance, shown, group.group, since, around.root);
+            self.push(i, Recipe::Luminance, shown, Around { since, ..group });
         }
     }
 
-    /// What is seen of all that node `i` paints itself, without what is seen through it.
+    /// What is seen of all that node `i` paints itself, without what is seen through it, in its parent.
     fn own(&self, i: usize) -> Rect {
         let whole = self.prepared.masks.whole(i);
         whole.map_or(self.prepared.extents[i], |whole| whole.own)
@@ -480,18 +532,27 @@ impl Walk<'_> {
     fn itself(&mut self, i: usize, around: Around) {
         let n = &self.nodes[i];
         let before = self.shown.len();
+        // What a pattern repeats is upright.
+        let turn = self.prepared.turns.of(i);
+        let turn = turn.filter(|_| self.open.last() != Some(&i));
+        let around = turn.map_or(around, |turn| around.within(turn));
         let mut inside = around;
         let layer = Recipe::of_layer(n);
-        let near = self.own(i).inflate(BEYOND_MASK, BEYOND_MASK);
         let painted = self.prepared.painted(i);
+        let near = mask::cut(n, painted).inflate(BEYOND_MASK, BEYOND_MASK);
         let shown = near.intersect(painted).intersect(around.clip);
         if let Some(recipe) = &layer {
             // Around it is cut what it leaves, not what goes into it.
             inside.clip = shown.inflate(recipe.reach(), recipe.reach());
         }
-        self.backdrop(i, around.root, inside.clip, around);
-        self.paints(i, painted.intersect(inside.clip));
-        if isolates(n) {
+        if let Some(places) = self.prepared.turns.places(i) {
+            inside.copies = Some(around.seen(painted.intersect(inside.clip)));
+            let clips = places.iter().map(|at| inward(*at, inside.clip));
+            inside.clip = clips.reduce(|a, b| a.union(b)).unwrap_or(inside.clip);
+        }
+        self.backdrop(i, inside);
+        self.paints(i, inside.seen(painted.intersect(inside.clip)));
+        if one_picture(n) {
             (inside.group, inside.since) = (self.path.len() - 1, before);
         }
         if n.clip {
@@ -501,17 +562,17 @@ impl Walk<'_> {
             self.node(k, inside);
         }
         if let Some(recipe) = layer {
-            self.push(i, recipe, shown, around.group, before, around.root);
+            let since = before;
+            self.push(i, recipe, shown, Around { since, ..around });
         }
     }
 
-    fn backdrop(&mut self, i: usize, root: Rect, clip: Rect, around: Around) {
+    fn backdrop(&mut self, i: usize, around: Around) {
         let n = &self.nodes[i];
         let recipe = Recipe::of_backdrop(n);
-        // Behind the first node of a group there is nothing.
-        let first = self.path.len() - 1 == around.group;
-        let Some(recipe) = recipe.filter(|_| !first && !self.beyond.contains(&n.id.as_str()))
-        else {
+        // Behind the first node of a group there is nothing, and behind copies there are many things.
+        let none = self.path.len() - 1 == around.group || around.copies.is_some();
+        let Some(recipe) = recipe.filter(|_| !none && !self.beyond.contains(&n.id.as_str())) else {
             return;
         };
         // Nor does it show through an opaque fill.
@@ -521,25 +582,19 @@ impl Walk<'_> {
             return;
         }
         let bounds = geometry::rect(&n.bounds);
-        let shown = bounds.intersect(root).intersect(clip);
+        let shown = bounds.intersect(around.root).intersect(around.clip);
         let all_solid = n
             .fills()
             .all(|(fill, mode)| matches!(fill, Paint::Solid(_)) && mode.is_normal());
-        let filled = !is_text && all_solid && ends_within(&self.nodes[self.path[0]], n);
-        if self.push(i, recipe, shown, around.group, around.since, root) {
+        let filled =
+            !is_text && all_solid && ends_within(&self.nodes[self.path[0]], around.seen(bounds));
+        if self.push(i, recipe, shown, around) {
             self.items.last_mut().expect("just pushed").filled = filled;
         }
     }
 
-    fn push(
-        &mut self,
-        node: usize,
-        recipe: Recipe,
-        display: Rect,
-        group: usize,
-        since: usize,
-        root: Rect,
-    ) -> bool {
+    /// `display` is in the space of `node`, which is what `around` is around.
+    fn push(&mut self, node: usize, recipe: Recipe, display: Rect, around: Around) -> bool {
         if is_empty(display) {
             return false;
         }
@@ -547,28 +602,31 @@ impl Walk<'_> {
             node,
             recipe,
             display,
-            root,
+            seen: around.seen(display),
+            root: around.root,
+            turn: around.turn,
+            copied: around.copies.is_some(),
             path: self.path.clone(),
-            group,
+            group: around.group,
             within: Vec::new(),
             shown_in_another: false,
             filled: false,
             tile: self.open.last().copied(),
             users: Vec::new(),
         };
-        let source = item.source();
-        for &(k, display) in &self.shown[since..] {
-            if cull::visible(display, Default::default(), source) && !item.within.contains(&k) {
+        let source = around.seen(item.source());
+        for &(k, shown) in &self.shown[around.since..] {
+            if cull::visible(shown, Default::default(), source) && !item.within.contains(&k) {
                 self.items[k].shown_in_another = true;
                 item.within.push(k);
             }
         }
-        self.shown.push((self.items.len(), display));
+        self.shown.push((self.items.len(), item.seen));
         self.items.push(item);
         true
     }
 
-    /// The pictures of what node `i`, of which `shown` can be seen, is painted with.
+    /// The pictures of what node `i`, of which `shown` of the root frame can be seen, is painted with.
     fn paints(&mut self, i: usize, shown: Rect) {
         if is_empty(shown) {
             return;
@@ -579,9 +637,9 @@ impl Walk<'_> {
                 continue;
             };
             let item = &mut self.items[k];
-            item.display = match item.users.is_empty() {
+            item.seen = match item.users.is_empty() {
                 true => shown,
-                false => item.display.union(shown),
+                false => item.seen.union(shown),
             };
             item.users.push(i);
             self.shown.push((k, shown));
@@ -594,7 +652,10 @@ impl Walk<'_> {
             node: 0,
             recipe: Recipe::Drawn(paint.clone()),
             display: Rect::ZERO,
+            seen: Rect::ZERO,
             root: Rect::ZERO,
+            turn: None,
+            copied: false,
             path: Vec::new(),
             group: 0,
             within: Vec::new(),
@@ -666,7 +727,8 @@ fn is_empty(r: Rect) -> bool {
     !(r.width() > 0.0 && r.height() > 0.0)
 }
 
-/// Whether nothing of `n` is seen beyond its root `frame`, where there is nothing behind it.
-pub(crate) fn ends_within(frame: &SceneNode, n: &SceneNode) -> bool {
-    frame.clip || cull::Shape::of(frame).holds(geometry::rect(&n.bounds))
+/// Whether nothing of a box that is `seen` in its root `frame` is seen beyond that, where there is nothing
+/// behind it.
+pub(crate) fn ends_within(frame: &SceneNode, seen: Rect) -> bool {
+    frame.clip || cull::Shape::of(frame).holds(seen)
 }

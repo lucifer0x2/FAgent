@@ -15,5 +15,6 @@ mod soft;
 mod support;
 mod text;
 mod textures;
+mod turns;
 mod typeset;
 mod vectors;

@@ -103,10 +103,16 @@ impl Encoder<'_> {
         // There is nothing behind it beyond the root frame. One that clips has cut it already.
         let root = item.path[0];
         let frame = &self.nodes[root];
-        let cut = !ends_within(frame, n);
+        let cut = !ends_within(frame, item.outward(geometry::rect(&n.bounds)));
         if cut {
             let lookup = self.prepared.cached(root, frame);
+            if let Some(turn) = item.turn {
+                p.set_transform(self.camera * turn.inverse());
+            }
             p.push_clip_path(lookup.get().path());
+            if item.turn.is_some() {
+                p.set_transform(self.camera);
+            }
         }
         let (paint, at) = picture.paint(alpha, self.target());
         p.set_paint(paint);
@@ -119,11 +125,16 @@ impl Encoder<'_> {
         item.filled
     }
 
-    /// Draws what the picture of `item` is made from, with the encoder's camera.
+    /// Draws what the picture of `item` is made from, with the encoder's camera: that is for the space of its
+    /// node, but for the root frame when it is of what is behind that.
     pub(crate) fn picture_of<P: Painter>(&mut self, p: &mut P, item: &Item) {
         p.set_transform(self.camera);
         self.tile = item.tile;
         if item.recipe.is_backdrop() {
+            if !self.prepared.turns.is_empty() {
+                let way = self.prepared.way(&item.path[..=item.group + 1]);
+                self.look(p, self.camera * way);
+            }
             self.behind(p, &item.path[item.group..], item.group);
             return;
         }
@@ -154,6 +165,29 @@ impl Encoder<'_> {
         p.pop_layer();
     }
 
+    /// [`Encoder::behind`] for a node that may be turned itself, from the space of its parent.
+    fn behind_in<P: Painter>(&mut self, p: &mut P, path: &[usize], depth: usize) {
+        let [i, next, ..] = *path else {
+            return;
+        };
+        // What is seen through a mask is beside it.
+        let turn = self.turn(i).filter(|_| !self.prepared.masks(i, next));
+        let Some(turn) = turn else {
+            self.behind(p, path, depth);
+            return;
+        };
+        let is_group = self.prepared.blends.needs_group(i, self.detail());
+        self.cut_whole(p, i, |e, p| {
+            if is_group {
+                p.push_opacity_layer(1.0);
+            }
+            e.moved(p, turn, |e, p| e.behind(p, path, depth));
+            if is_group {
+                p.pop_layer();
+            }
+        });
+    }
+
     /// Everything that the first node of `path`, the next ones and what is in them paint before
     /// they come to the last one.
     fn behind<P: Painter>(&mut self, p: &mut P, path: &[usize], depth: usize) {
@@ -166,7 +200,7 @@ impl Encoder<'_> {
             for k in prepared.before(i, next) {
                 self.draw(p, k, 1.0, depth + 1);
             }
-            self.behind(p, &path[1..], depth + 1);
+            self.behind_in(p, &path[1..], depth + 1);
             return;
         }
         let n = &nodes[i];
@@ -183,7 +217,7 @@ impl Encoder<'_> {
             for k in prepared.before(i, next) {
                 e.draw(p, k, 1.0, depth + 1);
             }
-            e.behind(p, &path[1..], depth + 1);
+            e.behind_in(p, &path[1..], depth + 1);
         };
         if clips && prepared.blends.seals(i, self.detail()) {
             self.outer_shadows(p, i, c, 1.0);

@@ -22,6 +22,7 @@ mod blended;
 mod cuts;
 mod group;
 mod masked;
+mod turn;
 use cuts::Clip;
 pub(crate) use group::is_one;
 use group::Group;
@@ -187,7 +188,9 @@ pub fn encode_nodes<P: Painter>(
     debug_assert!(!(options.direct && options.device_baselines));
     if let (Some(scale), Some(view)) = (options.screen(device_scale), options.viewport) {
         // Extents are those of the scene: also draw a text that only its move brings into view.
-        options.viewport = Some(view.inflate(0.0, text::FARTHEST * scale));
+        let far = text::FARTHEST * scale;
+        let aside = if prepared.turns.is_empty() { 0.0 } else { far };
+        options.viewport = Some(view.inflate(aside, far));
     }
     let plan = options.direct.then(|| {
         let band = Band::of(&options, device_scale);
@@ -330,7 +333,7 @@ impl Encoder<'_> {
         let c = lookup.get();
         match Group::of(self, i, c, a) {
             Some(group) => self.grouped(p, i, c, group, depth),
-            None => self.contents(p, i, c, a, depth),
+            None => self.in_place(p, i, |e, p| e.contents(p, i, c, a, depth)),
         }
     }
 
@@ -401,6 +404,7 @@ impl Encoder<'_> {
         }
     }
 
+    /// Node `i` with all that is in it, in its own space.
     fn contents<P: Painter>(
         &mut self,
         p: &mut P,
@@ -409,9 +413,13 @@ impl Encoder<'_> {
         alpha: f32,
         depth: usize,
     ) {
-        if self.with_layer_effect(p, i, alpha) {
-            return;
+        if !self.with_layer_effect(p, i, alpha) {
+            self.in_places(p, i, |e, p| e.once(p, i, c, alpha, depth));
         }
+    }
+
+    /// The same in one of the places it is in, without its layer effect.
+    fn once<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32, depth: usize) {
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
         if prepared.blends.seals(i, self.detail()) {

@@ -74,6 +74,18 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if let Some(mask) = p.mask.as_ref().filter(|mask| !mask.is_none()) {
             mask.check()?;
         }
+        let turn = p.rotate.unwrap_or(0.0);
+        if !turn.is_finite() || turn.abs() > MAX_TURN {
+            return Err(err("Invalid rotation"));
+        }
+        if let Some(repeat) = p.repeat.as_ref().and_then(|repeat| repeat.0.as_ref())
+            && (!repeat.valid() || !["frame", "group"].contains(&n.kind.as_str()))
+        {
+            return Err(err("Invalid repeat"));
+        }
+        if n.kind == "page" && (p.rotate.is_some() || p.flip.is_some()) {
+            return Err(err("A page is not turned"));
+        }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {
             match d {
@@ -131,6 +143,13 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         {
             return Err(err("Crop must be a normalized source rectangle"));
         }
+    }
+    let repeats = input.nodes.iter().map(|n| {
+        let repeat = n.props.repeat.as_ref().and_then(|repeat| repeat.0.as_ref());
+        (n.id.as_str(), n.parent_id.as_deref(), repeat)
+    });
+    if copied_nodes(repeats) > MAX_COPIED_NODES {
+        return Err(err("Repeats paint too many nodes"));
     }
     if ids
         .get(&input.frame_id)

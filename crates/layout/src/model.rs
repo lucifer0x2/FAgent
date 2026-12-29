@@ -11,6 +11,7 @@ mod paint;
 mod shadow;
 mod stroke;
 mod text;
+mod turn;
 mod vector;
 pub use adjust::{Adjust, Curves, STEPS as ADJUST_STEPS, image_key, image_of};
 pub use blend::BlendMode;
@@ -35,6 +36,10 @@ pub use stroke::{
 pub use text::{
     MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
     Tags, TextLine, valid_tag,
+};
+pub use turn::{
+    Flip, MAX_COPIED_NODES, MAX_REPEATS, MAX_STEP, MAX_TURN, Repeat, RepeatProp, copied_nodes,
+    is_whole_turn, turned,
 };
 pub use vector::{
     FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap,
@@ -157,6 +162,14 @@ pub struct Props {
     pub mask: Option<Paint>,
     #[serde(default, skip_serializing_if = "IsMask::is_none")]
     pub is_mask: Option<IsMask>,
+    /// Degrees clockwise. 0 is as good as none, and so are the others of a node that is as it was, also
+    /// for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_zero")]
+    pub rotate: Option<f32>,
+    #[serde(default, skip_serializing_if = "turn::no_flip")]
+    pub flip: Option<Flip>,
+    #[serde(default, skip_serializing_if = "RepeatProp::is_none")]
+    pub repeat: Option<RepeatProp>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeProp>,
@@ -270,6 +283,18 @@ pub struct SceneNode {
     /// (Vello, SVG and the HTML preview). Omitted on the root, which has no siblings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_mask: Option<MaskKind>,
+    /// Degrees clockwise about the middle of the box, paint only: `bounds`, here and in everything below,
+    /// are those of the upright node ([`SceneNode::turn`]; Vello, SVG and the HTML preview). Omitted when 0
+    /// and on the root, which is never turned.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: f32,
+    /// Before that it is mirrored. Omitted like `rotate`.
+    #[serde(default, skip_serializing_if = "Flip::is_none")]
+    pub flip: Flip,
+    /// The node with everything in it is painted several times, under its `rotate`, `mask`, effects and
+    /// opacity (Vello, SVG and the HTML preview). Omitted when once and on the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Box<Repeat>>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,

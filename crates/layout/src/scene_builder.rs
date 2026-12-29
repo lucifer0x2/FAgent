@@ -164,6 +164,15 @@ pub(crate) fn build(
                 .is_mask
                 .filter(|_| idx != root_idx)
                 .and_then(|mask| mask.0),
+            // An export has a node as its root upright and once.
+            rotate: (p.rotate)
+                .filter(|degrees| idx != root_idx && !is_whole_turn(*degrees))
+                .unwrap_or(0.0),
+            flip: p.flip.filter(|_| idx != root_idx).unwrap_or_default(),
+            repeat: (p.repeat.as_ref())
+                .filter(|_| idx != root_idx)
+                .and_then(|repeat| repeat.0.clone())
+                .map(Box::new),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,

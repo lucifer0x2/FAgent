@@ -260,7 +260,13 @@ fn size(zoom: f64) -> (u16, u16) {
 
 /// `part` (px of the scene) of `pixels` blurred by definition, in premultiplied parts of 255; the
 /// rest is empty. What is beyond the edges is mirrored there, or nothing.
-fn gaussian(pixels: &Pixels, radius: f64, zoom: f64, mirrored: bool, part: [f64; 4]) -> Blurred {
+pub fn gaussian(
+    pixels: &Pixels,
+    radius: f64,
+    zoom: f64,
+    mirrored: bool,
+    part: [f64; 4],
+) -> Blurred {
     let sigma = radius * zoom;
     let reach = (3.5 * sigma).ceil() as i64;
     let weight = |d: i64| (-(d as f64).powi(2) / (2.0 * sigma * sigma)).exp();
@@ -303,7 +309,7 @@ fn gaussian(pixels: &Pixels, radius: f64, zoom: f64, mirrored: bool, part: [f64;
     all
 }
 
-type Blurred = Vec<[f64; 4]>;
+pub type Blurred = Vec<[f64; 4]>;
 
 /// `over`, premultiplied, on `under`.
 fn put(over: [f64; 4], under: [f64; 4]) -> [f64; 4] {

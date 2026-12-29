@@ -5,6 +5,7 @@ use crate::geometry;
 use crate::mask::{self, Masks, Whole};
 use crate::prepared::Prepared;
 use crate::shadow;
+use crate::turns::Turns;
 use crate::vector::Vectors;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect, Vec2};
@@ -56,19 +57,27 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
     shadowed.map_or(r, |area| r.union(area))
 }
 
-/// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents. That of a mask
+/// Who is in whom, and where that is seen.
+#[derive(Clone, Copy)]
+pub(crate) struct Tree<'a> {
+    pub children: &'a [Vec<usize>],
+    pub roots: &'a [usize],
+    pub turns: &'a Turns,
+}
+
+/// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents. That of a turned
+/// node is the box around it in its parent, in the space of that ([`crate::turns`]). That of a mask
 /// is of all the siblings that are seen through it ([`crate::mask`]), as far as they are; `masks`, which
 /// has them, gets to know what the masks and the masked ones are without that.
 pub(crate) fn extents(
     nodes: &[SceneNode],
-    children: &[Vec<usize>],
-    roots: &[usize],
+    tree: Tree<'_>,
     vectors: &Vectors,
     masks: &mut Masks,
 ) -> Vec<Rect> {
     let mut found = Vec::new();
     let own = |i: usize| own(&nodes[i], vectors.ink(i));
-    let extents = subtree_extents(nodes, children, roots, masks, own, |i, whole| {
+    let extents = subtree_extents(nodes, tree, masks, own, |i, whole| {
         found.push((i, whole));
     });
     found
@@ -96,18 +105,26 @@ pub(crate) fn extents_with_labels(
         let label = crate::image::placeholder_box(n).filter(|_| missing(n));
         label.map_or(r, |label| r.union(label))
     };
-    let (children, roots) = (&prepared.children, &prepared.roots);
-    subtree_extents(nodes, children, roots, &prepared.masks, own, |_, _| {})
+    let tree = Tree {
+        children: &prepared.children,
+        roots: &prepared.roots,
+        turns: &prepared.turns,
+    };
+    subtree_extents(nodes, tree, &prepared.masks, own, |_, _| {})
 }
 
 fn subtree_extents(
     nodes: &[SceneNode],
-    children: &[Vec<usize>],
-    roots: &[usize],
+    tree: Tree<'_>,
     masks: &Masks,
     own: impl Fn(usize) -> Rect,
     mut note: impl FnMut(usize, Whole),
 ) -> Vec<Rect> {
+    let Tree {
+        children,
+        roots,
+        turns,
+    } = tree;
     let mut out = vec![Rect::ZERO; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
     let mut stack: Vec<(usize, bool)> = roots.iter().map(|&i| (i, false)).collect();
@@ -127,10 +144,10 @@ fn subtree_extents(
                     r = r.union(child);
                 }
             }
-            let painted = crate::effects::grown(n, r);
-            let own = mask::cut(n, painted);
+            let painted = crate::effects::grown(n, turns.all(i, r));
+            let own = turns.outward(i, mask::cut(n, painted));
             out[i] = own;
-            if n.mask.is_some() {
+            if n.mask.is_some() || turns.of(i).is_some() {
                 note(i, Whole { painted, own });
             }
             if let Some(run) = masks.run(i) {
@@ -284,13 +301,13 @@ mod tests {
             node("d", Some("c"), 100.0, 10.0, false),
         ];
         let children = vec![vec![1], vec![], vec![3], vec![]];
-        let e = extents(
-            &nodes,
-            &children,
-            &[0, 2],
-            &Vectors::default(),
-            &mut Masks::default(),
-        );
+        let tree = Tree {
+            children: &children,
+            roots: &[0, 2],
+            turns: &Turns::default(),
+        };
+        let (vectors, mut masks) = Default::default();
+        let e = extents(&nodes, tree, &vectors, &mut masks);
         assert_eq!(e[0].x1, 110.0);
         assert_eq!(e[2].x1, 10.0);
         let view = Rect::new(0.0, 0.0, 50.0, 50.0);

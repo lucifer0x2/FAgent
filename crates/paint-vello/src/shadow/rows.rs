@@ -5,7 +5,7 @@
 use crate::color;
 use crate::painter::Painter;
 use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect};
-use vello_common::peniko::{Color, Gradient};
+use vello_common::peniko::{Color, Compose, Gradient};
 
 /// Cells of the grid for one standard deviation. Between two of them the blur is straight to within
 /// 1/500 of the shadow.
@@ -15,8 +15,8 @@ const ROWS: f64 = 32.0;
 /// Beyond this many standard deviations nothing is left of it.
 const REACH: f64 = 3.0;
 
-/// Paints the shadow in `color` of `shapes`, blurred by `sigma`, as far as it is in `view`. `camera`
-/// moves and scales.
+/// Paints the shadow in `color` of `shapes`, blurred by `sigma`, as far as it is in `view`. Returns the
+/// number of layers pushed.
 pub(super) fn paint<P: Painter>(
     p: &mut P,
     shapes: &[Filled],
@@ -24,32 +24,25 @@ pub(super) fn paint<P: Painter>(
     color: Color,
     camera: Affine,
     view: Option<Rect>,
-) {
+) -> usize {
     let around = |all: Rect| all.inflate(REACH * sigma, REACH * sigma);
     let Some(all) = shapes.iter().map(|s| s.area).reduce(|a, b| a.union(b)) else {
-        return;
+        return 0;
     };
     let shown = view.map_or(around(all), |view| around(all).intersect(view));
     if shown.width() <= 0.0 || shown.height() <= 0.0 {
-        return;
+        return 0;
     }
     let grid = Grid::new(shown, sigma);
     let values = grid.blurred(shapes, sigma);
 
-    // Rows of whole device pixels: their edges must not show.
-    let device = camera.transform_rect_bbox(shown);
     let scale = camera.determinant().abs().sqrt();
-    let height = (sigma * scale / ROWS).floor().max(1.0);
-    let back = camera.inverse();
-    let (top, bottom) = ((device.y0 / height).floor(), (device.y1 / height).ceil());
-    let (left, right) = (device.x0.floor(), device.x1.ceil());
+    let height = (sigma * scale / ROWS).floor();
     p.set_transform(camera);
-    for row in top as i64..bottom as i64 {
-        let y = row as f64 * height;
-        let strip = back.transform_rect_bbox(Rect::new(left, y, right, y + height));
+    let fill = |p: &mut P, strip: Rect| {
         let row = grid.row(&values, strip.center().y);
         if row.iter().all(|v| *v < 1e-3) {
-            continue;
+            return;
         }
         let last = (row.len() - 1) as f32;
         let stops = row.iter().enumerate().map(|(i, value)| {
@@ -61,8 +54,46 @@ pub(super) fn paint<P: Painter>(
         let line = Gradient::new_linear((x0, 0.0), (x1, 0.0)).with_stops(&stops[..]);
         p.set_paint(line.into());
         p.fill_rect(&strip);
+    };
+    let rows = |top: f64, bottom: f64, height: f64| {
+        let (first, end) = (
+            (top / height).floor() as i64,
+            (bottom / height).ceil() as i64,
+        );
+        (first..end).map(move |row| (row, row as f64 * height))
+    };
+    let [_, b, c, ..] = camera.as_coeffs();
+    let mut layers = 0;
+    if b == 0.0 && c == 0.0 {
+        // Of whole device pixels: their edges must not show.
+        let device = camera.transform_rect_bbox(shown);
+        let (back, height) = (camera.inverse(), height.max(1.0));
+        let (left, right) = (device.x0.floor(), device.x1.ceil());
+        for (_, y) in rows(device.y0, device.y1, height) {
+            fill(
+                p,
+                back.transform_rect_bbox(Rect::new(left, y, right, y + height)),
+            );
+        }
+    } else {
+        // Turned, their edges run through pixels, of which the rows on both sides have a part. Every other
+        // row is in the other layer, so that these add up; two rows further on it is another pixel.
+        let height = height.max(2.0) / scale;
+        layers = 3;
+        p.push_opacity_layer(1.0);
+        for half in 0..2 {
+            p.push_blend_layer(Compose::Plus.into(), 1.0);
+            let half =
+                rows(shown.y0, shown.y1, height).filter(|(row, _)| row.rem_euclid(2) == half);
+            for (_, y) in half {
+                fill(p, Rect::new(shown.x0, y, shown.x1, y + height));
+            }
+            p.pop_layer();
+        }
+        p.pop_layer();
     }
     p.set_paint(color::solid_color(Some(color), 1.0).unwrap_or(color).into());
+    layers
 }
 
 /// Something that is filled, as lines, and the box around it.

@@ -20,6 +20,9 @@
 //! applied last.
 //! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
 //!
+//! A turned node has the box around it in its parent, with as much less color as that is larger, and a
+//! repeated one the box around all its places ([`crate::turns`]).
+//!
 //! A `mask` counts with its mean alpha and cuts the rect. What is seen through a mask has one stand-in, at
 //! the index of the mask ([`crate::mask`]): that of a node without a look of its own, cut in the same way.
 use crate::color;
@@ -30,7 +33,7 @@ use crate::vector::Vector;
 use crate::{cull, stroke};
 use fagent_layout::{luminance, MaskKind, SceneNode};
 use std::collections::{HashMap, HashSet};
-use vello_common::kurbo::Rect;
+use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Color;
 
 /// Which color a stand-in is drawn with (the own-fill variant is for comparisons).
@@ -293,6 +296,7 @@ pub(crate) fn build<'a>(
                 continue;
             }
             let opacity = n.opacity.clamp(0.0, 1.0) * through;
+            let (r, p) = placed(prepared, i, mask.is_some().then_some(b), (r, p));
             colors[i] = p.map(|v| v * opacity);
             rects[i] = Some(r);
         } else if !seen[i] {
@@ -326,6 +330,30 @@ pub(crate) fn build<'a>(
         clip_free,
     };
     (stand_ins, means)
+}
+
+/// The stand-in `(r, color)` of node `i` in its own space, in all the places it has there and then in its
+/// parent. Its `mask` ends at the box `within`.
+fn placed(
+    prepared: &Prepared,
+    i: usize,
+    within: Option<Rect>,
+    (r, color): (Rect, Premul),
+) -> (Rect, Premul) {
+    let turns = &prepared.turns;
+    if !turns.is_one(i) {
+        return (r, color);
+    }
+    let (mut around, mut p) = (turns.all(i, r), color);
+    if let Some(places) = turns.places(i) {
+        around = within.map_or(around, |within| around.intersect(within));
+        let seen = |at: &Affine| area(at.transform_rect_bbox(r).intersect(around));
+        let parts = places.iter().map(|at| (seen(at).min(area(r)), color));
+        p = children(parts, area(around));
+    }
+    let outside = turns.outward(i, around);
+    let share = area(around) / area(outside);
+    (outside, p.map(|v| v * share as f32))
 }
 
 /// The node's own paint before its children: box fill, then greek bars or the image

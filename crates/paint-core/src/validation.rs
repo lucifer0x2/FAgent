@@ -1,8 +1,9 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine, MAX_AXES, MAX_FEATURES,
-    MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES, MAX_TEXT_SHADOWS, RENDERER_VERSION, SCENE_VERSION,
+    copied_nodes, valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine, MAX_AXES,
+    MAX_COPIED_NODES, MAX_FEATURES, MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES, MAX_TEXT_SHADOWS,
+    MAX_TURN, RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -115,6 +116,11 @@ pub fn validate(
     }
     if text_bytes > 3 * 1024 * 1024 {
         return Err(RenderError::scene("Scene text budget exceeded"));
+    }
+    let repeats = s.nodes.iter();
+    let repeats = repeats.map(|n| (n.id.as_str(), n.parent_id.as_deref(), n.repeat.as_deref()));
+    if copied_nodes(repeats) > MAX_COPIED_NODES {
+        return Err(RenderError::scene("Scene repeat budget exceeded"));
     }
     Ok((w as u32, h as u32))
 }
@@ -280,6 +286,10 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         color::rgba8(&s.color)?;
     }
     if !valid_effects(&n.effects, &n.kind) {
+        return Err(invalid());
+    }
+    let turns = n.rotate.is_finite() && n.rotate.abs() <= MAX_TURN;
+    if !turns || n.repeat.as_ref().is_some_and(|repeat| !repeat.valid()) {
         return Err(invalid());
     }
     n.mask.as_deref().map_or(Ok(()), paint::check)?;
