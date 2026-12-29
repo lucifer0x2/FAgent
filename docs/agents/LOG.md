@@ -54,9 +54,9 @@ Append-only. Rules for entries:
 ### Task 65 (visual effects) — 2026-12-29
 
 - Assignment (user): build the effects of `docs/research/figma-effects-list.md` on `feat/effects`; corner smoothing first, asked for by name.
-- 25 of the 32 rows are merged into the branch: paint kinds and image fills, corner smoothing, blurs, looks and setting of text, strokes, blend modes and lists, paints and shadows of vectors, dashes, made textures, masks, image adjustments, glass and growing blurs, turns and copies. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- 28 of the 32 rows are built and merged into the branch, with everything `main` had on that day: paints, strokes, shadows, blend modes, blurs, glass, masks, made textures, image adjustments, smoothed corners, turns and copies, looks and setting of text, text along a path, joined shapes and tapers. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
 - Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
-- Open: nothing was tried in a real desktop window, in Safari or in Firefox; `npm --prefix web run test:preview` fails at its last step, also on `main`.
+- Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. Nothing was tried in a real desktop window, in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
 
 ### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29
 

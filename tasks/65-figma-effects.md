@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Merged: P1 to P8, P10, P11 and P13, 25 of the 32 rows. In progress: P9 after vectors. P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Built and merged on the branch: P1 to P11 and P13, 28 of the 32 rows. P12 (rows 22, 25, 26, 28) waits for the owner; part 7 has the advice. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -717,4 +717,7 @@ glass on a box; as value, token (lengths and plain numbers), state, override and
 - **Layers end where their contents do.** On `vello_cpu` a layer that a mask or a blend mode works on costs as much as the picture is large, unless it has an end. An export of 200 cards of 170 × 190 px at 3840 × 2160 took, before
   and after they have one (`Encoder::around`), with a `mask` 1,592 and 29 ms, behind a sibling 1,397 and 22, with `multiply` 347 and 29, `hue` 824 and 57, a shadow that blends 494 and 112; plain cards take 17.
 - **Checked.** Joined shapes, tapers and words on a path as masks by alpha and by luminance, over patterns, meshes and textures: as content × mask computed apart. The same, glass and growing blurs, turned by a quarter, a half and
-  mirrored, in the middle and over two edges of the frame: at most 6/255 from the upright picture. 574 random designs with every look of all packages at once, `direct` against layered.
+  mirrored, in the middle and over two edges of the frame: at most 6/255 from the upright picture. 574 random designs with every look of all packages at once, `direct` against layered: at most 4/255.
+- **Against `main`** (`paint_bench`, 5 runs, the better of two rounds in turns, M3 Pro): a board of older looks has the same pictures to the byte and is drawn and exported in the same time (+ 0.0 to 0.2 %). What is done once
+  before that takes a little longer: frame keys 30.8 instead of 28.8 ms, all frames computed 158 instead of 154, the calls of a whole board at Fit 5.4 instead of 5.1.
+- **Bytes.** Engine WASM (brotli q11) 1,376,264 B at the start of the task, 1,621,384 now, + 245 KB for everything; raw 7,422,952 B. Scene module 788,903 B. No cap was raised; `shape.md` and `type.md` are new documents.

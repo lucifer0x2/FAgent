@@ -129,7 +129,7 @@ fn instance_gradient_overrides_resolve_per_theme_and_bundle_roundtrips_paint() {
         assert_eq!(focus("one"), json!([{"y":8,"color":ink}]));
         assert_eq!(focus("one/chip"), json!([{"spread":2,"color":ink}]));
     }
-    let bad = json!({"componentId":"master","overrides":{"chip":{"fill":{"type":"mesh","stops":[[0,"#fff"],[1,"#000"]]}}}});
+    let bad = json!({"componentId":"master","overrides":{"chip":{"fill":{"type":"angular","stops":[[0,"#fff"],[1,"#000"]]}}}});
     let e = p
         .apply_batch(request(
             &p,
