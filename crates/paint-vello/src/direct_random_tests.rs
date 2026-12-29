@@ -948,7 +948,9 @@ fn bend(nodes: &mut [Value], seed: u64) {
     for node in nodes {
         if node["kind"] == "text" && rng.chance(0.6) {
             let side = |key: &str| node["bounds"][key].as_f64().unwrap();
-            let (w, h) = (side("width"), side("height"));
+            // Some go far out of their box.
+            let far = pick(&mut rng, &[1.0, 1.0, 3.0]);
+            let (w, h) = (far * side("width"), far * side("height"));
             let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
                 0 => (
                     format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),

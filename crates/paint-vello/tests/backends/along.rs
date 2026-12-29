@@ -231,6 +231,51 @@ fn a_curve_takes_every_look() {
     }
 }
 
+/// A path may have nothing in common with the box of its text.
+#[test]
+fn a_text_far_from_its_box_is_seen_and_cut_where_it_is() {
+    let path = along(
+        "M120 40C230 40 230 160 90 150",
+        4.0,
+        [90.0, 40.0, 113.0, 112.0],
+    );
+    // Nor with the place of its line without a path.
+    let look =
+        json!({"bounds":{"x":20,"y":20,"width":40,"height":20},"textPath":path,"parentId":"f"});
+    let mut words = text("Far, far away", 20.0, look);
+    words["lines"][0]["y"] = json!(15);
+    let bounds = [10.0, 10.0, 230.5, 140.5];
+    let frame = node(
+        "f",
+        None,
+        "frame",
+        bounds,
+        json!({"fill":"#ffffff","clip":true}),
+    );
+    let mut all = sheet(vec![frame, words], 1.0);
+    let whole = both("along-far", &all, SIZE, PARITY);
+    let inked = |of: &Pixels, x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
+        pixels(of)
+            .filter(|((a, b), p)| x.contains(a) && y.contains(b) && *p != WHITE)
+            .count()
+    };
+    assert!(inked(&whole, 200..240, 40..150) > 500);
+    assert_eq!(
+        inked(&whole, 241..300, 0..200) + inked(&whole, 0..300, 151..200),
+        0
+    );
+    all.options.direct = true;
+    let direct = cpu(&all, SIZE);
+    let apart = whole.apart(&direct);
+    assert!(apart.most <= 4, "{apart:?}");
+    all.options.viewport = Some(Rect::new(200.0, 40.0, 240.0, 150.0));
+    let seen = cpu(&all, SIZE);
+    assert_eq!(
+        inked(&seen, 200..240, 40..150),
+        inked(&direct, 200..240, 40..150)
+    );
+}
+
 /// The same words are kept once for each path, offset and width around them.
 #[test]
 fn the_same_words_go_along_many_paths() {

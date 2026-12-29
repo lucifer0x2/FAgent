@@ -161,3 +161,37 @@ pub(crate) fn band(n: &SceneNode, path: &TextPath, height: f64) -> Option<BezPat
     band.close_path();
     Some(band)
 }
+
+#[cfg(all(test, feature = "cpu"))]
+mod tests {
+    use crate::direct_random_tests::resources;
+    use crate::tests::{node, scene};
+    use crate::{direct, text, Prepared};
+    use serde_json::json;
+
+    /// What is not looked at because it is far away is found without the font: no letter may be there.
+    #[test]
+    fn letters_are_where_culling_and_plans_look_for_them() {
+        let mut resources = resources();
+        for (offset, words) in [(0.0, "ẪWg—"), (100.0, "ẪWg—"), (70.0, "jJ—Ậ")] {
+            let bounds = json!({"x":10,"y":20,"width":60,"height":100});
+            let path = json!({"path":"M10 20l60 100l0 20","offset":offset,"bounds":bounds});
+            let look = json!({"fontId":"noto","fontSize":40,"lineHeight":44,"fill":"#000","textPath":path,
+                "lines":[{"text":words,"x":0,"y":30,"width":10}]});
+            let scene = scene(
+                vec![node("t", None, "text", [300.0, 300.0, 20.0, 20.0], look)],
+                600.0,
+                600.0,
+            );
+            let n = &scene.nodes[0];
+            let font = resources.fonts.get_mut("noto").unwrap();
+            let ink = text::extent(n, font);
+            assert!(ink.width() > 20.0 && ink.y0 > 280.0, "{ink:?}");
+            assert!(direct::room(n).contains_rect(ink), "{ink:?}");
+            assert!(
+                Prepared::new(&scene).extents[0].contains_rect(ink),
+                "{ink:?}"
+            );
+        }
+    }
+}
