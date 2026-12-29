@@ -3,6 +3,7 @@
 //! paint is for (`fill.stops[1]`, `fill[2].opacity`). Color-only contexts still use `resolve_value`.
 mod gradient;
 mod image;
+pub(super) mod made;
 
 use super::{scope::Resolver, values::*};
 use crate::{
@@ -89,6 +90,9 @@ impl Resolver<'_> {
                     e
                 })?;
             }
+        }
+        if let Some("noise" | "pattern" | "mesh") = value["type"].as_str() {
+            self.resolve_made(&mut resolved, field)?;
         }
         if let Some(stops) = resolved.get_mut("stops").and_then(Value::as_array_mut) {
             for (i, stop) in stops.iter_mut().enumerate() {
@@ -196,6 +200,7 @@ fn check(v: &Value, field: &str, listed: bool) -> Result<()> {
             own.map(drop).ok_or_else(|| bad(".color", message))
         }
         "image" => image::check(o, field),
+        "noise" | "pattern" | "mesh" => made::check(o, field),
         _ => gradient::check(o, field),
     }
 }

@@ -120,7 +120,7 @@ pub(crate) fn ring_path(e: &Edges) -> BezPath {
 pub(crate) enum Ink<'a> {
     Color(Option<Color>),
     /// Placed in a box.
-    Paint(Parsed<'a>, Rect, &'a Images),
+    Paint(Parsed<'a>, Rect, &'a Images<'a>),
 }
 
 impl Ink<'_> {

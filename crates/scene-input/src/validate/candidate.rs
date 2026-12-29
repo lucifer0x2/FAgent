@@ -102,6 +102,7 @@ impl Candidate {
             self.validate_animation_triggers()
         })?;
         time("validate.instances", || self.validate_instances(&themes))?;
+        time("validate.patterns", || self.validate_patterns())?;
         Ok(())
     }
     fn place(

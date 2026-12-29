@@ -10,6 +10,7 @@ mod input;
 mod native;
 mod pace;
 mod painter;
+pub(crate) mod pictures;
 mod png;
 mod prepared;
 mod queue;

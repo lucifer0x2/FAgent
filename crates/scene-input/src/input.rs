@@ -111,6 +111,7 @@ pub fn frame_input(
     });
     // A frame scene is standalone; its authored parent is outside the input.
     nodes[0].parent_id = None;
+    crate::patterns::place(&mut nodes);
     for (index, node) in nodes.iter_mut().enumerate() {
         if let Some(props) = node.props.as_object_mut() {
             let applies = index > 0 || !page_child;
@@ -177,6 +178,15 @@ pub fn asset_ids(value: &Value) -> HashSet<&str> {
             _ => {}
         }
     }
+    found
+}
+
+/// Every node that a pattern in `value` repeats: resolved props or a scene node.
+pub fn repeated_ids(value: &Value) -> HashSet<&str> {
+    let mut found = HashSet::new();
+    crate::patterns::repeated(value, &mut |id| {
+        found.insert(id);
+    });
     found
 }
 

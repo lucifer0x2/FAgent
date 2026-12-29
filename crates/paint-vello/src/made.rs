@@ -1,7 +1,8 @@
 //! Pictures that are made once, on the CPU, and then drawn as images at every zoom and by every
 //! backend: what [`crate::effects`] found that a scene needs. A blur has nothing finer than itself,
 //! so its picture is small; it takes a fraction of a millisecond, where a filter layer would take
-//! that in every frame.
+//! that in every frame. Of a picture with fine edges there are smaller ones as well, which are drawn from
+//! further away.
 //!
 //! They belong to one [`Prepared`]. A host keeps them where its backend can draw them, on its
 //! [`Shelf`], and calls [`Prepared::make`] before it draws; until a picture is there, the effect is
@@ -12,19 +13,29 @@ use crate::resources::Image;
 use fagent_layout::SceneNode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::kurbo::{Affine, Point, Rect};
 use vello_common::paint::{self, PaintType};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 use vello_common::TextureId;
 
 #[cfg(feature = "cpu")]
+mod drawn;
+#[cfg(feature = "cpu")]
 mod make;
 #[cfg(feature = "cpu")]
+mod screen;
+#[cfg(feature = "cpu")]
 mod shrink;
+#[cfg(feature = "cpu")]
+mod texture;
+#[cfg(feature = "export")]
+pub(crate) use make::square as paint_picture;
 #[cfg(feature = "cpu")]
 pub(crate) use shrink::halves;
 #[cfg(feature = "cpu")]
 pub use shrink::{shrunk, small_copy};
+#[cfg(feature = "export")]
+pub use texture::{frequency, OCTAVES};
 
 /// Where a backend keeps its pictures.
 pub trait Shelf {
@@ -86,37 +97,85 @@ impl Drop for Keep {
     }
 }
 
-/// One picture.
-pub(crate) struct Picture {
+/// One size of a picture.
+pub(crate) struct Level {
     image: Image,
     /// Its pixels, when `image` has none and other pictures show it.
     pixels: Option<Image>,
-    /// What it covers, scene px.
+    _keep: Keep,
+}
+
+/// One picture.
+pub(crate) struct Picture {
+    /// At least one, each half as large as the one before. A picture with edges as fine as pixels
+    /// would lose some of them where it is drawn smaller.
+    levels: Vec<Level>,
+    /// What it covers, scene px; for the tile of a paint, from the corner where the tiles begin.
     area: Rect,
     /// [`crate::missing::Missing::key`] of when it was made.
     missing: u64,
-    _keep: Keep,
 }
 
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (width, height) = (self.image.width, self.image.height);
-        write!(f, "Picture({width} × {height} of {:?})", self.area)
+        let image = &self.levels[0].image;
+        write!(
+            f,
+            "Picture({} × {} of {:?})",
+            image.width, image.height, self.area
+        )
     }
 }
 
+/// Where a picture is drawn.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Screen {
+    /// Device px per px.
+    pub scale: f64,
+    /// For another picture.
+    pub on_cpu: bool,
+}
+
+/// Device px that a pixel of a picture has at least, when there is a smaller one of it.
+const FINE: f64 = 0.7;
+
 impl Picture {
-    /// To paint `area` with, under the transform that maps scene px. `on_cpu` is for another
-    /// picture.
-    pub fn paint(&self, alpha: f32, on_cpu: bool) -> (PaintType, Affine) {
-        let image = self.pixels.as_ref().filter(|_| on_cpu);
-        let image = image.unwrap_or(&self.image);
-        brush(image, self.area, Extend::Pad, alpha)
+    /// To paint its area with, under the transform that maps scene px.
+    pub fn paint(&self, alpha: f32, screen: Screen) -> (PaintType, Affine) {
+        self.brush(self.area, Extend::Pad, alpha, screen)
+    }
+
+    /// To repeat it from `origin` on.
+    pub fn tiles(&self, origin: Point, alpha: f32, screen: Screen) -> (PaintType, Affine) {
+        let area = self.area + origin.to_vec2();
+        self.brush(area, Extend::Repeat, alpha, screen)
+    }
+
+    /// To stretch it over `area`.
+    pub fn over(&self, area: Rect, alpha: f32, screen: Screen) -> (PaintType, Affine) {
+        self.brush(area, Extend::Pad, alpha, screen)
+    }
+
+    fn brush(&self, area: Rect, extend: Extend, alpha: f32, screen: Screen) -> (PaintType, Affine) {
+        let is_fine =
+            |level: &&Level| area.width() * screen.scale >= FINE * f64::from(level.image.width);
+        let level = self.levels.iter().find(is_fine);
+        let level = level.unwrap_or(self.levels.last().expect("at least one"));
+        let image = level.pixels.as_ref().filter(|_| screen.on_cpu);
+        brush(image.unwrap_or(&level.image), area, extend, alpha)
+    }
+
+    /// The largest one, and what it covers.
+    #[cfg(feature = "export")]
+    pub fn whole(&self) -> (&Image, Rect) {
+        (&self.levels[0].image, self.area)
     }
 
     fn bytes(&self) -> usize {
         let of = |image: &Image| image.width as usize * image.height as usize * 4;
-        of(&self.image) + self.pixels.as_ref().map_or(0, of)
+        let levels = self.levels.iter();
+        let levels = levels.map(|level| of(&level.image) + level.pixels.as_ref().map_or(0, of));
+        levels.sum()
     }
 }
 

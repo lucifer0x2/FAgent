@@ -4,7 +4,7 @@
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
 use crate::blend::Blends;
 use crate::direct::Plans;
-use crate::effects::Effects;
+use crate::effects::{made_paints, Effects, MAX_CHAIN};
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::missing::Missing;
@@ -12,8 +12,8 @@ use crate::paint::{self, Parsed};
 use crate::resources::Resources;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
-use fagent_layout::{BlendMode, Paint, SceneNode};
-use std::collections::HashMap;
+use fagent_layout::{BlendMode, MadePaint, Paint, SceneNode};
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use vello_common::kurbo::{BezPath, Rect};
 use vello_common::peniko::Color;
@@ -42,7 +42,7 @@ pub struct Prepared {
     pub(crate) extents: Vec<Rect>,
     paints: Vec<NodePaint>,
     /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
-    /// then one color per shadow, then one per gradient stop (only with a gradient fill), then
+    /// then one color per shadow, then those of a `fill` that is no solid (one per gradient stop), then
     /// those of the `extraFills` ([`paint::colors`]), then those of the strokes' paints, of
     /// `textStroke` and of `textShadow`.
     /// `None` is a color that does not parse.
@@ -71,7 +71,7 @@ struct NodePaint {
     /// Run counts (saturating: a count that does not fit never matches its run
     /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
-    /// Gradient stops of `fill`, and all colors of what is only there sometimes ([`more`]).
+    /// Colors of a `fill` that is no solid, and all of what is only there sometimes ([`more`]).
     paints: u16,
     strokes: u8,
 }
@@ -82,29 +82,43 @@ impl NodePaint {
     }
 }
 
+/// The `fill` of a node when it is not one color.
+fn unsolid(fill: &Paint) -> impl Iterator<Item = &Paint> {
+    let fill = Some(fill).filter(|fill| !matches!(fill, Paint::Solid(_)));
+    fill.into_iter()
+}
+
+fn own(fill: &Paint) -> impl Iterator<Item = Option<Color>> + '_ {
+    unsolid(fill).flat_map(paint::colors)
+}
+
 fn counts(n: &SceneNode) -> (usize, usize, usize) {
-    let paints = n.fill.stops().len() + more(n).count();
+    let paints = own(&n.fill).count() + more(n).count();
     (n.strokes().count(), n.shadow.len(), paints)
 }
 
-/// The colors of what few nodes have: extra fills, paints of strokes, and stroke and shadows of a
-/// text.
-fn more(n: &SceneNode) -> impl Iterator<Item = Option<Color>> + '_ {
+/// What few nodes have: extra fills, paints of strokes, and the stroke of a text.
+fn more_paints(n: &SceneNode) -> impl Iterator<Item = &Paint> {
     let strokes = n.strokes().filter_map(|s| s.paint.as_deref());
     let fills = n.extra_fills.iter().map(|fill| &fill.paint);
-    let paints = (fills.chain(strokes)).chain(n.text_stroke.iter().map(|s| &s.paint));
-    let shadows = n.text_shadow.iter().map(|s| color::parse(&s.color));
-    paints.flat_map(paint::colors).chain(shadows)
+    let outline = n.text_stroke.iter().map(|s| &s.paint);
+    fills.chain(strokes).chain(outline)
 }
 
-/// Appends `n`'s run: 4 colors per stroke, the shadow colors, the gradient stop colors, then
+/// The colors of those, and of the shadows of a text.
+fn more(n: &SceneNode) -> impl Iterator<Item = Option<Color>> + '_ {
+    let shadows = n.text_shadow.iter().map(|s| color::parse(&s.color));
+    more_paints(n).flat_map(paint::colors).chain(shadows)
+}
+
+/// Appends `n`'s run: 4 colors per stroke, the shadow colors, those of a `fill` that is no solid, then
 /// [`more`].
 fn parse_run(n: &SceneNode, colors: &mut Vec<Option<Color>>) {
     for s in n.strokes() {
         colors.extend(s.color.iter().map(|c| color::parse(c)));
     }
     colors.extend(n.shadow.iter().map(|s| color::parse(&s.color)));
-    colors.extend(n.fill.stops().iter().map(|(_, c)| color::parse(c)));
+    colors.extend(own(&n.fill));
     colors.extend(more(n));
 }
 
@@ -124,7 +138,7 @@ pub(crate) struct Cached<'a> {
     pub strokes: &'a [Option<Color>],
     /// Parallel to `node.shadow`.
     pub shadows: &'a [Option<Color>],
-    /// Parallel to the gradient fill's stops; empty for a solid fill.
+    /// Those of a `fill` that is no solid, parallel to the stops of a gradient.
     pub stops: &'a [Option<Color>],
     /// Those of [`more`].
     more: &'a [Option<Color>],
@@ -142,7 +156,7 @@ impl<'a> Cached<'a> {
     ) -> Self {
         let (strokes, rest) = run.split_at(4 * strokes);
         let (shadows, rest) = rest.split_at(shadows);
-        let (stops, more) = rest.split_at(n.fill.stops().len());
+        let (stops, more) = rest.split_at(own(&n.fill).count());
         Cached {
             node: n,
             fill,
@@ -207,6 +221,29 @@ impl<'a> Cached<'a> {
     }
 }
 
+/// The mean color of a pattern, from the `means` of what patterns repeat, by ID.
+fn pattern_mean(
+    paint: &MadePaint,
+    nodes: &[SceneNode],
+    means: &HashMap<&str, Color>,
+) -> Option<Color> {
+    let MadePaint::Pattern {
+        node_id,
+        scale,
+        gap,
+        opacity,
+        ..
+    } = paint
+    else {
+        return None;
+    };
+    let (id, mean) = means.get_key_value(node_id.as_str())?;
+    let bounds = &nodes.iter().find(|n| n.id == **id)?.bounds;
+    let share = |side: f32| side * scale / (side * scale + gap);
+    let share = share(bounds.width) * share(bounds.height);
+    Some(mean.multiply_alpha(share * opacity))
+}
+
 /// `paint` with its colors, which are taken off the beginning of `rest`.
 fn split_off<'a>(paint: &'a Paint, rest: &mut &'a [Option<Color>]) -> Parsed<'a> {
     let (paint, after) = Parsed::split(paint, rest);
@@ -253,13 +290,45 @@ impl Prepared {
     /// [`Prepared::new`] for a scene's node list.
     pub fn from_nodes(nodes: &[SceneNode]) -> Self {
         let mut prepared = Self::from_nodes_without_lod(nodes);
-        prepared.lod = lod::build(nodes, &prepared);
+        prepared.find_means(nodes);
         let p = &prepared;
         let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
         prepared.groups = groups;
         prepared.effects = Effects::new(nodes, &prepared);
         prepared.blends = Blends::new(nodes, &prepared);
         prepared
+    }
+
+    /// The stand-ins, and the mean colors of patterns. Those come from the stand-ins of what they
+    /// repeat, which may have patterns itself.
+    fn find_means(&mut self, nodes: &[SceneNode]) {
+        let patterns = nodes.iter().flat_map(made_paints);
+        let repeated: HashSet<&str> = patterns.filter_map(MadePaint::node_id).collect();
+        let mut before = HashMap::new();
+        // Each round is right for patterns of one more pattern.
+        for _ in 0..=MAX_CHAIN {
+            let means;
+            (self.lod, means) = lod::build(nodes, self, &repeated);
+            if means == before {
+                return;
+            }
+            self.set_means(nodes, &|paint| pattern_mean(paint, nodes, &means));
+            before = means;
+        }
+    }
+
+    /// Puts the color of every pattern, `mean`, where its colors are.
+    fn set_means(&mut self, nodes: &[SceneNode], mean: &dyn Fn(&MadePaint) -> Option<Color>) {
+        self.vectors.set_means(mean);
+        for (n, own) in nodes.iter().zip(&self.paints) {
+            let mut at = own.at as usize + 4 * n.strokes().count() + n.shadow.len();
+            for paint in unsolid(&n.fill).chain(more_paints(n)) {
+                if let Paint::Made(made @ MadePaint::Pattern { .. }) = paint {
+                    self.colors[at] = mean(made);
+                }
+                at += paint::colors(paint).count();
+            }
+        }
     }
 
     /// Benchmarks only: [`Prepared::from_nodes`] without the level-of-detail data

@@ -48,6 +48,7 @@ impl Writer<'_> {
         let gradient = match paint {
             Paint::Solid(color) => return Ok(Some(color.clone())),
             Paint::Image(image) => return self.image_fill(out, image, b, area, units).map(Some),
+            Paint::Made(made) => return self.made_fill(out, made, b, area, units),
             Paint::Gradient(gradient) => gradient,
         };
         let stops = gradient.stops();
@@ -93,7 +94,7 @@ impl Writer<'_> {
     }
 
     /// `content`, in frame-local px, over the cell `cell` and again beside it.
-    fn pattern(
+    pub(super) fn pattern(
         &mut self,
         out: &mut String,
         cell: Bounds,

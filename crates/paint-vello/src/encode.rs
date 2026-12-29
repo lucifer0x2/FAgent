@@ -5,6 +5,7 @@ use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
 use crate::lod::{self, StandIn};
 use crate::missing::Labels;
+use crate::paint::Images;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 pub use crate::prepared::Prepared;
@@ -201,7 +202,7 @@ pub fn encode_nodes<P: Painter>(
 }
 
 /// Device px per scene px.
-fn device_scale(camera: Affine) -> f64 {
+pub(crate) fn device_scale(camera: Affine) -> f64 {
     let [a, b, c, d, _, _] = camera.as_coeffs();
     (a * d - b * c).abs().sqrt().max(1e-6)
 }
@@ -227,6 +228,8 @@ pub struct Encoder<'a> {
     cut: Vec<Clip>,
     /// The node that a picture is made of ([`crate::made`]): it is drawn without its layer effect.
     pictured: Option<usize>,
+    /// The node that a pattern repeats, when what is drawn is the picture of that or is in it.
+    tile: Option<usize>,
     /// What is drawn is a picture: others in it are taken from memory.
     pub(crate) on_cpu: bool,
 }
@@ -255,6 +258,7 @@ impl<'a> Encoder<'a> {
             labels: None,
             cut: Vec::new(),
             pictured: None,
+            tile: None,
             on_cpu: false,
         }
     }
@@ -412,7 +416,7 @@ impl Encoder<'_> {
         // Deliberately after descendants, outside this node's own clip.
         if n.strokes().next().is_some() {
             let held = self.cut_strokes(p, i, c);
-            let images = &self.resources.images;
+            let images = &Images::new(&self.resources.images, self.prepared, self.target());
             let paints = c.stroke_paints().flatten();
             self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
             self.stats.layers += stroke::paint(p, n, c, images, alpha, self.device_scale);
@@ -448,7 +452,7 @@ impl Encoder<'_> {
         let filled = self.backdrop(p, i, c, alpha);
         if n.kind != "text" && !filled {
             let b = geometry::rect(&n.bounds);
-            let images = &self.resources.images;
+            let images = &Images::new(&self.resources.images, self.prepared, self.target());
             for fill in c.fills() {
                 self.stats.placeholders += usize::from(fill.is_missing(images));
                 let brushes = fill.brushes(b, alpha, images);
@@ -463,6 +467,7 @@ impl Encoder<'_> {
     /// The text, image or vector of node `i`, over its fills.
     fn content<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
         let n = &self.nodes[i];
+        let target = self.target();
         match n.kind.as_str() {
             "text" => match n
                 .font_id
@@ -473,7 +478,7 @@ impl Encoder<'_> {
                     self.stats.greeked += text::greek(p, n, c, alpha);
                 }
                 Some(font) => {
-                    let images = &self.resources.images;
+                    let images = &Images::new(&self.resources.images, self.prepared, target);
                     let paints = std::iter::once(c.fill()).chain(c.text().0);
                     self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
                     let drawing = text::Drawing {
@@ -501,7 +506,9 @@ impl Encoder<'_> {
             },
             "vector" => {
                 if let Some(vector) = self.prepared.vectors.get(i) {
-                    let (b, images) = (geometry::rect(&n.bounds), &self.resources.images);
+                    let b = geometry::rect(&n.bounds);
+                    let images = &self.resources.images;
+                    let images = &Images::new(images, self.prepared, self.target());
                     self.stats.placeholders += usize::from(vector.is_missing(images));
                     self.stats.layers += vector.paint(p, b, alpha, self.camera, images);
                 }

@@ -6,10 +6,14 @@ use serde::Serialize;
 mod fills;
 mod gradient;
 mod image;
+mod made;
 mod written;
 pub use fills::{Fill, Fills};
 pub use gradient::{Gradient, Radius, Run, Stop};
 pub use image::{ImagePaint, PaintFit};
+pub use made::{
+    GRAIN, MAX_GAP, MAX_MESH_POINTS, MAX_NOISE_COLORS, MadePaint, MeshPoint, PatternOffset,
+};
 
 /// Most fills one node takes. Where its bottom one is not in the scene's `fill`, so many are in
 /// `extraFills`.
@@ -21,6 +25,7 @@ pub enum Paint {
     Solid(String),
     Gradient(Gradient),
     Image(ImagePaint),
+    Made(MadePaint),
 }
 impl From<&str> for Paint {
     fn from(v: &str) -> Self {
@@ -42,7 +47,7 @@ impl Paint {
     /// The stops of a gradient; none for another paint.
     pub fn stops(&self) -> &[Stop] {
         match self {
-            Self::Solid(_) | Self::Image(_) => &[],
+            Self::Solid(_) | Self::Image(_) | Self::Made(_) => &[],
             Self::Gradient(g) => g.stops(),
         }
     }
@@ -58,17 +63,18 @@ impl Paint {
             Self::Solid(s) => solid(s) || s == "transparent",
             Self::Gradient(g) => g.valid(),
             Self::Image(image) => image.valid(),
+            Self::Made(made) => made.valid(),
         };
         if valid {
             Ok(())
         } else {
             Err(err(
-                "Invalid paint; gradients require 2..16 ordered color stops, images an asset",
+                "Invalid paint; gradients require 2..16 ordered color stops, images an asset, patterns a node",
             ))
         }
     }
 }
-pub(super) fn solid(s: &str) -> bool {
+pub(crate) fn solid(s: &str) -> bool {
     s.strip_prefix('#').is_some_and(|h| {
         [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit())
     })

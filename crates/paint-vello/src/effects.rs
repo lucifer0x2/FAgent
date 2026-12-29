@@ -2,69 +2,187 @@
 //! pictures are in which: found once per [`Prepared`], in the order in which the encoder comes to
 //! draw them, so that a picture only ever needs earlier ones. [`crate::made`] makes them.
 //!
-//! An effect is a [`Recipe`]: its variant says how far around a node it reaches and how it is made.
-//! A layer effect is a picture of the node with everything in it, drawn in place of that. A
+//! A picture is a [`Recipe`]: its variant says how far around a node it reaches and how it is made.
+//! Layer effects are a picture of the node with everything in it, drawn in place of that. A
 //! backdrop effect is one of what is behind the node: of everything that its group painted before
-//! it, up to the root frame's edge and mirrored beyond it.
+//! it, up to the root frame's edge and mirrored beyond it. A paint of the kind
+//! [`fagent_layout::MadePaint`] is one of itself, which all nodes that are painted with it share.
+//!
+//! What a pattern repeats is drawn like a root frame of its own: a node in it that needs a picture
+//! may need another one there than where it is.
 use crate::blend::isolates;
+use crate::color;
 use crate::cull;
 use crate::geometry;
 use crate::lod;
 use crate::made::Pictures;
+use crate::paint::key;
 use crate::prepared::Prepared;
-use fagent_layout::{backdrops_beyond_limit, Effect, Paint, SceneNode};
+use fagent_layout::{
+    backdrops_beyond_limit, Effect, MadePaint, Paint, PatternOffset, SceneNode, MAX_DITHER_COLORS,
+};
 use std::collections::HashMap;
 use vello_common::kurbo::Rect;
+use vello_common::peniko::Color;
 
-/// Deeper nodes are not painted.
+/// Deeper nodes are not painted, in what a pattern repeats neither.
 const MAX_DEPTH: usize = 128;
 
+/// Patterns in what a pattern repeats, and in that: as deep as a commit allows.
+pub(crate) const MAX_CHAIN: usize = 8;
+
 /// How a picture is made.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Recipe {
     /// Of the node, with this standard deviation in px.
     Blur(f64),
+    /// Of the node, with other or several effects, one after the other.
+    Steps(Vec<Step>),
     /// Of what is behind it.
     BackdropBlur(f64),
+    /// Of the box of the node, to be repeated.
+    Tile(Cell),
+    /// Of nothing in the scene.
+    Drawn(MadePaint),
 }
 
-impl Recipe {
-    fn of(effect: &Effect) -> Self {
-        match *effect {
-            Effect::Blur { radius } => Self::Blur(radius.into()),
-            Effect::BackdropBlur { radius } => Self::BackdropBlur(radius.into()),
-        }
-    }
+/// One effect on a layer.
+#[derive(Clone, Debug)]
+pub(crate) enum Step {
+    Blur(f64),
+    /// Moved by noise.
+    Texture {
+        size: f64,
+        radius: f64,
+    },
+    /// The color of the dots, unless it is their own, and that between them.
+    Halftone {
+        size: f64,
+        colors: [Option<Color>; 2],
+    },
+    /// Empty for one level per channel.
+    Dither {
+        size: f64,
+        colors: Vec<Color>,
+    },
+}
 
-    pub fn is_backdrop(self) -> bool {
-        matches!(self, Self::BackdropBlur(_))
+/// How a node is repeated.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cell {
+    pub scale: f64,
+    pub gap: f64,
+    pub offset: Option<PatternOffset>,
+}
+
+impl Step {
+    fn of(effect: &Effect) -> Option<Self> {
+        let colors = |list: &[String]| -> Vec<Color> {
+            let parsed = list.iter().take(MAX_DITHER_COLORS);
+            parsed.filter_map(|c| color::parse(c)).collect()
+        };
+        Some(match effect {
+            Effect::Blur { radius } => Self::Blur((*radius).into()),
+            Effect::Texture { size, radius } => Self::Texture {
+                size: (*size).into(),
+                radius: (*radius).into(),
+            },
+            Effect::Halftone { size, colors: list } => {
+                let mut list = colors(list).into_iter();
+                Self::Halftone {
+                    size: (*size).into(),
+                    colors: [list.next(), list.next()],
+                }
+            }
+            Effect::Dither { size, colors: list } => Self::Dither {
+                size: (*size).into(),
+                colors: colors(list),
+            },
+            Effect::BackdropBlur { .. } => return None,
+        })
     }
 
     /// How far what a point shows may come from, px.
-    pub fn reach(self) -> f64 {
+    fn reach(&self) -> f64 {
         match self {
             // Less than 3 ‰ is further away.
-            Self::Blur(sigma) | Self::BackdropBlur(sigma) => 3.0 * sigma + 1.0,
+            Self::Blur(sigma) => 3.0 * sigma + 1.0,
+            Self::Texture { radius, .. } => radius + 1.0,
+            // Dots and squares have the mean color of what is there; a dot is on a turned grid.
+            Self::Halftone { size, .. } => 1.5 * size + 1.0,
+            Self::Dither { size, .. } => size + 1.0,
+        }
+    }
+
+    /// How far it paints out of the layer.
+    fn growth(&self) -> f64 {
+        match self {
+            Self::Blur(_) | Self::Texture { .. } => self.reach(),
+            Self::Halftone { .. } | Self::Dither { .. } => 0.0,
         }
     }
 }
 
-/// What node `n` paints within `r` without its layer effect, with it.
-pub(crate) fn grown(n: &SceneNode, r: Rect) -> Rect {
-    match n.layer_effect().map(Recipe::of) {
-        Some(recipe) if r.width() > 0.0 && r.height() > 0.0 => {
-            r.inflate(recipe.reach(), recipe.reach())
-        }
-        _ => r,
+impl Recipe {
+    /// Of the effects of `n` on itself.
+    fn of_layer(n: &SceneNode) -> Option<Self> {
+        // Most nodes have none.
+        n.layer_effect()?;
+        let steps: Vec<Step> = n.layer_effects().filter_map(Step::of).collect();
+        Some(match *steps {
+            [Step::Blur(sigma)] => Self::Blur(sigma),
+            _ => Self::Steps(steps),
+        })
     }
+
+    fn of_backdrop(n: &SceneNode) -> Option<Self> {
+        match n.backdrop()? {
+            Effect::BackdropBlur { radius } => Some(Self::BackdropBlur((*radius).into())),
+            _ => None,
+        }
+    }
+
+    pub fn is_backdrop(&self) -> bool {
+        matches!(self, Self::BackdropBlur(_))
+    }
+
+    /// Whether it is for a paint, which any number of nodes may have.
+    pub fn is_paint(&self) -> bool {
+        matches!(self, Self::Tile(_) | Self::Drawn(_))
+    }
+
+    /// Whether it may have edges as fine as a pixel.
+    fn is_sharp(&self) -> bool {
+        matches!(self, Self::Steps(_) | Self::Tile(_))
+    }
+
+    /// How far what a point shows may come from, px.
+    pub fn reach(&self) -> f64 {
+        match self {
+            Self::Blur(sigma) | Self::BackdropBlur(sigma) => Step::Blur(*sigma).reach(),
+            Self::Steps(steps) => steps.iter().map(Step::reach).sum(),
+            Self::Tile(_) | Self::Drawn(_) => 0.0,
+        }
+    }
+}
+
+/// What node `n` paints within `r` without its layer effects, with them.
+pub(crate) fn grown(n: &SceneNode, r: Rect) -> Rect {
+    if n.effects.is_empty() || r.width() <= 0.0 || r.height() <= 0.0 {
+        return r;
+    }
+    let steps = n.layer_effects().filter_map(Step::of);
+    let by = steps.map(|step| step.growth()).sum();
+    r.inflate(by, by)
 }
 
 /// One picture that a scene needs.
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
+    /// The one that is repeated, for a pattern.
     pub node: usize,
     pub recipe: Recipe,
-    /// Everything of it that can be seen, scene px.
+    /// Everything of it that can be seen, scene px. For a paint everything it is seen on.
     pub display: Rect,
     /// The root frame's box: a backdrop ends there.
     pub root: Rect,
@@ -79,6 +197,10 @@ pub(crate) struct Item {
     /// The fills of the node are in it, over what is behind them. Two parts that end together at
     /// the edge of a clip would need a layer for that, and a bar mostly ends where its frame does.
     pub filled: bool,
+    /// The node that a pattern repeats, when it is for something in the picture of that.
+    pub tile: Option<usize>,
+    /// The nodes that are painted with it.
+    pub users: Vec<usize>,
 }
 
 impl Item {
@@ -93,8 +215,10 @@ impl Item {
 #[derive(Debug, Default)]
 pub(crate) struct Effects {
     pub items: Vec<Item>,
-    /// By node, and whether it is that of its backdrop.
-    at: HashMap<(usize, bool), usize>,
+    /// By node, whether it is that of its backdrop, and [`Item::tile`].
+    at: HashMap<(usize, bool, Option<usize>), usize>,
+    /// By [`key`].
+    paints: HashMap<u64, usize>,
     pub made: Pictures,
 }
 
@@ -104,6 +228,7 @@ impl Clone for Effects {
         Self {
             items: self.items.clone(),
             at: self.at.clone(),
+            paints: self.paints.clone(),
             made: Pictures::default(),
         }
     }
@@ -112,45 +237,63 @@ impl Clone for Effects {
 impl Effects {
     /// For `nodes`, the list `prepared` (whose tree and extents are complete) was built from.
     pub fn new(nodes: &[SceneNode], prepared: &Prepared) -> Self {
-        if nodes.iter().all(|n| n.effects.is_empty()) {
+        let has_paint = nodes.iter().any(|n| made_paints(n).next().is_some());
+        if !has_paint && nodes.iter().all(|n| n.effects.is_empty()) {
             return Self::default();
         }
         let beyond = backdrops_beyond_limit(nodes).map(|n| n.id.as_str());
+        let index = nodes.iter().enumerate().filter(|_| has_paint);
         let mut walk = Walk {
             nodes,
             prepared,
             beyond: beyond.collect(),
+            index: index.map(|(i, n)| (n.id.as_str(), i)).collect(),
             items: Vec::new(),
+            paints: HashMap::new(),
+            repeated: HashMap::new(),
             path: Vec::new(),
+            depth: 0,
+            shown: Vec::new(),
+            open: Vec::new(),
         };
         for &root in &prepared.roots {
             let bounds = geometry::rect(&nodes[root].bounds);
-            let around = Around {
-                root: bounds,
-                clip: EVERYWHERE,
-                group: 0,
-                since: 0,
-            };
-            walk.node(root, around);
+            walk.shown.clear();
+            walk.node(root, Around::root(bounds, EVERYWHERE));
         }
-        let items = walk.items;
+        let Walk { items, paints, .. } = walk;
         let keys = items.iter().enumerate();
-        let at = keys.map(|(k, item)| ((item.node, item.recipe.is_backdrop()), k));
+        let keys = keys.filter(|(_, item)| !item.recipe.is_paint());
+        let at = keys.map(|(k, item)| ((item.node, item.recipe.is_backdrop(), item.tile), k));
         Self {
             at: at.collect(),
             items,
+            paints,
             made: Pictures::default(),
         }
     }
 
-    /// The picture for the backdrop of node `i`, or for the node itself.
-    pub fn item(&self, i: usize, backdrop: bool) -> Option<usize> {
-        self.at.get(&(i, backdrop)).copied()
+    /// The picture for the backdrop of node `i`, or for the node itself, in that of what a pattern
+    /// repeats when there is a `tile`.
+    pub fn item(&self, i: usize, backdrop: bool, tile: Option<usize>) -> Option<usize> {
+        self.at.get(&(i, backdrop, tile)).copied()
+    }
+
+    /// The picture of `paint`.
+    pub fn paint(&self, paint: &MadePaint) -> Option<usize> {
+        self.paints.get(&key(paint)).copied()
     }
 
     /// Whether the picture for the backdrop of node `i` has its fills.
     pub fn has_fills(&self, i: usize) -> bool {
-        self.item(i, true).is_some_and(|k| self.items[k].filled)
+        self.item(i, true, None)
+            .is_some_and(|k| self.items[k].filled)
+    }
+
+    /// Of the pictures that are as fine as pixels: together they take no more memory than a few
+    /// large ones do.
+    pub fn sharp(&self) -> usize {
+        self.items.iter().filter(|i| i.recipe.is_sharp()).count()
     }
 
     /// The images that are in pictures, so that their pixels are needed on the CPU as well.
@@ -164,7 +307,11 @@ impl Effects {
             }
         };
         for item in &self.items {
-            let source = item.source();
+            let source = match item.recipe {
+                Recipe::Drawn(_) => continue,
+                Recipe::Tile(_) => item.root,
+                _ => item.source(),
+            };
             let mut left = vec![item.node];
             if item.recipe.is_backdrop() {
                 // Everything before the path that leads to the node.
@@ -176,7 +323,8 @@ impl Effects {
                 }
             }
             while let Some(i) = left.pop() {
-                let shown = lod::paints(&nodes[i])
+                // What a pattern repeats need not be seen itself.
+                let shown = (lod::paints(&nodes[i]) || item.tile == Some(i))
                     && cull::visible(prepared.extents[i], Default::default(), source);
                 if shown {
                     add(&nodes[i]);
@@ -188,10 +336,14 @@ impl Effects {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        let of = |item: &Item| (item.path.capacity() + item.within.capacity()) * size_of::<usize>();
+        let of = |item: &Item| {
+            (item.path.capacity() + item.within.capacity() + item.users.capacity())
+                * size_of::<usize>()
+        };
         self.items.capacity() * size_of::<Item>()
             + self.items.iter().map(of).sum::<usize>()
-            + self.at.capacity() * size_of::<((usize, bool), usize)>()
+            + self.at.capacity() * size_of::<((usize, bool, Option<usize>), usize)>()
+            + self.paints.capacity() * size_of::<(u64, usize)>()
             + self.made.heap_bytes()
     }
 }
@@ -202,6 +354,14 @@ fn assets(n: &SceneNode) -> impl Iterator<Item = &str> {
     own.into_iter().chain(n.paint_assets())
 }
 
+/// The paints of `n` that need a picture.
+pub(crate) fn made_paints(n: &SceneNode) -> impl Iterator<Item = &MadePaint> {
+    n.paints().filter_map(|paint| match paint {
+        Paint::Made(made) => Some(made),
+        _ => None,
+    })
+}
+
 const EVERYWHERE: Rect = Rect::new(-1e9, -1e9, 1e9, 1e9);
 
 /// What is around a node.
@@ -210,10 +370,21 @@ struct Around {
     root: Rect,
     /// What can be seen of it.
     clip: Rect,
-    /// Where in `Walk::path` the group begins that it belongs to, and how many pictures there were
+    /// Where in `Walk::path` the group begins that it belongs to, and how much of `Walk::shown` was
     /// before that group.
     group: usize,
     since: usize,
+}
+
+impl Around {
+    fn root(root: Rect, clip: Rect) -> Self {
+        Self {
+            root,
+            clip,
+            group: 0,
+            since: 0,
+        }
+    }
 }
 
 struct Walk<'a> {
@@ -221,26 +392,43 @@ struct Walk<'a> {
     prepared: &'a Prepared,
     /// Nodes that do not get their backdrop effect.
     beyond: Vec<&'a str>,
+    /// By ID, where there are patterns.
+    index: HashMap<&'a str, usize>,
     items: Vec<Item>,
+    paints: HashMap<u64, usize>,
+    /// The nodes that patterns repeat, with the pictures that show in each.
+    repeated: HashMap<usize, Vec<usize>>,
     path: Vec<usize>,
+    /// Nodes that the walk is in, through patterns too: each takes some of the stack.
+    depth: usize,
+    /// The pictures drawn so far in the root frame that the walk is in, or in the node that a
+    /// pattern repeats, and where.
+    shown: Vec<(usize, Rect)>,
+    /// The nodes that patterns repeat and the walk is in, the outermost first.
+    open: Vec<usize>,
 }
 
 impl Walk<'_> {
     fn node(&mut self, i: usize, around: Around) {
-        let n = &self.nodes[i];
-        if self.path.len() > MAX_DEPTH || !lod::paints(n) {
-            return;
+        if self.depth <= MAX_DEPTH && lod::paints(&self.nodes[i]) {
+            self.painted(i, around);
         }
+    }
+
+    fn painted(&mut self, i: usize, around: Around) {
+        let n = &self.nodes[i];
         self.path.push(i);
-        let before = self.items.len();
+        self.depth += 1;
+        let before = self.shown.len();
         let mut inside = around;
-        let layer = n.layer_effect().map(Recipe::of);
+        let layer = Recipe::of_layer(n);
         let shown = self.prepared.extents[i].intersect(around.clip);
-        if let Some(recipe) = layer {
+        if let Some(recipe) = &layer {
             // Around it is cut what it leaves, not what goes into it.
             inside.clip = shown.inflate(recipe.reach(), recipe.reach());
         }
         self.backdrop(i, around.root, inside.clip, around);
+        self.paints(i, self.prepared.extents[i].intersect(inside.clip));
         if isolates(n) {
             (inside.group, inside.since) = (self.path.len() - 1, before);
         }
@@ -253,12 +441,13 @@ impl Walk<'_> {
         if let Some(recipe) = layer {
             self.push(i, recipe, shown, around.group, before, around.root);
         }
+        self.depth -= 1;
         self.path.pop();
     }
 
     fn backdrop(&mut self, i: usize, root: Rect, clip: Rect, around: Around) {
         let n = &self.nodes[i];
-        let recipe = n.backdrop().map(Recipe::of);
+        let recipe = Recipe::of_backdrop(n);
         // Behind the first node of a group there is nothing.
         let first = self.path.len() - 1 == around.group;
         let Some(recipe) = recipe.filter(|_| !first && !self.beyond.contains(&n.id.as_str()))
@@ -291,7 +480,7 @@ impl Walk<'_> {
         since: usize,
         root: Rect,
     ) -> bool {
-        if !(display.width() > 0.0 && display.height() > 0.0) {
+        if is_empty(display) {
             return false;
         }
         let mut item = Item {
@@ -304,17 +493,113 @@ impl Walk<'_> {
             within: Vec::new(),
             shown_in_another: false,
             filled: false,
+            tile: self.open.last().copied(),
+            users: Vec::new(),
         };
         let source = item.source();
-        for (k, other) in self.items.iter_mut().enumerate().skip(since) {
-            if cull::visible(other.display, Default::default(), source) {
-                other.shown_in_another = true;
+        for &(k, display) in &self.shown[since..] {
+            if cull::visible(display, Default::default(), source) && !item.within.contains(&k) {
+                self.items[k].shown_in_another = true;
                 item.within.push(k);
             }
         }
+        self.shown.push((self.items.len(), display));
         self.items.push(item);
         true
     }
+
+    /// The pictures of what node `i`, of which `shown` can be seen, is painted with.
+    fn paints(&mut self, i: usize, shown: Rect) {
+        if is_empty(shown) {
+            return;
+        }
+        for paint in made_paints(&self.nodes[i]) {
+            let known = self.paints.get(&key(paint)).copied();
+            let Some(k) = known.or_else(|| self.paint(paint)) else {
+                continue;
+            };
+            let item = &mut self.items[k];
+            item.display = match item.users.is_empty() {
+                true => shown,
+                false => item.display.union(shown),
+            };
+            item.users.push(i);
+            self.shown.push((k, shown));
+        }
+    }
+
+    /// `None` when `paint` repeats a node that has no picture: it is hidden, or needs `paint` itself.
+    fn paint(&mut self, paint: &MadePaint) -> Option<usize> {
+        let mut item = Item {
+            node: 0,
+            recipe: Recipe::Drawn(paint.clone()),
+            display: Rect::ZERO,
+            root: Rect::ZERO,
+            path: Vec::new(),
+            group: 0,
+            within: Vec::new(),
+            shown_in_another: false,
+            filled: false,
+            tile: None,
+            users: Vec::new(),
+        };
+        if let MadePaint::Pattern {
+            node_id,
+            scale,
+            gap,
+            offset,
+            ..
+        } = paint
+        {
+            let node = *self.index.get(node_id.as_str())?;
+            item.within = self.repeated(node)?;
+            item.recipe = Recipe::Tile(Cell {
+                scale: (*scale).into(),
+                gap: (*gap).into(),
+                offset: *offset,
+            });
+            (item.node, item.tile) = (node, Some(node));
+            item.root = geometry::rect(&self.nodes[node].bounds);
+        }
+        for &k in &item.within {
+            self.items[k].shown_in_another = true;
+        }
+        let k = self.items.len();
+        self.items.push(item);
+        self.paints.insert(key(paint), k);
+        Some(k)
+    }
+
+    /// Finds the pictures in node `i`, which a pattern repeats, as if it were a root frame: of what is
+    /// around it, and of its own opacity, there is nothing in its picture.
+    fn repeated(&mut self, i: usize) -> Option<Vec<usize>> {
+        if let Some(within) = self.repeated.get(&i) {
+            return Some(within.clone());
+        }
+        let bounds = geometry::rect(&self.nodes[i].bounds);
+        let deep = self.open.len() >= MAX_CHAIN || self.open.contains(&i);
+        if self.nodes[i].hidden || is_empty(bounds) || deep {
+            return None;
+        }
+        let path = std::mem::take(&mut self.path);
+        let shown = std::mem::take(&mut self.shown);
+        self.open.push(i);
+        self.painted(i, Around::root(bounds, bounds));
+        self.open.pop();
+        self.path = path;
+        let mut within: Vec<usize> = Vec::new();
+        for (k, _) in std::mem::replace(&mut self.shown, shown) {
+            if !within.contains(&k) {
+                within.push(k);
+            }
+        }
+        self.repeated.insert(i, within.clone());
+        Some(within)
+    }
+}
+
+fn is_empty(r: Rect) -> bool {
+    !(r.width() > 0.0 && r.height() > 0.0)
 }
 
 /// Whether nothing of `n` is seen beyond its root `frame`, where there is nothing behind it.

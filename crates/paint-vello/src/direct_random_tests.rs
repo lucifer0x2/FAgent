@@ -767,6 +767,61 @@ fn random_designs_with_blend_modes_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), change, false);
 }
 
+/// Gives some of the nodes paints and effects that are made textures (Task 65, P10). What patterns
+/// repeat is the first box that is not one of those around them, wherever it is.
+fn roughen(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(110_000 + seed);
+    let parents: Vec<Option<String>> = (nodes.iter())
+        .map(|n| n["parentId"].as_str().map(str::to_owned))
+        .collect();
+    let index = |id: &str| nodes.iter().position(|n| n["id"] == id);
+    let around: Vec<Vec<usize>> = (0..nodes.len())
+        .map(|i| {
+            let parent = |i: &usize| index(parents[*i].as_deref()?);
+            std::iter::successors(Some(i), parent).collect()
+        })
+        .collect();
+    let ids: Vec<Value> = nodes.iter().map(|n| n["id"].clone()).collect();
+    for i in 0..nodes.len() {
+        if rng.chance(0.2) {
+            let color = json!(FILLS[rng.next() as usize % FILLS.len()]);
+            // Of nodes before it that are not around it: no two need each other then.
+            let other = rng.next() as usize % (i + 1);
+            let free = !around[i].contains(&other) && !around[other].contains(&i);
+            let paint = match rng.next() % 4 {
+                0 => json!({"type":"noise","size":rng.range(0.5, 30.0),"density":0.4,
+                    "colors":[color, "#ffffff80"]}),
+                1 => json!({"type":"mesh","points":[[0, 0, color], [1, 0.3, "#1d4ed8"],
+                    [0.4, 1, "#ffcc0040"]]}),
+                _ if free => json!({"type":"pattern","nodeId":ids[other],"opacity":0.7,
+                    "scale":rng.range(0.1, 1.0),"gap":rng.range(0.0, 8.0),"offset":"row"}),
+                _ => json!({"type":"noise"}),
+            };
+            let n = &mut nodes[i];
+            match n["kind"].as_str() {
+                Some("text") => n["fill"] = paint,
+                Some("vector") => n["vector"]["fill"] = paint,
+                _ => n["extraFills"] = json!([paint]),
+            }
+        }
+        if rng.chance(0.1) {
+            let size = rng.range(1.0, 12.0);
+            let effect = match rng.next() % 3 {
+                0 => json!({"type":"texture","size":size,"radius":rng.range(1.0, 20.0)}),
+                1 => json!({"type":"halftone","size":size,"colors":["#13182a", "#ffffff80"]}),
+                _ => json!({"type":"dither","size":size}),
+            };
+            nodes[i]["effects"] = json!([effect]);
+        }
+    }
+}
+
+/// On the board they are drawn without layers where that looks the same, like everything else.
+#[test]
+fn random_designs_with_made_textures_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), roughen, false);
+}
+
 /// `gentle`: nothing in the designs makes more of a difference below it, as some blend modes do.
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
     let mut resources = resources();

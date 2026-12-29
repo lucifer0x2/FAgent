@@ -1,9 +1,10 @@
 //! Effects while encoding: where their pictures are drawn, and what goes into the pictures
 //! ([`crate::made`]), which is what the encoder draws up to a node, or of it.
 use super::Encoder;
+use super::Group;
 use crate::effects::{ends_within, Item};
 use crate::geometry;
-use crate::made::Picture;
+use crate::made::{Picture, Screen};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use std::sync::{Arc, OnceLock};
@@ -19,9 +20,17 @@ pub(super) enum Layer {
 }
 
 impl Encoder<'_> {
+    /// What pictures are drawn on.
+    pub(super) fn target(&self) -> Screen {
+        Screen {
+            scale: self.device_scale,
+            on_cpu: self.on_cpu,
+        }
+    }
+
     fn made(&self, i: usize, backdrop: bool) -> Option<(&Item, Option<Arc<Picture>>)> {
         let effects = &self.prepared.effects;
-        let item = effects.item(i, backdrop)?;
+        let item = effects.item(i, backdrop, self.tile)?;
         Some((&effects.items[item], effects.made.get(item)))
     }
 
@@ -48,7 +57,7 @@ impl Encoder<'_> {
             return false;
         };
         let held = self.cut(p, i, false, |_| shown);
-        let (paint, at) = picture.paint(alpha, self.on_cpu);
+        let (paint, at) = picture.paint(alpha, self.target());
         p.set_paint(paint);
         p.set_paint_transform(at);
         p.fill_rect(&shown);
@@ -81,7 +90,7 @@ impl Encoder<'_> {
             let lookup = self.prepared.cached(root, frame);
             p.push_clip_path(lookup.get().path());
         }
-        let (paint, at) = picture.paint(alpha, self.on_cpu);
+        let (paint, at) = picture.paint(alpha, self.target());
         p.set_paint(paint);
         p.set_paint_transform(at);
         p.fill_path(c.path());
@@ -95,6 +104,7 @@ impl Encoder<'_> {
     /// Draws what the picture of `item` is made from, with the encoder's camera.
     pub(crate) fn picture_of<P: Painter>(&mut self, p: &mut P, item: &Item) {
         p.set_transform(self.camera);
+        self.tile = item.tile;
         if item.recipe.is_backdrop() {
             self.behind(p, &item.path[item.group..], item.group);
             return;
@@ -104,6 +114,21 @@ impl Encoder<'_> {
         let lookup = prepared.cached(item.node, &self.nodes[item.node]);
         self.contents(p, item.node, lookup.get(), 1.0, item.path.len() - 1);
         self.pictured = None;
+    }
+
+    /// Draws node `i` as a pattern repeats it, cut at its box: without its own opacity.
+    pub(crate) fn tile_of<P: Painter>(&mut self, p: &mut P, i: usize) {
+        p.set_transform(self.camera);
+        self.tile = Some(i);
+        let prepared = self.prepared;
+        let lookup = prepared.cached(i, &self.nodes[i]);
+        let c = lookup.get();
+        p.push_clip_layer(&geometry::rect(&self.nodes[i].bounds).to_path(0.1));
+        match Group::of(self, i, c, 1.0) {
+            Some(group) => self.grouped(p, i, c, group, 0),
+            None => self.contents(p, i, c, 1.0, 0),
+        }
+        p.pop_layer();
     }
 
     /// Everything that the first node of `path`, the next ones and what is in them paint before

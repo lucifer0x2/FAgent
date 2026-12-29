@@ -44,6 +44,27 @@ pub(crate) fn halves(image: &Image) -> Vec<Image> {
     }
 }
 
+/// Premultiplied RGBA8 of half the size, its width and height. No side gets shorter than a pixel.
+pub(super) fn half(rgba: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+    if !(width.is_multiple_of(2) && height.is_multiple_of(2)) {
+        let whole = || (rgba.to_vec(), width, height);
+        return shrunk(rgba, width, height, (width.max(height) / 2).max(1)).unwrap_or_else(whole);
+    }
+    let line = width as usize * 4;
+    let mut out = Vec::with_capacity(rgba.len() / 4);
+    for two in rgba.chunks_exact(2 * line) {
+        let (above, below) = two.split_at(line);
+        let pairs = (above.as_chunks::<8>().0.iter()).zip(below.as_chunks::<8>().0);
+        for (above, below) in pairs {
+            out.extend((0..4).map(|k| {
+                let of = |two: &[u8; 8]| u16::from(two[k]) + u16::from(two[k + 4]);
+                ((of(above) + of(below) + 2) / 4) as u8
+            }));
+        }
+    }
+    (out, width / 2, height / 2)
+}
+
 /// An image averaged down so that no side is longer than `most`; `None` when it fits as it is.
 pub fn shrunk(rgba: &[u8], width: u32, height: u32, most: u32) -> Option<(Vec<u8>, u32, u32)> {
     let long = width.max(height);

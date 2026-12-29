@@ -1,6 +1,6 @@
 //! What a node is filled with: one paint, or a list of them, bottom first.
 use super::written::read;
-use super::{MAX_FILLS, Paint};
+use super::{MAX_FILLS, MadePaint, Paint};
 use crate::model::{BlendMode, LayoutError};
 use crate::util::err;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
@@ -145,12 +145,12 @@ impl Paint {
         match self {
             Self::Solid(_) => true,
             Self::Gradient(g) => g.is_plain(),
-            Self::Image(_) => false,
+            Self::Image(_) | Self::Made(_) => false,
         }
     }
 
-    /// `self` seen through `opacity`. Colors have it in their alpha, so that only an image needs a
-    /// field for it.
+    /// `self` seen through `opacity`. Colors have it in their alpha, so that only an image and a
+    /// pattern need a field for it.
     pub(super) fn faded(self, opacity: f32) -> Self {
         if opacity >= 1.0 {
             return self;
@@ -166,6 +166,15 @@ impl Paint {
             Self::Image(mut image) => {
                 image.opacity = opacity;
                 Self::Image(image)
+            }
+            Self::Made(mut made) => {
+                for color in made.colors_mut() {
+                    *color = faded(color, opacity);
+                }
+                if let MadePaint::Pattern { opacity: own, .. } = &mut made {
+                    *own = opacity;
+                }
+                Self::Made(made)
             }
         }
     }

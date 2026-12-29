@@ -3,6 +3,7 @@
 use super::Encoder;
 use crate::blend::{self, Own};
 use crate::missing::is_missing;
+use crate::paint::Images;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::{geometry, shadow};
@@ -69,12 +70,14 @@ impl Encoder<'_> {
         alpha: f32,
     ) {
         let bounds = geometry::rect(&self.nodes[i].bounds);
-        let missing = vector.is_missing(&self.resources.images);
+        let target = self.target();
+        let images = &Images::new(&self.resources.images, self.prepared, target);
+        let missing = vector.is_missing(images);
         self.stats.placeholders += usize::from(missing);
         for k in 0..vector.count() {
             let part = (vector.has_layers(), vector.ink);
             self.part(p, i, vector.mode(k), part, |e, p| {
-                let images = &e.resources.images;
+                let images = &Images::new(&e.resources.images, e.prepared, target);
                 e.stats.layers += vector.paint_piece(p, k, bounds, alpha, e.camera, images);
             });
         }
@@ -89,7 +92,7 @@ impl Encoder<'_> {
             filled = e.backdrop(p, i, c, alpha);
         });
         for fill in c.fills().filter(|fill| !filled && fill.is_visible()) {
-            let images = &self.resources.images;
+            let images = &Images::new(&self.resources.images, self.prepared, self.target());
             self.stats.placeholders += usize::from(fill.is_missing(images));
             let brushes = fill.brushes(bounds, alpha, images);
             self.part(p, i, fill.blend, (fill.has_layers(), bounds), |e, p| {
@@ -127,7 +130,7 @@ impl Encoder<'_> {
         let more = 2.0 / self.device_scale;
         let whole = bounds.inflate(more, more).to_path(0.1);
         for fill in c.fills().skip(self.prepared.blends.hidden_fills(i)) {
-            let images = &self.resources.images;
+            let images = &Images::new(&self.resources.images, self.prepared, self.target());
             self.stats.placeholders += usize::from(fill.is_missing(images));
             let brushes = fill.brushes(bounds, alpha, images);
             self.part(p, i, fill.blend, (false, bounds), |e, p| {

@@ -16,7 +16,7 @@ const SVG: &[Omission] = &[
     }),
     ("SVG_EFFECT_NOT_EXPORTED", |n| {
         let mut effects = n["effects"].as_array().into_iter().flatten();
-        effects.any(|effect| effect["type"] != "blur")
+        effects.any(|effect| effect["type"] != "blur" && effect["type"] != "texture")
     }),
 ];
 
@@ -69,6 +69,7 @@ mod tests {
             by_svg(&scene).count()
         };
         assert_eq!((effects("blur"), effects("backdrop-blur")), (0, 1));
+        assert_eq!((effects("texture"), effects("dither")), (0, 1));
         // The outline of a text is drawn, its shadow is not.
         let text = |kind: &str| json!({"nodes":[{"textStroke":{"paint":{"type":kind}}}]});
         assert_eq!(by_svg(&text("linear")).count(), 0);

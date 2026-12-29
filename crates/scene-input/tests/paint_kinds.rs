@@ -81,7 +81,7 @@ fn an_error_names_the_key_of_the_paint() {
     let crop = json!({"x":0.5,"y":0,"width":0.6,"height":1});
     for (fill, field, says) in [
         (
-            json!({"type":"mesh","stops":stops()}),
+            json!({"type":"swirl","stops":stops()}),
             "type",
             "conic, diamond, image",
         ),

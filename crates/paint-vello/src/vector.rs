@@ -7,8 +7,8 @@ use crate::lod::{self, Premul};
 use crate::paint::{self, Images, Parsed};
 use crate::painter::Painter;
 use fagent_layout::{
-    BlendMode, FillRule, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin,
-    VectorFill, VectorStroke,
+    BlendMode, FillRule, MadePaint, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap,
+    StrokeJoin, VectorFill, VectorStroke,
 };
 use fagent_vector::limits::MAX_PARTS;
 use fagent_vector::{scan, Budget, Outline, StrokeStyle, ViewBox};
@@ -75,6 +75,16 @@ impl Vectors {
 
     pub fn get(&self, i: usize) -> Option<&Vector> {
         self.by_node.get(i)?.as_deref()
+    }
+
+    /// Puts the mean color of every pattern, as `mean` has it, where its color is.
+    pub fn set_means(&mut self, mean: &dyn Fn(&MadePaint) -> Option<Color>) {
+        let paints = self.by_node.iter_mut().flatten();
+        for (paint, colors) in paints.flat_map(|vector| &mut vector.paints) {
+            if let Paint::Made(paint @ MadePaint::Pattern { .. }) = paint {
+                *colors = vec![mean(paint)];
+            }
+        }
     }
 
     /// What vector `i` covers, scene px; `None` for other nodes.

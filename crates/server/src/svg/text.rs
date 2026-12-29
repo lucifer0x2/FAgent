@@ -76,7 +76,7 @@ fn hides(fill: &Paint) -> bool {
     match fill {
         Paint::Solid(color) => opaque(color),
         Paint::Gradient(gradient) => gradient.stops().iter().all(|(_, color)| opaque(color)),
-        Paint::Image(_) => false,
+        Paint::Image(_) | Paint::Made(_) => false,
     }
 }
 

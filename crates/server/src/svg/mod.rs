@@ -9,6 +9,9 @@ mod decoration;
 mod elements;
 mod geometry;
 mod image_meta;
+mod made;
+#[cfg(test)]
+mod made_tests;
 mod markup;
 mod paint;
 mod stops;
@@ -76,12 +79,12 @@ struct Node {
 }
 
 impl Node {
-    /// The deviation of its layer blur.
-    fn blur(&self) -> Option<f64> {
-        self.effects.iter().find_map(|effect| match effect {
-            Effect::Blur { radius } if *radius > 0.0 => Some(f64::from(*radius)),
-            _ => None,
-        })
+    /// Whether it has a layer effect that is a `<filter>`.
+    fn has_filter(&self) -> bool {
+        let of = |effect: &Effect| matches!(effect, Effect::Blur { .. } | Effect::Texture { .. });
+        self.effects
+            .iter()
+            .any(|effect| effect.shows() && of(effect))
     }
 }
 
@@ -173,6 +176,8 @@ pub fn scene_to_svg(
         clips: 0,
         blends,
         open: Vec::new(),
+        by_id: nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
+        repeated: Vec::new(),
         picture,
         unit,
         has_text: false,
@@ -188,6 +193,7 @@ pub fn scene_to_svg(
 
 struct Writer<'a> {
     fonts: HashMap<&'a str, &'a Font>,
+    by_id: HashMap<&'a str, &'a Node>,
     children: HashMap<&'a str, Vec<&'a Node>>,
     images: &'a HashMap<String, Image>,
     id_attribute: bool,
@@ -195,6 +201,9 @@ struct Writer<'a> {
     blends: Blends<'a>,
     /// The IDs of the clips around what is written that have to be in each part of it.
     open: Vec<String>,
+    /// The nodes that patterns repeat and that are being written, the outermost first: a tile is without
+    /// the opacity of its node.
+    repeated: Vec<&'a str>,
     /// What the file shows.
     picture: Bounds,
     /// Units of the file for one px.
@@ -203,8 +212,8 @@ struct Writer<'a> {
     depth: usize,
 }
 
-impl Writer<'_> {
-    fn node(&mut self, out: &mut String, node: &Node, depth: usize) -> Result<()> {
+impl<'a> Writer<'a> {
+    fn node(&mut self, out: &mut String, node: &'a Node, depth: usize) -> Result<()> {
         if depth > self.depth {
             return Err(ApiError::new("SCENE_INVALID", "Scene cycle"));
         }
@@ -217,40 +226,59 @@ impl Writer<'_> {
         // text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
         // its opacity on its own elements.
         let fills = usize::from(node.fill != "transparent") + node.extra_fills.len();
-        let blur = node.blur();
-        let group = blur.is_some()
-            || node.opacity < 1.0
+        let tile = self.repeated.last() == Some(&node.id.as_str());
+        let own = if tile { 1.0 } else { node.opacity };
+        // Alone in the file a vector has its own units.
+        let at = match depth == 0 && node.vector.is_some() {
+            true => self.picture,
+            false => node.bounds,
+        };
+        let mut before = String::new();
+        let filter = self.filter(&mut before, node, at);
+        let group = filter.is_some()
+            || own < 1.0
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
                     || fills > 1
                     || self.blends.holds(node)
                     || text::self_overlaps(node));
-        let opacity = if group { 1.0 } else { node.opacity };
+        let opacity = if group { 1.0 } else { own };
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
         }
-        // Blending ends at the root, which has nothing behind it.
-        let mode = match depth {
-            0 => BlendMode::Normal,
-            _ => node.blend_mode,
+        // Blending ends at the root, which has nothing behind it, and so does that of a tile.
+        let mode = match depth == 0 || tile {
+            true => BlendMode::Normal,
+            false => node.blend_mode,
         };
         if group || !mode.is_normal() {
             // One part, whatever is in it.
             let around = std::mem::take(&mut self.open);
-            let mut content = String::new();
-            let filter = blur.map(|radius| self.blur_filter(&mut content, radius));
+            let mut content = before;
             if group {
                 content.push_str("<g");
-                if let Some(id) = &filter {
+                if let Some((_, Some([x, y]))) = &filter {
+                    let _ = write!(content, " transform=\"translate({} {})\"", num(*x), num(*y));
+                }
+                if let Some((id, _)) = &filter {
                     let _ = write!(content, " filter=\"url(#{id})\"");
                 }
-                if node.opacity < 1.0 {
-                    let _ = write!(content, " opacity=\"{}\"", num(node.opacity));
+                if own < 1.0 {
+                    let _ = write!(content, " opacity=\"{}\"", num(own));
                 }
                 content.push('>');
+                if let Some((_, Some([x, y]))) = &filter {
+                    let _ = write!(
+                        content,
+                        "<g transform=\"translate({} {})\">",
+                        num(-x),
+                        num(-y)
+                    );
+                }
             }
             self.contents(&mut content, node, children, opacity, depth)?;
             if group {
-                content.push_str("</g>");
+                let moved = matches!(filter, Some((_, Some(_))));
+                content.push_str(if moved { "</g></g>" } else { "</g>" });
             }
             self.open = around;
             self.part(out, mode, &content);
@@ -267,8 +295,8 @@ impl Writer<'_> {
     fn contents(
         &mut self,
         out: &mut String,
-        node: &Node,
-        children: Option<Vec<&Node>>,
+        node: &'a Node,
+        children: Option<Vec<&'a Node>>,
         opacity: f64,
         depth: usize,
     ) -> Result<()> {
@@ -315,25 +343,6 @@ impl Writer<'_> {
         self.open = around;
         self.part(out, BlendMode::Normal, &content);
         Ok(())
-    }
-
-    /// Writes the `<filter>` of a layer blur and returns its ID. It holds everything that can show in
-    /// the picture, and what is close enough to blur into it.
-    fn blur_filter(&mut self, out: &mut String, radius: f64) -> String {
-        self.clips += 1;
-        let id = format!("oc-blur-{}", self.clips);
-        let radius = radius * self.unit;
-        let (b, reach) = (self.picture, 3.0 * radius + self.unit);
-        let _ = write!(
-            out,
-            "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{}\"/></filter>",
-            num(b.x - reach),
-            num(b.y - reach),
-            num(b.width + 2.0 * reach),
-            num(b.height + 2.0 * reach),
-            num(radius)
-        );
-        id
     }
 
     /// Writes a `<clipPath>` with the outline of a box and returns its ID, prefixed apart from node IDs.

@@ -244,11 +244,24 @@ fn every_paint_goes_on_across_the_seams_of_bands() {
         json!({"type":"diamond","angle":33,"center":[0.4,0.55],"stops":stops}),
         json!({"type":"radial","angle":33,"radius":[70,25],"stops":stops}),
         json!({"type":"linear","from":[0.1,0.1],"to":[0.7,0.9],"stops":stops}),
+        json!({"type":"noise","size":1.3,"colors":["#ff2d55","#1d4ed880"]}),
+        json!({"type":"mesh","points":[[0,0,"#ff2d55"],[1,0.3,"#ffcc0080"],[0.4,1,"#1d4ed8"]]}),
+        json!({"type":"pattern","nodeId":"tile","scale":1.37,"gap":2.2,"offset":"column"}),
     ];
     for paint in paints {
         let mut s = scene(120.0, 300.0);
         let look = json!({"radius":14,"fill":"transparent","extraFills":[paint]});
-        s["nodes"] = json!([node("a", None, "rectangle", [7.3, 5.1, 100.0, 281.0], look)]);
+        let tile = json!({"fill":"#1d4ed8","radius":5,"opacity":0});
+        s["nodes"] = json!([
+            node("a", None, "rectangle", [7.3, 5.1, 100.0, 281.0], look),
+            node(
+                "tile",
+                Some("a"),
+                "rectangle",
+                [40.0, 40.0, 17.0, 13.0],
+                tile
+            )
+        ]);
         let s = parse(s);
         for scale in [1.0, 1.3, 2.0] {
             let o = scaled(scale);
@@ -369,6 +382,29 @@ fn effects_are_the_same_in_bands_and_in_one_pass() {
         assert_eq!(all, before + 3);
         assert!((0..all).all(|most| checks(&s, most) == (false, most + 1)));
     });
+}
+
+/// Made before the first band like those of blurs, though they are as fine as its pixels.
+#[test]
+fn made_textures_are_the_same_in_bands_and_in_one_pass() {
+    let effects = [
+        json!({"type":"texture","size":6,"radius":14}),
+        json!({"type":"halftone","size":7}),
+        json!({"type":"dither","size":3}),
+    ];
+    for effect in effects {
+        let mut v = scene(120.0, 300.0);
+        let look = json!({"fill":"#ffcc00","effects":[effect]});
+        let parts = v["nodes"].as_array_mut().unwrap();
+        parts.push(node(
+            "rough",
+            Some("bg"),
+            "rectangle",
+            [20.0, 20.0, 80.0, 250.0],
+            look,
+        ));
+        same_in_bands(std::mem::take(parts));
+    }
 }
 
 /// Paints, an outline that lets something through and soft shadows of a text whose lines leave its

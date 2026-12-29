@@ -32,7 +32,7 @@ impl<'a> Blends<'a> {
             if own || found.open.contains(id) {
                 found.holding.insert(id);
             }
-            let group = node.opacity < 1.0 || node.blur().is_some();
+            let group = node.opacity < 1.0 || node.has_filter();
             let within = found.holding.contains(id) && !group;
             // There is nothing behind the root.
             if let Some(parent) = &node.parent_id {
@@ -78,7 +78,7 @@ fn style(mode: BlendMode) -> String {
     }
 }
 
-impl Writer<'_> {
+impl<'a> Writer<'a> {
     /// Writes `content`, one part, put there by `mode` and cut by the open clips around it.
     pub(super) fn part(&self, out: &mut String, mode: BlendMode, content: &str) {
         if content.is_empty() {
@@ -117,7 +117,7 @@ impl Writer<'_> {
     pub(super) fn children(
         &mut self,
         out: &mut String,
-        children: &[&Node],
+        children: &[&'a Node],
         depth: usize,
     ) -> Result<()> {
         if self.open.is_empty() {
