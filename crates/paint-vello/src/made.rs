@@ -11,6 +11,7 @@
 use crate::prepared::Prepared;
 use crate::resources::Image;
 use fagent_layout::SceneNode;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -247,7 +248,7 @@ impl Prepared {
 
     /// The images whose pixels [`Prepared::make`] needs on the CPU ([`Resources::add_copy`]).
     /// `nodes` is the list this was built from.
-    pub fn copied_images<'a>(&self, nodes: &'a [SceneNode]) -> Vec<&'a str> {
+    pub fn copied_images<'a>(&self, nodes: &'a [SceneNode]) -> Vec<Cow<'a, str>> {
         self.effects.images(nodes, self)
     }
 

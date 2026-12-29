@@ -122,10 +122,19 @@
 .oc-node[data-oc-pictured] > :not(.oc-picture) {
   opacity: 0;
 }
-.oc-filters {
+/* The siblings seen through a mask, and an SVG for what is only referred to: a `<mask>` (`maskContent.ts`)
+ * or filters. */
+.oc-masked {
   position: absolute;
-  width: 0;
-  height: 0;
+  /* What has a `backdrop-filter` is not masked beyond the element. */
+  overflow: clip;
+  pointer-events: none;
+}
+.oc-masked > .oc-node {
+  pointer-events: auto;
+}
+.oc-defs {
+  position: absolute;
 }
 .oc-stroke {
   position: absolute;

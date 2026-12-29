@@ -1,6 +1,7 @@
 //! scene-3 recorded for Vello (Task 29 P0, Task 34 export). One encoder serves both
 //! `vello_cpu` (export, parity reference, no-GPU fallback) and `vello_gpu`
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
+mod adjust;
 mod blend;
 mod card;
 mod color;
@@ -21,6 +22,7 @@ mod image;
 mod lines;
 mod lod;
 mod made;
+mod mask;
 mod missing;
 mod outlines;
 mod paint;
@@ -34,6 +36,7 @@ mod text;
 mod typeface;
 mod vector;
 
+pub use adjust::{adjust, asset_of, image_keys};
 pub use card::{card, CardShadow};
 /// How the corners of a node's box are cut, for what is drawn along them outside of a scene.
 pub use fagent_vector::Corners;
@@ -78,6 +81,8 @@ mod lod_edge_tests;
 mod lod_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod made_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod mask_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod nesting_tests;
 #[cfg(all(test, feature = "cpu"))]

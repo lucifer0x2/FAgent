@@ -28,6 +28,7 @@ fn paints(node: &Value) -> impl Iterator<Item = &Value> {
         &node["vector"]["fill"],
         &node["vector"]["stroke"]["color"],
         &node["textStroke"]["paint"],
+        &node["mask"],
     ];
     own.into_iter().chain(extra)
 }

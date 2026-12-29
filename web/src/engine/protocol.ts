@@ -24,6 +24,8 @@ export interface EngineSummary {
   sourceSceneKey: string;
   diagnostics: unknown[];
   fonts: string[];
+  /** The images it draws. The ID of one that is adjusted has more after that of its asset
+   * (`frameLoader.ts`, `assetOf`), and the engine adjusts its pixels when it gets them. */
   assets: { id: string; hash: string; mediaType: string }[];
   /** Union of node bounds `[x, y, width, height]`, frame-local; clicks outside cannot hit. */
   hitArea: [number, number, number, number] | null;

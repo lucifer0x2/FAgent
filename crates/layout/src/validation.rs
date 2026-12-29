@@ -68,6 +68,12 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if n.kind == "page" && p.blend_mode.is_some() {
             return Err(err("A page has no blend mode"));
         }
+        if n.kind == "page" && (p.mask.is_some() || p.is_mask.is_some()) {
+            return Err(err("A page has no mask and is none"));
+        }
+        if let Some(mask) = p.mask.as_ref().filter(|mask| !mask.is_none()) {
+            mask.check()?;
+        }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {
             match d {
@@ -109,6 +115,9 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         text_bytes += p.text.as_ref().map_or(0, String::len);
         if text_bytes > 1024 * 1024 {
             return Err(err("Frame text exceeds 1 MiB budget"));
+        }
+        if p.adjust.is_some_and(|adjust| !adjust.valid()) {
+            return Err(err("Invalid image adjustment"));
         }
         if crate::scene_fit(p.fit.as_deref()).is_none() {
             return Err(err("Unsupported image fit"));

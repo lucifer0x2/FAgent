@@ -1,5 +1,5 @@
 //! A project image as a paint, placed in the box it fills.
-use crate::model::Crop;
+use crate::model::{Adjust, Crop, image_key};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]
@@ -17,6 +17,9 @@ pub struct ImagePaint {
     pub scale: f32,
     #[serde(skip_serializing_if = "is_one")]
     pub opacity: f32,
+    /// What is done to its pixels. Omitted when nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<Box<Adjust>>,
 }
 
 /// Its `type`.
@@ -59,6 +62,10 @@ fn is_one(factor: &f32) -> bool {
 }
 
 impl ImagePaint {
+    /// Its [`image_key`].
+    pub fn key(&self) -> std::borrow::Cow<'_, str> {
+        image_key(&self.asset_id, self.adjust.as_deref())
+    }
     pub fn valid(&self) -> bool {
         let tiles = self.fit == PaintFit::Tile;
         let crop = self.crop.as_ref().is_none_or(|c| {
@@ -71,6 +78,7 @@ impl ImagePaint {
         });
         !self.asset_id.is_empty()
             && crop
+            && self.adjust.as_ref().is_none_or(|adjust| adjust.valid())
             && (0.01..=100.0).contains(&self.scale)
             && (tiles || self.scale == 1.0)
             && (0.0..=1.0).contains(&self.opacity)

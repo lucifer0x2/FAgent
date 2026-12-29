@@ -539,6 +539,33 @@ fn a_list_of_fills_and_blend_modes_have_rows() {
 }
 
 #[test]
+fn the_sliders_of_an_image_that_are_moved_have_rows() {
+    let props = json!({"assetId":"photo","adjust":{"shadows":0.4,"tint":0,"exposure":-1}});
+    let document = fixture::document(json!({"nodes":[node("n", None, "image", props)]}));
+    let rows = section(&sheet(&document, "n", &default).unwrap(), "Image");
+    assert_eq!(rows, ["Asset=photo", "Exposure=-100%", "Shadows=40%"]);
+}
+
+/// What a layer is seen through, and what of it others are.
+#[test]
+fn masks_have_rows() {
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "text", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let fade = json!({"type":"linear","stops":[[0, "#000"], [1, "#0000"]]});
+    assert_eq!(
+        of(json!({"mask":fade,"isMask":true})),
+        ["Mask=Linear gradient -", "Masks siblings=By alpha"]
+    );
+    assert_eq!(
+        of(json!({"mask":"none","isMask":"luminance"})),
+        ["Mask=None -", "Masks siblings=By luminance"]
+    );
+    assert_eq!(of(json!({"isMask":false})), ["Masks siblings=Off"]);
+}
+
+#[test]
 fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
     let stops = json!([[0, "#fff"], [1, "#000"]]);
     let known = json!({"color":"#000","width":2});
@@ -704,6 +731,8 @@ fn authored(key: &str) -> Value {
         "opacity" => json!(0.5),
         "effects" => json!([{"type":"blur","radius":6}]),
         "blendMode" => json!("multiply"),
+        "mask" => json!("#00000080"),
+        "isMask" => json!("luminance"),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
         "shadow" => json!([{"y":2,"blur":4,"color":"#000"}]),

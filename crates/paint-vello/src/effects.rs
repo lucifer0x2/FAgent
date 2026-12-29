@@ -6,7 +6,8 @@
 //! Layer effects are a picture of the node with everything in it, drawn in place of that. A
 //! backdrop effect is one of what is behind the node: of everything that its group painted before
 //! it, up to the root frame's edge and mirrored beyond it. A paint of the kind
-//! [`fagent_layout::MadePaint`] is one of itself, which all nodes that are painted with it share.
+//! [`fagent_layout::MadePaint`] is one of itself, which all nodes that are painted with it share. A
+//! mask whose luminance no color can stand for ([`crate::mask`]) is a picture as well.
 //!
 //! What a pattern repeats is drawn like a root frame of its own: a node in it that needs a picture
 //! may need another one there than where it is.
@@ -21,6 +22,7 @@ use crate::prepared::Prepared;
 use fagent_layout::{
     backdrops_beyond_limit, Effect, MadePaint, Paint, PatternOffset, SceneNode, MAX_DITHER_COLORS,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use vello_common::kurbo::Rect;
 use vello_common::peniko::Color;
@@ -30,6 +32,9 @@ const MAX_DEPTH: usize = 128;
 
 /// Patterns in what a pattern repeats, and in that: as deep as a commit allows.
 pub(crate) const MAX_CHAIN: usize = 8;
+
+/// How far past the edge of a mask what is behind it goes on, px: both would thin the pixels there.
+const BEYOND_MASK: f64 = 2.0;
 
 /// How a picture is made.
 #[derive(Clone, Debug)]
@@ -44,6 +49,8 @@ pub(crate) enum Recipe {
     Tile(Cell),
     /// Of nothing in the scene.
     Drawn(MadePaint),
+    /// Of a mask: its luminance as alpha.
+    Luminance,
 }
 
 /// One effect on a layer.
@@ -153,7 +160,7 @@ impl Recipe {
 
     /// Whether it may have edges as fine as a pixel.
     fn is_sharp(&self) -> bool {
-        matches!(self, Self::Steps(_) | Self::Tile(_))
+        matches!(self, Self::Steps(_) | Self::Tile(_) | Self::Luminance)
     }
 
     /// How far what a point shows may come from, px.
@@ -161,6 +168,8 @@ impl Recipe {
         match self {
             Self::Blur(sigma) | Self::BackdropBlur(sigma) => Step::Blur(*sigma).reach(),
             Self::Steps(steps) => steps.iter().map(Step::reach).sum(),
+            // The pixels around it, which its edge is drawn with.
+            Self::Luminance => 1.0,
             Self::Tile(_) | Self::Drawn(_) => 0.0,
         }
     }
@@ -219,6 +228,8 @@ pub(crate) struct Effects {
     at: HashMap<(usize, bool, Option<usize>), usize>,
     /// By [`key`].
     paints: HashMap<u64, usize>,
+    /// Those of [`Recipe::Luminance`], by node and [`Item::tile`].
+    masks: HashMap<(usize, Option<usize>), usize>,
     pub made: Pictures,
 }
 
@@ -229,6 +240,7 @@ impl Clone for Effects {
             items: self.items.clone(),
             at: self.at.clone(),
             paints: self.paints.clone(),
+            masks: self.masks.clone(),
             made: Pictures::default(),
         }
     }
@@ -238,7 +250,8 @@ impl Effects {
     /// For `nodes`, the list `prepared` (whose tree and extents are complete) was built from.
     pub fn new(nodes: &[SceneNode], prepared: &Prepared) -> Self {
         let has_paint = nodes.iter().any(|n| made_paints(n).next().is_some());
-        if !has_paint && nodes.iter().all(|n| n.effects.is_empty()) {
+        let has_effect = nodes.iter().any(|n| !n.effects.is_empty());
+        if !has_paint && !has_effect && !prepared.masks.have_pictures() {
             return Self::default();
         }
         let beyond = backdrops_beyond_limit(nodes).map(|n| n.id.as_str());
@@ -264,9 +277,14 @@ impl Effects {
         let Walk { items, paints, .. } = walk;
         let keys = items.iter().enumerate();
         let keys = keys.filter(|(_, item)| !item.recipe.is_paint());
-        let at = keys.map(|(k, item)| ((item.node, item.recipe.is_backdrop(), item.tile), k));
+        let (masks, others): (Vec<_>, Vec<_>) =
+            keys.partition(|(_, item)| matches!(item.recipe, Recipe::Luminance));
+        let masks = masks.iter().map(|(k, item)| ((item.node, item.tile), *k));
+        let at = others.iter();
+        let at = at.map(|(k, item)| ((item.node, item.recipe.is_backdrop(), item.tile), *k));
         Self {
             at: at.collect(),
+            masks: masks.collect(),
             items,
             paints,
             made: Pictures::default(),
@@ -284,6 +302,11 @@ impl Effects {
         self.paints.get(&key(paint)).copied()
     }
 
+    /// The picture for the luminance of mask `i`, as [`Effects::item`].
+    pub fn mask(&self, i: usize, tile: Option<usize>) -> Option<usize> {
+        self.masks.get(&(i, tile)).copied()
+    }
+
     /// Whether the picture for the backdrop of node `i` has its fills.
     pub fn has_fills(&self, i: usize) -> bool {
         self.item(i, true, None)
@@ -297,10 +320,10 @@ impl Effects {
     }
 
     /// The images that are in pictures, so that their pixels are needed on the CPU as well.
-    pub fn images<'a>(&self, nodes: &'a [SceneNode], prepared: &Prepared) -> Vec<&'a str> {
-        let mut found: Vec<&str> = Vec::new();
+    pub fn images<'a>(&self, nodes: &'a [SceneNode], prepared: &Prepared) -> Vec<Cow<'a, str>> {
+        let mut found: Vec<Cow<'a, str>> = Vec::new();
         let mut add = |n: &'a SceneNode| {
-            for id in assets(n) {
+            for id in n.images() {
                 if !found.contains(&id) {
                     found.push(id);
                 }
@@ -312,23 +335,27 @@ impl Effects {
                 Recipe::Tile(_) => item.root,
                 _ => item.source(),
             };
-            let mut left = vec![item.node];
+            let mut left = Vec::new();
             if item.recipe.is_backdrop() {
                 // Everything before the path that leads to the node.
-                left.clear();
                 for pair in item.path[item.group..].windows(2) {
-                    let before = prepared.children[pair[0]].iter();
-                    left.extend(before.take_while(|&&k| k != pair[1]));
-                    add(&nodes[pair[0]]);
+                    left.extend(prepared.before(pair[0], pair[1]));
+                    if !prepared.masks(pair[0], pair[1]) {
+                        add(&nodes[pair[0]]);
+                    }
                 }
+            } else {
+                // Not what is seen through it, when it is a mask. What a pattern repeats need not be
+                // seen itself.
+                add(&nodes[item.node]);
+                left.extend(&prepared.children[item.node]);
             }
             while let Some(i) = left.pop() {
-                // What a pattern repeats need not be seen itself.
-                let shown = (lod::paints(&nodes[i]) || item.tile == Some(i))
+                let shown = lod::paints(&nodes[i])
                     && cull::visible(prepared.extents[i], Default::default(), source);
                 if shown {
                     add(&nodes[i]);
-                    left.extend(&prepared.children[i]);
+                    left.extend(prepared.below(i));
                 }
             }
         }
@@ -344,14 +371,9 @@ impl Effects {
             + self.items.iter().map(of).sum::<usize>()
             + self.at.capacity() * size_of::<((usize, bool, Option<usize>), usize)>()
             + self.paints.capacity() * size_of::<(u64, usize)>()
+            + self.masks.capacity() * size_of::<((usize, Option<usize>), usize)>()
             + self.made.heap_bytes()
     }
-}
-
-/// The images that `n` itself paints.
-fn assets(n: &SceneNode) -> impl Iterator<Item = &str> {
-    let own = n.asset_id.as_deref().filter(|_| n.kind == "image");
-    own.into_iter().chain(n.paint_assets())
 }
 
 /// The paints of `n` that need a picture.
@@ -416,19 +438,59 @@ impl Walk<'_> {
     }
 
     fn painted(&mut self, i: usize, around: Around) {
-        let n = &self.nodes[i];
         self.path.push(i);
         self.depth += 1;
+        match self.prepared.masks.run(i) {
+            Some(run) => self.masked(i, run, around),
+            None => self.itself(i, around),
+        }
+        self.depth -= 1;
+        self.path.pop();
+    }
+
+    /// What is seen through mask `i`, and then the mask, on nothing.
+    fn masked(&mut self, i: usize, run: &[usize], around: Around) {
+        let own = self.own(i);
+        let group = Around {
+            group: self.path.len() - 1,
+            since: self.shown.len(),
+            clip: around.clip.intersect(own.inflate(BEYOND_MASK, BEYOND_MASK)),
+            ..around
+        };
+        for &k in run {
+            self.node(k, group);
+        }
+        let since = self.shown.len();
+        self.itself(i, Around { since, ..group });
+        if self.prepared.masks.needs_picture(i) {
+            // Its edge is in the picture, and that of the clip is cut from all that is masked.
+            let shown = own.inflate(1.0, 1.0);
+            let shown = shown.intersect(around.clip.inflate(1.0, 1.0));
+            self.push(i, Recipe::Luminance, shown, group.group, since, around.root);
+        }
+    }
+
+    /// What is seen of all that node `i` paints itself, without what is seen through it.
+    fn own(&self, i: usize) -> Rect {
+        let whole = self.prepared.masks.whole(i);
+        whole.map_or(self.prepared.extents[i], |whole| whole.own)
+    }
+
+    /// Node `i`, the last of the path, and what is in it.
+    fn itself(&mut self, i: usize, around: Around) {
+        let n = &self.nodes[i];
         let before = self.shown.len();
         let mut inside = around;
         let layer = Recipe::of_layer(n);
-        let shown = self.prepared.extents[i].intersect(around.clip);
+        let near = self.own(i).inflate(BEYOND_MASK, BEYOND_MASK);
+        let painted = self.prepared.painted(i);
+        let shown = near.intersect(painted).intersect(around.clip);
         if let Some(recipe) = &layer {
             // Around it is cut what it leaves, not what goes into it.
             inside.clip = shown.inflate(recipe.reach(), recipe.reach());
         }
         self.backdrop(i, around.root, inside.clip, around);
-        self.paints(i, self.prepared.extents[i].intersect(inside.clip));
+        self.paints(i, painted.intersect(inside.clip));
         if isolates(n) {
             (inside.group, inside.since) = (self.path.len() - 1, before);
         }
@@ -441,8 +503,6 @@ impl Walk<'_> {
         if let Some(recipe) = layer {
             self.push(i, recipe, shown, around.group, before, around.root);
         }
-        self.depth -= 1;
-        self.path.pop();
     }
 
     fn backdrop(&mut self, i: usize, root: Rect, clip: Rect, around: Around) {
@@ -584,7 +644,11 @@ impl Walk<'_> {
         let path = std::mem::take(&mut self.path);
         let shown = std::mem::take(&mut self.shown);
         self.open.push(i);
-        self.painted(i, Around::root(bounds, bounds));
+        self.path.push(i);
+        self.depth += 1;
+        // If it is a mask, without what is seen through it.
+        self.itself(i, Around::root(bounds, bounds));
+        self.depth -= 1;
         self.open.pop();
         self.path = path;
         let mut within: Vec<usize> = Vec::new();

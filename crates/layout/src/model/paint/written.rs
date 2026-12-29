@@ -3,7 +3,7 @@
 use super::{
     Fill, Gradient, ImagePaint, MadePaint, MeshPoint, Paint, PaintFit, PatternOffset, Radius, Stop,
 };
-use crate::model::{BlendMode, Crop};
+use crate::model::{Adjust, BlendMode, Crop};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 
@@ -62,6 +62,7 @@ struct Written {
     fit: Option<PaintFit>,
     crop: Option<Crop>,
     scale: Option<f32>,
+    adjust: Option<Adjust>,
     color: Option<String>,
     opacity: Option<f32>,
     blend_mode: Option<BlendMode>,
@@ -87,6 +88,9 @@ impl Written {
                 crop: self.crop.take(),
                 scale: self.scale.take().unwrap_or(1.0),
                 opacity: 1.0,
+                adjust: (self.adjust.take())
+                    .filter(|adjust| !adjust.is_nothing())
+                    .map(Box::new),
             }),
             Kind::Noise => Paint::Made(MadePaint::Noise {
                 size: self.size.take().unwrap_or(1.0),
@@ -151,6 +155,7 @@ impl Written {
             && self.fit.is_none()
             && self.crop.is_none()
             && self.scale.is_none()
+            && self.adjust.is_none()
             && self.color.is_none()
             && self.size.is_none()
             && self.density.is_none()

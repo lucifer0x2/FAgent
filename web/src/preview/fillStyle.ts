@@ -84,6 +84,22 @@ export function backgroundDeclarations(
   };
 }
 
+/** `mask-*` for the alpha of `paint` in a box of `size`. */
+export function maskDeclarations(paint: ScenePaint, size: Size, image: FindImage): Declarations {
+  const opacity = typeof paint === "object" && paint.type === "image" ? (paint.opacity ?? 1) : 1;
+  // An image has no opacity here: it is multiplied by a color that has.
+  const layers = [layer(paint, size, image), ...(opacity < 1 ? [solid(`rgb(0 0 0/${opacity})`)] : [])];
+  const each = (key: Exclude<keyof Layer, "image">, normal: string) =>
+    layers.map((l) => l[key] ?? normal).join(",");
+  return {
+    "mask-image": layers.map((l) => l.image).join(","),
+    "mask-size": each("size", "100% 100%"),
+    "mask-position": each("position", "0px 0px"),
+    "mask-repeat": each("repeat", "no-repeat"),
+    "mask-composite": "intersect",
+  };
+}
+
 function layer(paint: ScenePaint, size: Size, image: FindImage): Layer {
   if (typeof paint === "string") return solid(paint);
   if (paint.type === "image") {

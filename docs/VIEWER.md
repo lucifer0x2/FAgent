@@ -350,7 +350,7 @@ for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it 
 with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
 a solid line in the color of the text. The scene module built for it finds no `gaps` (`skipInk`): that needs
 outlines, 78 KB of WASM (brotli) that only the engine has.
-Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`.
+Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -587,7 +587,9 @@ Task 36 item 4 (`web/src/engine/frameLoader.ts`, `fontFetches.ts`, `fontLookahea
   lookahead holds at most four running slots.
 - A frame's images are fetched and decoded concurrently; each is added once it and every earlier
   one have settled, so `missing` keeps the order of `summary.assets` and only a few decoded images
-  wait at a time.
+  wait at a time. One that is adjusted (`adjust`) is an image of its own there: its ID is that of the asset and what is
+  done to it (`assetOf`), and the engine applies that to the pixels when it gets them and drops it with the last frame
+  that has it.
 
 The route chunk (`App`/`PreviewApp`) is revealed without a Suspense fallback (Task 36 item 3,
 `web/src/app/RouteBoundary.tsx` `routeModule`): it renders the same "Loading viewer…" status while
@@ -1548,7 +1550,13 @@ as the engine draws them (`decoration.ts`), because `text-decoration` takes the 
 ink unasked. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
-images use the shared `placeImage` with crop. The 1:1 frame is scaled
+images use the shared `placeImage` with crop. A `mask` is CSS
+`mask-image`. What is seen through a sibling is in an `.oc-masked` in the place of that, as large as it can let
+through, behind an SVG `<mask>` (`masks.ts`, `maskContent.ts`): browsers draw no HTML in one, so the boxes of a mask are
+paths there, and its texts and vectors the SVGs they are anyway. It lacks inset shadows, and a stroke with a color for
+each side has the first of them. The element of the mask itself is not in the document, so neither its states nor its animations play. An adjusted
+image is the original behind an SVG filter (`adjust.ts`), one for each way that some state has it, within 2/255 of the
+board. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the server's PNG in under 1% of pixels (text
 antialiasing) on the smoke fixture.
 

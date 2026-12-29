@@ -48,10 +48,10 @@ impl<'a> Writer<'a> {
         let [_, _, width, height] = made.area;
         // Of noise its tile, of a mesh all of the box.
         let (cell, content) = match paint {
-            MadePaint::Mesh { .. } => (area, placed(&image, b, "fit", None)),
+            MadePaint::Mesh { .. } => (area, placed(&image, b, "fit", None, "")),
             _ => {
                 let tile = Bounds { width, height, ..b };
-                (tile, placed(&image, tile, "fit", None))
+                (tile, placed(&image, tile, "fit", None, ""))
             }
         };
         Ok(Some(self.pattern(out, cell, units, &content)))

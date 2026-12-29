@@ -2,8 +2,8 @@
 use crate::support::{both, cpu, node, Picture, Pixels, PARITY};
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect};
 use fagent_paint_vello::{
-    encode_nodes, small_copy, EncodeOptions, Image, Keep, PaintScene, Painter, Prepared, Resources,
-    Shelf,
+    encode_nodes, pixmap_source, small_copy, EncodeOptions, Image, Keep, PaintScene, Painter,
+    Prepared, Resources, Shelf,
 };
 use serde_json::{json, Value};
 
@@ -51,11 +51,24 @@ fn picture_of_dots() -> Photo {
     (12, 12, (0..144).flat_map(pixel).collect())
 }
 
-fn photos() -> [(&'static str, Photo); 3] {
+/// Something with alpha: rings that fade, 40 × 40.
+pub const HOLES: &str = "holes";
+
+fn picture_of_holes() -> Photo {
+    let pixel = |i: u32| {
+        let (x, y) = (f64::from(i % 40) - 19.5, f64::from(i / 40) - 19.5);
+        let alpha = 0.5 + 0.5 * (x.hypot(y) / 3.0).cos();
+        [0.9, 0.4, 0.15, 1.0].map(|v| (v * alpha * 255.0).round() as u8)
+    };
+    (40, 40, (0..1600).flat_map(pixel).collect())
+}
+
+fn photos() -> [(&'static str, Photo); 4] {
     [
         (SKY, picture_of_sky()),
         (TILES, picture_of_tiles()),
         (DOTS, picture_of_dots()),
+        (HOLES, picture_of_holes()),
     ]
 }
 
@@ -176,7 +189,7 @@ impl Shelf for Puts {
     fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
         let image = match self.images.next() {
             Some(image) => image,
-            None => small_copy(&rgba, width, height)?,
+            None => pixmap_source(rgba.clone(), width, height)?,
         };
         self.seen.push((width, height, rgba));
         Ok((image, Keep::default()))

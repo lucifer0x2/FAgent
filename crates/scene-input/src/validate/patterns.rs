@@ -200,6 +200,13 @@ impl<'a> Frame<'a> {
                 "`{named}` is the node itself or one around it: a pattern repeats another node"
             ));
         }
+        let is_mask =
+            |node: &&&Node| !matches!(node.props.get("isMask"), None | Some(Value::Bool(false)));
+        if self.by_id.get(source.as_str()).filter(is_mask).is_some() {
+            return bad(&format!(
+                "`{named}` is a mask, which is not drawn itself; a pattern repeats a node without isMask"
+            ));
+        }
         let is_component = |node: &&Node| node.props.get("component").is_some();
         if let Some(component) = self.upward(user).find(is_component) {
             let within = |node: &'a Node| self.upward(node).any(|node| node.id == component.id);

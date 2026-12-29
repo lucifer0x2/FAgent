@@ -110,11 +110,14 @@ title bar.
   whole. A list has a row for each entry with its own paint and opacity: a filled square is a fill, a
   ring a stroke. Such a row copies the path data, and its tooltip has the rest of the entry. An icon
   that is a component reads "Component", and its instances link to it inside its frame.
+- **Masks and adjusted images**: a layer that masks its siblings has a mark of its own in the layer list, a square with
+  a hole, whatever its kind. Under Layout are `Mask`, a paint like a fill, and `Masks siblings`, by alpha or by
+  luminance; under Image a row for each slider that is moved.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
-  feature. Two are not in it: `src/ui/outlines.rs` draws the outlines of Font Awesome's
-  `hand-paper` and of the `shapes` of Material Symbols, which stand for a vector in the layers and
-  the inspector. Sources and licenses: `crates/desktop/assets/icons/README.md`.
+  feature. Three are not in it: `src/ui/outlines.rs` draws the outlines of Font Awesome's
+  `hand-paper`, of the `shapes` of Material Symbols, which stand for a vector in the layers and
+  the inspector, and the one for masks. Sources and licenses: `crates/desktop/assets/icons/README.md`.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
@@ -265,7 +268,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   100 ms while more are on their way, and the board is drawn whole when they do. In between the
   model is exactly what the board shows, so a pan can add strips to it. A reload, or a connection
   that comes back, asks again for images that failed, without computing anything. Images that the
-  latest revision uses on no page are freed on the GPU; those of pages that were left stay. The
+  latest revision uses on no page are freed on the GPU; those of pages that were left stay, but for adjusted
+  ones, which go with the last frame on the board that has them. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
   `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and

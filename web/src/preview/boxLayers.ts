@@ -13,6 +13,7 @@ import type {
   SceneShadow,
 } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
+import { adjustOf, adjustUrl } from "./adjust.ts";
 import { blends, hides, modeOf, paintOf } from "./blend.ts";
 import { smoothCorners } from "./cornerShape.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
@@ -31,13 +32,15 @@ export interface BoxLayers<Layer = Declarations> {
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 
 /** What CSS makes of a corner for a shadow with this spread. */
-const spreadRadius = (r: number, by: number) => {
+export const spreadRadius = (r: number, by: number) => {
   if (!r || by <= 0) return Math.max(0, r && r + by);
   return r + by * (r < by ? 1 + (r / by - 1) ** 3 : 1);
 };
 
 const fade = (fill: SceneFill) =>
   typeof fill === "object" && fill.type === "image" ? (fill.opacity ?? 1) : 1;
+/** Whether an image needs an element for its opacity or its filter. */
+const isApart = (fill: SceneFill) => fade(fill) < 1 || !!adjustOf(fill);
 
 /** Which fills are one background, with their modes, and which need elements over that. */
 export function splitFills({ fill, extraFills = [] }: SceneNode): {
@@ -46,23 +49,28 @@ export function splitFills({ fill, extraFills = [] }: SceneNode): {
 } {
   const all: SceneFill[] = [fill || "transparent", ...extraFills];
   const shown = all.filter((one) => one !== "transparent");
-  const first = shown.findIndex((one) => blends(one) || fade(one) < 1);
+  const first = shown.findIndex((one) => blends(one) || isApart(one));
   if (first < 0) return { background: shown, over: [] };
   // The modes of a background work within it. That is the same over a fill that hides all behind.
   const solid = shown.findIndex((one) => !blends(one) && hides(paintOf(one)));
   const within = (one: SceneFill, i: number) =>
-    fade(one) === 1 && (!blends(one) || (solid >= 0 && solid < i && modeOf(one) !== "plus-lighter"));
+    !isApart(one) && (!blends(one) || (solid >= 0 && solid < i && modeOf(one) !== "plus-lighter"));
   if (shown.every(within)) return { background: shown, over: [] };
   const over: SceneFill[][] = [];
   let plain = false;
   for (const one of shown.slice(first)) {
-    const alone = blends(one) || fade(one) < 1;
+    const alone = blends(one) || isApart(one);
     if (plain && !alone) over.at(-1)!.push(one);
     else over.push([one]);
     plain = !alone;
   }
   return { background: shown.slice(0, first), over };
 }
+
+const filterOf = (fill: SceneFill) => {
+  const adjust = adjustOf(fill);
+  return adjust ? adjustUrl(adjust) : "none";
+};
 
 const outer = ({ shadow = [] }: SceneNode) => shadow.filter((s) => !s.inset);
 const inset = ({ shadow = [] }: SceneNode) => shadow.filter((s) => s.inset);
@@ -131,6 +139,7 @@ export function boxLayers(
     fills: splitFills(node).over.map((fills) => ({
       ...shown(modeOf(fills[0])),
       opacity: String(fade(fills[0])),
+      filter: filterOf(fills[0]),
       ...backgroundDeclarations(fills.map(paintOf), node.bounds, image),
     })),
     above: apart(inset(node)).map((s) => ({

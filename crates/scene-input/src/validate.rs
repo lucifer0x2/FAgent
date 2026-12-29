@@ -1,3 +1,4 @@
+mod adjust;
 mod animated_fill;
 mod animation_refs;
 mod animation_triggers;
@@ -23,6 +24,7 @@ mod layout_rule;
 mod links;
 mod look;
 mod lookup;
+mod mask;
 mod missing;
 mod navigation;
 mod node;

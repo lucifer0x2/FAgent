@@ -891,10 +891,72 @@ fn roughen(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Gives some of the nodes a mask and makes some a mask for those after them.
+pub(crate) fn mask_some(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(70_000 + seed);
+    let often = [0.05, 0.15, 0.3][rng.next() as usize % 3];
+    for node in nodes.iter_mut() {
+        if rng.chance(often) {
+            let kind = ["alpha", "alpha", "luminance"][rng.next() as usize % 3];
+            node["isMask"] = json!(kind);
+        }
+        if rng.chance(often) {
+            let color = |rng: &mut Rng| {
+                let alpha = ["", "", "00", "80", "33"][rng.next() as usize % 5];
+                format!("{}{alpha}", FILLS[rng.next() as usize % FILLS.len()])
+            };
+            let stops = json!([
+                [0, color(&mut rng)],
+                [0.6, color(&mut rng)],
+                [1, color(&mut rng)]
+            ]);
+            node["mask"] = match rng.next() % 6 {
+                0 => json!(color(&mut rng)),
+                1 => json!({"type":"image","assetId":"half","fit":"tile","scale":3}),
+                2 => json!({"type":"diamond","stops":stops}),
+                3 => json!({"type":"radial","stops":stops}),
+                _ => json!({"type":"linear","angle":90.0 * (rng.next() % 4) as f64,"stops":stops}),
+            };
+        }
+    }
+}
+
 /// On the board they are drawn without layers where that looks the same, like everything else.
 #[test]
 fn random_designs_with_made_textures_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), roughen, false);
+}
+
+#[test]
+fn random_designs_with_masks_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        mask_some(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+/// Masks over made textures, patterns of masked things, shadows of vectors in both, and what blends
+/// with any of them.
+#[test]
+fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        line(nodes, seed);
+        roughen(nodes, seed);
+        mask_some(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
+    };
+    look_the_same(&seeds(), change, false);
 }
 
 /// `gentle`: nothing in the designs makes more of a difference below it, as some blend modes do.

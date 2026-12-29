@@ -1,11 +1,12 @@
-// Blurs, made textures and blend modes in the engine (Task 65), in the pinned Chromium. Pictures are
-// made a few milliseconds per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are made
-// anew after a lost WebGPU device; a board that has them all draws nothing more. `KEEP=<folder>` writes
-// the screenshots there.
+// Blurs, made textures, blend modes, masks and adjusted images in the engine (Task 65), in the pinned Chromium. Pictures are
+// made a few milliseconds per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are
+// made anew after a lost WebGPU device; a board that has them all draws nothing more. `KEEP=<folder>` writes the
+// boards there.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodePNG } from "../../spikes/native-paint-parity/png.mjs";
+import { scenery } from "./adjust-smoke.mjs";
 import { launch, withFixture } from "./engine-support.mjs";
 
 const node = (id, kind, parentId, sortKey, props) => ({ id, kind, parentId, sortKey, props });
@@ -61,6 +62,26 @@ function screen(blurs) {
       x: 60, y: 480, width: 200, height: 70, fill: "#34c759", opacity: 0.7, blendMode: "luminosity",
     }),
     ...(blurs ? textures(sky) : []),
+    // A list that fades at both ends, a photo behind text, and one behind a frame that is a picture for
+    // its luminance; the photos in three looks, two of them of one asset at once.
+    node("fading", "frame", "frame", 44, {
+      x: 210, y: 20, width: 90, height: 150, radius: 14, fill: "#ffffff",
+      mask: { type: "linear", angle: 180, stops: [[0, "#0000"], [0.3, "#000"], [0.7, "#000"], [1, "#0000"]] },
+    }),
+    ...Array.from({ length: 5 }, (_, i) =>
+      node(`row${i}`, "rectangle", "fading", i, { x: 10, y: 6 + 30 * i, width: 90, height: 22, radius: 6, fill: "#5856d6" })),
+    node("shape", "frame", "frame", 45, { x: 30, y: 200, width: 150, height: 80 }),
+    node("letters", "text", "shape", 0, {
+      text: "MASK", fontId: "font_bundled", fontSize: 54, lineHeight: 70, x: 0, y: 0, width: 150, height: 70, fill: "#ffc864", isMask: true,
+    }),
+    node("behind", "image", "shape", 1, { x: 0, y: 0, width: 150, height: 80, assetId: "photo", fit: "cover", adjust: { saturation: 1, exposure: 0.25 } }),
+    node("bright", "frame", "frame", 46, { x: 200, y: 320, width: 150, height: 90 }),
+    node("light", "frame", "bright", 0, { x: 0, y: 0, width: 150, height: 90, radius: 30, fill: "#808080", isMask: "luminance" }),
+    node("spot", "rectangle", "light", 0, { x: 20, y: 10, width: 60, height: 60, radius: 30, fill: "#ffffff" }),
+    node("gray", "image", "bright", 1, { x: 0, y: 0, width: 150, height: 90, assetId: "photo", fit: "cover", adjust: { saturation: -1 } }),
+    node("tiles", "rectangle", "frame", 47, {
+      x: 30, y: 420, width: 90, height: 60, radius: 12, fill: { type: "image", assetId: "photo", fit: "tile", scale: 0.2 },
+    }),
     node("bar", "frame", "frame", 50, {
       x: 0, y: 510, width: 390, height: 90, fill: "#ffffff80", ...blur("backdrop-blur", 20),
     }),
@@ -172,7 +193,7 @@ try {
         await view.close();
       }
     },
-    { nodes: screen(true) },
+    { nodes: screen(true), image: scenery() },
   );
   await withFixture(
     async ({ base }) => {
@@ -182,12 +203,11 @@ try {
       assert.ok(results.withoutBlurs.share > 40, "the blurs show");
       await view.close();
     },
-    { nodes: screen(false) },
+    { nodes: screen(false), image: scenery() },
   );
 } finally {
   await browser.close();
 }
 if (process.env.KEEP)
-  for (const [renderer, shot] of Object.entries(shots))
-    await writeFile(join(process.env.KEEP, `engine-${renderer}.png`), shot);
+  for (const [name, shot] of Object.entries(shots)) await writeFile(join(process.env.KEEP, `engine-${name}.png`), shot);
 console.log(JSON.stringify(results));

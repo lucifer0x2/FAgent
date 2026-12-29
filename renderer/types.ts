@@ -90,6 +90,9 @@ export interface SceneNode {
   extraFills?: SceneFill[];
   assetId: string | null;
   fit: string;
+  /** Of an image node; absent when nothing. Drawn by the Vello engine, the HTML preview and SVG export;
+   * Canvas2D and Chromium export report `CANVAS_NOT_DRAWN`. */
+  adjust?: Adjust;
   opacity: number;
   clip: boolean;
   /** Present when the author set `clip: true` (not a frame default); diagnostics only. */
@@ -108,6 +111,12 @@ export interface SceneNode {
    * on the root. Drawn by the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium
    * export report `CANVAS_NOT_DRAWN`. */
   blendMode?: BlendMode;
+  /** The node with everything in it is seen through the alpha of this paint, in its box. This and
+   * `isMask`: the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium export draw all
+   * of it and report `CANVAS_NOT_DRAWN`. */
+  mask?: ScenePaint;
+  /** Not drawn: the siblings after it, up to the next mask, are one group seen through it. */
+  isMask?: "alpha" | "luminance";
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
@@ -163,12 +172,18 @@ export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "darken" 
 export type SceneFill = ScenePaint
   | { type: "solid"; color: string; blendMode: BlendMode }
   | (Exclude<ScenePaint, string> & { blendMode: BlendMode });
+/** What is done to the pixels of an image, each -1..1 and absent at 0: `web/src/preview/adjust.ts`. */
+export interface Adjust {
+  exposure?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number;
+  highlights?: number; shadows?: number;
+}
 /** `scale` is px per image pixel, for tiles; `crop` a part of the image, for the others. */
 export interface ImagePaint {
   type: "image"; assetId: string; fit: "cover" | "contain" | "fit" | "tile";
   crop?: { x: number; y: number; width: number; height: number }; scale?: number;
   /** Of the other paints it is in the colors. */
   opacity?: number;
+  adjust?: Adjust;
 }
 /** `showBehind`: it goes on under a box that lets it through, where CSS cuts it. That and `blendMode`
  * only in the Vello engine and the HTML preview. */

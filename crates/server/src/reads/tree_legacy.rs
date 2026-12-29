@@ -213,10 +213,11 @@ pub(super) fn read(
             .unwrap()
             .extend(text_diagnostics);
         let hidden = diagnostics::hidden_effects(full_scope, |id| by_id.get(id).copied());
+        let masks = diagnostics::masks_in_layouts(full_scope);
         response["diagnostics"]
             .as_array_mut()
             .unwrap()
-            .extend(hidden);
+            .extend(hidden.into_iter().chain(masks));
         let tokens = resolved_tokens_for_theme(s, theme)?;
         let value = serde_json::to_value(s)?;
         for field in ["tokens", "styles", "assets", "fonts"] {

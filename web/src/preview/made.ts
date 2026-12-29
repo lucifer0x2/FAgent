@@ -42,6 +42,7 @@ export function needsPictures(scene: Scene) {
     node.fill,
     ...(node.extraFills ?? []),
     node.vector?.fill,
+    node.vector?.stroke?.color,
     ...(node.vector?.extraFills ?? []),
     node.textStroke?.paint,
     ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),

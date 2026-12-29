@@ -2,6 +2,7 @@
 //! incl. shadows, outside strokes and text overflow, plus unclipped descendants),
 //! so off-screen subtrees are skipped before any path reaches strip generation.
 use crate::geometry;
+use crate::mask::{self, Masks, Whole};
 use crate::prepared::Prepared;
 use crate::shadow;
 use crate::vector::Vectors;
@@ -55,14 +56,25 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
     shadowed.map_or(r, |area| r.union(area))
 }
 
-/// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents.
+/// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents. That of a mask
+/// is of all the siblings that are seen through it ([`crate::mask`]), as far as they are; `masks`, which
+/// has them, gets to know what the masks and the masked ones are without that.
 pub(crate) fn extents(
     nodes: &[SceneNode],
     children: &[Vec<usize>],
     roots: &[usize],
     vectors: &Vectors,
+    masks: &mut Masks,
 ) -> Vec<Rect> {
-    subtree_extents(nodes, children, roots, |i| own(&nodes[i], vectors.ink(i)))
+    let mut found = Vec::new();
+    let own = |i: usize| own(&nodes[i], vectors.ink(i));
+    let extents = subtree_extents(nodes, children, roots, masks, own, |i, whole| {
+        found.push((i, whole));
+    });
+    found
+        .into_iter()
+        .for_each(|(i, whole)| masks.note(i, whole));
+    extents
 }
 
 /// [`extents`] that also cover the "MISSING FONT/IMAGE" placeholder of every text and
@@ -78,19 +90,23 @@ pub(crate) fn extents_with_labels(
     prepared: &Prepared,
     missing: impl Fn(&SceneNode) -> bool,
 ) -> Vec<Rect> {
-    subtree_extents(nodes, &prepared.children, &prepared.roots, |i| {
+    let own = |i: usize| {
         let n = &nodes[i];
         let r = own(n, prepared.vectors.ink(i));
         let label = crate::image::placeholder_box(n).filter(|_| missing(n));
         label.map_or(r, |label| r.union(label))
-    })
+    };
+    let (children, roots) = (&prepared.children, &prepared.roots);
+    subtree_extents(nodes, children, roots, &prepared.masks, own, |_, _| {})
 }
 
 fn subtree_extents(
     nodes: &[SceneNode],
     children: &[Vec<usize>],
     roots: &[usize],
+    masks: &Masks,
     own: impl Fn(usize) -> Rect,
+    mut note: impl FnMut(usize, Whole),
 ) -> Vec<Rect> {
     let mut out = vec![Rect::ZERO; nodes.len()];
     // Iterative post-order: parents are finished after all of their children.
@@ -111,11 +127,25 @@ fn subtree_extents(
                     r = r.union(child);
                 }
             }
-            out[i] = crate::effects::grown(n, r);
+            let painted = crate::effects::grown(n, r);
+            let own = mask::cut(n, painted);
+            out[i] = own;
+            if n.mask.is_some() {
+                note(i, Whole { painted, own });
+            }
+            if let Some(run) = masks.run(i) {
+                let seen = run.iter().map(|&k| out[k].intersect(own));
+                let seen = seen.filter(|r| r.width() > 0.0 && r.height() > 0.0);
+                out[i] = seen.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
+                note(i, Whole { painted, own });
+            }
         } else if !seen[i] {
             seen[i] = true;
             stack.push((i, true));
             stack.extend(children[i].iter().map(|&c| (c, false)));
+            if let Some(run) = masks.run(i) {
+                stack.extend(run.iter().map(|&k| (k, false)));
+            }
         }
     }
     out
@@ -254,7 +284,13 @@ mod tests {
             node("d", Some("c"), 100.0, 10.0, false),
         ];
         let children = vec![vec![1], vec![], vec![3], vec![]];
-        let e = extents(&nodes, &children, &[0, 2], &Vectors::default());
+        let e = extents(
+            &nodes,
+            &children,
+            &[0, 2],
+            &Vectors::default(),
+            &mut Masks::default(),
+        );
         assert_eq!(e[0].x1, 110.0);
         assert_eq!(e[2].x1, 10.0);
         let view = Rect::new(0.0, 0.0, 50.0, 50.0);

@@ -5,6 +5,7 @@
 import type { Bounds, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { spreadRadius } from "./boxLayers.ts";
 import { smoothingLeft } from "./cornerShape.ts";
 import { isRing, sceneStrokes, type Declarations } from "./paintStyle.ts";
 import { hexColor, serverUrl, type FillServer } from "./vectorPaint.ts";
@@ -110,8 +111,28 @@ function box({ x, y, w, h }: Side, corners: Corner[]): string {
   return `M${points(0).at(-1)}${[1, 2, 3, 0].map(turn).join("")}Z`;
 }
 
-/** The path of `ring`, in px of the box of its node. */
-export function ringMarkup(ring: Ring, servers: FillServer[]): Markup {
+/** The path of the box of `node`, in px of that, or `more` around it, as a shadow with that spread. */
+export function outline(node: Omit<Ring, "stroke">, more = 0): string {
+  const { width, height } = node.bounds;
+  const radii = clampedCorners(node.bounds, node.radius);
+  const amounts = smoothingLeft(node.bounds, radii, node.cornerSmoothing ?? 0);
+  const around = radii.map((r, k): Corner => {
+    const own = more ? spreadRadius(r, more) : r;
+    return { x: own, y: own, amount: amounts[k], ease: amounts[k] * radii[k] };
+  });
+  const [w, h] = [width + 2 * more, height + 2 * more];
+  return w > 0 && h > 0 ? box({ x: -more, y: -more, w, h }, around) : "";
+}
+
+/** The path of `ring`, in px of the box of its node. `paint` is what it is painted with, which one of
+ * `servers` is otherwise. */
+export function ringMarkup(
+  ring: Ring,
+  servers: FillServer[],
+  paint = (ring.stroke.paint
+    ? serverUrl(ring.stroke.paint, servers)
+    : hexColor(ring.stroke.color[0])) ?? "none",
+): Markup {
   const { stroke, radius, bounds, cornerSmoothing = 0 } = ring;
   const own: Bounds = { ...bounds, x: 0, y: 0 };
   const { o, oR, i, iR } = strokeEdges(own, corners(radius), stroke.width, stroke.align);
@@ -120,8 +141,6 @@ export function ringMarkup(ring: Ring, servers: FillServer[]): Markup {
   // Outlines at a distance have other radii, and start as far beyond them as that of the box.
   const smooth = (all: { x: number; y: number }[]) =>
     all.map((r, k): Corner => ({ ...r, amount: amounts[k], ease: amounts[k] * radii[k] }));
-  const color = stroke.paint ? serverUrl(stroke.paint, servers) : hexColor(stroke.color[0]);
-  const paint = color ?? "none";
   const hollow = i.w > 0 && i.h > 0;
   if (!stroke.dash || !hollow) {
     const d = box(o, smooth(oR)) + (hollow ? box(i, smooth(iR)) : "");

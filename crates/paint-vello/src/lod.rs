@@ -19,13 +19,16 @@
 //! full-size one composites over it), then the stroke ring by its area; the node opacity is
 //! applied last.
 //! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
+//!
+//! A `mask` counts with its mean alpha and cuts the rect. What is seen through a mask has one stand-in, at
+//! the index of the mask ([`crate::mask`]): that of a node without a look of its own, cut in the same way.
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
 use crate::vector::Vector;
 use crate::{cull, stroke};
-use fagent_layout::SceneNode;
+use fagent_layout::{luminance, MaskKind, SceneNode};
 use std::collections::{HashMap, HashSet};
 use vello_common::kurbo::Rect;
 use vello_common::peniko::Color;
@@ -163,6 +166,25 @@ pub(crate) fn paints(n: &SceneNode) -> bool {
     !n.hidden && (n.opacity > 0.0 || n.opacity.is_nan())
 }
 
+/// What [`build`] does next with a node.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Open,
+    /// All below it is done.
+    Done,
+    /// It is itself, and becomes the stand-in of what is seen through it.
+    Mask,
+}
+
+/// How much of what is behind it a mask of mean `color` lets through.
+fn strength(color: Premul, kind: MaskKind) -> f32 {
+    let [r, g, b, a] = color;
+    match kind {
+        MaskKind::Alpha => a,
+        MaskKind::Luminance => luminance([r, g, b]),
+    }
+}
+
 /// Stand-ins for `nodes`, the list `prepared` (whose tree and colors are complete) was
 /// built from; and the mean colors of the nodes with the IDs `repeated`, without their own opacity.
 pub(crate) fn build<'a>(
@@ -177,10 +199,22 @@ pub(crate) fn build<'a>(
     let mut never = vec![false; nodes.len()];
     let paint_extents = cull::clip_extents(nodes, prepared);
     // Iterative post-order: parents are finished after all of their children.
-    let mut stack: Vec<(usize, bool)> = prepared.roots.iter().map(|&i| (i, false)).collect();
+    let mut stack: Vec<_> = prepared.roots.iter().map(|&i| (i, Stage::Open)).collect();
     let mut seen = vec![false; nodes.len()];
-    while let Some((i, done)) = stack.pop() {
-        if done {
+    while let Some((i, stage)) = stack.pop() {
+        if stage == Stage::Mask {
+            let run = prepared.masks.run(i).unwrap_or_default();
+            never[i] |= run.iter().any(|&k| never[k]);
+            let kind = nodes[i].is_mask.unwrap_or(MaskKind::Alpha);
+            let mask = rects[i].map(|r| (r, strength(colors[i], kind)));
+            let seen = |&k: &usize| Some((non_empty(rects[k]?.intersect(mask?.0))?, colors[k]));
+            let parts: Vec<_> = run.iter().filter_map(seen).collect();
+            let r = parts.iter().map(|(r, _)| *r).reduce(|a, b| a.union(b));
+            let areas = parts.iter().map(|(r, color)| (area(*r), *color));
+            let color = children(areas, r.map_or(1.0, area));
+            colors[i] = color.map(|v| v * mask.map_or(0.0, |(_, strength)| strength));
+            rects[i] = r;
+        } else if stage == Stage::Done {
             let n = &nodes[i];
             // A pattern may repeat what is not drawn itself.
             let repeats = !n.hidden && !repeated.is_empty() && repeated.contains(n.id.as_str());
@@ -190,9 +224,11 @@ pub(crate) fn build<'a>(
             let kids = &prepared.children[i];
             let b = geometry::rect(&n.bounds);
             clip_free[i] = n.clip && cull::inside_clip(nodes, prepared, &paint_extents, i);
+            let mask = prepared.masks.paint(i, n);
             let clipped = |c: usize| {
                 let r = rects[c]?;
-                let r = if n.clip { r.intersect(b) } else { r };
+                let cut = n.clip || mask.is_some();
+                let r = if cut { r.intersect(b) } else { r };
                 non_empty(r)
             };
             // A zero-area box (a 1000 × 0 divider) still paints its centre or outside
@@ -224,7 +260,12 @@ pub(crate) fn build<'a>(
             if !n.clip && kids.iter().any(|&c| never[c]) {
                 never[i] = true;
             }
+            let r = if mask.is_some() { r.intersect(b) } else { r };
             let total = area(r);
+            if mask.is_some() && total <= 0.0 {
+                // Nothing of it is seen.
+                continue;
+            }
             let lookup = prepared.cached(i, n);
             let c = lookup.get();
             let mut p = own(n, c, b, r, total);
@@ -244,19 +285,23 @@ pub(crate) fn build<'a>(
                     p = over(p, sides(&s.width, colors), ring / total);
                 }
             }
+            let through = mask.map_or(1.0, |mask| mask.mean().map_or(0.0, color::alpha));
             if repeats {
-                means.insert(n.id.as_str(), unpremultiply(p));
+                means.insert(n.id.as_str(), unpremultiply(p.map(|v| v * through)));
             }
             if !paints(n) {
                 continue;
             }
-            let opacity = n.opacity.clamp(0.0, 1.0);
+            let opacity = n.opacity.clamp(0.0, 1.0) * through;
             colors[i] = p.map(|v| v * opacity);
             rects[i] = Some(r);
         } else if !seen[i] {
             seen[i] = true;
-            stack.push((i, true));
-            stack.extend(prepared.children[i].iter().map(|&c| (c, false)));
+            if prepared.masks.run(i).is_some() {
+                stack.push((i, Stage::Mask));
+            }
+            stack.push((i, Stage::Done));
+            stack.extend(prepared.below(i).map(|c| (c, Stage::Open)));
         }
     }
     let rects: Vec<[f32; 4]> = rects

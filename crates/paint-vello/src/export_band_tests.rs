@@ -327,6 +327,48 @@ fn what_blends_is_the_same_in_bands_and_in_one_pass() {
     });
 }
 
+/// A fade over a card, a blurred mask and one by its luminance, which is a picture, over the seams.
+#[test]
+fn masks_are_the_same_in_bands_and_in_one_pass() {
+    let mut v = scene(120.0, 300.0);
+    let fade = json!({"type":"linear","angle":180,"stops":[[0,"#000"],[0.4,"#0006"],[1,"#000f"]]});
+    let mask = |id: &str, bounds: [f32; 4], look: Value| {
+        let mut mask = node(id, Some("bg"), "rectangle", bounds, look);
+        if mask.get("isMask").is_none() {
+            mask["isMask"] = json!("alpha");
+        }
+        mask
+    };
+    let nodes = v["nodes"].as_array_mut().unwrap();
+    nodes[1]["mask"] = fade;
+    let soft = json!({"fill":"#fff","radius":30,"effects":[{"type":"blur","radius":4}]});
+    nodes.insert(4, mask("soft", [14.0, 100.0, 90.0, 130.0], soft));
+    let photo = json!({"assetId":"img","fit":"cover","fill":"#ffffff60","isMask":"luminance"});
+    let at = nodes.iter().position(|n| n["id"] == "tail").unwrap();
+    nodes.insert(at, mask("photo-mask", [4.0, 210.0, 110.0, 84.0], photo));
+    nodes[at]["kind"] = json!("image");
+    nodes.push(node(
+        "under",
+        Some("bg"),
+        "rectangle",
+        [0.0, 200.0, 120.0, 90.0],
+        json!({"fill":"#ff5a36","shadow":[{"y":2,"blur":8,"color":"#000"}]}),
+    ));
+    let masked = parse(v.clone());
+    bands_match_the_single_pass(&masked);
+    for node in v["nodes"].as_array_mut().unwrap() {
+        let look = node.as_object_mut().unwrap();
+        look.remove("mask");
+        look.remove("isMask");
+    }
+    let plain = parse(v);
+    with_resources(|r| {
+        let of = |s: &PaintScene| render(s, r, &scaled(1.0)).unwrap().rgba;
+        let (_, apart) = diff(&of(&plain), &of(&masked));
+        assert!(apart > 10_000, "{apart}: something is masked");
+    });
+}
+
 #[test]
 fn effects_are_the_same_in_bands_and_in_one_pass() {
     let blurred = |radius: f32| json!([{"type":"blur","radius":radius}]);

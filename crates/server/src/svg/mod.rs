@@ -13,6 +13,9 @@ mod made;
 #[cfg(test)]
 mod made_tests;
 mod markup;
+mod mask;
+#[cfg(test)]
+mod mask_tests;
 mod paint;
 mod shadow;
 mod stops;
@@ -27,7 +30,8 @@ mod vector_tests;
 use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
-    BlendMode, Effect, Fill, Paint, SceneDecoration, SceneVector, Tags, TextStroke,
+    Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags,
+    TextStroke,
 };
 use geometry::{shape, Radius};
 pub use image_meta::Image;
@@ -63,9 +67,12 @@ struct Node {
     effects: Vec<Effect>,
     #[serde(default)]
     blend_mode: BlendMode,
+    mask: Option<Paint>,
+    is_mask: Option<MaskKind>,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
+    adjust: Option<Adjust>,
     #[serde(default = "one")]
     opacity: f64,
     #[serde(default)]
@@ -86,6 +93,21 @@ impl Node {
         self.effects
             .iter()
             .any(|effect| effect.shows() && of(effect))
+    }
+
+    /// How far its filters may bring something, px.
+    fn reach(&self) -> f64 {
+        let of = |effect: &Effect| match effect {
+            Effect::Blur { radius } => 3.0 * f64::from(*radius),
+            Effect::Texture { radius, .. } => (*radius).into(),
+            _ => 0.0,
+        };
+        self.effects.iter().map(of).sum()
+    }
+
+    /// How it masks the siblings after it, when it does.
+    fn masks(&self) -> Option<MaskKind> {
+        self.is_mask.filter(|_| !self.hidden)
     }
 }
 
@@ -169,6 +191,7 @@ pub fn scene_to_svg(
     let alone = root.vector.as_ref();
     let alone = alone.and_then(|vector| vector::in_its_units(vector, root.bounds));
     let (picture, unit) = alone.unwrap_or((root.bounds, 1.0));
+    let reach = nodes.iter().map(Node::reach).fold(0.0, f64::max);
     let mut writer = Writer {
         fonts: fonts.iter().map(|f| (f.id.as_str(), f)).collect(),
         children,
@@ -181,6 +204,7 @@ pub fn scene_to_svg(
         repeated: Vec::new(),
         picture,
         unit,
+        reach: reach * unit,
         has_text: false,
         depth: nodes.len(),
     };
@@ -209,6 +233,8 @@ struct Writer<'a> {
     picture: Bounds,
     /// Units of the file for one px.
     unit: f64,
+    /// How far from what it shows something may be and still be seen, for its filters.
+    reach: f64,
     has_text: bool,
     depth: usize,
 }
@@ -237,6 +263,7 @@ impl<'a> Writer<'a> {
         let mut before = String::new();
         let filter = self.filter(&mut before, node, at);
         let group = filter.is_some()
+            || node.mask.is_some()
             || own < 1.0
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
                     || fills > 1
@@ -247,8 +274,9 @@ impl<'a> Writer<'a> {
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
         }
-        // Blending ends at the root, which has nothing behind it, and so does that of a tile.
-        let mode = match depth == 0 || tile {
+        // Blending ends at the root, which has nothing behind it, and so does that of a tile; neither
+        // has a mask.
+        let mode = match depth == 0 || tile || node.masks().is_some() {
             true => BlendMode::Normal,
             false => node.blend_mode,
         };
@@ -256,6 +284,13 @@ impl<'a> Writer<'a> {
             // One part, whatever is in it.
             let around = std::mem::take(&mut self.open);
             let mut content = before;
+            let mask = self.paint_mask(&mut content, node, depth)?;
+            // A mask is in the user space of the file.
+            let moved = matches!(filter, Some((_, Some(_))));
+            let apart = mask.as_ref().filter(|_| moved);
+            if let Some(id) = apart {
+                let _ = write!(content, "<g mask=\"url(#{id})\">");
+            }
             if group {
                 content.push_str("<g");
                 if let Some((_, Some([x, y]))) = &filter {
@@ -263,6 +298,10 @@ impl<'a> Writer<'a> {
                 }
                 if let Some((id, _)) = &filter {
                     let _ = write!(content, " filter=\"url(#{id})\"");
+                }
+                // A browser applies it after the filter, whatever the order of the attributes is.
+                if let Some(id) = mask.as_ref().filter(|_| !moved) {
+                    let _ = write!(content, " mask=\"url(#{id})\"");
                 }
                 if own < 1.0 {
                     let _ = write!(content, " opacity=\"{}\"", num(own));
@@ -279,8 +318,10 @@ impl<'a> Writer<'a> {
             }
             self.contents(&mut content, node, children, opacity, depth)?;
             if group {
-                let moved = matches!(filter, Some((_, Some(_))));
                 content.push_str(if moved { "</g></g>" } else { "</g>" });
+            }
+            if apart.is_some() {
+                content.push_str("</g>");
             }
             self.open = around;
             self.part(out, mode, &content);
@@ -329,18 +370,18 @@ impl<'a> Writer<'a> {
             return Ok(());
         };
         if !node.clip {
-            return self.children(out, &children, depth + 1);
+            return self.masked_children(out, &children, depth + 1);
         }
         let clip = self.clip_path(out, node.bounds, node.radius);
         if self.blends.opens(node) {
             self.open.push(clip);
-            self.children(out, &children, depth + 1)?;
+            self.masked_children(out, &children, depth + 1)?;
             self.open.pop();
             return Ok(());
         }
         let around = std::mem::take(&mut self.open);
         let mut content = format!("<g clip-path=\"url(#{clip})\">");
-        self.children(&mut content, &children, depth + 1)?;
+        self.masked_children(&mut content, &children, depth + 1)?;
         content.push_str("</g>");
         self.open = around;
         self.part(out, BlendMode::Normal, &content);

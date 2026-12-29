@@ -44,7 +44,7 @@ use vello_common::peniko::{Color, Compose};
 
 /// What there is to paint with, for one draw.
 pub(crate) struct Images<'a> {
-    /// The images that are there, by asset.
+    /// The images that are there, by [`fagent_layout::image_key`].
     stored: &'a BTreeMap<String, Stored>,
     /// Has the pictures of those paints that are one.
     effects: &'a Effects,
@@ -64,8 +64,8 @@ impl<'a> Images<'a> {
         }
     }
 
-    fn has(&self, id: &str) -> bool {
-        self.stored.contains_key(id)
+    fn has(&self, key: &str) -> bool {
+        self.stored.contains_key(key)
     }
 
     fn picture(&self, paint: &MadePaint) -> Option<Arc<Picture>> {
@@ -153,8 +153,10 @@ impl<'a> Parsed<'a> {
 
     /// Whether it is an image that is not there.
     pub fn is_missing(&self, images: &Images) -> bool {
-        let id = self.paint.asset_id();
-        id.is_some_and(|id| !images.has(id))
+        match self.paint {
+            Paint::Image(image) => !images.has(&image.key()),
+            Paint::Solid(_) | Paint::Gradient(_) | Paint::Made(_) => false,
+        }
     }
 
     /// What Vello paints with, placed in the box `b` (scene px). In place of a missing image there
@@ -166,7 +168,7 @@ impl<'a> Parsed<'a> {
                 diamond::brushes(g, self.stops, b, alpha)
             }
             Paint::Gradient(g) => Brushes::one(gradient::brush(g, self.stops, b, alpha)),
-            Paint::Image(paint) => match images.stored.get(&paint.asset_id) {
+            Paint::Image(paint) => match images.stored.get(&*paint.key()) {
                 Some(image) => Brushes::one(image::brush(paint, image, b, alpha)),
                 None => Brushes::solid(Some(PLACEHOLDER_BACKGROUND), alpha * paint.opacity),
             },

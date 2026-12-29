@@ -75,6 +75,20 @@ one layer: a board's sheet never shows in it. `Prepared` finds this once; a scen
 it took before. The plans of `direct` drawing leave everything below and in a blended node exactly as the layered
 drawing has it (`direct/exact.rs`): a blend mode can make any difference larger.
 
+**Masks** (`paint-vello/src/mask.rs`) are a layer in the group they are for, which keeps what it covers (`DestIn`). For
+a node with a `mask` that is its own group. A node that masks its siblings and those siblings are one entry in the
+tree that `Prepared` keeps, at the index of the mask: culling, stand-ins, child groups, pictures and plans meet one
+node with one extent, and only who comes to it asks what is seen through it. An opaque box masks as a clip, without a
+second layer. Luminance has no layer in Vello: a single fill is drawn in white with its luminance as alpha, which is
+the same for gradients too, and any other mask is a made picture of 2 pixels per px.
+
+**Adjusted images** (`paint-vello/src/adjust.rs`) are images of their own. Their name is that of the asset with the
+sliders behind it (`fagent_layout::image_key`), the frame's summary lists them under it, and whoever decodes one applies
+them once, before anything else is done with the pixels: exports, covers and boards have the same bytes. An image
+whose value no frame has any more is dropped, in WASM and on the GPU. The formulas are in
+`crates/layout/src/model/adjust.rs`; the preview has them again (`web/src/preview/adjust.ts`), and `fixtures/adjust.json`
+holds both to the same numbers.
+
 A scene node of kind `vector` keeps its paint in a field of its own (`vector`), and its `fill` is
 transparent: Canvas2D and other code that fills boxes draws nothing for it. Paints are inherited when
 they are drawn, by one helper (`SceneVector::paints`), because an interaction state may replace the

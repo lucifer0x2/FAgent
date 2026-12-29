@@ -8,7 +8,7 @@ use crate::paint::FAINTEST;
 use crate::prepared::Prepared;
 use crate::resources::{pixmap_source, Resources};
 use crate::{color, geometry};
-use fagent_layout::{MadePaint, PatternOffset, SceneNode};
+use fagent_layout::{luminance, MadePaint, PatternOffset, SceneNode};
 use std::sync::Arc;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -129,7 +129,7 @@ impl Prepared {
         shelf: &mut dyn Shelf,
     ) -> Result<Vec<Level>, String> {
         let smallest = match &item.recipe {
-            Recipe::Steps(_) => SMALLEST,
+            Recipe::Steps(_) | Recipe::Luminance => SMALLEST,
             Recipe::Tile(_) => 1,
             Recipe::Drawn(MadePaint::Noise { size, .. }) => drawn::noise_smallest((*size).into()),
             // Nothing in it is as small as a pixel.
@@ -203,6 +203,7 @@ impl Prepared {
             }
             Recipe::Steps(steps) => self.stepped(nodes, resources, item, steps),
             Recipe::Tile(cell) => Some(self.tile(nodes, resources, item, *cell)),
+            Recipe::Luminance => self.luminance(nodes, resources, item),
             Recipe::Drawn(paint) => square(paint),
         }
     }
@@ -218,7 +219,7 @@ impl Prepared {
         let mut from = item.source();
         if !item.recipe.is_backdrop() {
             // Nothing is around the layer.
-            from = from.intersect(self.extents[item.node]);
+            from = from.intersect(self.painted(item.node));
         }
         let scale = scale(from, FINENESS / sigma, LARGEST);
         let from = Canvas::over(from, scale);
@@ -293,10 +294,8 @@ impl Prepared {
         steps: &[Step],
     ) -> Option<Drawn> {
         let corner = geometry::rect(&nodes[item.node].bounds).origin();
-        let from = item.source().intersect(self.extents[item.node]);
-        // Room for what it takes to begin and end at whole ones.
-        let longest = (LONGEST - 2.0 * WHOLE as f64) / from.width().max(from.height());
-        let scale = scale(from, FINEST, self.largest()).min(longest);
+        let from = item.source().intersect(self.painted(item.node));
+        let scale = self.finest(from);
         let canvas = Canvas::aligned(from, corner, scale);
         resources.picture_begins(scale);
         let mut rgba = self.layer(nodes, resources, &canvas, item, None);
@@ -315,6 +314,33 @@ impl Prepared {
             };
         }
         canvas.cut(&rgba, item.display, WHOLE)
+    }
+
+    /// Of a mask: its luminance as alpha.
+    fn luminance(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        item: &Item,
+    ) -> Option<Drawn> {
+        let from = item.source();
+        let scale = self.finest(from);
+        // Its pixels are those of the frame where that is drawn at the same scale.
+        let canvas = Canvas::aligned(from, Point::ORIGIN, scale);
+        resources.picture_begins(scale);
+        let mut rgba = self.layer(nodes, resources, &canvas, item, None);
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let [r, g, b, _] = pixel.map(f32::from);
+            *pixel = [0, 0, 0, luminance([r, g, b]).round() as u8];
+        }
+        canvas.cut(&rgba, item.display, WHOLE)
+    }
+
+    /// Pixels per px for a picture of `area` with edges.
+    fn finest(&self, area: Rect) -> f64 {
+        // Room for what it takes to begin and end at whole ones.
+        let longest = (LONGEST - 2.0 * WHOLE as f64) / area.width().max(area.height());
+        scale(area, FINEST, self.largest()).min(longest)
     }
 
     /// Pixels of one picture with edges.

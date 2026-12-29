@@ -44,8 +44,8 @@ pub const PAINTS: &[PaintSpec] = &[
     },
     PaintSpec {
         kind: "image",
-        keys: &["type", "assetId", "fit", "crop", "scale"],
-        value: "assetId of an image; fit?:\"cover\", \"contain\", \"fit\" (stretched) or \"tile\" (repeated from the top left); crop? as on image nodes, not for tiles; scale?:1, 0.01..100 or number token, px per image pixel of a tile",
+        keys: &["type", "assetId", "fit", "crop", "scale", "adjust"],
+        value: "assetId of an image; fit?:\"cover\", \"contain\", \"fit\" (stretched) or \"tile\" (repeated from the top left); crop? as on image nodes, not for tiles; scale?:1, 0.01..100 or number token, px per image pixel of a tile; adjust? as on image nodes",
     },
     PaintSpec {
         kind: "noise",

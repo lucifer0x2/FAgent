@@ -217,7 +217,7 @@ fn screen(image: &str) -> Vec<Value> {
             "logo",
             "image",
             "header",
-            json!({"name":"Logo","assetId":image,"fit":"cover","crop":{"x":0,"y":0,"width":0.5,"height":1},"width":40.5,"height":40,"exportSettings":[{"format":"png","scale":2},{"format":"svg"}]}),
+            json!({"name":"Logo","assetId":image,"fit":"cover","crop":{"x":0,"y":0,"width":0.5,"height":1},"adjust":{"exposure":-0.25,"shadows":{"tokenId":"half"}},"width":40.5,"height":40,"exportSettings":[{"format":"png","scale":2},{"format":"svg"}]}),
         ),
         node(
             "title",
@@ -250,6 +250,7 @@ fn screen(image: &str) -> Vec<Value> {
             "frame",
             "main",
             json!({"name":"Panel","theme":"night","width":"fill","height":200,"maxHeight":400,"fill":{"tokenId":"ink"},"opacity":{"tokenId":"half"},"blendMode":"multiply",
+            "mask":{"type":"linear","angle":90,"stops":[[0.5,{"tokenId":"ink"}],[1,"#0000"]]},
             "stroke":{"color":["#111","#222","#333",{"tokenId":"brand"}],"width":[1,2,1,2]},
             "effects":[{"type":"backdrop-blur","radius":{"tokenId":"tight"}},{"type":"blur","radius":0.5}],
             "shadow":[{"y":8,"blur":24,"color":"#00000033"},{"inset":true,"spread":1,"color":{"tokenId":"brand"}}]}),
@@ -258,7 +259,7 @@ fn screen(image: &str) -> Vec<Value> {
             "bar",
             "rectangle",
             "panel",
-            json!({"x":12,"y":-4.25,"width":"50%","height":2,"fill":[{"tokenId":"brand"},{"type":"solid","color":{"tokenId":"ink"},"opacity":0.5,"blendMode":"overlay"}],"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
+            json!({"x":12,"y":-4.25,"width":"50%","height":2,"isMask":"luminance","fill":[{"tokenId":"brand"},{"type":"solid","color":{"tokenId":"ink"},"opacity":0.5,"blendMode":"overlay"}],"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
         ),
         node(
             "ring",

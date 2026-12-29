@@ -55,7 +55,7 @@ function shadowMarkup(
  * its own of `dressedNodes`; shadows are made of black copies of the paths, under them.
  */
 export function appendVector(
-  box: HTMLElement,
+  box: Element,
   node: SceneNode,
   servers: FillServer[],
   image: FindImage,

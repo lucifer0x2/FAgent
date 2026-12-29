@@ -82,6 +82,14 @@ impl Walk<'_> {
         self.path.push(i);
         let here = self.path.len() - 1;
         let area = self.prepared.extents[i].intersect(clip);
+        // What is seen through a mask is painted into a layer of its own, and the mask into another.
+        let run = self.prepared.masks.run(i);
+        if self.blends.has_deeper(i) {
+            for &k in run.unwrap_or_default() {
+                self.node(k, here, clip, work)?;
+            }
+        }
+        let group = if run.is_some() { here } else { group };
         if self.blends.mode(i).is_some() {
             self.whole(i, work)?;
             self.below(group, area, work)?;
@@ -126,8 +134,7 @@ impl Walk<'_> {
                 break;
             };
             let prepared = self.prepared;
-            let before = prepared.children[i].iter().take_while(|&&k| k != next);
-            for &k in before {
+            for k in prepared.before(i, next) {
                 self.over(k, area, work)?;
             }
         }
@@ -147,7 +154,7 @@ impl Walk<'_> {
         }
         self.found[k] = Found::Node;
         let prepared = self.prepared;
-        for &kid in &prepared.children[k] {
+        for kid in prepared.below(k) {
             self.over(kid, area, work)?;
         }
         Ok(())
@@ -158,7 +165,7 @@ impl Walk<'_> {
         if self.found[k] != Found::Whole {
             self.found[k] = Found::Whole;
             let prepared = self.prepared;
-            for &kid in &prepared.children[k] {
+            for kid in prepared.below(k) {
                 self.whole(kid, work)?;
             }
         }

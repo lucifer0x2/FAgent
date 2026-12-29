@@ -21,6 +21,7 @@ mod backdrop;
 mod blended;
 mod cuts;
 mod group;
+mod masked;
 use cuts::Clip;
 pub(crate) use group::is_one;
 use group::Group;
@@ -124,8 +125,8 @@ pub struct EncodeStats {
     pub layers: usize,
     /// Clips that cut single parts instead of a layer (`direct`).
     pub cuts: usize,
-    /// Of `layers`, those of nodes that are one picture: for their opacity, a blend mode, or because
-    /// something in them blends.
+    /// Of `layers`, those of nodes that are one picture: for their opacity, a blend mode, a `mask`, or
+    /// because something in them blends.
     pub opacity_layers: usize,
     pub placeholders: usize,
     /// Subtrees and child groups skipped by viewport culling (counted at their root).
@@ -312,6 +313,18 @@ impl Encoder<'_> {
             return;
         }
         self.stats.nodes += 1;
+        if n.is_mask.is_some() {
+            if let Some(run) = self.prepared.masks.run(i) {
+                self.masked(p, i, run, alpha, depth);
+                return;
+            }
+        }
+        self.itself(p, i, a, depth);
+    }
+
+    /// Node `i` with what is in it, at `a`, which has its own opacity in it.
+    fn itself<P: Painter>(&mut self, p: &mut P, i: usize, a: f32, depth: usize) {
+        let n = &self.nodes[i];
         // One cache lookup per drawn node, shared by `overlaps` and `contents`.
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
@@ -493,11 +506,7 @@ impl Encoder<'_> {
                 }
                 None => self.placeholder(p, n, c, alpha),
             },
-            "image" => match n
-                .asset_id
-                .as_ref()
-                .and_then(|a| self.resources.images.get(a))
-            {
+            "image" => match n.image().and_then(|key| self.resources.images.get(&*key)) {
                 Some(image) => {
                     let direct = self.is_direct(i);
                     self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);

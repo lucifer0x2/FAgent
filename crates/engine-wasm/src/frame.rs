@@ -1,9 +1,10 @@
 //! One computed frame: the paint scene, its prepared tree for the encoder, a node index
 //! for hit testing/bounds, its board placement and the small summary the page receives.
-use fagent_layout::{Scene, SceneNode};
-use fagent_paint_vello::{PaintScene, Prepared, Provenance, Viewport};
+use fagent_layout::{Asset, Scene, SceneNode};
+use fagent_paint_vello::{image_keys, PaintScene, Prepared, Provenance, Viewport};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 
 /// Board position (scene px) and the box the frame backdrop covers.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -18,6 +19,7 @@ pub struct Placement {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetRef {
+    /// An [`fagent_layout::image_key`].
     pub id: String,
     pub hash: String,
     pub media_type: String,
@@ -88,6 +90,23 @@ pub struct Frame {
     copied: Vec<String>,
 }
 
+/// The images of `scene`. One that is adjusted is an image of its own beside or in place of its asset.
+fn images(scene: &Scene) -> Vec<AssetRef> {
+    let keys = image_keys(&scene.nodes);
+    let of = |a: &Asset| {
+        let own = || BTreeSet::from([a.id.clone()]);
+        keys.get(&a.id).cloned().unwrap_or_else(own)
+    };
+    let images = scene.assets.iter().flat_map(|a| {
+        of(a).into_iter().map(|id| AssetRef {
+            id,
+            hash: a.hash.clone(),
+            media_type: a.media_type.clone(),
+        })
+    });
+    images.collect()
+}
+
 impl Frame {
     /// `request` is the viewport the frame was asked for (`compute`'s width and height).
     pub fn new(
@@ -110,15 +129,7 @@ impl Frame {
             source_scene_key: p.source_scene_key.clone(),
             diagnostics,
             fonts: scene.fonts.iter().map(|f| f.id.clone()).collect(),
-            assets: scene
-                .assets
-                .iter()
-                .map(|a| AssetRef {
-                    id: a.id.clone(),
-                    hash: a.hash.clone(),
-                    media_type: a.media_type.clone(),
-                })
-                .collect(),
+            assets: images(&scene),
             hit_area: scene
                 .nodes
                 .iter()
@@ -162,7 +173,7 @@ impl Frame {
         let prepared = Prepared::new(&paint);
         let copied = prepared.copied_images(&paint.nodes);
         Self {
-            copied: copied.into_iter().map(str::to_owned).collect(),
+            copied: copied.into_iter().map(Cow::into_owned).collect(),
             prepared,
             placement: Placement {
                 id: summary.frame_id.clone(),

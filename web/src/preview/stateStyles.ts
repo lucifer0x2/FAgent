@@ -22,7 +22,7 @@ import {
   type FillServer,
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
-import { pictureDeclarations } from "./made.ts";
+import { layerFilter, pictureDeclarations } from "./made.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
 import type { ShadowLayers } from "./shadowFilter.ts";
 import { ringDeclarations } from "./strokeRing.ts";
@@ -203,7 +203,10 @@ function nodeRules(
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
   return [
-    rule(selector, changed(nodeDeclarations(base, image), nodeDeclarations(own, image))),
+    rule(selector, changed(nodeDeclarations(base, image), {
+      ...nodeDeclarations(state, image),
+      filter: layerFilter(own, image.made),
+    })),
     rule(
       `${selector}>.oc-box`,
       changed(boxDeclarations(base, image), boxDeclarations(state, image)),

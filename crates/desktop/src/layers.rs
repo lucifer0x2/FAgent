@@ -16,6 +16,8 @@ pub struct Row {
     pub open: bool,
     /// The node, or one around it, is authored with `visible: false`.
     pub hidden: bool,
+    /// It is not drawn: the siblings after it are seen through it.
+    pub mask: bool,
 }
 
 #[derive(Default)]
@@ -142,6 +144,7 @@ fn row(document: &Document, node: Node<'_>, depth: usize, hidden: bool) -> Row {
         expandable: document.has_children(node.id()),
         open: false,
         hidden: hidden || !node.is_visible(),
+        mask: node.is_mask(),
     }
 }
 
@@ -318,6 +321,28 @@ mod tests {
         let hidden = layers.rows().iter().filter(|row| row.hidden);
         let hidden: Vec<_> = hidden.map(|row| row.id.as_str()).collect();
         assert_eq!(hidden, ["list", "item", "label"]);
+    }
+
+    #[test]
+    fn a_layer_that_masks_others_is_marked() {
+        let node = |id: &str, parent: Option<&str>, kind: &str, props: Value| json!({"id":id,"parentId":parent,"sortKey":0,"kind":kind,"props":props});
+        let nodes = json!([
+            node("app", None, "page", json!({})),
+            node("home", Some("app"), "frame", json!({})),
+            node("a", Some("home"), "text", json!({"isMask":true})),
+            node("b", Some("home"), "text", json!({"isMask":"luminance"})),
+            node(
+                "c",
+                Some("home"),
+                "text",
+                json!({"isMask":false,"mask":"#000"})
+            ),
+        ]);
+        let mut layers = Layers::default();
+        layers.load(Arc::new(fixture::document(json!({"nodes":nodes}))), "app");
+        layers.open(0);
+        let masks = layers.rows().iter().filter(|row| row.mask);
+        assert_eq!(masks.map(|row| &*row.id).collect::<Vec<_>>(), ["a", "b"]);
     }
 
     #[test]

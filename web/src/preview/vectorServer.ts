@@ -4,6 +4,7 @@
  * view box units of the paths by one transform. Pure.
  */
 import type { Bounds, ImagePaint, SceneVector } from "../../../renderer/types.ts";
+import { adjustUrl } from "./adjust.ts";
 import { MISSING, type FindImage } from "./fillStyle.ts";
 import { isMade } from "./made.ts";
 import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPicture.ts";
@@ -12,8 +13,9 @@ import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
 export interface Markup {
   tag:
     | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
-    | "path" | "use" | "mask" | "filter"
+    | "path" | "use" | "mask" | "filter" | "g" | "defs" | "clipPath"
     | "feTurbulence" | "feDisplacementMap"
+    | "feComponentTransfer" | "feFuncR" | "feFuncG" | "feFuncB" | "feColorMatrix"
     | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";
   attributes: Record<string, string | number>;
   children?: Markup[];
@@ -104,7 +106,7 @@ export function serverMarkup(
 }
 
 function imageServer(
-  { assetId, fit, crop, scale = 1, opacity }: ImagePaint,
+  { assetId, fit, crop, scale = 1, opacity, adjust }: ImagePaint,
   box: Bounds,
   around: Bounds,
   image: FindImage,
@@ -115,10 +117,11 @@ function imageServer(
     return place(cell, content);
   };
   const found = image(assetId);
+  const filter = adjust && { filter: adjustUrl(adjust) };
   if (!found) return pattern(around, { tag: "rect", attributes: { ...around, fill: MISSING } });
   if (fit === "tile") {
     const tile = { ...box, width: found.width * scale, height: found.height * scale };
-    const attributes = { href: found.url, preserveAspectRatio: "none", ...tile };
+    const attributes = { href: found.url, preserveAspectRatio: "none", ...tile, ...filter };
     return pattern(tile, { tag: "image", attributes });
   }
   const preserveAspectRatio =
@@ -126,13 +129,13 @@ function imageServer(
   if (!crop)
     return pattern(around, {
       tag: "image",
-      attributes: { href: found.url, preserveAspectRatio, ...box },
+      attributes: { href: found.url, preserveAspectRatio, ...box, ...filter },
     });
   const { width, height } = found;
   const part = [crop.x * width, crop.y * height, crop.width * width, crop.height * height];
   return pattern(around, {
     tag: "svg",
     attributes: { viewBox: part.join(" "), preserveAspectRatio, ...box },
-    children: [{ tag: "image", attributes: { href: found.url, width, height } }],
+    children: [{ tag: "image", attributes: { href: found.url, width, height, ...filter } }],
   });
 }

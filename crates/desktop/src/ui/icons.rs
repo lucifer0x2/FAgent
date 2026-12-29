@@ -64,6 +64,7 @@ icons! {
     Visibility = '\u{e8f4}',
     ;
     Hand = outlines::HAND,
+    Mask = outlines::MASK,
     Shapes = outlines::SHAPES,
 }
 

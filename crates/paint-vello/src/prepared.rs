@@ -7,6 +7,7 @@ use crate::direct::Plans;
 use crate::effects::{made_paints, Effects, MAX_CHAIN};
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
+use crate::mask::{self, Masks};
 use crate::missing::Missing;
 use crate::paint::{self, Parsed};
 use crate::resources::Resources;
@@ -37,6 +38,7 @@ use vello_common::peniko::Color;
 /// end are never drawn.
 #[derive(Clone, Debug, Default)]
 pub struct Prepared {
+    /// Those that a mask is for are not here but in `masks`, and the mask stands for them all.
     pub(crate) children: Vec<Vec<usize>>,
     pub(crate) roots: Vec<usize>,
     pub(crate) extents: Vec<Rect>,
@@ -60,6 +62,7 @@ pub struct Prepared {
     /// Pictures that effects need ([`crate::made`]).
     pub(crate) effects: Effects,
     pub(crate) blends: Blends,
+    pub(crate) masks: Masks,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -350,16 +353,23 @@ impl Prepared {
             }
         }
         let vectors = Vectors::new(nodes);
-        let extents = cull::extents(nodes, &children, &roots, &vectors);
+        let mut masks = Masks::new(nodes, &mut children);
+        let extents = cull::extents(nodes, &children, &roots, &vectors, &mut masks);
         let mut colors = Vec::new();
         let paints = nodes
             .iter()
-            .map(|n| {
+            .enumerate()
+            .map(|(i, n)| {
                 let at = u32::try_from(colors.len()).expect("under 2^32 cached colors");
                 parse_run(n, &mut colors);
+                let mut fill = color::parse(n.fill.as_solid());
+                if masks.is_bright(i, n) {
+                    let own = colors[at as usize..].iter_mut().chain([&mut fill]);
+                    own.flatten().for_each(|c| *c = mask::bright(*c));
+                }
                 let (strokes, shadows, paints) = counts(n);
                 NodePaint {
-                    fill: color::parse(n.fill.as_solid()),
+                    fill,
                     at,
                     shadows: u8::try_from(shadows).unwrap_or(u8::MAX),
                     paints: u16::try_from(paints).unwrap_or(u16::MAX),
@@ -384,7 +394,32 @@ impl Prepared {
             vectors,
             effects: Effects::default(),
             blends: Blends::default(),
+            masks,
         }
+    }
+
+    /// The nodes in node `i`: its children, and for a mask what is seen through it.
+    pub(crate) fn below(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let run = self.masks.run(i).unwrap_or_default();
+        self.children[i].iter().chain(run).copied()
+    }
+
+    /// The nodes in node `i` that are painted before `next`, one of them, into the same picture.
+    pub(crate) fn before(&self, i: usize, next: usize) -> impl Iterator<Item = usize> + '_ {
+        let run = self.masks.run(i).filter(|run| run.contains(&next));
+        let kids = run.unwrap_or(&self.children[i]).iter().copied();
+        kids.take_while(move |&k| k != next)
+    }
+
+    /// Whether what is seen through node `i` has `next`, not node `i` itself.
+    pub(crate) fn masks(&self, i: usize, next: usize) -> bool {
+        self.masks.run(i).is_some_and(|run| run.contains(&next))
+    }
+
+    /// What node `i` paints with all that is in it, before anything masks it.
+    pub(crate) fn painted(&self, i: usize) -> Rect {
+        let whole = self.masks.whole(i);
+        whole.map_or(self.extents[i], |whole| whole.painted)
     }
 
     /// Scene-px extent of everything the scene can paint (culling bounds of its roots).
@@ -478,6 +513,7 @@ impl Prepared {
             + self.vectors.heap_bytes()
             + self.effects.heap_bytes()
             + self.blends.heap_bytes()
+            + self.masks.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

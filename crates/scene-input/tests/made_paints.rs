@@ -461,6 +461,26 @@ fn a_pattern_repeats_another_node_of_its_root_frame() {
         assert_eq!((field.as_str(), node.as_deref()), (at, Some(on)), "{said}");
         assert!(said.contains(says), "{said}");
     }
+    for (kind, is_one) in [
+        (json!(true), true),
+        (json!("luminance"), true),
+        (json!(false), false),
+    ] {
+        let ops = [
+            merge("dots", json!({ "isMask": kind })),
+            fill("a", pattern("dots")),
+        ];
+        if !is_one {
+            after(&ops).unwrap();
+            continue;
+        }
+        let (field, said, node) = refused(&ops);
+        assert_eq!(
+            (field.as_str(), node.as_deref()),
+            ("fill.nodeId", Some("a"))
+        );
+        assert!(said.contains("`dots` is a mask"), "{said}");
+    }
     // What is in a node is not around it, and a component's tile is that of each instance.
     let ops = [
         fill("box", pattern("inner")),

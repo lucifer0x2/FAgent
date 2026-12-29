@@ -7,6 +7,7 @@
 //! [`render_png`] (Task 57) paints a target above 16 Mpx in full-width row bands, each
 //! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
 //! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
+use crate::adjust::{adjust, image_keys};
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
 use crate::{pixmap_source, CpuShelf, Resources, Shadows};
 use fagent_paint_core::{
@@ -183,12 +184,23 @@ impl<'s> Setup<'s> {
         let prepared = resources.prepare(scene, options)?;
         SceneIndex::new(&scene.nodes)?;
         let mut paint = Resources::new();
+        let keys = image_keys(&scene.nodes);
         for (id, image) in prepared.images {
-            options.check()?;
-            let image = pixmap_source(image.rgba, image.width, image.height).map_err(|_| {
-                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
-            })?;
-            paint.add_image(id, image);
+            let (width, height) = (image.width, image.height);
+            let mut rgba = image.rgba;
+            let mut keys = keys.get(&id).into_iter().flatten().peekable();
+            while let Some(key) = keys.next() {
+                options.check()?;
+                let mut own = match keys.peek() {
+                    Some(_) => rgba.clone(),
+                    None => std::mem::take(&mut rgba),
+                };
+                adjust(key, &mut own);
+                let image = pixmap_source(own, width, height).map_err(|_| {
+                    RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
+                })?;
+                paint.add_image(key, image);
+            }
         }
         for font in &scene.fonts {
             if let Some(face) = prepared.fonts.get(&font.id) {

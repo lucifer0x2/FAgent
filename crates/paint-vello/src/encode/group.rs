@@ -27,7 +27,7 @@ impl Group {
             // What is around it is cut as if it were its picture already.
             Layer::Unmade => true,
             // The picture is drawn as one thing.
-            Layer::Made(..) => blend.is_some(),
+            Layer::Made(..) => blend.is_some() || e.nodes[i].mask.is_some(),
         };
         needed.then_some(Self {
             opacity: alpha,
@@ -37,8 +37,8 @@ impl Group {
 }
 
 /// Whether node `i` (cached paint data `c`) is drawn as one layer for anything but its effect: it is put
-/// there by a blend mode, or something in it blends with it and only with it, or it is `faded` and
-/// its parts can overlap.
+/// there by a blend mode, or seen through its `mask`, or something in it blends with it and only with
+/// it, or it is `faded` and its parts can overlap.
 pub(crate) fn is_one(
     nodes: &[SceneNode],
     prepared: &Prepared,
@@ -49,6 +49,7 @@ pub(crate) fn is_one(
 ) -> bool {
     let blends = &prepared.blends;
     blends.mode(i).is_some()
+        || nodes[i].mask.is_some()
         || blends.needs_group(i, detail)
         || faded && overlaps(nodes, prepared, i, c)
 }
@@ -69,6 +70,7 @@ impl Encoder<'_> {
             self.cut_whole(p, i, |e, p| {
                 p.push_opacity_layer(group.opacity);
                 e.contents(p, i, c, 1.0, depth);
+                e.through_paint(p, i);
                 p.pop_layer();
             });
             return;
@@ -76,10 +78,14 @@ impl Encoder<'_> {
         // A layer around this one would leave it nothing to blend with: they are in it.
         p.push_blend_layer(blend, group.opacity);
         let kids = &self.prepared.children[i];
-        if kids.is_empty() && !overlaps(self.nodes, self.prepared, i, c) {
+        let is_masked = self.nodes[i].mask.is_some();
+        if kids.is_empty() && !is_masked && !overlaps(self.nodes, self.prepared, i, c) {
             self.contents(p, i, c, 1.0, depth);
         } else {
-            self.cut_whole(p, i, |e, p| e.contents(p, i, c, 1.0, depth));
+            self.cut_whole(p, i, |e, p| {
+                e.contents(p, i, c, 1.0, depth);
+                e.through_paint(p, i);
+            });
         }
         p.pop_layer();
     }

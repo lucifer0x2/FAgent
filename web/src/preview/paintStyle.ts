@@ -7,7 +7,7 @@ import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { blends, modeOf, paintOf } from "./blend.ts";
 import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
-import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
+import { backgroundDeclarations, maskDeclarations, type FindImage } from "./fillStyle.ts";
 import { smoothCorners } from "./cornerShape.ts";
 import { layerFilter } from "./made.ts";
 
@@ -31,16 +31,21 @@ function backdropFilter(node: SceneNode) {
 }
 
 /**
- * Declarations of the node element: group opacity, its effects and the blend mode (CSS composites
- * them like the renderer).
+ * Declarations of the node element: group opacity, its effects, the mask and the blend mode (CSS
+ * composites them like the renderer). A mask ends at the corners of its element.
  */
-export function nodeDeclarations(node: SceneNode, image?: FindImage): Declarations {
+export function nodeDeclarations(node: SceneNode, image: FindImage = () => undefined): Declarations {
   return {
     opacity: String(node.opacity ?? 1),
-    filter: layerFilter(node, image?.made),
+    filter: layerFilter(node, image.made),
     ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
+    ...(node.mask && { ...maskDeclarations(node.mask, node.bounds, image), ...cornersCSS(node) }),
   };
 }
+const cornersCSS = (node: SceneNode): Declarations => ({
+  "border-radius": corners(node.radius).map(px).join(" "),
+  ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
+});
 
 /** Declarations of the paint box: fill (background, or text colour) and corner radius. */
 export function boxDeclarations(node: SceneNode, image: FindImage): Declarations {
@@ -48,8 +53,7 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
   return node.kind === "text"
     ? { color: typeof fill === "string" ? fill : "transparent", "background-color": "transparent" }
     : { ...background(node, image),
-      "border-radius": corners(node.radius).map(px).join(" "),
-      ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
+      ...cornersCSS(node),
       "box-shadow": shadowCSS(node, false),
       "backdrop-filter": backdropFilter(node) };
 }

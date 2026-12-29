@@ -8,11 +8,21 @@ use std::fmt::Write;
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &["cornerSmoothing", "effects", "blendMode"];
+pub(super) const KEYS: &[&str] = &[
+    "cornerSmoothing",
+    "effects",
+    "blendMode",
+    "mask",
+    "isMask",
+    "adjust",
+];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
         "# Paints and effects\n\n\
+         A server that exports with Chromium, and `?renderer=canvas2d`, draw a bottom fill that is a \
+         color, a `linear` with `angle` or a `radial` without, plain round corners, and nothing else of \
+         this page (`CANVAS_NOT_DRAWN`).\n\n\
          ## Paints\n\n\
          A `fill` that is no solid color is an object with a `type`, and so is the `color` of a \
          `stroke`; it runs over the node's box:\n\n\
@@ -45,8 +55,8 @@ SVG files draw a `conic` in 64 steps (`SVG_PAINT_APPROXIMATED`).\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a solid hex, color token or solid fill style. `showBehind: true`: also seen \
-through a translucent box. On text: type.md. On a vector they follow \
-its paths: 0..4 without `spread` and `inset`, seen under them; CSS `drop-shadow(x y b)`, b half of `blur`.\n\n\
+through a translucent box. On text: type.md. On a vector 0..4, of its paths, without `spread` and \
+`inset`; CSS `drop-shadow(x y b)`, b half of `blur`.\n\n\
 ## Dashes\n\n\
 `dash`: 2, 4, 6 or 8 lengths, on and off in turn. `dashOffset`: where in them it begins, on a box at \
 the top left, clockwise. `cap` on a box: `butt` (default), `round`, `square`; `[0.01,6]` `round` is \
@@ -56,15 +66,16 @@ dots. `miterLimit` 1..100 (4): vectors. CSS: SVG `stroke-dasharray`.\n\n\
 /// What a group is: `paint-vello/src/blend.rs`.
 const BLENDING: &str = "\n\
 A node with a `blendMode`, as one picture, meets what its group painted before it. Groups: the root, nodes with \
-a mode, `opacity` below 1 or an effect on the layer; not one that only clips. In code: `isolation: isolate` on the \
-root.\n";
+a mode, a `mask`, `opacity` below 1 or an effect on the layer, and masked siblings; not one that only clips. In code: \
+`isolation: isolate` on the root.\n\n\
+The end of a list fades with `{\"mask\":{\"type\":\"linear\",\"stops\":[[0.8,\"#000\"],[1,\"#0000\"]]}}`, \
+CSS `mask-image`. For an adjusted image export its node.\n";
 
 /// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
 const CORNERS: &str = "\n\
 ### Smoothed corners\n\n\
-Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. A corner then takes `radius` × (1 + smoothing) of each \
-edge. Where an edge is shorter, the smoothing gives way before the radius does: a pill or a circle \
-stays one. Clip, strokes and shadows follow the curve.\n\n\
+Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. Where an edge has no room for `radius` × \
+(1 + smoothing), the smoothing gives way: a pill or a circle stays one. Clip, strokes and shadows follow the curve.\n\n\
 In code: `RoundedRectangle(cornerRadius: 24, style: .continuous)` \
 in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
 browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
@@ -76,11 +87,9 @@ what Figma shows. A state's or an override's list replaces the resting one.\n\n\
 Glass bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
 siblings: it blurs what its group painted before it. At most 32 backdrops per \
 root frame (`EFFECT_LIMIT`); an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
-In code: `filter: blur(20px)`, `backdrop-filter: blur(20px)`; `texture`: `feTurbulence` (`fractalNoise`, \
-`baseFrequency` 0.5 / size, 3 octaves), `feDisplacementMap` (`scale` 2 × radius); for others export the node. \
-SVG files have blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n\n\
-Chromium exports draw only the bottom fill, if solid or plain `linear` or `radial`, and a painted \
-stroke in its mean color (`CANVAS_NOT_DRAWN`).\n";
+In code: `filter: blur()`, `backdrop-filter: blur()`; `texture`: `feTurbulence` (`fractalNoise`, \
+`baseFrequency` 0.5 / size, 3 octaves), `feDisplacementMap` (`scale` 2 × radius); others: export the node. \
+SVG files have blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n";
 
 #[cfg(test)]
 mod tests {
