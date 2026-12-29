@@ -15,7 +15,10 @@ use fagent_vector::{
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect};
-use vello_common::peniko::{Color, Fill};
+use vello_common::peniko::Color;
+
+mod boolean;
+use boolean::Joined;
 
 /// Scene px that a path may reach out of its node's box and still be drawn. Icons stay close to
 /// theirs; the curves of what is this large would be cut into millions of lines.
@@ -41,11 +44,60 @@ pub(crate) struct Vector {
     pub ink: Rect,
 }
 
-/// The fill or the stroke of one part.
+/// What a piece covers.
+#[derive(Clone, Debug)]
+enum Body {
+    One {
+        drawn: Arc<Drawn>,
+        even_odd: bool,
+    },
+    /// What the parts cover together.
+    Joined(Arc<Joined>),
+}
+
+impl Body {
+    fn drawn(&self) -> impl Iterator<Item = &Arc<Drawn>> {
+        let (one, joined) = match self {
+            Self::One { drawn, .. } => (Some(drawn), None),
+            Self::Joined(joined) => (None, Some(joined)),
+        };
+        let joined = joined.into_iter().flat_map(|joined| joined.drawn());
+        one.into_iter().chain(joined)
+    }
+
+    /// Around it, in view box units.
+    fn ink(&self) -> Option<Rect> {
+        match self {
+            Self::One { drawn, .. } => drawn.outline.ink,
+            Self::Joined(joined) => Some(joined.ink),
+        }
+    }
+
+    fn area(&self) -> f64 {
+        match self {
+            Self::One { drawn, .. } => drawn.outline.area,
+            Self::Joined(joined) => joined.area,
+        }
+    }
+
+    #[cfg(test)]
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::One { drawn, .. }, Self::One { drawn: other, .. }) => Arc::ptr_eq(drawn, other),
+            (Self::Joined(joined), Self::Joined(other)) => Arc::ptr_eq(joined, other),
+            _ => false,
+        }
+    }
+
+    fn is_joined(&self) -> bool {
+        matches!(self, Self::Joined(_))
+    }
+}
+
+/// The fill or the stroke of one part, or the fill of all parts when they are one shape.
 #[derive(Clone, Debug)]
 struct Piece {
-    drawn: Arc<Drawn>,
-    even_odd: bool,
+    body: Body,
     /// `None` for the gradient.
     color: Option<Color>,
     /// Of the gradient; a color has it already.
@@ -79,7 +131,7 @@ impl Vectors {
         use std::mem::size_of;
         let mut seen = std::collections::HashSet::new();
         let vectors = self.by_node.iter().flatten().map(|vector| {
-            let shared = vector.pieces.iter().map(|piece| &piece.drawn);
+            let shared = vector.pieces.iter().flat_map(|piece| piece.body.drawn());
             let outlines = shared.filter(|drawn| seen.insert(Arc::as_ptr(drawn)));
             let paths = outlines.map(|drawn| size_of::<Drawn>() + drawn.heap_bytes());
             size_of::<Vector>()
@@ -101,21 +153,38 @@ impl Vector {
         let at = view.place(bounds)?;
         let mut pieces = Vec::new();
         let mut gradient = None;
-        for part in vector.paints().take(MAX_PARTS) {
-            pieces.extend(Piece::fill(&part, &view, outlines));
-            if let Some(VectorFill::Gradient(all)) = part.fill {
-                gradient.get_or_insert(all);
+        if vector.is_joined() {
+            // Each part has the fill of all.
+            let all = vector.paints().next()?;
+            let body = outlines.joined(vector, &view)?;
+            pieces.extend(Piece::fill(&all, || Some(body)));
+            if let Some(VectorFill::Gradient(all)) = all.fill {
+                gradient = Some(all);
             }
-            pieces.extend(Piece::stroke(&part, &view, outlines));
+            pieces = Piece::apart(pieces, gradient);
+        } else {
+            for part in vector.paints().take(MAX_PARTS) {
+                let even_odd = part.fill_rule == FillRule::Evenodd;
+                let shape = Shape::Fill { even_odd };
+                pieces.extend(Piece::fill(&part, || {
+                    let drawn = outlines.get(part.d, shape, &view)?;
+                    Some(Body::One { drawn, even_odd })
+                }));
+                if let Some(VectorFill::Gradient(all)) = part.fill {
+                    gradient.get_or_insert(all);
+                }
+                pieces.extend(Piece::stroke(&part, &view, outlines));
+            }
         }
-        let inks = pieces.iter().filter_map(|piece| piece.drawn.outline.ink);
+        let inks = pieces.iter().filter_map(|piece| piece.body.ink());
         let ink = at.transform_rect_bbox(inks.reduce(|a, b| a.union(b))?);
         let near = bounds.inflate(REACH, REACH);
         if !near.contains_rect(ink) {
             return None;
         }
         let [scale, ..] = at.as_coeffs();
-        pieces.iter().for_each(|piece| piece.drawn.add_size(scale));
+        let drawn = pieces.iter().flat_map(|piece| piece.body.drawn());
+        drawn.for_each(|drawn| drawn.add_size(scale));
         Some(Self {
             pieces,
             gradient: gradient.map(|all| (all.clone(), stops(all))),
@@ -129,45 +198,52 @@ impl Vector {
         self.pieces.len()
     }
 
-    /// Paints it into the box `bounds` of its node. The transform is `camera` before and after.
-    pub fn paint<P: Painter>(&self, p: &mut P, bounds: Rect, alpha: f32, camera: Affine) {
+    /// Whether [`Vector::paint`] pushes layers.
+    pub fn has_layers(&self) -> bool {
+        self.pieces.iter().any(|piece| piece.body.is_joined())
+    }
+
+    /// Paints it into the box `bounds` of its node and returns the number of layers that took. The
+    /// transform is `camera` before and after.
+    pub fn paint<P: Painter>(&self, p: &mut P, bounds: Rect, alpha: f32, camera: Affine) -> usize {
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
+        let mut layers = 0;
         for piece in &self.pieces {
-            let gradient = match piece.color {
-                Some(own) => {
-                    let Some(own) = color::solid_color(Some(own), alpha) else {
-                        continue;
-                    };
-                    p.set_paint(own.into());
-                    false
+            let Some(own) = piece.color else {
+                let paint = self.gradient.as_ref().and_then(|(all, stops)| {
+                    color::gradient(all, stops, bounds, alpha * piece.opacity)
+                });
+                let Some((paint, placed)) = paint else {
+                    continue;
+                };
+                match &piece.body {
+                    Body::One { drawn, even_odd } => {
+                        p.set_paint(paint);
+                        // It spans the box of the node, which is in scene px.
+                        p.set_paint_transform(self.at.inverse() * placed);
+                        boolean::fill(p, drawn, *even_odd, at, scale);
+                        p.reset_paint_transform();
+                    }
+                    Body::Joined(joined) => {
+                        layers += joined.paint(p, scale, (camera, self.at), (paint, placed));
+                    }
                 }
-                None => {
-                    let paint = self.gradient.as_ref().and_then(|(all, stops)| {
-                        color::gradient(all, stops, bounds, alpha * piece.opacity)
-                    });
-                    let Some((paint, placed)) = paint else {
-                        continue;
-                    };
-                    p.set_paint(paint);
-                    // It spans the box of the node, which is in scene px.
-                    p.set_paint_transform(self.at.inverse() * placed);
-                    true
-                }
+                continue;
             };
-            if piece.even_odd {
-                p.set_fill_rule(Fill::EvenOdd);
-            }
-            p.fill_lines(&piece.drawn.lines(scale), at);
-            // Everything else is drawn with these as they were.
-            if piece.even_odd {
-                p.set_fill_rule(Fill::NonZero);
-            }
-            if gradient {
-                p.reset_paint_transform();
+            let Some(own) = color::solid_color(Some(own), alpha) else {
+                continue;
+            };
+            match &piece.body {
+                Body::One { drawn, even_odd } => {
+                    p.set_paint(own.into());
+                    boolean::fill(p, drawn, *even_odd, at, scale);
+                }
+                Body::Joined(joined) => layers += joined.fill(p, at, scale, camera, own),
             }
         }
         p.set_transform(camera);
+        layers
     }
 
     /// What it looks like from too far away to have a shape: each color with the area in scene
@@ -175,7 +251,7 @@ impl Vector {
     pub fn coverage(&self) -> impl Iterator<Item = (Premul, f64)> + '_ {
         let [scale, ..] = self.at.as_coeffs();
         self.pieces.iter().filter_map(move |piece| {
-            let covered = piece.drawn.outline.area * scale * scale;
+            let covered = piece.body.area() * scale * scale;
             Some((lod::premul(self.color(piece)?), covered))
         })
     }
@@ -185,19 +261,20 @@ impl Vector {
         self.pieces.iter().rev().find_map(|piece| self.color(piece))
     }
 
-    /// The area and alpha of each piece, and whether that is the same everywhere.
+    /// The area and least alpha of each piece, and whether that is the same everywhere.
     pub fn parts(&self) -> impl Iterator<Item = (Rect, f32, bool)> + '_ {
         self.pieces.iter().filter_map(|piece| {
-            let area = self.at.transform_rect_bbox(piece.drawn.outline.ink?);
+            let area = self.at.transform_rect_bbox(piece.body.ink()?);
             let faintest = |stops: &[Option<Color>]| {
                 let alphas = stops.iter().flatten().map(|c| color::alpha(*c));
                 alphas.fold(1.0, f32::min) * piece.opacity
             };
-            Some(match (piece.color, &self.gradient) {
-                (Some(own), _) => (area, color::alpha(own), true),
-                (None, Some((_, stops))) => (area, faintest(stops), false),
+            let (alpha, even) = match (piece.color, &self.gradient) {
+                (Some(own), _) => (color::alpha(own), true),
+                (None, Some((_, stops))) => (faintest(stops), faintest(stops) >= 1.0),
                 (None, None) => return None,
-            })
+            };
+            Some((area, alpha, even && !piece.body.is_joined()))
         })
     }
 
@@ -211,22 +288,51 @@ impl Vector {
 }
 
 impl Piece {
+    #[cfg(test)]
+    fn drawn(&self) -> &Arc<Drawn> {
+        self.body.drawn().next().unwrap()
+    }
+
+    /// The one fill of joined parts as a piece for each of them, where they only add up and the fill hides
+    /// what is under it: then no layer is needed.
+    fn apart(pieces: Vec<Self>, gradient: Option<&Gradient>) -> Vec<Self> {
+        let [Self {
+            body,
+            color,
+            opacity,
+        }] = &pieces[..]
+        else {
+            return pieces;
+        };
+        let opaque = |color: Option<Color>| color.is_some_and(|c| color::alpha(c) >= 1.0);
+        let hides = match gradient {
+            None => opaque(*color),
+            Some(all) => stops(all).into_iter().all(opaque),
+        };
+        let sums = match body {
+            Body::Joined(joined) if hides => joined.sums(),
+            _ => None,
+        };
+        let apart = sums.map(|bodies| {
+            let piece = |body| Self {
+                body,
+                color: *color,
+                opacity: *opacity,
+            };
+            bodies.map(piece).collect()
+        });
+        apart.unwrap_or(pieces)
+    }
+
     /// `None` when nothing of it would be seen.
-    fn fill<'a>(
-        part: &PaintedPart<'a>,
-        view: &ViewBox,
-        outlines: &mut Outlines<'a>,
-    ) -> Option<Self> {
+    fn fill(part: &PaintedPart<'_>, body: impl FnOnce() -> Option<Body>) -> Option<Self> {
         let color = match part.fill? {
             VectorFill::Solid(own) => Some(visible(own, part.opacity)?),
             VectorFill::Gradient(_) if part.opacity > 0.0 => None,
             VectorFill::Gradient(_) => return None,
         };
-        let even_odd = part.fill_rule == FillRule::Evenodd;
-        let drawn = outlines.get(part.d, Shape::Fill { even_odd }, view)?;
         Some(Self {
-            drawn,
-            even_odd,
+            body: body()?,
             color,
             opacity: part.opacity,
         })
@@ -241,9 +347,9 @@ impl Piece {
         let color = visible(&stroke.color, part.opacity)?;
         let drawn = outlines.get(part.d, Shape::stroke(stroke), view)?;
         let color = color.multiply_alpha(drawn.outline.alpha as f32);
+        let even_odd = false;
         Some(Self {
-            drawn,
-            even_odd: false,
+            body: Body::One { drawn, even_odd },
             color: Some(color),
             opacity: 1.0,
         })
@@ -273,6 +379,8 @@ enum Shape {
         miter_limit: u32,
         /// Lengths, 0 where there are fewer, and the offset.
         dash: Option<([u32; MAX_LENGTHS], u32)>,
+        /// Shares of the width at the start and at the end.
+        taper: Option<[u32; 2]>,
     },
 }
 
@@ -297,6 +405,14 @@ impl Shape {
                 _ => (MITER_LIMIT as f32).to_bits(),
             },
             dash,
+            taper: stroke.taper.map(|taper| taper.map(f32::to_bits)),
+        }
+    }
+
+    fn taper(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Stroke { taper, .. } => taper.map(|v| v.map(|v| f32::from_bits(v).into())),
+            Self::Fill { .. } => None,
         }
     }
 
@@ -307,6 +423,7 @@ impl Shape {
             join,
             miter_limit,
             dash,
+            ..
         } = self
         else {
             return None;
@@ -332,21 +449,41 @@ struct Outlines<'a> {
     paths: HashMap<&'a str, Option<BezPath>>,
     /// A stroke is as fine as the longest side of the view box asks for.
     shapes: HashMap<(&'a str, Shape, u64), Arc<Drawn>>,
+    joined: HashMap<boolean::Key<'a>, Option<Body>>,
     budget: Budget,
     kept: Kept,
 }
 
 impl<'a> Outlines<'a> {
-    /// `None` when it covers nothing.
-    fn get(&mut self, d: &'a str, shape: Shape, view: &ViewBox) -> Option<Arc<Drawn>> {
+    fn path(&mut self, d: &'a str) -> Option<&BezPath> {
         let path = self.paths.entry(d);
         let path = path.or_insert_with(|| scan(d).ok().map(|path| path.outline));
-        let path = path.as_ref()?;
+        path.as_ref()
+    }
+
+    /// The shape that the parts of `vector` make; `None` when that covers nothing.
+    fn joined(&mut self, vector: &'a SceneVector, view: &ViewBox) -> Option<Body> {
+        let key = boolean::key(vector, view);
+        if let Some(known) = self.joined.get(&key) {
+            return known.clone();
+        }
+        let body = boolean::body(&key.0, view, self);
+        self.joined.entry(key).or_insert(body).clone()
+    }
+
+    /// `None` when it covers nothing.
+    fn get(&mut self, d: &'a str, shape: Shape, view: &ViewBox) -> Option<Arc<Drawn>> {
+        self.path(d)?;
+        let path = self.paths.get(d)?.as_ref()?;
         let key = (d, shape, view.longest().to_bits());
         let drawn = self.shapes.entry(key).or_insert_with(|| {
-            let outline = match (shape, shape.style()) {
-                (_, Some(style)) => Outline::stroke_within(path, &style, view, &mut self.budget),
-                (shape, None) => Outline::fill(path, shape == Shape::Fill { even_odd: true }),
+            let budget = &mut self.budget;
+            let outline = match (shape.style(), shape.taper()) {
+                (Some(style), Some(taper)) => {
+                    Outline::tapered_within(path, &style, taper, view, budget)
+                }
+                (Some(style), None) => Outline::stroke_within(path, &style, view, budget),
+                (None, _) => Outline::fill(path, shape == Shape::Fill { even_odd: true }),
             };
             Arc::new(Drawn::new(outline, view.longest(), self.kept.clone()))
         });

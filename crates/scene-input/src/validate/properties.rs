@@ -150,6 +150,8 @@ impl Resolver<'_> {
         }
         if vector {
             super::vector::stroke_colors(p)?;
+            super::vector::joined(p)?;
+            super::vector::tapered(p)?;
         }
         super::animated_fill::check_animated_fill(p)?;
         check_required(&n.kind, p)?;

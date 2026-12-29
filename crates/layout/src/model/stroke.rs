@@ -65,6 +65,8 @@ pub struct StrokeInput {
     pub join: Option<super::StrokeJoin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub miter_limit: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper: Option<super::Taper>,
 }
 
 /// Scene stroke, normalized to 4 sides [top, right, bottom, left].

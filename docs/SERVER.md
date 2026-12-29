@@ -797,7 +797,7 @@ document, available without project creation or filesystem access through `resou
   startup (`src/props_doc.rs`) from the storage validator's tables
   (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
   has its row in exactly one. Common wrong names come back as the error's `suggestion`.
-- `skill://fagent/shape.md`: smoothed corners, dash patterns.
+- `skill://fagent/shape.md`: smoothed corners, dash patterns, joined shapes, tapered strokes.
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
 - `skill://fagent/states.md`: hover, pressed, focus and disabled variants.

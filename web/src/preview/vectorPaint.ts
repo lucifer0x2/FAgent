@@ -15,6 +15,7 @@ import type {
   SceneVector,
   VectorPart,
 } from "../../../renderer/types.ts";
+import { paintedParts, type Tapers } from "./joined.ts";
 import type { Declarations } from "./paintStyle.ts";
 
 /** A part that nobody gave a paint is filled like text. */
@@ -25,7 +26,7 @@ const JOINS = ["miter", "round", "bevel"];
 
 /** An SVG element with what is in it. */
 export interface Markup {
-  tag: "svg" | "path";
+  tag: "svg" | "path" | "rect" | "mask";
   attributes: Record<string, string | number>;
   children?: Markup[];
 }
@@ -41,6 +42,9 @@ export interface FillServer {
 export interface VectorDeclarations {
   svg: Declarations;
   parts: Declarations[];
+  /** Per part, the paths for its stroke and for each outline of that, where it tapers in some scene; none
+   * for most. */
+  over: Declarations[][];
 }
 
 /** The literal colors a scene holds (`#rgb` to `#rrggbbaa`); anything else is no color. */
@@ -120,24 +124,43 @@ function partStroke(vector: SceneVector, part: VectorPart): Declarations {
   };
 }
 
+/** `tapers` are the outlines of its strokes. */
 export function vectorDeclarations(
   vector: SceneVector,
   servers: FillServer[] = [],
+  tapers: Tapers = { all: [], own: [] },
 ): VectorDeclarations {
+  const painted = paintedParts(vector);
+  const outlinesOf = (k: number) => tapers.all[k] ?? [];
+  /** Its stroke is painted by paths of its own. */
+  const isApart = (k: number) => outlinesOf(k).length > 0;
   const { fill } = vector;
   const server =
     typeof fill === "object" && servers.find((entry) => same(entry.paint, fill));
   return {
     svg: { fill: server ? `url("#${server.id}")` : restingFill(vector) },
-    parts: vector.parts.map((part) => {
+    parts: painted.map((part, k) => {
       const alpha = String(finite(part.opacity, 1));
       return {
         fill: partFill(vector, part),
         "fill-rule": part.fillRule === "evenodd" ? "evenodd" : "nonzero",
         "fill-opacity": alpha,
         "stroke-opacity": alpha,
-        ...partStroke(vector, part),
+        ...(isApart(k) ? { stroke: "none" } : partStroke(vector, part)),
       };
+    }),
+    over: painted.map((part, k) => {
+      if (!isApart(k)) return [];
+      const alpha = String(finite(part.opacity, 1));
+      const stroke = partStroke(vector, part);
+      const own = tapers.own[k];
+      const line = own === undefined ? stroke : { ...stroke, stroke: "none" };
+      const outlines = outlinesOf(k).map((d): Declarations =>
+        d === own
+          ? { display: "inline", fill: stroke.stroke, "fill-opacity": alpha }
+          : { display: "none" },
+      );
+      return [{ fill: "none", "stroke-opacity": alpha, ...line }, ...outlines];
     }),
   };
 }

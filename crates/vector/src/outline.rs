@@ -4,6 +4,7 @@ use crate::coarse::{has_curves, work, Coarse, COARSER, DASH, JOIN};
 use crate::dots::hole;
 use crate::joints::{end_at, strands};
 use crate::limits::{MAX_DASHES, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
+use crate::taper::taper;
 use crate::{Dashes, ViewBox};
 use kurbo::{
     segments, BezPath, Cap, Circle, Join, ParamCurve, PathEl, PathSeg, Point, Rect, Shape, Stroke,
@@ -92,10 +93,7 @@ impl Outline {
         if !(width > 0.0 && width.is_finite()) {
             return Self::default();
         }
-        let extent = ink(path).map_or(0.0, |ink| ink.width().max(ink.height()));
-        // Fine enough for an icon as large as a screen. A path that is huge for its view box gets
-        // what is fine enough for its own size: curves would be cut into any number of pieces.
-        let tolerance = (view.longest() / 4096.0).max(extent.max(width) * 1e-4);
+        let tolerance = tolerance(path, width, view);
         let (lines, dots) = cleaned(path, tolerance * 1e-3);
         let mut stroke = Stroke::new(width)
             .with_caps(style.cap)
@@ -148,6 +146,51 @@ impl Outline {
         }
     }
 
+    /// [`Outline::stroke_within`] with a width that goes from the first to the second of `shares` of
+    /// that of `style`, 0 to 1, along each subpath; a closed one has its caps where it begins. The dash
+    /// of `style` is left out.
+    pub fn tapered_within(
+        path: &BezPath,
+        style: &StrokeStyle,
+        shares: [f64; 2],
+        view: &ViewBox,
+        budget: &mut Budget,
+    ) -> Self {
+        let width = style.width;
+        let start = StrokeStyle {
+            width: width * shares[0],
+            dash: None,
+            ..*style
+        };
+        if shares[0] == shares[1] {
+            return Self::stroke_within(path, &start, view, budget);
+        }
+        if !(width > 0.0 && width.is_finite()) {
+            return Self::default();
+        }
+        let tolerance = tolerance(path, width, view);
+        let (lines, dots) = cleaned(path, tolerance * 1e-3);
+        let most = MAX_WORK.min(budget.work);
+        // A line has two sides, and joins of its own.
+        let coarse = Coarse::new(&lines, tolerance, most / 4);
+        let (mut out, mut area) = (BezPath::new(), 0.0);
+        for subpath in subpaths(&lines) {
+            area += taper(
+                subpath,
+                style,
+                shares,
+                &coarse,
+                tolerance,
+                (&mut out, most / 2),
+            );
+        }
+        budget.work -= out.elements().len().min(most);
+        for dot in dots {
+            area += self::dot(dot, &start, tolerance, &mut out);
+        }
+        Self::new(out, area)
+    }
+
     fn new(path: BezPath, area: f64) -> Self {
         let ink = ink(&path).filter(|ink| ink.width() > 0.0 && ink.height() > 0.0);
         // It is kept as long as its scene.
@@ -161,6 +204,14 @@ impl Outline {
             ink,
         }
     }
+}
+
+/// How far a stroke of `path` may be from the exact one: fine enough for an icon as large as a screen.
+/// A path that is huge for its view box gets what is fine enough for its own size: curves would be cut
+/// into any number of pieces.
+fn tolerance(path: &BezPath, width: f64, view: &ViewBox) -> f64 {
+    let extent = ink(path).map_or(0.0, |ink| ink.width().max(ink.height()));
+    (view.longest() / 4096.0).max(extent.max(width) * 1e-4)
 }
 
 /// Every subpath, from its move on.

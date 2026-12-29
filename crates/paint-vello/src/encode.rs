@@ -413,7 +413,8 @@ impl Encoder<'_> {
             },
             "vector" => {
                 if let Some(vector) = prepared.vectors.get(i) {
-                    vector.paint(p, geometry::rect(&n.bounds), alpha, self.camera);
+                    let bounds = geometry::rect(&n.bounds);
+                    self.stats.layers += vector.paint(p, bounds, alpha, self.camera);
                 }
             }
             _ => {}

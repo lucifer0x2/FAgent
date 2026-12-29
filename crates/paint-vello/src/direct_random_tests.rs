@@ -552,6 +552,87 @@ fn random_designs_with_dashes_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), line);
 }
 
+/// Joins the parts of many vectors to one shape, and tapers strokes.
+fn bend(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(450_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    for node in nodes {
+        if node["kind"] != "vector" {
+            continue;
+        }
+        let vector = &mut node["vector"];
+        let [x, y, w, h] = [0, 1, 2, 3].map(|i| vector["viewBox"][i].as_f64().unwrap());
+        let stroked = vector["stroke"].is_object();
+        if stroked && rng.chance(0.5) {
+            let stroke = vector["stroke"].as_object_mut().unwrap();
+            stroke.remove("dash");
+            stroke.insert(
+                "cap".into(),
+                json!(["butt", "round", "square"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "join".into(),
+                json!(["miter", "round", "bevel"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "taper".into(),
+                json!([
+                    pick(&mut rng, &[1.0, 0.4]),
+                    pick(&mut rng, &[0.0, 0.2, 1.0])
+                ]),
+            );
+        } else if rng.chance(0.6) {
+            let vector = vector.as_object_mut().unwrap();
+            let fill = vector
+                .remove("stroke")
+                .map(|stroke| stroke["color"].clone());
+            if let (false, Some(fill)) = (vector.contains_key("fill"), fill) {
+                vector.insert("fill".into(), fill);
+            }
+            let shape = |rng: &mut Rng| {
+                let (a, b) = (x + w * rng.range(-0.1, 0.5), y + h * rng.range(-0.1, 0.5));
+                let r = w * rng.range(0.1, 0.4);
+                match rng.next() % 3 {
+                    0 => format!("M{a} {b}h{}v{}h{}z", w / 2.0, h / 2.0, -w / 2.0),
+                    1 => format!("M{a} {b}v{}h{}v{}z", h / 2.0, w / 2.0, -h / 2.0),
+                    _ => format!(
+                        "M{a} {}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0z",
+                        b + r,
+                        2.0 * r,
+                        -2.0 * r
+                    ),
+                }
+            };
+            let count = 1 + rng.next() as usize % 3;
+            let more: Vec<_> = (0..count).map(|_| json!({"d":shape(&mut rng)})).collect();
+            let parts = vector["parts"].as_array_mut().unwrap();
+            parts.extend(more);
+            for (i, part) in parts.iter_mut().enumerate() {
+                let rule = part.get("fillRule").cloned();
+                *part = json!({"d":part["d"]});
+                if let Some(rule) = rule {
+                    part["fillRule"] = rule;
+                }
+                if i > 0 {
+                    let op = ["union", "subtract", "intersect", "exclude"][rng.next() as usize % 4];
+                    part["op"] = json!(op);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_joined_shapes_and_tapers_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            line(nodes, seed);
+        }
+        bend(nodes, seed);
+    };
+    look_the_same(&seeds(), change);
+}
+
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
     let mut resources = resources();
     let show = std::env::var_os("SHOW").is_some();

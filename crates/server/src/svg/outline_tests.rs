@@ -1,0 +1,91 @@
+//! Joined shapes and tapered strokes in SVG files: how each is written, and that a file stays one that
+//! an XML reader takes. How it looks is in `web/tests/pictures.mjs`.
+use super::scene_to_svg;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
+
+fn vector(own: Value) -> String {
+    let mut all = json!({"viewBox":[0,0,24,24]});
+    all.as_object_mut()
+        .unwrap()
+        .extend(own.as_object().unwrap().clone());
+    let node = json!({"id":"n","parentId":null,"kind":"vector","fill":"transparent","opacity":1,
+        "bounds":{"x":0,"y":0,"width":48,"height":48},"vector":all});
+    let scene = json!({"nodes":[node],"fonts":[]});
+    let markup = scene_to_svg(&scene, &HashMap::new(), false).unwrap().markup;
+    roxmltree::Document::parse(&markup).unwrap();
+    let start = markup.find('>').unwrap() + 1;
+    markup[start..markup.len() - "</svg>".len()].to_owned()
+}
+
+#[test]
+fn a_shape_that_a_fill_rule_makes_is_one_path() {
+    let ring = json!([{"d":DISC},{"d":"m8 8h8v8h-8z","op":"subtract"}]);
+    assert_eq!(
+        vector(json!({"parts":ring,"fill":"#ff0000"})),
+        format!("<path d=\"{DISC}M8 8L16 8L16 16L8 16Z\" fill-rule=\"evenodd\" fill=\"#ff0000\"/>")
+    );
+    // Added up in an opaque color each is painted by itself.
+    let sum = json!([{"d":DISC},{"d":"M2 2L22 22V2L2 22z","op":"union"}]);
+    let paths = format!(
+        "<path d=\"{DISC}\" fill=\"#182230\"/><path d=\"M2 2L22 22V2L2 22z\" fill=\"#182230\"/>"
+    );
+    assert_eq!(vector(json!({ "parts": sum })), paths);
+    let none = json!([{"d":"M0 0h4v4h-4z"},{"d":"M9 9h4v4h-4z","op":"intersect"}]);
+    assert_eq!(vector(json!({"parts":none,"fill":"#ff0000"})), "");
+}
+
+#[test]
+fn any_other_shape_is_a_mask_over_its_paint() {
+    let parts = json!([{"d":DISC},{"d":"M12 0h20v20h-20z","op":"subtract"},
+        {"d":"M0 6h24v9h-24z","op":"intersect","fillRule":"evenodd"},{"d":"M0 8h9v20h-9z","op":"exclude"},
+        {"d":"M4 4h4v4h-4z"}]);
+    let sweep = json!({"type":"linear","stops":[[0,"#ff0000"],[1,"#0000ff80"]]});
+    let written = vector(json!({"parts":parts,"fill":sweep}));
+    let doc = format!("<svg>{written}</svg>");
+    let doc = roxmltree::Document::parse(&doc).unwrap();
+    let masks: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("mask"))
+        .collect();
+    let paths = |of: &roxmltree::Node| of.children().filter(|n| n.has_tag_name("path")).count();
+    assert_eq!(masks.iter().map(paths).collect::<Vec<_>>(), [2, 3]);
+    // The second has what the first shows of the third entry.
+    let [first, last] = [0, 1].map(|i| masks[i].attribute("id").unwrap());
+    let cut = masks[1]
+        .children()
+        .find(|n| n.has_tag_name("path"))
+        .unwrap();
+    assert_eq!(cut.attribute("mask"), Some(&*format!("url(#{first})")));
+    assert_eq!(cut.attribute("fill-rule"), Some("evenodd"));
+    // The fill is seen through that.
+    let painted = doc
+        .descendants()
+        .filter(|n| n.attribute("mask") == Some(&*format!("url(#{last})")));
+    let fills: Vec<_> = painted.map(|n| n.attribute("fill").unwrap()).collect();
+    assert_eq!(fills.len(), 1, "{written}");
+    assert!(fills[0].starts_with("url(#oc-"), "{written}");
+}
+
+#[test]
+fn a_tapered_stroke_is_the_path_around_it() {
+    let stroke = json!({"color":"#17324d80","width":4,"cap":"butt","taper":[1, 0.5]});
+    let own = json!({"parts":[{"d":"M2 12h20"}],"stroke":stroke});
+    let outline = "<path d=\"M2 14L22 13L22 11L2 10Z\"";
+    let written = vector(own.clone());
+    assert_eq!(
+        written,
+        format!("{outline} fill=\"#17324d\" fill-opacity=\"0.501960784\"/>")
+    );
+    // Over the fill of the same path.
+    let mut both = own;
+    both["fill"] = json!("#ff0000");
+    let written = vector(both);
+    let fill = "<path d=\"M2 12h20\" fill=\"#ff0000\"/>";
+    assert!(
+        written.contains(&format!("{fill}{outline} fill=\"#17324d\"")),
+        "{written}"
+    );
+}

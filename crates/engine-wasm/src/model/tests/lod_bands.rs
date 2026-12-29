@@ -7,7 +7,7 @@ use super::*;
 use fagent_paint_vello::vello_common::filter_effects::Filter;
 use fagent_paint_vello::vello_common::kurbo::{Affine, BezPath, Rect};
 use fagent_paint_vello::vello_common::paint::PaintType;
-use fagent_paint_vello::vello_common::peniko::Fill;
+use fagent_paint_vello::vello_common::peniko::{BlendMode, Fill};
 use fagent_paint_vello::{Painter, StandIn};
 use std::collections::HashMap;
 
@@ -58,6 +58,7 @@ impl Painter for Recorder {
     }
     fn push_clip_layer(&mut self, _: &BezPath) {}
     fn push_opacity_layer(&mut self, _: f32) {}
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {}
     fn push_filter_layer(&mut self, _: Filter) {}
     fn pop_layer(&mut self) {}
 }

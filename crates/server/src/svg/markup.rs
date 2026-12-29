@@ -75,6 +75,11 @@ pub fn paint(name: &str, value: &str, opacity: f64) -> Option<String> {
     Some(out)
 }
 
+/// Whether nothing shows through a hex color.
+pub fn opaque(color: &str) -> bool {
+    split_hex(color).is_some_and(|(_, alpha)| alpha == 255)
+}
+
 /// `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA` as six lowercase hex digits and an alpha byte.
 fn split_hex(fill: &str) -> Option<(String, u8)> {
     let hex = fill.strip_prefix('#')?;

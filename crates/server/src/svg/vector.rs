@@ -2,7 +2,7 @@
 //! alone, the file is an icon with the view box it was drawn for.
 use super::{
     markup::{attr, exact, paint},
-    Bounds, Node, Writer,
+    outline, Bounds, Node, Writer,
 };
 use fagent_layout::{
     FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
@@ -41,6 +41,12 @@ impl Writer<'_> {
         let Some(at) = vector.view().and_then(|view| view.place(bounds)) else {
             return;
         };
+        let joined = match vector.is_joined() {
+            true => self.joined(out, vector),
+            false => None,
+        };
+        let vector = joined.as_ref().map_or(vector, |shape| &shape.vector);
+        let outlines = outline::tapers(vector, &mut self.budget).unwrap_or_default();
         let gradient = vector.paints().find_map(|part| match part.fill {
             Some(VectorFill::Gradient(all)) => serde_json::to_value(all).ok(),
             _ => None,
@@ -48,6 +54,11 @@ impl Writer<'_> {
         // It spans the box of the node, in the units of the paths.
         let gradient =
             gradient.map(|all| self.gradient(out, &all, node.bounds, Some(&matrix(at.inverse()))));
+        let shared = Shared {
+            outlines,
+            mask: joined.as_ref().and_then(|shape| shape.mask.clone()),
+            gradient,
+        };
         // All parts fade as one.
         let group = !alone || opacity < 1.0;
         if group {
@@ -60,8 +71,8 @@ impl Writer<'_> {
             }
             out.push('>');
         }
-        for part in vector.paints() {
-            path(out, &part, gradient.as_deref());
+        for (k, part) in vector.paints().enumerate() {
+            path(out, &part, shared.outline(k), &shared);
         }
         if group {
             out.push_str("</g>");
@@ -69,27 +80,58 @@ impl Writer<'_> {
     }
 }
 
-fn path(out: &mut String, part: &PaintedPart<'_>, gradient: Option<&str>) {
+/// What the parts of a vector have in common.
+struct Shared {
+    /// Of the strokes that taper, by part ([`outline::tapers`]).
+    outlines: Vec<Option<String>>,
+    /// What every part is seen through.
+    mask: Option<String>,
+    /// The ID of the vector's gradient.
+    gradient: Option<String>,
+}
+
+impl Shared {
+    /// That of the stroke of part `k`, when it is one to fill.
+    fn outline(&self, k: usize) -> Option<&str> {
+        self.outlines.get(k)?.as_deref()
+    }
+
+    /// `d` with the attributes of its `paint`.
+    fn path(&self, d: &str, paint: &str) -> String {
+        let mask = self.mask.as_ref();
+        let mask = mask.map_or(String::new(), |id| format!(" mask=\"url(#{id})\""));
+        format!("<path d=\"{}\"{paint}{mask}/>", attr(d))
+    }
+}
+
+fn path(out: &mut String, part: &PaintedPart<'_>, outline: Option<&str>, shared: &Shared) {
     let opacity = short(part.opacity);
     let fill = match part.fill {
         Some(VectorFill::Solid(color)) => paint("fill", color, opacity),
         Some(VectorFill::Gradient(_)) => {
+            let gradient = shared.gradient.as_ref();
             gradient.and_then(|id| paint("fill", &format!("url(#{id})"), opacity))
         }
         None => None,
     };
     let stroke = part.stroke.as_ref();
+    let outline = outline.zip(stroke).and_then(|(d, stroke)| {
+        let color = paint("fill", &stroke.color, opacity)?;
+        Some(shared.path(d, &color))
+    });
+    // One of which nothing is seen has no outline, and is no stroke either.
+    let stroke = stroke.filter(|stroke| stroke.taper.is_none());
     let stroke = stroke.and_then(|stroke| lines(stroke, opacity));
-    if fill.is_none() && stroke.is_none() {
-        return;
+    if fill.is_some() || stroke.is_some() {
+        let mut look = String::new();
+        if fill.is_some() && part.fill_rule == FillRule::Evenodd {
+            look.push_str(" fill-rule=\"evenodd\"");
+        }
+        look.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
+        look.push_str(&stroke.unwrap_or_default());
+        out.push_str(&shared.path(part.d, &look));
     }
-    let _ = write!(out, "<path d=\"{}\"", attr(part.d));
-    if fill.is_some() && part.fill_rule == FillRule::Evenodd {
-        out.push_str(" fill-rule=\"evenodd\"");
-    }
-    out.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
-    out.push_str(&stroke.unwrap_or_default());
-    out.push_str("/>");
+    out.push_str(&outline.unwrap_or_default());
 }
 
 /// The attributes of a stroke that differ from what SVG has without them.

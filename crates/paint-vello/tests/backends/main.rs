@@ -2,6 +2,7 @@
 //!
 //! A look has a module of its own, as a scene ([`support::Drawn`]) that both draw.
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
+mod after;
 mod corners;
 mod support;
 mod vectors;

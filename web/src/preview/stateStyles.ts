@@ -19,6 +19,7 @@ import {
   vectorDeclarations,
   type FillServer,
 } from "./vectorPaint.ts";
+import type { MadePictures } from "./made.ts";
 import { ringDeclarations, strokeRings, type Ring } from "./strokeRing.ts";
 import type { StateName } from "./types.ts";
 
@@ -96,15 +97,21 @@ function vectorRules(
   base: SceneNode,
   state: SceneNode,
   servers?: FillServer[],
+  made?: MadePictures,
 ) {
   if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers);
-  const to = vectorDeclarations(state.vector, servers);
+  const from = vectorDeclarations(base.vector, servers, made?.tapers(base));
+  const to = vectorDeclarations(state.vector, servers, made?.tapers(state));
   const svg = `${selector}>.oc-box>.oc-vector`;
   return [
     rule(svg, changed(from.svg, to.svg)),
     ...from.parts.map((part, k) =>
       rule(`${svg}>.oc-part-${k}`, changed(part, to.parts[k] ?? {})),
+    ),
+    ...from.over.flatMap((over, k) =>
+      over.map((part, n) =>
+        rule(`${svg}>.oc-part-${k}-${n}`, changed(part, to.over[k]?.[n] ?? {})),
+      ),
     ),
   ];
 }
@@ -116,6 +123,7 @@ function nodeRules(
   overlays: number,
   servers?: FillServer[],
   rings?: Ring[][],
+  made?: MadePictures,
 ) {
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
@@ -128,13 +136,14 @@ function nodeRules(
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...strokeRules(selector, base, state, overlays),
     ...ringRules(selector, base, state, rings),
-    ...vectorRules(selector, base, state, servers),
+    ...vectorRules(selector, base, state, servers, made),
   ].filter(Boolean);
 }
 
 export function stateStyles(
   base: Scene,
   states: Partial<Record<StateName, Scene>>,
+  made?: MadePictures,
 ): StateStyles {
   const strokeCounts = new Map<string, number>();
   const count = (node: SceneNode) => {
@@ -168,6 +177,7 @@ export function stateStyles(
         strokeCounts.get(node.id) ?? 0,
         servers.get(node.id),
         rings.get(node.id),
+        made,
       );
       if (rules.length) {
         ids.push(node.id);

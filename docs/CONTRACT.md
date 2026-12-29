@@ -65,6 +65,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId` and `preview`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` or `preview` (MCP only) in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
+- `GET /jobs/:jobId/pictures` → `{outlines:[{nodeId,parts}]}`: what of the scene the HTML preview cannot make itself, made when it is asked for: the outlines of the strokes of vectors with a `taper`, as path data in view box units, or null, for each part. `IMAGE_NOT_READY` while the job has no scene.
 - `GET /jobs/:jobId/files/:index` → one file of a ready export job (`export_nodes`) with its MIME type and an attachment `Content-Disposition`; `FILE_NOT_FOUND` 404 for a wrong index or a render job, `IMAGE_NOT_READY` 409 while pending/failed.
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
@@ -250,11 +251,11 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 
 | Key | Value | Default |
 | --- | --- | --- |
-| `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?}`, bottom first | |
+| `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?, op?}`, bottom first | |
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
 | `fill` | As on boxes (a gradient spans the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
-| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}`, centered on the path, lengths in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
+| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?, taper?}`, centered on the path, lengths in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
 `path`, `viewBox` and `fillRule`. It is converted before the batch is stored, so no read, history or
@@ -268,6 +269,19 @@ solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is r
 are objects: a list in the place of one is refused, although layout would read it by position.
 `radius`, `cornerSmoothing`, `clip`, `shadow`, `layout`, `theme`, text and image keys fail with
 `allowedKeys`.
+
+**`op`** (Task 65) on an entry makes all entries one shape: each is put together with what those before it
+cover, `union` (what an entry without it does), `subtract`, `intersect` or `exclude`, by its own `fillRule`. The
+vector's `fill` paints the shape. The first entry takes only `union`. No entry has a `fill`, `stroke` or
+`opacity` then, and neither the vector nor a state of it a `stroke`: nothing here has the outline of the
+result, so the outline to stroke is a path without `op`. Where a fill rule covers the same, as for a hole
+in a disc, an SVG file has one path, else a `<mask>`; one with `exclude` uses `mix-blend-mode`. Where edges
+of two shapes lie on one another, antialiasing can leave a faint line.
+
+**`taper`** (Task 65) of a stroke is `[start, end]`, the shares 0..1 of `width` that it has where a subpath
+begins and where it ends, in a straight line by length between; not both 0. `cap` is for each end in its width,
+`join` for the corners of the path. A closed subpath has its caps where it begins. `[1, 1]` is even, so that an
+entry, a state or an instance can take a taper away. It has no `dash`. An SVG file has the outline as a path.
 
 The view box is drawn whole and centered in the node's box. An unset or `hug` side is that of the
 view box, or keeps its ratio beside the other side; a parent does not stretch it.

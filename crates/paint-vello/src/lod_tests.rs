@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::{Fill, ImageAlphaType};
+use vello_common::peniko::{BlendMode, Fill, ImageAlphaType};
 use vello_cpu::{Pixmap, RenderContext};
 
 /// One recorded painter call: a fill (path or rect) with its solid color, or a layer.
@@ -53,6 +53,9 @@ impl crate::Painter for Recorder {
         self.ops.push(Op::Blurred);
     }
     fn push_clip_layer(&mut self, _: &BezPath) {
+        self.ops.push(Op::Push);
+    }
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {
         self.ops.push(Op::Push);
     }
     fn push_opacity_layer(&mut self, _: f32) {

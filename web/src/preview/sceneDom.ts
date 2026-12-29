@@ -21,6 +21,7 @@ import {
   insetDeclarations,
   applyDeclarations as apply,
 } from "./paintStyle";
+import type { MadePictures } from "./made";
 import { ringDeclarations, ringMarkup, strokeRings, type Ring } from "./strokeRing";
 import { appendVector, draw } from "./vectorContent";
 import { fillServers } from "./vectorPaint";
@@ -99,6 +100,7 @@ export function buildSceneDom(
   insetIds: Set<string>,
   servers = fillServers(scene),
   rings = strokeRings(scene),
+  made?: MadePictures,
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -130,7 +132,7 @@ export function buildSceneDom(
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
     if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, servers.get(node.id));
+    const vector = appendVector(box, node, servers.get(node.id), made?.tapers(node));
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);

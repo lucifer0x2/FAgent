@@ -6,6 +6,7 @@ use crate::direct;
 use crate::missing::is_missing;
 use crate::painter::Painter;
 use crate::prepared::Cached;
+use crate::vector::Vector;
 use crate::{geometry, image, shadow, stroke, text};
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
@@ -90,7 +91,11 @@ impl Encoder<'_> {
         // The cells of a placeholder's label meet: they are one part only in a layer.
         let missing = is_missing(n, self.resources);
         let apart = self.plan.as_ref().is_some_and(|plan| plan.cuts_apart(i));
-        let layered = missing || apart || inset && self.has_filter(i);
+        let vector = self.prepared.vectors.get(i);
+        let layered = missing
+            || apart
+            || inset && self.has_filter(i)
+            || vector.is_some_and(Vector::has_layers);
         // The plan measures a text for every clip that is this close, and counts on its cut.
         let near = match n.kind.as_str() {
             "text" => self.extent(i).union(direct::room(n)),

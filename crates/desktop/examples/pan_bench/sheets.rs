@@ -2,6 +2,9 @@
 //! 24 px each, so that at 100 % about one sheet of them is in view. The vectors are the 14 icons
 //! of `crates/vector/fixtures` in turn; as many glyphs and rounded boxes show what they cost more.
 //! `sheet_bench` draws the same sheets from scenes; here storage, layout and the app take part.
+//!
+//! `--sheet hole|joined|taper` (Task 65): 200 shapes of 88 px on every sheet, joined by a fill rule or
+//! by layers, or tapered lines.
 use serde_json::{json, Value};
 
 const SIZE: (usize, usize) = (1920, 1080);
@@ -32,6 +35,23 @@ fn icons() -> Vec<Value> {
     icons.iter().map(vector).collect()
 }
 
+/// One of 200 shapes in `frame`, when `kind` is one of those.
+fn shape(kind: &str, frame: &str, i: usize) -> Option<Value> {
+    const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
+    let less = |d: &str| json!({"fill":INK,"path":[{"d":DISC},{"d":d,"op":"subtract"}]});
+    let mut props = match kind {
+        "hole" => less("M8 8h8v8h-8z"),
+        "joined" => less("M12 1L18.5 21L1.5 8.5h21L5.5 21z"),
+        "taper" => json!({"path":"M2 14C6 2 10 2 12 12S18 22 22 10",
+            "stroke":{"color":INK,"width":4,"taper":[1, 0]}}),
+        _ => return None,
+    };
+    (props["x"], props["y"]) = (json!(4 + 96 * (i % 20)), json!(4 + 107 * (i / 20)));
+    (props["width"], props["height"]) = (json!(88), json!(88));
+    let id = format!("{frame}-{i}");
+    Some(json!({"op":"create_node","id":id,"kind":"vector","parentId":frame,"props":props}))
+}
+
 /// The operations that make the frames of `kind` on the page `home`.
 pub fn operations(kind: &str) -> Vec<Value> {
     let icons = icons();
@@ -43,6 +63,10 @@ pub fn operations(kind: &str) -> Vec<Value> {
             "props":{"name":format!("Sheet {}", sheet + 1),"width":SIZE.0,"height":SIZE.1,
                 "fill":"#ffffff","layout":{"mode":"free"}}}),
         );
+        if shape(kind, &frame, 0).is_some() {
+            operations.extend((0..200).filter_map(|i| shape(kind, &frame, i)));
+            continue;
+        }
         for i in 0..NODES {
             // Neighbours differ.
             let turn = i * 5 % icons.len();
@@ -54,7 +78,7 @@ pub fn operations(kind: &str) -> Vec<Value> {
                         "lineHeight":24,"fill":INK}),
                 ),
                 "rect" => ("rectangle", json!({"fill":INK,"radius":6})),
-                _ => panic!("--sheet takes vector, text or rect"),
+                _ => panic!("--sheet takes vector, text, rect, hole, joined or taper"),
             };
             (props["x"], props["y"]) =
                 (json!(4 + 32 * (i % COLUMNS)), json!(4 + 32 * (i / COLUMNS)));

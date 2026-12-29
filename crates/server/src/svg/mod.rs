@@ -6,6 +6,9 @@ mod elements;
 mod geometry;
 mod image_meta;
 mod markup;
+mod outline;
+#[cfg(test)]
+mod outline_tests;
 mod paint;
 mod stops;
 #[cfg(test)]
@@ -18,9 +21,11 @@ mod vector;
 mod vector_tests;
 use crate::error::{ApiError, Result};
 use fagent_layout::SceneVector;
+use fagent_vector::Budget;
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
+pub(crate) use outline::tapers;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write};
@@ -134,6 +139,7 @@ pub fn scene_to_svg(
         images,
         id_attribute,
         clips: 0,
+        budget: Budget::default(),
         has_text: false,
         depth: nodes.len(),
     };
@@ -151,6 +157,8 @@ struct Writer<'a> {
     images: &'a HashMap<String, Image>,
     id_attribute: bool,
     clips: usize,
+    /// For the outlines of all its strokes that taper.
+    budget: Budget,
     has_text: bool,
     depth: usize,
 }

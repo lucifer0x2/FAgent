@@ -1509,9 +1509,12 @@ up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
 spans the node's box. A stroke of a box with more than one pair of dashes, a cap or an offset is a path
-in an SVG over the box, one per stroke that some state has (`strokeRing.ts`). Elements are created with `createElementNS`, never parsed, and only literal
-hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
-a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
+in an SVG over the box, one per stroke that some state has (`strokeRing.ts`).
+Entries with an `op` are one box with the vector's fill, seen through a `<mask>` that they are drawn into
+(`joined.ts`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,
+`made.ts`): one path for each that some state has. Elements are created with `createElementNS`, never
+parsed, and only literal hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add
+markup, a CSS rule or a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
 down to fit the window. At rest it differs from the server's PNG in under 1% of pixels (text
 antialiasing) on the smoke fixture.
@@ -1570,7 +1573,9 @@ focus); the preview loads one snapshot and does not follow live SSE commits (use
 Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint units),
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
-hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area) and
+hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
+`npm --prefix web run test:paints` (dashes, joined shapes and tapers, at rest and hovered: a temporary
+server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and `web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`
 and `renderer/dist`) with a temporary data root,

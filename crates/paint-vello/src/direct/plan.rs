@@ -233,9 +233,7 @@ impl Walk<'_> {
             return;
         }
         parts.extend(vector.parts().map(|(area, own, even)| {
-            let own = f64::from(own);
-            let even = even || own >= 1.0;
-            let part = Part::solid(area, alpha * if even { own } else { 0.999 });
+            let part = Part::solid(area, alpha * if even { own.into() } else { 0.999 });
             if even {
                 part
             } else {

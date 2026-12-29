@@ -3,8 +3,11 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fixtureData } from "./fixture-data.mjs";
 
-/** Complete temporary authored snapshot; every font and scene request is recorded. */
-export async function startSceneFixture() {
+/**
+ * Complete temporary authored snapshot; every font and scene request is recorded. `nodes` stand in
+ * the place of the usual ones.
+ */
+export async function startSceneFixture({ nodes: own } = {}) {
   const bytes = await readFile(
     new URL("../../renderer/fonts/NotoSans.ttf", import.meta.url),
   );
@@ -48,9 +51,9 @@ export async function startSceneFixture() {
     }
     if (url.pathname.endsWith("/snapshot")) {
       const respond = () => {
-        const nodes = structuredClone(data.nodes());
-        nodes.find((node) => node.id === "title").props.text =
-          `Accepted snapshot revision ${revision}`;
+        const nodes = structuredClone(own ?? data.nodes());
+        const title = nodes.find((node) => node.id === "title");
+        if (title) title.props.text = `Accepted snapshot revision ${revision}`;
         json(res, {
           schemaVersion: 1,
           projectId: "fixture",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Resources, Scene } from "../../../renderer/types";
 import type { NodeMotion } from "./model";
 import { wireMotion } from "./motion";
+import type { MadePictures } from "./made";
 import { buildSceneDom } from "./sceneDom";
 import { stateStyles } from "./stateStyles";
 import type { TokenTable } from "./tokens";
@@ -11,6 +12,7 @@ export interface StageProps {
   scene: Scene;
   states: Partial<Record<StateName, Scene>>;
   resources: Resources;
+  made?: MadePictures;
   motion: Map<string, NodeMotion>;
   tokens: TokenTable;
   reducedMotion: boolean;
@@ -52,12 +54,12 @@ export function PreviewStage(props: StageProps) {
   useEffect(() => {
     callbacks.current = props;
   });
-  const { scene, states, resources, motion, tokens, reducedMotion, replayKey } =
+  const { scene, states, resources, made, motion, tokens, reducedMotion, replayKey } =
     props;
 
   useEffect(() => {
     const target = host.current!;
-    const styles = stateStyles(scene, states);
+    const styles = stateStyles(scene, states, made);
     const dom = buildSceneDom(
       scene,
       resources,
@@ -65,6 +67,7 @@ export function PreviewStage(props: StageProps) {
       styles.insetIds,
       styles.servers,
       styles.rings,
+      made,
     );
     for (const id of styles.changedIds.get("focus") ?? [])
       dom.elements.get(id)?.node.setAttribute("tabindex", "0");
@@ -81,7 +84,7 @@ export function PreviewStage(props: StageProps) {
       controller.dispose();
       target.replaceChildren();
     };
-  }, [scene, states, resources, motion, tokens, reducedMotion, replayKey]);
+  }, [scene, states, resources, made, motion, tokens, reducedMotion, replayKey]);
 
   // Disabled has no pointer trigger: the toolbar toggles it on every node that declares it.
   useEffect(() => {

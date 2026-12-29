@@ -13,8 +13,8 @@ pub use shadow::Shadow;
 pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 pub use vector::{
-    FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap,
-    StrokeJoin, VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
+    FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathOp, PathProp, SceneVector,
+    StrokeCap, StrokeJoin, Taper, VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

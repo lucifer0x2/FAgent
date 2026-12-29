@@ -131,6 +131,9 @@ export interface VectorPart {
   stroke?: "none" | Partial<VectorStroke>;
   /** Multiplies the alpha of this part's paints; not a group. */
   opacity?: number;
+  /** One part that has it makes all of them one shape, painted by the vector's fill alone: each is put
+   * together with what those before it cover ("union" when absent). */
+  op?: "union" | "subtract" | "intersect" | "exclude";
 }
 /** Centered on the path. Lengths count in view box units. */
 export interface VectorStroke {
@@ -144,6 +147,8 @@ export interface VectorStroke {
   dash?: number[];
   /** How far into them each subpath begins. */
   dashOffset?: number;
+  /** The shares of the width, 0 to 1, where a subpath begins and where it ends. Not with a dash. */
+  taper?: [number, number];
 }
 export interface Provenance {
   projectId: string;

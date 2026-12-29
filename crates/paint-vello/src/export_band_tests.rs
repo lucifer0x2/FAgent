@@ -256,6 +256,21 @@ fn same_in_bands(nodes: Vec<Value>) {
     }
 }
 
+/// Shapes in layers of their own and a tapered line, all far beyond their boxes.
+#[test]
+fn joined_shapes_and_tapers_go_on_across_the_seams_of_bands() {
+    let sweep = json!({"type":"linear","angle":180,"stops":[[0, "#ff2d55"], [1, "#1d4ed880"]]});
+    let shape = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"fill":sweep,
+        "parts":[{"d":"M2 2h20v60l-18 9z"},{"d":"M12 0c30 20-30 40 0 60h20v-60z","op":"exclude"},
+            {"d":"M0 20h30v4h-30z","op":"subtract"}]}});
+    let line = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],
+        "stroke":{"color":"#0f766e","width":6,"taper":[0.1, 1]},"parts":[{"d":"M2 2C40 20-20 40 20 70"}]}});
+    let place = |id: &str, x: f32, look: Value| {
+        node(id, Some("back"), "vector", [x, 10.5, 60.0, 60.0], look)
+    };
+    same_in_bands(vec![place("shape", 4.3, shape), place("line", 40.0, line)]);
+}
+
 /// Icons that reach out of their boxes, and boxes, with long dash patterns.
 #[test]
 fn dashes_go_on_across_the_seams_of_bands() {

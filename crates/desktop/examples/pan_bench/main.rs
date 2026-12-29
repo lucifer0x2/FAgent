@@ -3,7 +3,7 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--sheet vector|text|rect] [--seconds N] [--zoom fit,0.16,1] [--threads 0,3]`
+//! [--sheet vector|text|rect|hole|joined|taper] [--seconds N] [--zoom fit,0.16,1] [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and

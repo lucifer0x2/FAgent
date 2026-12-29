@@ -4,7 +4,7 @@
 use super::dash::{Dash, dash_or_solid, valid_dash_offset};
 use super::fill::solid;
 use super::{Gradient, Paint};
-use fagent_vector::{MITER_LIMIT, ViewBox, kurbo, limits};
+use fagent_vector::{MITER_LIMIT, Op, ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A vector that nobody gave a paint is filled like text.
@@ -38,6 +38,29 @@ pub enum StrokeJoin {
     Bevel,
 }
 
+/// What an entry does with what those before it cover ([`fagent_vector::join`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathOp {
+    #[default]
+    Union,
+    Subtract,
+    Intersect,
+    Exclude,
+}
+
+/// The shares of its width that a stroke has where a subpath begins and where it ends, 0 to 1.
+pub type Taper = [f32; 2];
+
+/// One that changes something.
+fn tapers(taper: &Taper) -> bool {
+    *taper != [1.0; 2]
+}
+
+fn valid_taper(taper: &Taper) -> bool {
+    taper.iter().all(|share| (0.0..=1.0).contains(share)) && *taper != [0.0; 2]
+}
+
 /// Centered on the path. Lengths are in view box units.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +85,9 @@ pub struct VectorStroke {
     /// How far into the pattern each subpath begins.
     #[serde(default, skip_serializing_if = "super::is_zero")]
     pub dash_offset: f32,
+    /// Not with a `dash`. Omitted when the width stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Taper>,
 }
 
 fn one() -> f32 {
@@ -87,6 +113,7 @@ impl VectorStroke {
             miter_limit: Some(self.miter_limit),
             dash: Some(self.dash),
             dash_offset: Some(self.dash_offset),
+            taper: self.taper,
         }
     }
 }
@@ -114,6 +141,9 @@ pub struct VectorStrokePatch {
     pub dash: Option<Option<Dash>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash_offset: Option<f32>,
+    /// `[1, 1]` makes a tapered stroke even.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Taper>,
 }
 
 fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Dash>>, D::Error> {
@@ -131,6 +161,7 @@ impl VectorStrokePatch {
         let color = self.color.as_ref().or(under.map(|s| &s.color))?;
         let miter_limit = self.miter_limit.or(under.map(|s| s.miter_limit));
         let dash_offset = self.dash_offset.or(under.map(|s| s.dash_offset));
+        let taper = self.taper.or(under.and_then(|s| s.taper));
         Some(VectorStroke {
             color: color.clone(),
             width: self.width.or(under.map(|s| s.width)).unwrap_or(1.0),
@@ -139,6 +170,7 @@ impl VectorStrokePatch {
             miter_limit: miter_limit.unwrap_or_else(four),
             dash: self.dash.unwrap_or(under.and_then(|s| s.dash)),
             dash_offset: dash_offset.unwrap_or(0.0),
+            taper: taper.filter(tapers),
         })
     }
 
@@ -148,6 +180,7 @@ impl VectorStrokePatch {
             && (self.miter_limit).is_none_or(|v| (1.0..=MAX_MITER_LIMIT).contains(&v))
             && self.dash.flatten().is_none_or(|dash| dash.valid())
             && self.dash_offset.is_none_or(valid_dash_offset)
+            && self.taper.as_ref().is_none_or(valid_taper)
     }
 }
 
@@ -186,6 +219,9 @@ pub struct VectorPart {
     /// Multiplies the alpha of both paints. It makes no group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
+    /// One that has it makes all entries one shape ([`SceneVector::is_joined`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<PathOp>,
 }
 
 /// The authored `path`: path data, or entries painted in order, bottom first.
@@ -232,6 +268,12 @@ pub struct PaintedPart<'a> {
 }
 
 impl SceneVector {
+    /// Whether its parts are one shape, made by the `op` of each, which the vector's fills paint. Such a
+    /// vector has no stroke, and its parts no paint.
+    pub fn is_joined(&self) -> bool {
+        self.parts.iter().any(|part| part.op.is_some())
+    }
+
     /// The parts as they are painted, bottom first. A paint that a part leaves out is the
     /// vector's, a stroke key by key. Where neither states any there is a fill like that of text;
     /// `"none"` is a statement.
@@ -275,6 +317,18 @@ impl SceneVector {
         if self.view().is_none() {
             return Err(ViewBox::RULE);
         }
+        if self.is_joined() {
+            let has_paint = |part: &VectorPart| {
+                part.fill.is_some() || part.stroke.is_some() || part.opacity.is_some()
+            };
+            let first = self.parts.first().and_then(|part| part.op);
+            if self.stroke.is_some()
+                || self.parts.iter().any(has_paint)
+                || first.unwrap_or_default() != PathOp::Union
+            {
+                return Err("The parts that op joins are one shape, filled by the vector alone");
+            }
+        }
         let named = |color: &str| solid(color) || color == "transparent" || color == NONE;
         let good = match &self.fill {
             None => true,
@@ -301,12 +355,28 @@ impl SceneVector {
                 return Err("Invalid opacity of a vector's part");
             }
         }
+        let strokes = self.paints().filter_map(|part| part.stroke);
+        let tapered_dash = |s: VectorStroke| s.taper.is_some() && s.dash.is_some();
+        if strokes.chain(self.stroke.clone()).any(tapered_dash) {
+            return Err("A tapered stroke has no dash");
+        }
         Ok(())
     }
 }
 
 /// View box units, as far as coordinates may be.
 const MAX_WIDTH: f32 = limits::MAX_COORDINATE as f32;
+
+impl From<PathOp> for Op {
+    fn from(op: PathOp) -> Self {
+        match op {
+            PathOp::Union => Self::Union,
+            PathOp::Subtract => Self::Subtract,
+            PathOp::Intersect => Self::Intersect,
+            PathOp::Exclude => Self::Exclude,
+        }
+    }
+}
 
 impl From<StrokeCap> for kurbo::Cap {
     fn from(cap: StrokeCap) -> Self {
