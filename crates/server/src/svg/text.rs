@@ -50,12 +50,17 @@ impl Writer<'_> {
         if node.lines.is_empty() {
             return;
         }
+        let way = self.way(out, node);
+        if way.is_none() && node.text_path.is_some() {
+            // Nothing of its path can be seen.
+            return;
+        }
         self.has_text = true;
         let paint = node.fill.as_str().unwrap_or("transparent");
         let face = Face {
             node,
             font: self.font(node),
-            way: self.way(out, node),
+            way,
         };
         // As in CSS, an underline is behind the glyphs where that shows.
         let decoration = node.decoration.as_ref();

@@ -18,6 +18,17 @@ fn text(more: Value) -> String {
     markup[start..markup.len() - "</svg>".len()].to_owned()
 }
 
+/// It is no straight text for that.
+#[test]
+fn a_text_whose_path_has_no_place_is_not_written() {
+    let path = json!({"path":"M0 5h20","viewBox":[0, 0, 20, 10],"offset":0,
+        "bounds":{"x":0,"y":0,"width":0,"height":0}});
+    let look = json!({"lines":[{"text":"a","x":0,"y":20,"width":30}],"fontId":"font",
+        "fontSize":16,"fill":"#111111","textPath":path,
+        "bounds":{"x":0,"y":0,"width":48,"height":0}});
+    assert_eq!(text(look), "");
+}
+
 #[test]
 fn a_text_along_a_path_names_it() {
     let path = json!({"path":"M0 5q10-10 20 0","viewBox":[0, 0, 20, 10],"offset":3.5,

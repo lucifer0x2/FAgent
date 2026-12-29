@@ -24,6 +24,8 @@ export function appendText(box: HTMLElement, node: SceneNode, resources: Resourc
   apply(svg, settings(node));
   const marks = node.decoration?.color ? ownMarks(svg, node) : svg;
   const way = textPathMarkup(node, `oc-way-${++ways}`);
+  // Nothing of its path can be seen.
+  if (node.textPath && !way) return true;
   if (way) svg.prepend(draw(way.defs));
   for (const line of node.lines) {
     const text = document.createElementNS(SVG, "text");
