@@ -661,3 +661,128 @@ fn a_clip_is_free_only_when_every_child_paints_inside_its_shape() {
     assert_eq!(layers(EncodeOptions::default()), 5, "a, b, c, d, f");
     assert_eq!(layers(elide), 2, "b and c keep their clip");
 }
+
+/// Its letters are on the path, wherever the box is.
+#[test]
+fn the_stand_in_of_a_text_is_where_its_path_leads() {
+    let bounds = json!({"x":-10,"y":30,"width":800,"height":0});
+    let path = json!({"path":"M-10 30h800","offset":0,"bounds":bounds});
+    let text = |more: Value| {
+        let mut look = json!({"fontId":"noto","fontSize":20,"fill":"#ff0000","textPath":path,
+            "lines":[{"text":"a","x":0,"y":20,"width":760}]});
+        look.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        Prepared::new(&scene(
+            vec![node("t", None, "text", [20.0, 20.0, 60.0, 40.0], look)],
+            900.0,
+            100.0,
+        ))
+    };
+    // From 10 to 770 along it and 11 px high; the box reaches from 20 to 60.
+    let prepared = text(json!({}));
+    assert_eq!(prepared.lod.rect(0), [10.0, 20.0, 770.0, 60.0]);
+    let [.., alpha] = prepared.lod.color(0).to_rgba8().to_u8_array();
+    let expected = 255.0 * 0.4 * (760.0 * 11.0) / (760.0 * 40.0);
+    assert!(
+        (f64::from(alpha) - expected).abs() <= 1.0,
+        "{alpha} {expected}"
+    );
+    // One that begins far beyond the end has nothing there.
+    let mut beyond = path.clone();
+    beyond["offset"] = json!(5000);
+    let prepared = text(json!({"textPath":beyond}));
+    assert_eq!(prepared.lod.rect(0), [20.0, 20.0, 80.0, 60.0]);
+    assert_eq!(prepared.lod.premul(0), [0.0; 4]);
+}
+
+/// Bars and stand-ins show what is more to see than the letters, and nothing of a usual underline.
+#[test]
+fn a_marker_does_not_vanish_with_its_letters() {
+    let shown = |fill: &str, decoration: Value| {
+        let look = json!({"fontId":"noto","fontSize":16,"fill":fill,"decoration":decoration,
+            "lines":[{"text":"a","x":0,"y":16,"width":100}]});
+        scene(
+            vec![node("t", None, "text", [0.0, 0.0, 100.0, 20.0], look)],
+            100.0,
+            20.0,
+        )
+    };
+    let mut resources = crate::direct_random_tests::resources();
+    let mut bars = |s: &PaintScene| {
+        let mut recorder = Recorder::default();
+        let options = EncodeOptions {
+            greek_below_px: 100.0,
+            ..EncodeOptions::default()
+        };
+        encode_prepared(
+            &mut recorder,
+            s,
+            &Prepared::new(s),
+            &mut resources,
+            Affine::IDENTITY,
+            options,
+        );
+        recorder.ops
+    };
+    let letters = Op::Rect([0, 0, 0, 102], Rect::new(0.0, 16.0 - 8.8, 100.0, 16.0));
+    let is_near = |op: &Op, color: [u8; 4], rect: Rect| match op {
+        Op::Rect(own, at) => {
+            near(*own, color)
+                && (at.origin() - rect.origin()).hypot() < 1e-4
+                && (at.size() - rect.size()).to_vec2().hypot() < 1e-4
+        }
+        _ => false,
+    };
+    let is_letters = |op: &Op| {
+        let Op::Rect(color, rect) = &letters else {
+            return false;
+        };
+        is_near(op, *color, *rect)
+    };
+    for usual in [
+        json!({"line":"underline","offset":1,"thickness":1}),
+        json!({"line":"underline","offset":1,"thickness":3,"style":"wavy"}),
+    ] {
+        let s = shown("#000000", usual);
+        assert!(matches!(&bars(&s)[..], [one] if is_letters(one)));
+        assert_eq!(coverage(&s, 0)[..3], [0, 0, 0]);
+    }
+    let marker = json!({"line":"underline","offset":-13,"thickness":16,"color":"#ffd400"});
+    let yellow = Rect::new(0.0, 3.0, 100.0, 19.0);
+    let s = shown("#000000", marker.clone());
+    let [under, over] = &bars(&s)[..] else {
+        panic!("two bars")
+    };
+    assert!(is_near(under, [255, 212, 0, 255], yellow) && is_letters(over));
+    let [r, g, b, a] = coverage(&s, 0);
+    assert!(
+        r > 150 && g > 120 && b == 0 && a > 190,
+        "{:?}",
+        [r, g, b, a]
+    );
+    // Of a text that is not seen itself it is all there is.
+    let s = shown("transparent", marker);
+    assert!(matches!(&bars(&s)[..], [one] if is_near(one, [255, 212, 0, 255], yellow)));
+    assert!(
+        near(coverage(&s, 0), [255, 212, 0, 204]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // Dots cover half of their line, and a strike-through is over the letters.
+    let dots =
+        json!({"line":"line-through","offset":-6,"thickness":2,"style":"dotted","color":"#ff0000"});
+    let s = shown("#000000", dots);
+    let [letters, over] = &bars(&s)[..] else {
+        panic!("two bars")
+    };
+    assert!(
+        is_letters(letters) && is_near(over, [255, 0, 0, 128], Rect::new(0.0, 10.0, 100.0, 12.0))
+    );
+    // A thick line in the color of the text.
+    let s = shown(
+        "#000000",
+        json!({"line":"underline","offset":2,"thickness":8}),
+    );
+    assert_eq!(bars(&s).len(), 2);
+}

@@ -7,6 +7,7 @@ use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::missing::Missing;
 use crate::resources::Resources;
+use crate::text_path::Bands;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
@@ -52,6 +53,7 @@ pub struct Prepared {
     pub(crate) plans: Plans,
     pub(crate) missing: Missing,
     pub(crate) vectors: Vectors,
+    pub(crate) bands: Bands,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -242,6 +244,7 @@ impl Prepared {
             plans: Plans::default(),
             missing: Missing::default(),
             vectors,
+            bands: Bands::new(nodes),
         }
     }
 
@@ -334,6 +337,7 @@ impl Prepared {
             + self.plans.heap_bytes()
             + self.missing.heap_bytes()
             + self.vectors.heap_bytes()
+            + self.bands.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

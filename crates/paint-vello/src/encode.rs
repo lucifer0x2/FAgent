@@ -392,7 +392,8 @@ impl Encoder<'_> {
                 .and_then(|f| self.resources.fonts.get_mut(f))
             {
                 Some(_) if self.options.is_greek(n, self.device_scale) => {
-                    self.stats.greeked += text::greek(p, n, c.fill, alpha);
+                    let band = prepared.bands.get(i, n);
+                    self.stats.greeked += text::greek(p, n, c.fill, alpha, band);
                 }
                 Some(font) => {
                     // One line is in view when its text is.

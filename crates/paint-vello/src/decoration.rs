@@ -353,6 +353,40 @@ pub(crate) fn of_line(
     })
 }
 
+/// Stand-ins for a decoration whose text is too small to read, if there is more to see of it than of
+/// letters: one with a color of its own, or a thick one. A rect for each line, scene px, and how much
+/// of that is covered.
+pub(crate) fn bars(n: &SceneNode) -> impl Iterator<Item = (Rect, f32)> + '_ {
+    let usual = (n.font_size / 10.0).max(1.0);
+    let decoration = n.decoration.as_deref();
+    let decoration = decoration.filter(|d| d.color.is_some() || d.thickness > 2.0 * usual);
+    decoration.into_iter().flat_map(move |d| {
+        // Px of ink across the line, all along it.
+        let ink = d.thickness
+            * match d.style.unwrap_or(DecorationStyle::Solid) {
+                DecorationStyle::Solid => 1.0,
+                DecorationStyle::Double => 2.0,
+                DecorationStyle::Dotted if d.thickness <= 3.0 => 0.5,
+                DecorationStyle::Dotted => std::f32::consts::PI / 8.0,
+                DecorationStyle::Dashed if d.thickness < 3.0 => 0.6,
+                DecorationStyle::Dashed => 2.0 / 3.0,
+                // Its line is so much longer than the text.
+                DecorationStyle::Wavy => 1.3,
+            };
+        let (top, bottom) = d.covers();
+        let bar = move |line: &TextLine| {
+            let width = f64::from(line.width);
+            let left: f64 = spans(line, width).iter().map(|(from, to)| to - from).sum();
+            let share = ink / (bottom - top) * (left / width) as f32;
+            let [top, bottom] = [top, bottom].map(|y| f64::from(d.offset + y));
+            let rect = Rect::new(0.0, top, width, bottom) + Vec2::from(baseline(n, line));
+            (rect, share.min(1.0))
+        };
+        let shown = |(rect, share): &(Rect, f32)| rect.area() > 0.0 && *share > 0.0;
+        n.lines.iter().map(bar).filter(shown)
+    })
+}
+
 /// Everything the decorations of `n` may cover, scene px.
 pub(crate) fn area(n: &SceneNode) -> Option<Rect> {
     let d = n.decoration.as_deref()?;
@@ -369,6 +403,12 @@ pub(crate) fn own_color(n: &SceneNode) -> Option<Color> {
     Some(color::parse(own).unwrap_or(Color::TRANSPARENT))
 }
 
+/// Whether it is behind the glyphs, as in CSS where that shows.
+pub(crate) fn is_under(n: &SceneNode) -> bool {
+    let decoration = n.decoration.as_deref();
+    decoration.is_some_and(|d| d.color.is_some() && d.line == "underline")
+}
+
 /// Whether it is painted like the text, and with it.
 pub(crate) fn is_like_text(n: &SceneNode) -> bool {
     n.decoration.as_deref().is_some_and(|d| d.color.is_none())
@@ -379,7 +419,7 @@ pub(crate) fn fill<P: Painter>(p: &mut P, marks: impl IntoIterator<Item = Mark>)
     marks.into_iter().for_each(|mark| mark.fill(p));
 }
 
-/// Paints a decoration with a color of its own that is, as in CSS, `under` or over the glyphs.
+/// Paints a decoration with a color of its own that is `under` or over the glyphs.
 pub(crate) fn paint_own<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -387,8 +427,7 @@ pub(crate) fn paint_own<P: Painter>(
     under: bool,
     drawing: Drawing,
 ) {
-    let is_under = |d: &SceneDecoration| d.line == "underline";
-    if n.decoration.as_deref().map(is_under) != Some(under) {
+    if is_under(n) != under {
         return;
     }
     if let Some(color) = color::solid_color(own_color(n), drawing.alpha) {

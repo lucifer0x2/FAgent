@@ -13,7 +13,7 @@ use crate::{color, geometry, text_path};
 use fagent_layout::{SceneNode, TextLine};
 use fagent_text::LineExtents;
 use std::sync::Arc;
-use vello_common::kurbo::{Affine, Rect, Vec2};
+use vello_common::kurbo::{Affine, BezPath, Rect, Vec2};
 use vello_common::peniko::Color;
 
 /// [`Placement::on_screen`] moves a line by less than this many CSS px, at any scale above 1. The
@@ -228,37 +228,51 @@ pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
     lines.reduce(|a, b| a.union(b)).unwrap_or(none)
 }
 
+/// How much of the text's alpha the bars of its letters have.
+pub(crate) const BAR: f32 = 0.4;
+
+/// The height of the bar for a line of `n`, CSS px over its baseline: that of small letters.
+pub(crate) fn bar_height(n: &SceneNode) -> f64 {
+    0.55 * f64::from(n.font_size)
+}
+
 /// Level-of-detail stand-in for text too small to read: one bar per line over the
-/// x-height band, at 40% of the text alpha. Returns the number of lines drawn.
+/// x-height band, at [`BAR`] of the text alpha, or `band` for a text along a path, and
+/// [`decoration::bars`]. Returns the number of lines drawn.
 pub(crate) fn greek<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     fill: Option<Color>,
     alpha: f32,
+    band: Option<&BezPath>,
 ) -> usize {
-    let Some(c) = color::solid_color(fill, alpha * 0.4) else {
-        return 0;
-    };
-    p.set_paint(c.into());
-    let (bx, by, size) = (
-        f64::from(n.bounds.x),
-        f64::from(n.bounds.y),
-        f64::from(n.font_size),
-    );
-    if let Some(path) = n.text_path.as_deref() {
-        if let Some(band) = text_path::band(n, path, 0.55 * size) {
-            p.fill_path(&band);
+    let own = decoration::own_color(n).or(fill);
+    let decorate = |p: &mut P| {
+        for (bar, share) in decoration::bars(n) {
+            if let Some(c) = color::solid_color(own, alpha * share) {
+                p.set_paint(c.into());
+                p.fill_rect(&bar);
+            }
         }
-        return n.lines.len();
+    };
+    let is_under = decoration::is_under(n);
+    if is_under {
+        decorate(p);
     }
-    for l in &n.lines {
-        let (x, baseline) = (bx + f64::from(l.x), by + f64::from(l.y));
-        p.fill_rect(&Rect::new(
-            x,
-            baseline - 0.55 * size,
-            x + f64::from(l.width),
-            baseline,
-        ));
+    let letters = color::solid_color(fill, alpha * BAR);
+    if let Some(c) = letters {
+        p.set_paint(c.into());
+        if n.text_path.is_some() {
+            band.into_iter().for_each(|band| p.fill_path(band));
+        } else {
+            for l in &n.lines {
+                let (x, y) = baseline(n, l);
+                p.fill_rect(&Rect::new(x, y - bar_height(n), x + f64::from(l.width), y));
+            }
+        }
     }
-    n.lines.len()
+    if !is_under {
+        decorate(p);
+    }
+    letters.map_or(0, |_| n.lines.len())
 }

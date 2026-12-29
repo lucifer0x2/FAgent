@@ -8,11 +8,13 @@
 use crate::outlines::{Outline, Outlines};
 use crate::resources::Font;
 use crate::shaped::Run;
+use crate::text;
 use crate::typeface::Setting;
 use fagent_layout::{SceneNode, TextPath};
 use fagent_vector::{scan, Track};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use vello_common::kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
 
 /// A line along its path.
@@ -120,27 +122,42 @@ pub(crate) fn around(n: &SceneNode) -> Option<Rect> {
     Some(Rect::from_origin_size(corner, size).inflate(reach, reach))
 }
 
-/// How much of the line of `n` is on its path, px.
-pub(crate) fn shown(n: &SceneNode, path: &TextPath) -> f64 {
-    let (from, to) = stretch(n, path);
-    let length = track(n, path).map_or(0.0, |track| track.length());
-    (to.min(length) - from.max(0.0)).max(0.0)
-}
+/// What stands for the letters of each text along a path when they are too small to be seen
+/// ([`crate::text::greek`]), by the index of its node, made when it is first asked for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Bands(HashMap<usize, OnceLock<Option<BezPath>>>);
 
-/// Where the line begins and ends, px along the path.
-fn stretch(n: &SceneNode, path: &TextPath) -> (f64, f64) {
-    let from = f64::from(path.offset);
-    let long = n.lines.first().map_or(0.0, |line| line.width.into());
-    (from, from + long)
+impl Bands {
+    pub fn new(nodes: &[SceneNode]) -> Self {
+        let bent = nodes.iter().enumerate();
+        let bent = bent.filter(|(_, n)| n.text_path.is_some());
+        Self(bent.map(|(i, _)| (i, OnceLock::new())).collect())
+    }
+
+    /// That of `n`, the node `i`; `None` where nothing of it is on a path.
+    pub fn get(&self, i: usize, n: &SceneNode) -> Option<&BezPath> {
+        let band = self.0.get(&i)?;
+        band.get_or_init(|| band_of(n, n.text_path.as_deref()?, text::bar_height(n)))
+            .as_ref()
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        let made = self.0.values().filter_map(|band| band.get()?.as_ref());
+        self.0.capacity() * size_of::<(usize, OnceLock<Option<BezPath>>)>()
+            + made
+                .map(|band| std::mem::size_of_val(band.elements()))
+                .sum::<usize>()
+    }
 }
 
 /// A band along the path of `n` in the place of its glyphs, from the baseline to `height` px over it,
 /// in scene px.
-pub(crate) fn band(n: &SceneNode, path: &TextPath, height: f64) -> Option<BezPath> {
+fn band_of(n: &SceneNode, path: &TextPath, height: f64) -> Option<BezPath> {
     /// Pieces of a band; it is only drawn when letters are too small to be seen.
     const MOST: f64 = 64.0;
     let track = track(n, path)?;
-    let (from, to) = stretch(n, path);
+    let from = f64::from(path.offset);
+    let to = from + n.lines.first().map_or(0.0, |line| f64::from(line.width));
     let (from, to) = (from.max(0.0), to.min(track.length()));
     if from >= to {
         return None;
