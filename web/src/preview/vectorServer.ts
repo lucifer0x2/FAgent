@@ -11,7 +11,7 @@ import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
 export interface Markup {
   tag:
     | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
-    | "path" | "use" | "mask" | "filter"
+    | "path" | "use" | "mask" | "filter" | "g" | "defs" | "clipPath"
     | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";
   attributes: Record<string, string | number>;
   children?: Markup[];

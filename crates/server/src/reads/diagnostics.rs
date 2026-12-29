@@ -1,5 +1,6 @@
 use fagent_storage::Node;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 /// Inspect the complete authored scope, before pagination or property filtering.
 pub(super) fn for_scope(nodes: &[(&Node, usize)]) -> Value {
@@ -69,6 +70,34 @@ pub(super) fn hidden_effects<'a>(
     })
 }
 
+/// `MASK_IN_LAYOUT` for the masks that a row or a column gives a place of their own, beside what is to be
+/// seen through them.
+pub(super) fn masks_in_layouts(nodes: &[(&Node, usize)]) -> Option<Value> {
+    let is_mask = |node: &Node| match &node.props["isMask"] {
+        Value::Bool(on) => *on,
+        kind => kind.is_string(),
+    };
+    let mut masks = nodes
+        .iter()
+        .map(|(node, _)| *node)
+        .filter(|n| is_mask(n))
+        .peekable();
+    masks.peek()?;
+    let layouts: HashMap<&str, bool> = nodes
+        .iter()
+        .map(|(node, _)| (node.id.as_str(), stack(&node.props["layout"])))
+        .collect();
+    let in_layout = |node: &&Node| {
+        let parent = node.parent_id.as_deref();
+        node.props["visible"] != false && parent.is_some_and(|id| layouts.get(id) == Some(&true))
+    };
+    let ids: Vec<&str> = masks.filter(in_layout).map(|n| n.id.as_str()).collect();
+    (!ids.is_empty()).then(|| {
+        json!({"code":"MASK_IN_LAYOUT","count":ids.len(),"nodeIds":ids[..ids.len().min(LISTED)],
+            "message":"A row or column places these masks beside what they mask. Put a mask and what it masks in a frame of layout mode free."})
+    })
+}
+
 /// Whether nothing shows through a resolved `fill`, one or a list of which one is enough.
 fn is_opaque(fill: &Value) -> bool {
     if let Some(list) = fill.as_array() {
@@ -115,6 +144,40 @@ pub(super) fn unchanged(nodes: &[(&Node, usize)]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mask_with_a_place_of_its_own_is_named() {
+        let node = |id: &str, parent: &str, props: Value| -> Node {
+            serde_json::from_value(json!({"id":id,"parentId":parent,"kind":"frame","sortKey":0,
+                "props":props}))
+            .unwrap()
+        };
+        let nodes = [
+            node(
+                "list",
+                "page",
+                json!({"layout":{"mode":"column"},"isMask":true}),
+            ),
+            node("a", "list", json!({"isMask":true})),
+            node("b", "list", json!({"isMask":"luminance"})),
+            node("off", "list", json!({"isMask":false})),
+            node("hidden", "list", json!({"isMask":true,"visible":false})),
+            node(
+                "free",
+                "list",
+                json!({"layout":{"mode":"free"},"mask":"#000"}),
+            ),
+            node("c", "free", json!({"isMask":true})),
+        ];
+        let scope: Vec<(&Node, usize)> = nodes.iter().map(|n| (n, 1)).collect();
+        let found = masks_in_layouts(&scope).unwrap();
+        assert_eq!(
+            (&found["code"], &found["count"]),
+            (&json!("MASK_IN_LAYOUT"), &json!(2))
+        );
+        assert_eq!(found["nodeIds"], json!(["a", "b"]));
+        assert!(masks_in_layouts(&scope[3..]).is_none());
+    }
 
     #[test]
     fn a_backdrop_under_an_opaque_fill_is_named() {

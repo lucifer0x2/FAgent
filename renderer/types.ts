@@ -108,6 +108,12 @@ export interface SceneNode {
    * on the root. Drawn by the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium
    * export report `CANVAS_NOT_DRAWN`. */
   blendMode?: BlendMode;
+  /** The node with everything in it is seen through the alpha of this paint, in its box. This and
+   * `isMask`: the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium export draw all
+   * of it and report `CANVAS_NOT_DRAWN`. */
+  mask?: ScenePaint;
+  /** Not drawn: the siblings after it, up to the next mask, are one group seen through it. */
+  isMask?: "alpha" | "luminance";
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and

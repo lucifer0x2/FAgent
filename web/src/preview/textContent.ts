@@ -20,7 +20,7 @@ export interface Dress {
 }
 
 export function appendText(
-  box: HTMLElement,
+  box: Element,
   node: SceneNode,
   resources: Resources,
   dress?: Dress,

@@ -177,7 +177,7 @@ function nodeRules(
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
   return [
-    rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
+    rule(selector, changed(nodeDeclarations(base, image), nodeDeclarations(state, image))),
     rule(
       `${selector}>.oc-box`,
       changed(boxDeclarations(base, image), boxDeclarations(state, image)),

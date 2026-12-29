@@ -1,7 +1,7 @@
 //! Masks in SVG: a `<mask>` with a box of its paint for `mask`, and one with the node itself for
 //! `isMask`, around a `<g>` of the siblings after it. Both say what of them counts, which Figma's own
 //! files do in the same way.
-use super::{geometry::shape, markup::num, vector, Bounds, Node, Radius, Writer};
+use super::{geometry::shape, markup::num, vector, Bounds, Node, Writer};
 use crate::error::Result;
 use fagent_layout::MaskKind;
 use std::fmt::Write;
@@ -33,7 +33,7 @@ impl Writer<'_> {
             node.bounds,
             units.as_deref(),
         )? {
-            content.push_str(&shape(place, Radius::default(), Some((&fill, 1.0))));
+            content.push_str(&shape(place, node.radius, Some((&fill, 1.0))));
         }
         Ok(Some(self.mask(out, MaskKind::Alpha, &content)))
     }

@@ -67,17 +67,22 @@ impl Encoder<'_> {
             return;
         };
         let bounds = geometry::rect(&n.bounds);
-        let painted = self.prepared.painted(i);
-        // Along the edge of the box the node covers a part of every pixel already.
-        let area = match bounds.contains_rect(painted) {
-            true => bounds.inflate(2.0 / self.device_scale, 2.0 / self.device_scale),
-            false => bounds,
-        };
+        let more = 2.0 / self.device_scale;
+        let around = bounds.inflate(more, more);
+        // Along the edge of its box a node covers a part of every pixel already, and so do its children
+        // where they are cut by it or have no corners to be in.
+        let is_cut =
+            n.clip || self.prepared.children[i].is_empty() || geometry::corners(n).largest() == 0.0;
+        let ends_there = is_cut && bounds.contains_rect(self.prepared.painted(i));
+        let lookup = self.prepared.cached(i, n);
         let images = &self.resources.images;
         self.stats.placeholders += usize::from(paint.is_missing(images));
         let brushes = paint.brushes(bounds, 1.0, images);
         self.keep(p, |e, p| {
-            e.stats.layers += brushes.paint(p, |p, _| p.fill_rect(&area));
+            e.stats.layers += brushes.paint(p, |p, _| match ends_there {
+                true => p.fill_rect(&around),
+                false => p.fill_path(lookup.get().path()),
+            });
         });
     }
 }

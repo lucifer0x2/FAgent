@@ -9,11 +9,13 @@
  *                         blend (`boxLayers.ts`)
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
+ *   .oc-masked            the siblings that are seen through one before them, which is an SVG `<mask>`
+ *                         (`maskContent.ts`) and whose own element is not in the document
  *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
-import type { Resources, Scene, SceneNode } from "../../../renderer/types";
+import type { Bounds, Resources, Scene, SceneNode } from "../../../renderer/types";
 import {
   boxDeclarations,
   nodeDeclarations,
@@ -28,6 +30,8 @@ import { appendVector, draw } from "./vectorContent";
 import { fillServers, type FillServer } from "./vectorPaint";
 import { serverMarkup } from "./vectorServer";
 import type { FindImage } from "./fillStyle";
+import { areaOf, backdropReach, childrenOf, runsOf } from "./masks";
+import { maskElement, type MaskSource } from "./maskContent";
 import { ringDeclarations, ringMarkup, type Ring } from "./strokeRing";
 import { dressedNodes, type Dressed } from "./dressed";
 
@@ -121,6 +125,42 @@ const layerElements = (name: string, count: null[] = [], shown: Declarations[]) 
     return layer;
   });
 
+const placed = ({ x, y, width, height }: Bounds, from = { x: 0, y: 0 }): Declarations => ({
+  left: `${x - from.x}px`,
+  top: `${y - from.y}px`,
+  width: `${width}px`,
+  height: `${height}px`,
+});
+
+/** A mask and what is seen through it. */
+interface Masked {
+  mask: SceneNode;
+  /** The `<svg>` of the mask. */
+  content: Element;
+  element: HTMLElement;
+  /** What `element`, which holds the others, covers, in px of the scene. */
+  area: Bounds;
+}
+
+/** By node, those that mask and those that are masked. */
+function maskedGroups(scene: Scene, source: Omit<MaskSource, "children" | "index">) {
+  const groups = new Map<string, Masked>();
+  if (!scene.nodes.some((node) => node.isMask)) return groups;
+  const children = childrenOf(scene.nodes);
+  const index = new Map(scene.nodes.map((node, i) => [node.id, i]));
+  for (const { mask, nodes } of [...children.values()].flatMap(runsOf)) {
+    if (!mask) continue;
+    const id = `oc-mask-${index.get(mask.id)}`;
+    const area = areaOf(mask, children, backdropReach(nodes, children));
+    const element = document.createElement("div");
+    element.className = "oc-masked";
+    element.style.mask = `url("#${id}")`;
+    const content = maskElement(mask, id, area, { ...source, children, index });
+    for (const node of [mask, ...nodes]) groups.set(node.id, { mask, content, element, area });
+  }
+  return groups;
+}
+
 export function buildSceneDom(
   scene: Scene,
   resources: Resources,
@@ -128,8 +168,9 @@ export function buildSceneDom(
   insetIds: Set<string>,
   image: FindImage,
   servers = fillServers(scene),
-  { texts, lines, rings, layers, extraFills }: Dressed = dressedNodes(scene),
+  dressed: Dressed = dressedNodes(scene),
 ): SceneDom {
+  const { texts, lines, rings, layers, extraFills } = dressed;
   const root = document.createElement("div");
   root.className = "oc-scene";
   root.style.width = `${scene.provenance.viewport.width}px`;
@@ -137,6 +178,7 @@ export function buildSceneDom(
   const ids = new Set(scene.nodes.map((node) => node.id));
   const byId = new Map(scene.nodes.map((node) => [node.id, node]));
   const elements = new Map<string, NodeElements>();
+  const groups = maskedGroups(scene, { resources, servers, dressed, image });
   // Scene order is paint order; a parent always precedes its children.
   for (const node of scene.nodes) {
     const parent =
@@ -144,12 +186,11 @@ export function buildSceneDom(
     const element = document.createElement("div");
     element.className = `oc-node oc-kind-${node.kind}`;
     element.dataset.ocId = node.id;
+    const group = groups.get(node.id);
+    const through = group?.mask === node ? undefined : group;
     apply(element, {
-      left: `${node.bounds.x - (parent?.bounds.x ?? 0)}px`,
-      top: `${node.bounds.y - (parent?.bounds.y ?? 0)}px`,
-      width: `${node.bounds.width}px`,
-      height: `${node.bounds.height}px`,
-      ...nodeDeclarations(node),
+      ...placed(node.bounds, through?.area ?? parent?.bounds),
+      ...nodeDeclarations(node, image),
     });
     // Hidden nodes take no space and paint nothing; the element stays in the map.
     if (node.hidden) element.style.display = "none";
@@ -183,7 +224,14 @@ export function buildSceneDom(
       const painted = rings.get(node.id)?.[k];
       if (painted) element.append(ringsElement(node, k, painted, rings.get(node.id)!, own, image));
     }
-    (parent ? elements.get(parent.id)!.box : root).append(element);
+    const container = parent ? elements.get(parent.id)!.box : root;
+    if (through) through.element.append(element);
+    else if (!group) container.append(element);
+    else {
+      // In its place there is what is seen through it.
+      apply(group.element, placed(group.area, parent?.bounds));
+      container.append(group.content, group.element);
+    }
     elements.set(node.id, { node: element, box, paint: box, ...vector });
   }
   return { root, elements };

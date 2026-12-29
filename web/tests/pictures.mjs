@@ -121,6 +121,13 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
     await page.addStyleTag({
       content: ".pv-host { position: fixed; z-index: 9; transform: none !important }",
     });
+    // Chromium keeps SVG masks where they were, half a pixel off, unless their elements are new.
+    await page.evaluate(() => {
+      const host = document.querySelector(".pv-host");
+      host.style.display = "none";
+      host.getBoundingClientRect();
+      host.style.display = "";
+    });
     await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode())));
     await page.mouse.move(0, 0);
     pictures.preview = await page.screenshot({ clip });

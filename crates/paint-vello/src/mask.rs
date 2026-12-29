@@ -147,7 +147,8 @@ impl Masks {
     }
 }
 
-/// `r`, what `n` paints with all that is in it, as its `mask` cuts it.
+/// `r`, what `n` paints with all that is in it, as its `mask` cuts it: along the outline of its box, as
+/// CSS has it.
 pub(crate) fn cut(n: &SceneNode, r: Rect) -> Rect {
     match n.mask {
         Some(_) => r.intersect(geometry::rect(&n.bounds)),

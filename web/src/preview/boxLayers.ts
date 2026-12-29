@@ -31,7 +31,7 @@ export interface BoxLayers<Layer = Declarations> {
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 
 /** What CSS makes of a corner for a shadow with this spread. */
-const spreadRadius = (r: number, by: number) => {
+export const spreadRadius = (r: number, by: number) => {
   if (!r || by <= 0) return Math.max(0, r && r + by);
   return r + by * (r < by ? 1 + (r / by - 1) ** 3 : 1);
 };

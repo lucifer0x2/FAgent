@@ -32,7 +32,7 @@ export function draw({ tag, attributes, children = [] }: Markup): SVGElement {
  * paths that do not inherit it at rest, although they take the node's fill.
  */
 export function appendVector(
-  box: HTMLElement,
+  box: Element,
   node: SceneNode,
   servers: FillServer[],
   image: FindImage,

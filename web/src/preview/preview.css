@@ -113,6 +113,19 @@
   border-radius: inherit;
   corner-shape: inherit;
 }
+/* The siblings seen through a mask, and the `<mask>` (`maskContent.ts`). */
+.oc-masked {
+  position: absolute;
+  /* What has a `backdrop-filter` is not masked beyond the element. */
+  overflow: clip;
+  pointer-events: none;
+}
+.oc-masked > .oc-node {
+  pointer-events: auto;
+}
+.oc-mask {
+  position: absolute;
+}
 .oc-stroke {
   position: absolute;
   box-sizing: border-box;

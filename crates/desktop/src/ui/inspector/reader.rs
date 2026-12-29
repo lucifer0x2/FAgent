@@ -73,6 +73,12 @@ impl<'a> Reader<'a> {
         }
         self.row("opacity", "Opacity", |v| values.percent(v));
         self.row("blendMode", "Blend mode", named);
+        let mask = self.take("mask", |v| values.paint(v));
+        self.rows.extend(mask.map(|paint| Row::Paint {
+            label: "Mask".into(),
+            paint,
+        }));
+        self.row("isMask", "Masks siblings", masks);
         self.row("visible", "Visible", on_off);
         self.arrangement();
         let rows = self.take("fill", |v| fills(values, v));
@@ -335,6 +341,19 @@ fn effect(values: Values<'_>, effect: &Map<String, Value>) -> Option<Vec<Row>> {
     };
     let radius = values.number(effect.get("radius")?, " px")?;
     Some(vec![Row::value(label, radius)])
+}
+
+/// What of a layer masks the siblings after it.
+fn masks(value: &Value) -> Option<Shown> {
+    Some(match value.as_str() {
+        None => match value.as_bool()? {
+            true => "By alpha".into(),
+            false => "Off".into(),
+        },
+        Some("alpha") => "By alpha".into(),
+        Some("luminance") => "By luminance".into(),
+        Some(_) => return None,
+    })
 }
 
 pub fn on_off(value: &Value) -> Option<Shown> {

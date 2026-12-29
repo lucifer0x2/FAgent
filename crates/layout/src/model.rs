@@ -244,8 +244,8 @@ pub struct SceneNode {
     /// HTML preview). Omitted when normal and on the root: there is nothing behind that.
     #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
     pub blend_mode: BlendMode,
-    /// The node with everything in it is seen through the alpha of this paint, over its box, and not at
-    /// all beside that (Vello, SVG and the HTML preview).
+    /// The node with everything in it is seen through the alpha of this paint, in its box with the corners
+    /// that has, and not at all beside that (Vello, SVG and the HTML preview).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<Box<Paint>>,
     /// The node is not drawn: its later siblings, up to the next mask, are one group seen through it
