@@ -3,6 +3,7 @@
  * Pure. A mask paint of a node is CSS alone (`maskDeclarations`); what a mask draws is `maskContent.ts`.
  */
 import type { Bounds, SceneNode } from "../../../renderer/types.ts";
+import { reachBehind } from "./backdrop.ts";
 
 /** A hidden mask is none, for the siblings after it as well. */
 const masks = (node: SceneNode) => !!node.isMask && !node.hidden;
@@ -36,7 +37,7 @@ function reach(node: SceneNode) {
   );
   const strokes = [node.stroke, ...(node.extraStrokes ?? [])].flatMap((s) => s?.width ?? []);
   const effects = (node.effects ?? []).map((effect) =>
-    effect.type === "blur" ? 3 * effect.radius : effect.type === "texture" ? effect.radius : 0);
+    effect.type === "blur" ? 3 * Math.max(...[effect.radius].flat()) : effect.type === "texture" ? effect.radius : 0);
   // A path may leave its box, and so may glyphs.
   const own = node.vector
     ? Math.max(node.bounds.width, node.bounds.height)
@@ -46,8 +47,7 @@ function reach(node: SceneNode) {
 
 /** How far what is behind something in `nodes` shows in it. */
 export function backdropReach(nodes: SceneNode[], children: Map<string, SceneNode[]>): number {
-  const own = nodes.flatMap(({ effects = [] }) =>
-    effects.map((effect) => (effect.type === "backdrop-blur" ? 3 * effect.radius : 0)));
+  const own = nodes.map(reachBehind);
   const inside = nodes.map((node) => backdropReach(children.get(node.id) ?? [], children));
   return Math.max(0, ...own, ...inside);
 }

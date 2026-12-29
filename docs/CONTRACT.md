@@ -380,21 +380,32 @@ refused with the name that is meant.
 
 | `type` | Keys | What it does |
 | --- | --- | --- |
-| `blur` | `radius` 0..250 | Blurs the node with all in it; `radius` is the standard deviation, as in CSS `blur()` |
-| `backdrop-blur` | `radius` 0..250 | Blurs what is behind a box |
+| `blur` | `radius` 0..250 or `[start, end]`, `angle?` | Blurs the node with all in it; `radius` is the standard deviation, as in CSS `blur()` |
+| `backdrop-blur` | as `blur` | Blurs what is behind a box |
+| `glass` | all optional: `radius` 0..250 (3), `refraction` 0..1 (0.8), `depth` 0..200 px (20), `dispersion` 0..1 (0.3), `lightIntensity` 0..1 (0.8), `lightAngle` (-45), `splay` 0..1 (0.2) | Shows what is behind a box through a pane of glass with a round edge |
 | `texture` | `size` 0.5..100, `radius` 0..50 | Moves every point of the node by up to `radius` px, as noise with bumps of `size` px says |
 | `halftone` | `size` 0.5..100, `colors?` 1..2 | Dots on a grid turned by 45°, `size` px apart, that cover as much as the node is dark there; `colors` are that of the dots and that between them, else their own on nothing |
 | `dither` | `size` 0.5..100, `colors?` 2..8 | Squares of `size` px, each of one of `colors` (from dark to light), mixed in Bayer's 8 × 8 order; without them each channel is 0 or full |
 
 - Lengths take dimension tokens, colors color tokens and solid fill styles. A state's and an override's list
   replaces the resting one.
-- Those on the node are applied in the order of the list, like a CSS `filter`; `backdrop-blur` is not one of them.
+- Those on the node are applied in the order of the list, like a CSS `filter`; `backdrop-blur` and `glass` are not of
+  them, and a box has one of these two at most.
+- A blur with `[start, end]` grows evenly from one to the other along a line at `angle` (-360..360, 180: down) across the box
+  of the node, which is that of a `linear` gradient; beyond the box it stays. Both ends alike are one radius, also in a scene, whose
+  growing blurs always have an `angle`. Where a backdrop has a radius of 0 it is what is behind it, at any zoom.
+- `glass`: the edge reaches `depth` px into the box, at most to its middle. At a part t of the way in, a point shows what is
+  `depth` × `refraction` × (1 - t)³ px further inside, blurred by `radius`; `dispersion` of 1 bends red a fifth less and blue a
+  fifth more. Light comes from `lightAngle` (0: the top, clockwise) and makes the outline white where that faces it, 0.6 times as much
+  on the opposite side, and a little darker elsewhere; `splay` lets it fall all around and shine into the box. Fills are over the glass.
+  With `radius`, `lightIntensity` and `refraction` or `depth` at 0 it is what is behind it. A scene has every key of it. The names
+  are Figma's, whose frost is twice `radius` and whose formulas are not published.
   `halftone` and `dither` keep the shape of the node, its alpha, and only change its colors.
 - `texture` is `feTurbulence` (`fractalNoise`, `baseFrequency` 0.5 / `size`, 3 octaves, seed 0) and
   `feDisplacementMap` (`scale` 2 × `radius`, channels R and G) from the node's top left corner on.
-- They are drawn at 2 pixels per px, so they get softer beyond 200 %, and coarser where a node is larger than 1
+- All but even blurs are drawn at 2 pixels per px, so they get softer beyond 200 %, and coarser where a node is larger than 1
   Mpx at that size or a frame has more than 32 Mpx of them.
-- SVG files have `blur` and `texture`, and say `SVG_EFFECT_NOT_EXPORTED` for the others. Canvas2D draws none
+- SVG files have an even `blur` and `texture`, and say `SVG_EFFECT_NOT_EXPORTED` for the others. Canvas2D draws none
   (`CANVAS_NOT_DRAWN`).
 
 ### Masks

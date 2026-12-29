@@ -57,9 +57,12 @@ fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone,
 halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
 of its mean.
 
-Pictures with edges (`texture`, `halftone`, `dither`, and the tile of a pattern) are made at 2 pixels per px, at most
+Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px, at most
 1 Mpx each and 32 Mpx in one frame, and come with halves of themselves, which are drawn from further away. The
-effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A paint has one
+effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A blur that grows
+(`made/growing.rs`) is mixed for every pixel from the two of 3 to 9 even ones next to it, each twice as wide as the one before and
+made only where it is needed; `glass` (`made/glass.rs`) looks up every pixel in the blurred backdrop, further inside near
+the outline, and adds the light. Where either changes nothing its picture is empty, so that the board itself is seen there. A paint has one
 picture for all that is painted with it; noise and meshes (`made/drawn.rs`) show nothing of the scene, so nothing makes
 them anew. What a pattern repeats is drawn as if it were a root frame: a blur in it has another picture there than in
 its place on the board. Brushes find the pictures in `paint::Images`. `export::pictures` gives them to the HTML

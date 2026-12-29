@@ -62,12 +62,16 @@ CSS `mask-image`. For an adjusted image export its node.\n";
 const EFFECT_NOTES: &str = "\n\
 Applied in list order, one of each type. A blur's `radius` is that of CSS `blur()`: half of \
 what Figma shows. A state's or an override's list replaces the resting one.\n\n\
-Glass bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
-siblings: it blurs what its group painted before it. At most 32 backdrops per \
-root frame (`EFFECT_LIMIT`); an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
-In code: `filter: blur()`, `backdrop-filter: blur()`; `texture`: `feTurbulence` (`fractalNoise`, \
+Frosted bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
+siblings: it blurs what its group painted before it; `\"radius\":[20,0]` lets a list fade in under a header. \
+`{\"type\":\"glass\"}` needs no fill; on an even ground add a `shadow`. At most 32 backdrops per root frame \
+(`EFFECT_LIMIT`), one per box; an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
+In code: `filter: blur()`, `backdrop-filter: blur()`. One that grows: about 5 layers, each blurring twice as \
+much as the one below, faded in by `mask-image: linear-gradient()`. `glass`: `backdrop-filter: blur(3px)` and \
+`box-shadow: inset 1px 1px 1px #fff8, inset -1px -1px 1px #fff5`; CSS does not bend what is at the edge. \
+`texture`: `feTurbulence` (`fractalNoise`, \
 `baseFrequency` 0.5 / size, 3 octaves), `feDisplacementMap` (`scale` 2 × radius); others: export the node. \
-SVG files have blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n";
+SVG files have an even blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n";
 
 #[cfg(test)]
 mod tests {
