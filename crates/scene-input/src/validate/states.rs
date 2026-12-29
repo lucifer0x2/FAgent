@@ -28,6 +28,29 @@ fn at(mut e: StorageError, prefix: &str, key: &str) -> StorageError {
     e
 }
 
+/// Whether a state's `fill` is an object that names no paint, as states once took it.
+fn is_no_paint(fill: &Value) -> bool {
+    let is_named = |key: &str| fill.get(key).is_some();
+    fill.is_object() && !["type", "tokenId", "styleId"].into_iter().any(is_named)
+}
+
+/// Refuses such a `fill` in the states of a node that is written and in those of its overrides.
+pub(super) fn check_written(props: &Value) -> Result<()> {
+    let overrides = props.get("overrides").and_then(Value::as_object);
+    let overrides = overrides.into_iter().flatten();
+    let patches = overrides.map(|(target, patch)| (format!("props.overrides.{target}"), patch));
+    for (at, props) in std::iter::once(("props".to_owned(), props)).chain(patches) {
+        let states = props.get("states").and_then(Value::as_object);
+        for (name, state) in states.into_iter().flatten() {
+            if let Some(fill) = state.get("fill").filter(|fill| is_no_paint(fill)) {
+                let field = format!("{at}.states.{name}.fill");
+                super::paint::check_paint(fill, &field)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Resolver<'_> {
     /// Shape-check before traversing refs so unknown nested keys never hide behind ref errors.
     pub(super) fn check_states(&self, kind: &NodeKind, states: &Value) -> Result<()> {
@@ -47,12 +70,8 @@ impl Resolver<'_> {
                 if !allowed.contains(&key.as_str()) {
                     return Err(unknown(&format!("{prefix}.{key}"), &allowed));
                 }
-                // Refs are checked by resolve_states; literals (gradients included) share the
-                // base prop checks.
-                if value.is_object()
-                    && !matches!(key.as_str(), "stroke" | "shadow")
-                    && value.get("type").is_none()
-                {
+                // What a project has from before this was checked keeps showing the resting fill.
+                if key == "fill" && is_no_paint(value) {
                     continue;
                 }
                 let result = look(key).map_or(Ok(()), |look| (look.check)(value, kind));

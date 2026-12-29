@@ -383,6 +383,64 @@ fn shadows_have_a_mode_and_show_behind_the_box() {
     }
 }
 
+/// What is no value of a property at rest is none in a state either.
+#[test]
+fn a_state_takes_no_object_without_a_type() {
+    let odd = [
+        ("fill", json!({"color":"#ffffff"})),
+        ("fill", json!({"stops":[[0,"#fff"],[1,"#000"]]})),
+        ("fill", json!({})),
+        ("effects", json!({"radius":4})),
+        ("effects", json!({})),
+        ("blendMode", json!({})),
+        ("blendMode", json!({"tokenId":"ink"})),
+        ("opacity", json!({"value":0.5})),
+        ("radius", json!({"topLeft":4})),
+        ("stroke", json!({"width":4,"paint":"#fff"})),
+        ("shadow", json!({"color":"#fff"})),
+    ];
+    for (key, value) in odd {
+        for id in LAYERS {
+            let hover = json!({"states":{"hover":{key:value}}});
+            let at = commit(&[merge(id, hover)]);
+            assert!(at.is_err(), "{id} {key} {value}");
+        }
+        let hover = json!({"states":{"hover":{key:value}}});
+        let own = merge("use", json!({"overrides":{"tint":hover}}));
+        assert!(commit(&[own]).is_err(), "override of {key} {value}");
+    }
+    let hover = || json!({"states":{"hover":{"fill":{"color":"#ffffff"}}}});
+    let (at, message) = refused(&[merge("box", hover())]);
+    assert_eq!(at, "props.states.hover.fill.type");
+    assert!(
+        message.starts_with("Paint type must be one of"),
+        "{message}"
+    );
+    let (at, _) = refused(&[merge("use", json!({"overrides":{"tint":hover()}}))]);
+    assert_eq!(at, "props.overrides.tint.states.hover.fill.type");
+}
+
+/// Older commits took such a `fill`. The project still opens, is imported and is written to elsewhere.
+#[test]
+fn a_stored_state_with_an_odd_fill_shows_the_resting_one() {
+    let mut before = project();
+    let hover = json!({"hover":{"fill":{"color":"#ffffff"}}});
+    for (id, key, value) in [
+        ("box", "states", hover.clone()),
+        ("use", "overrides", json!({"tint":{"states":hover}})),
+    ] {
+        let node = before.nodes.iter_mut().find(|n| n.id == id).unwrap();
+        node.props[key] = value;
+    }
+    let mut candidate = Candidate::from_snapshot(&before);
+    candidate.validate().unwrap();
+    assert_eq!(resolved(&before, "box")["states"], hover);
+    assert_eq!(resolved(&before, "use/tint")["states"], hover);
+    let write = merge("frame", json!({"opacity":0.5}));
+    candidate.apply(&write, &mut BTreeSet::new()).unwrap();
+    candidate.validate().unwrap();
+}
+
 #[test]
 fn states_overrides_and_merge_writes_replace_the_value() {
     let list = || json!(["#ffffff", {"type":"solid","color":"#0000ff","blendMode":"screen"}]);
