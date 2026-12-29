@@ -92,11 +92,12 @@ fn facts(key: &str) -> Value {
         "links" => ("metadata", "supported", "metadata"),
         "animations" => ("resting", "supported", "resting"),
         "states" => ("supported", "supported", "supported"),
-        "effects" => ("supported", "supported", "diagnostic"),
         "stroke" | "shadow" => ("supported", "supported", "diagnostic"),
         "text" => ("supported", "supported", "diagnostic"),
         // Chromium-backend exports clip with TEXT_ELLIPSIS_UNAVAILABLE.
         "textOverflow" => ("diagnostic", "supported", "diagnostic"),
+        // Nor do these have any effect, with CANVAS_NOT_DRAWN.
+        "effects" => ("diagnostic", "supported", "diagnostic"),
         // Chromium-backend PNGs leave vectors out with VECTOR_NOT_DRAWN.
         "path" => ("diagnostic", "supported", "supported"),
         // Chromium-backend PNGs leave them out, with CANVAS_NOT_DRAWN.

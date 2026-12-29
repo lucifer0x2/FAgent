@@ -84,7 +84,7 @@ export interface SceneNode {
   radius: number | Quad;
   shadow?: SceneShadow[];
   /** Effects on the node and on what is behind it, at most one of each type. Drawn by the Vello
-   * engine and the HTML preview (SVG: `blur` alone); Canvas2D and Chromium export report
+   * engine and the HTML preview (SVG: `texture` and an even `blur`); Canvas2D and Chromium export report
    * `CANVAS_NOT_DRAWN`. */
   effects?: Effect[];
   /** How the node, as one picture, is put on what its group painted before it; absent when normal and
