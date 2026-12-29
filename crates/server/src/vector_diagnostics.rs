@@ -28,21 +28,21 @@ pub(crate) fn not_drawn(scene: &Value, root: &str) -> Option<String> {
 const THIS_PNG: &str = "this PNG: this server draws with Chromium. Start it with \
      RENDER_BACKEND=vello, or export SVG";
 
-/// One text per property of boxes that the picture of `root` lacks where it would be seen. A vector
-/// is missing whole, which [`not_drawn`] says. The scene has the same as objects
+/// Each property of boxes that the picture of `root` lacks where it would be seen, with a line that
+/// says so. A vector is missing whole, which [`not_drawn`] says. The scene has the same as objects
 /// ([`fagent_scene_input::scene_diagnostics::report_canvas`]).
-pub(crate) fn properties_not_drawn(scene: &Value, root: &str) -> Vec<String> {
+pub(crate) fn properties_not_drawn(scene: &Value, root: &str) -> Vec<(&'static str, String)> {
     let shown = shown(scene, root);
     let left_out = left_out_by_canvas(scene).filter_map(|(property, ids)| {
-        let mut ids = ids.into_iter().filter_map(Value::as_str);
-        let first = ids.find(|id| shown.contains(id))?;
-        let nodes = match 1 + ids.filter(|id| shown.contains(id)).count() {
+        let ids = ids.into_iter().filter_map(Value::as_str);
+        let mut ids = ids.filter(|id| shown.contains(id));
+        let first = ids.next()?;
+        let nodes = match 1 + ids.count() {
             1 => "1 node is without its".to_owned(),
             count => format!("{count} nodes are without their"),
         };
-        Some(format!(
-            "{CANVAS_NOT_DRAWN} node={first} {nodes} {property} in {THIS_PNG}"
-        ))
+        let line = format!("{CANVAS_NOT_DRAWN} node={first} {nodes} {property} in {THIS_PNG}");
+        Some((property, line))
     });
     left_out.collect()
 }
@@ -147,6 +147,7 @@ mod tests {
             ("hidden", None),
         ] {
             let expected = expected.map(|text| format!("{start}{text} {end}"));
+            let expected = expected.map(|line| ("fill", line));
             let found = properties_not_drawn(&scene, root);
             assert_eq!(found, Vec::from_iter(expected), "{root}");
         }

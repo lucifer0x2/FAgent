@@ -4,7 +4,9 @@
 //! only what is left is counted and cut to the first few.
 use super::{budget::is_warning, overflow::of_picture};
 use crate::vector_diagnostics::{not_drawn, properties_not_drawn, shown, NOT_DRAWN};
-use fagent_scene_input::scene_diagnostics::CANVAS_NOT_DRAWN;
+use fagent_scene_input::scene_diagnostics::{
+    effects_not_shown, CANVAS_NOT_DRAWN, EFFECT_LIMIT, PATTERN_EMPTY,
+};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
@@ -20,9 +22,8 @@ const NAMED: [&str; 6] = [
     NOT_DRAWN,
     CANVAS_NOT_DRAWN,
 ];
-/// Of those, what a picture lacks: it cannot be seen in it, so it is listed before anything else is
-/// left out.
-const LACKS: [&str; 2] = [NOT_DRAWN, CANVAS_NOT_DRAWN];
+/// What a picture lacks: it cannot be seen in it, so it is listed before anything else is left out.
+const LACKS: [&str; 4] = [NOT_DRAWN, CANVAS_NOT_DRAWN, EFFECT_LIMIT, PATTERN_EMPTY];
 /// The layout stops listing its diagnostics at some point and says so with this code.
 const GLYPHS_CUT: &str = "GLYPH_DIAGNOSTICS_LIMIT";
 /// Overhang of an edge that is no rounding or bearing, as in the overflow check itself.
@@ -31,8 +32,8 @@ const TOLERANCE: f64 = 0.5;
 /// The warnings of one picture.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Warnings {
-    /// Code and node of every warning.
-    found: Vec<(String, String)>,
+    /// Code and node of every warning, and the property it is about where that is said.
+    found: Vec<[String; 3]>,
     /// The first [`LISTED`] in full; what the picture [`LACKS`] is always among them.
     items: Vec<Value>,
     /// The scene had cut its list of glyph diagnostics, so there may be more.
@@ -49,29 +50,48 @@ pub(crate) fn warnings(scene: &Value, root: &str, intentional: &[String]) -> War
     out.cut = texts.iter().any(|text| text.starts_with(GLYPHS_CUT));
     // The scene's names the first vector of the whole frame, which may be in another picture.
     let undrawn = texts.iter().any(|text| text.starts_with(NOT_DRAWN));
-    let mut undrawn: Vec<String> =
-        Vec::from_iter(undrawn.then(|| not_drawn(scene, root)).flatten());
+    let undrawn = undrawn.then(|| not_drawn(scene, root)).flatten();
+    let mut undrawn: Vec<_> = undrawn.into_iter().map(|line| (None, line)).collect();
     // So does the scene's list of a property, which only a Chromium server adds.
     let all = scene["diagnostics"].as_array().into_iter().flatten();
     if all.into_iter().any(|item| item["code"] == CANVAS_NOT_DRAWN) {
-        undrawn.extend(properties_not_drawn(scene, root));
+        let properties = properties_not_drawn(scene, root).into_iter();
+        undrawn.extend(properties.map(|(property, line)| (Some(property), line)));
     }
     texts.retain(|text| !text.starts_with(NOT_DRAWN));
-    let named = texts.into_iter().chain(undrawn.iter().map(String::as_str));
-    let named = named.filter_map(named_item);
+    let undrawn = undrawn.iter().filter_map(|(property, line)| {
+        let mut item = named_item(line)?;
+        if let Some(property) = property {
+            item["property"] = json!(property);
+        }
+        Some(item)
+    });
+    // And so do its effects and patterns, which a picture with fewer nodes may have.
+    let mut all = scene["diagnostics"].as_array().into_iter().flatten();
+    let some = all.any(|item| item["code"] == EFFECT_LIMIT || item["code"] == PATTERN_EMPTY);
+    let effects = some.then(|| effects_not_shown(scene, &|id| visible.contains(id)));
+    let effects = effects.into_iter().flatten().map(|item| {
+        json!({"code":item["code"],"severity":"warning","nodeId":item["nodeIds"][0],
+            "count":item["count"],"message":item["message"]})
+    });
+    let named = texts.into_iter().filter_map(named_item);
+    let named = named.chain(undrawn).chain(effects);
     let measured = of_picture(scene, root, intentional);
     let measured = measured.iter().filter(|issue| is_warning(issue));
     for item in named.chain(measured.map(overflow)) {
-        let node = item["nodeId"].as_str().unwrap_or_default();
-        if !visible.contains(node) {
+        if !visible.contains(item["nodeId"].as_str().unwrap_or_default()) {
             continue;
         }
-        let code = item["code"].as_str().unwrap_or_default().to_owned();
-        out.found.push((code, node.to_owned()));
+        out.found.push(about(&item).map(str::to_owned));
         out.items.push(item);
     }
     shorten(&mut out.items, |item| item);
     out
+}
+
+/// What a warning is about: its code, node and property. Two that agree in it are one.
+fn about(item: &Value) -> [&str; 3] {
+    ["code", "nodeId", "property"].map(|key| item[key].as_str().unwrap_or_default())
 }
 
 /// Cuts `items` to the first [`LISTED`]. One that says what a picture [`LACKS`] takes the place of
@@ -104,9 +124,7 @@ pub(crate) fn report(pictures: Vec<(&str, Option<&Warnings>)>) -> Value {
         let mut told = HashSet::new();
         let turns =
             (0..LISTED).flat_map(|turn| checked.iter().filter_map(move |w| w.items.get(turn)));
-        let mut items: Vec<&Value> = turns
-            .filter(|item| told.insert((item["code"].as_str(), item["nodeId"].as_str())))
-            .collect();
+        let mut items: Vec<&Value> = turns.filter(|item| told.insert(about(item))).collect();
         shorten(&mut items, |item| *item);
         out.insert("total".into(), json!(found.len()));
         out.insert("items".into(), json!(items));

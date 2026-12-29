@@ -8,25 +8,38 @@ use std::collections::HashSet;
 /// The effect types about what is behind a node.
 const BACKDROPS: &[&str] = &["backdrop-blur", "glass"];
 
-/// Adds what [`backdrops`] and [`patterns`] find.
+pub const EFFECT_LIMIT: &str = "EFFECT_LIMIT";
+pub const PATTERN_EMPTY: &str = "PATTERN_EMPTY";
+
+/// What [`backdrops`] and [`patterns`] find in a picture that shows those nodes of `scene` that `within`
+/// says.
+pub fn effects_not_shown(scene: &Value, within: &dyn Fn(&str) -> bool) -> Vec<Value> {
+    let found = backdrops(scene, within).into_iter();
+    found.chain(patterns(scene, within)).collect()
+}
+
+/// Adds those of the whole `scene`.
 pub fn report_effects(scene: &mut Value) {
-    let found: Vec<Value> = (backdrops(scene).into_iter())
-        .chain(patterns(scene))
-        .collect();
+    let found = effects_not_shown(scene, &|_| true);
     if let Some(diagnostics) = scene["diagnostics"].as_array_mut() {
         diagnostics.extend(found);
     }
 }
 
-/// A `PATTERN_EMPTY` diagnostic for the nodes with a pattern whose node takes no space in this scene:
+/// Whether `node` is seen in a picture of those that `within` says.
+fn is_seen(node: &Value, within: &dyn Fn(&str) -> bool) -> bool {
+    node["hidden"] != true && node["id"].as_str().is_some_and(within)
+}
+
+/// A [`PATTERN_EMPTY`] diagnostic for the nodes with a pattern whose node takes no space in this scene:
 /// it is `visible:false`, or outside of a nested frame that is drawn alone.
-fn patterns(scene: &Value) -> Option<Value> {
+fn patterns(scene: &Value, within: &dyn Fn(&str) -> bool) -> Option<Value> {
     let nodes = scene["nodes"].as_array().into_iter().flatten();
     let shown = nodes.filter(|n| n["hidden"] != true);
     let mut empty = Vec::new();
     // The nodes with a box, once some pattern asks for one.
     let mut boxes: Option<HashSet<&str>> = None;
-    for node in shown.clone() {
+    for node in shown.clone().filter(|n| is_seen(n, within)) {
         let repeated = repeated_ids(node);
         if repeated.is_empty() {
             continue;
@@ -42,27 +55,27 @@ fn patterns(scene: &Value) -> Option<Value> {
         }
     }
     (!empty.is_empty()).then(|| {
-        json!({"code":"PATTERN_EMPTY","count":empty.len(),"nodeIds":empty[..empty.len().min(LISTED)],
+        json!({"code":PATTERN_EMPTY,"count":empty.len(),"nodeIds":empty[..empty.len().min(LISTED)],
             "message":"The node that these patterns repeat takes no space here, so they paint nothing. To hide it alone, set its opacity to 0 and keep it visible"})
     })
 }
 
-/// An `EFFECT_LIMIT` diagnostic when the root frame has more backdrop effects than are drawn:
+/// An [`EFFECT_LIMIT`] diagnostic when the root frame has more backdrop effects than are drawn:
 /// how many are left out, the first in scene order being drawn, and the first of those.
-fn backdrops(scene: &Value) -> Option<Value> {
+fn backdrops(scene: &Value, within: &dyn Fn(&str) -> bool) -> Option<Value> {
     let is_backdrop = |effect: &Value| {
         let kind = effect["type"].as_str();
         kind.is_some_and(|kind| BACKDROPS.contains(&kind))
     };
     let has = |n: &&Value| {
         let effects = n["effects"].as_array();
-        n["hidden"] != true && effects.is_some_and(|effects| effects.iter().any(is_backdrop))
+        is_seen(n, within) && effects.is_some_and(|effects| effects.iter().any(is_backdrop))
     };
     let nodes = scene["nodes"].as_array().into_iter().flatten();
     let beyond = nodes.filter(has).skip(MAX_BACKDROPS);
     let ids: Vec<Value> = beyond.map(|n| n["id"].clone()).collect();
     (!ids.is_empty()).then(|| {
-        json!({"code":"EFFECT_LIMIT","limit":MAX_BACKDROPS,"count":ids.len(),
+        json!({"code":EFFECT_LIMIT,"limit":MAX_BACKDROPS,"count":ids.len(),
         "nodeIds":ids[..ids.len().min(LISTED)],
         "message":"A root frame draws this many backdrop effects; these boxes show their fills alone"})
     })
