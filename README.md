@@ -196,6 +196,23 @@ revision comes from memory. The numbers are medians on a generated fixture under
 measured on `bf4beaf` and not rerun since: read them as orders of magnitude. Method, and the backend
 and viewer benchmarks: [Performance](docs/PERFORMANCE.md).
 
+### Memory of the desktop app
+
+What Activity Monitor shows for the whole app, with the server core, the database and the viewer in one
+process. One project is open in a 1200 × 800 window on an Apple M5 (release build, SQLite, MCP off):
+
+| Open in the app | First frame | Most while it opens | At rest |
+| --- | ---: | ---: | ---: |
+| The library, no project | – | 217 MB | **~140 MB** |
+| 4.6k nodes, 2k of them instances | 0.25 s | 278 MB | **~185 MB** |
+| 45k nodes, 20k of them instances | 0.28 s | 333 MB | **~230 MB** |
+| The same with larger components (425k nodes as drawn) and 4 themes | 0.28 s | 366 MB | **~270 MB** |
+
+The projects are synthetic, with one or two runs each; images and fonts of a real one come on top. The
+setting "Check a project when it opens" is off here: while it runs it needs much more, 1.3 GB for the
+last row. To measure again:
+`cargo run --release -p fagent-desktop --example open_check -- [runs] [parts] [themes] [pages]`.
+
 ## Documentation
 
 | Topic | Document |

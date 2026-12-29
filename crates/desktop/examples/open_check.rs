@@ -3,10 +3,11 @@
 //! process on one synthetic project in a temporary directory. macOS only: the footprint of a
 //! process is what Activity Monitor shows as its memory.
 //!
-//! `cargo run --release -p fagent-desktop --example open_check -- [runs] [parts] [themes]`
+//! `cargo run --release -p fagent-desktop --example open_check -- [runs] [parts] [themes] [pages]`
 //!
 //! `parts` are the nodes of a component beside its frame, `themes` how many the colors have: the
-//! check looks at every placed node in every theme.
+//! check looks at every placed node in every theme. A page has 4,400 nodes; without any, no project
+//! is opened and the window shows the library.
 #[path = "support/quit.rs"]
 mod quit;
 
@@ -30,7 +31,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGES: usize = 10;
 const FRAMES: usize = 40;
 const ROWS: usize = 10;
 /// Instances in a row, and as many plain frames.
@@ -42,12 +42,9 @@ const REST: Duration = Duration::from_secs(12);
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--seed", dir, parts, themes] => {
-            seed(
-                Path::new(dir),
-                parts.parse().unwrap(),
-                themes.parse().unwrap(),
-            );
+        ["--seed", dir, parts, themes, pages] => {
+            let [parts, themes, pages] = [parts, themes, pages].map(|size| size.parse().unwrap());
+            seed(Path::new(dir), parts, themes, pages);
         }
         ["--open", dir] => open(Path::new(dir)),
         _ => compare(&args),
@@ -59,7 +56,8 @@ fn compare(args: &[String]) {
     let runs: usize = number(0, "3").parse().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
-    run(&["--seed", path, &number(1, "4"), &number(2, "1")]);
+    let (parts, themes, pages) = (number(1, "4"), number(2, "1"), number(3, "10"));
+    run(&["--seed", path, &parts, &themes, &pages]);
     println!("check | first frame | page drawn | highest | at rest");
     for _ in 0..runs {
         for on in [false, true] {
@@ -81,11 +79,11 @@ fn run(args: &[&str]) {
     assert!(Command::new(this).args(args).status().unwrap().success());
 }
 
-fn seed(dir: &Path, parts: usize, themes: usize) {
+fn seed(dir: &Path, parts: usize, themes: usize, pages: usize) {
     let (config, root) = (dir.join("config"), dir.join("data"));
     let storage: Storage = Store::open(&root).unwrap().into();
     let project = storage.create_project("large", "Large").unwrap();
-    let operations = operations(parts, themes);
+    let operations = operations(parts, themes, pages);
     let instances = operations.iter().filter(|op| op["kind"] == "instance");
     let (instances, nodes) = (instances.count(), operations.len() - 2);
     for (index, operations) in operations.chunks(500).enumerate() {
@@ -100,16 +98,17 @@ fn seed(dir: &Path, parts: usize, themes: usize) {
         data_root: Some(root),
         ..Settings::default()
     };
+    let tab = (pages > 0).then(|| SavedTab {
+        project: project.id().into(),
+        name: "Large".into(),
+        page: "page-0".into(),
+        camera: None,
+        selection: None,
+    });
     let session = Session {
         connection: Session::connection(&settings),
-        tabs: vec![SavedTab {
-            project: project.id().into(),
-            name: "Large".into(),
-            page: "page-0".into(),
-            camera: None,
-            selection: None,
-        }],
-        active: Some(project.id().into()),
+        tabs: tab.into_iter().collect(),
+        active: (pages > 0).then(|| project.id().into()),
         window: Some([1200.0, 800.0]),
     };
     session.save(&config).unwrap();
@@ -119,7 +118,7 @@ fn node(id: String, kind: &str, parent: Option<&str>, props: Value) -> Value {
     json!({"op":"create_node","id":id,"kind":kind,"parentId":parent,"props":props})
 }
 
-fn operations(parts: usize, themes: usize) -> Vec<Value> {
+fn operations(parts: usize, themes: usize, pages: usize) -> Vec<Value> {
     let color = |id: &str, light: &str, dark: &str| {
         let names = ["dark", "night", "print"].iter().take(themes - 1);
         let others: serde_json::Map<_, _> = names
@@ -151,7 +150,7 @@ fn operations(parts: usize, themes: usize) -> Vec<Value> {
             ));
         }
     }
-    for page in 0..PAGES {
+    for page in 0..pages {
         let id = format!("page-{page}");
         all.push(node(id.clone(), "page", None, json!({"name":id})));
         for frame in 0..FRAMES {

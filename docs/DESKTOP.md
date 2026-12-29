@@ -417,7 +417,7 @@ cargo run --release -p fagent-desktop --example window_check -- 224             
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
 SEEDS=0..20000 cargo test --release -p fagent-desktop --lib hunt_tests -- --nocapture             # more damaged projects than the 300 of a normal run
 cargo run --release -p fagent-desktop --features fault-injection --example panic_check             # real window: a panic in three places, and a kill while opening
-cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a large project
+cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a project; more sizes in the file
 cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
