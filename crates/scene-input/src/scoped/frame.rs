@@ -25,6 +25,28 @@ struct Place {
     in_instance: bool,
 }
 
+impl Place {
+    /// The most nodes to expand for the frame, without its ancestors.
+    fn limit(&self) -> usize {
+        match self.in_instance {
+            true => MAX_AROUND,
+            false => MAX_FRAME_NODES,
+        }
+    }
+
+    /// Why more than that are refused. The frame itself may be a small part of its instance.
+    fn too_large(&self) -> StorageError {
+        match self.in_instance {
+            true => {
+                let message =
+                    format!("Frame is inside an instance of more than {MAX_AROUND} nodes");
+                StorageError::new("INVALID_REQUEST", &message)
+            }
+            false => too_many_nodes(),
+        }
+    }
+}
+
 impl ScopedSnapshot<'_> {
     /// One frame's closure resolved for `theme`: what [`crate::frame_input`] and
     /// `frame_content_basis` read for that frame, without expanding or resolving the rest
@@ -41,21 +63,19 @@ impl ScopedSnapshot<'_> {
             return Err(StorageError::validation("nodes", &message));
         }
         self.check_theme(theme)?;
-        let expanded = match self.place(frame_id)? {
-            // Ancestry first: expansion would meet a cycle only as its depth limit.
+        // Ancestry first: expansion would meet a cycle only as its depth limit.
+        let place = self.place(frame_id)?;
+        let expanded = match &place {
             Some(place) => {
-                let limit = match place.in_instance {
-                    true => MAX_AROUND,
-                    false => MAX_FRAME_NODES,
-                };
-                self.check_below(frame_id, place.depth, limit)?;
+                self.check_below(frame_id, place)?;
                 // The ancestors are read for their themes, and drawn by no frame.
-                self.expand_within(ReadScope::Target(frame_id), limit + place.depth - 1)
+                let limit = place.limit() + place.depth - 1;
+                self.expand_within(ReadScope::Target(frame_id), limit)
             }
             None => self.expand_nodes(ReadScope::Target(frame_id)),
         };
         let (expanded, _) = expanded.map_err(|error| match error.code.as_str() {
-            "INSTANCE_LIMIT" => too_many_nodes(),
+            "INSTANCE_LIMIT" => place.as_ref().map_or_else(too_many_nodes, Place::too_large),
             _ => frame_error(error),
         })?;
         let resolved = self.resources()?.resolve(&expanded, theme)?;
@@ -109,20 +129,20 @@ impl ScopedSnapshot<'_> {
         }
     }
 
-    /// The authored target and what is below it are at most `limit` nodes, and none is deeper in
-    /// the tree than a batch may put it; `depth` is the target's own. Expansion only adds nodes,
-    /// so more than that would be refused after all of it is resolved.
-    fn check_below(&self, id: &str, depth: usize, limit: usize) -> Result<()> {
+    /// The authored target and what is below it are no more nodes than its `place` allows, and
+    /// none is deeper in the tree than a batch may put it. Expansion only adds nodes, so more than
+    /// that would be refused after all of it is resolved.
+    fn check_below(&self, id: &str, place: &Place) -> Result<()> {
         let authored = id.split('/').next().unwrap_or(id);
         let mut pending: Vec<_> = self.children(authored).map(|node| (node, 1)).collect();
         let mut count = 1;
         while let Some((node, level)) = pending.pop() {
-            if depth + level > MAX_TREE_DEPTH {
+            if place.depth + level > MAX_TREE_DEPTH {
                 return Err(too_deep());
             }
             count += 1;
-            if count > limit {
-                return Err(too_many_nodes());
+            if count > place.limit() {
+                return Err(place.too_large());
             }
             pending.extend(self.children(&node.id).map(|child| (child, level + 1)));
         }

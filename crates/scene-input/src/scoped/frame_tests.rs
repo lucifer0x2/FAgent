@@ -95,6 +95,7 @@ fn corrupt_ancestry_fails_only_that_frame_with_validation_errors() {
 }
 
 const TOO_MANY: &str = "Frame exceeds 2048 render nodes";
+const AROUND_TOO_LARGE: &str = "Frame is inside an instance of more than 20000 nodes";
 const TOO_DEEP: &str = "Tree exceeds maximum depth 128";
 
 fn node(id: &str, parent: &str, kind: &str, props: Value) -> Value {
@@ -170,6 +171,32 @@ fn nodes_of_instances_count_and_a_part_of_a_large_one_is_drawn() {
     let large = project(3000);
     assert_eq!(drawn(&large, "host"), Err(TOO_MANY.into()));
     assert_eq!(drawn(&large, "use/inner"), Ok(2));
+    // Its two nodes are not what is too much.
+    let huge = project(20_000);
+    assert_eq!(drawn(&huge, "use/inner"), Err(AROUND_TOO_LARGE.into()));
+    assert_eq!(drawn(&huge, "host"), Err(TOO_MANY.into()));
+    // The same for a frame in a slot of an instance, whose own nodes are counted first.
+    let slot = json!({"width":10,"height":10,"slot":true});
+    let component = json!({"width":10,"height":10,"component":{"name":"C"}});
+    let inside = json!({"width":10,"height":10,"slotId":"slot"});
+    let slotted = |count: usize| {
+        let part = |i| {
+            let props = json!({"width":1,"height":1});
+            node(&format!("s{i}"), "inside", "rectangle", props)
+        };
+        let mut nodes = vec![
+            node("c", "p", "frame", component.clone()),
+            node("slot", "c", "frame", slot.clone()),
+            boxed("host", "p"),
+            node("use", "host", "instance", json!({"componentId":"c"})),
+            node("inside", "use", "frame", inside.clone()),
+        ];
+        nodes.extend((0..count).map(part));
+        snapshot(json!(nodes))
+    };
+    assert_eq!(drawn(&slotted(2), "inside"), Ok(3));
+    let huge = slotted(20_000);
+    assert_eq!(drawn(&huge, "inside"), Err(AROUND_TOO_LARGE.into()));
 }
 
 /// A project that takes seconds and gigabytes where all of a frame is made first.
