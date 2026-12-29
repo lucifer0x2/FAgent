@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13) in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. P1 and P13 are merged, P2 and P3 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -246,10 +246,10 @@ statistics as before.
 Engine WASM (brotli q11): 1,306,351 → 1,313,114 B, + 6.8 KB for several fills per node; a package reports what it adds.
 These numbers are from before `main` with the vector node was merged in. On the new base the engine WASM has 1,376,264 B (6,160,017 raw): compare with that.
 
-Rules for packages: a new property has its row and details in `effects.md`; `props.md` only names it; `implement-frame.md` stays as it is. P1–P3 fit in
-`capabilities` with one new key (`effects`). Before wave 2 the coordinator publishes the keys once per scope instead of once per kind (-640 B) and the
-exceptions per consumer instead of per key (`capabilityVersion` 3); that pays for the other fifteen keys and `vector`. The cap of `effects.md` is a new
-budget, for a document that only designs with such effects read; no existing cap moves.
+Rules for packages: a new property has its row and details in `effects.md`; `props.md` only names it; `implement-frame.md` stays as it is. `capabilities`
+publishes each key once, below the kinds that take it, and the exceptions by consumer (`capabilityVersion` 3, 2026-12-29): 6,925 → 5,124 B, workflow
+87,026 → 85,225 B, which pays for the keys to come. The cap of `effects.md` is a new budget, for a document that only designs with such effects read; no
+existing cap moves.
 
 ## 7. Rows that need the owner, or are not worth it
 
@@ -314,7 +314,7 @@ board cost under 1 ms per frame once made; textures are freed with their frame.
 edges are too short; fill, clip, image, strokes of the three `align`s, dashes and both kinds of shadow follow one curve without a gap; the boxes that `vello_gpu` draws as rectangles stay right; preview within what the
 report states of the board; as token, state, override and in a component.
 
-### Wave 2 (after `keysByKind` by scope)
+### Wave 2
 
 **P4 Blend and lists** (rows 6, 10, 16). Needs P1, P2, P3. Owns: `encode/{group,cuts}.rs`, `encode.rs`, `direct/plan.rs`, `shadow.rs`, `web/src/preview/{sceneDom,stateStyles}.ts`. AC: every mode; a blended
 child in two nested clipping frames, `direct` on and off; nothing of the board's sheet in a root frame; a list as style, state and override.
