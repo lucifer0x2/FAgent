@@ -117,6 +117,20 @@ fn a_measurer_that_does_not_know_settings_is_reported() {
     }
 }
 
+/// Glyphs set with them would not fit the lines, which were measured without them.
+#[test]
+fn a_scene_has_the_settings_its_lines_were_measured_with() {
+    let set = json!({"fontFeatures":{"tnum":1},"fontVariations":{"wdth":85},
+        "textDecoration":{"line":"underline","style":"wavy","skipInk":true}});
+    let settings = |knows: bool| {
+        let scene = compute_with_measurer(&input(set.clone()), &mut Measurer(knows)).unwrap();
+        let node = serde_json::to_value(&scene.nodes[1]).unwrap();
+        assert_eq!(node["decoration"]["style"], "wavy");
+        [&node["fontFeatures"], &node["fontVariations"]].map(|tags| !tags.is_null())
+    };
+    assert_eq!((settings(true), settings(false)), ([true; 2], [false; 2]));
+}
+
 #[test]
 fn what_the_face_does_not_have_is_said() {
     struct Lacking;

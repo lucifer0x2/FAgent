@@ -318,7 +318,8 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
   (`FONT_AXIS_MISSING`) and a value beyond its ends (`VALIDATION_FAILED`), naming those it has. Imports record
   them as `axes` of the font; fonts imported before that get them when the project is read.
 - Both change widths, so the request to a measurer has them and its answer says `typed: true`. One that does not
-  (Chromium) leaves the text as it is without them: `TEXT_FEATURES_UNAVAILABLE node=…`. Without them requests,
+  (Chromium) leaves the text as it is without them: `TEXT_FEATURES_UNAVAILABLE node=…`, and the scene has no features
+  or axes for it, so an SVG file and the preview set the glyphs that were measured. Each exported file says it, too. Without them requests,
   their keys and scenes are as before.
 - `textDecoration`: `none`, `underline`, `line-through`, or `{line, style?, thickness?, offset?, color?,
   skipInk?}`. `style` is `solid`, `double`, `dotted`, `dashed` or `wavy`; `thickness` 0..1000 px or a dimension

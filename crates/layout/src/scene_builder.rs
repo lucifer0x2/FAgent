@@ -53,11 +53,14 @@ pub(crate) fn build(
         };
         positions.insert(idx, (x, y));
         let mut ascent = 0.0;
+        // Lines that were measured without features and axes are drawn without them.
+        let mut is_set = true;
         // Hidden text is never measured: no lines, decoration or diagnostics.
         let mut lines = if n.kind == "text" && !hidden {
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
+                is_set = m.typed || !req.is_typed();
                 crate::text_lines::diagnostics(&mut diagnostics, n, &req, m);
                 crate::text_lines::align(m, p, quantize(l.size.width))
             } else {
@@ -115,8 +118,8 @@ pub(crate) fn build(
             font_size: p.font_size.unwrap_or(16.0),
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
-            font_features: boxed_tags(&p.font_features),
-            font_variations: boxed_tags(&p.font_variations),
+            font_features: boxed_tags(&p.font_features).filter(|_| is_set),
+            font_variations: boxed_tags(&p.font_variations).filter(|_| is_set),
             decoration: crate::text_lines::decoration(p, ascent)
                 .filter(|_| !hidden)
                 .map(Box::new),
