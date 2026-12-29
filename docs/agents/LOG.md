@@ -45,3 +45,4 @@ Append-only. Rules for entries:
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
 - [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
+- [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.
