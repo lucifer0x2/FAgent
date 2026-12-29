@@ -294,7 +294,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
   are left; the frame that makes the last one asks for none. The largest ones take longer than that and hold up one frame: 1 Mpx of
   `glass` or of a blur that grows 25 to 30 ms, a texture up to 53. A new picture is drawn where it shows, in
-  patches; more than 8 of them, or half the board, is a whole draw. The textures are freed with their
+  patches; more than 8 of them, or half the board, is a whole draw. After a
+  commit the old ones are drawn until the new ones are made. The textures are freed with their
   frame, tab or project. Frames out of view keep up to 64 MiB of them. An image that is on the
   GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:

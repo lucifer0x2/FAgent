@@ -49,15 +49,19 @@ over it: a bar and its backdrop are one image, whose frame needs no layer for it
 3 px for one standard deviation, a few kilobytes that serve every zoom, patch and export band. The host
 keeps them on its `Shelf` (textures, or pixels for `vello_cpu`), gives `make` a time limit per frame, and
 asks for another frame while some are left; until then the effect is left out. An export and a cover make
-all of them first. Pictures go with their `Prepared`: a new revision, a lost device or another backend
-drops them, and what a late font or image changes is made again. Images inside a picture, of nodes and of
+all of them first. Pictures go with their `Prepared`: a lost device or another backend
+drops them, and what a late font or image changes is made again. After a commit those of the revision before stand in
+until the new ones are made (`made/last.rs`), for effects that are as they were, in the same place and with the same
+nodes in them. Images inside a picture, of nodes and of
 fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone, 512 px at most
-(`Resources::add_copy`). A picture is much smaller than what it shows, so the encoder takes the copy
+(`Resources::add_copy`); an export has all of theirs. A picture is much smaller than what it shows, so the encoder takes the copy
 halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
 of its mean.
 
-Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px, at most
-1 Mpx each and 32 Mpx in one frame, and come with halves of themselves, which are drawn from further away. The
+All pictures of a frame have 32 Mpx together, and each at most 1 (`made/room.rs`). Where they would be more, the largest become
+coarser until they fit, so nothing fails for it; of a tile that would be too coarse only what shows is made.
+Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px
+and come with halves of themselves, which are drawn from further away. The
 effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A blur that grows
 (`made/growing.rs`) is mixed for every pixel from the two of 3 to 9 even ones next to it, each twice as wide as the one before and
 made only where it is needed; `glass` (`made/glass.rs`) looks up every pixel in the blurred backdrop, further inside near
@@ -97,7 +101,9 @@ its place (`engine-wasm/src/spaces.rs`: hits, outlines) goes the same way back.
 **Adjusted images** (`paint-vello/src/adjust.rs`) are images of their own. Their name is that of the asset with the
 sliders behind it (`fagent_layout::image_key`), the frame's summary lists them under it, and whoever decodes one applies
 them once, before anything else is done with the pixels: exports, covers and boards have the same bytes. An image
-whose value no frame has any more is dropped, in WASM and on the GPU. The formulas are in
+whose value no frame has any more is dropped, in WASM and on the GPU. All ways that an asset is shown in but the first are copies
+of it, and there is room for 64 Mpx of those: past that the largest have fewer pixels each (`copy_side`), in an export counted
+over the scene and on a board over all its frames. The formulas are in
 `crates/layout/src/model/adjust.rs`; the preview has them again (`web/src/preview/adjust.ts`), and `fixtures/adjust.json`
 holds both to the same numbers.
 

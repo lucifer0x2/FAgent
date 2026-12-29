@@ -558,7 +558,8 @@ Effects and the paints `noise`, `pattern` and `mesh` (Task 65) are pictures the 
 and keeps as textures ([ARCHITECTURE.md](ARCHITECTURE.md)). `render()` makes those in view for 4 ms at most, one at least;
 `unfinished()` then says whether some are left, and the worker draws again at the next animation frame until
 none is. A board at rest draws nothing. `status().lastRender.unfinished` is the same for tests. Textures are
-deleted when their frame is replaced or released, and a new surface (a lost device, another backend) gets
+deleted when others take their place or their frame is released (WebGPU ones destroyed, as nothing else frees them before garbage is collected); after
+a commit the old ones are drawn until the new ones are made. A new surface (a lost device, another backend) gets
 pictures of its own. A 390 × 90 px bar takes 0.4 to 2.3 ms in WASM (radius 40 to 4, Apple M3 Pro), the very
 first one after the module loads up to 8. Noise takes 2 to 7 ms, a mesh 1, a tile less; an effect on 1 Mpx (500 ×
 500 px) 24 ms for a dither, 43 for a halftone, and for a texture 24 where most of the layer is of one color, else 80. A 390 × 90 px bar of `glass` takes 9 ms and one whose blur grows 8, 1 Mpx of either 40 to 50.
@@ -620,7 +621,7 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
   paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
   the own fills (a gradient as the mean of its stops, an image as a neutral gray, `#c8ccd2`), text as
-  its greek bars (0.55 × font size per line at 40% alpha), an image node as that gray, then the children's
+  its greek bars (0.55 × font size per line at 40% alpha, more with an outline, whose color is mixed in), an image node as that gray, then the children's
   stand-ins as one layer source-over (each child taken to overlap the ones before it as
   little as the areas allow: side by side they add up by area, as child groups do, and a
   child over a full-size one composites over it), then the stroke ring by its area; node

@@ -393,7 +393,7 @@ refused with the name that is meant.
 - `texture` is `feTurbulence` (`fractalNoise`, `baseFrequency` 0.5 / `size`, 3 octaves, seed 0) and
   `feDisplacementMap` (`scale` 2 × `radius`, channels R and G) from the node's top left corner on.
 - All but even blurs are drawn at 2 pixels per px, so they get softer beyond 200 %, and coarser where a node is larger than 1
-  Mpx at that size or a frame has more than 32 Mpx of them.
+  Mpx at that size. Where the effects, noises, meshes and patterns of a frame would have more than 32 Mpx, the largest get coarser.
 - SVG files have an even `blur` and `texture`, and say `SVG_EFFECT_NOT_EXPORTED` for the others. Canvas2D draws none
   (`CANVAS_NOT_DRAWN`).
 
@@ -447,7 +447,8 @@ node are those of the upright node, once.
 `adjust` (Task 65) on image nodes and in `image` paints: any of `exposure`, `contrast`, `saturation`, `temperature`, `tint`,
 `highlights` and `shadows`, each a number -1..1 or a number token. Merge writes and overrides change single sliders of a
 node; in a paint, which is one value, the whole object. 0 leaves the pixels as they are, to the bit, and a scene has only
-the sliders that are moved. Figma has the same seven and documents them in words alone, so the look is close, not equal.
+the sliders that are moved. An image that a frame shows with several sets of sliders has all of its pixels for the first, and there are
+64 Mpx for the others together: past that the largest are drawn coarser. Figma has the same seven and documents them in words alone, so the look is close, not equal.
 SVG files and the preview have the original image behind a filter with the painters' numbers. Canvas2D draws it as it is
 (`CANVAS_NOT_DRAWN`).
 
