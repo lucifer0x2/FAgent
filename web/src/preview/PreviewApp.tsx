@@ -134,6 +134,7 @@ export function PreviewApp() {
           scene={view.scene}
           states={view.states}
           resources={view.resources}
+          made={view.made}
           motion={motion}
           tokens={tokens}
           reducedMotion={reducedMotion}

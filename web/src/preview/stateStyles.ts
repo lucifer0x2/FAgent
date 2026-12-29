@@ -22,6 +22,7 @@ import {
   type FillServer,
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
+import { pictureDeclarations } from "./made.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
 import { ringDeclarations } from "./strokeRing.ts";
 import { shadowClass, textDeclarations, type TextLook } from "./textLook.ts";
@@ -165,6 +166,21 @@ function layerRules(
   );
 }
 
+/** Its picture, and whether that is seen or all that it stands for. */
+function pictureRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  image: FindImage,
+  { pictured }: Dressed,
+) {
+  if (!pictured.has(base.id)) return [];
+  const [from, to] = [base, state].map((node) => pictureDeclarations(node, image.made));
+  if (!Object.keys(changed(from, to)).length) return [];
+  const opacity = to.display === "none" ? "1" : "0";
+  return [rule(`${selector}>.oc-picture`, to), rule(`${selector}>:not(.oc-picture)`, { opacity })];
+}
+
 function nodeRules(
   selector: string,
   base: SceneNode,
@@ -174,16 +190,19 @@ function nodeRules(
   dressed: Dressed,
   servers?: FillServer[],
 ) {
+  // Pictures are found by the node of the scene itself.
+  const own = state;
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
   return [
-    rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
+    rule(selector, changed(nodeDeclarations(base, image), nodeDeclarations(own, image))),
     rule(
       `${selector}>.oc-box`,
       changed(boxDeclarations(base, image), boxDeclarations(state, image)),
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...layerRules(selector, base, state, image, dressed),
+    ...pictureRules(selector, base, own, image, dressed),
     ...strokeRules(selector, base, state, overlays),
     ...ringRules(selector, base, state, dressed),
     ...vectorRules(selector, base, state, servers, dressed.extraFills.get(base.id)),

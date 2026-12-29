@@ -12,28 +12,36 @@ import type {
 } from "../../../renderer/types.ts";
 import { placeImage } from "../../../renderer/image-fit.ts";
 import { gradientPicture, type Size, type Stops } from "./gradientPicture.ts";
+import { isMade, type MadePictures } from "./made.ts";
 import type { Declarations } from "./paintStyle.ts";
 
 /** What stands where an image is missing, as in a missing image node. */
 export const MISSING = "#ffe4e6";
 
 /** Where an image is and how large it is; `undefined` for one that is missing. */
-export type FindImage = (
-  assetId: string,
-) => (Size & { url: string }) | undefined;
+export interface FindImage {
+  (assetId: string): (Size & { url: string }) | undefined;
+  /** The pictures of paints and nodes that are one (`made.ts`). */
+  made?: MadePictures;
+}
 
 /** The images of `scenes` that are in `resources`. */
-export function findImage(scenes: Scene[], resources: Resources): FindImage {
+export function findImage(
+  scenes: Scene[],
+  resources: Resources,
+  made?: MadePictures,
+): FindImage {
   const urls = new Map(
     scenes.flatMap((scene) => scene.assets).map((asset) => [asset.id, asset.url]),
   );
-  return (id) => {
+  const find = (id: string) => {
     const image = resources.images.get(id);
     const url = urls.get(id);
     return image && url
       ? { url, width: image.naturalWidth, height: image.naturalHeight }
       : undefined;
   };
+  return Object.assign(find, { made });
 }
 
 /** One background layer. */
@@ -81,6 +89,13 @@ function layer(paint: ScenePaint, size: Size, image: FindImage): Layer {
   if (paint.type === "image") {
     const found = image(paint.assetId);
     return found ? imageLayer(paint, size, found) : solid(MISSING);
+  }
+  if (isMade(paint)) {
+    const found = image.made?.paint(paint);
+    if (!found) return solid("transparent");
+    const [, , width, height] = found.area;
+    const tile = { size: `${px(width)} ${px(height)}`, repeat: "repeat" };
+    return { image: `url("${found.uri}")`, ...(paint.type === "mesh" ? {} : tile) };
   }
   if (paint.type === "conic") {
     const at = paint.center.map(percent).join(" ");

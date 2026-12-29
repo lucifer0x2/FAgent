@@ -2,13 +2,14 @@
  * CSS declarations (kebab-case) for the paint of one scene node, shared by the DOM builder
  * (resting inline styles) and the state stylesheet (overrides). Pure.
  */
-import type { Effect, Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { blends, modeOf, paintOf } from "./blend.ts";
 import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
 import { smoothCorners } from "./cornerShape.ts";
+import { layerFilter } from "./made.ts";
 
 export type Declarations = Record<string, string>;
 
@@ -23,20 +24,20 @@ export function applyDeclarations(
     element.style.setProperty(key, value);
 }
 
-/** The CSS filter of the node's effect of `type`. */
-function blurCSS(node: SceneNode, type: Effect["type"]) {
-  const radius = node.effects?.find((effect) => effect.type === type)?.radius;
-  return radius ? `blur(${px(radius)})` : "none";
+/** The CSS filter of what is behind the node. */
+function backdropFilter(node: SceneNode) {
+  const own = node.effects?.find((effect) => effect.type === "backdrop-blur");
+  return own && "radius" in own && own.radius ? `blur(${px(own.radius)})` : "none";
 }
 
 /**
- * Declarations of the node element: group opacity, the layer blur and the blend mode (CSS composites
+ * Declarations of the node element: group opacity, its effects and the blend mode (CSS composites
  * them like the renderer).
  */
-export function nodeDeclarations(node: SceneNode): Declarations {
+export function nodeDeclarations(node: SceneNode, image?: FindImage): Declarations {
   return {
     opacity: String(node.opacity ?? 1),
-    filter: blurCSS(node, "blur"),
+    filter: layerFilter(node, image?.made),
     ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
   };
 }
@@ -50,7 +51,7 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
       "border-radius": corners(node.radius).map(px).join(" "),
       ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
       "box-shadow": shadowCSS(node, false),
-      "backdrop-filter": blurCSS(node, "backdrop-blur") };
+      "backdrop-filter": backdropFilter(node) };
 }
 /** The fills that one background shows; the others are elements over it (`boxLayers.ts`). */
 function background(node: SceneNode, image: FindImage) {

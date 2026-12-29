@@ -10,6 +10,7 @@
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
  *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
+ *     .oc-picture          in place of all of these, for effects on whole pixels
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
@@ -30,6 +31,7 @@ import { serverMarkup } from "./vectorServer";
 import type { FindImage } from "./fillStyle";
 import { ringDeclarations, ringMarkup, type Ring } from "./strokeRing";
 import { dressedNodes, type Dressed } from "./dressed";
+import { pictureDeclarations } from "./made";
 
 export interface NodeElements {
   node: HTMLElement;
@@ -128,7 +130,7 @@ export function buildSceneDom(
   insetIds: Set<string>,
   image: FindImage,
   servers = fillServers(scene),
-  { texts, lines, rings, layers, extraFills }: Dressed = dressedNodes(scene),
+  { texts, lines, rings, layers, extraFills, pictured, filters }: Dressed = dressedNodes(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -136,6 +138,8 @@ export function buildSceneDom(
   root.style.height = `${scene.provenance.viewport.height}px`;
   const ids = new Set(scene.nodes.map((node) => node.id));
   const byId = new Map(scene.nodes.map((node) => [node.id, node]));
+  if (filters.length)
+    root.append(draw({ tag: "svg", attributes: { class: "oc-filters" }, children: filters }));
   const elements = new Map<string, NodeElements>();
   // Scene order is paint order; a parent always precedes its children.
   for (const node of scene.nodes) {
@@ -149,7 +153,7 @@ export function buildSceneDom(
       top: `${node.bounds.y - (parent?.bounds.y ?? 0)}px`,
       width: `${node.bounds.width}px`,
       height: `${node.bounds.height}px`,
-      ...nodeDeclarations(node),
+      ...nodeDeclarations(node, image),
     });
     // Hidden nodes take no space and paint nothing; the element stays in the map.
     if (node.hidden) element.style.display = "none";
@@ -182,6 +186,15 @@ export function buildSceneDom(
       element.append(stroke);
       const painted = rings.get(node.id)?.[k];
       if (painted) element.append(ringsElement(node, k, painted, rings.get(node.id)!, own, image));
+    }
+    if (pictured.has(node.id)) {
+      const picture = document.createElement("div");
+      picture.className = "oc-picture";
+      const shown = pictureDeclarations(node, image.made);
+      apply(picture, shown);
+      // What it stands for is there, but not seen.
+      if (shown.display !== "none") element.dataset.ocPictured = "";
+      element.append(picture);
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);
     elements.set(node.id, { node: element, box, paint: box, ...vector });
