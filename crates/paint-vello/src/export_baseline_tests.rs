@@ -160,6 +160,27 @@ fn baselines_are_on_the_rows_where_chrome_has_them() {
     }
 }
 
+/// 100 px exported as 220 are drawn a little under 2.2x, so that there is no column 221. Its texts
+/// are on the rows of 2.2x, also one whose baseline is in the middle between two rows.
+#[test]
+fn an_export_by_width_has_the_baselines_of_its_scale() {
+    let look = json!({"fontSize":14,"lineHeight":20,
+        "lines":[{"text":"H","x":0,"y":15,"width":60},{"text":"H","x":0,"y":35,"width":60}]});
+    for (top, expected) in [(4.0, [43, 87]), (2.5, [40, 84])] {
+        for scale in [2.2, (220.0 - 1e-6) / 100.0] {
+            let raster = export(vec![text(top, look.clone())], scale);
+            assert_eq!(baselines(&raster, scale), expected, "{scale}x at {top}");
+        }
+    }
+}
+
+/// The second baseline is at row 114.5, which comes out a little under it.
+#[test]
+fn a_baseline_in_the_middle_goes_to_the_lower_row_at_odd_scales_too() {
+    let raster = export(vec![text(17.0, json!({}))], 2.3);
+    assert_eq!(baselines(&raster, 2.3), [73, 115]);
+}
+
 /// The lines under and through a text keep their distance to its baseline and their thickness.
 #[test]
 fn decorations_move_with_the_glyphs() {

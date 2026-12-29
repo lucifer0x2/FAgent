@@ -38,6 +38,35 @@ fn baselines_are_where_chrome_has_them_on_a_screen_of_that_scale() {
     }
 }
 
+/// An export of a given width may be drawn a little under the scale it stands for, so that it does
+/// not get a column too many: 100 px as 220 at 2.19999999.
+#[test]
+fn an_export_by_width_has_the_baselines_of_its_scale() {
+    let by_width = |width: f64, target: f64| (target - 1e-6) / width;
+    let font = font();
+    let line = font.line_extents(14.0).unwrap();
+    assert_eq!(line.baseline(20.0, 2.2), 34.0);
+    assert_eq!(line.baseline(20.0, by_width(100.0, 220.0)), 34.0);
+    for (width, target) in [
+        (100.0, 110.0),
+        (100.0, 230.0),
+        (100.0, 330.0),
+        (37.0, 111.0),
+        (375.0, 1125.0),
+        (1440.0, 1600.0),
+    ] {
+        for size in 10..=64u8 {
+            let size = f32::from(size);
+            let line = font.line_extents(size).unwrap();
+            for line_height in [size, size + 1.0, (size * 1.4).round(), (size * 1.5).round()] {
+                let found = line.baseline(line_height, by_width(width, target));
+                let expected = line.baseline(line_height, target / width);
+                assert_eq!(found, expected, "{size}/{line_height}, {width} as {target}");
+            }
+        }
+    }
+}
+
 /// Layout stays that of a 1x screen, also for line heights right beside a whole number.
 #[test]
 fn at_scale_1_it_is_the_baseline_of_the_layout() {

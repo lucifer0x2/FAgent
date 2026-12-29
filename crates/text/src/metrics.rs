@@ -8,11 +8,18 @@ pub struct LineExtents {
 }
 
 impl LineExtents {
+    /// How far, in device px, a length may be short of a whole number or a half and still count as
+    /// it. A product with a scale such as 2.2 misses it by its last bits, and in an export of a
+    /// given width by more: its scale is up to 1e-6 / width under the exact one, so that the picture
+    /// does not get a column too many. Not for scale 1, whose baselines are those of the layout.
+    pub const SLACK: f64 = 1e-5;
+
     /// Rounded to whole px of a screen with `scale` device px per CSS px.
     fn rounded(&self, scale: f64) -> (f64, f64) {
+        let slack = if scale == 1.0 { 0.0 } else { Self::SLACK };
         (
-            (self.ascent * scale).round(),
-            (self.descent * scale).round(),
+            (self.ascent * scale + slack).round(),
+            (self.descent * scale + slack).round(),
         )
     }
 
@@ -41,7 +48,8 @@ impl LineExtents {
         let leading = f64::from(line_height) * scale - ascent - descent;
         // A line height times 4/3 may miss a whole number by its last bits. Between two line
         // heights there is far more than this.
-        ascent + (leading / 2.0 + 1e-9).floor()
+        let slack = if scale == 1.0 { 1e-9 } else { Self::SLACK };
+        ascent + (leading / 2.0 + slack).floor()
     }
 }
 
@@ -115,5 +123,22 @@ impl Font {
             width: (right - x) as f32,
             height: (bottom - y) as f32,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 31/32 of the size, as fonts have it: at 20 px and 2.4x the ascent is 46.5 device px.
+    #[test]
+    fn an_ascent_on_a_half_is_rounded_alike_a_little_under_the_scale() {
+        let line = LineExtents {
+            ascent: 19.375,
+            descent: 4.8,
+        };
+        for scale in [2.4, (240.0 - 1e-6) / 100.0] {
+            assert_eq!(line.baseline(28.0, scale), 51.0, "{scale}");
+        }
     }
 }

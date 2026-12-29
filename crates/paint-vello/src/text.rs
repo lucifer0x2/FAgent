@@ -61,9 +61,11 @@ impl Placement {
         self.round(y * self.scale + self.shift + offset * self.scale)
     }
 
-    /// JS Math.round ties toward +infinity, as in the Canvas2D painter.
+    /// JS Math.round ties toward +infinity, as in the Canvas2D painter. The middle between two
+    /// device px may be missed by a little at a scale such as 2.3, but not in the scene's own px.
     fn round(&self, y: f64) -> f64 {
-        (y + 0.5).floor() / self.scale
+        let slack = if self.whole { LineExtents::SLACK } else { 0.0 };
+        (y + 0.5 + slack).floor() / self.scale
     }
 }
 

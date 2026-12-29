@@ -117,7 +117,7 @@ dimensions in each layout, and check both sides of each threshold. Node
 - Text node y is its box position, not a browser baseline. Line positions are
   rendering output for that font/runtime/viewport, not a CSS contract: do not copy
   line y values into CSS or nudge text by eye for an unloaded/different font. A line's
-  y is its alphabetic baseline (half-leading included), its width is rounded up to
+  y is its alphabetic baseline at scale 1 (half-leading included), its width is rounded up to
   1/64 px and its text is the transformed display text. Glyph diagnostics prove that the
   font maps the characters, not how they are shaped.
 - Render at the same revision, viewport, theme, state and pixel ratio: a browser
