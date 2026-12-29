@@ -21,6 +21,8 @@ export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): 
   const outlines = new Map<string, string[][]>();
   for (const { scene, pictures } of all) {
     const byId = new Map(scene.nodes.map((node) => [node.id, node]));
+    // One that is not there has no stroke that would be seen.
+    for (const node of scene.nodes) if (hasTaper(node)) own.set(node, []);
     for (const { nodeId, parts } of pictures.outlines) {
       own.set(byId.get(nodeId)!, parts.map((d) => d ?? undefined));
       const known = outlines.get(nodeId) ?? parts.map((): string[] => []);
@@ -31,7 +33,33 @@ export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): 
   return {
     tapers(node) {
       const all = outlines.get(node.id);
-      return all && { all, own: own.get(node) ?? [] };
+      const drawn = own.get(node);
+      return (all || drawn) && { all: all ?? [], own: drawn };
     },
+  };
+}
+
+/**
+ * The pictures of those of `jobs` that need some. A scene whose pictures cannot be read shows plain
+ * strokes, and `diagnostics` say so.
+ */
+export async function readPictures(
+  jobs: { jobId: string; scene?: Scene }[],
+  read: (path: string) => Promise<ScenePictures>,
+): Promise<{ made?: MadePictures; diagnostics: string[] }> {
+  const diagnostics = new Set<string>();
+  const drawn = jobs.map(async ({ jobId, scene }) => {
+    if (!scene || !needsPictures(scene)) return [];
+    try {
+      return [{ scene, pictures: await read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`) }];
+    } catch (cause) {
+      diagnostics.add(`Strokes that taper are shown even: ${(cause as Error).message}`);
+      return [];
+    }
+  });
+  const pictures = (await Promise.all(drawn)).flat();
+  return {
+    made: pictures.length ? madePictures(pictures) : undefined,
+    diagnostics: [...diagnostics],
   };
 }

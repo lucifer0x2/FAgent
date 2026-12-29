@@ -15,7 +15,7 @@ import type {
   SceneVector,
   VectorPart,
 } from "../../../renderer/types.ts";
-import { paintedParts, type Tapers } from "./joined.ts";
+import { isTapered, paintedParts, type Tapers } from "./joined.ts";
 import type { Declarations } from "./paintStyle.ts";
 
 /** A part that nobody gave a paint is filled like text. */
@@ -107,9 +107,11 @@ function partFill(vector: SceneVector, part: VectorPart) {
   return strokesOnly(vector, part) ? "none" : "inherit";
 }
 
+const strokeOf = (vector: SceneVector, part: VectorPart) =>
+  part.stroke === "none" ? {} : { ...vector.stroke, ...part.stroke };
+
 function partStroke(vector: SceneVector, part: VectorPart): Declarations {
-  if (part.stroke === "none") return { stroke: "none" };
-  const stroke = { ...vector.stroke, ...part.stroke };
+  const stroke = strokeOf(vector, part);
   const color = hexColor(stroke.color);
   if (!color) return { stroke: "none" };
   const dash = stroke.dash?.map((length) => `${finite(length, 0)}px`);
@@ -128,12 +130,15 @@ function partStroke(vector: SceneVector, part: VectorPart): Declarations {
 export function vectorDeclarations(
   vector: SceneVector,
   servers: FillServer[] = [],
-  tapers: Tapers = { all: [], own: [] },
+  tapers: Tapers = { all: [] },
 ): VectorDeclarations {
   const painted = paintedParts(vector);
   const outlinesOf = (k: number) => tapers.all[k] ?? [];
   /** Its stroke is painted by paths of its own. */
   const isApart = (k: number) => outlinesOf(k).length > 0;
+  /** An outline stands for it, or nothing of it is seen. */
+  const isMade = (part: VectorPart) => !!tapers.own && isTapered(strokeOf(vector, part));
+  const unseen = (part: VectorPart): Declarations => (isMade(part) ? { stroke: "none" } : {});
   const { fill } = vector;
   const server =
     typeof fill === "object" && servers.find((entry) => same(entry.paint, fill));
@@ -146,21 +151,20 @@ export function vectorDeclarations(
         "fill-rule": part.fillRule === "evenodd" ? "evenodd" : "nonzero",
         "fill-opacity": alpha,
         "stroke-opacity": alpha,
-        ...(isApart(k) ? { stroke: "none" } : partStroke(vector, part)),
+        ...(isApart(k) ? { stroke: "none" } : { ...partStroke(vector, part), ...unseen(part) }),
       };
     }),
     over: painted.map((part, k) => {
       if (!isApart(k)) return [];
       const alpha = String(finite(part.opacity, 1));
       const stroke = partStroke(vector, part);
-      const own = tapers.own[k];
-      const line = own === undefined ? stroke : { ...stroke, stroke: "none" };
+      const own = tapers.own?.[k];
       const outlines = outlinesOf(k).map((d): Declarations =>
         d === own
           ? { display: "inline", fill: stroke.stroke, "fill-opacity": alpha }
           : { display: "none" },
       );
-      return [{ fill: "none", "stroke-opacity": alpha, ...line }, ...outlines];
+      return [{ fill: "none", "stroke-opacity": alpha, ...stroke, ...unseen(part) }, ...outlines];
     }),
   };
 }

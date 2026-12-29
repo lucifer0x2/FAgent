@@ -1,6 +1,6 @@
 // One design in all three pictures: the server's PNG, drawn by Vello, against its SVG file and the
-// HTML preview in a real Chromium, at rest and hovered. Requires target/debug/fagent-server and
-// web/dist. `KEEP=<folder>` writes the pictures there, and the hovered scene.
+// HTML preview in a real Chromium, at rest, hovered and pressed. Requires target/debug/fagent-server and
+// web/dist. `KEEP=<folder>` writes the pictures there, and the scenes of the states.
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ const { chromium } = await import("playwright");
 
 const FRAME = "design";
 const SCALE = 2;
+/** What nodes that show a state in the preview begin with. */
+const STATES = { hover: "hover-", pressed: "press-" };
 
 /** Of a node's box: the share of pixels off by more than 16 of 255, the mean difference, and the largest. */
 function apart(a, b, { x, y, width, height }) {
@@ -37,8 +39,9 @@ function apart(a, b, { x, y, width, height }) {
 
 /**
  * `design()` gives the nodes of a white frame and its size; nodes whose ID starts with `hover-` are
- * pointed at one by one. `codes` are the diagnostics of the SVG file; `allowed(name, id)` is how much
- * of a node may be `off`, and its `mean` difference.
+ * pointed at one by one, and those with `press-` pressed. One that draws out of its box has the `area` to
+ * look at. `codes` are the diagnostics of the SVG file; `allowed(name, id)` is how much of a node may be
+ * `off`, and its `mean` difference.
  */
 export async function comparePictures({ name, design, codes, allowed }) {
   const root = await mkdtemp(join(tmpdir(), `fagent-${name}-`));
@@ -74,17 +77,21 @@ export async function comparePictures({ name, design, codes, allowed }) {
     const [png, svg] = await Promise.all(
       exported.files.map(async (file) => Buffer.from(await (await fetch(file.url)).arrayBuffer())),
     );
-    const { jobId } = await call("render_frame", {
-      projectId, revision, frameId: FRAME, state: "hover", scale: SCALE, viewport: { width, height },
-    });
-    const job = await waitFor(async () => {
-      const now = await json(server.base, `/api/v1/jobs/${jobId}`);
-      assert.notEqual(now.status, "failed", JSON.stringify(now.error));
-      return now.status === "ready" && now;
-    }, "the hovered picture");
-    const hover = Buffer.from(
-      await (await fetch(new URL(`/api/v1/jobs/${jobId}/image`, server.base))).arrayBuffer(),
-    );
+    const inState = {};
+    for (const [state, prefix] of Object.entries(STATES)) {
+      const list = nodes.filter(({ id }) => id.startsWith(prefix));
+      if (!list.length) continue;
+      const { jobId } = await call("render_frame", {
+        projectId, revision, frameId: FRAME, state, scale: SCALE, viewport: { width, height },
+      });
+      const { scene } = await waitFor(async () => {
+        const now = await json(server.base, `/api/v1/jobs/${jobId}`);
+        assert.notEqual(now.status, "failed", JSON.stringify(now.error));
+        return now.status === "ready" && now;
+      }, `the ${state} picture`);
+      const image = await fetch(new URL(`/api/v1/jobs/${jobId}/image`, server.base));
+      inState[state] = { list, scene, png: Buffer.from(await image.arrayBuffer()) };
+    }
     await mcp.close();
 
     browser = await chromium.launch();
@@ -109,15 +116,19 @@ export async function comparePictures({ name, design, codes, allowed }) {
     await page.mouse.move(0, 0);
     pictures.preview = await page.screenshot({ clip });
     const folder = process.env.KEEP;
-    if (folder)
-      for (const [kind, picture] of Object.entries({ ...pictures, vello: png, hover }))
+    if (folder) {
+      for (const [kind, picture] of Object.entries({ ...pictures, vello: png }))
         await writeFile(join(folder, `${name}-${kind}.png`), picture);
-    if (folder) await writeFile(join(folder, `${name}-scene.json`), JSON.stringify(job.scene));
+      for (const [state, { scene, png }] of Object.entries(inState)) {
+        await writeFile(join(folder, `${name}-${state}.png`), png);
+        await writeFile(join(folder, `${name}-${state}.json`), JSON.stringify(scene));
+      }
+    }
 
     const failures = [];
     const check = (picture, found, wanted, list) => {
-      for (const { id, props } of list) {
-        const { off, mean, largest } = apart(found, wanted, props);
+      for (const { id, props, area = props } of list) {
+        const { off, mean, largest } = apart(found, wanted, area);
         console.log(`${picture.padEnd(8)}${id.padEnd(24)}${(off * 100).toFixed(2)} %  ${mean.toFixed(2)}  ${largest}`);
         const most = allowed(picture, id);
         if (off > most.off || mean > most.mean) failures.push(`${picture} ${id}`);
@@ -125,12 +136,14 @@ export async function comparePictures({ name, design, codes, allowed }) {
     };
     const vello = decodePNG(png);
     for (const [kind, picture] of Object.entries(pictures)) check(kind, decodePNG(picture), vello, nodes);
-    const hovered = decodePNG(hover);
-    for (const node of nodes.filter((node) => node.id.startsWith("hover-"))) {
-      const { x, y, width, height } = node.props;
-      await page.mouse.move(x + width / 2, y + height / 2);
-      const shown = decodePNG(await page.screenshot({ clip }));
-      check("hover", shown, hovered, [node]);
+    for (const [state, { list, png }] of Object.entries(inState)) {
+      for (const node of list) {
+        const { x, y, width, height } = node.props;
+        await page.mouse.move(x + width / 2, y + height / 2);
+        if (state === "pressed") await page.mouse.down();
+        check(state, decodePNG(await page.screenshot({ clip })), decodePNG(png), [node]);
+        if (state === "pressed") await page.mouse.up();
+      }
     }
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);

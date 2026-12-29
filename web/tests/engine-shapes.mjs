@@ -80,7 +80,9 @@ try {
         if (process.env.KEEP) await writeFile(join(process.env.KEEP, `engine-shapes-${renderer}.png`), shot);
         first ??= shot;
         results[renderer] = apart(first, shot);
-        assert.ok(results[renderer].share <= 1, `${renderer}: ${JSON.stringify(results[renderer])}`);
+        // Dashes that are missing are less than one pixel in a thousand.
+        const { share, most } = results[renderer];
+        assert.ok(share <= 1 && most <= 8, `${renderer}: ${JSON.stringify(results[renderer])}`);
         assert.deepEqual(errors, []);
         await context.close();
       }

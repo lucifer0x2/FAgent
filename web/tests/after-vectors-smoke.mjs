@@ -43,7 +43,11 @@ const vectors = {
   "taper-bevel": line(CHECK, { taper: [1, 0.3], join: "bevel", cap: "butt" }),
   "taper-closed": line(DISC, { taper: [1, 0.1], color: "#e11d4899" }, { fill: "#fde047" }),
   "taper-parts": line([{ d: WAVE }, { d: CHECK, stroke: { taper: [1, 1], color: "#22c55e", width: 1.5 } }], { taper: [0.1, 1] }),
+  // Nothing is seen of the first one: a stroke begins without a width.
+  "taper-point": line([{ d: "M12 6h0" }, { d: "M2 18h20" }], { taper: [0, 1] }),
 };
+/** A shape that is four times as wide as its box. */
+const reach = shape(["M0 0h96v24h-96z", ["M30 8h40v8h-40z", "subtract"], [STAR, "exclude"]], { viewBox: [24, 24] });
 
 function design() {
   const vector = (id, props) => ({ id, kind: "vector", props });
@@ -57,10 +61,17 @@ function design() {
     vector("hover-taper", { ...line(WAVE, { taper: [1, 0] }), states: { hover: { stroke: { width: 6, color: "#ff2d55" } } } }),
     vector("hover-even", { ...line(CHECK, { taper: [1, 0] }), states: { hover: { stroke: { taper: [1, 1] } } } }),
     vector("hover-shape", { ...shape(chain), states: { hover: { fill: dusk } } }),
+    // What is pressed is hovered too, and shows nothing of that.
+    vector("press-taper", { ...line(WAVE, {}), states: { hover: { stroke: { taper: [1, 0] } }, pressed: { stroke: { taper: [0, 1] } } } }),
+    vector("press-even", {
+      ...line(CHECK, { taper: [1, 0] }), states: { hover: { stroke: { taper: [0, 1] } }, pressed: { stroke: { taper: [1, 1], width: 2 } } },
+    }),
+    vector("reach", { ...reach, width: 30, height: 30 }),
   ].map((node, i) => {
     const x = GAP + (i % COLUMNS) * (WIDTH + GAP);
     const y = GAP + Math.floor(i / COLUMNS) * (HEIGHT + GAP);
-    return { ...node, props: { ...node.props, x, y, width: WIDTH, height: HEIGHT } };
+    const cell = { x, y, width: WIDTH, height: HEIGHT };
+    return { ...node, props: { ...cell, ...node.props, x, y }, area: cell };
   });
   const rows = Math.ceil(nodes.length / COLUMNS);
   return { nodes, size: [GAP + COLUMNS * (WIDTH + GAP), GAP + rows * (HEIGHT + GAP)] };
@@ -70,6 +81,7 @@ await comparePictures({
   name: "after-vectors",
   design,
   codes: undefined,
-  allowed: () => ({ off: 0.02, mean: 1.5 }),
+  // The caps of a taper are 0.7 in the mean.
+  allowed: () => ({ off: 0.015, mean: 0.5 }),
 });
 console.log("ok - shapes and tapers look alike in the PNG, the SVG file and the preview");

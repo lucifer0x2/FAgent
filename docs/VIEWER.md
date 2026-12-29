@@ -1512,7 +1512,9 @@ spans the node's box. A stroke of a box with more than one pair of dashes, a cap
 in an SVG over the box, one per stroke that some state has (`strokeRing.ts`).
 Entries with an `op` are one box with the vector's fill, seen through a `<mask>` that they are drawn into
 (`joined.ts`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,
-`made.ts`): one path for each that some state has. Elements are created with `createElementNS`, never
+`made.ts`): one path for each that some state has; when they cannot be read the stroke is shown even, with a
+diagnostic. The stroke of a state replaces that of another one that holds at the same time, as of `:hover`
+while a node is pressed. Elements are created with `createElementNS`, never
 parsed, and only literal hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add
 markup, a CSS rule or a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
@@ -1574,7 +1576,7 @@ Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint u
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
 hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
-`npm --prefix web run test:paints` (dashes, joined shapes and tapers, at rest and hovered: a temporary
+`npm --prefix web run test:paints` (dashes, joined shapes and tapers, at rest, hovered and pressed: a temporary
 server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and `web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`

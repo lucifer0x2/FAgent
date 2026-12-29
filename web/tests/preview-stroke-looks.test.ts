@@ -5,7 +5,7 @@ import test from "node:test";
 import type { Scene, SceneNode, SceneStroke } from "../../renderer/types.ts";
 import { strokeDeclarations } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
-import { ringDeclarations, ringMarkup, strokeRings } from "../src/preview/strokeRing.ts";
+import { ringDeclarations, ringMarkup, ringsBox, strokeRings } from "../src/preview/strokeRing.ts";
 import { vectorDeclarations } from "../src/preview/vectorPaint.ts";
 
 const node = (patch: Partial<SceneNode>) =>
@@ -134,4 +134,10 @@ test("the stroke of a state is alone, whatever an earlier one shows", () => {
         const is = (kind: string) => wanted.flatMap((one, k) => (one === kind ? [`${k}`] : []));
         assert.deepEqual([borders, paths], [is("border"), is("path")], `${first} ${second} ${third}`);
       }
+});
+
+test("dashes with ends are there on a box without a height", () => {
+  const flat = node({ bounds: { x: 0, y: 0, width: 40, height: 0 }, stroke: stroke({ dash: [4, 2], cap: "round" }) });
+  assert.deepEqual(ringsBox(flat), { width: 40, height: 1 });
+  assert.deepEqual(ringsBox(node({})), { width: 100, height: 50 });
 });

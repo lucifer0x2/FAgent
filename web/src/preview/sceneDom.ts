@@ -22,7 +22,7 @@ import {
   applyDeclarations as apply,
 } from "./paintStyle";
 import type { MadePictures } from "./made";
-import { ringDeclarations, ringMarkup, strokeRings, type Ring } from "./strokeRing";
+import { ringDeclarations, ringMarkup, ringsBox, strokeRings, type Ring } from "./strokeRing";
 import { appendVector, draw } from "./vectorContent";
 import { fillServers } from "./vectorPaint";
 
@@ -81,8 +81,7 @@ function imageContent(
 
 /** The rings of stroke `k`. */
 function ringsElement(node: SceneNode, k: number, painted: Ring[]) {
-  const { width, height } = node.bounds;
-  const svg = draw({ tag: "svg", attributes: { class: `oc-rings oc-rings-${k}`, width, height } });
+  const svg = draw({ tag: "svg", attributes: { class: `oc-rings oc-rings-${k}`, ...ringsBox(node) } });
   const shown = ringDeclarations(node, k, painted);
   painted.forEach((ring, n) => {
     const path = draw(ringMarkup(ring));

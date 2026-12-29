@@ -46,6 +46,12 @@ export const ringDeclarations = (node: SceneNode, k: number, rings: Ring[]): Dec
   return rings.map((ring) => ({ display: own && same(own, ring) ? "inline" : "none" }));
 };
 
+/** The size of the element for the rings of `node`, which reach out of it. One without an area shows nothing. */
+export const ringsBox = ({ bounds: { width, height } }: SceneNode) => ({
+  width: Math.max(1, width),
+  height: Math.max(1, height),
+});
+
 /** Radii, and how much a corner is smoothed (`cornerSmoothing`), which starts `ease` beyond them. */
 interface Corner {
   x: number;

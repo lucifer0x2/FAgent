@@ -3,8 +3,8 @@
  * and what the path has outside it stays visible. Elements and attributes are created one by
  * one, never parsed from a string, so path data cannot add markup.
  */
-import type { Bounds, SceneNode, SceneVector } from "../../../renderer/types.ts";
-import { isJoined, paintedParts, shapeMarkup, type Tapers } from "./joined.ts";
+import type { SceneNode } from "../../../renderer/types.ts";
+import { isJoined, paintedParts, SHAPE_AREA, shapeMarkup, type Tapers } from "./joined.ts";
 import { applyDeclarations } from "./paintStyle.ts";
 import {
   gradientMarkup,
@@ -43,18 +43,6 @@ function gradient(id: string, { tag, attributes, stops }: GradientMarkup) {
 /** Vectors with a shape so far: their masks need names of their own. */
 let shapes = 0;
 
-/** The node's box in the units of the view box, and as much again on every side. */
-function areaAround([left, top, across, down]: SceneVector["viewBox"], { width, height }: Bounds) {
-  const unit = 1 / Math.min(width / across, height / down);
-  const [w, h] = Number.isFinite(unit) ? [width * unit, height * unit] : [across, down];
-  return {
-    x: left + (across - w) / 2 - w,
-    y: top + (down - h) / 2 - h,
-    width: 3 * w,
-    height: 3 * h,
-  };
-}
-
 /**
  * Appends the vector's `<svg>`: the element whose `fill` is the node's fill. `unfilled` are the
  * paths that do not inherit it at rest, although they take the node's fill. `tapers` are the outlines
@@ -82,14 +70,13 @@ export function appendVector(
     if (markup) svg.append(gradient(server.id, markup));
   }
   let shape: ReturnType<typeof shapeMarkup> | undefined;
-  const area = areaAround(vector.viewBox, bounds);
   if (isJoined(vector)) {
-    shape = shapeMarkup(vector, area, `oc-shape-${++shapes}`);
+    shape = shapeMarkup(vector, `oc-shape-${++shapes}`);
     svg.append(...shape.masks.map(draw));
   }
   const outline = (name: string, d: string): SVGElement =>
     shape
-      ? element("rect", { class: name, ...area, mask: shape.url })
+      ? element("rect", { class: name, ...SHAPE_AREA, mask: shape.url })
       : element("path", { class: name, d });
   const unfilled: SVGElement[] = [];
   paintedParts(vector).forEach((part, k) => {

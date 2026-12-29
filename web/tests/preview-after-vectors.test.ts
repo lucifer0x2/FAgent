@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Scene, SceneNode, SceneVector } from "../../renderer/types.ts";
-import { shapeMarkup } from "../src/preview/joined.ts";
-import { madePictures, needsPictures } from "../src/preview/made.ts";
+import { SHAPE_AREA, shapeMarkup } from "../src/preview/joined.ts";
+import { madePictures, needsPictures, readPictures, type MadePictures } from "../src/preview/made.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
 import { vectorDeclarations } from "../src/preview/vectorPaint.ts";
 
@@ -27,8 +27,7 @@ test("each entry of a shape is drawn into a mask by its operation", () => {
       { d: "E", op: "union" },
     ],
   }).vector!;
-  const area = { x: 0, y: 0, width: 24, height: 24 };
-  const { url, masks } = shapeMarkup(vector, area, "s");
+  const { url, masks } = shapeMarkup(vector, "s");
   assert.equal(url, 'url("#s-1")');
   assert.deepEqual(masks.map(({ attributes }) => attributes.id), ["s-0", "s-1"]);
   const looks = (k: number) =>
@@ -104,4 +103,49 @@ test("while two states hold, only the later one's stroke shows", () => {
   // One that changes something else leaves the stroke of the other.
   const faint = css({ hover: hovered, pressed: scene({ ...rest, opacity: 0.5 }) });
   assert.doesNotMatch(faint, /:active>\.oc-box/);
+});
+
+test("a taper of which nothing is seen has no stroke, and one that nobody drew an even one", () => {
+  const two = icon({
+    parts: [{ d: "M12 12h0" }, { d: "M2 20h20" }, { d: "M2 9h9", stroke: { taper: [1, 1] } }],
+    stroke: { color: "#00f", width: 4, taper: [0, 1] },
+  });
+  const strokes = (made?: MadePictures) => {
+    const { parts, over } = vectorDeclarations(two.vector!, [], made?.tapers(two));
+    return parts.map((part, k) => over[k][0]?.stroke ?? part.stroke);
+  };
+  const outlines = [{ nodeId: "n", parts: [null, "TWO", null] }];
+  const all = { scene: scene(two), pictures: { outlines } };
+  assert.deepEqual(strokes(madePictures([all])), ["none", "none", "#00f"]);
+  // No part of it is seen: the server leaves out the vector.
+  assert.deepEqual(strokes(madePictures([{ ...all, pictures: { outlines: [] } }])), ["none", "none", "#00f"]);
+  assert.deepEqual(strokes(), ["#00f", "#00f", "#00f"]);
+});
+
+test("pictures that cannot be read leave the rest of the preview", async () => {
+  const [rest, hover] = [line({ taper: [1, 0] }), line({ taper: [0, 1] })];
+  const jobs = [
+    { jobId: "one", scene: scene(rest) },
+    { jobId: "a/b", scene: scene(hover) },
+    { jobId: "even", scene: scene(line({})) },
+  ];
+  const asked: string[] = [];
+  const read = async (path: string) => {
+    asked.push(path);
+    if (path.includes("one")) return { outlines: [{ nodeId: "n", parts: ["ONE"] }] };
+    throw new Error("Busy");
+  };
+  const { made, diagnostics } = await readPictures(jobs, read);
+  assert.deepEqual(asked, ["/api/v1/jobs/one/pictures", "/api/v1/jobs/a%2Fb/pictures"]);
+  assert.deepEqual(diagnostics, ["Strokes that taper are shown even: Busy"]);
+  assert.deepEqual(made!.tapers(rest), { all: [["ONE"]], own: ["ONE"] });
+  // The one without pictures shows its stroke, and not the outline of the other.
+  const { over } = vectorDeclarations(hover.vector!, [], made!.tapers(hover));
+  assert.deepEqual([over[0][0].stroke, over[0][1].display], ["#00f", "none"]);
+  assert.deepEqual(await readPictures(jobs.slice(2), read), { made: undefined, diagnostics: [] });
+});
+
+test("a shape is cut from as much as path data can reach", () => {
+  const { x, y, width, height } = SHAPE_AREA;
+  assert.deepEqual([x, y, x + width, y + height], [-100_000, -100_000, 100_000, 100_000]);
 });

@@ -6,10 +6,13 @@
 import type { SceneNode, SceneVector, VectorPart } from "../../../renderer/types.ts";
 import type { Markup } from "./vectorPaint.ts";
 
-/** Per part of a vector, its outlines in all scenes, and the one it has in this scene. */
+/**
+ * Per part of a vector, its outlines in all scenes, and the one it has in this scene. Without `own` nobody
+ * made those of this scene.
+ */
 export interface Tapers {
   all: string[][];
-  own: (string | undefined)[];
+  own?: (string | undefined)[];
 }
 
 export const isJoined = (vector: SceneVector) => vector.parts.some((part) => part.op);
@@ -18,14 +21,21 @@ export const isJoined = (vector: SceneVector) => vector.parts.some((part) => par
 export const paintedParts = (vector: SceneVector): VectorPart[] =>
   isJoined(vector) ? [{ d: "" }] : vector.parts;
 
+/** Whether the width of a stroke changes. A scene has its shares as 32-bit numbers. */
+export const isTapered = (stroke?: { taper?: number[] }) =>
+  !!stroke?.taper?.some((share) => Math.fround(share) !== 1);
+
 export const hasTaper = ({ vector }: SceneNode) =>
   !!vector &&
   [vector.stroke, ...vector.parts.map((part) => part.stroke)].some(
-    (stroke) => typeof stroke === "object" && !!stroke.taper,
+    (stroke) => typeof stroke === "object" && isTapered(stroke),
   );
 
-/** The box that a shape is cut from, and the masks for that; the last one is `id`. */
-export function shapeMarkup(vector: SceneVector, area: Record<string, number>, id: string) {
+/** The box that a shape is cut from: no coordinate of path data is further out. */
+export const SHAPE_AREA = { x: -100_000, y: -100_000, width: 200_000, height: 200_000 };
+
+/** The masks that cut a shape out of [`SHAPE_AREA`]; the last one is `id`. */
+export function shapeMarkup(vector: SceneVector, id: string, area = SHAPE_AREA) {
   const masks: Markup[] = [];
   const mask = (content: Markup[]) => {
     const name = `${id}-${masks.length}`;
