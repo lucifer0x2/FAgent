@@ -182,7 +182,8 @@ impl Paint {
 
 /// `color`, a hex color, with its alpha times `opacity`. Whatever else it is stays for the checks.
 fn faded(color: &str, opacity: f32) -> String {
-    let digits = color.strip_prefix('#').unwrap_or_default();
+    let hex = |digits: &&str| digits.bytes().all(|b| b.is_ascii_hexdigit());
+    let digits = color.strip_prefix('#').filter(hex).unwrap_or_default();
     let byte = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
     let nibble = |at: usize| Some(17 * u8::from_str_radix(digits.get(at..=at)?, 16).ok()?);
     let (solid, alpha) = match digits.len() {
@@ -258,6 +259,13 @@ mod tests {
                 serde_json::from_value::<Fills>(bad.clone()).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn a_color_that_is_none_stays_as_it_is() {
+        for color in ["#12é", "#é", "#1é345é", "#ééé", "#xyz", "red", ""] {
+            assert_eq!(faded(color, 0.5), *color);
         }
     }
 
