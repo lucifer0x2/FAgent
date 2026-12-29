@@ -317,7 +317,9 @@ test("blurs are CSS filters of the node and of what is behind its box; a state r
     ],
   });
   assert.equal(nodeDeclarations(glass).filter, "blur(3px)");
-  assert.equal(boxDeclarations(glass)["backdrop-filter"], "blur(12.5px)");
+  // An element with a filter is a group, in which nothing is behind the box.
+  assert.equal(boxDeclarations(glass)["backdrop-filter"], "none");
+  assert.equal(nodeDeclarations(glass)["backdrop-filter"], "blur(12.5px)");
   assert.equal(nodeDeclarations(sceneNode("bar")).filter, "none");
   assert.equal(boxDeclarations(sceneNode("bar"))["backdrop-filter"], "none");
 
@@ -326,7 +328,6 @@ test("blurs are CSS filters of the node and of what is behind its box; a state r
     sceneNode("icon", { kind: "vector", effects: [{ type: "blur", radius }] });
   const hover = scene([sharp, icon(8)]);
   const css = stateStyles(scene([glass, icon(2)]), { hover }, photo).css;
-  assert.match(css, /"bar"\]:hover\{filter:none !important\}/);
-  assert.match(css, /"bar"\]:hover>\.oc-box\{backdrop-filter:none !important\}/);
+  assert.match(css, /"bar"\]:hover\{backdrop-filter:none !important;filter:none !important\}/);
   assert.match(css, /"icon"\]:hover\{filter:blur\(8px\) !important\}/);
 });

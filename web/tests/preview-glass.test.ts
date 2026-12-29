@@ -6,7 +6,7 @@ import { behind, blursOf, reachBehind } from "../src/preview/backdrop.ts";
 import { boxLayers, layerCounts } from "../src/preview/boxLayers.ts";
 import { findImage } from "../src/preview/fillStyle.ts";
 import { layerFilter, textureFilters } from "../src/preview/made.ts";
-import { boxDeclarations } from "../src/preview/paintStyle.ts";
+import { boxDeclarations, nodeDeclarations } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
 
 const box = (extra: Partial<SceneNode> = {}): SceneNode => ({
@@ -87,4 +87,32 @@ test("a state puts one in place of another, or of a shadow", () => {
   for (const k of [1, 2, 3]) assert.match(rule(k), /\{display:none !important\}/);
   const back = stateStyles(scene(hovered), { hover: scene(resting) }, image).css.split("\n");
   assert.match(back.find((line) => line.includes("oc-below-0{"))!, /backdrop-filter:none !important;mask-image:none !important/);
+});
+
+test("a node that is a group has the blur of what is behind it itself", () => {
+  const even: Effect = { type: "backdrop-blur", radius: 6 };
+  const own = (node: SceneNode) =>
+    [nodeDeclarations(node)["backdrop-filter"], boxDeclarations(node, image)["backdrop-filter"]];
+  assert.deepEqual(own(box({ effects: [even] })), [undefined, "blur(6px)"]);
+  assert.deepEqual(own(box({ opacity: 0.5 })), [undefined, "none"]);
+  for (const group of [
+    { opacity: 0.5 }, { mask: "#000" }, { blendMode: "multiply" as const },
+    { effects: [even, { type: "blur", radius: 2 } as Effect] },
+  ]) {
+    const node = box({ effects: [even], radius: 9, ...group });
+    assert.deepEqual(own(node), ["blur(6px)", "none"], JSON.stringify(group));
+    assert.equal(nodeDeclarations(node)["border-radius"], "9px 9px 9px 9px");
+  }
+  // The light of a glass stays where it is, and a blur that grows is an even one.
+  const pane = box({ opacity: 0.5, effects: [glass] });
+  assert.deepEqual(own(pane), ["blur(3px)", "none"]);
+  const [light] = behind(pane);
+  assert.equal(light["backdrop-filter"], "none");
+  assert.match(light["box-shadow"], /^inset/);
+  assert.deepEqual(own(box({ opacity: 0.5, effects: [growing("backdrop-blur", [0, 8])] })), ["blur(4px)", "none"]);
+  // A state that fades the node moves it there.
+  const { css } = stateStyles(scene(box({ effects: [even] })), { hover: scene(box({ effects: [even], opacity: 0.5 })) }, image);
+  assert.match(css, /:hover\{[^}]*opacity:0\.5 !important[^}]*\}/);
+  assert.match(css, /:hover\{[^}]*backdrop-filter:blur\(6px\) !important/);
+  assert.match(css, /:hover>\.oc-box\{backdrop-filter:none !important\}/);
 });

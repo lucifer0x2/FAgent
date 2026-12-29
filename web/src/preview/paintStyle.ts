@@ -5,7 +5,7 @@
 import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
-import { isGrowing } from "./backdrop.ts";
+import { backdropFilter, isGroup, ownBackdrop, showsBehind } from "./backdrop.ts";
 import { blends, modeOf, paintOf } from "./blend.ts";
 import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
 import { backgroundDeclarations, maskDeclarations, type FindImage } from "./fillStyle.ts";
@@ -25,23 +25,21 @@ export function applyDeclarations(
     element.style.setProperty(key, value);
 }
 
-/** The CSS filter of what is behind the node; more than one is elements of their own (`backdrop.ts`). */
-function backdropFilter(node: SceneNode) {
-  const own = node.effects?.find((effect) => effect.type === "backdrop-blur" && !isGrowing(effect));
-  return own && "radius" in own && own.radius ? `blur(${px(own.radius as number)})` : "none";
-}
-
 /**
  * Declarations of the node element: group opacity, its effects, the mask, the blend mode and the turn (CSS
- * composites them like the renderer). A mask ends at the corners of its element.
+ * composites them like the renderer). A mask and what is seen of what is behind the node end at the corners of
+ * its element.
  */
 export function nodeDeclarations(node: SceneNode, image: FindImage = () => undefined): Declarations {
+  const behind = isGroup(node) && showsBehind(node);
   return {
     opacity: String(node.opacity ?? 1),
     filter: layerFilter(node, image.made),
     ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
     ...turnDeclarations(node),
-    ...(node.mask && { ...maskDeclarations(node.mask, node.bounds, image), ...cornersCSS(node) }),
+    ...(node.mask && maskDeclarations(node.mask, node.bounds, image)),
+    ...(behind && { "backdrop-filter": backdropFilter(node) }),
+    ...((node.mask || behind) && cornersCSS(node)),
   };
 }
 const cornersCSS = (node: SceneNode): Declarations => ({
@@ -56,7 +54,7 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
     : { ...background(node, image),
       ...cornersCSS(node),
       "box-shadow": shadowCSS(node, false),
-      "backdrop-filter": backdropFilter(node) };
+      "backdrop-filter": isGroup(node) ? "none" : ownBackdrop(node) };
 }
 /** The fills that one background shows; the others are elements over it (`boxLayers.ts`). */
 function background(node: SceneNode, image: FindImage) {
@@ -118,7 +116,9 @@ export function strokeDeclarations(
 }
 
 /** What few nodes have, and what it is where it is not said. */
-const UNSAID: Declarations = { "mix-blend-mode": "normal", "background-blend-mode": "normal" };
+export const UNSAID: Declarations = {
+  "mix-blend-mode": "normal", "background-blend-mode": "normal", "backdrop-filter": "none",
+};
 
 /** Declarations that differ between two declaration sets (keys of `next`, and of `UNSAID`). */
 export function changed(base: Declarations, next: Declarations): Declarations {

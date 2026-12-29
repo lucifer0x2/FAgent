@@ -3,6 +3,9 @@
  * `backdrop-filter`. A blur that grows is a few of them, each twice as wide as the one before and let in by
  * a mask. Glass is a blur with a light on its edge: CSS cannot bend what is behind a box. (An SVG
  * filter as a `backdrop-filter` could, but is documented as working in Chromium alone.) Pure.
+ *
+ * In a node that is a group a `backdrop-filter` sees nothing of what is behind the node, only on its element,
+ * which has one: a blur that grows is an even one there (an SVG filter in it ends Chromium's page).
  */
 import type { Effect, SceneNode } from "../../../renderer/types.ts";
 import type { Declarations } from "./paintStyle.ts";
@@ -76,14 +79,38 @@ function glass({ radius, depth, lightIntensity, lightAngle, splay }: Glass): Dec
   ];
 }
 
+const isBackdrop = (effect: Effect): effect is Glass | Extract<Effect, { type: "backdrop-blur" }> =>
+  effect.type === "backdrop-blur" || effect.type === "glass";
+export const showsBehind = ({ effects = [] }: SceneNode) => effects.some(isBackdrop);
+
+/** Whether the element of `node` is a group for what is in it (a CSS "backdrop root"). */
+export const isGroup = ({ opacity = 1, mask, blendMode, effects = [] }: SceneNode) =>
+  opacity < 1 || !!mask || !!blendMode || effects.some((effect) => !isBackdrop(effect));
+
 /** Bottom first, without their corners. One even blur is the box's own `backdrop-filter`. */
-export const behind = ({ effects = [] }: SceneNode): Declarations[] =>
-  effects.flatMap((effect) => {
-    if (effect.type === "glass") return glass(effect);
-    return effect.type === "backdrop-blur" && isGrowing(effect) ? growing(effect) : [];
+export const behind = (node: SceneNode): Declarations[] =>
+  (node.effects ?? []).flatMap((effect) => {
+    const alone = !isGroup(node);
+    if (effect.type === "glass")
+      return glass(effect).map((layer) => (alone ? layer : { ...layer, "backdrop-filter": "none" }));
+    return effect.type === "backdrop-blur" && isGrowing(effect) && alone ? growing(effect) : [];
   });
+
+const blur = (radius: number) => (radius ? `blur(${px(radius)})` : "none");
+
+/** What the box of a node that is no group has itself: one even blur. */
+export function ownBackdrop({ effects = [] }: SceneNode) {
+  const own = effects.find((effect) => effect.type === "backdrop-blur" && !isGrowing(effect));
+  return blur(own && "radius" in own ? (own.radius as number) : 0);
+}
+
+/** What the element of a node that is a group has: as far as the blur goes on average. */
+export function backdropFilter({ effects = [] }: SceneNode) {
+  const radius = effects.find(isBackdrop)?.radius ?? 0;
+  return blur(typeof radius === "number" ? radius : (radius[0] + radius[1]) / 2);
+}
 
 /** How far what is behind a box shows in it. */
 export const reachBehind = ({ effects = [] }: SceneNode) =>
   Math.max(0, ...effects.flatMap((effect) =>
-    effect.type === "backdrop-blur" || effect.type === "glass" ? [effect.radius].flat() : [])) * 3;
+    isBackdrop(effect) ? [effect.radius].flat() : [])) * 3;
