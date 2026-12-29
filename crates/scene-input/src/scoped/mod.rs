@@ -1,5 +1,6 @@
 //! Bounded reads over an immutable, explicitly validated authored revision.
 mod closure;
+mod frame;
 mod guard;
 mod index;
 mod input;

@@ -92,10 +92,13 @@ impl<'a> ScopedSnapshot<'a> {
     /// Expansion reads masters through the revision-bound index, so no per-call
     /// dependency maps are built; output equals the closure-restricted expansion.
     /// A view applies its source's cap (the engine's configured node limit).
-    pub(super) fn expand_authored(&self, id: &str, authored: &[&'a Node]) -> Result<Vec<Node>> {
-        let limit = self
-            .view
-            .map_or(crate::MAX_NODES, |v| v.source.max_expanded());
+    pub(super) fn expand_authored(
+        &self,
+        id: &str,
+        authored: &[&'a Node],
+        limit: usize,
+    ) -> Result<Vec<Node>> {
+        let limit = limit.min(self.max_expanded());
         let expanded = crate::instances::expand_with(self, authored, limit)?;
         if !expanded.iter().any(|n| n.id == id) {
             return Err(StorageError::new(
@@ -112,10 +115,12 @@ impl<'a> ScopedSnapshot<'a> {
     pub fn expand_instance(&self, id: &str) -> Result<Vec<Node>> {
         let node = ScopedSnapshot::node(self, id)
             .ok_or_else(|| StorageError::new("INVALID_REQUEST", "Scope node does not exist"))?;
-        let limit = self
-            .view
-            .map_or(crate::MAX_NODES, |v| v.source.max_expanded());
-        crate::instances::expand_with(self, &[node], limit)
+        crate::instances::expand_with(self, &[node], self.max_expanded())
+    }
+
+    fn max_expanded(&self) -> usize {
+        self.view
+            .map_or(crate::MAX_NODES, |v| v.source.max_expanded())
     }
 
     /// Include transitive masters as lookup dependencies. `definitions` additionally
@@ -133,7 +138,7 @@ impl<'a> ScopedSnapshot<'a> {
         }
         let authored: Vec<_> = selected.iter().map(|&i| &self.snapshot.nodes[i]).collect();
         let dependencies: Vec<_> = closure.iter().map(|&i| &self.snapshot.nodes[i]).collect();
-        let expanded = self.expand_authored(id, &authored)?;
+        let expanded = self.expand_authored(id, &authored, self.max_expanded())?;
         let stats = ScopeStats {
             closure_nodes: closure.len(),
             expanded_nodes: expanded.len(),
@@ -153,12 +158,22 @@ impl<'a> ScopedSnapshot<'a> {
     /// component library never repeat library-sized work. `closure_nodes`
     /// reports the selected authored nodes.
     pub fn expand_nodes(&self, scope: ReadScope<'_>) -> Result<(Vec<Node>, ScopeStats)> {
+        self.expand_within(scope, self.max_expanded())
+    }
+
+    /// [`Self::expand_nodes`] of at most `limit` nodes, the ancestors included: one more fails
+    /// before it is made (`INSTANCE_LIMIT`).
+    pub(super) fn expand_within(
+        &self,
+        scope: ReadScope<'_>,
+        limit: usize,
+    ) -> Result<(Vec<Node>, ScopeStats)> {
         if let Some(view) = self.view {
-            return self.expand_view_nodes(view, scope);
+            return self.expand_view_nodes(view, scope, limit);
         }
         let (id, selected) = self.select(scope)?;
         let authored: Vec<_> = selected.iter().map(|&i| &self.snapshot.nodes[i]).collect();
-        let expanded = self.expand_authored(id, &authored)?;
+        let expanded = self.expand_authored(id, &authored, limit)?;
         let stats = ScopeStats {
             closure_nodes: selected.len(),
             expanded_nodes: expanded.len(),
