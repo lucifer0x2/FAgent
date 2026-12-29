@@ -36,13 +36,14 @@ not exist, which cost a failed copy and one more call. One batch returned about 
 - `create_project` creates `<inbox root>/<slug>/inbox` on PostgreSQL, as SQLite does. If that fails,
   the project is still created and the response has no `inboxDir`. `list_projects` creates nothing.
 - Above 20 generated IDs a batch result has `autoIdCount` instead of `autoIds`; the docs point to
-  `find_nodes` or an explicit `#id`. No new input field.
+  `find_nodes` or an explicit `#id`. No new input field. **The limit is 200 since 2026-12-29**, see
+  "Generated IDs, revised".
 
 AC:
 1. Within the 4,096 characters: `apply_batch`, `apply_batch_file`, `inboxDir`, `import_assets`, `find_nodes`, `get_design_context`, `render_frame`, `export_nodes` and every skill URI.
 2. Existing assertions on the connect text hold or move with their sentence; none is dropped.
 3. PostgreSQL: import by path works right after `create_project`; symlinks are not followed; an unwritable root still creates the project.
-4. 20 generated IDs return the map, 21 return only the count, the same for `apply_batch`, `apply_batch_file`, `dryRun` and replays.
+4. 20 generated IDs (200 since 2026-12-29) return the map, one more returns only the count, the same for `apply_batch`, `apply_batch_file`, `dryRun` and replays.
 
 ## Phase 2 — Inline preview from `export_nodes` (M)
 
@@ -156,3 +157,45 @@ server before and after. Tokens of images, HTML and thinking are estimates.
 
 A script always makes the best next call, so real sessions will save less. The 3–5 real runs per
 tool above are still to do.
+
+## Generated IDs, revised — 2026-12-29 (Task 65, part B)
+
+The limit for listing generated IDs went from 20 to 200. The map `{line: id}`, the count above the limit
+and the IDs themselves are unchanged, and there is no new input field.
+
+Phase 1 saw 9 used IDs in a list of 166 and judged finding a node again cheaper than the list, without
+measuring it. A later session showed the price: its first batch had 130 generated IDs, the agent needed
+one of them, and it spent two calls on loading `find_nodes` and calling it.
+
+Prices per million tokens: input 4, cache write 8, cache read 0.20, output 20. One ID with its line is
+about 15.4 tokens (from the context growth of the call that returned 166). The list is written once and
+read again by 20 later calls. A lookup call is one re-read of the context, about 400 output tokens and
+a short result: USD 0.026 at 72,000 tokens of context, 0.038 at 130,000, about what the two sessions had
+at that point.
+
+| Generated IDs | Tokens | USD per session | Pays if an ID is needed in: one call saved | two calls saved |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 307 | 0.004 | 10 % | 5 % |
+| 40 | 614 | 0.007 | 20 % | 10 % |
+| 60 | 921 | 0.011 | 29 % | 15 % |
+| 100 | 1,535 | 0.018 | 49 % | 24 % |
+| 130 | 1,996 | 0.024 | 64 % | 32 % |
+| 166 | 2,548 | 0.031 | 81 % | 41 % |
+| 200 | 3,070 | 0.037 | 98 % | 49 % |
+| 500 | 7,676 | 0.092 | never | never |
+
+The percentages are for 130,000 tokens of context; at 72,000 they are 1.45 times as high. With 15 or 25
+later calls they change by less than a tenth. Both recorded sessions corrected generated nodes soon
+after their first batch, of 130 and 166 IDs. Two sessions are no rate, but a limit of 40, 60 or 100 would
+have helped neither. Up to 200 a list that nobody needs costs at most about one call; above that it
+costs more, needed or not, and only two saved calls could pay for it.
+
+Denser forms, for 130 IDs (the map: USD 0.024). The first three save less than a third of one call, and
+each adds a rule:
+
+| Form | USD | Why not |
+| --- | ---: | --- |
+| Without plain shapes | 0.019 | None of the 38 rectangles was edited, but a missing line then needs an explanation or a lookup |
+| Grouped by the common start of the IDs | 0.016 | Breaks `{line: id}`; the agent has to join two parts |
+| Only the hash | 0.012 | The agent has to derive the anchor and the kind; one wrong ID fails the batch |
+| Only frames and groups | 0.008 | 3 of the 10 IDs used in the two sessions were texts |
