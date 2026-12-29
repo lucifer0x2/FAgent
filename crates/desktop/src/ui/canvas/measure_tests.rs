@@ -12,24 +12,44 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(width, height))
 }
 
-/// A free board of 800 × 600 at (100, 50).
+/// A free board that takes labels in 800 × 600 at (100, 50).
 fn room() -> Room {
     Room {
-        areas: vec![rect(100.0, 50.0, 800.0, 600.0)],
+        areas: vec![rect(100.0, 50.0, 800.0, 600.0).expand(MARGIN)],
         names: Vec::new(),
+        labels: Vec::new(),
         pixels_per_point: 2.0,
     }
 }
 
-/// Both labels and the badge, as they go together.
-fn marks(node: Rect, frame: Rect, room: &Room) -> [Rect; 3] {
-    let up = Line::up(node, frame).label(LABEL, room).unwrap();
-    let left = Line::left(node, frame).label(LABEL, room).unwrap();
-    let badge = badge(node, BADGE, room, &[up, left]).unwrap();
-    for (a, b) in [(up, left), (up, badge), (left, badge)] {
-        assert!(!a.intersects(b), "{a:?} {b:?}");
-    }
+/// Both labels and the badge, as they go together. A line of which nothing is seen has no label.
+fn placed(node: Rect, frame: Rect, room: &Room) -> [Option<Rect>; 3] {
+    let mut room = Room {
+        areas: room.areas.clone(),
+        names: room.names.clone(),
+        labels: Vec::new(),
+        pixels_per_point: room.pixels_per_point,
+    };
+    let [up, left] = [Line::up(node, frame), Line::left(node, frame)].map(|line| {
+        let label = line.label(LABEL, &room);
+        let is_seen = room.areas.iter().any(|area| line.seen(*area).is_some());
+        assert_eq!(label.is_some(), is_seen, "{node:?} in {frame:?}");
+        if let Some(label) = label {
+            let is_clear = room.is_free(label) && line.spares_node(label);
+            assert!(is_clear, "{label:?}: {node:?} in {frame:?}");
+            room.labels.push(label);
+        }
+        label
+    });
+    let badge = badge(node, BADGE, &room);
+    let is_free = badge.is_none_or(|badge| room.is_free(badge));
+    assert!(is_free, "{badge:?}: {node:?} in {frame:?}");
     [up, left, badge]
+}
+
+/// [`placed`] where there is room for all.
+fn marks(node: Rect, frame: Rect, room: &Room) -> [Rect; 3] {
+    placed(node, frame, room).map(Option::unwrap)
 }
 
 /// The ends of a line, from the first dash at the node to the last one.
@@ -125,10 +145,14 @@ fn a_label_is_in_the_middle_of_what_is_seen_of_its_line() {
     // A line that passes beside the free board has none.
     let hidden = rect(20.0, 350.0, 40.0, 40.0);
     assert_eq!(Line::up(hidden, frame).label(LABEL, &room()), None);
-    // What is seen is short, and the label stays in the free board.
+    // What is seen is short. The label stays in the free board, and off the node's edge.
     let near = rect(105.0, 350.0, 100.0, 50.0);
-    let label = Line::left(near, frame).label(LABEL, &room()).unwrap();
-    assert_eq!((label.left(), label.bottom()), (100.0, 372.0));
+    let label = Line::left(near, frame).label(LABEL, &room());
+    assert_eq!(
+        label.unwrap(),
+        rect(108.0, 356.0, 30.0, 16.0),
+        "in the node"
+    );
 }
 
 #[test]
@@ -148,7 +172,7 @@ fn dashes_keep_their_size_and_move_with_the_node() {
 #[test]
 fn the_badge_goes_above_and_then_inside_where_the_board_ends() {
     let room = room();
-    let badge = |node: Rect| badge(node, BADGE, &room, &[]);
+    let badge = |node: Rect| badge(node, BADGE, &room);
     // Near the bottom: 23 points are not enough under it.
     assert_eq!(
         badge(rect(400.0, 500.0, 100.0, 127.0)).unwrap(),
@@ -179,17 +203,23 @@ fn the_badge_goes_above_and_then_inside_where_the_board_ends() {
     assert_eq!(badge(rect(20.0, 300.0, 50.0, 50.0)), None);
 }
 
+/// [`room`] with the zoom controls under it, from 306 on, and a free place left of them.
+fn with_controls() -> Room {
+    let mut room = room();
+    room.areas.push(rect(94.0, 656.0, 212.0, 86.0));
+    room
+}
+
 #[test]
 fn beside_the_zoom_controls_there_is_room_too() {
-    let mut room = room();
-    room.areas.push(rect(100.0, 650.0, 200.0, 80.0));
+    let room = with_controls();
     // The bottom bar of a screen, all of it lower than the top of the controls.
     let (node, frame) = (
-        rect(150.0, 655.0, 500.0, 30.0),
-        rect(150.0, 100.0, 500.0, 600.0),
+        rect(150.0, 660.0, 500.0, 30.0),
+        rect(150.0, 100.0, 500.0, 620.0),
     );
-    let badge = badge(node, BADGE, &room, &[]).unwrap();
-    assert_eq!((badge.right(), badge.top()), (300.0, 691.0));
+    let badge = badge(node, BADGE, &room).unwrap();
+    assert_eq!((badge.right(), badge.top()), (300.0, 696.0));
     // Most of a line decides where its label goes.
     let up = Line::up(node, frame).label(LABEL, &room).unwrap();
     assert_eq!(up.center(), pos2(400.0, 375.0));
@@ -205,12 +235,12 @@ fn a_root_frame_has_the_badge_alone_and_keeps_its_name() {
     let frame = rect(300.0, 300.0, 97.0, 340.0);
     let mut room = room();
     room.names = vec![rect(300.0, 268.0, 90.0, 19.0)];
-    let place = badge(frame, BADGE, &room, &[]).unwrap();
+    let place = badge(frame, BADGE, &room).unwrap();
     assert_eq!(place.bottom(), 634.0, "inside: its name is above it");
     // The name of a frame in the next row.
     let frame = rect(300.0, 300.0, 97.0, 200.0);
     room.names.push(rect(300.0, 508.0, 90.0, 19.0));
-    assert_eq!(badge(frame, BADGE, &room, &[]).unwrap().bottom(), 494.0);
+    assert_eq!(badge(frame, BADGE, &room).unwrap().bottom(), 494.0);
 }
 
 #[test]
@@ -232,6 +262,109 @@ fn a_label_leaves_the_name_of_the_frame_readable() {
     assert_eq!(label(node(102.0, 20.0, 40.0)).min, pos2(268.0, 94.0));
     // One that sticks out has the name under it, and the label on its line.
     assert_eq!(label(node(70.0, 90.0, 80.0)).min, pos2(240.0, 94.0));
+}
+
+#[test]
+fn the_second_label_gives_way_to_the_first() {
+    // 24 × 24 at (48, 300) in 390 × 844, at 10 %: both want to be above the node.
+    let node = rect(500.0, 330.0, 2.5, 2.5);
+    let [up, left, badge] = marks(node, rect(495.0, 300.0, 39.0, 84.5), &room());
+    assert_eq!(up.center(), pos2(501.5, 315.0));
+    // As high as it was, and farther from the node.
+    assert_eq!((left.right(), left.top()), (up.left() - 3.0, 312.5));
+    assert_eq!(badge.top(), 338.5, "where it always is");
+
+    // 10 × 10 at (30, 12), right beside a card: there is no place to the left.
+    let node = rect(101.0, 330.0, 10.0, 10.0);
+    let [up, left, badge] = marks(node, rect(71.0, 318.0, 390.0, 600.0), &room());
+    assert_eq!(up.min, pos2(109.0, 311.0));
+    assert_eq!(left.min, pos2(100.0, 292.0), "over the first");
+    assert_eq!(badge.min, pos2(100.0, 346.0));
+}
+
+#[test]
+fn marks_keep_off_each_other_the_node_and_the_names_everywhere() {
+    let sides = [1.0, 10.0, 24.0, 40.0, 80.0, 160.0, 342.0];
+    let sizes = sides.map(|width| sides.map(|height| vec2(width, height)));
+    // In the frame; the last one sticks out.
+    let places = [
+        vec2(2.0, 300.0),
+        vec2(16.0, 8.0),
+        vec2(24.0, 24.0),
+        vec2(30.0, 12.0),
+        vec2(48.0, 300.0),
+        vec2(100.0, 160.0),
+        vec2(150.0, 400.0),
+        vec2(-20.0, -14.0),
+    ];
+    // The middle of the node: on the free board, and at each of its ends.
+    let looks = [
+        pos2(500.0, 350.0),
+        pos2(102.0, 350.0),
+        pos2(130.0, 60.0),
+        pos2(890.0, 350.0),
+        pos2(250.0, 650.0),
+        pos2(600.0, 652.0),
+    ];
+    let mut room = with_controls();
+    for zoom in [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5, 0.75, 1.0, 2.0] {
+        for (size, place) in sizes.iter().flatten().flat_map(|s| places.map(|p| (*s, p))) {
+            for middle in looks {
+                let node = Rect::from_center_size(middle, size * zoom).round_to_pixels(2.0);
+                let frame = vec2(390.0, 844.0) * zoom;
+                let frame = Rect::from_min_size(node.min - place * zoom, frame);
+                let name = Rect::from_min_size(frame.min - vec2(0.0, 32.0), vec2(49.0, 19.0));
+                room.names = Vec::from_iter((frame.width() > 49.0).then_some(name));
+                let [_, _, badge] = placed(node, frame, &room);
+                assert!(badge.is_some(), "{size} at {place}, {zoom}, on {middle}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_badge_goes_beside_a_node_that_is_taken_inside() {
+    let mut room = room();
+    // Five points of a frame are left over the zoom controls, and its name is above it.
+    let frame = rect(300.0, 645.0, 132.0, 287.0);
+    room.names = vec![rect(300.0, 613.0, 121.0, 19.0)];
+    let place = badge(frame, BADGE, &room);
+    assert_eq!(place, Some(rect(438.0, 632.0, 70.0, 18.0)));
+    // To the left where the free board ends at the right.
+    let frame = frame.translate(vec2(468.0, 0.0));
+    room.names = vec![rect(768.0, 613.0, 121.0, 19.0)];
+    let place = badge(frame, BADGE, &room);
+    assert_eq!(place, Some(rect(692.0, 632.0, 70.0, 18.0)));
+
+    // The bar at the top of a frame has a label where the badge would be.
+    room.names.clear();
+    let (node, frame) = (
+        rect(400.0, 646.0, 80.0, 40.0),
+        rect(384.0, 638.0, 390.0, 844.0),
+    );
+    let [up, _, badge_at] = placed(node, frame, &room);
+    assert_eq!(up.unwrap().min, pos2(443.0, 627.0));
+    assert_eq!(badge_at.unwrap().min, pos2(486.0, 632.0));
+
+    // A name fills all there is.
+    room.areas = vec![rect(100.0, 50.0, 90.0, 40.0)];
+    room.names = vec![rect(100.0, 50.0, 90.0, 40.0)];
+    assert_eq!(badge(rect(90.0, 40.0, 200.0, 200.0), BADGE, &room), None);
+}
+
+#[test]
+fn a_thin_node_beside_the_top_of_the_zoom_controls_has_its_marks() {
+    let room = with_controls();
+    let frame = rect(130.0, 200.0, 390.0, 844.0);
+    // In the margin over the controls, and in the one left of them.
+    let [_, left, badge_at] = marks(rect(400.0, 652.0, 80.0, 1.0), frame, &room);
+    assert_eq!(badge_at.min, pos2(405.0, 628.0), "above");
+    assert_eq!(left.bottom(), 650.0);
+    let [_, left, badge_at] = marks(rect(180.0, 658.0, 80.0, 1.0), frame, &room);
+    assert_eq!(badge_at.min, pos2(185.0, 665.0), "below");
+    assert_eq!(left.top(), 662.0);
+    // Behind the controls.
+    assert_eq!(badge(rect(400.0, 658.0, 80.0, 1.0), BADGE, &room), None);
 }
 
 /// A frame with a column, a component on another page and an instance of it.

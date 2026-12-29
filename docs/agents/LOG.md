@@ -61,4 +61,5 @@ Append-only. Rules for entries:
 
 - Built on `feat/desktop-node-measure`: the badge with the size and the two lines to the edges of the root frame. How it behaves: [`docs/DESKTOP.md`](../DESKTOP.md), "Size and place of the selected node".
 - Decided while building: the numbers are the inspector's computed bounds, not the authored position; labels keep off frame names and each other; beside the zoom controls there is room for them too.
+- Fixed after a review: numbers and outline of a node that is in two frames for a moment come from the same one; labels and the badge keep clear of each other at low zooms and at the ends of the board, and a thin node at the top of the zoom controls has its marks.
 - Open: the user has not seen it in the real app; `pan_bench -- --window` and `delay_check` (AC 5 of the phase) were not run. The other blocks of phase 1 are not started.

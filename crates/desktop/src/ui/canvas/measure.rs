@@ -1,6 +1,7 @@
 //! Where the size of the selected node and its distances from the edges of its root frame are
 //! written on the board: boxes in, lines and labels out. All in points of the window, on whole
 //! pixels, and as large at every zoom.
+use super::room::{Room, MARGIN};
 use crate::ui::inspector::decimal;
 use egui::{emath::GuiRounding, pos2, vec2, Pos2, Rangef, Rect, Vec2};
 
@@ -26,28 +27,6 @@ pub fn size(width: f64, height: f64) -> String {
 /// The text of a line; `None` when there is none to draw.
 pub fn distance(from_frame: f64) -> Option<String> {
     (from_frame.abs() >= SHORTEST).then(|| decimal(from_frame))
-}
-
-/// Where labels may go.
-pub struct Room {
-    /// The parts of the board that nothing covers, the one to prefer first.
-    pub areas: Vec<Rect>,
-    /// The names of the frames, which stay readable.
-    pub names: Vec<Rect>,
-    pub pixels_per_point: f32,
-}
-
-impl Room {
-    /// `rect` where it is, or as near to it as `area` allows, on whole pixels.
-    fn within(&self, area: Rect, rect: Rect) -> Rect {
-        let near = |at: f32, from: f32, to: f32| at.min(to).max(from);
-        let corner = pos2(
-            near(rect.left(), area.left(), area.right() - rect.width()),
-            near(rect.top(), area.top(), area.bottom() - rect.height()),
-        );
-        let corner = corner.round_to_pixels(self.pixels_per_point);
-        Rect::from_min_size(corner, rect.size())
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,13 +132,16 @@ impl Line {
     }
 
     /// A label as large as `size`: in the middle of what is seen of the line, or beside a line
-    /// that is too short for that, clear of the node.
+    /// that is too short for that. It keeps off the frame names, the labels before it and the
+    /// node's edges; `None` when it cannot.
     pub fn label(&self, size: Vec2, room: &Room) -> Option<Rect> {
-        let fits = |area: &&Rect| area.width() >= size.x && area.height() >= size.y;
-        let areas = room.areas.iter().filter(fits);
-        let (part, area) = areas
-            .filter_map(|area| Some((self.seen(*area)?, *area)))
-            .max_by(|(a, _), (b, _)| a.span().total_cmp(&b.span()))?;
+        // A line in the margin of an area has a label too, but not there.
+        let seen = |area: Rect| {
+            let (inner, _) = self.axis.ranges(area.shrink(MARGIN));
+            Some((self.seen(area)?.intersection(inner), area))
+        };
+        let parts = room.areas(size).filter_map(seen);
+        let (part, area) = parts.max_by(|(a, _), (b, _)| a.span().total_cmp(&b.span()))?;
         let (along, _) = self.axis.ranges(Rect::from_min_size(pos2(0.0, 0.0), size));
         let rect = if part.span() >= along.span() + 2.0 * TAIL {
             Rect::from_center_size(self.axis.point(part.center(), self.across), size)
@@ -175,7 +157,9 @@ impl Line {
         let rect = room.within(area, rect);
         let name = room.names.iter().find(|name| name.intersects(rect));
         let rect = name.map_or(rect, |name| self.below(*name, rect));
-        Some(room.within(area, rect))
+        let rect = room.within(area, rect);
+        let spares_node = |place| self.spares_node(place);
+        room.nearest(area, rect, self.node, spares_node, |moved| self.way(moved))
     }
 
     /// Beside a short line at the top of the frame a label can reach the frame's name. It then
@@ -185,41 +169,58 @@ impl Line {
         let at = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), label.size());
         let top = name.bottom() + 1.0;
         let lower = at(label.left(), top);
-        let runs_over_node = self.to > self.from;
-        if runs_over_node || !lower.intersects(self.node.expand(1.0)) {
-            return lower;
-        }
         let inside = at(label.left(), self.node.top() + BESIDE);
-        match self.node.shrink(BESIDE).contains_rect(inside) {
-            true => inside,
-            false => at(self.node.right() + BESIDE, top),
-        }
+        let mut places = [lower, inside].into_iter();
+        let place = places.find(|place| self.spares_node(*place));
+        place.unwrap_or_else(|| at(self.node.right() + BESIDE, top))
+    }
+
+    /// Whether `label` is beside the node or well in it. A line over the node has its label there.
+    fn spares_node(&self, label: Rect) -> bool {
+        let runs_over_node = self.to > self.from;
+        // On whole pixels it can be a little nearer to the edge than it was put.
+        let inner = self.node.shrink(BESIDE - 1.0);
+        runs_over_node || !label.intersects(self.node.expand(1.0)) || inner.contains_rect(label)
+    }
+
+    /// How far a label is that has `moved`. Away from the node along the line it counts half, for
+    /// there it still looks like the line's own; toward the node it counts twice.
+    fn way(&self, moved: Vec2) -> f32 {
+        let (along, across) = match self.axis {
+            Axis::X => (moved.x, moved.y),
+            Axis::Y => (moved.y, moved.x),
+        };
+        let is_away = along * (self.to - self.from) > 0.0;
+        along.abs() * if is_away { 0.5 } else { 2.0 } + across.abs()
     }
 }
 
-/// The badge under `node`, else above it, else inside. It keeps off the frame names and the
-/// `labels` of the lines, and moves sideways only as far as it must. `None` when nothing of the
-/// node is in the room.
-pub fn badge(node: Rect, size: Vec2, room: &Room, labels: &[Rect]) -> Option<Rect> {
-    let fits = |area: &&Rect| area.width() >= size.x && area.height() >= size.y;
-    let mut areas = room.areas.iter().filter(fits);
-    let area = *areas.find(|area| area.intersects(node))?;
-    let at = |top: f32| {
-        let corner = pos2(node.center().x - size.x / 2.0, top);
-        Rect::from_min_size(corner, size)
-    };
-    let below = node.bottom() + BADGE_GAP;
-    let above = node.top() - BADGE_GAP - size.y;
-    let is_free = |top: &f32| {
-        let rect = room.within(area, at(*top));
-        let mut taken = room.names.iter().chain(labels);
-        *top >= area.top()
-            && *top + size.y <= area.bottom()
-            && !taken.any(|other| other.intersects(rect))
-    };
-    let inside = || node.bottom().min(area.bottom()) - BADGE_GAP - size.y;
-    let top = [below, above].into_iter().find(is_free);
-    Some(room.within(area, at(top.unwrap_or_else(inside))))
+/// The badge under `node`, else above it, inside or beside it. It keeps off the frame names and
+/// the labels of the lines. `None` when nothing of the node is in the room, or all of that is
+/// taken.
+pub fn badge(node: Rect, size: Vec2, room: &Room) -> Option<Rect> {
+    let mut areas = room.areas(size).filter(|area| area.intersects(node));
+    areas.find_map(|area| {
+        let inner = area.shrink(MARGIN);
+        // As far to a side as it must.
+        let at = |x: f32, y: f32| room.within(area, Rect::from_min_size(pos2(x, y), size));
+        let below = node.bottom() + BADGE_GAP;
+        let above = node.top() - BADGE_GAP - size.y;
+        let inside = node.bottom().min(inner.bottom()) - BADGE_GAP - size.y;
+        let fits = |top: &f32| *top >= inner.top() && *top + size.y <= inner.bottom();
+        let tops = [below, above].into_iter().filter(fits).chain([inside]);
+        let mut centered = tops.map(|top| at(node.center().x - size.x / 2.0, top));
+        let beside = || {
+            let sides = [node.right() + BADGE_GAP, node.left() - BADGE_GAP - size.x];
+            let fits = |left: &f32| *left >= inner.left() && *left + size.x <= inner.right();
+            let clear = |place: Rect| !place.intersects(node);
+            sides.into_iter().filter(fits).find_map(|x| {
+                let side = at(x, node.center().y - size.y / 2.0);
+                room.nearest(area, side, node, clear, Vec2::length)
+            })
+        };
+        centered.find(|place| room.is_free(*place)).or_else(beside)
+    })
 }
 
 #[cfg(test)]

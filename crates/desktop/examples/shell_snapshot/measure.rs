@@ -20,6 +20,11 @@ const LOOKS: &[(&str, &str, f64, [f64; 2])] = &[
     ("measure-beside", "tabs", 1.0, [600.0, 806.0]),
     ("measure-inside", "card", 4.0, MIDDLE),
     ("measure-dark", "moon", 1.0, MIDDLE),
+    // Both distances beside a node too small to keep them apart, then no place left of it.
+    ("measure-tiny", "icon", 0.1, MIDDLE),
+    ("measure-tiny-card", "mark", 1.0, [290.0, 400.0]),
+    // The badge finds no place but beside the node.
+    ("measure-end", "back", 1.0, [560.0, 781.0]),
     ("measure-low", "price", 0.1, MIDDLE),
     ("measure-high", "row-0/dot", 8.0, MIDDLE),
     ("measure-frame", "screen", 0.6, MIDDLE),

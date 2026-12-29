@@ -87,6 +87,23 @@ pub fn measures(storage: &Storage) {
         let name = more[index % more.len()];
         operations.push(frame(&format!("more-{index}"), name, 390, "#dbe8d3"));
     }
+    // Smaller than what is written about them.
+    operations.extend([
+        part(
+            "icon",
+            "rectangle",
+            "more-0",
+            [48., 300., 24., 24.],
+            "#1f6f5c",
+        ),
+        part(
+            "mark",
+            "rectangle",
+            "more-0",
+            [30., 12., 10., 10.],
+            "#1f6f5c",
+        ),
+    ]);
     apply(&project, operations);
 }
 
