@@ -34,6 +34,8 @@ pub struct Bench {
     pub gpu: Gpu,
     pub painter: Painter,
     time: f64,
+    /// The last frame had no time for all pictures that effects need.
+    unfinished: bool,
 }
 
 fn ms(since: Instant) -> f64 {
@@ -85,6 +87,7 @@ impl Bench {
             painter: Painter::new(&gpu, format),
             gpu,
             time: 0.0,
+            unfinished: false,
         }
     }
 
@@ -121,8 +124,9 @@ impl Bench {
         let start = Instant::now();
         if let Some(canvas) = canvas {
             let scale = f64::from(SCALE);
-            self.core
-                .draw_board(&self.gpu, &mut self.painter, canvas, scale, SIZE.into());
+            let screen = SIZE.into();
+            self.unfinished =
+                (self.core).draw_board(&self.gpu, &mut self.painter, canvas, scale, screen);
         }
         cost.board = ms(start);
         let start = Instant::now();
@@ -153,6 +157,10 @@ impl Bench {
         for events in [vec![], touch(), fingers(egui::Vec2::ZERO)] {
             self.frame(events, || Some(target.clone()));
             self.wait();
+            while self.unfinished {
+                self.frame(vec![], || Some(target.clone()));
+                self.wait();
+            }
         }
     }
 

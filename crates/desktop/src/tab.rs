@@ -317,6 +317,21 @@ impl Tab {
         self.loader.image(image, source);
     }
 
+    /// The pixels that [`Tab::wants_copy`] asks for, before [`Tab::image`] of the same one.
+    pub fn copy(&mut self, image: &Resource, copy: Image) {
+        self.loader.copy(image, copy);
+    }
+
+    /// Whether the GPU has `image` already and only its pixels are missing.
+    pub fn has_image(&self, image: &Resource) -> bool {
+        self.loader.has_image(image)
+    }
+
+    /// Whether effects need the pixels of `image`.
+    pub fn wants_copy(&self, image: &Resource) -> bool {
+        self.model.copies_wanted().any(|id| id == image.id)
+    }
+
     /// GPU images the project does not use any more, to be freed.
     pub fn take_released(&mut self) -> Vec<ImageId> {
         std::mem::take(&mut self.released)

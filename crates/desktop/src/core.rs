@@ -15,7 +15,7 @@ use crate::{
     tab::Tab,
     ui::{self, Action, Pick, Problem, Shell, UiState},
 };
-use fagent_paint_vello::vello_common::TextureId as ImageId;
+use fagent_paint_vello::{small_copy, vello_common::TextureId as ImageId};
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
@@ -24,6 +24,8 @@ use std::{
 
 #[cfg(test)]
 mod apply_tests;
+#[cfg(test)]
+mod effect_tests;
 #[cfg(test)]
 mod restore_tests;
 mod settings;
@@ -210,12 +212,19 @@ impl Core {
                 let Some(index) = self.position(&project) else {
                     return;
                 };
+                let tab = &mut self.tabs[index];
+                let pixels = image.as_ref().filter(|_| tab.wants_copy(&resource));
+                let copy = pixels.map(|image| small_copy(&image.rgba, image.width, image.height));
+                if let Some(Ok(copy)) = copy {
+                    tab.copy(&resource, copy);
+                }
+                let gpu = gpu.filter(|_| !tab.has_image(&resource));
                 let source = image.zip(gpu).map(|(image, (gpu, painter))| {
                     let (source, id) = painter.upload(gpu, &image);
                     self.images.entry(project).or_default().push(id);
                     source
                 });
-                self.tabs[index].image(resource, source);
+                tab.image(resource, source);
             }
             Message::Tested { id, test } => {
                 if let Some(form) = &mut self.ui.settings {
@@ -416,7 +425,8 @@ impl Core {
         }
     }
 
-    /// Draws the tab in front into the board texture.
+    /// Draws the tab in front into the board texture. True when the next frame would show more of
+    /// it ([`Painter::draw_board`]).
     pub fn draw_board(
         &mut self,
         gpu: &Gpu,
@@ -424,9 +434,9 @@ impl Core {
         canvas: egui::Rect,
         pixels_per_point: f64,
         screen: (u32, u32),
-    ) {
+    ) -> bool {
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
-            return;
+            return false;
         };
         self.moving = self.looked.replace(tab.camera) != Some(tab.camera);
         // Whole pixels, from edge to edge: the picture is painted texel by texel.
@@ -442,7 +452,7 @@ impl Core {
             pixels_per_point,
             collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
         };
-        painter.draw_board(gpu, tab, view);
+        painter.draw_board(gpu, tab, view)
     }
 
     /// Saves the session, then stops the backend and waits for it (within its own limits).

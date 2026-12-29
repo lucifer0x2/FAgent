@@ -55,6 +55,12 @@ impl Painter {
         self.board.vello.release_image(image);
     }
 
+    /// How many images and pictures there are. They are gone afterwards.
+    #[cfg(test)]
+    pub fn images(&mut self) -> usize {
+        self.board.vello.drain_images()
+    }
+
     fn board(&mut self) -> (&mut BoardPainter, &mut Picture) {
         let picture = self.egui.callback_resources.get_mut();
         (&mut self.board, picture.expect("made with the painter"))
@@ -66,13 +72,14 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`, and frees the images it has no more.
-    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
+    /// Draws what changed of `tab` in `view`. True when drawing it again would show more: some
+    /// effects still need pictures that there was no time for. Frees the images it has no more.
+    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
         for image in tab.take_released() {
             self.release_image(image);
         }
         let (board, picture) = self.board();
-        board.draw(gpu, picture, tab, view);
+        board.draw(gpu, picture, tab, view)
     }
 
     /// Uses another number of threads for the board than the default, to measure them.
@@ -103,6 +110,7 @@ impl Painter {
         }
         // egui checks that no delta is dropped unapplied.
         delta.clear();
+        self.board.vello.empty_bin();
     }
 
     /// Paints tessellated egui output into `target` of `size` device pixels.
@@ -155,6 +163,8 @@ mod box_tests;
 #[cfg(test)]
 mod depth_tests;
 #[cfg(test)]
+mod effect_tests;
+#[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

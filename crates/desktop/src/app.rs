@@ -467,7 +467,7 @@ impl App {
         if !self.core.ui.fullscreen {
             platform::place_buttons(&win.window, BUTTONS_LEFT, ui::TITLE_BAR);
         }
-        let more = self.core.load();
+        let mut more = self.core.load();
         let mut input = win.egui.take_egui_input(&win.window);
         let now = input.time.unwrap_or_default();
         self.trackpad.arrange(&mut input.events, now);
@@ -491,7 +491,8 @@ impl App {
         }
         let drawn = gpu.draw(|| {
             if let Some(canvas) = canvas {
-                self.core
+                more |= self
+                    .core
                     .draw_board(gpu, painter, canvas, f64::from(ppp), screen);
             }
             painter.textures(gpu, &output.textures_delta);

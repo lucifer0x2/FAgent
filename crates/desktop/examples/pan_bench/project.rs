@@ -65,7 +65,7 @@ impl Screen {
     }
 }
 
-fn screen(index: usize) -> Vec<Value> {
+fn screen(index: usize, bars: Option<bool>) -> Vec<Value> {
     let phone = index % 3 == 2;
     let (width, sections, columns) = if phone { (390, 3, 1) } else { (1440, 3, 4) };
     let section_height = if phone { 1100 } else { 700 };
@@ -127,12 +127,19 @@ fn screen(index: usize) -> Vec<Value> {
             screen.card(&root, at, (index + slot as usize) % 7);
         }
     }
+    if let Some(blurs) = bars {
+        let mut look = json!({"fill":"#ffffff99"});
+        if blurs {
+            look["effects"] = json!([{"type":"backdrop-blur","radius":20}]);
+        }
+        screen.node(&root, "frame", [0, height - 300, width, 90], look);
+    }
     screen.operations
 }
 
-/// The operations that make `screens` root frames on the page `home`.
-pub fn operations(screens: usize) -> Vec<Value> {
-    (0..screens).flat_map(screen).collect()
+/// The operations that make `screens` root frames on the page `home`; `bars` as `--bars` says.
+pub fn operations(screens: usize, bars: Option<bool>) -> Vec<Value> {
+    (0..screens).flat_map(|index| screen(index, bars)).collect()
 }
 
 /// A project with these `frames` on its page `home`; returns its ID.

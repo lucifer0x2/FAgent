@@ -12,7 +12,7 @@ use fagent_paint_vello::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -67,10 +67,14 @@ pub struct Loader {
     waiting: Vec<(Step, Vec<Resource>)>,
     /// Computed and staged, with all their images: to be shown.
     ready: Vec<FrameSpec>,
-    /// Images the model gets with the frames that wait for them.
+    /// Images the model gets with the frames that wait for them, and the pixels of those that
+    /// effects need.
     images: Vec<(String, Image)>,
     /// Images the model has, by asset ID.
     held: HashMap<String, Image>,
+    copies: Vec<(String, Image)>,
+    /// Images the model has, asked for again because of their pixels alone.
+    repeated: HashSet<Resource>,
     shown_at: Option<Instant>,
     resources: HashMap<Resource, State>,
     requests: Vec<Resource>,
@@ -115,6 +119,8 @@ impl Loader {
     pub fn forget_images(&mut self, model: &mut Model) {
         self.images.clear();
         self.held.clear();
+        self.copies.clear();
+        self.repeated.clear();
         model.paint.clear_images();
         let gone = |resource: &Resource, state: &State| {
             resource.kind == ResourceKind::Image && *state == State::Ready
@@ -142,17 +148,14 @@ impl Loader {
             _ => None,
         });
         let released = released.collect();
-        // The model forgets all images or none.
-        model.paint.clear_images();
-        for (id, image) in &self.held {
-            model.add_image(id, same(image));
-        }
+        unused.iter().for_each(|id| model.paint.remove_image(id));
         released
     }
 
     /// Work that `run` can do now or soon (not only waiting for resources).
     pub fn has_work(&self) -> bool {
-        !self.queue.is_empty() || !self.ready.is_empty() || !self.images.is_empty()
+        let arrived = !self.images.is_empty() || !self.copies.is_empty();
+        !self.queue.is_empty() || !self.ready.is_empty() || arrived
     }
 
     /// Frames not shown yet at this revision.
@@ -191,10 +194,21 @@ impl Loader {
         failed && loaded
     }
 
+    /// Whether the model has `image` already and only its pixels are missing.
+    pub fn has_image(&self, image: &Resource) -> bool {
+        self.repeated.contains(image)
+    }
+
+    /// The pixels of an image, when effects need them, before [`Loader::image`] of the same one.
+    pub fn copy(&mut self, image: &Resource, copy: Image) {
+        self.copies.push((image.id.clone(), copy));
+    }
+
     /// A decoded and uploaded image, or `None` when it is unavailable: the frame is then shown
-    /// without it.
+    /// without it. One that the model has needs no `source` again.
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        let loaded = source.is_some();
+        let copied = self.copies.iter().any(|(id, _)| *id == image.id);
+        let loaded = source.is_some() || self.repeated.remove(&image) && copied;
         if let Some(source) = source {
             self.images.push((image.id.clone(), source));
         }
@@ -301,6 +315,7 @@ impl Loader {
         let summary = model
             .compute(revision, &frame.id, frame.width, frame.height, &digest)
             .map_err(message)?;
+        self.repeat(model, &summary.assets);
         let needs = self.need(manifests(&summary.assets));
         if needs.is_empty() {
             self.ready.push(frame);
@@ -308,6 +323,20 @@ impl Loader {
             self.waiting.push((Step::Staged(frame), needs));
         }
         Ok(())
+    }
+
+    /// Forgets that images among `assets` are there when their pixels, which only the GPU has, are
+    /// needed after all.
+    fn repeat(&mut self, model: &Model, assets: &[AssetRef]) {
+        let wanted: HashSet<&str> = model.copies_wanted().collect();
+        for (kind, id, hash) in manifests(assets) {
+            let resource = Resource { kind, id, hash };
+            let wanted = wanted.contains(resource.id.as_str());
+            if wanted && self.resources.get(&resource) == Some(&State::Ready) {
+                self.resources.remove(&resource);
+                self.repeated.insert(resource);
+            }
+        }
     }
 
     /// The resources among `wanted` that are still on their way; new ones are requested.
@@ -330,13 +359,20 @@ impl Loader {
 
     /// Puts what is ready into the model. The board has to be drawn whole after it.
     pub fn show(&mut self, model: &mut Model, pass: &mut Pass) {
+        // A frame can be on the board without it and not wait for it: it failed before, or a
+        // new revision began since.
+        let is_late = |model: &Model, id: &str| {
+            let mut placed = model.placed();
+            placed.any(|frame| names(&frame.summary.assets, id))
+        };
         for (id, image) in self.images.drain(..) {
-            // A frame can be on the board without it and not wait for it: it failed before, or a
-            // new revision began since.
-            let is_late = (model.placed()).any(|frame| names(&frame.summary.assets, &id));
-            pass.images += usize::from(is_late);
+            pass.images += usize::from(is_late(model, &id));
             model.add_image(&id, same(&image));
             self.held.insert(id, image);
+        }
+        for (id, copy) in self.copies.drain(..) {
+            pass.images += usize::from(is_late(model, &id));
+            model.paint.add_copy(id, copy);
         }
         for frame in self.ready.drain(..) {
             // Without a staged scene the frame is there already and got an image.
