@@ -1,13 +1,13 @@
 /**
- * Strokes of a box with a paint, which a CSS border does not have: a ring in an SVG over the box,
- * filled with a paint server that is placed in the box. Pure.
+ * Strokes of a box that a CSS border does not have, with a paint or with dashes beyond one pair of
+ * lengths: a ring in an SVG over the box. A paint server is placed in the box. Pure.
  */
 import type { Bounds, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { smoothingLeft } from "./cornerShape.ts";
-import { sceneStrokes, type Declarations } from "./paintStyle.ts";
-import { serverUrl, type FillServer } from "./vectorPaint.ts";
+import { isRing, sceneStrokes, type Declarations } from "./paintStyle.ts";
+import { hexColor, serverUrl, type FillServer } from "./vectorPaint.ts";
 import type { Markup } from "./vectorServer.ts";
 
 /** One stroke of a node, as some scene has it. */
@@ -20,10 +20,10 @@ const same = (a: Ring, b: Ring) => JSON.stringify(a) === JSON.stringify(b);
 function ringOf(node: SceneNode, k: number): Ring | undefined {
   const stroke = sceneStrokes(node)[k];
   const { radius, bounds, cornerSmoothing } = node;
-  return stroke?.paint ? { stroke, radius, bounds, cornerSmoothing } : undefined;
+  return stroke && isRing(stroke) ? { stroke, radius, bounds, cornerSmoothing } : undefined;
 }
 
-/** Per node and per stroke of it, every painted ring at rest or in a state. */
+/** Per node and per stroke of it, every ring at rest or in a state. */
 export function strokeRings(base: Scene, states: Scene[] = []): Map<string, Ring[][]> {
   const rings = new Map<string, Ring[][]>();
   const known = new Set(base.nodes.map((node) => node.id));
@@ -120,7 +120,8 @@ export function ringMarkup(ring: Ring, servers: FillServer[]): Markup {
   // Outlines at a distance have other radii, and start as far beyond them as that of the box.
   const smooth = (all: { x: number; y: number }[]) =>
     all.map((r, k): Corner => ({ ...r, amount: amounts[k], ease: amounts[k] * radii[k] }));
-  const paint = serverUrl(stroke.paint!, servers) ?? "none";
+  const color = stroke.paint ? serverUrl(stroke.paint, servers) : hexColor(stroke.color[0]);
+  const paint = color ?? "none";
   const hollow = i.w > 0 && i.h > 0;
   if (!stroke.dash || !hollow) {
     const d = box(o, smooth(oR)) + (hollow ? box(i, smooth(iR)) : "");
@@ -138,7 +139,9 @@ export function ringMarkup(ring: Ring, servers: FillServer[]): Markup {
       fill: "none",
       stroke: paint,
       "stroke-width": w,
-      "stroke-dasharray": stroke.dash.join(" "),
+      "stroke-dasharray": (stroke.dashes ?? stroke.dash).join(" "),
+      "stroke-dashoffset": stroke.dashOffset ?? 0,
+      "stroke-linecap": stroke.cap ?? "butt",
     },
   };
 }

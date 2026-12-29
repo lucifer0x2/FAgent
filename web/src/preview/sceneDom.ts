@@ -4,12 +4,14 @@
  * and the shared renderer helpers. Element per node:
  *   .oc-node[data-oc-id]  position, size, opacity, blend mode; animated translate/scale/rotate/opacity
  *     .oc-box             fill (background, or text colour), radius, clip; content + children
- *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path
+ *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path, over
+ *                         .oc-cast with a copy of each when it casts a shadow in some scene
  *       .oc-layer-<k>, .oc-above-<k>, and .oc-below-<k> before the box: fills and shadows that
  *                         blend (`boxLayers.ts`)
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
- *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
+ *     .oc-rings-<k>       after it, one path per look beyond a CSS border that the stroke has in
+ *                         some scene
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
@@ -128,7 +130,7 @@ export function buildSceneDom(
   insetIds: Set<string>,
   image: FindImage,
   servers = fillServers(scene),
-  { texts, lines, rings, layers, extraFills }: Dressed = dressedNodes(scene),
+  { texts, lines, rings, layers, extraFills, casts }: Dressed = dressedNodes(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -167,7 +169,8 @@ export function buildSceneDom(
       if (!appendText(box, node, resources, dress)) placeholder(box, "[Missing font]");
     }
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, own, image, extraFills.get(node.id));
+    const looks = { extra: extraFills.get(node.id), casts: casts.get(node.id) };
+    const vector = appendVector(box, node, own, image, looks);
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);

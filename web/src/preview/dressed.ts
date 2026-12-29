@@ -1,6 +1,7 @@
-/** What texts, strokes and boxes need beyond CSS, over the resting scene and all states. Pure. */
+/** What texts, vectors, strokes and boxes need beyond CSS, over the resting scene and all states. Pure. */
 import type { Scene } from "../../../renderer/types.ts";
 import { layerCounts, type BoxLayers } from "./boxLayers.ts";
+import { addShadows, type ShadowLayers } from "./shadowFilter.ts";
 import { strokeRings, type Ring } from "./strokeRing.ts";
 import { textLooks, type TextLook } from "./textLook.ts";
 import { extraFillCounts } from "./vectorPaint.ts";
@@ -15,18 +16,29 @@ export interface Dressed {
   layers: Map<string, BoxLayers<null>>;
   /** The most fills over the first that a vector has. */
   extraFills: Map<string, number>;
+  /** The shadows of each vector that has any. */
+  casts: Map<string, ShadowLayers>;
 }
 
 export function dressedNodes(base: Scene, states: Scene[] = []): Dressed {
   const lines = new Map<string, number>();
-  for (const { id, textStroke } of [base, ...states].flatMap((scene) => scene.nodes))
-    if (textStroke) lines.set(id, Math.max(lines.get(id) ?? 0, textStroke.width));
+  const casts = new Map<string, ShadowLayers>();
+  const index = new Map(base.nodes.map((node, i) => [node.id, i]));
   const scenes = [base, ...states];
+  for (const { id, textStroke, vector } of scenes.flatMap((scene) => scene.nodes)) {
+    if (textStroke) lines.set(id, Math.max(lines.get(id) ?? 0, textStroke.width));
+    const key = index.get(id);
+    if (!vector?.shadow?.length || key === undefined) continue;
+    const layers = casts.get(id) ?? { filters: [], layers: 0 };
+    addShadows(layers, key, vector.shadow);
+    casts.set(id, layers);
+  }
   return {
     texts: textLooks(base, states),
     lines,
     rings: strokeRings(base, states),
     layers: layerCounts(scenes),
     extraFills: extraFillCounts(scenes),
+    casts,
   };
 }
