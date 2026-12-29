@@ -439,6 +439,7 @@ fn smoothed_corners_are_drawn_along_their_curve() {
         rect: [0.0, 0.0, 100.0, 80.0],
         radii: [radius; 4],
         smoothing,
+        quad: None,
     };
     // At twice its size: a corner of 48 px that starts at 48 × 1.6 px from the corner.
     let points = outline(rect, &shape(24.0, 0.6), 2.0);

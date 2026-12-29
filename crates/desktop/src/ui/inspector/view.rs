@@ -71,6 +71,12 @@ fn bounds(flow: &mut Flow<'_>, tab: &Tab) {
     if bounds.kind == "text" {
         flow.value("Text lines", &bounds.lines.to_string().into());
     }
+    // The numbers above are those of layout, the ones on the board of what is seen.
+    let shapes = (tab.shape(&bounds.id), tab.shape(&bounds.frame_id));
+    if let ((Some(node), Some(frame)), Some(_)) = (shapes, bounds.quad) {
+        let [x, y] = [0, 1].map(|k| decimal(node.rect[k] - frame.rect[k]));
+        flow.value("Turned, seen at", &format!("{x}, {y}").into());
+    }
 }
 
 /// The scene the numbers above come from: the web inspector's names for the same values.

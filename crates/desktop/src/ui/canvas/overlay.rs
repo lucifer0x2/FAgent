@@ -1,5 +1,6 @@
 //! What is written over the board about the selected node: its size, and how far it is from the
-//! top and left edges of its root frame. The numbers are the inspector's computed bounds. Nothing
+//! top and left edges of its root frame. The numbers are the inspector's computed bounds. A turned node
+//! has the size it was given, and the distances are those of the box around it: of what is seen. Nothing
 //! here takes the pointer, and the board's picture does not change.
 use super::{
     free,
@@ -66,6 +67,10 @@ pub(super) fn show(ui: &Ui, canvas: Rect, cards: &Cards, tab: &Tab) {
     let (Some(node), Some(frame)) = (tab.shape(&bounds.id), tab.shape(&bounds.frame_id)) else {
         return;
     };
+    let [x, y] = match node.quad {
+        Some(_) => [0, 1].map(|k| (node.rect[k] - frame.rect[k]) as f32),
+        None => [bounds.x, bounds.y],
+    };
     let pixels_per_point = ui.pixels_per_point();
     // As the outline has it.
     let place = |rect| on_screen(&tab.camera, canvas, rect).round_to_pixels(pixels_per_point);
@@ -80,10 +85,7 @@ pub(super) fn show(ui: &Ui, canvas: Rect, cards: &Cards, tab: &Tab) {
     let tag = Tag::distance();
     let mut texts = Vec::new();
     // For a root frame both distances are 0.
-    for (line, from_frame) in [
-        (Line::up(node, frame), bounds.y),
-        (Line::left(node, frame), bounds.x),
-    ] {
+    for (line, from_frame) in [(Line::up(node, frame), y), (Line::left(node, frame), x)] {
         let Some(text) = measure::distance(from_frame.into()) else {
             continue;
         };

@@ -565,6 +565,39 @@ fn masks_have_rows() {
     assert_eq!(of(json!({"isMask":false})), ["Masks siblings=Off"]);
 }
 
+/// How a layer is turned, and the way from one of its copies to the next.
+#[test]
+fn turns_and_repeats_have_rows() {
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "group", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let linear = json!({"type":"linear","count":5,"offset":[24, -4.5]});
+    assert_eq!(
+        of(json!({"rotate":-12.5,"flip":"x","repeat":linear})),
+        [
+            "Rotation=-12.5°",
+            "Flip=Horizontal",
+            "Repeat=5 times, linear",
+            "Step=24, -4.5 px"
+        ]
+    );
+    let radial = json!({"type":"radial","count":3,"center":[0.5, 2],"angle":15});
+    assert_eq!(
+        of(json!({"flip":"xy","repeat":radial})),
+        [
+            "Flip=Both ways",
+            "Repeat=3 times, radial",
+            "Around=50%, 200%",
+            "Step=15°"
+        ]
+    );
+    assert_eq!(
+        of(json!({"flip":"none","repeat":"none"})),
+        ["Flip=None", "Repeat=None"]
+    );
+}
+
 #[test]
 fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
     let stops = json!([[0, "#fff"], [1, "#000"]]);
@@ -733,6 +766,8 @@ fn authored(key: &str) -> Value {
         "blendMode" => json!("multiply"),
         "mask" => json!("#00000080"),
         "isMask" => json!("luminance"),
+        "rotate" => json!(-30),
+        "flip" => json!("xy"),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
         "shadow" => json!([{"y":2,"blur":4,"color":"#000"}]),

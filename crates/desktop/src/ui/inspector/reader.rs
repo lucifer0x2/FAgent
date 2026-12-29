@@ -79,6 +79,10 @@ impl<'a> Reader<'a> {
             paint,
         }));
         self.row("isMask", "Masks siblings", masks);
+        self.row("rotate", "Rotation", |v| values.number(v, "°"));
+        self.row("flip", "Flip", flips);
+        let repeat = self.take("repeat", |v| repeats(values, v));
+        self.rows.extend(repeat.into_iter().flatten());
         self.row("visible", "Visible", on_off);
         self.arrangement();
         let rows = self.take("fill", |v| fills(values, v));
@@ -375,6 +379,49 @@ fn masks(value: &Value) -> Option<Shown> {
         Some("luminance") => "By luminance".into(),
         Some(_) => return None,
     })
+}
+
+/// Which sides of a layer change places.
+fn flips(value: &Value) -> Option<Shown> {
+    Some(match value.as_str()? {
+        "x" => "Horizontal".into(),
+        "y" => "Vertical".into(),
+        "xy" => "Both ways".into(),
+        "none" => "None".into(),
+        _ => return None,
+    })
+}
+
+/// How often a layer is painted, and the way from one to the next.
+fn repeats(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let count = |shown: Shown| Row::value("Repeat", shown);
+    if value == "none" {
+        return Some(vec![count("None".into())]);
+    }
+    let repeat = value.as_object()?;
+    let kind = repeat.get("type")?.as_str()?;
+    only(repeat, &["type", "count", "offset", "center", "angle"])?;
+    let times = repeat.get("count")?.as_u64()?;
+    let mut rows = vec![count(format!("{times} times, {kind}").into())];
+    if let Some(offset) = repeat.get("offset") {
+        let [x, y] = offset.as_array()?.as_slice() else {
+            return None;
+        };
+        let offset = [values.number(x, "")?, values.number(y, "")?];
+        rows.push(Row::value("Step", Shown::list(&offset, " px")));
+    }
+    if let Some(center) = repeat.get("center") {
+        let center: Option<Vec<_>> = center
+            .as_array()?
+            .iter()
+            .map(|v| values.percent(v))
+            .collect();
+        rows.push(Row::value("Around", Shown::list(&center?, "")));
+    }
+    if let Some(angle) = repeat.get("angle") {
+        rows.push(Row::value("Step", values.number(angle, "°")?));
+    }
+    Some(rows)
 }
 
 pub fn on_off(value: &Value) -> Option<Shown> {
