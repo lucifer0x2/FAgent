@@ -48,8 +48,14 @@ async fn a_scene_has_the_outlines_of_its_tapers_by_state() {
             let id = job["jobId"].as_str().unwrap();
             s.wait_job(id).await;
             let url = format!("{}/api/v1/jobs/{id}/pictures", s.url);
-            let answer = s.client.get(url).send().await.unwrap();
-            answer.json::<Value>().await.unwrap()
+            let ask = || async {
+                let answer = s.client.get(&url).send().await.unwrap();
+                assert_eq!(answer.headers()["content-type"], "application/json");
+                answer.json::<Value>().await.unwrap()
+            };
+            let first = ask().await;
+            assert_eq!(ask().await, first);
+            first
         }
     };
     // For each part, in the units of its view box.
