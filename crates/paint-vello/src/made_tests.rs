@@ -983,6 +983,28 @@ fn of_a_large_tile_only_what_shows_is_made() {
     );
 }
 
+/// An export has all pixels of an image, also in a picture that is much smaller than that.
+#[test]
+fn a_large_photo_in_an_effect_keeps_its_detail() {
+    let look = json!({"assetId": "photo", "fit": "fill",
+        "effects": [{"type": "texture", "size": 5, "radius": 0.05}]});
+    let photo = node("photo", Some("f"), "image", [0.0, 0.0, 512.0, 16.0], look);
+    let mut host = Host::new(frame(vec![photo]));
+    // Stripes of 2 pixels, which are half a px wide.
+    let stripes = (0..2048 * 64).flat_map(|i| {
+        let v = if i % 4 < 2 { 0 } else { 255 };
+        [v, v, v, 255]
+    });
+    let stripes = pixmap_source(stripes.collect(), 2048, 64).unwrap();
+    host.resources.add_image("photo", stripes);
+    host.make(None, 9);
+    let drawn = pixels(&host, Affine::scale(2.0), EncodeOptions::default());
+    for x in 8..190 {
+        let red = at(&drawn, x, 16)[0];
+        assert!(if x % 2 == 0 { red < 40 } else { red > 215 }, "{x}: {red}");
+    }
+}
+
 /// Too small to be drawn itself, a node has the mean color of what it is painted with, a pattern that
 /// of the node it repeats, which may have a pattern too.
 #[test]

@@ -3,7 +3,7 @@
 use crate::resources::{pixmap_source, Image};
 use vello_common::paint::ImageSource;
 
-/// Longest side of an image inside a picture.
+/// Longest side of an image inside a picture on a board, which has its other pixels on the GPU alone.
 const COPY: u32 = 512;
 
 /// The pixels of an image of premultiplied RGBA8 for pictures that show it
@@ -26,10 +26,11 @@ pub(crate) fn halves(image: &Image) -> Vec<Image> {
             return all;
         };
         let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-        let most = (width.max(height) / 2).clamp(1, COPY);
-        let half = shrunk(pixmap.data_as_u8_slice(), width, height, most);
-        let Some(Ok(half)) = half.map(|(rgba, width, height)| pixmap_source(rgba, width, height))
-        else {
+        if width.max(height) == 1 {
+            return all;
+        }
+        let (rgba, width, height) = half(pixmap.data_as_u8_slice(), width, height);
+        let Ok(half) = pixmap_source(rgba, width, height) else {
             return all;
         };
         all.push(half.stretched(image.width, image.height));
