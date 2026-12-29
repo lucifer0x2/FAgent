@@ -1,9 +1,9 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
-use super::fill::solid;
+use super::paint::solid;
 use super::stroke::{dash_or_solid, valid_dash};
-use super::{Gradient, Paint};
+use super::{BlendMode, Fill, MAX_TEXT_SHADOWS, Paint, Shadow};
 use fagent_vector::{ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -39,10 +39,11 @@ pub enum StrokeJoin {
 }
 
 /// Centered on the path; `width` and `dash` are in view box units, the miter limit is 4.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorStroke {
-    pub color: String,
+    /// Any paint of a box, placed in the node's bounds as its fill is.
+    pub color: Paint,
     #[serde(default = "one")]
     pub width: f32,
     #[serde(default)]
@@ -61,12 +62,24 @@ fn one() -> f32 {
     1.0
 }
 
+impl VectorStroke {
+    fn whole(&self) -> VectorStrokePatch {
+        VectorStrokePatch {
+            color: Some(self.color.clone()),
+            width: Some(self.width),
+            cap: Some(self.cap),
+            join: Some(self.join),
+            dash: Some(self.dash),
+        }
+    }
+}
+
 /// Some keys of a [`VectorStroke`], for merging over another one.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VectorStrokePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
+    pub color: Option<Paint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,10 +117,22 @@ impl VectorStrokePatch {
             dash: self.dash.unwrap_or(under.and_then(|s| s.dash)),
         })
     }
+
+    /// What is wrong with it. A color of a `part` is solid.
+    fn is_valid(&self, part: bool) -> bool {
+        let color = match &self.color {
+            None => true,
+            Some(Paint::Solid(color)) => solid(color),
+            Some(paint) => !part && paint.check().is_ok(),
+        };
+        color
+            && (self.width).is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
+            && self.dash.flatten().is_none_or(valid_dash)
+    }
 }
 
 /// The `stroke` of an entry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PartStroke {
     None(NoStroke),
@@ -122,7 +147,7 @@ pub enum NoStroke {
 }
 
 /// One entry of a path.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorPart {
     /// SVG path data, as written.
@@ -155,11 +180,17 @@ pub enum PathProp {
 pub struct SceneVector {
     /// `[x, y, width, height]`, shown whole and centered in the bounds.
     pub view_box: [f32; 4],
-    /// Of all parts without their own. A gradient spans the bounds.
+    /// Of all parts without their own: any paint of a box, placed in the bounds as in that box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Paint>,
+    /// Painted over `fill` in the same parts, in order. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_fills: Vec<Fill>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VectorStroke>,
+    /// Of all it paints, taken as one shape; in scene px, the first on top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shadow: Vec<Shadow>,
     /// Bottom first.
     pub parts: Vec<VectorPart>,
 }
@@ -168,18 +199,21 @@ pub struct SceneVector {
 #[derive(Clone, Copy, Debug)]
 pub enum VectorFill<'a> {
     Solid(&'a str),
-    /// Over the node's bounds.
-    Gradient(&'a Gradient),
+    /// The vector's, which is no solid, in the node's bounds.
+    Paint(&'a Paint),
 }
 
-/// A part with the paint it gets from its vector: the fill, then the stroke over it.
+/// A part with the paint it gets from its vector: the fills, then the stroke over them.
 #[derive(Clone, Debug)]
 pub struct PaintedPart<'a> {
     pub d: &'a str,
     pub fill_rule: FillRule,
     pub fill: Option<VectorFill<'a>>,
+    /// Over it, bottom first: the vector's, where the part has no fill of its own.
+    pub extra_fills: &'a [Fill],
+    /// Its paint is the vector's, in the node's bounds, when it is no solid.
     pub stroke: Option<VectorStroke>,
-    /// Of both paints.
+    /// Of all of them.
     pub opacity: f32,
 }
 
@@ -192,6 +226,10 @@ impl SceneVector {
             d: &part.d,
             fill_rule: part.fill_rule.unwrap_or_default(),
             fill: self.fill_of(part),
+            extra_fills: match part.fill {
+                None => &self.extra_fills,
+                Some(_) => &[],
+            },
             stroke: match &part.stroke {
                 None => self.stroke.clone(),
                 Some(PartStroke::None(_)) => None,
@@ -202,12 +240,18 @@ impl SceneVector {
         })
     }
 
+    /// Its own fills, bottom first.
+    pub fn fills(&self) -> impl Iterator<Item = (&Paint, BlendMode)> {
+        let bottom = self.fill.iter().map(|paint| (paint, BlendMode::Normal));
+        bottom.chain(self.extra_fills.iter().map(Fill::as_ref))
+    }
+
     fn fill_of<'a>(&'a self, part: &'a VectorPart) -> Option<VectorFill<'a>> {
         let color = |color: &'a str| (color != NONE).then_some(VectorFill::Solid(color));
         match (&part.fill, &self.fill) {
             (Some(own), _) => color(own),
             (None, Some(Paint::Solid(all))) => color(all),
-            (None, Some(Paint::Gradient(all))) => Some(VectorFill::Gradient(all)),
+            (None, Some(all)) => Some(VectorFill::Paint(all)),
             (None, None) if self.stroke.is_none() && part.stroke.is_none() => {
                 Some(VectorFill::Solid(DEFAULT_FILL))
             }
@@ -231,27 +275,26 @@ impl SceneVector {
         let good = match &self.fill {
             None => true,
             Some(Paint::Solid(color)) => named(color),
-            Some(gradient) => gradient.check(false).is_ok(),
+            Some(paint) => paint.check().is_ok(),
         };
-        if !good {
+        let mut others = self.extra_fills.iter();
+        if !good || !others.all(|fill| fill.paint.check().is_ok()) {
             return Err(FILL);
         }
-        let stroke = |color: Option<&String>, width: Option<f32>, dash: Option<[f32; 2]>| {
-            color.is_none_or(|color| solid(color))
-                && width.is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
-                && dash.is_none_or(valid_dash)
-        };
-        if let Some(all) = &self.stroke
-            && !stroke(Some(&all.color), Some(all.width), all.dash)
-        {
+        let resting = self.stroke.as_ref().map(VectorStroke::whole);
+        if !resting.is_none_or(|stroke| stroke.is_valid(false)) {
             return Err(STROKE);
+        }
+        let of_glyphs = Shadow::valid_on_outline;
+        if self.shadow.len() > MAX_TEXT_SHADOWS || !self.shadow.iter().all(of_glyphs) {
+            return Err("Invalid vector shadow");
         }
         for part in &self.parts {
             if part.fill.as_deref().is_some_and(|color| !named(color)) {
                 return Err(FILL);
             }
             if let Some(PartStroke::Patch(patch)) = &part.stroke
-                && !stroke(patch.color.as_ref(), patch.width, patch.dash.flatten())
+                && !patch.is_valid(true)
             {
                 return Err(STROKE);
             }

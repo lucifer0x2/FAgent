@@ -1,15 +1,37 @@
 use serde::{Deserialize, Serialize};
-mod fill;
+use std::borrow::Cow;
+mod adjust;
+mod blend;
+mod effects;
 mod layout;
+mod mask;
+mod paint;
 mod shadow;
 mod stroke;
 mod text;
+mod turn;
 mod vector;
-pub use fill::{Gradient, Paint, Radius};
+pub use adjust::{Adjust, Curves, STEPS as ADJUST_STEPS, image_key, image_of};
+pub use blend::BlendMode;
+pub use effects::{
+    Effect, Glass, MAX_BACKDROPS, MAX_BLUR, MAX_DEPTH, MAX_DITHER_COLORS, MAX_ROUGHNESS,
+    backdrops_beyond_limit, shown_effects, valid_effects,
+};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
-pub use shadow::Shadow;
-pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
+pub use mask::{IsMask, MaskKind, luminance};
+pub use paint::{
+    Fill, Fills, GRAIN, Gradient, ImagePaint, MAX_FILLS, MAX_GAP, MAX_MESH_POINTS,
+    MAX_NOISE_COLORS, MadePaint, MeshPoint, Paint, PaintFit, PatternOffset, Radius, Run, Stop,
+};
+pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
+pub use stroke::{
+    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
+};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
+pub use turn::{
+    Flip, MAX_COPIED_NODES, MAX_REPEATS, MAX_STEP, MAX_TURN, Repeat, RepeatProp, copied_nodes,
+    is_whole_turn, turned,
+};
 pub use vector::{
     FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
     VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
@@ -42,6 +64,18 @@ fn normal() -> String {
 }
 fn default_theme() -> String {
     "default".into()
+}
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn none_or_zero(v: &Option<f32>) -> bool {
+    v.is_none_or(|v| v == 0.0)
+}
+fn no_adjust(v: &Option<Adjust>) -> bool {
+    v.is_none_or(|v| v.is_nothing())
+}
+fn none_or_normal(v: &Option<BlendMode>) -> bool {
+    v.is_none_or(|v| v.is_normal())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -89,13 +123,34 @@ pub struct Props {
     pub max_lines: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_overflow: Option<String>,
-    pub fill: Option<Paint>,
+    pub fill: Option<Fills>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,
+    /// With every slider at 0 it is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "no_adjust")]
+    pub adjust: Option<Adjust>,
     pub opacity: Option<f32>,
     pub clip: Option<bool>,
     pub radius: Option<Sides<f32>>,
     pub shadow: Option<Vec<Shadow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<Effect>>,
+    /// `normal` is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_normal")]
+    pub blend_mode: Option<BlendMode>,
+    /// `"none"` is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "mask::no_mask")]
+    pub mask: Option<Paint>,
+    #[serde(default, skip_serializing_if = "IsMask::is_none")]
+    pub is_mask: Option<IsMask>,
+    /// Degrees clockwise. 0 is as good as none, and so are the others of a node that is as it was, also
+    /// for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_zero")]
+    pub rotate: Option<f32>,
+    #[serde(default, skip_serializing_if = "turn::no_flip")]
+    pub flip: Option<Flip>,
+    #[serde(default, skip_serializing_if = "RepeatProp::is_none")]
+    pub repeat: Option<RepeatProp>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeProp>,
@@ -165,8 +220,15 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoration: Option<SceneDecoration>,
     pub fill: Paint,
+    /// Fills painted over `fill`, in order (Vello, SVG and the HTML preview; Canvas2D draws `fill`
+    /// alone). Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_fills: Vec<Fill>,
     pub asset_id: Option<String>,
     pub fit: String,
+    /// What is done to the pixels of an image node (Vello, SVG and the HTML preview). Omitted when nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<Box<Adjust>>,
     pub opacity: f32,
     pub clip: bool,
     /// The author set `clip: true` (not the frame default). Diagnostics only: painting reads `clip`.
@@ -175,6 +237,34 @@ pub struct SceneNode {
     pub radius: Sides<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
+    /// Effects on the node and on what is behind it, as authored (Vello and the HTML preview; SVG
+    /// blurs and textures of the layer). Omitted when none shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
+    /// How the node, as one picture, is put on what its group has painted before it (Vello, SVG and the
+    /// HTML preview). Omitted when normal and on the root: there is nothing behind that.
+    #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
+    pub blend_mode: BlendMode,
+    /// The node with everything in it is seen through the alpha of this paint, in its box with the corners
+    /// that has, and not at all beside that (Vello, SVG and the HTML preview).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<Box<Paint>>,
+    /// The node is not drawn: its later siblings, up to the next mask, are one group seen through it
+    /// (Vello, SVG and the HTML preview). Omitted on the root, which has no siblings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_mask: Option<MaskKind>,
+    /// Degrees clockwise about the middle of the box, paint only: `bounds`, here and in everything below,
+    /// are those of the upright node ([`SceneNode::turn`]; Vello, SVG and the HTML preview). Omitted when 0
+    /// and on the root, which is never turned.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: f32,
+    /// Before that it is mirrored. Omitted like `rotate`.
+    #[serde(default, skip_serializing_if = "Flip::is_none")]
+    pub flip: Flip,
+    /// The node with everything in it is painted several times, under its `rotate`, `mask`, effects and
+    /// opacity (Vello, SVG and the HTML preview). Omitted when once and on the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Box<Repeat>>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,
@@ -182,6 +272,13 @@ pub struct SceneNode {
     /// renderers draw `stroke` alone). Never set without `stroke`; omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_strokes: Vec<SceneStroke>,
+    /// `stroke` of a text (Vello, SVG and the HTML preview; the Canvas2D painter leaves it out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke: Option<Box<TextStroke>>,
+    /// `shadow` of a text, first on top (Vello and the HTML preview). `shadow` itself is that of a
+    /// box to every renderer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_shadow: Vec<Shadow>,
     /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -191,6 +288,49 @@ pub struct SceneNode {
     pub vector: Option<Box<SceneVector>>,
 }
 impl SceneNode {
+    /// Every fill, bottom first: `fill`, then `extraFills`.
+    pub fn fills(&self) -> impl Iterator<Item = (&Paint, BlendMode)> {
+        let bottom = (&self.fill, BlendMode::Normal);
+        std::iter::once(bottom).chain(self.extra_fills.iter().map(Fill::as_ref))
+    }
+    /// That of an image node itself, by its [`image_key`].
+    pub fn image(&self) -> Option<Cow<'_, str>> {
+        let asset = self.asset_id.as_deref().filter(|_| self.kind == "image")?;
+        Some(image_key(asset, self.adjust.as_deref()))
+    }
+    /// The [`image_key`]s of all images it is painted with, its own included.
+    pub fn images(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let paints = self.paints().filter_map(|paint| match paint {
+            Paint::Image(image) => Some(image.key()),
+            _ => None,
+        });
+        self.image().into_iter().chain(paints)
+    }
+    /// Everything it is painted with: its fills, the paints of its vector, strokes and outline, and its
+    /// `mask`.
+    pub fn paints(&self) -> impl Iterator<Item = &Paint> {
+        let vector = self.vector.iter().flat_map(|vector| vector.fills());
+        let fills = self.fills().chain(vector).map(|(paint, _)| paint);
+        let lines = self
+            .vector
+            .iter()
+            .filter_map(|vector| vector.stroke.as_ref());
+        let lines = lines.map(|stroke| &stroke.color);
+        let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
+        let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
+        let own = fills.chain(lines).chain(strokes).chain(outline);
+        own.chain(self.mask.as_deref())
+    }
+    /// The assets whose images it paints with; that of an image node itself is `asset_id`.
+    pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
+        self.paints().filter_map(Paint::asset_id)
+    }
+    /// The shadows that follow what a text or a vector paints, first on top. `shadow` has those of
+    /// boxes.
+    pub fn cast_shadows(&self) -> &[Shadow] {
+        let of_vector = self.vector.as_deref().map(|vector| &vector.shadow);
+        of_vector.unwrap_or(&self.text_shadow)
+    }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {
         self.stroke.iter().chain(&self.extra_strokes)
