@@ -191,6 +191,11 @@ impl WebGpu {
         ImageSource::external_texture(id, TextureRegion::Full, true)
     }
 
+    /// Frees the texture bound to `id`.
+    pub(crate) fn forget(&mut self, id: TextureId) {
+        self.bindings.remove(id);
+    }
+
     /// Renders `scene` into the canvas's current texture and submits it.
     pub(crate) fn present(&mut self, scene: &vello_gpu::Scene) -> Result<(), String> {
         if self.lost() {

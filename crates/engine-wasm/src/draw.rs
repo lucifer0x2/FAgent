@@ -6,7 +6,8 @@ use crate::model::Model;
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect, Shape, Vec2};
 use fagent_paint_vello::vello_common::peniko::Color;
 use fagent_paint_vello::{
-    card, encode_prepared, CardShadow, EncodeOptions, Painter, Shadows, StandIn,
+    card, encode_prepared, CardShadow, EncodeOptions, Making, Painter, Resources, Shadows, Shelf,
+    StandIn,
 };
 use serde::Serialize;
 
@@ -215,11 +216,9 @@ fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
     }
 }
 
-/// Records every placed frame of `model` into `p`.
-pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
-    let camera = view.camera();
-    let device = view.device();
-    let options = view.options();
+/// Whether `frame` may draw something in `view`.
+fn is_shown(frame: &Frame, view: &View, paint: &Resources) -> bool {
+    let place = &frame.placement;
     let reach = match view.backdrop {
         Backdrop::Card => CARD_SHADOWS
             .iter()
@@ -227,6 +226,79 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
             .fold(0.0, f64::max),
         Backdrop::None | Backdrop::Sheet => 3.0 * BACKDROP_BLUR_SIGMA + 1.0,
     };
+    let sheet = Rect::new(0.0, 0.0, place.width, place.height);
+    let mut extent = sheet
+        .inflate(reach, reach)
+        .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
+    let scene = match view.whole_labels {
+        true => frame.prepared.extent_with_labels(&frame.scene.nodes, paint),
+        false => frame.prepared.extent(),
+    };
+    if let Some(scene) = scene {
+        extent = extent.union(scene);
+    }
+    let device = view.device();
+    let shown = at(frame, view).transform_rect_bbox(extent);
+    shown.x1 > device.x0 && shown.x0 < device.x1 && shown.y1 > device.y0 && shown.y0 < device.y1
+}
+
+/// From the pixels of `frame` to those of `view`.
+fn at(frame: &Frame, view: &View) -> Affine {
+    view.camera() * Affine::translate((frame.placement.x, frame.placement.y))
+}
+
+/// Bytes of pictures that frames out of view may keep.
+const PICTURES_KEPT: usize = 64 << 20;
+
+/// Makes the pictures that drawing `view` needs ([`Prepared::make`]), on the shelf of the backend
+/// that draws it. `more` is asked before each one. Where they show is in scene px of the board.
+///
+/// [`Prepared::make`]: fagent_paint_vello::Prepared::make
+pub fn make_pictures(
+    model: &mut Model,
+    view: &View,
+    shelf: &mut dyn Shelf,
+    more: &mut dyn FnMut() -> bool,
+) -> Making {
+    make_and_keep(model, view, shelf, more, PICTURES_KEPT)
+}
+
+/// [`make_pictures`] with `kept` in place of [`PICTURES_KEPT`].
+fn make_and_keep(
+    model: &mut Model,
+    view: &View,
+    shelf: &mut dyn Shelf,
+    more: &mut dyn FnMut() -> bool,
+    kept: usize,
+) -> Making {
+    let options = view.options();
+    let mut all = Making::default();
+    let (frames, paint) = model.frames_and_paint();
+    let frames = frames.into_iter().filter(|f| f.prepared.has_effects());
+    let frames: Vec<&Frame> = frames.collect();
+    for frame in &frames {
+        let seen = Some((at(frame, view), &options));
+        let making = frame
+            .prepared
+            .make(&frame.scene.nodes, paint, shelf, seen, more);
+        let place = Vec2::new(frame.placement.x, frame.placement.y);
+        all.shown.extend(making.shown.iter().map(|&r| r + place));
+        all.left |= making.left;
+        all.failed = all.failed.or(making.failed);
+    }
+    if !all.shown.is_empty() {
+        let bytes = |frame: &&Frame| frame.prepared.picture_bytes();
+        if frames.iter().map(bytes).sum::<usize>() > kept {
+            let hidden = frames.iter().filter(|frame| !is_shown(frame, view, paint));
+            hidden.for_each(|frame| frame.prepared.drop_pictures());
+        }
+    }
+    all
+}
+
+/// Records every placed frame of `model` into `p`.
+pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
+    let options = view.options();
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
         ..DrawStats::default()
@@ -234,28 +306,11 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
     let (frames, paint) = model.frames_and_paint();
     paint.start_picture();
     for frame in frames {
-        let place = &frame.placement;
-        let at = camera * Affine::translate((place.x, place.y));
-        let sheet = Rect::new(0.0, 0.0, place.width, place.height);
-        let mut extent = sheet
-            .inflate(reach, reach)
-            .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
-        let scene = match view.whole_labels {
-            true => frame.prepared.extent_with_labels(&frame.scene.nodes, paint),
-            false => frame.prepared.extent(),
-        };
-        if let Some(scene) = scene {
-            extent = extent.union(scene);
-        }
-        let shown = at.transform_rect_bbox(extent);
-        if shown.x1 <= device.x0
-            || shown.x0 >= device.x1
-            || shown.y1 <= device.y0
-            || shown.y0 >= device.y1
-        {
+        if !is_shown(frame, view, paint) {
             stats.culled_frames += 1;
             continue;
         }
+        let at = at(frame, view);
         stats.frames += 1;
         if view.backdrop != Backdrop::None {
             p.set_transform(at);
@@ -276,6 +331,8 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fagent_paint_vello::CpuShelf;
+    use serde_json::json;
 
     fn lod(px: f64, scale: f64) -> (f64, f64) {
         View {
@@ -295,6 +352,74 @@ mod tests {
         assert_eq!(lod(f64::INFINITY, 0.1), (0.0, 0.0));
         assert_eq!(lod(-4.0, 0.1), (0.0, 0.0));
         assert_eq!(lod(32.0, 0.0), (0.0, 0.0));
+    }
+
+    /// Two frames, the second 1000 px to the right, each with a bar at y = 40.
+    fn board() -> Model {
+        let mut model = Model::new();
+        let node = |id: &str, parent: Option<&str>, bounds: [f64; 4], fill: &str| {
+            let [x, y, width, height] = bounds;
+            json!({"id": id, "parentId": parent, "kind": "frame", "lines": [], "fontId": null,
+                "bounds": {"x": x, "y": y, "width": width, "height": height}, "fontSize": 16,
+                "lineHeight": 24, "assetId": null, "fit": "contain", "opacity": 1, "clip": true,
+                "radius": 0, "crop": null, "fill": fill})
+        };
+        let mut layout = Vec::new();
+        for (i, id) in ["a", "b"].into_iter().enumerate() {
+            let mut bar = node("bar", Some(id), [0.0, 40.0, 200.0, 30.0], "#ffffff40");
+            bar["effects"] = json!([{"type": "backdrop-blur", "radius": 6}]);
+            let scene = json!({
+                "schemaVersion": 1, "coordinateSpace": "frame-local",
+                "provenance": {"projectId": "p", "revision": 1, "frameId": id, "theme": "default",
+                    "viewport": {"width": 200, "height": 100}, "state": "default",
+                    "sceneVersion": "s", "rendererVersion": "r", "sourceSceneKey": "k",
+                    "fontManifestHash": "", "assetManifestHash": ""},
+                "nodes": [node(id, None, [0.0, 0.0, 200.0, 100.0], "#3d6bd9"), bar],
+                "fonts": [], "assets": [], "diagnostics": []
+            });
+            model.insert_scene(&scene.to_string()).unwrap();
+            model.commit(id);
+            layout.push(crate::Placement {
+                id: id.into(),
+                x: 1000.0 * i as f64,
+                y: 0.0,
+                width: 200.0,
+                height: 100.0,
+            });
+        }
+        model.set_layout(layout);
+        model
+    }
+
+    #[test]
+    fn pictures_are_made_where_the_board_is_looked_at() {
+        let mut model = board();
+        let at = |x: f64| View {
+            scale: 2.0,
+            tx: -2.0 * x,
+            width: 400.0,
+            height: 200.0,
+            ..View::default()
+        };
+        let mut make = |x: f64, kept: usize| {
+            let making = make_and_keep(&mut model, &at(x), &mut CpuShelf, &mut || true, kept);
+            let bytes = ["a", "b"].map(|id| model.frame(id).unwrap().prepared.picture_bytes() > 0);
+            (making.shown, bytes)
+        };
+        let bar = |x: f64| Rect::new(x, 40.0, x + 200.0, 70.0);
+        assert_eq!(make(1000.0, usize::MAX), (vec![bar(1000.0)], [false, true]));
+        assert_eq!(make(0.0, usize::MAX), (vec![bar(0.0)], [true, true]));
+        assert_eq!(make(1000.0, 0), (vec![], [true, true]), "nothing new came");
+        // Beyond what is kept, frames out of view lose theirs, and get them again.
+        let mut model = board();
+        let mut make = |x: f64| {
+            let making = make_and_keep(&mut model, &at(x), &mut CpuShelf, &mut || true, 0);
+            let bytes = ["a", "b"].map(|id| model.frame(id).unwrap().prepared.picture_bytes() > 0);
+            (making.shown, bytes)
+        };
+        assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
+        assert_eq!(make(1000.0), (vec![bar(1000.0)], [false, true]));
+        assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
     }
 
     #[test]

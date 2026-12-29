@@ -52,6 +52,21 @@ pub fn sound(id: &str) -> Value {
                 "padding":[4,8],"align":"center","justify":"between","wrap":true}})
         ),
         node("icon", Some("group"), "vector", vector()),
+        node(
+            "dial",
+            Some("card"),
+            "group",
+            json!({"width":60,"height":40,"rotate":-30,"flip":"x","layout":{"mode":"free"},
+                "repeat":{"type":"radial","count":5,"center":[0.5,2],"angle":20}})
+        ),
+        node(
+            "tick",
+            Some("dial"),
+            "frame",
+            json!({"x":4,"y":6,"width":12,"height":20,"fill":"#d62456","rotate":15,
+                "effects":[{"type":"blur","radius":1}],
+                "repeat":{"type":"linear","count":3,"offset":[{"tokenId":"round"},-2.5]}})
+        ),
         node("use", Some("group"), "instance", instance()),
         node(
             "filled",

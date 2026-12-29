@@ -59,13 +59,24 @@ impl From<&str> for Shown {
     }
 }
 
-/// A color, a gradient or a reference to one.
+/// A color, a gradient, an image or a reference to one. A paint of another kind is none of them,
+/// and its row shows what was written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paint {
     pub swatch: Option<Swatch>,
     pub shown: Shown,
     /// The alpha of one color, or the opacity of an entry of a path.
     pub opacity: Option<String>,
+}
+
+impl Paint {
+    pub fn none() -> Self {
+        Self {
+            swatch: None,
+            shown: "None".into(),
+            opacity: None,
+        }
+    }
 }
 
 pub type Rgba = [u8; 4];
@@ -142,14 +153,10 @@ impl Values<'_> {
     pub fn paint(&self, value: &Value) -> Option<Paint> {
         // Only a vector can say so.
         if value == "none" {
-            return Some(Paint {
-                swatch: None,
-                shown: "None".into(),
-                opacity: None,
-            });
+            return Some(Paint::none());
         }
-        if let Some(gradient) = self.gradient(value) {
-            return Some(gradient);
+        if let Some(paint) = self.typed(value) {
+            return Some(paint);
         }
         let name = match (reference(value, "tokenId"), reference(value, "styleId")) {
             (Some(id), _) => Some(self.registry.token(id).map_or(id, |token| &token.name)),
@@ -170,17 +177,17 @@ impl Values<'_> {
                 opacity: Some(alpha(color)),
             });
         };
-        // A style may be a gradient, which it shows under its own name.
+        // A style may be more than a color, which it shows under its own name.
         let style = reference(value, "styleId").and_then(|id| self.registry.style(id));
-        let gradient = style.and_then(|style| self.gradient(&style.value));
-        let (swatch, value, meaning) = match (color, gradient) {
+        let typed = style.and_then(|style| self.typed(&style.value));
+        let (swatch, value, meaning) = match (color, typed) {
             (Some(color), _) => {
                 let value = hex(color);
                 (Some(Swatch::Solid(color)), Some(value.clone()), Some(value))
             }
-            (None, Some(gradient)) => {
-                let Shown { value, note, .. } = gradient.shown;
-                (gradient.swatch, value, note)
+            (None, Some(paint)) => {
+                let Shown { value, note, .. } = paint.shown;
+                (paint.swatch, value, note)
             }
             (None, None) => (None, None, None),
         };
@@ -195,10 +202,97 @@ impl Values<'_> {
         })
     }
 
-    fn gradient(&self, value: &Value) -> Option<Paint> {
+    /// What says its `type`. Its blend mode is for the list that it is in.
+    fn typed(&self, value: &Value) -> Option<Paint> {
         let kind = value.get("type")?.as_str()?;
+        let mut own = value.as_object()?.clone();
+        own.remove("blendMode");
+        let opacity = own.remove("opacity").map(|opacity| self.percent(&opacity));
+        let own = Value::Object(own);
+        let paint = match kind {
+            "solid" => self.solid(&own),
+            "image" => self.image(&own),
+            "noise" | "pattern" | "mesh" => self.made(kind, &own),
+            kind => self.gradient(kind, &own),
+        }?;
+        Some(match opacity {
+            None => paint,
+            Some(opacity) => Paint {
+                opacity: Some(opacity?.copied().to_owned()),
+                ..paint
+            },
+        })
+    }
+
+    /// A color with an opacity beside it.
+    fn solid(&self, value: &Value) -> Option<Paint> {
+        only(value.as_object()?, &["type", "color"])?;
+        let color = value.get("color")?;
+        // No other paint, which could lead back to this one.
+        self.color(color)?;
+        self.paint(color)
+    }
+
+    /// The sliders of an image that are not in the middle, by name and in percent.
+    pub fn adjustments(&self, adjust: &Value) -> Option<Vec<(String, Shown)>> {
+        let known = [
+            "exposure",
+            "contrast",
+            "saturation",
+            "temperature",
+            "tint",
+            "highlights",
+            "shadows",
+        ];
+        let sliders = adjust.as_object()?;
+        only(sliders, &known)?;
+        let moved = known
+            .iter()
+            .filter_map(|key| Some((words(key), sliders.get(*key)?)));
+        let moved = moved.filter(|(_, value)| value.as_f64() != Some(0.0));
+        moved
+            .map(|(label, value)| Some((label, self.percent(value)?)))
+            .collect()
+    }
+
+    fn image(&self, value: &Value) -> Option<Paint> {
+        only(
+            value.as_object()?,
+            &["type", "assetId", "fit", "crop", "scale", "adjust"],
+        )?;
+        let asset = value.get("assetId")?.as_str()?;
+        let fit = value.get("fit").map_or(Some("cover"), Value::as_str)?;
+        let scale = value.get("scale").map(|scale| self.percent(scale));
+        let crop = value.get("crop").map(crop_sides);
+        let adjust = value.get("adjust").map(|adjust| self.adjustments(adjust));
+        let adjust = adjust.unwrap_or(Some(Vec::new()))?;
+        let whole = |spelled: fn(&Shown) -> String| {
+            let mut placed = fit.to_owned();
+            if let Some(scale) = &scale {
+                placed += &format!(" at {}", spelled(scale.as_ref()?));
+            }
+            if let Some(crop) = &crop {
+                placed += &format!(", part {}", crop.as_ref()?);
+            }
+            for (label, value) in &adjust {
+                placed += &format!(", {} {}", label.to_lowercase(), spelled(value));
+            }
+            Some(format!("Image, {placed}: {asset}"))
+        };
+        Some(Paint {
+            swatch: None,
+            shown: Shown {
+                text: "Image".into(),
+                value: Some(whole(|shown| shown.copied().to_owned())?),
+                note: Some(whole(Shown::spelled)?),
+            },
+            opacity: None,
+        })
+    }
+
+    fn gradient(&self, kind: &str, value: &Value) -> Option<Paint> {
         let stops = value.get("stops")?.as_array()?;
-        let known = ["type", "stops", "angle", "center", "radius"];
+        let known = ["type", "stops", "angle", "from", "to", "center", "radius"];
         only(value.as_object()?, &known)?;
         let mut colors = Vec::with_capacity(stops.len());
         let (mut values, mut notes) = (Vec::new(), Vec::new());
@@ -248,8 +342,15 @@ impl Values<'_> {
     }
 }
 
-/// Where a gradient runs, as far as it says so: ` 90°`, ` 120 × 80 px at 30% 20%`. `None` when it
-/// says so in a way that is not known here.
+/// `x, y, width, height` of a part of an image, in percent of it.
+fn crop_sides(crop: &Value) -> Option<String> {
+    let side = |key: &str| Some(format!("{}%", percents(crop.get(key)?.as_f64()?)));
+    let sides = [side("x")?, side("y")?, side("width")?, side("height")?];
+    Some(sides.join(", "))
+}
+
+/// Where a gradient runs, as far as it says so: ` 90°`, ` 120 × 80 px at 30% 20%`,
+/// ` from 0% 0% to 100% 50%`. `None` when it says so in a way that is not known here.
 fn gradient_shape(value: &Value) -> Option<String> {
     let pair = |value: &Value| match value.as_array()?.as_slice() {
         [x, y] => Some((x.as_f64()?, y.as_f64()?)),
@@ -266,9 +367,11 @@ fn gradient_shape(value: &Value) -> Option<String> {
         };
     }
     // Parts of the node's bounds.
-    if let Some(center) = value.get("center") {
-        let (x, y) = pair(center)?;
-        shape += &format!(" at {}% {}%", percents(x), percents(y));
+    for (key, word) in [("from", "from"), ("to", "to"), ("center", "at")] {
+        if let Some(place) = value.get(key) {
+            let (x, y) = pair(place)?;
+            shape += &format!(" {word} {}% {}%", percents(x), percents(y));
+        }
     }
     Some(shape)
 }
@@ -295,7 +398,7 @@ pub fn rounded(value: f64, unit: &str) -> Shown {
 }
 
 /// A part of one as percents, without the digits that only the multiplication brings in.
-fn percents(share: f64) -> f64 {
+pub fn percents(share: f64) -> f64 {
     let percents = share * 100.0;
     format!("{percents:.9}").parse().unwrap_or(percents) + 0.0
 }
@@ -419,8 +522,60 @@ mod tests {
                 json!({"type":"radial","radius":[120,80.5]}),
                 "Radial gradient 120 × 80.5 px",
             ),
+            (
+                json!({"type":"linear","from":[0,0.25],"to":[1,1]}),
+                "Linear gradient from 0% 25% to 100% 100%",
+            ),
+            (
+                json!({"type":"conic","angle":45,"center":[0.5,0]}),
+                "Conic gradient 45° at 50% 0%",
+            ),
         ] {
             assert_eq!(copied(value), format!("{expected}: {stops}"));
+        }
+    }
+
+    #[test]
+    fn an_image_says_which_and_how_and_is_no_color() {
+        let document = fixture::document(json!({
+            "tokens":[{"id":"t1","name":"Grain","type":"number","value":0.5}],
+            "styles":[{"id":"s1","name":"Photo","kind":"fill",
+                "value":{"type":"image","assetId":"a1","fit":"tile","scale":{"tokenId":"t1"}}}]
+        }));
+        let registry = Registry::new(document.view().metadata().clone());
+        let values = Values {
+            registry: &registry,
+            theme: "default",
+        };
+        let crop = json!({"x":0,"y":0.25,"width":0.5,"height":0.75});
+        let paint = values
+            .paint(&json!({"type":"image","assetId":"a1","crop":crop}))
+            .unwrap();
+        assert_eq!((&*paint.shown.text, &paint.swatch), ("Image", &None));
+        assert_eq!(
+            paint.shown.copied(),
+            "Image, cover, part 0%, 25%, 50%, 75%: a1"
+        );
+        let paint = values.paint(&json!({"styleId":"s1"})).unwrap();
+        assert_eq!((&*paint.shown.text, &paint.opacity), ("Photo", &None));
+        assert_eq!(paint.shown.copied(), "Image, tile at 50%: a1");
+        assert_eq!(
+            paint.shown.note.unwrap(),
+            "Photo = Image, tile at Grain (50%): a1"
+        );
+        let adjust = json!({"tint":{"tokenId":"t1"},"exposure":-0.25,"contrast":0});
+        let paint = values.paint(&json!({"type":"image","assetId":"a1","adjust":adjust}));
+        assert_eq!(
+            paint.unwrap().shown.note.unwrap(),
+            "Image, cover, exposure -25%, tint Grain (50%): a1"
+        );
+        // What this version does not know is shown as it was written, not as a color.
+        for value in [
+            json!({"type":"plaid","color":"#fff"}),
+            json!({"type":"image"}),
+            json!({"type":"image","assetId":"a1","adjust":{"glow":1}}),
+        ] {
+            assert_eq!(values.paint(&value), None, "{value}");
         }
     }
 

@@ -38,6 +38,8 @@ const SHOTS: &[&str] = &[
     "component",
     "layers",
     "frames",
+    "effects",
+    "effects-turned",
     "vector",
     "vector-parts",
     "vector-component",
@@ -159,6 +161,9 @@ fn main() {
     }
     if SHOTS.iter().any(|n| n.starts_with("vector") && wanted(n)) {
         stories::icons(&dir.path().join("icons"), &wanted, &path);
+    }
+    if wanted("effects") || wanted("effects-turned") {
+        stories::effects(&dir.path().join("effects"), &wanted, &path);
     }
     if wanted("library-long") {
         stories::long_library(&dir.path().join("long"), path("library-long"));

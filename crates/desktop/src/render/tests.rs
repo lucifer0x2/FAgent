@@ -17,7 +17,7 @@ const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Tests end without it, as nothing, unless `FAGENT_REQUIRE_GPU` is set.
-pub(super) fn gpu() -> Option<Gpu> {
+pub(crate) fn gpu() -> Option<Gpu> {
     let gpu = Gpu::new(instance(), None);
     if std::env::var_os("FAGENT_REQUIRE_GPU").is_some() {
         return Some(gpu.expect("FAGENT_REQUIRE_GPU is set"));
@@ -127,7 +127,8 @@ impl<'a> Window<'a> {
         window.pixels()
     }
 
-    pub(super) fn draw(&mut self, tab: &mut Tab) {
+    /// Whether another one would show more.
+    pub(super) fn draw(&mut self, tab: &mut Tab) -> bool {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
@@ -135,7 +136,7 @@ impl<'a> Window<'a> {
             pixels_per_point: SCALE.into(),
             collapse_below_px: self.collapse,
         };
-        self.painter.draw_board(self.gpu, tab, view);
+        self.painter.draw_board(self.gpu, tab, view)
     }
 
     /// What the window shows, as RGBA rows.

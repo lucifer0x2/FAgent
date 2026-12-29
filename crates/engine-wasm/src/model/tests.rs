@@ -349,6 +349,7 @@ mod lod;
 mod lod_bands;
 mod records;
 mod shared;
+mod turns;
 
 #[test]
 fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {
@@ -380,4 +381,28 @@ fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {
         .is_none());
     assert_eq!(hit(&model, 10.0, 10.0, 3), pair("frame", "card"));
     assert_eq!(hit(&model, 30.0, 30.0, 3), pair("frame", "card"));
+}
+
+/// One image in two looks is two images for whoever loads them, of one asset.
+#[test]
+fn adjusted_images_are_images_of_their_own() {
+    let mut snapshot = snapshot(1, "Hello");
+    snapshot["assets"] = json!([{"id":"photo","contentHash":"abc","mediaType":"image/png",
+        "byteSize":1,"relativeKey":"k","status":"ready"}]);
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["id"] != "text");
+    let image = |adjust: Value| {
+        json!({"id":format!("image{}", adjust["tint"]),"parentId":"frame","sortKey":5,"kind":"image",
+            "props":{"width":50,"height":50,"assetId":"photo","adjust":adjust}})
+    };
+    nodes.push(image(json!({"tint":0.5})));
+    nodes.push(json!({"id":"box","parentId":"frame","sortKey":6,"kind":"rectangle",
+        "props":{"width":50,"height":50,"fill":{"type":"image","assetId":"photo","adjust":{"tint":0}}}}));
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    let summary = model.compute(1, "frame", 200.0, 100.0, "d").unwrap();
+    let images: Vec<_> = summary.assets.iter().map(|a| (&*a.id, &*a.hash)).collect();
+    let tinted = "photo?0,0,0,0,0.5,0,0";
+    assert_eq!(images, [("photo", "abc"), (tinted, "abc")]);
+    assert!(model.draws_image(tinted) && !model.draws_image("photo?0,0,0,0,0.25,0,0"));
 }

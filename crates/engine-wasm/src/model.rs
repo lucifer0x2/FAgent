@@ -282,10 +282,10 @@ impl Model {
         Ok(())
     }
 
-    /// Image ids the staged frame `frame_id` draws, with their content hashes.
+    /// The images the staged frame `frame_id` draws ([`crate::AssetRef::id`]), with their content hashes.
     pub fn staged_assets(&self, frame_id: &str) -> Vec<(String, String)> {
         self.staged.get(frame_id).map_or_else(Vec::new, |f| {
-            f.scene
+            f.summary
                 .assets
                 .iter()
                 .map(|a| (a.id.clone(), a.hash.clone()))
@@ -374,7 +374,21 @@ impl Model {
         })
     }
 
-    /// Records the decoded image (premultiplied RGBA8) the painter reads by asset id.
+    /// The images whose pixels the effects of a frame, shown or not yet, need on the CPU
+    /// ([`Resources::add_copy`]) and do not have.
+    pub fn copies_wanted(&self) -> impl Iterator<Item = &str> {
+        let frames = self.staged.values().chain(self.frames.values());
+        let images = frames.flat_map(Frame::copied_images).map(String::as_str);
+        images.filter(|id| !self.paint.has_copy(id))
+    }
+
+    /// Whether a frame, shown or not yet, draws image `id`.
+    pub fn draws_image(&self, id: &str) -> bool {
+        let mut frames = self.staged.values().chain(self.frames.values());
+        frames.any(|frame| frame.summary.assets.iter().any(|image| image.id == id))
+    }
+
+    /// Records the decoded image (premultiplied RGBA8) the painter reads by [`crate::AssetRef::id`].
     pub fn add_image(&mut self, id: &str, image: Image) {
         self.paint.add_image(id, image);
     }

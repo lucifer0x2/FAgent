@@ -2,14 +2,15 @@
 //! into an offscreen `Rgba8Unorm` texture on the shared device, whole or a part at a time. The
 //! window shows the same texture (`picture`), so nothing is copied through the CPU.
 use super::sheet::CELL;
-use fagent_engine_wasm::{draw, Model, View};
+use fagent_engine_wasm::{draw, make_pictures, Model, View};
 use fagent_paint_vello::vello_common::{
     geometry::RectU16,
     paint::{ImageSource, TextureRegion},
     peniko::color::AlphaColor,
     TextureId,
 };
-use fagent_paint_vello::{GpuPainter, GpuText, Image};
+use fagent_paint_vello::{shelf_id, Bin, GpuPainter, GpuText, Image, Keep, Making, Shelf};
+use std::sync::Arc;
 use vello_gpu::{IntermediateTextureError, RenderError};
 
 /// Vello writes sRGB-encoded premultiplied values: a non-sRGB format, like the window's.
@@ -26,6 +27,9 @@ pub struct VelloTarget {
     /// they hide is not computed.
     pub(super) depth: Option<wgpu::TextureView>,
     next_texture: u64,
+    /// Of the pictures that effects need ([`Shelf`]).
+    shelf: u64,
+    bin: Arc<Bin>,
     /// Bytes of layer textures that the scenes of this frame needed, the most of them.
     layers_needed: u64,
     /// Frames since the last one that needed the layer textures there are.
@@ -35,6 +39,8 @@ pub struct VelloTarget {
     /// How often a view was divided.
     #[cfg(test)]
     pub(super) divided: usize,
+    #[cfg(test)]
+    freed: usize,
 }
 
 /// Minimum side of `vello_gpu`'s intermediate layer textures (its default is 512, which
@@ -106,11 +112,15 @@ impl VelloTarget {
             view: None,
             depth: None,
             next_texture: 1,
+            shelf: shelf_id(),
+            bin: Arc::default(),
             layers_needed: 0,
             unneeded: 0,
             coverage_max: COVERAGE_MAX,
             #[cfg(test)]
             divided: 0,
+            #[cfg(test)]
+            freed: 0,
         };
         target.set_strip_threads(super::threads::count());
         target
@@ -172,10 +182,52 @@ impl VelloTarget {
         self.bindings.remove(id);
     }
 
+    /// Releases every image and picture; how many there were.
+    #[cfg(test)]
+    pub fn drain_images(&mut self) -> usize {
+        let ids = (1..self.next_texture).map(TextureId);
+        ids.filter(|&id| self.bindings.remove(id).is_some()).count()
+    }
+
+    /// Pictures that were freed so far.
+    #[cfg(test)]
+    pub fn freed(&self) -> usize {
+        self.freed
+    }
+
     /// Releases the image; whether it was there.
     #[cfg(test)]
     pub fn take_image(&mut self, id: TextureId) -> bool {
         self.bindings.remove(id).is_some()
+    }
+
+    /// Makes the pictures that drawing `view` needs ([`make_pictures`]).
+    pub fn make_pictures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: &mut Model,
+        view: &View,
+        more: &mut dyn FnMut() -> bool,
+    ) -> Making {
+        self.empty_bin();
+        let mut shelf = OnGpu {
+            target: self,
+            device,
+            queue,
+        };
+        make_pictures(model, view, &mut shelf, more)
+    }
+
+    /// Frees the pictures that nothing draws any more.
+    pub fn empty_bin(&mut self) {
+        for id in self.bin.take() {
+            self.release_image(id);
+            #[cfg(test)]
+            {
+                self.freed += 1;
+            }
+        }
     }
 
     /// Size of the current target texture in device px.
@@ -387,5 +439,24 @@ impl VelloTarget {
         let (_, needed) = self.renderer.layer_memory();
         self.layers_needed = self.layers_needed.max(needed);
         Ok(())
+    }
+}
+
+/// The board's textures as a place for pictures.
+struct OnGpu<'a> {
+    target: &'a mut VelloTarget,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+}
+
+impl Shelf for OnGpu<'_> {
+    fn id(&self) -> u64 {
+        self.target.shelf
+    }
+
+    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+        let target = &mut *self.target;
+        let (image, id) = target.upload_image(self.device, self.queue, &rgba, width, height);
+        Ok((image, target.bin.keep(id)))
     }
 }
