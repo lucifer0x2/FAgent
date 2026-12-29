@@ -22,7 +22,13 @@ use vello_common::TextureId;
 #[cfg(feature = "cpu")]
 mod drawn;
 #[cfg(feature = "cpu")]
+mod glass;
+#[cfg(feature = "cpu")]
+mod growing;
+#[cfg(feature = "cpu")]
 mod make;
+#[cfg(feature = "cpu")]
+mod sampled;
 #[cfg(feature = "cpu")]
 mod screen;
 #[cfg(feature = "cpu")]

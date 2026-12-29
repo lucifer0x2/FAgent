@@ -14,6 +14,8 @@ fn project() -> Snapshot {
     snapshot.tokens.push(serde_json::from_value(token).unwrap());
     let ink = json!({"id":"ink","name":"ink","type":"color","value":"#111827"});
     snapshot.tokens.push(serde_json::from_value(ink).unwrap());
+    let half = json!({"id":"half","name":"half","type":"number","value":0.5});
+    snapshot.tokens.push(serde_json::from_value(half).unwrap());
     let sized = json!({"width":100,"height":80});
     let icon = json!({"component":{"name":"Icon"},"path":"M4 12h16"});
     snapshot.nodes.extend([
@@ -153,6 +155,29 @@ fn every_layer_takes_a_blur_and_every_box_a_backdrop() {
 }
 
 #[test]
+fn a_blur_grows_and_glass_takes_tokens() {
+    let growing = json!([{"type":"backdrop-blur","radius":[0, {"tokenId":"frost"}],"angle":{"tokenId":"half"}},
+        {"type":"blur","radius":[{"tokenId":"frost"}, 0]}]);
+    let glass = json!([{"type":"glass","radius":{"tokenId":"frost"},"depth":{"tokenId":"frost"},
+        "refraction":{"tokenId":"half"},"splay":0,"lightAngle":-45}]);
+    let snapshot = set("box", growing.clone()).unwrap();
+    assert_eq!(
+        resolved(&snapshot, "box"),
+        json!([{"type":"backdrop-blur","radius":[0, 32],"angle":0.5},
+            {"type":"blur","radius":[32, 0]}])
+    );
+    let authored = snapshot.nodes.iter().find(|n| n.id == "box").unwrap();
+    assert_eq!(authored.props["effects"], growing, "kept as written");
+    let snapshot = set("use", glass).unwrap();
+    assert_eq!(
+        resolved(&snapshot, "use"),
+        json!([{"type":"glass","radius":32,"depth":32,"refraction":0.5,"splay":0,
+            "lightAngle":-45}])
+    );
+    assert!(set("box", json!([{"type":"glass"}, blur(json!([0, 4]))])).is_ok());
+}
+
+#[test]
 fn mistakes_name_their_place_and_what_would_be_right() {
     let of = |id: &str, effects: Value| {
         let e = set(id, effects.clone()).err();
@@ -174,12 +199,70 @@ fn mistakes_name_their_place_and_what_would_be_right() {
         (json!([blur(json!(251))]), "effects[0].radius", "0..250"),
         (json!([blur(json!(-1))]), "effects[0].radius", "0..250"),
         (json!([blur(json!("8px"))]), "effects[0].radius", "0..250"),
-        // Its own package adds a blur that grows.
-        (json!([blur(json!([0, 8]))]), "effects[0].radius", "0..250"),
+        (
+            json!([blur(json!([0]))]),
+            "effects[0].radius",
+            "[start, end]",
+        ),
+        (
+            json!([blur(json!([0, 8, 4]))]),
+            "effects[0].radius",
+            "[start, end]",
+        ),
+        (
+            json!([blur(json!([0, 251]))]),
+            "effects[0].radius",
+            "0..250",
+        ),
+        (
+            json!([blur(json!([0, {"tokenId":"ink"}]))]),
+            "effects[0].radius[1]",
+            "type",
+        ),
+        (
+            json!([{"type":"blur","radius":[0, 4],"angle":400}]),
+            "effects[0].angle",
+            "-360..360",
+        ),
+        (
+            json!([{"type":"texture","size":4,"radius":[0, 4]}]),
+            "effects[0].radius",
+            "0..50",
+        ),
+        (
+            json!([{"type":"glass","radius":[0, 4]}]),
+            "effects[0].radius",
+            "0..250",
+        ),
+        (
+            json!([{"type":"glass","depth":201}]),
+            "effects[0].depth",
+            "0..200",
+        ),
+        (
+            json!([{"type":"glass","refraction":80}]),
+            "effects[0].refraction",
+            "0..1",
+        ),
+        (
+            json!([{"type":"glass","lightAngle":"top"}]),
+            "effects[0].lightAngle",
+            "-360..360",
+        ),
+        (
+            json!([{"type":"glass","frost":4}]),
+            "effects[0].frost",
+            "takes type, radius, refraction",
+        ),
+        (
+            json!([backdrop(json!(4)), {"type":"glass"}]),
+            "effects[1].type",
+            "not both",
+        ),
         (
             json!([blur(json!(2)), {"type":"backdrop-blur","radius":1,"sigma":2}]),
             "effects[1].sigma",
-            "takes type, radius",
+            "takes type, radius, angle",
         ),
         (
             json!([blur(json!(2)), blur(json!(3))]),
@@ -203,12 +286,14 @@ fn mistakes_name_their_place_and_what_would_be_right() {
     }
     // What has no box cannot show what is behind it.
     for (id, kind) in [("words", "text"), ("star", "vector"), ("sign", "vector")] {
-        let (at, said) = of(id, json!([backdrop(json!(4))]));
-        assert_eq!(at, "effects[0].type", "{id}");
-        assert!(
-            said.contains(&format!("put the {kind} in a frame")),
-            "{said}"
-        );
+        for effect in [backdrop(json!(4)), json!({"type":"glass"})] {
+            let (at, said) = of(id, json!([effect]));
+            assert_eq!(at, "effects[0].type", "{id}");
+            assert!(
+                said.contains(&format!("put the {kind} in a frame")),
+                "{said}"
+            );
+        }
     }
     let error = commit(&[merge("home", json!({"effects":[blur(json!(4))]}))])
         .err()
@@ -332,7 +417,24 @@ fn effects_are_in_a_scene_only_when_they_show() {
     };
     let shown = with(json!([backdrop(json!(0)), blur(json!(3))]));
     assert_eq!(shown["effects"], json!([blur(json!(3.0))]));
-    for nothing in [json!([]), json!([blur(json!(0))])] {
+    // As much at both ends is one blur.
+    let even = with(json!([{"type":"blur","radius":[3, 3],"angle":45}]));
+    assert_eq!(even["effects"], shown["effects"]);
+    // What is not written is in the scene, so that no reader has to know it.
+    let growing = with(json!([blur(json!([3, 0])), {"type":"glass","depth":8}]));
+    assert_eq!(
+        growing["effects"],
+        json!([{"type":"blur","radius":[3.0, 0.0],"angle":180.0},
+            {"type":"glass","radius":3.0,"refraction":0.8_f32,"depth":8.0,"dispersion":0.3_f32,
+                "lightIntensity":0.8_f32,"lightAngle":-45.0,"splay":0.2_f32}])
+    );
+    let flat = json!({"type":"glass","radius":0,"refraction":0,"lightIntensity":0});
+    for nothing in [
+        json!([]),
+        json!([blur(json!(0))]),
+        json!([blur(json!([0, 0]))]),
+        json!([flat]),
+    ] {
         assert!(with(nothing).get("effects").is_none());
     }
 }

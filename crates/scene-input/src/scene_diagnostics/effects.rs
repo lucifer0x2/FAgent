@@ -5,7 +5,7 @@ use fagent_layout::MAX_BACKDROPS;
 use serde_json::{json, Value};
 
 /// The effect types about what is behind a node.
-const BACKDROPS: &[&str] = &["backdrop-blur"];
+const BACKDROPS: &[&str] = &["backdrop-blur", "glass"];
 
 /// Adds what [`backdrops`] and [`patterns`] find.
 pub fn report_effects(scene: &mut Value) {
@@ -111,6 +111,7 @@ mod tests {
             (&json!("EFFECT_LIMIT"), &json!(2))
         );
         assert_eq!(found["nodeIds"], json!(["n33", "n34"]));
+        assert_eq!(scene(35, "glass")[1]["count"], json!(2));
         assert_eq!(
             scene(80, "backdrop-blur")[1]["nodeIds"]
                 .as_array()

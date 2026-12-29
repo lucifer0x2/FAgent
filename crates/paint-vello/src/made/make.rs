@@ -1,14 +1,16 @@
 //! Drawing the pictures.
+use super::growing::{self, Ramp};
+use super::sampled::Sampled;
 use super::texture::Grid;
-use super::{brush, drawn, screen, shrink, texture, Level, Making, Picture, Shelf};
+use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf};
 use crate::cull;
-use crate::effects::{Cell, Item, Recipe, Step};
+use crate::effects::{bent, Cell, Growing, Item, Recipe, Step};
 use crate::encode::{EncodeOptions, Encoder};
 use crate::paint::FAINTEST;
 use crate::prepared::Prepared;
 use crate::resources::{pixmap_source, Resources};
 use crate::{color, geometry};
-use fagent_layout::{luminance, MadePaint, PatternOffset, SceneNode};
+use fagent_layout::{luminance, Glass, MadePaint, PatternOffset, SceneNode};
 use std::sync::Arc;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -129,7 +131,10 @@ impl Prepared {
         shelf: &mut dyn Shelf,
     ) -> Result<Vec<Level>, String> {
         let smallest = match &item.recipe {
-            Recipe::Steps(_) | Recipe::Luminance => SMALLEST,
+            Recipe::Steps(_)
+            | Recipe::GrowingBackdropBlur(_)
+            | Recipe::Glass(_)
+            | Recipe::Luminance => SMALLEST,
             Recipe::Tile(_) => 1,
             Recipe::Drawn(MadePaint::Noise { size, .. }) => drawn::noise_smallest((*size).into()),
             // Nothing in it is as small as a pixel.
@@ -197,26 +202,36 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
     ) -> Option<Drawn> {
-        match &item.recipe {
+        let mut drawn = match &item.recipe {
             Recipe::Blur(sigma) | Recipe::BackdropBlur(sigma) => {
-                self.blurred(nodes, resources, item, *sigma)
+                self.blurred(nodes, resources, item, item.display, *sigma)
             }
+            Recipe::GrowingBackdropBlur(growing) => self.growing(nodes, resources, item, growing),
+            Recipe::Glass(glass) => self.glass(nodes, resources, item, glass),
             Recipe::Steps(steps) => self.stepped(nodes, resources, item, steps),
             Recipe::Tile(cell) => Some(self.tile(nodes, resources, item, *cell)),
             Recipe::Luminance => self.luminance(nodes, resources, item),
             Recipe::Drawn(paint) => square(paint),
+        }?;
+        if item.filled {
+            let lookup = self.cached(item.node, &nodes[item.node]);
+            let fills = lookup.get().fills().filter_map(|fill| fill.solid);
+            fill(&mut drawn.0, fills);
         }
+        Some(drawn)
     }
 
-    /// Of the node, or of what is behind it.
+    /// `shown`, a part of the node or of what is behind it, with a standard deviation of `sigma`.
     fn blurred(
         &self,
         nodes: &[SceneNode],
         resources: &mut Resources,
         item: &Item,
+        shown: Rect,
         sigma: f64,
     ) -> Option<Drawn> {
-        let mut from = item.source();
+        let reach = Step::Blur(sigma).reach();
+        let mut from = shown.inflate(reach, reach);
         if !item.recipe.is_backdrop() {
             // Nothing is around the layer.
             from = from.intersect(self.painted(item.node));
@@ -225,9 +240,7 @@ impl Prepared {
         let from = Canvas::over(from, scale);
         resources.picture_begins(scale);
         // In pixels it is `FINENESS`, or less for the finest and the largest.
-        let pixels = (sigma * scale).max(1e-3);
-        let sharper = (1.0 - SPREAD / (pixels * pixels)).max(0.25).sqrt();
-        let blur = blur(sigma * sharper);
+        let blur = blur(sharper(sigma, SPREAD / (scale * scale)));
         let whole = !item.recipe.is_backdrop() || item.root.contains_rect(from.area);
         let rgba = if whole {
             self.layer(nodes, resources, &from, item, Some(blur))
@@ -237,13 +250,63 @@ impl Prepared {
             let sharp = self.layer(nodes, resources, &inside, item, None);
             from.filtered(sharp, &inside, Extend::Reflect, blur)?
         };
-        let (mut rgba, size, area) = from.cut(&rgba, item.display, 1)?;
-        if item.filled {
-            let lookup = self.cached(item.node, &nodes[item.node]);
-            let fills = lookup.get().fills().filter_map(|fill| fill.solid);
-            fill(&mut rgba, fills);
-        }
-        Some((rgba, size, area))
+        from.cut(&rgba, shown, 1)
+    }
+
+    /// Of what is behind the node. Where that is not blurred there is nothing: it is seen itself.
+    fn growing(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        item: &Item,
+        growing: &Growing,
+    ) -> Option<Drawn> {
+        let bounds = geometry::rect(&nodes[item.node].bounds);
+        let wanted = 2.0 * FINENESS / growing.finest().max(1e-3);
+        let scale = self.finest(item.display).min(wanted);
+        let canvas = Canvas::aligned(item.display, bounds.origin(), scale);
+        let ramp = Ramp::new(growing, bounds);
+        let blurred = &mut |sigma: f64, shown| {
+            let sigma = sharper(sigma, SPREAD / (scale * scale));
+            (sigma > 0.0).then(|| self.blurred(nodes, resources, item, shown, sigma))?
+        };
+        let rgba = growing::mixed(&canvas, &ramp, blurred);
+        canvas.cut(&rgba, item.display, WHOLE)
+    }
+
+    fn glass(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        item: &Item,
+        glass: &Glass,
+    ) -> Option<Drawn> {
+        let n = &nodes[item.node];
+        let bounds = geometry::rect(&n.bounds);
+        let scale = self.finest(item.display);
+        let canvas = Canvas::aligned(item.display, bounds.origin(), scale);
+        let [.., furthest] = bent(glass);
+        let seen = item.display.inflate(furthest, furthest);
+        let seen = seen.intersect(bounds).intersect(item.root);
+        let behind = if glass.radius > 0.0 {
+            self.blurred(nodes, resources, item, seen, glass.radius.into())
+        } else if glass.bends() {
+            let sharp = Canvas::fitting(seen, scale)?;
+            resources.picture_begins(scale);
+            let rgba = self.layer(nodes, resources, &sharp, item, None);
+            Some((rgba, sharp.pixels_of(), sharp.area))
+        } else {
+            None
+        };
+        let behind = behind.map(Sampled::new);
+        let rgba = glass::seen(
+            &canvas,
+            bounds,
+            geometry::corners(n),
+            glass,
+            behind.as_ref(),
+        );
+        canvas.cut(&rgba, item.display, WHOLE)
     }
 
     /// What `item` is made from, on `canvas` and through `blur`.
@@ -304,6 +367,13 @@ impl Prepared {
         for step in steps {
             rgba = match step {
                 Step::Blur(sigma) => canvas.filtered(rgba, &canvas, Extend::Pad, blur(*sigma))?,
+                Step::GrowingBlur(growing) => {
+                    let ramp = Ramp::new(growing, geometry::rect(&nodes[item.node].bounds));
+                    let mut halves = Halves::new(rgba, &canvas);
+                    growing::mixed(&canvas, &ramp, &mut |sigma, shown| {
+                        halves.blurred(sigma, shown)
+                    })
+                }
                 Step::Texture { size, radius } => {
                     texture::rough(&rgba, width, grid, *size, *radius)
                 }
@@ -436,6 +506,12 @@ fn fill(rgba: &mut [u8], colors: impl Iterator<Item = Color>) {
     }
 }
 
+/// The deviation of a blur that something else adds `spread` to, which is a variance.
+fn sharper(sigma: f64, spread: f64) -> f64 {
+    let variance = sigma * sigma;
+    (variance - spread).max(0.25 * variance).sqrt()
+}
+
 fn blur(sigma: f64) -> Filter {
     Filter::from_primitive(FilterPrimitive::gaussian_blur(sigma as f32, EdgeMode::None))
 }
@@ -449,10 +525,53 @@ fn scale(area: Rect, wanted: f64, largest: f64) -> f64 {
     wanted.min(FINEST).min(largest).min(longest)
 }
 
+/// Pixels, and smaller and smaller pictures of them for blurs that are wider and wider or the other way
+/// round.
+struct Halves(Vec<(Vec<u8>, Canvas)>);
+
+impl Halves {
+    fn new(rgba: Vec<u8>, canvas: &Canvas) -> Self {
+        Self(vec![(rgba, *canvas)])
+    }
+
+    /// `shown` with a standard deviation of `sigma`, or as it is.
+    fn blurred(&mut self, sigma: f64, shown: Rect) -> Option<Drawn> {
+        let mut i = 0;
+        while self.0[i].1.scale().0 * sigma >= 2.0 * FINENESS {
+            if i + 1 == self.0.len() {
+                let (rgba, canvas) = &self.0[i];
+                let (width, height) = canvas.pixels_of();
+                let (half, width, height) = shrink::half(rgba, width, height);
+                let size = (width as u16, height as u16);
+                let area = canvas.area;
+                self.0.push((half, Canvas { area, size }));
+            }
+            i += 1;
+        }
+        let (rgba, canvas) = &self.0[i];
+        if sigma <= 0.0 {
+            return canvas.cut(rgba, shown, 1);
+        }
+        let reach = Step::Blur(sigma).reach();
+        let (rgba, (width, height), area) = canvas.cut(rgba, shown.inflate(reach, reach), 1)?;
+        let part = Canvas {
+            area,
+            size: (width as u16, height as u16),
+        };
+        // Halving spreads a little as well, and the picture that this goes into is drawn as one too.
+        let pixel = canvas.scale().0.recip().powi(2);
+        let own = self.0[0].1.scale().0.recip().powi(2);
+        let spread = SPREAD * (pixel + own) + (pixel - own) / 12.0;
+        let rgba = part.filtered(rgba, &part, Extend::Pad, blur(sharper(sigma, spread)))?;
+        part.cut(&rgba, shown, 1)
+    }
+}
+
 /// What a picture is drawn on.
-struct Canvas {
+#[derive(Clone, Copy)]
+pub(super) struct Canvas {
     /// What it covers, scene px: whole pixels.
-    area: Rect,
+    pub area: Rect,
     size: (u16, u16),
 }
 
@@ -490,7 +609,7 @@ impl Canvas {
         whole.then_some(Self { area, size })
     }
 
-    fn scale(&self) -> (f64, f64) {
+    pub fn scale(&self) -> (f64, f64) {
         let (width, height) = self.size;
         (
             f64::from(width) / self.area.width(),
@@ -503,12 +622,17 @@ impl Canvas {
         Affine::scale_non_uniform(x, y) * Affine::translate(-self.area.origin().to_vec2())
     }
 
+    /// Its width and height, as those of a picture.
+    pub fn pixels_of(&self) -> (u32, u32) {
+        (self.size.0.into(), self.size.1.into())
+    }
+
     fn device(&self) -> Rect {
         Rect::new(0.0, 0.0, self.size.0.into(), self.size.1.into())
     }
 
     /// Its pixels, counted from `corner`.
-    fn grid(&self, corner: Point) -> Grid {
+    pub fn grid(&self, corner: Point) -> Grid {
         let (x, y) = self.scale();
         let from = self.area.origin() - corner;
         Grid {

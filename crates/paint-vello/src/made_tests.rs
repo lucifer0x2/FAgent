@@ -756,3 +756,62 @@ fn the_stand_in_of_a_made_paint_is_its_mean_color() {
         assert_eq!(color(scene.clone(), id), [0, 200, 0, 255], "{id}");
     }
 }
+
+/// As fine as pixels, with halves of themselves, and made again for an image that comes late.
+#[test]
+fn glass_and_blurs_that_grow_are_pictures_like_the_others() {
+    let pane = |effect: Value| {
+        let mut pane = bar("a", 60.0);
+        pane["effects"] = json!([effect]);
+        pane
+    };
+    for effect in [
+        json!({"type": "glass"}),
+        json!({"type": "glass", "radius": 0}),
+        json!({"type": "backdrop-blur", "radius": [0, 6]}),
+    ] {
+        let nodes = vec![photo("image", "behind", 40.0), pane(effect.clone())];
+        let mut host = Host::new(frame(nodes));
+        let wanted = host.prepared.copied_images(&host.scene.nodes);
+        assert_eq!(wanted, ["behind"], "{effect}");
+        assert_eq!(tops(&host.make(None, 9)), [60.0]);
+        // 200 × 40 px, and pixels around that where the frame goes on.
+        let puts = host.gpu.puts.clone();
+        assert!(
+            (400..=416).contains(&puts[0].0) && (80..=96).contains(&puts[0].1),
+            "{puts:?}"
+        );
+        assert!(
+            puts.windows(2).all(|two| two[0].0 / 2 == two[1].0),
+            "{puts:?}"
+        );
+        assert!(puts.last().unwrap().0 <= 8, "{puts:?}");
+
+        let before = picture(&host);
+        let red = pixmap_source([200, 0, 0, 255].repeat(16), 4, 4).unwrap();
+        host.resources.add_copy("behind", red);
+        assert_eq!(tops(&host.make(None, 9)), [60.0], "{effect}");
+        assert_eq!(host.gpu.bin.take().len(), puts.len(), "the old one is free");
+        assert!(picture(&host) != before, "{effect}");
+        assert!(host.make(None, 9).shown.is_empty());
+    }
+    // A large one is coarser, and a wide blur at both ends needs no more than its finer end.
+    let size = |effect: Value| {
+        let look = json!({"effects": [effect]});
+        let big = node("a", Some("f"), "frame", [0.0, 0.0, 3000.0, 2000.0], look);
+        let ground = node(
+            "f",
+            None,
+            "frame",
+            [0.0, 0.0, 3000.0, 2000.0],
+            json!({"fill": "#3d6bd9"}),
+        );
+        let mut host = Host::new(scene(vec![ground, big], 100.0, 100.0));
+        host.make(None, 9);
+        host.gpu.puts[0]
+    };
+    let (width, height) = size(json!({"type": "glass"}));
+    assert!(width * height <= 1_050_000, "{width} × {height}");
+    let (width, _) = size(json!({"type": "backdrop-blur", "radius": [60, 90]}));
+    assert!((300..=316).contains(&width), "{width}");
+}

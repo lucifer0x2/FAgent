@@ -16,15 +16,30 @@ pub struct EffectSpec {
 pub const EFFECTS: &[EffectSpec] = &[
     EffectSpec {
         kind: "blur",
-        keys: &["type", "radius"],
+        keys: &["type", "radius", "angle"],
         boxes: false,
-        value: "the layer with all in it, shadows too; `radius` 0..250",
+        value: "the layer with all in it, shadows too; `radius` 0..250, or `[start, end]`: it grows along `angle?` (180, down)",
     },
     EffectSpec {
         kind: "backdrop-blur",
-        keys: &["type", "radius"],
+        keys: &["type", "radius", "angle"],
         boxes: true,
-        value: "what is behind a box, seen through its translucent `fill` (`#ffffff99`); `radius` 0..250",
+        value: "what is behind a box, seen through its translucent `fill` (`#ffffff99`); keys as `blur`",
+    },
+    EffectSpec {
+        kind: "glass",
+        keys: &[
+            "type",
+            "radius",
+            "refraction",
+            "depth",
+            "dispersion",
+            "splay",
+            "lightIntensity",
+            "lightAngle",
+        ],
+        boxes: true,
+        value: "what is behind a box, through a pane with a round edge; all optional: `radius` 0..250 (frost, 3), `depth` 0..200 px the edge reaches in (20); 0..1: `refraction` how much that bends (0.8), `dispersion` into colors (0.3), `lightIntensity` (0.8), `splay` how far light spreads (0.2); `lightAngle` it comes from (-45, top left)",
     },
     EffectSpec {
         kind: "texture",

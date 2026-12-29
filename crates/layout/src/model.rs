@@ -19,8 +19,8 @@ pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
 };
 pub use effects::{
-    Effect, MAX_BACKDROPS, MAX_BLUR, MAX_DITHER_COLORS, MAX_ROUGHNESS, backdrops_beyond_limit,
-    shown_effects, valid_effects,
+    Effect, Glass, MAX_BACKDROPS, MAX_BLUR, MAX_DEPTH, MAX_DITHER_COLORS, MAX_ROUGHNESS,
+    backdrops_beyond_limit, shown_effects, valid_effects,
 };
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use mask::{IsMask, MaskKind, luminance};
