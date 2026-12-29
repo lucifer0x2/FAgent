@@ -648,6 +648,6 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
   In Chromium a click on any pixel of a turned node finds it, on WebGPU and `vello_cpu` (`npm --prefix web run test:engine-turns`). PNG, SVG file and preview: `web/tests/turns-smoke.mjs`.
 - **Without the new keys** 900 random designs, layered and `direct`, have the same pixels and counts as before, 1,500 others the same scene
   bytes and frame keys, and `paint_bench` the same nine pictures. Two builds in turns (M3 Pro,
-  load 8 to 12): a board of 7,250 nodes at Fit takes 6.65 and 6.69 ms, best of 210, its walk without paints 1.11 and 1.14; sheets are drawn within 1.3 % and 57 frames exported within 0.1 %.
+  load 8 to 12): a board of 7,250 nodes at Fit takes 6.65 and 6.69 ms, best of 210, its walk without paints 1.11 and 1.14; sheets are drawn and 57 frames exported in the same time to 1 %, medians of ten rounds.
 - **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,580,205 B, + 21.0 KB; raw 7,067,171 → 7,213,646 B. Scene module 773,939 → 778,491 B. `shape.md` 1,268 → 2,499 B of 4,000,
   `props.md` 8,813 of 9,000, `instances.md` 3,963 of 4,000, `tools/list` as before.
