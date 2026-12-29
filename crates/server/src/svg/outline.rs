@@ -10,6 +10,7 @@ use fagent_vector::{
     kurbo::{BezPath, PathEl, Point},
     scan, Budget, Op, Outline, ViewBox,
 };
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
 /// Numbers have so many steps along the longest side of what they are in.
@@ -147,14 +148,19 @@ impl Writer<'_> {
         })
     }
 
-    /// A mask that shows what is white in `content`, on black.
+    /// A mask that shows what is white in `content`, on black. Its ID is made of what is in it: in a page
+    /// with several files each has its own, and one that is there twice is the same.
     fn shape_mask(&mut self, out: &mut String, area: &str, content: &str) -> String {
-        self.clips += 1;
-        let id = format!("oc-mask-{}", self.clips);
-        let _ = write!(
-            out,
-            "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" {area}><rect {area}/>{content}</mask>"
-        );
+        let digest = Sha256::digest(format!("{area}>{content}"));
+        let id = digest[..8]
+            .iter()
+            .fold("oc-mask-".to_owned(), |id, byte| format!("{id}{byte:02x}"));
+        if self.masks.insert(id.clone()) {
+            let _ = write!(
+                out,
+                "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" {area}><rect {area}/>{content}</mask>"
+            );
+        }
         id
     }
 }

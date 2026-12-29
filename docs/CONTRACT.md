@@ -275,8 +275,9 @@ cover, `union` (what an entry without it does), `subtract`, `intersect` or `excl
 vector's `fill` paints the shape. The first entry takes only `union`. No entry has a `fill`, `stroke` or
 `opacity` then, and neither the vector nor a state of it a `stroke`: nothing here has the outline of the
 result, so the outline to stroke is a path without `op`. Where a fill rule covers the same, as for a hole
-in a disc, an SVG file has one path, else a `<mask>`; one with `exclude` uses `mix-blend-mode`. Where edges
-of two shapes lie on one another, antialiasing can leave a faint line.
+in a disc, an SVG file has one path, else a `<mask>`, whose ID is made of its content so that several files can be
+in one page; one with `exclude` uses `mix-blend-mode`. Where edges of two shapes lie on one another, antialiasing
+can leave a faint line.
 
 **`taper`** (Task 65) of a stroke is `[start, end]`, the shares 0..1 of `width` that it has where a subpath
 begins and where it ends, in a straight line by length between; not both 0. `cap` is for each end in its width,

@@ -6,16 +6,23 @@ use std::collections::HashMap;
 
 const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
 
-fn vector(own: Value) -> String {
-    let mut all = json!({"viewBox":[0,0,24,24]});
-    all.as_object_mut()
-        .unwrap()
-        .extend(own.as_object().unwrap().clone());
-    let node = json!({"id":"n","parentId":null,"kind":"vector","fill":"transparent","opacity":1,
-        "bounds":{"x":0,"y":0,"width":48,"height":48},"vector":all});
-    let scene = json!({"nodes":[node],"fonts":[]});
+fn file(nodes: Vec<Value>) -> String {
+    let scene = json!({"nodes":nodes,"fonts":[]});
     let markup = scene_to_svg(&scene, &HashMap::new(), false).unwrap().markup;
     roxmltree::Document::parse(&markup).unwrap();
+    markup
+}
+
+fn node(id: &str, parent: Option<&str>, vector: &Value) -> Value {
+    let mut all = json!({"viewBox":[0,0,24,24]});
+    let own = vector.as_object().unwrap().clone();
+    all.as_object_mut().unwrap().extend(own);
+    json!({"id":id,"parentId":parent,"kind":"vector","fill":"transparent","opacity":1,
+        "bounds":{"x":0,"y":0,"width":48,"height":48},"vector":all})
+}
+
+fn vector(own: Value) -> String {
+    let markup = file(vec![node("n", None, &own)]);
     let start = markup.find('>').unwrap() + 1;
     markup[start..markup.len() - "</svg>".len()].to_owned()
 }
@@ -67,6 +74,48 @@ fn any_other_shape_is_a_mask_over_its_paint() {
     let fills: Vec<_> = painted.map(|n| n.attribute("fill").unwrap()).collect();
     assert_eq!(fills.len(), 1, "{written}");
     assert!(fills[0].starts_with("url(#oc-"), "{written}");
+}
+
+/// Several files may be in one page, where the first element with an ID is the one that is meant.
+#[test]
+fn a_mask_is_named_after_what_is_in_it() {
+    let cut = |d: &str, op: &str| json!({"parts":[{"d":DISC},{"d":"M12 0h20v20h-20z","op":op},{"d":d,"op":"intersect"}],"fill":"#ff0000"});
+    let ids = |markup: &str| {
+        let doc = format!("<svg>{markup}</svg>");
+        let doc = roxmltree::Document::parse(&doc).unwrap();
+        let masks = doc.descendants().filter(|n| n.has_tag_name("mask"));
+        let ids = masks.map(|n| n.attribute("id").unwrap().to_owned());
+        ids.collect::<Vec<_>>()
+    };
+    let one = vector(cut("M0 6h24v9h-24z", "subtract"));
+    assert_eq!(one, vector(cut("M0 6h24v9h-24z", "subtract")));
+    let own = ids(&one);
+    assert_eq!(own.len(), 2);
+    assert!(own[0] != own[1] && own.iter().all(|id| id.starts_with("oc-mask-")));
+    let others = [
+        cut("M0 7h24v9h-24z", "subtract"),
+        cut("M0 6h24v9h-24z", "exclude"),
+    ];
+    for other in others {
+        let other = ids(&vector(other));
+        assert!(
+            other.iter().all(|id| !own.contains(id)),
+            "{own:?} {other:?}"
+        );
+    }
+    // The same icon twice in a file has its masks once.
+    let icon = cut("M0 6h24v9h-24z", "subtract");
+    let frame = json!({"id":"f","parentId":null,"kind":"frame","bounds":{"x":0,"y":0,"width":99,"height":48}});
+    let both = file(vec![
+        frame,
+        node("a", Some("f"), &icon),
+        node("b", Some("f"), &icon),
+    ]);
+    assert_eq!(ids(&both), own);
+    assert_eq!(
+        both.matches(&format!("mask=\"url(#{})\"", own[1])).count(),
+        2
+    );
 }
 
 #[test]
