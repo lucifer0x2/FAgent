@@ -197,6 +197,8 @@ fn a_paint_names_its_missing_image() {
     // That of a text style, and of a stroke.
     let (found, _) = missing(&[], &[failed(), style(&json!({"fill": image}))]);
     assert_eq!(found, at(1, "asset:nope").0);
+    let (found, _) = missing(&[], &[failed(), style(&json!(["#fff", image]))]);
+    assert_eq!(found, at(1, "asset:nope").0, "one of a list");
     let mut stroked = bad.clone();
     stroked["stroke"] = json!({"color": image});
     let ops = [failed(), rect("a1", "f1", stroked)];

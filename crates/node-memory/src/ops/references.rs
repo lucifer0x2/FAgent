@@ -26,8 +26,10 @@ pub(super) fn direct(store: &Store, op: &Operation) -> BTreeSet<String> {
         }
         Operation::UpsertStyle { style } => {
             let mut keys = reference_keys(&style.value);
-            // A fill style is a paint, a text style may have one.
-            let image = is_image(&style.value) || is_image(&style.value["fill"]);
+            // A fill style is a paint or a list of them, a text style may have one.
+            let mut listed = style.value.as_array().into_iter().flatten();
+            let one = is_image(&style.value) || is_image(&style.value["fill"]);
+            let image = one || listed.any(is_image);
             keys.retain(|key| match key.split_once(':') {
                 Some(("token" | "font", _)) => true,
                 Some(("asset", _)) => image,
