@@ -2,6 +2,7 @@
 //! and `+` for another project.
 use super::{press::pressed, PILL};
 use crate::{
+    scroll,
     tab::Tab,
     ui::{
         icons::Icon,
@@ -58,6 +59,7 @@ pub fn show(ui: &mut Ui, strip: Rect, shell: &Shell<'_>, actions: &mut Vec<Actio
         return;
     }
     let id = ui.scope_id().with("tab-strip");
+    scroll::mark(ui, strip, id);
     let mut memory: Memory = ui.data(|data| data.get_temp(id)).unwrap_or_default();
     let room = (strip.width() - TAIL).floor().max(CLOSE);
     let side = (room - 2.0 * PEEK).clamp(TAB_MIN, TAB).min(room);

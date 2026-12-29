@@ -1,6 +1,6 @@
 //! Drawing: the board through Vello into a texture (`board`), and the egui shell with that
 //! texture in it into any target view, on one device and queue.
-use crate::tab::Tab;
+use crate::{guard::Fault, tab::Tab};
 use fagent_paint_core::DecodedImage;
 use fagent_paint_vello::{vello_common::TextureId as ImageId, Image};
 
@@ -75,6 +75,7 @@ impl Painter {
     /// Draws what changed of `tab` in `view`. True when drawing it again would show more: some
     /// effects still need pictures that there was no time for. Frees the images it has no more.
     pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
+        tab.reach(Fault::Drawing);
         for image in tab.take_released() {
             self.release_image(image);
         }

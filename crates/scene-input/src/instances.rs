@@ -401,6 +401,6 @@ impl<L: Lookup> Expander<'_, L> {
     }
 }
 
-fn too_deep() -> StorageError {
+pub(crate) fn too_deep() -> StorageError {
     StorageError::validation("parentId", "Tree exceeds maximum depth 128")
 }

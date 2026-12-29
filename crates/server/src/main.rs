@@ -19,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         note_limits,
         export_retention,
         url_import,
+        validate_on_load,
     }) = startup::Startup::from_env()?
     else {
         println!("{}", startup::HELP);
@@ -66,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opened = storage
         .open()
         .map_err(|error| error as Box<dyn std::error::Error>)?;
+    opened.set_validate_on_load(validate_on_load);
     if let (StorageOptions::Postgres { .. }, Some(root)) = (&storage, opened.inbox_root()) {
         println!(
             "PostgreSQL file inputs: {}/<slug>/inbox (inboxDir in list_projects)",
@@ -79,6 +81,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("FAgent http://127.0.0.1:{actual} | MCP /mcp");
     }
     println!("URL import: {}", if url_import { "on" } else { "off" });
+    if validate_on_load {
+        println!("Validation of loaded projects: on");
+    }
     if let Some((listener, public)) = &public_listener {
         println!(
             "Public viewer {} | bound to {host}:{} | public projects only | live updates {}",

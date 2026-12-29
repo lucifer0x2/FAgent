@@ -111,7 +111,8 @@ impl<'a> ScopedSnapshot<'a> {
             false => selected.iter().copied(),
         });
         let dependencies = view.ordered(closure.iter().copied());
-        let expanded = self.expand_authored(scope_id(scope), &authored)?;
+        let limit = view.source.max_expanded();
+        let expanded = self.expand_authored(scope_id(scope), &authored, limit)?;
         let stats = ScopeStats {
             closure_nodes: closure.len(),
             expanded_nodes: expanded.len(),
@@ -129,10 +130,11 @@ impl<'a> ScopedSnapshot<'a> {
         &self,
         view: &'a ReadView,
         scope: ReadScope<'_>,
+        limit: usize,
     ) -> Result<(Vec<Node>, ScopeStats)> {
         let selected = view.select(scope)?;
         let authored = view.ordered(selected.iter().copied());
-        let expanded = self.expand_authored(scope_id(scope), &authored)?;
+        let expanded = self.expand_authored(scope_id(scope), &authored, limit)?;
         let stats = ScopeStats {
             closure_nodes: selected.len(),
             expanded_nodes: expanded.len(),

@@ -21,6 +21,7 @@ fn memory(ttl_secs: u64, budget: usize) -> (NodeMemory, Arc<ManualClock>) {
         budget_bytes: budget,
         expire_every: Duration::from_secs(60),
         limits: Limits::default(),
+        validate_on_load: false,
     };
     (NodeMemory::new(config, clock.clone()), clock)
 }
@@ -32,6 +33,24 @@ fn defaults_are_a_one_hour_ttl_and_a_two_gib_budget() {
     assert_eq!(config.budget_bytes, 2 << 30);
     assert_eq!(config.expire_every, Duration::from_secs(60));
     assert_eq!(config.limits, Limits::default());
+    assert!(!config.validate_on_load);
+}
+
+#[test]
+fn the_switch_of_the_validation_changes_while_the_engine_runs() {
+    let (memory, _) = memory(60, usize::MAX);
+    assert!(!memory.validates_on_load());
+    memory.set_validate_on_load(true);
+    assert!(memory.validates_on_load());
+    // The host runs it: a load itself never does.
+    memory.load(project("a")).unwrap();
+    assert_eq!(memory.stats().admissions, 0);
+    let config = MemoryConfig {
+        validate_on_load: true,
+        ..MemoryConfig::default()
+    };
+    let on = NodeMemory::new(config, Arc::new(ManualClock::default()));
+    assert!(on.validates_on_load());
 }
 
 #[test]

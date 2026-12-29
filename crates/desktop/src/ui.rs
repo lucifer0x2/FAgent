@@ -7,10 +7,13 @@
 use crate::{
     backend::Command,
     covers::Covers,
+    guard::Fault,
     lod::Preset,
     memory::Usage,
     recent::Opened,
+    scroll,
     service::{ApplyError, Status},
+    session::SavedTab,
     settings::{Draft, Settings},
     source::{ProjectRef, SourceError},
     tab::Tab,
@@ -46,6 +49,7 @@ pub const TITLE_BAR: f64 = layout::TOP_BAR as f64;
 pub use crate::source::{Export, ExportFormat};
 pub use library::Order;
 pub use memory::MemoryState;
+pub use notices::{Notice, Offer};
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -54,8 +58,17 @@ pub enum Action {
     Open(ProjectRef),
     /// `None` is the project library.
     Select(Option<usize>),
+    /// Open a tab as it was.
+    Reopen(SavedTab),
+    /// Offer this project, which is held back, no more.
+    Decline(String),
     Close(usize),
     Reload(usize),
+    /// Bring the tab of a project to the front, at a node.
+    Show {
+        project: String,
+        node: String,
+    },
     /// Take a project out of RAM; its tabs close.
     Unload(String),
     Send(Command),
@@ -124,9 +137,9 @@ pub struct UiState {
     pub covers: Covers,
     /// The settings page is in front while this is set.
     pub settings: Option<SettingsForm>,
-    /// One-line messages shown until dismissed.
-    pub notices: Vec<String>,
-    /// The last one was.
+    /// Messages shown until dismissed.
+    pub notices: Vec<Notice>,
+    /// When the last one went.
     dismissed: press::Change,
     pub tool: Tool,
     /// The window fills the screen, without title bar buttons.
@@ -186,10 +199,12 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 0.0, theme::BOARD);
         if shell.state.settings.is_some() {
+            scroll::mark(ui, rect, egui::Id::unique("settings page"));
             settings_page::show(ui, rect, &mut shell, actions);
             return None;
         }
         let Some(index) = shell.active.filter(|index| *index < shell.tabs.len()) else {
+            scroll::mark(ui, rect, egui::Id::unique("library page"));
             library::show(ui, rect, &mut shell, actions);
             return None;
         };
@@ -197,11 +212,12 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         canvas::show(ui, rect, &cards, index, &mut shell, actions);
         pages::show(ui, cards.pages, index, &mut shell, actions);
         layers::show(ui, cards.layers, &mut shell.tabs[index]);
+        shell.tabs[index].reach(Fault::Panels);
         inspector::show(ui, &cards, index, &mut shell, actions);
         controls::show(ui, &cards, rect, index, &mut shell, actions);
         Some(rect)
     });
-    notices::show(ui, page.response.rect, shell.state);
+    notices::show(ui, page.response.rect, shell.state, actions);
     memory::popover(ui, item.as_ref(), asked, &mut shell, actions);
     page.inner
 }

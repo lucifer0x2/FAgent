@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+/// Most nodes one frame draws, itself and hidden ones included.
+pub(crate) const MAX_FRAME_NODES: usize = 2048;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneOptions {
@@ -117,8 +120,8 @@ pub fn frame_input(
             crate::responsive::apply(props, applies.then_some(options.width));
         }
     }
-    if nodes.len() > 2048 {
-        return Err(invalid("Frame exceeds 2048 render nodes"));
+    if nodes.len() > MAX_FRAME_NODES {
+        return Err(too_many_nodes());
     }
     let fonts_used: HashSet<_> = nodes
         .iter()
@@ -185,6 +188,10 @@ pub fn asset_ids(value: &Value) -> HashSet<&str> {
 pub fn root_hugs_height(props: &Value, width: f64) -> bool {
     let sizing = json!({"height":props["height"],"layout":props["layout"]});
     serde_json::from_value(sizing).is_ok_and(|props| fagent_layout::root_hugs_height(&props, width))
+}
+
+pub(crate) fn too_many_nodes() -> StorageError {
+    invalid(&format!("Frame exceeds {MAX_FRAME_NODES} render nodes"))
 }
 
 fn invalid(message: &str) -> StorageError {

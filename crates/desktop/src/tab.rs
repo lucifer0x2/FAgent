@@ -5,6 +5,7 @@ use crate::{
     board::{
         fit_frame_board, Arrange, Board, Camera, Document, FrameSpec, Loader, Page, Pass, Resource,
     },
+    lately::Lately,
     layers::Layers,
     session::SavedTab,
 };
@@ -18,6 +19,7 @@ use std::{
     time::Instant,
 };
 
+mod broken;
 #[cfg(test)]
 pub(crate) mod fixture;
 #[cfg(test)]
@@ -31,6 +33,7 @@ mod order_tests;
 mod revision_tests;
 mod steering;
 
+use broken::Broken;
 pub use steering::LABEL_ROOM;
 use steering::{Grid, Steering};
 
@@ -66,6 +69,8 @@ pub struct Tab {
     pub placed: bool,
     /// The selected node; may be a virtual instance child.
     selection: Option<String>,
+    /// The node to go to once the newest revision is on the board.
+    sought: Option<String>,
     /// What the layers card shows of the page.
     pub layers: Layers,
     /// The inspector card is put away.
@@ -77,13 +82,18 @@ pub struct Tab {
     /// GPU images the model has no more.
     released: Vec<ImageId>,
     pub live: Live,
-    /// The latest revision could not be read.
+    /// The latest revision could not be read, or the project made the app panic.
     pub error: Option<String>,
+    broken: Option<Broken>,
+    /// Its panics since the user last tried it again.
+    panics: Lately,
     /// Grows whenever the board shows something else at the same camera: the pixels of the same
     /// `content` always fit together.
     pub content: u64,
     /// `compute` calls since the tab opened.
     pub computes: usize,
+    /// Its page was on screen once, complete, or what is in its way was.
+    pub was_shown: bool,
 }
 
 impl Tab {
@@ -102,6 +112,7 @@ impl Tab {
             camera: Camera::default(),
             placed: false,
             selection: None,
+            sought: None,
             layers: Layers::default(),
             inspector_hidden: false,
             steering: Steering::default(),
@@ -110,8 +121,11 @@ impl Tab {
             released: Vec::new(),
             live: Live::On,
             error: None,
+            broken: None,
+            panics: Lately::default(),
             content: 0,
             computes: 0,
+            was_shown: false,
         }
     }
 
@@ -177,8 +191,13 @@ impl Tab {
 
     /// A newer snapshot; [`Tab::run`] hands it to the engine when the tab is next drawn.
     pub fn receive(&mut self, document: Arc<Document>) {
+        let Some(document) = self.put_by(document) else {
+            return;
+        };
         self.incoming = Some(document);
         self.error = None;
+        // It may be a revision that repairs the project.
+        self.mend();
     }
 
     /// There is a newer revision that cannot be shown; the last one that can stays, or is shown
@@ -206,6 +225,9 @@ impl Tab {
             self.selection = None;
         }
         self.load_page();
+        if let Some(node) = self.sought.take() {
+            self.reveal(&node);
+        }
     }
 
     /// Whether the page on show has the node; `id` may be a virtual instance child.
@@ -240,6 +262,7 @@ impl Tab {
     }
 
     pub fn show_page(&mut self, page: &str) {
+        self.sought = None;
         if self.page == page {
             return;
         }
@@ -250,17 +273,43 @@ impl Tab {
         self.load_page();
     }
 
-    /// Asks for everything that failed again.
+    /// The user asks for everything that failed again.
     pub fn retry(&mut self) {
-        self.loader.retry_failed();
-        self.load_page();
+        self.panics = Lately::default();
+        self.mend();
+        self.guard(|tab| {
+            tab.loader.retry_failed();
+            tab.load_page();
+        });
     }
 
     /// The GPU's images are gone; they are fetched again when the tab is next drawn.
     pub fn forget_images(&mut self) {
-        self.loader.forget_images(&mut self.model);
+        self.guard(|tab| {
+            tab.loader.forget_images(&mut tab.model);
+            tab.load_page();
+        });
         self.released.clear();
-        self.load_page();
+    }
+
+    /// There is a revision of the project to show.
+    pub fn has_arrived(&self) -> bool {
+        self.document.is_some() || self.incoming.is_some()
+    }
+
+    /// Nothing has come of the project yet, and nobody has said why.
+    pub fn is_awaited(&self) -> bool {
+        let is_known = self.has_arrived() || self.error.is_some();
+        !is_known && !matches!(self.live, Live::Failed(_) | Live::Lost(_))
+    }
+
+    /// There is no more to come: the page is complete, or the board says why there is none. A
+    /// server that is away for now may still send it.
+    pub fn is_settled(&self) -> bool {
+        match self.has_arrived() {
+            true => !self.has_work() && self.remaining() == 0,
+            false => self.error.is_some() || matches!(self.live, Live::Lost(_)),
+        }
     }
 
     /// Work [`Tab::run`] can do now.
@@ -275,6 +324,10 @@ impl Tab {
 
     /// Computes frames until `deadline`; at least one step when there is work.
     pub fn run(&mut self, deadline: Instant) {
+        self.guard(|tab| tab.work(deadline));
+    }
+
+    fn work(&mut self, deadline: Instant) {
         self.accept();
         let pass = self.loader.run(&mut self.model, deadline);
         self.computes += pass.computed;
@@ -298,7 +351,7 @@ impl Tab {
         let back = self.live != Live::On && live == Live::On;
         self.live = live;
         if back && self.loader.retry_failed() {
-            self.load_page();
+            self.guard(Self::load_page);
         }
     }
 
@@ -307,19 +360,21 @@ impl Tab {
     }
 
     pub fn font(&mut self, font: Resource, bytes: Option<&[u8]>) {
-        // It may have failed for a closed tab of the project, whose answer came here.
-        if self.loader.font(&mut self.model, font, bytes) {
-            self.load_page();
-        }
+        self.guard(|tab| {
+            // It may have failed for a closed tab of the project, whose answer came here.
+            if tab.loader.font(&mut tab.model, font, bytes) {
+                tab.load_page();
+            }
+        });
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.loader.image(image, source);
+        self.guard(|tab| tab.loader.image(image, source));
     }
 
     /// The pixels that [`Tab::wants_copy`] asks for, before [`Tab::image`] of the same one.
     pub fn copy(&mut self, image: &Resource, copy: Image) {
-        self.loader.copy(image, copy);
+        self.guard(|tab| tab.loader.copy(image, copy));
     }
 
     /// Whether the GPU has `image` already and only its pixels are missing.
@@ -342,7 +397,20 @@ impl Tab {
     }
 
     pub fn select(&mut self, node: Option<String>) {
+        self.sought = None;
         self.selection = node;
+    }
+
+    /// [`Tab::reveal`] for a tab that was not in front, outside of a pass: what is not on the
+    /// board yet is revealed once it is, unless the user goes elsewhere first.
+    pub fn go_to(&mut self, id: &str) {
+        self.guard(|tab| {
+            if tab.incoming.is_some() || tab.document.is_none() {
+                tab.sought = Some(id.to_owned());
+            } else {
+                tab.reveal(id);
+            }
+        });
     }
 
     /// Selects a node on whichever page it is and moves the camera to it. An ID that is nowhere
@@ -380,6 +448,11 @@ impl Tab {
     /// Selects what is drawn at a canvas point: the topmost node, else the frame there, else
     /// nothing.
     pub fn select_at(&mut self, px: f64, py: f64) {
+        let hit = self.guard(|tab| tab.hit(px, py)).flatten();
+        self.select(hit);
+    }
+
+    fn hit(&self, px: f64, py: f64) -> Option<String> {
         let (x, y) = self.camera.scene(px, py);
         // Not `Model::hit_test`: it passes over frames that still show an earlier revision.
         let drawn = self.board.frames.iter().rev().find_map(|at| {
@@ -388,7 +461,7 @@ impl Tab {
         });
         // What an earlier revision had there may be gone.
         let node = drawn.filter(|node| self.has(node));
-        self.selection = node.or_else(|| self.frame_at(px, py)).map(str::to_owned);
+        node.or_else(|| self.frame_at(px, py)).map(str::to_owned)
     }
 
     /// The root frame at a canvas point.
@@ -403,27 +476,37 @@ impl Tab {
     /// Computed geometry of the selected node, frame-local, once its frame is shown.
     pub fn selected_bounds(&self) -> Option<NodeBounds> {
         let selected = self.selection.clone()?;
-        self.model.bounds("", None, &[selected]).pop()
+        let frame = self.holder(&selected)?;
+        self.model.bounds(frame, None, &[selected]).pop()
+    }
+
+    /// The placed frame to read `node` from. Two can have it after it moved from one to the other,
+    /// while the old one still shows an earlier revision.
+    fn holder(&self, node: &str) -> Option<&str> {
+        let holds = self.model.placed().filter(|at| at.node(node).is_some());
+        let holders: Vec<&str> = holds.map(|at| at.id()).collect();
+        let place = self.document().and_then(|document| document.locate(node));
+        let newest = place.filter(|(_, frame)| holders.contains(&frame.id.as_str()));
+        newest.map_or(holders.first().copied(), |(_, frame)| Some(&frame.id))
     }
 
     /// Where a node of the page is drawn; `None` when its frame is not computed or draws
     /// nothing for it. `node` may be a virtual instance child.
     pub fn shape(&self, node: &str) -> Option<Shape> {
-        self.model.placed().find_map(|frame| {
-            let node = frame.node(node).filter(|node| !node.hidden)?;
-            let (bounds, at) = (&node.bounds, &frame.placement);
-            let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
-            let most = width.min(height) / 2.0;
-            Some(Shape {
-                rect: [
-                    at.x + f64::from(bounds.x),
-                    at.y + f64::from(bounds.y),
-                    width,
-                    height,
-                ],
-                radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
-                smoothing: node.corner_smoothing.into(),
-            })
+        let frame = self.model.frame(self.holder(node)?)?;
+        let node = frame.node(node).filter(|node| !node.hidden)?;
+        let (bounds, at) = (&node.bounds, &frame.placement);
+        let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
+        let most = width.min(height) / 2.0;
+        Some(Shape {
+            rect: [
+                at.x + f64::from(bounds.x),
+                at.y + f64::from(bounds.y),
+                width,
+                height,
+            ],
+            radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
+            smoothing: node.corner_smoothing.into(),
         })
     }
 

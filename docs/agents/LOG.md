@@ -28,6 +28,11 @@ Append-only. Rules for entries:
 - Phases 1–5 are merged (PR #32). Decisions, results and what SVG files may hold: [Task 61](../../tasks/61-vector-node.md).
 - Open: not tried in a real window, nor with a real export of a drawing program. [Task 63](../../tasks/63-load-without-full-validation.md) wants its phase 3, the version of the data, done before `vector` is released.
 
+### Scroll that moved the next card — 2026-12-29
+
+- A scroll belongs to the surface it began on; what is still owed of it is dropped once the pointer is elsewhere (`scroll::Latch`, [`docs/DESKTOP.md`](../DESKTOP.md)). The surface left behind stops at once instead of running out as in macOS: egui only scrolls what is under the pointer.
+- The user tried it in the real app and accepted it.
+
 ### App icon — 2026-12-29
 
 - The user chose the mark: two hands that frame a view with two eyes. It replaces the `#` in the Dock, the tab bar and the menu bar or tray, with a drawing for each: [`assets/app-icon`](../../crates/desktop/assets/app-icon/README.md).
@@ -59,9 +64,29 @@ Append-only. Rules for entries:
 - D follows a real screen of that scale and `--force-device-scale-factor`. A screenshot with an emulated `deviceScaleFactor` is laid out for 1x and now differs by up to a pixel. The viewers keep the baselines of scale 1, so text does not jump while zooming.
 - Open: the user runs the benchmark. The whole server suite, PostgreSQL and containers were not run for this change.
 
+### Task 63 (load without the full validation), phases 1 and 2 — 2026-12-29
+
+- On `feat/load-without-validation`, not merged. A load validates nothing by default; a switch in the settings and `--validate-on-load` bring the check back as a report. A project that panics or hangs stays in its tab, or out of the next launch. Results, measurements and decisions: [Task 63](../../tasks/63-load-without-full-validation.md).
+- Corrected after a code review of the same day: a project that ended the app is held back until the user opens it, and its panics no longer count as a lost GPU ("After the review" in the task).
+- Not tried: the app on the user's projects, a screen reader after a panic in the shell. The settings page scrolls in a window of 1440 × 900 now.
+- Open: phase 3 (the version of the data) waits for two decisions of the user. A server still expands an oversized frame before it refuses it.
+
 ### Plans waiting for the user — 2026-12-29
 
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
-- [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
 - [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.
+
+### Task 62 phase 1, block "Selected node" — 2026-12-29
+
+- Built on `feat/desktop-node-measure`: the badge with the size and the two lines to the edges of the root frame. How it behaves: [`docs/DESKTOP.md`](../DESKTOP.md), "Size and place of the selected node".
+- Decided while building: the numbers are the inspector's computed bounds, not the authored position; labels keep off frame names and each other; beside the zoom controls there is room for them too.
+- Fixed after a review: numbers and outline of a node that is in two frames for a moment come from the same one; labels and the badge keep clear of each other at low zooms and at the ends of the board, and a thin node at the top of the zoom controls has its marks.
+- Open: the user has not seen it in the real app; `pan_bench -- --window` and `delay_check` (AC 5 of the phase) were not run. The other blocks of phase 1 are not started.
+
+### Release 0.1.0 — 2026-12-29
+
+- Asked by the user: package `main` as `FAgent.app` and as a server-only `fagent` command. `scripts/release/package.sh` makes both from one commit; how, and what is not done (Developer ID, notarizing, Intel): [`docs/RELEASING.md`](../RELEASING.md).
+- Tried on Apple silicon with temporary data: `docker/smoke.mjs` against the packaged server, its viewer in a browser, the packaged app opening the same project and quitting. The test suites were not run on this commit.
+- Published by decision of the user as `v0.1.0` (`1db2af33`), signed ad hoc, for Apple silicon only.
+- Open: Task 63 wanted its phase 3 before `vector` is released; it is not done.

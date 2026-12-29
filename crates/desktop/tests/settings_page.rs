@@ -114,15 +114,26 @@ impl App {
         self.pass(Vec::new()).iter().any(|(_, n, _)| n == name)
     }
 
+    fn place(&mut self, name: &str) -> Pos2 {
+        let nodes = self.pass(Vec::new());
+        let is_control = |(role, n, _): &&(Role, String, Pos2)| n == name && *role != Role::Label;
+        let found = nodes.iter().find(is_control);
+        found
+            .unwrap_or_else(|| panic!("no {name:?} in {nodes:?}"))
+            .2
+    }
+
     fn click(&mut self, name: &str) {
         self.pass(Vec::new());
-        let nodes = self.pass(Vec::new());
-        let found = nodes
-            .iter()
-            .find(|(role, n, _)| n == name && *role != Role::Label);
-        let at = found
-            .unwrap_or_else(|| panic!("no {name:?} in {nodes:?}"))
-            .2;
+        let mut at = self.place(name);
+        // The page may still be scrolling to a section.
+        loop {
+            let next = self.place(name);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
         self.pass(vec![Event::PointerMoved(at)]);
         for pressed in [true, false] {
             self.pass(vec![Event::PointerButton {
@@ -320,6 +331,7 @@ fn the_keyboard_reaches_every_control_in_the_smallest_window() {
             "Test connection",
             "Launch FAgent at login",
             "Restore open tabs and views on launch",
+            "Check a project when it opens",
             "Cancel",
             "Apply changes",
         ]

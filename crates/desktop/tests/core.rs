@@ -171,7 +171,7 @@ fn an_export_is_saved_where_the_user_chose_and_a_failure_is_said() {
         app.core.picked(pick, Some(path.to_path_buf()));
         assert!(app.core.ui.exporting.is_some());
         app.until("the export ends", |core| core.ui.exporting.is_none());
-        app.core.ui.notices.pop().unwrap()
+        app.core.ui.notices.pop().unwrap().text
     };
     assert_eq!(
         pick(&export, &path),
@@ -241,7 +241,7 @@ fn an_icon_is_selected_on_the_board_and_exported_from_the_inspector() {
             app.core
                 .picked(Pick::Export(export.clone()), Some(path.clone()));
             app.until("the export ends", |core| core.ui.exporting.is_none());
-            let notice = app.core.ui.notices.pop().unwrap();
+            let notice = app.core.ui.notices.pop().unwrap().text;
             assert_eq!(
                 notice,
                 format!("{} saved to {}", format.name(), path.display())
@@ -309,6 +309,83 @@ fn an_icon_from_a_file_is_on_the_board_and_in_the_inspector() {
 fn project_in(root: &Path) {
     let store = fagent_storage::Store::open(root).unwrap();
     store.create_project("mine", "Mine").unwrap();
+}
+
+/// A project whose node `broken` has a width no batch could write. SQLite keeps the properties
+/// as text, and the other width has as many letters.
+fn damaged_in(root: &Path) {
+    use fagent_storage::{BatchRequest, Storage, Store};
+    let storage: Storage = Store::open(root).unwrap().into();
+    let project = storage.create_project("mine", "Mine").unwrap();
+    let node = |id: &str, kind: &str, parent: Option<&str>, props: serde_json::Value| serde_json::json!({"op":"create_node","id":id,"kind":kind,"parentId":parent,"props":props});
+    let side = |width: u32| serde_json::json!({"width":width,"height":80});
+    let operations = serde_json::json!([
+        node("page", "page", None, serde_json::json!({"name":"Home"})),
+        node("frame", "frame", Some("page"), side(400)),
+        node("bad", "frame", Some("page"), side(400)),
+        node("broken", "rectangle", Some("bad"), side(4242)),
+    ]);
+    let request = BatchRequest {
+        project_id: project.id().into(),
+        expected_revision: Some(0),
+        strict: false,
+        idempotency_key: "seed".into(),
+        operations: serde_json::from_value(operations).unwrap(),
+    };
+    project.apply_batch(request).unwrap();
+    drop((project, storage));
+    let file = root.join("mine").join("db.sql");
+    let mut bytes = std::fs::read(&file).unwrap();
+    let (sound, broken) = (b"\"width\":4242", b"\"width\":true");
+    let found: Vec<_> = (0..bytes.len() - sound.len())
+        .filter(|at| bytes[*at..].starts_with(sound))
+        .collect();
+    assert!(!found.is_empty(), "the width is stored as text");
+    for at in found {
+        bytes[at..at + broken.len()].copy_from_slice(broken);
+    }
+    std::fs::write(&file, bytes).unwrap();
+}
+
+#[test]
+fn the_check_of_projects_turns_on_beside_open_tabs_and_leads_to_the_damage() {
+    let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    damaged_in(root.path());
+    let mut app = App::launch(config.path(), on(root.path()), Vec::new());
+    app.open_first();
+    let status = app.core.status.clone();
+    app.frame();
+    assert!(app.core.ui.notices.is_empty(), "off: nobody looks");
+    let settings = Settings {
+        validate_on_load: true,
+        ..app.core.settings.clone()
+    };
+    let apply = Action::Apply {
+        draft: Box::new(Draft::new(settings.clone())),
+        login: None,
+    };
+    app.core.act(apply, None);
+    app.until("the damage is found", |core| !core.ui.notices.is_empty());
+    assert_eq!((app.core.tabs.len(), &app.core.status), (1, &status));
+    assert_eq!(Settings::load(config.path()).unwrap(), settings);
+    let notice = app.core.ui.notices[0].clone();
+    assert!(notice.text.starts_with("“Mine” has damaged data: "));
+    assert!(notice.text.ends_with("(VALIDATION_FAILED, width)"));
+
+    // The button of the notice, from the library.
+    app.core.act(Action::Select(None), None);
+    let (project, node) = (notice.project.unwrap(), "broken".to_owned());
+    assert_eq!(notice.offer, Some(ui::Offer::Show { node: node.clone() }));
+    app.core.act(Action::Show { project, node }, None);
+    assert_eq!(app.core.active, Some(0));
+    assert_eq!(app.core.tabs[0].selection(), Some("broken"));
+
+    // It goes with the tab. The project stays in memory, and what is known of it is told again.
+    app.core.close(0, None);
+    assert!(app.core.ui.notices.is_empty());
+    app.open_first();
+    app.until("it is told again", |core| core.ui.notices.len() == 1);
+    app.core.quit();
 }
 
 /// The worker once waited for a lock that its own source still held, for the whole 3 s.
@@ -393,7 +470,10 @@ fn a_password_that_cannot_be_stored_leaves_the_app_where_it_was() {
     app.core.act(Action::Apply { draft, login: None }, None);
     let failed = "The system keychain is locked or denied access";
     app.until("the failure is said", |core| {
-        core.ui.notices.iter().any(|notice| notice.contains(failed))
+        core.ui
+            .notices
+            .iter()
+            .any(|notice| notice.text.contains(failed))
     });
     assert_eq!(app.core.status, status, "the same connection runs");
     assert_eq!(app.core.settings, before);
@@ -428,7 +508,7 @@ fn settings_that_cannot_be_written_are_not_run_either() {
     app.core.toggle_mcp();
     let told = |app: &mut App| {
         app.until("the failure is said", |core| !core.ui.notices.is_empty());
-        let notice = app.core.ui.notices.pop().unwrap();
+        let notice = app.core.ui.notices.pop().unwrap().text;
         assert!(notice.contains("could not be saved"), "{notice}");
         assert_eq!(app.core.status, status);
         assert_eq!(app.core.settings, before);
@@ -489,7 +569,7 @@ fn an_apply_does_not_wait_for_a_launch_without_an_answer() {
     let started = Instant::now();
     app.core.act(apply(Some(taken)), None);
     app.until("the port is refused", |core| !core.ui.notices.is_empty());
-    let notice = app.core.ui.notices.pop().unwrap();
+    let notice = app.core.ui.notices.pop().unwrap().text;
     assert!(
         notice.starts_with(&format!("Port {taken} is in use")),
         "{notice}"

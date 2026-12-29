@@ -7,7 +7,7 @@
 //! point leaves the previous configuration running and saved.
 use crate::settings::DEFAULT_PORT;
 use crate::source::{
-    is_same_listener, parse_origin, LocalSource, Reads, RemoteInfo, RemoteSource, Source,
+    is_same_listener, parse_origin, Findings, LocalSource, Reads, RemoteInfo, RemoteSource, Source,
     SourceError,
 };
 use fagent_server::{
@@ -248,6 +248,7 @@ struct Local {
     storage: Storage,
     /// Of every source over `storage`.
     reads: Reads,
+    findings: Findings,
     state: AppState,
     listener: Option<ServerHandle>,
     /// The socket `listener` serves. The next configuration can serve it too, so a port that
@@ -279,6 +280,7 @@ pub struct Service {
     /// The first `Config` of this process. Building one hashes the running executable, which
     /// does not change, so later ones only take another `base_url`.
     config: Option<Config>,
+    validate_on_load: bool,
     active: Active,
 }
 
@@ -328,8 +330,15 @@ impl Service {
             workspace,
             known_ports: vec![DEFAULT_PORT],
             config: None,
+            validate_on_load: false,
             active: Active::None,
         }
+    }
+
+    /// Whether a project is validated in full once it is loaded, for what the next
+    /// [`Service::install`] leaves running: also a storage that stays open.
+    pub fn set_validate_on_load(&mut self, on: bool) {
+        self.validate_on_load = on;
     }
 
     /// Replaces the ports looked at when a data root is locked (by default 3847), so that a
@@ -349,8 +358,9 @@ impl Service {
         match &self.active {
             Active::None => None,
             Active::Local(local) => {
-                let (state, reads) = (local.state.clone(), local.reads.clone());
-                Some(Arc::new(LocalSource::new(state, reads)))
+                let (reads, findings) = (local.reads.clone(), local.findings.clone());
+                let source = LocalSource::new(local.state.clone(), reads, findings);
+                Some(Arc::new(source))
             }
             Active::Remote(remote) => Some(Arc::new(remote.source.clone())),
         }
@@ -463,6 +473,9 @@ impl Service {
                     port,
                     mcp,
                 } = *opened;
+                let findings = Findings::of(&storage);
+                // An agent may load a project as soon as the port answers.
+                storage.set_validate_on_load(self.validate_on_load);
                 let new = |config| AppState::new(storage.clone(), config);
                 let (state, listener, socket) = self.serve(new, port);
                 let folder = match &database {
@@ -475,6 +488,7 @@ impl Service {
                     options,
                     storage,
                     reads: Reads::default(),
+                    findings,
                     state,
                     listener,
                     socket,
@@ -485,6 +499,9 @@ impl Service {
                 self.close().await;
                 self.active = Active::Remote(remote);
             }
+        }
+        if let Active::Local(local) = &self.active {
+            local.storage.set_validate_on_load(self.validate_on_load);
         }
         applied
     }

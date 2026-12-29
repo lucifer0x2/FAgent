@@ -1,5 +1,7 @@
 //! The in-process source: no HTTP, no SSE, no second copy of the design in storage.
-use super::{Change, Design, Export, ProjectRef, Result, SnapshotRead, Source, SourceError};
+use super::{
+    Change, Design, Export, Finding, ProjectRef, Result, SnapshotRead, Source, SourceError,
+};
 use fagent_server::{
     embed::{LocalViewer, ProjectChange, ResidentMemory, ViewRead},
     AppState,
@@ -7,7 +9,9 @@ use fagent_server::{
 use futures_util::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
 use std::time::Duration;
 
+mod findings;
 mod reads;
+pub use findings::Findings;
 pub use reads::Reads;
 
 /// Before a project is followed again after the database could not answer.
@@ -16,15 +20,17 @@ const RETRY: Duration = Duration::from_secs(1);
 pub struct LocalSource {
     viewer: LocalViewer,
     reads: Reads,
+    findings: Findings,
 }
 
 impl LocalSource {
     /// Reads through `state`; a host that replaces its `AppState` builds a new source, with the
-    /// same `reads` while the storage is the same.
-    pub fn new(state: AppState, reads: Reads) -> Self {
+    /// same `reads` and `findings` while the storage is the same.
+    pub fn new(state: AppState, reads: Reads, findings: Findings) -> Self {
         Self {
             viewer: LocalViewer::new(state),
             reads,
+            findings,
         }
     }
 }
@@ -141,6 +147,11 @@ impl Source for LocalSource {
             }
         }
         .boxed()
+    }
+
+    fn findings(&self, project: &str) -> BoxStream<'static, Finding> {
+        self.findings
+            .follow(self.viewer.clone(), project.to_owned())
     }
 
     fn workspace(&self) -> BoxStream<'static, ()> {

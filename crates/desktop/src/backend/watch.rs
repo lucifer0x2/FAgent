@@ -2,7 +2,7 @@
 use super::{Message, Notify};
 use crate::{
     board::Document,
-    source::{Change, Design, SnapshotRead, Source, SourceError},
+    source::{Change, Design, Finding, SnapshotRead, Source, SourceError},
 };
 use futures_util::{FutureExt, StreamExt};
 use serde::Deserialize;
@@ -34,6 +34,7 @@ pub enum Live {
 struct Cursor {
     revision: Option<u64>,
     etag: Option<String>,
+    finding: Option<Finding>,
 }
 
 /// Follows one project on whatever source is current, from the revision it last loaded.
@@ -80,6 +81,27 @@ struct Lost;
 
 impl Follower {
     async fn run(self) {
+        futures_util::join!(self.follow(), self.listen());
+    }
+
+    /// Tells what is wrong with the project, once: a new source says it again.
+    async fn listen(&self) {
+        let mut findings = self.source.findings(&self.project);
+        while let Some(finding) = findings.next().await {
+            let told = {
+                let mut cursor = self.cursor.lock().expect("cursor lock");
+                cursor.finding.replace(finding.clone())
+            };
+            if told.as_ref() != Some(&finding) {
+                (self.notify)(Message::Found {
+                    project: self.project.clone(),
+                    finding,
+                });
+            }
+        }
+    }
+
+    async fn follow(&self) {
         if self.load().await.is_err() {
             return;
         }
@@ -154,10 +176,9 @@ impl Follower {
         let (revision, message) = read.map_err(failed)??;
         // Sent before the cursor moves: an abort in between cannot lose a revision.
         (self.notify)(message);
-        *self.cursor.lock().expect("cursor lock") = Cursor {
-            revision: Some(revision),
-            etag: (!etag.is_empty()).then_some(etag),
-        };
+        let mut cursor = self.cursor.lock().expect("cursor lock");
+        cursor.revision = Some(revision);
+        cursor.etag = (!etag.is_empty()).then_some(etag);
         Ok(())
     }
 }

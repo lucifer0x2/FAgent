@@ -4,10 +4,9 @@
 //! warm-ups (median, p95, min, per-phase medians): small props edit, master edit with
 //! many instances, reparent, token edit, note create, page create, the scoped part of
 //! `get_design_context` on one frame, a latest-revision full `snapshot()` from memory
-//! against `database_snapshot`, the first full read of a cold project (load,
-//! admission), and a cold commit (load, admission). A cold case runs on a newly
-//! opened backend, whose node memory is empty; opening it and its first database
-//! round trip are not timed.
+//! against `database_snapshot`, the first full read of a cold project (load), and a cold
+//! commit (load). A cold case runs on a newly opened backend, whose node memory is empty;
+//! opening it and its first database round trip are not timed.
 //! Prints counts and timings only, one JSON line per row.
 //!
 //! `scripts/task19-check.sh cargo test --release -p fagent-storage \
@@ -120,12 +119,12 @@ fn cold(url: &str, id: &str) -> (Storage, Arc<ProjectHandle>) {
     (storage, project)
 }
 
-/// A cold run loaded and admitted the project once, outside reads.
+/// A cold run loaded the project once, outside reads, without the full validation.
 fn assert_one_load(storage: &Storage, writes: u64, full_fallbacks: u64) {
     let stats = storage.memory_stats();
     assert_eq!(
         (stats.memory.loads, stats.memory.admissions),
-        (1, 1),
+        (1, 0),
         "{stats:?}"
     );
     assert_eq!(
@@ -209,12 +208,12 @@ fn generated(url: &str, nodes: usize) {
         |(storage, _)| assert_one_load(&storage, 1, 0),
     )
     .report();
-    print(label, authored, "cold commit (load, admission)", report);
+    print(label, authored, "cold commit (load)", report);
 }
 
 /// Latest-revision full reads: `snapshot()` served from the resident copy, the same
 /// revision read from the database only, and `snapshot()` on a newly opened backend
-/// (the read loads the project into memory and pays the admission).
+/// (the read loads the project into memory).
 fn full_reads(storage: &Storage, url: &str, label: &str, authored: usize, id: &str) {
     // The write cases above added nodes; every read must return the current revision.
     let current = storage.database_snapshot(id).unwrap().0.nodes.len();
@@ -245,12 +244,7 @@ fn full_reads(storage: &Storage, url: &str, label: &str, authored: usize, id: &s
         },
     )
     .report();
-    print(
-        label,
-        authored,
-        "cold full snapshot() (load, admission)",
-        report,
-    );
+    print(label, authored, "cold full snapshot() (load)", report);
 }
 
 /// Props edits on the largest project of a restore, through the same scoped request.

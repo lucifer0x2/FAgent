@@ -192,6 +192,7 @@ impl Memory {
         engine.evict(&id);
         let tag = match engine.load(snapshot.clone()) {
             Ok(project) => {
+                self.loaded(&project);
                 bump(if reload {
                     &counters.read_reloads
                 } else {
@@ -201,9 +202,10 @@ impl Memory {
             }
             // Another read loaded it meanwhile and tags it.
             Err(e) if e.code == "PROJECT_EXISTS" => return,
-            Err(_) => {
+            Err(error) => {
                 bump(&counters.read_errors);
-                Tag::failed(&identity)
+                tags.insert(engine, id, Tag::failed(&identity));
+                return self.refused(&identity, error);
             }
         };
         tags.insert(engine, id, tag);

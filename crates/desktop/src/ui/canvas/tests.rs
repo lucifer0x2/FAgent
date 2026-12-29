@@ -18,6 +18,7 @@ struct Window {
     time: f64,
     /// A text field over the shell has the keyboard.
     typing: bool,
+    latch: crate::scroll::Latch,
 }
 
 impl Window {
@@ -45,14 +46,16 @@ impl Window {
             actions: Vec::new(),
             time: 0.0,
             typing: false,
+            latch: Default::default(),
         };
         window.settle();
         window
     }
 
     /// One pass; returns when egui wants the next one.
-    fn pass(&mut self, events: Vec<Event>) -> Duration {
+    fn pass(&mut self, mut events: Vec<Event>) -> Duration {
         self.time += 1.0 / 60.0;
+        self.latch.hold(&self.context, &mut events, self.time);
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
             time: Some(self.time),
@@ -228,6 +231,54 @@ fn a_scroll_moves_the_board_only_when_no_card_is_under_the_pointer() {
     window.pull(-40.0);
     window.settle();
     assert!((window.tab().camera.y - start.y + 40.0).abs() < 0.01);
+}
+
+#[test]
+fn a_scroll_that_began_beside_the_board_does_not_move_it_later() {
+    use egui::{MouseWheelSource::*, MouseWheelUnit::*, TouchPhase::*};
+    let step = |unit, phase, source, y| Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, y),
+        phase,
+        source,
+        modifiers: Modifiers::NONE,
+    };
+    let board = pos2(720.0, 200.0);
+    let mut window = Window::open();
+    let start = window.tab().camera;
+    // The tab strip, the bar beside it, pages, layers, the inspector, the zoom controls and the
+    // status bar.
+    for at in [
+        pos2(100.0, 30.0),
+        pos2(700.0, 30.0),
+        pos2(140.0, 180.0),
+        pos2(140.0, 600.0),
+        pos2(1290.0, 400.0),
+        pos2(714.0, 805.0),
+        pos2(720.0, 890.0),
+    ] {
+        window.pass(vec![Event::PointerMoved(at)]);
+        window.pass(vec![step(Line, Move, Wheel, -3.0)]);
+        window.pass(vec![Event::PointerMoved(board)]);
+        window.settle();
+        assert_eq!(window.tab().camera, start, "a wheel at {at:?}");
+        window.pass(vec![
+            Event::PointerMoved(at),
+            step(Point, Start, Trackpad, -20.0),
+        ]);
+        window.pass(vec![step(Point, End, Trackpad, 0.0)]);
+        for _ in 0..3 {
+            let momentum = step(Point, Move, Momentum, -9.0);
+            window.pass(vec![Event::PointerMoved(board), momentum]);
+        }
+        assert_eq!(window.tab().camera, start, "momentum from {at:?}");
+    }
+    window.pass(vec![
+        Event::PointerMoved(board),
+        step(Point, Start, Trackpad, 0.0),
+        step(Point, Move, Trackpad, -20.0),
+    ]);
+    assert!((window.tab().camera.y - start.y + 20.0).abs() < 0.01);
 }
 
 #[test]

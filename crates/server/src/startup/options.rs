@@ -49,12 +49,7 @@ pub(super) fn live_updates(cli: Option<bool>) -> Result<bool, &'static str> {
     if let Some(enabled) = cli {
         return Ok(enabled);
     }
-    match env::var(LIVE_UPDATES_ENV) {
-        Ok(value) if value.is_empty() => Ok(false),
-        Ok(value) => switch(&value).ok_or(LIVE_UPDATES_INVALID),
-        Err(env::VarError::NotPresent) => Ok(false),
-        Err(_) => Err(LIVE_UPDATES_INVALID),
-    }
+    switch_value(env::var(LIVE_UPDATES_ENV), false, LIVE_UPDATES_INVALID)
 }
 
 const URL_IMPORT_ENV: &str = "FAGENT_URL_IMPORT";
@@ -65,15 +60,32 @@ pub(super) fn url_import(cli: Option<bool>) -> Result<bool, &'static str> {
     if let Some(enabled) = cli {
         return Ok(enabled);
     }
-    url_import_value(env::var(URL_IMPORT_ENV))
+    switch_value(env::var(URL_IMPORT_ENV), true, URL_IMPORT_INVALID)
 }
 
-fn url_import_value(value: Result<String, env::VarError>) -> Result<bool, &'static str> {
+const VALIDATE_ENV: &str = "FAGENT_VALIDATE_ON_LOAD";
+const VALIDATE_INVALID: &str = "FAGENT_VALIDATE_ON_LOAD must be on or off";
+
+/// The full validation of a loaded project defaults to off. The CLI flag overrides the
+/// environment; empty is unset.
+pub(super) fn validate_on_load(cli: Option<bool>) -> Result<bool, &'static str> {
+    if let Some(enabled) = cli {
+        return Ok(enabled);
+    }
+    switch_value(env::var(VALIDATE_ENV), false, VALIDATE_INVALID)
+}
+
+/// A switch from the environment: `default` when it is unset or empty.
+fn switch_value(
+    value: Result<String, env::VarError>,
+    default: bool,
+    invalid: &'static str,
+) -> Result<bool, &'static str> {
     match value {
-        Ok(value) if value.is_empty() => Ok(true),
-        Ok(value) => switch(&value).ok_or(URL_IMPORT_INVALID),
-        Err(env::VarError::NotPresent) => Ok(true),
-        Err(_) => Err(URL_IMPORT_INVALID),
+        Ok(value) if value.is_empty() => Ok(default),
+        Ok(value) => switch(&value).ok_or(invalid),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(_) => Err(invalid),
     }
 }
 
@@ -123,14 +135,17 @@ pub(super) fn bind_host(value: &str) -> Result<Ipv4Addr, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{overscan_ratio, url_import, url_import_value};
+    use super::{overscan_ratio, switch_value, url_import, validate_on_load};
     use std::env::VarError;
 
     #[test]
-    fn url_import_defaults_on_and_parses_switch_values() {
-        let value = |v: &str| url_import_value(Ok(v.into()));
-        assert_eq!(url_import_value(Err(VarError::NotPresent)), Ok(true));
-        assert_eq!(value(""), Ok(true));
+    fn a_switch_has_its_default_and_parses_on_and_off() {
+        let read = |value, default| switch_value(value, default, "invalid");
+        let value = |v: &str| read(Ok(v.into()), true);
+        for default in [true, false] {
+            assert_eq!(read(Err(VarError::NotPresent), default), Ok(default));
+            assert_eq!(read(Ok(String::new()), default), Ok(default));
+        }
         for on in ["on", "1", "true"] {
             assert_eq!(value(on), Ok(true), "{on}");
         }
@@ -138,12 +153,14 @@ mod tests {
             assert_eq!(value(off), Ok(false), "{off}");
         }
         for bad in ["yes", "ON", " on", "2", "loopback"] {
-            assert!(value(bad).is_err(), "{bad}");
+            assert_eq!(value(bad), Err("invalid"), "{bad}");
         }
-        assert!(url_import_value(Err(VarError::NotUnicode("x".into()))).is_err());
+        assert!(read(Err(VarError::NotUnicode("x".into())), true).is_err());
         // The flag wins over whatever the environment holds.
-        assert_eq!(url_import(Some(false)), Ok(false));
-        assert_eq!(url_import(Some(true)), Ok(true));
+        for on in [true, false] {
+            assert_eq!(url_import(Some(on)), Ok(on));
+            assert_eq!(validate_on_load(Some(on)), Ok(on));
+        }
     }
 
     #[test]

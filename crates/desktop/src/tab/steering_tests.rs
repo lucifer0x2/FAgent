@@ -115,6 +115,59 @@ fn revealing_a_node_of_another_page_opens_it_there() {
 }
 
 #[test]
+fn a_node_that_is_not_on_the_board_yet_is_gone_to_once_it_is() {
+    let commit = |tab: &mut Tab| {
+        let page = |id: &str| node(id, None, "page", json!({}));
+        let frame = |id: &str, page: &str| {
+            let side = json!({"width":10,"height":10});
+            node(id, Some(page), "frame", side)
+        };
+        let nodes = json!([
+            page("home"),
+            frame("old", "home"),
+            page("masters"),
+            page("next"),
+            frame("new", "next"),
+        ]);
+        fixture::receive(tab, 2, nodes);
+    };
+    let page = |tab: &Tab| tab.page().unwrap().id.clone();
+    // Before anything has come, and with an older revision on the board.
+    for mut tab in [Tab::new("p".into(), "P".into()), loaded()] {
+        if tab.document().is_some() {
+            commit(&mut tab);
+        }
+        tab.go_to("new");
+        commit(&mut tab);
+        step(&mut tab);
+        assert_eq!((&*page(&tab), tab.selection()), ("next", Some("new")));
+        assert_eq!(tab.focused(), Some("new"));
+        // It is done: the next revision does not bring it back.
+        tab.show_page("home");
+        commit(&mut tab);
+        step(&mut tab);
+        assert_eq!((&*page(&tab), tab.selection()), ("home", None));
+    }
+    // What the user does meanwhile counts more.
+    type Go = fn(&mut Tab);
+    let elsewhere: [(Go, &str); 4] = [
+        (|tab| tab.select(None), "home"),
+        (|tab| tab.select_at(-1e6, -1e6), "home"),
+        (|tab| tab.show_page("masters"), "masters"),
+        (Tab::fail, "home"),
+    ];
+    for (go, to) in elsewhere {
+        let mut tab = loaded();
+        commit(&mut tab);
+        tab.go_to("new");
+        go(&mut tab);
+        commit(&mut tab);
+        step(&mut tab);
+        assert_eq!((&*page(&tab), tab.selection()), (to, None));
+    }
+}
+
+#[test]
 fn the_first_look_jumps_to_the_page_and_follows_it_while_it_loads() {
     let column = json!({"width":390,"height":"hug","layout":{"mode":"column"}});
     let body = json!({"width":390,"height":900,"fill":"#112233"});

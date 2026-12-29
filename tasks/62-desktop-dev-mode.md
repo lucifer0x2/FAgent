@@ -1,6 +1,6 @@
 # Task 62 — Desktop Dev Mode: measure, inspect, connect agents, compare
 
-**Status:** Ready to implement: phases 1–3. Phase 4 is planned here and waits for the user's answers ("Decisions for the user" in phase 4). No product code exists yet.
+**Status:** Phase 1: "Selected node" is built (`feat/desktop-node-measure`, 2026-12-29); the hovered node, distances between two nodes, padding and gap, keys and the menu are left. Phases 2 and 3 are ready to implement. Phase 4 is planned here and waits for the user's answers ("Decisions for the user" in phase 4).
 **Depends on:** the native app ([Task 47](47-native-desktop-app.md), PR #27) with its work of 2026-12-28: drawing on the screen's clock, the link to a component, and Copy link without a server.
 **Order:** 1 → 2 → 3; one commit series per phase, each usable alone. Phase 3 shares no file with 1 and 2 except `ui.rs`, so it can run beside them. Step 4a is independent of everything and is best done first (see why there).
 **Owned scope:** `crates/desktop`; phase 3b also `crates/server` (one optional tool); phase 4 also `crates/storage/src/{past.rs,postgres/*}` and read-only routes in `crates/server`. Not owned: `web/`, existing MCP tools and their texts, `vendor/`, renderers.

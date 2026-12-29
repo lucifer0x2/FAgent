@@ -7,14 +7,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl Candidate {
     /// Component graph, expansion and instance checks of every node; nothing to
-    /// check when no instance, master or slot key exists.
-    pub(super) fn validate_instances(&self, themes: &BTreeSet<String>) -> Result<()> {
-        if !self.nodes.values().any(|n| {
-            n.kind == NodeKind::Instance
-                || ["component", "slot", "slotId"]
-                    .iter()
-                    .any(|key| n.props.get(key).is_some())
-        }) {
+    /// check when no instance, master or slot key exists. Ends early once `go_on` is false.
+    pub(super) fn validate_instances(
+        &self,
+        themes: &BTreeSet<String>,
+        go_on: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if !go_on()
+            || !self.nodes.values().any(|n| {
+                n.kind == NodeKind::Instance
+                    || ["component", "slot", "slotId"]
+                        .iter()
+                        .any(|key| n.props.get(key).is_some())
+            })
+        {
             return Ok(());
         }
         let has_instances = self.nodes.values().any(|n| n.kind == NodeKind::Instance);
@@ -26,7 +32,7 @@ impl Candidate {
         let placed: BTreeMap<_, _> = expanded.into_iter().map(|n| (n.id.clone(), n)).collect();
         // Slot checks ask for the children of every instance: one index, not a scan each.
         let lookup = IndexedCandidate::new(self);
-        for node in self.nodes.values() {
+        for node in self.nodes.values().take_while(|_| go_on()) {
             check_instance_node(&lookup, node, &placed, themes)?;
         }
         if has_instances {
@@ -46,7 +52,8 @@ impl Candidate {
                             .is_some_and(|n| n.kind == NodeKind::Instance)
                 })
                 .collect();
-            check_expanded(&lookup, &placed, order.into_iter(), themes)?;
+            let order = order.into_iter().take_while(|_| go_on());
+            check_expanded(&lookup, &placed, order, themes)?;
         }
         Ok(())
     }

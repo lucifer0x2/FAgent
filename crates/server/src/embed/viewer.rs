@@ -9,7 +9,7 @@ use crate::{
     ApiError, AppState,
 };
 use axum::body::Bytes;
-use fagent_storage::{ProjectMeta, ReadView, ResidentMemory, SnapshotCacheIdentity};
+use fagent_storage::{Finding, ProjectMeta, ReadView, ResidentMemory, SnapshotCacheIdentity};
 use futures_util::{Stream, StreamExt};
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -91,6 +91,13 @@ impl LocalViewer {
     /// milliseconds for a large one: call it on a blocking worker, not on a UI thread.
     pub fn unload_project(&self, project_id: &str) -> bool {
         self.state.store.unload_project(project_id)
+    }
+
+    /// What the full validation of the project with this ID found, where the host has it run
+    /// ([`fagent_storage::Storage::set_validate_on_load`]) and until the project moves on. Never
+    /// blocks and touches no database.
+    pub fn finding(&self, project_id: &str) -> Option<Finding> {
+        self.state.store.finding(project_id)
     }
 
     /// The exact bytes of a registered font (project or bundled).

@@ -11,6 +11,7 @@ use crate::tab::Tab;
 use egui::{pos2, vec2, Align, Color32, Id, Pos2, Rect, Shadow, Stroke, StrokeKind, Ui};
 use sheet::Sheet;
 use std::{sync::Arc, time::Duration};
+pub(super) use value::decimal;
 
 mod changes;
 mod flow;

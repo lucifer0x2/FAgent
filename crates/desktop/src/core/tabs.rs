@@ -4,29 +4,47 @@ use crate::{
     backend::{Command, Live},
     recent,
     render::Painter,
-    session::Session,
-    source::ProjectRef,
+    session::{SavedTab, Session},
+    source::{Finding, ProjectRef},
     tab::Tab,
+    ui::{Notice, Offer},
 };
 
 impl Core {
-    /// Opens the saved tabs once, when the same database or server is up.
+    /// A connection is up. The first one opens the saved tabs, if they are its own; each offers
+    /// what is held back on it.
     pub(super) fn restore(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        if !self.settings.restore_session
-            || session.connection != Session::connection(&self.settings)
-        {
+        if let Some(session) = self.session.take() {
+            self.open_saved(session);
+        }
+        self.offer_held();
+    }
+
+    fn open_saved(&mut self, mut session: Session) {
+        if let Some(left) = self.left.take() {
+            self.hold_back(left, &mut session);
+        }
+        let connection = Session::connection(&self.settings);
+        if !self.settings.restore_session || session.connection != connection {
+            session.tabs.clear();
+        }
+        // A session from before a run that was killed still has them.
+        let is_held = |tab: &SavedTab| self.opening.is_held(&connection, &tab.project);
+        session.tabs.retain(|tab| !is_held(tab));
+        if session.tabs.is_empty() {
             return;
         }
+        let open = self.tabs.len();
         for saved in session.tabs {
             if self.position(&saved.project).is_none() {
-                self.backend.send(Command::Open(saved.project.clone()));
                 self.tabs.push(Tab::restored(saved));
             }
         }
         self.active = session.active.and_then(|id| self.position(&id));
+        self.note_opening();
+        for tab in &self.tabs[open..] {
+            self.backend.send(Command::Open(tab.project.clone()));
+        }
     }
 
     pub(super) fn live(&mut self, project: &str, live: Live) {
@@ -38,12 +56,46 @@ impl Core {
             if error.code == "PROJECT_NOT_FOUND" && tab.document().is_none() {
                 // A restored tab whose project was deleted since.
                 let notice = format!("“{}” no longer exists; its tab was closed.", tab.name());
-                self.ui.notices.push(notice);
+                self.ui.notices.push(notice.into());
                 self.close(index, None);
                 return;
             }
         }
         tab.set_live(live);
+    }
+
+    /// The validation found damaged data in an open project.
+    pub(super) fn found(&mut self, project: String, finding: Finding) {
+        let Some(tab) = self.tab(&project) else {
+            return;
+        };
+        let place = finding.field.map(|field| format!(", {field}"));
+        let text = format!(
+            "“{}” has damaged data: {} ({}{})",
+            tab.name(),
+            finding.error.message,
+            finding.error.code,
+            place.unwrap_or_default(),
+        );
+        // It takes the place of what an earlier validation found.
+        let about = |notice: &Notice| notice.project.as_ref() == Some(&project);
+        self.ui.notices.retain(|notice| !about(notice));
+        self.ui.notices.push(Notice {
+            text,
+            offer: finding.node.map(|node| Offer::Show { node }),
+            project: Some(project),
+        });
+    }
+
+    /// Brings a tab to the front, at a node of any of its pages. The project was just found
+    /// damaged, and no pass is there to catch a panic.
+    pub(super) fn show(&mut self, project: &str, node: &str) {
+        let Some(index) = self.position(project) else {
+            return;
+        };
+        self.ui.settings = None;
+        self.active = Some(index);
+        self.tabs[index].go_to(node);
     }
 
     pub(super) fn position(&self, project: &str) -> Option<usize> {
@@ -61,10 +113,12 @@ impl Core {
         if let Err(error) = self.recent.save(&self.config_dir) {
             eprintln!("recent projects: {error}");
         }
-        self.ui.covers.opened(&project.project_id);
+        self.unhold(&project.project_id);
         let index = self.position(&project.project_id).unwrap_or_else(|| {
-            self.backend.send(Command::Open(project.project_id.clone()));
+            let id = project.project_id.clone();
             self.tabs.push(Tab::new(project.project_id, project.name));
+            self.note_opening();
+            self.backend.send(Command::Open(id));
             self.tabs.len() - 1
         });
         self.active = Some(index);
@@ -76,9 +130,17 @@ impl Core {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.leave(&tab);
         self.backend.send(Command::Close(tab.project.clone()));
         self.release(&tab.project, painter);
         self.active = front_after(self.active, index, self.tabs.len());
+        self.note_opening();
+    }
+
+    /// What was said about a project goes with its tab.
+    fn leave(&mut self, tab: &Tab) {
+        let about = |notice: &Notice| notice.project.as_ref() == Some(&tab.project);
+        self.ui.notices.retain(|notice| !about(notice));
     }
 
     /// Closes the settings page or the tab in front. False when that is the library.
@@ -101,10 +163,14 @@ impl Core {
     /// what was opened since the Apply was sent it follows on the new one.
     pub(super) fn close_all(&mut self, mut painter: Option<&mut Painter>) {
         for tab in std::mem::take(&mut self.tabs) {
+            self.leave(&tab);
             self.backend.send(Command::Close(tab.project.clone()));
             self.release(&tab.project, painter.as_deref_mut());
         }
         self.active = None;
+        // What is held back is offered again where it belongs: it is on disk.
+        let is_offer = |notice: &Notice| matches!(notice.offer, Some(Offer::Open { .. }));
+        self.ui.notices.retain(|notice| !is_offer(notice));
     }
 
     /// The GPU is a new one: images and covers are fetched again, scenes are kept.

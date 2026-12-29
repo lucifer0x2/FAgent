@@ -188,13 +188,30 @@ database remains the source of truth. On a 200k-node project (PostgreSQL, releas
 | Commit of a props edit on a master child (929 instances), median of 30 | 988 ms | **21 ms** |
 | Commit of a props edit on a plain node, median of 30 | – | **2.1–2.5 ms** (validation 0.01 ms) |
 | Full snapshot of the latest revision, median of 30 | 178–243 ms (database read) | **42–53 ms** (memory copy) |
-| First access to a cold project (load + full validation once) | – | **1.2–1.4 s** |
+| First access to a cold project, with the full validation that a load no longer runs by default | – | **1.2–1.4 s** |
 | RAM per authored node | – | **~1.25 KB** |
 
 A commit validates only what it changes and what depends on that, and every read of the latest
 revision comes from memory. The numbers are medians on a generated fixture under moderate load,
 measured on `bf4beaf` and not rerun since: read them as orders of magnitude. Method, and the backend
 and viewer benchmarks: [Performance](docs/PERFORMANCE.md).
+
+### Memory of the desktop app
+
+What Activity Monitor shows for the whole app, with the server core, the database and the viewer in one
+process. One project is open in a 1200 × 800 window on an Apple M5 (release build, SQLite, MCP off):
+
+| Open in the app | First frame | Most while it opens | At rest |
+| --- | ---: | ---: | ---: |
+| The library, no project | – | 217 MB | **~140 MB** |
+| 4.6k nodes, 2k of them instances | 0.25 s | 278 MB | **~185 MB** |
+| 45k nodes, 20k of them instances | 0.28 s | 333 MB | **~230 MB** |
+| The same with larger components (425k nodes as drawn) and 4 themes | 0.28 s | 366 MB | **~270 MB** |
+
+The projects are synthetic, with one or two runs each; images and fonts of a real one come on top. The
+setting "Check a project when it opens" is off here: while it runs it needs much more, 1.3 GB for the
+last row. To measure again:
+`cargo run --release -p fagent-desktop --example open_check -- [runs] [parts] [themes] [pages]`.
 
 ## Documentation
 
@@ -212,6 +229,7 @@ and viewer benchmarks: [Performance](docs/PERFORMANCE.md).
 | Fonts | [docs/FONTS.md](docs/FONTS.md) |
 | Project bundles, backup and restore | [docs/BACKUP.md](docs/BACKUP.md) |
 | Native macOS runtime and PostgreSQL backups | [docs/NATIVE-RUNTIME.md](docs/NATIVE-RUNTIME.md), [docs/NATIVE-BACKUP.md](docs/NATIVE-BACKUP.md) |
+| Packaging a release: `FAgent.app` and the `fagent` server | [docs/RELEASING.md](docs/RELEASING.md) |
 | Product requirements and acceptance criteria | [PLAN.md](PLAN.md), [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) |
 
 ## Contributing

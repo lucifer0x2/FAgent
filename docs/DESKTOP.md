@@ -84,6 +84,13 @@ title bar.
   egui 0.37 drops the first and last steps of a gesture and pays steps out late after a rest, and
   a list that scrolled is laid out again in the same frame. Mouse wheels keep egui's smoothing.
   Shift turns a scroll at its next step; momentum keeps the direction the fingers left with.
+- **A scroll belongs to the surface it began on**: a card, the board, the tab strip, a page or a
+  popup. What is still owed of it, the rest of a wheel's step or the momentum, moves nothing else
+  once the pointer is elsewhere; momentum goes on if the pointer comes back in time. A new gesture
+  or step counts at once. `scroll::Latch` takes these steps out before egui, which only scrolls
+  what is under the pointer; for the same reason the surface left behind stops instead of running
+  out as in macOS. A new surface that scrolls has to be marked (`scroll::mark`; `card_ui` does it,
+  and what has an egui layer of its own needs none).
 - **Panning** draws only what comes into view, see "How it is built"; nothing is stretched or soft.
 - **Tabs** keep their width and scroll sideways when they do not fit, with any scroll over the
   strip. The tab in front comes into view when it changes, and after a close the next tab's × is
@@ -112,6 +119,20 @@ title bar.
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
 - **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
+- **Size and place of the selected node** are written on the board (`src/ui/canvas/overlay.rs`; the
+  geometry is in `measure.rs`, the free places in `room.rs`): a badge `W × H`, and dashed lines to
+  the top and left edges of its root frame with the distances. The numbers are X, Y, W and H of the
+  inspector's "Computed bounds", measured from the root frame. "Position" under "Layout" is what was
+  authored: it counts from the parent, and a parent that stacks its children ignores it. A line
+  under 0.5 px is left out, a node that sticks out has a negative number, and a root frame has only
+  the badge. All labels stay between the cards and off each other and the frame names. A distance
+  is on its line, or beside a short one; when that place is taken or on the node's edge, it moves to
+  the nearest free one, first along the line away from the node, and into a node that has room for
+  it. The badge is under the node, else above, inside or beside it, and is left out when all of that
+  is taken. Nothing is written before the frame is computed.
+- **A node that moved to another frame** can be in two for a moment, while the old one waits for a
+  font or an image. Its numbers, outline, "Scene source" and the camera's aim then all come from the
+  frame that the newest revision names, or from the old one until that is computed (`Tab::holder`).
 - **Pages** show all their frames, in rows in the authored order. The web viewer's packing into
   free space is off, and there is no All pages view (owner's decisions, for now).
 - **Text** is in the font browsers show for the web viewer's CSS: on macOS the system's San
@@ -135,6 +156,28 @@ title bar.
 - **An unloaded project stays out** until somebody asks for it: a tab, or an agent, whose next call
   loads it without a word. The library alone does not: the card shows the cover on disk, also an
   older one or none, until the project has a newer revision or is opened.
+- **Check a project when it opens** (settings, "Startup and session"; Local mode, off by default)
+  has every rule checked over a project once it is in memory, one project at a time, beside
+  everything else. Turning it on needs no restart, closes no tab and also checks what is in memory
+  already. It needs several times the memory of the project while it runs, so it ends early when the
+  project changes or leaves memory: one an agent is working on may never be checked to the end.
+  What it finds comes as a message with the rule, the code and "Show node"; the message goes with
+  the tab, and is there again when the tab is opened again. A project so damaged that node memory
+  refuses to load it is a finding as well, once for each try. Nothing depends on the check: a frame
+  that cannot be drawn says so on its own, and a batch is judged on what it changes. The log gets
+  the code and the IDs, never the message, which can hold text of the project.
+- **A broken project stays in its tab.** A frame that is too deep (128 levels, as for a batch) or
+  too large (2,048 nodes, hidden ones included) is refused before it is made, and says so in its
+  place. So is a frame inside an instance of more than 20,000 nodes, however small it is itself:
+  the instance is expanded whole. A project that makes the app panic leaves "This project cannot be
+  shown" with "Try again" where its board was; the other tabs go on. A new revision is tried by
+  itself, until the project has panicked three times within a minute: then only "Try again" does,
+  and it counts from the start.
+- **A project that ended the whole app**, or was being opened when it was killed, is held back: no
+  launch opens it by itself, and the library shows only the cover it has on disk, if any. A message
+  offers to open it as it was, page, camera and selection included. It comes with every launch on
+  the same connection until the project is opened or the message is dismissed; after that the
+  project still waits to be opened from the library.
 - **The library** shows up to three frames of a project's first page. Pictures are made one at a
   time in the background; projects over 48 MB, or whose frames take over 5 s, keep a drawn cover.
   One that took too long, or lacks a font or image that could not be read, is not kept on disk: the
@@ -151,16 +194,16 @@ app quits, it waits for that and starts. An app that cannot start, for example b
 `desktop.json` is damaged, says why in a dialog.
 
 The FAgent mark, two hands that frame a view with two eyes, has three drawings: one for the Dock
-and the app switcher (macOS, set while the app runs, for it has no bundle yet), one for the tab bar
-and one for the menu bar or tray. The two small ones are drawn from their paths in the size that is
-shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
+and the app switcher (macOS; set while the app runs, and the icon of `FAgent.app`), one for the tab
+bar and one for the menu bar or tray. The two small ones are drawn from their paths in the size that
+is shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 [`assets/app-icon`](../crates/desktop/assets/app-icon/README.md).
 
 ## Files and passwords
 
 | Where | What |
 | --- | --- |
-| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `opening.json` (the projects that are being opened, until they are on screen, and those that are held back, until they are opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
 | Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
@@ -188,6 +231,25 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and follows open projects. The UI thread waits for no server, database or keychain. It does read
   and write small files of its own, and the settings page looks both data folders up on their disk
   when it is edited while tabs are open.
+- **Panics** (`guard`): what a tab does with its project runs in `Tab::guard`, the drawing in
+  `Gpu::draw` and the shell in `Core::pass`. After one the tab drops model, loader and document
+  (`tab/broken.rs`), and what was in the middle of its work is made anew: the GPU half through
+  `App::revive`, as for a lost GPU, and egui with it when the shell panicked (`app/recovery.rs`).
+  Until that is done `app/revival.rs` says that nothing of the old half may be used, whether the
+  window is hidden, shown or opened by a second launch meanwhile. It also keeps the second between
+  two tries; only those for a lost GPU count toward the limit after which the app closes. The tab
+  in front takes the blame once; without one, or when the next frame panics all the same, the app
+  ends as it always did. Every caught panic is in the log with its place. The crate does not build
+  with `panic = "abort"`.
+- **`opening.json`** (`opening`, `core/opening.rs`) names a tab while the backend reads its project,
+  and from the first work on its page until that page was complete on screen, or an error in its
+  place; a server that is away is no such end. What the next launch still finds there moves to the
+  `held` part of the file, with its tab and its connection, and is taken out of the session. Only
+  opening the project removes it; a message that is dismissed leaves the ID, without the tab.
+- **After a load** node memory works on a thread of its own (`crates/storage/src/memory/checks.rs`):
+  it computes the sizes of the components, which the first batch needs, and then runs the check of
+  projects if that is on. A batch that comes before the sizes are there waits for them. What the
+  check finds stays with the load it is about; `source/local/findings.rs` hands it to the tabs.
 - **Unloading** closes the tabs, ends what follows the project, and only then drops it from node
   memory (`Core::unload`, `Worker::unload`). Stopping a follower or a cover does not stop its read,
   which would load the project again: `source/local/reads.rs` counts the reads on their way, the
@@ -214,7 +276,7 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
   of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
   detail or content draws the whole view. The camera keeps to whole pixels while it only moves, so
-  frame names and the selection outline stay exactly on the board. An egui callback
+  frame names, the selection outline and its measures stay exactly on the board. An egui callback
   (`render/picture`) paints the texture, because its place is known only after the pass has moved
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
@@ -303,7 +365,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   picture has is always there for the next one.
 - **A lost GPU** (driver restart, unplugged) is replaced through the path that makes it at launch,
   at most once a second. Tabs, scenes and cameras stay; images, covers and egui's textures are sent
-  again. After eight tries within a minute the app saves its tabs, closes and says why.
+  again. After eight tries within a minute the app saves its tabs, closes and says why; a panic of
+  a project is no such try (see "Panics").
 
 On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
 takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
@@ -380,6 +443,9 @@ scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignore
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+SEEDS=0..20000 cargo test --release -p fagent-desktop --lib hunt_tests -- --nocapture             # more damaged projects than the 300 of a normal run
+cargo run --release -p fagent-desktop --features fault-injection --example panic_check             # real window: a panic in three places, and a kill while opening
+cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a project; more sizes in the file
 cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU

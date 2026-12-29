@@ -76,6 +76,55 @@ fn a_click_finds_the_node_that_is_drawn_while_its_frame_is_behind() {
     assert_eq!(click(&mut tab, 150.0, 130.0).as_deref(), Some("f"));
 }
 
+/// `f` and `h` side by side with `button` at `at` in one of them, and an image to wait for in
+/// those that `wait`.
+fn moved(parent: &str, at: [f64; 2], wait: &[&str]) -> Value {
+    let look = json!({"x":at[0],"y":at[1],"width":200,"height":60,"fill":"#112233"});
+    let mut nodes = vec![
+        frame("h", "home", 400),
+        node("button", Some(parent), "rectangle", look),
+    ];
+    nodes.extend(wait.iter().map(|frame| {
+        let photo = json!({"assetId":"photo","width":30,"height":20});
+        node(&format!("photo of {frame}"), Some(frame), "image", photo)
+    }));
+    pages(&nodes)
+}
+
+#[test]
+fn a_node_in_two_frames_has_its_size_and_its_place_from_the_same_one() {
+    for (from, to) in [("f", "h"), ("h", "f")] {
+        // The frame it left still shows it, then the one it came to does not show it yet.
+        for (wait, shown, at) in [
+            (&[from][..], to, [150.0, 900.0]),
+            (&[from, to][..], from, [20.0, 100.0]),
+        ] {
+            let mut tab = fixture::tab(moved(from, [20.0, 100.0], &[]));
+            load(&mut tab);
+            tab.select(Some("button".into()));
+            fixture::receive(&mut tab, 2, moved(to, [150.0, 900.0], wait));
+            while tab.has_work() {
+                step(&mut tab);
+            }
+            assert_eq!(tab.remaining(), wait.len());
+            let holds = |id: &&str| tab.model.frame(id).unwrap().node("button").is_some();
+            assert!(holds(&from), "it is there twice, or only there");
+            assert_eq!(holds(&to), shown == to);
+
+            let bounds = tab.selected_bounds().unwrap();
+            assert_eq!(bounds.frame_id, shown, "{from} to {to}, {wait:?}");
+            assert_eq!([bounds.x, bounds.y].map(f64::from), at);
+            let [x, y, ..] = tab.shape("button").unwrap().rect;
+            let [left, top, ..] = tab.shape(shown).unwrap().rect;
+            assert_eq!(
+                [x - left, y - top].map(f64::round),
+                at,
+                "{from} to {to}, {wait:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_revision_that_cannot_be_read_does_not_take_the_one_before_it_away() {
     let mut tab = Tab::new("p".into(), "P".into());
