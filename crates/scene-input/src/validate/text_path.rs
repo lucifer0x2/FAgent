@@ -57,7 +57,7 @@ pub(super) fn check_text(props: &Map<String, Value>) -> Result<()> {
     if props
         .get("text")
         .and_then(Value::as_str)
-        .is_some_and(|text| text.contains('\n'))
+        .is_some_and(|text| text.contains(['\n', '\r']))
     {
         return refuse("text", "A text with textPath is one line: leave out the line break, or use a text for each line");
     }

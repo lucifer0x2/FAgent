@@ -56,6 +56,21 @@ impl TextPathInput {
         ))
     }
 
+    /// Whether px of a path that is so much larger than its view box, or so far from it, are still
+    /// numbers of a scene.
+    fn has_place(&self, track: &Track) -> Result<bool, &'static str> {
+        /// Times the view box.
+        const MOST: f64 = 1e6;
+        let Some(view) = self.view()? else {
+            return Ok(true);
+        };
+        let [x, y, width, height] = view.map(f64::from);
+        let ink = track.ink();
+        let far = [ink.x0 - x, ink.x1 - x, ink.y0 - y, ink.y1 - y];
+        let most = MOST * width.max(height);
+        Ok(far.into_iter().all(|far| far.abs() <= most))
+    }
+
     /// What is wrong with it.
     pub fn check(&self) -> Result<(), String> {
         if self.path.len() > MAX_TEXT_PATH_BYTES {
@@ -65,10 +80,12 @@ impl TextPathInput {
             ));
         }
         let path = scan(&self.path).map_err(|e| e.to_string())?;
-        if Track::new(&path.outline).is_none() {
+        let Some(track) = Track::new(&path.outline) else {
             return Err("The path of a text needs a length".into());
+        };
+        if !self.has_place(&track)? {
+            return Err("The path is more than a million times as large as its viewBox; give that of the picture it was drawn for".into());
         }
-        self.view()?;
         match self.start.is_none_or(|start| (0.0..=1.0).contains(&start)) {
             true => Ok(()),
             false => Err("start is the share of the path before the text, 0 to 1".into()),

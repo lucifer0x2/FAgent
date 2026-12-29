@@ -115,3 +115,184 @@ async fn an_axis_the_font_lacks_is_refused_with_those_it_has() {
     assert_eq!(error["code"], "VALIDATION_FAILED", "{error}");
     assert_eq!(error["field"], "fontVariations.wdth");
 }
+
+/// Whatever a commit takes is laid out and painted: one odd text must not cost its whole frame.
+#[tokio::test]
+async fn what_a_commit_takes_is_painted() {
+    let path = |d: &str| json!({"path":d});
+    let within = |d: &str, view: Value| json!({"path":d,"viewBox":view});
+    let along = |more: Value| {
+        let mut all = json!({"width":200,"height":100,"textPath":path("M0 50h100")});
+        let more = more.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(more);
+        all
+    };
+    let line = |line: &str, more: Value| {
+        let mut look = json!({"line":line});
+        let more = more.as_object().unwrap().clone();
+        look.as_object_mut().unwrap().extend(more);
+        json!({"textDecoration":look})
+    };
+    let mut odd = vec![
+        ("a break", along(json!({"text":"a\nb"})), false),
+        ("the old break", along(json!({"text":"a\rb"})), false),
+        ("both", along(json!({"text":"a\r\nb"})), false),
+        (
+            "a tiny view",
+            along(json!({"textPath":within("M0 0h100", json!([1e-37, 1e-37]))})),
+            false,
+        ),
+        (
+            "a far view",
+            along(json!({"textPath":within("M0 0h9", json!([9e4, 0, 1e-3, 1e-3]))})),
+            false,
+        ),
+        (
+            "a small view",
+            along(json!({"textPath":within("M0 0h100", json!([1e-3, 1e-3]))})),
+            true,
+        ),
+        (
+            "a flat view",
+            along(json!({"textPath":within("M0 0h100", json!([100, 1e-37]))})),
+            true,
+        ),
+        (
+            "a large view",
+            along(json!({"textPath":within("M0 0h1e-9", json!([1e5, 1e5]))})),
+            true,
+        ),
+        (
+            "no height",
+            along(json!({"height":0,"textPath":within("M0 0h100", json!([100, 9]))})),
+            true,
+        ),
+        ("no box", along(json!({"width":"0%","height":0})), true),
+        ("no text", along(json!({"text":""})), true),
+        ("spaces", along(json!({"text":" \t\u{b}\u{c} "})), true),
+        (
+            "separators",
+            along(json!({"text":"a\u{2028}b\u{2029}c\u{85}d"})),
+            true,
+        ),
+        (
+            "marks",
+            along(json!({"text":"\u{301}\u{301}e\u{301}","letterSpacing":-1000})),
+            true,
+        ),
+        (
+            "far apart",
+            along(json!({"letterSpacing":1000,"textAlign":"right"})),
+            true,
+        ),
+        (
+            "all of it free",
+            along(json!({"textPath":{"path":"M0 50h100","start":1}})),
+            true,
+        ),
+        (
+            "a short path",
+            along(json!({"textPath":path("M0 50h1e-30")})),
+            true,
+        ),
+        (
+            "a long path",
+            along(json!({"textPath":path("M-1e5-1e5L1e5 1e5")})),
+            true,
+        ),
+        (
+            "cusps",
+            along(json!({"textPath":path("M0 50C100 50 0 50 100 50Q0 50 0 50z")})),
+            true,
+        ),
+        (
+            "large letters",
+            along(json!({"fontSize":10000,"lineHeight":1})),
+            true,
+        ),
+        (
+            "large letters that ligate",
+            along(json!({"text":"office","letterSpacing":3,"fontFeatures":{"liga":1}})),
+            true,
+        ),
+        (
+            "tags",
+            json!({"fontFeatures":{"    ":1,"'\"\\<":255,"tnum":0}}),
+            true,
+        ),
+        (
+            "as thin as it gets",
+            line("underline", json!({"thickness":0,"style":"wavy"})),
+            true,
+        ),
+        (
+            "no letters",
+            {
+                let mut all = line("underline", json!({"style":"dotted","skipInk":true}));
+                all["text"] = json!("");
+                all
+            },
+            true,
+        ),
+        (
+            "no width",
+            {
+                let mut all = line("underline", json!({"style":"wavy","skipInk":true}));
+                all["letterSpacing"] = json!(-1000);
+                all
+            },
+            true,
+        ),
+        (
+            "clear",
+            line("line-through", json!({"color":"#0000","thickness":1000})),
+            true,
+        ),
+        (
+            "small letters",
+            {
+                let mut all = line("line-through", json!({"style":"dashed"}));
+                all["fontSize"] = json!(1);
+                all
+            },
+            true,
+        ),
+    ];
+    for style in ["solid", "double", "dotted", "dashed", "wavy"] {
+        for (thickness, offset) in [(1e-6, 1000), (0.3, 2), (1000.0, -1000)] {
+            let look = json!({"style":style,"thickness":thickness,"offset":offset,"skipInk":true});
+            odd.push((style, line("underline", look), true));
+        }
+    }
+    let s = Server::start().await;
+    let p = s.project().await;
+    s.batch(
+        &p,
+        0,
+        json!([{"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}}]),
+    )
+    .await;
+    let mut revision = 1;
+    for (i, (name, props, is_taken)) in odd.into_iter().enumerate() {
+        let frame = format!("frame{i}");
+        let mut words = text(&format!("text{i}"), 10, props);
+        words["parentId"] = json!(frame);
+        let done = s
+            .batch(
+                &p,
+                revision,
+                json!([{"op":"create_node","id":frame,"kind":"frame","parentId":"page",
+                    "props":{"width":320,"height":200,"fill":"#ffffff"}}, words]),
+            )
+            .await;
+        assert_eq!(done.get("error").is_none(), is_taken, "{name}: {done}");
+        if !is_taken {
+            assert_eq!(done["error"]["code"], "VALIDATION_FAILED", "{name}: {done}");
+            continue;
+        }
+        revision += 1;
+        let export = json!({"projectId":p,"nodeIds":[frame],"settings":[{},{"format":"svg"}]});
+        let export = s.call("export_nodes", export).await;
+        assert_eq!(export["exports"][0]["status"], "ready", "{name}: {export}");
+    }
+}

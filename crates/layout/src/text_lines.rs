@@ -52,7 +52,8 @@ fn along_path(p: &Props, path: &TextPathInput) -> Result<(), LayoutError> {
     if is_open(&p.width) || is_open(&p.height) {
         return Err(err("A text with textPath needs a width and a height"));
     }
-    if p.text.as_ref().is_some_and(|text| text.contains('\n')) {
+    let breaks = |text: &String| text.contains(['\n', '\r']);
+    if p.text.as_ref().is_some_and(breaks) {
         return Err(err("A text with textPath is one line"));
     }
     let is_drawn = |d: &TextDecoration| d.scene(16.0, 0.0).is_some();

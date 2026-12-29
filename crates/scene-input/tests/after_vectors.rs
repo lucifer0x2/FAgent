@@ -134,6 +134,11 @@ fn a_text_path_needs_a_box_and_one_line() {
         "textPath.start",
         "0 to 1",
     );
+    assert_refused(
+        path(json!({"path":"M0 0h100","viewBox":[1e-37, 1e-37]})),
+        "textPath.path",
+        "a million times as large as its viewBox",
+    );
     let long = format!("M0 0{}", "h1".repeat(1100));
     assert_refused(path(json!({"path":long})), "textPath.path", "it takes 2048");
     assert_refused(it(json!({"width":"hug"})), "width", "nothing to hug");
@@ -144,7 +149,9 @@ fn a_text_path_needs_a_box_and_one_line() {
         "props.responsive[0].props.width",
         "nothing to hug",
     );
-    assert_refused(it(json!({"text":"a\nb"})), "text", "one line");
+    for text in ["a\nb", "a\rb", "a\r\nb"] {
+        assert_refused(it(json!({"text":text})), "text", "one line");
+    }
     assert_refused(it(json!({"maxLines":2})), "maxLines", "one line");
     assert_refused(
         it(json!({"textDecoration":"underline"})),

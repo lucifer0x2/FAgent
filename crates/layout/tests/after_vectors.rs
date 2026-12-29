@@ -116,7 +116,9 @@ fn what_a_text_on_a_path_cannot_have_is_refused() {
     };
     refused(json!({"width":"hug"}), "needs a width and a height");
     refused(json!({"height":null}), "needs a width and a height");
-    refused(json!({"text":"a\nb"}), "one line");
+    for text in ["a\nb", "a\rb", "a\r\nb"] {
+        refused(json!({"text":text}), "one line");
+    }
     refused(json!({"maxLines":1}), "no maxLines");
     refused(json!({"textDecoration":"underline"}), "textDecoration");
     refused(json!({"textPath":{"path":"M0 0"}}), "needs a length");
@@ -126,7 +128,71 @@ fn what_a_text_on_a_path_cannot_have_is_refused() {
         json!({"textPath":{"path":"M0 0h9","viewBox":[0, 5]}}),
         "viewBox takes",
     );
+    refused(
+        json!({"textPath":{"path":"M0 0h100","viewBox":[1e-37, 1e-37]}}),
+        "a million times",
+    );
     let long = format!("M0 0{}", "h1".repeat(1100));
     refused(json!({"textPath":{"path":long}}), "it takes 2048");
     assert!(text(json!({"textPath":{"path":"M0 0h9"},"textDecoration":"none"})).is_ok());
+}
+
+/// As a vector in such a box: its path has no place, and it is not a straight text then.
+#[test]
+fn a_text_whose_path_has_no_place_is_not_there() {
+    let shown = |view_box: Value, height: f64| {
+        let path = json!({"path":"M0 5h20","viewBox":view_box});
+        let scene = text(json!({"text":"a","textPath":path,"height":height})).unwrap();
+        assert!(scene.diagnostics.is_empty(), "{:?}", scene.diagnostics);
+        (
+            scene.nodes[1].lines.len(),
+            scene.nodes[1].text_path.is_some(),
+        )
+    };
+    assert_eq!(shown(json!([20, 5]), 100.0), (1, true));
+    assert_eq!(shown(json!([20, 5]), 0.0), (0, false));
+    // One in px has its place in any box.
+    assert_eq!(shown(json!(null), 0.0), (1, true));
+    // The largest there may be.
+    assert_eq!(shown(json!([3e-5, 1e-37]), 100.0), (1, true));
+}
+
+/// Layout is that of the box: neither the text nor its path takes space of its own.
+#[test]
+fn a_text_on_a_path_takes_no_space() {
+    let bounds = |parent: Value, first: Value, own: Value| {
+        let mut all = json!({"text":"Round and round and round","height":100,
+            "textPath":{"path":"M0 50h100"}});
+        all.as_object_mut()
+            .unwrap()
+            .extend(own.as_object().unwrap().clone());
+        let nodes = json!([{"id":"f","kind":"frame","props":{}},
+            {"id":"row","parentId":"f","kind":"frame","props":parent},
+            {"id":"a","parentId":"row","kind":"frame","props":first},
+            {"id":"n","parentId":"row","kind":"text","props":all}]);
+        let fonts = json!([{"id":"font_bundled","family":"Noto Sans","hash":"h","url":""}]);
+        let input = json!({"schemaVersion":1,"projectId":"p","revision":1,"frameId":"f",
+            "viewport":{"width":600,"height":200},"nodes":nodes,"fonts":fonts});
+        let input = serde_json::from_value(input).unwrap();
+        let scene = compute_with_measurer(&input, &mut Measurer).unwrap();
+        let of = |i: usize| (scene.nodes[i].bounds.width, scene.nodes[i].bounds.height);
+        [of(1), of(2), of(3)]
+    };
+    let row = json!({"width":200,"height":100,"layout":{"mode":"row"}});
+    let fill = json!({"width":"fill","height":100});
+    // The text is 250 px long.
+    assert_eq!(
+        bounds(row.clone(), fill.clone(), json!({"width":"fill"})),
+        [(200.0, 100.0), (100.0, 100.0), (100.0, 100.0)]
+    );
+    assert_eq!(
+        bounds(row, fill, json!({"width":"fill","minWidth":150}))[2],
+        (150.0, 100.0)
+    );
+    let hugs = json!({"width":"hug","height":"hug","layout":{"mode":"column","align":"stretch"}});
+    let small = json!({"width":40,"height":10});
+    assert_eq!(
+        bounds(hugs, small, json!({"width":"fill"})),
+        [(40.0, 110.0), (40.0, 10.0), (40.0, 100.0)]
+    );
 }

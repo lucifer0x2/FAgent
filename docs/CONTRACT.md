@@ -293,13 +293,14 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
 `textPath` of a text node (Task 65) is `{path, viewBox?, start?}`; not in styles, states, breakpoints or overrides.
 
 - `path`: SVG path data with a length, at most 2,048 bytes, in px from the top left of the node's box, or placed in it
-  as a vector's when there is a `viewBox`. A merge write changes single keys.
+  as a vector's when there is a `viewBox`, of which it may be a million times the size. A merge write changes single
+  keys.
 - The text is one line on it, as SVG `<textPath>` has it: each letter, with its marks, is turned about the middle of its
   baseline, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
 - `start` (0..1, 0) is the share of the path that stays free before the text; `textAlign` places it on the rest. One
   that is longer says so: `TEXT_PATH_TOO_SHORT node=…`.
-- It needs a `width` and a `height` that are not `hug`, also in `responsive`: the path takes no space, and layout, bounds and
-  hit tests are those of the box. Line breaks, `maxLines`, `textOverflow` and `textDecoration` are refused, `textWrap` does nothing.
+- It needs a `width` and a `height` that are not `hug`, also in `responsive`: neither the text nor the path takes space, and layout, bounds and
+  hit tests are those of the box. In one without an area a path with a `viewBox` has no place, and the text no `lines`. Line breaks, `maxLines`, `textOverflow` and `textDecoration` are refused, `textWrap` does nothing.
   Features, axes, spacing and case are as on a straight line.
 - Scene: `textPath {path, viewBox?, offset, bounds}`, `offset` px along the path to where the line begins, `bounds` around the
   path in px of the box. The one entry of `lines` has the place it would have without a path, which is where Canvas2D
@@ -310,7 +311,7 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
 On text nodes and in text styles, and as overrides (Task 65); not in states, breakpoints or animations.
 
 - `fontFeatures`: up to 16 OpenType features, `{tag: 0..255}` (a shaper keeps eight bits of a value). One wins
-  over the ligatures that `letterSpacing` switches off. What the font does not have changes nothing, and the
+  over the ligatures that `letterSpacing` switches off; a ligature that it makes is spaced as one letter. What the font does not have changes nothing, and the
   scene says so: `FONT_FEATURE_MISSING node=… font=…`.
 - `fontVariations`: up to 8 axes of the font within their range, without `wght`, `ital` (`fontWeight`,
   `fontStyle`) and `opsz` (follows the size). A commit refuses an axis that the font lacks
@@ -323,7 +324,8 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
   skipInk?}`. `style` is `solid`, `double`, `dotted`, `dashed` or `wavy`; `thickness` 0..1000 px or a dimension
   token; `offset` -1000..1000 px or a number token, from the baseline to the top of an underline; `color` a solid
   hex, color token or solid fill style. A strike-through takes neither `offset` nor `skipInk: true`. As an override
-  it merges key by key, a line alone replaces it.
+  it merges key by key with the master node's own (one from a text style is replaced), without these two when it
+  makes a strike-through of an underline; a line alone replaces it.
 - Scene: `decoration {line, offset, thickness, style?, color?}`, without `style` when solid and without `color` when
   it is painted like the text. With `skipInk` each line has `gaps`, `[from, to]` px from its origin in order,
   which the measurer finds. A line with a color of its own is behind the glyphs when it is under them, and over

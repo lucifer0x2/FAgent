@@ -54,7 +54,7 @@ pub(crate) fn build(
         positions.insert(idx, (x, y));
         let mut ascent = 0.0;
         // Hidden text is never measured: no lines, decoration or diagnostics.
-        let lines = if n.kind == "text" && !hidden {
+        let mut lines = if n.kind == "text" && !hidden {
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
@@ -69,6 +69,10 @@ pub(crate) fn build(
         };
         let size = (quantize(width), quantize(height));
         let text_path = crate::text_lines::path(&mut diagnostics, n, &lines, size);
+        if p.text_path.is_some() && text_path.is_none() {
+            // Nothing of its path can be seen: it is no straight text for that.
+            lines.clear();
+        }
         let vector = match n.kind.as_str() {
             "vector" => Some(Box::new(crate::vector::scene(p).map_err(err)?)),
             _ => None,
