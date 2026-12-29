@@ -56,3 +56,9 @@ Append-only. Rules for entries:
 - [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
 - [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.
+
+### Task 62 phase 1, block "Selected node" — 2026-12-29
+
+- Built on `feat/desktop-node-measure`: the badge with the size and the two lines to the edges of the root frame. How it behaves: [`docs/DESKTOP.md`](../DESKTOP.md), "Size and place of the selected node".
+- Decided while building: the numbers are the inspector's computed bounds, not the authored position; labels keep off frame names and each other; beside the zoom controls there is room for them too.
+- Open: the user has not seen it in the real app; `pan_bench -- --window` and `delay_check` (AC 5 of the phase) were not run. The other blocks of phase 1 are not started.
