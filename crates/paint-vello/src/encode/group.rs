@@ -62,7 +62,9 @@ pub(crate) fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Ca
         + usize::from(n.decoration.is_some())
         + stroke::painted(n)
         + n.shadow.len()
-        + usize::from(n.backdrop().is_some());
+        + usize::from(n.backdrop().is_some())
+        + usize::from(n.text_stroke.is_some())
+        + n.text_shadow.len();
     units >= 2
         || units
             + prepared.children[i]

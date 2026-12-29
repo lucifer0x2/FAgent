@@ -3,6 +3,7 @@
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
 mod card;
 mod color;
+mod contour;
 mod cull;
 mod dash;
 mod direct;

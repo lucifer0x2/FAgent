@@ -327,6 +327,57 @@ fn effects_are_the_same_in_bands_and_in_one_pass() {
     });
 }
 
+/// Paints, an outline that lets something through and soft shadows of a text whose lines leave its
+/// box, and a painted ring, are drawn in bands as in one pass.
+#[test]
+fn a_dressed_text_goes_on_across_the_seams_of_bands() {
+    let stops = json!([[0, "#ff2d55"], [0.5, "#ffcc0080"], [1, "#1d4ed8"]]);
+    let conic = json!({"type":"conic","center":[0.4,0.55],"stops":stops});
+    let diamond = json!({"type":"diamond","angle":33,"stops":stops});
+    let line = |i: usize| json!({"text":"Åg WÅ","x":0,"y":44 + 52 * i,"width":110});
+    let lines: Vec<_> = (0..5).map(line).collect();
+    let look = json!({"fontId":"noto","fontSize":40,"lineHeight":52,"radius":0,"fill":conic,
+        "lines":lines,"textStroke":{"paint":diamond,"width":3,"align":"outside"},
+        "textShadow":[{"x":2,"y":9,"blur":14,"color":"#13182acc"},{"x":-3,"y":2,"color":"#7a2ad080"}]});
+    let ring = json!({"fill":"transparent","radius":14,"stroke":{"color":["#888","#888","#888","#888"],
+        "paint":diamond,"width":[6,6,6,6],"align":"inside"}});
+    let mut s = scene(120.0, 300.0);
+    s["nodes"] = json!([
+        node(
+            "back",
+            None,
+            "frame",
+            [0.0, 0.0, 120.0, 300.0],
+            json!({"fill":"#fff","radius":0})
+        ),
+        node(
+            "ring",
+            Some("back"),
+            "rectangle",
+            [3.3, 5.1, 113.0, 281.0],
+            ring
+        ),
+        node("text", Some("back"), "text", [6.0, 8.0, 110.0, 30.0], look),
+    ]);
+    let s = parse(s);
+    for scale in [1.0, 1.3, 2.0] {
+        let o = scaled(scale);
+        with_resources(|r| {
+            let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+            let bands = Bands {
+                single_pass: 0,
+                pixels: u64::from(single.0) * 60,
+                span: u64::MAX,
+                redraw: u64::MAX,
+            };
+            let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+            let (most, count) = diff(&decode(&banded.png).2, &single.2);
+            println!("dressed at {scale}: {most} of 255, {count} pixels");
+            assert!(most <= 2, "{scale}: {most}, {count} pixels");
+        });
+    }
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

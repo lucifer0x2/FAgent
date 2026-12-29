@@ -63,6 +63,8 @@ pub trait Painter {
     fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32);
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
+    /// [`Painter::push_filter_layer`] whose result is put there at `opacity`.
+    fn push_faint_filter_layer(&mut self, filter: Filter, opacity: f32);
     fn pop_layer(&mut self);
     /// Has `encoder` draw all of its nodes. A backend says so itself, though in the same words, so
     /// that its encoder is compiled here and once, not in every crate that draws with it.
@@ -102,10 +104,22 @@ pub trait Painter {
             self.fill_path(&outline.path);
         }
     }
+    /// [`Painter::fill_outlines`] with a paint that is not one color, set beforehand: it runs over all
+    /// of them, and its transform is applied before `camera`.
+    fn fill_outlines_as_one(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        self.set_transform(camera);
+        self.fill_path(&outlines.joined(origin, scale));
+    }
 }
 
 macro_rules! vello_painter {
-    ($ty:ty $(, $more:item)*) => {
+    ($ty:ty $(, $more:item)* $(,)?) => {
         impl Painter for $ty {
             fn set_transform(&mut self, transform: Affine) {
                 <$ty>::set_transform(self, transform);
@@ -156,6 +170,9 @@ macro_rules! vello_painter {
             fn push_filter_layer(&mut self, filter: Filter) {
                 <$ty>::push_filter_layer(self, filter);
             }
+            fn push_faint_filter_layer(&mut self, filter: Filter, opacity: f32) {
+                <$ty>::push_layer(self, None, None, Some(opacity), None, Some(filter));
+            }
             fn pop_layer(&mut self) {
                 <$ty>::pop_layer(self);
             }
@@ -185,5 +202,15 @@ vello_painter!(
     fn fill_lines(&mut self, lines: &Arc<Lines>, transform: Affine) {
         let run: Arc<dyn vello_gpu::PathRun> = lines.clone();
         self.fill_path_run(&run, transform, (0.0, 0.0).into(), (1.0, 1.0).into());
+    },
+    fn fill_outlines_as_one(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        // It encodes the paint once for a run.
+        Painter::fill_outlines(self, outlines, camera, origin, scale);
     }
 );

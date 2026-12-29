@@ -179,7 +179,7 @@ pub(crate) fn std_dev(s: &Shadow) -> f64 {
     f64::from(s.blur.max(0.0)) / 2.0
 }
 
-fn blur(sigma: f64) -> Filter {
+pub(crate) fn blur(sigma: f64) -> Filter {
     Filter::from_primitive(FilterPrimitive::gaussian_blur(sigma as f32, EdgeMode::None))
 }
 

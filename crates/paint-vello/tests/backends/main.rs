@@ -10,3 +10,4 @@ mod means;
 mod paints;
 mod soft;
 mod support;
+mod text;

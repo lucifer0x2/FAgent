@@ -7,6 +7,7 @@ use super::{blur, glyphs, ink, room, Band};
 use crate::cull::Shape;
 use crate::encode::overlaps;
 use crate::missing::is_missing;
+use crate::paint::Parsed;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::vector::Vector;
@@ -191,21 +192,24 @@ impl Walk<'_> {
     /// texts that are not drawn.
     fn text(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
-        let fill = self.prepared.cached(i, n).get().fill;
-        let alpha = alpha * f64::from(fill.map_or(0.0, color::alpha));
-        if alpha <= 0.0 {
+        let lookup = self.prepared.cached(i, n);
+        let c = lookup.get();
+        let fill = strength(c.fill(), alpha);
+        let line = c.text().0.and_then(|line| strength(line, alpha));
+        // Glyphs, underlines and an outline. The walk comes by thousands of texts: no list.
+        let mut looks = [fill, fill.filter(|_| n.decoration.is_some()), line];
+        let Some(first) = fill.or(line) else {
             return;
-        }
+        };
         let mut area = ink(n);
         if self.work.is_over() {
             // Every clip keeps its layer.
-            parts.push(Part::solid(area, alpha));
+            parts.push(Part::solid(area, first.0));
             return;
         }
         let room = room(n);
         let font = n.font_id.as_ref();
         let font = font.and_then(|id| self.resources.fonts.get_mut(id));
-        let mut lines = 1 + usize::from(n.decoration.is_some());
         if let Some(font) = font.filter(|_| !self.around.iter().all(|clip| clip.holds(room))) {
             let glyphs = n.lines.iter().map(|line| line.text.len()).sum::<usize>();
             // Shaping, if it was not drawn yet.
@@ -223,14 +227,17 @@ impl Walk<'_> {
                 self.work.ask();
                 let (pixel, work) = (self.pixel, &mut self.work);
                 // One part in its layer.
-                self.apart[i] = lines > 1
+                self.apart[i] = looks.iter().flatten().count() > 1
                     || glyphs::meet_at_an_edge(n, font, &cut, pixel, work).unwrap_or(true);
                 if self.apart[i] {
-                    lines = 1;
+                    let looked = || looks.iter().flatten();
+                    let most = looked().fold(0.0, |most, (own, _)| own.max(most));
+                    let even = looked().all(|(_, even)| *even);
+                    looks = [Some((most, even)), None, None];
                 }
             }
         }
-        parts.extend(std::iter::repeat_n(Part::solid(area, alpha), lines));
+        parts.extend((looks.into_iter().flatten()).map(|look| looking(area, look)));
     }
 
     /// What vector `i` draws: each fill and stroke for itself, or all of them as one part in a layer
@@ -253,6 +260,20 @@ impl Walk<'_> {
         }));
     }
 
+    /// The shadows of text node `i`, which are cut as one, in a layer.
+    fn text_shadows(&self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
+        let n = &self.nodes[i];
+        let count = n.text_shadow.len();
+        if count == 0 {
+            return;
+        }
+        // Each may be faint in places, and so may the layer.
+        parts.push(Part {
+            steps: count as f64 + 0.5,
+            ..Part::solid(text::shadowed(n, room(n)), 0.999 * alpha)
+        });
+    }
+
     fn own(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
@@ -264,6 +285,7 @@ impl Walk<'_> {
                 parts.extend(label);
                 return;
             }
+            self.text_shadows(i, alpha, parts);
             self.text(i, alpha, parts);
             return;
         }
@@ -325,12 +347,17 @@ impl Walk<'_> {
     fn strokes(&self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let lookup = self.prepared.cached(i, n);
-        let colors = lookup.get().strokes.as_chunks::<4>().0;
-        for (s, colors) in n.strokes().zip(colors) {
-            let strongest = colors.iter().flatten().map(|c| color::alpha(*c));
-            let strongest = alpha * f64::from(strongest.fold(0.0, f32::max));
-            if let Some(edges) = stroke::edges(n, s).filter(|_| strongest > 0.0) {
-                parts.push(Part::solid(edges.outer, strongest));
+        let c = lookup.get();
+        let colors = c.strokes.as_chunks::<4>().0;
+        for ((s, colors), paint) in n.strokes().zip(colors).zip(c.stroke_paints()) {
+            let sides = colors.iter().flatten().map(|c| color::alpha(*c));
+            let sides = alpha * f64::from(sides.fold(0.0, f32::max));
+            let look = match paint {
+                Some(paint) => strength(paint, alpha),
+                None => (sides > 0.0).then_some((sides, true)),
+            };
+            if let Some((edges, look)) = stroke::edges(n, s).zip(look) {
+                parts.push(looking(edges.outer, look));
             }
         }
     }
@@ -421,6 +448,26 @@ impl Walk<'_> {
             })
         };
         edge().unwrap_or(None)
+    }
+}
+
+/// The alpha of what `paint` paints and whether that is the same everywhere, when it is seen.
+///
+/// A gradient is as strong as its strongest stop where it matters, and lets something through when
+/// one does.
+fn strength(paint: Parsed<'_>, alpha: f64) -> Option<(f64, bool)> {
+    let (own, even) = paint.strength();
+    let own = alpha * if even { own } else { 0.999 };
+    (own > 0.0 && paint.is_visible()).then_some((own, even))
+}
+
+/// Something of [`strength`] `look` over `area`.
+fn looking(area: Rect, (alpha, even): (f64, bool)) -> Part {
+    let part = Part::solid(area, alpha);
+    if even {
+        part
+    } else {
+        part.uneven()
     }
 }
 

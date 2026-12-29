@@ -1,7 +1,7 @@
 //! The outlines of one shaped line. They stay the same while the line moves and zooms, so a
 //! painter that draws them later, or on another thread, can keep them instead of copying them.
 use std::sync::Arc;
-use vello_common::kurbo::BezPath;
+use vello_common::kurbo::{Affine, BezPath};
 
 /// A glyph with ink.
 #[derive(Clone, Debug)]
@@ -28,6 +28,19 @@ impl Outlines {
             size: all.iter().map(|o| vello_gpu::PathSize::of(&o.path)).sum(),
             all,
         }
+    }
+
+    /// All of them as one path in CSS px, the line origin at `(x, y)`, with `scale` CSS px per font
+    /// unit.
+    pub(crate) fn joined(&self, (x, y): (f64, f64), scale: f64) -> BezPath {
+        let mut path = BezPath::new();
+        for outline in &self.all {
+            let at = (x + f64::from(outline.x), y + f64::from(outline.y));
+            // Font units are y-up.
+            let place = Affine::translate(at) * Affine::scale_non_uniform(scale, -scale);
+            path.extend(outline.path.iter().map(|el| place * el));
+        }
+        path
     }
 }
 

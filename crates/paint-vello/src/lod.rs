@@ -13,10 +13,11 @@
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
 //! in paint order like the encoder draws: the own fills (a gradient as the mean of its
 //! stops, an image as a neutral gray), text as its greek bars (0.55 × font size per line at
-//! 40% alpha), an image node as that gray too, a vector as its colors over the area each one
-//! covers, then the children's stand-ins composited source-over as one layer ([`children`]:
-//! side by side they add up by area, as child groups do, and a child over a full-size one
-//! composites over it), then the stroke ring by its area; the node opacity is applied last.
+//! 40% alpha) in the mean of its fill, an image node as that gray too, a vector as its colors
+//! over the area each one covers, then the children's stand-ins composited source-over as one
+//! layer ([`children`]: side by side they add up by area, as child groups do, and a child over a
+//! full-size one composites over it), then the stroke ring by its area; the node opacity is
+//! applied last.
 //! Hidden nodes and nodes with opacity ≤ 0 add nothing. Shadows are left out.
 use crate::color;
 use crate::geometry;
@@ -285,7 +286,7 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
                     area(bar.intersect(r))
                 })
                 .sum();
-            if let Some(ink) = c.fill {
+            if let Some(ink) = crate::text::mean(c) {
                 p = over(p, premul(ink.multiply_alpha(0.4)), bars / total);
             }
         }

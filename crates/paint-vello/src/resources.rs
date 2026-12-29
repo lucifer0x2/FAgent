@@ -1,5 +1,6 @@
 //! Fonts and images the encoder can draw, plus caches that persist across
 //! encodes: shaped lines and glyph outlines (shaping is the costly part of text).
+use crate::contour;
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
 use crate::shaped::{Run, Shaped};
@@ -258,6 +259,28 @@ impl Font {
         })
     }
 
+    /// What lines `width` CSS px wide along the outlines of `run` cover, see [`crate::contour`].
+    pub(crate) fn stroked(&mut self, run: &Run, size: f32, width: f32) -> Option<Arc<Outlines>> {
+        let scale = self.size(size)?.scale;
+        let em = f64::from(size) / scale;
+        Some(run.stroked(width.to_bits(), || {
+            let outline = |g: &Glyph| {
+                let outline = self.outline(g.id, size)?;
+                let draw = || {
+                    let line = contour::stroked(&outline, f64::from(width) / scale, em);
+                    Some(Arc::new(line))
+                };
+                let key = (g.id, size.to_bits(), width.to_bits());
+                Some(Outline {
+                    path: self.shaped.path(key, draw)?,
+                    x: g.x,
+                    y: g.y,
+                })
+            };
+            Outlines::new(run.glyphs.iter().filter_map(outline).collect())
+        }))
+    }
+
     /// The box of a line's glyph outlines in CSS px from its origin; `None` without any.
     pub(crate) fn ink(&mut self, text: &str, size: f32, spacing: f32) -> Option<Rect> {
         let run = self.run(text, size, spacing)?;
@@ -338,7 +361,7 @@ impl Font {
             outline.draw(DrawMemory::Scratch, &mut sink).ok()?;
             (!sink.0.elements().is_empty()).then(|| Arc::new(sink.0))
         };
-        self.shaped.path((glyph, size.to_bits()), draw)
+        self.shaped.path((glyph, size.to_bits(), 0), draw)
     }
 }
 

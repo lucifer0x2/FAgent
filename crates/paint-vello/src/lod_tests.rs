@@ -64,6 +64,9 @@ impl crate::Painter for Recorder {
     fn push_filter_layer(&mut self, _: Filter) {
         self.ops.push(Op::Push);
     }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
+        self.ops.push(Op::Push);
+    }
     fn pop_layer(&mut self) {
         self.ops.push(Op::Pop);
     }

@@ -913,6 +913,46 @@ fn parts_of_a_view_are_the_view() {
     }
 }
 
+/// A blur is of all that a text draws, also outside of its box, and of images that only an outline
+/// or a stroke has.
+#[test]
+fn a_blur_takes_in_outline_shadow_and_painted_strokes() {
+    let sky = json!({"type":"image","assetId":SKY,"fit":"fit"});
+    let nodes = |blurred: bool| {
+        let mut title = text("title", "frame", [30.0, 40.0], "Swim", 36.0);
+        title["textStroke"] = json!({"paint":sky,"width":3,"align":"outside"});
+        title["textShadow"] = json!([{"x":0,"y":80,"color":"#7a2ad0"}]);
+        let gray = "#888888";
+        let look = json!({"radius":12,"stroke":{"color":[gray, gray, gray, gray],"paint":sky,
+            "width":[8, 8, 8, 8],"align":"outside"}});
+        let mut ring = node(
+            "ring",
+            Some("frame"),
+            "rectangle",
+            [60.0, 190.0, 90.0, 30.0],
+            look,
+        );
+        if blurred {
+            for node in [&mut title, &mut ring] {
+                node["effects"] = blur(3.0)["effects"].clone();
+            }
+        }
+        let bounds = [0.0, 0.0, 200.0, 240.0];
+        let frame = node("frame", None, "frame", bounds, json!({}));
+        shown(vec![frame, title, ring], 1.0)
+    };
+    let soft = both("dressed", &nodes(true), SIZE, PARITY);
+    let sharp = cpu(&nodes(false), SIZE);
+    let all = [0.0, 0.0, 200.0, 240.0];
+    let far = off(&soft, &gaussian(&sharp, 3.0, 1.0, false, all), all, 1.0);
+    println!("{far} of 255");
+    assert!(far < 8.0, "{far}");
+    // The outline left of the first letter, the shadow 80 px below, and the ring.
+    for at in [(29, 65), (60, 145), (56, 205)] {
+        assert!(soft.at(at.0, at.1)[3] > 30, "{at:?}");
+    }
+}
+
 /// What the lead looks at: everything on one sheet, as both backends draw it.
 #[test]
 fn a_sheet_of_blurs() {

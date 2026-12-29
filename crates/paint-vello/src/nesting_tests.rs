@@ -53,6 +53,9 @@ impl Painter for Nesting {
     fn push_filter_layer(&mut self, _: Filter) {
         self.layer();
     }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
+        self.layer();
+    }
     fn pop_layer(&mut self) {
         assert_eq!(self.0.pop(), Some(Open::Layer));
     }

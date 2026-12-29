@@ -73,6 +73,28 @@ fn a_text_over_itself_is_cut_as_one() {
     }
 }
 
+/// A stroke that is strong only where the clip's edge crosses it counts as strong: its mean says
+/// next to nothing.
+#[test]
+fn a_painted_stroke_is_as_strong_as_its_strongest_part() {
+    let stops = [
+        [json!(0), json!("#ffffff00")],
+        [json!(0.17), json!("#ffffff00")],
+        [json!(0.19), json!("#ffffff")],
+        [json!(0.21), json!("#ffffff")],
+        [json!(0.23), json!("#ffffff00")],
+        [json!(1), json!("#ffffff00")],
+    ];
+    let mean = "#ffffff0a";
+    let look = json!({"fill": "#000000", "stroke": {"color": [mean, mean, mean, mean],
+        "paint": {"type": "linear", "angle": 90, "stops": stops}, "width": [40, 40, 40, 40],
+        "align": "inside"}});
+    let nodes = [card(0.0), child("b", [-20.0, 20.0, 100.0, 80.0], look)];
+    let pair = worst(&nodes, 1.0, &mut Resources::new());
+    assert_alike("painted stroke", &pair);
+    assert_eq!(pair.direct.layers, pair.layered.layers);
+}
+
 /// Ordinary letters stand apart where the edge cuts them.
 #[test]
 fn an_ordinary_text_over_an_edge_needs_no_layer() {

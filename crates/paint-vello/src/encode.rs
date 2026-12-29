@@ -382,8 +382,11 @@ impl Encoder<'_> {
         }
         // Deliberately after descendants, outside this node's own clip.
         if n.strokes().next().is_some() {
-            let held = self.cut_strokes(p, i);
-            self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
+            let held = self.cut_strokes(p, i, c);
+            let images = &self.resources.images;
+            let paints = c.stroke_paints().flatten();
+            self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
+            self.stats.layers += stroke::paint(p, n, c, images, alpha, self.device_scale);
             held.end(p);
         }
     }
@@ -393,6 +396,9 @@ impl Encoder<'_> {
         let n = &self.nodes[i];
         if n.shadow.iter().any(|s| !s.inset) {
             self.outer_shadows(p, i, c, alpha);
+        }
+        if !n.text_shadow.is_empty() {
+            self.text_shadows(p, i, c, alpha);
         }
         // A container without a look of its own has nothing to cut here.
         let paints = matches!(n.kind.as_str(), "text" | "image" | "vector")
@@ -420,10 +426,15 @@ impl Encoder<'_> {
                 .and_then(|f| self.resources.fonts.get_mut(f))
             {
                 Some(_) if self.options.is_greek(n, self.device_scale) => {
-                    self.stats.greeked += text::greek(p, n, c.fill, alpha);
+                    self.stats.greeked += text::greek(p, n, c, alpha);
                 }
                 Some(font) => {
-                    self.stats.glyphs += text::paint(p, n, c.fill, font, alpha, self.camera);
+                    let images = &self.resources.images;
+                    let paints = std::iter::once(c.fill()).chain(c.text().0);
+                    self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
+                    let drawn = text::paint(p, n, c, font, images, alpha, self.camera);
+                    self.stats.glyphs += drawn.glyphs;
+                    self.stats.layers += drawn.layers;
                 }
                 None => self.placeholder(p, n, c, alpha),
             },

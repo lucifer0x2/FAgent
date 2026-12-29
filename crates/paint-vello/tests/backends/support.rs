@@ -61,6 +61,9 @@ impl Picture for Drawn {
         for ((id, ..), image) in self.assets.iter().zip(images) {
             resources.add_image(*id, image);
         }
+        if self.scene.nodes.iter().any(|n| n.kind == "text") {
+            add_fonts(&mut resources);
+        }
         encode(p, &self.scene, &mut resources, camera, self.options);
     }
 
@@ -69,6 +72,17 @@ impl Picture for Drawn {
         assets
             .map(|(_, w, h, rgba)| (*w, *h, rgba.clone()))
             .collect()
+    }
+}
+
+/// Noto Sans as `regular` and `bold`: a variable font, whose glyphs overlap themselves.
+fn add_fonts(resources: &mut Resources) {
+    let font = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
+    for (id, weight) in [("regular", 400), ("bold", 700)] {
+        let manifest = json!({"id":id,"family":"FAgent Noto Sans","weight":weight,"style":"normal",
+            "url":"","hash":"bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"});
+        let manifest = serde_json::from_value(manifest).unwrap();
+        resources.add_font(&manifest, font).unwrap();
     }
 }
 

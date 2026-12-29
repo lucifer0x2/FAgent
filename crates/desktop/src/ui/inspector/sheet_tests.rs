@@ -131,6 +131,32 @@ fn every_authored_property_has_a_place() {
     assert_eq!(more, ["layout.breakpoints", "links", "states"]);
 }
 
+/// The outline of a text and a painted border read like any stroke, with the name of the paint.
+#[test]
+fn a_stroke_and_shadows_of_a_text_have_rows_of_their_own() {
+    let sweep = json!({"type":"linear","angle":90,"stops":[[0,"#ffffff"],[1,"#111111"]]});
+    let props = json!({"text":"Hi","fontId":"font","fontSize":20,"lineHeight":24,"fill":sweep,
+        "stroke":{"color":sweep,"width":2,"align":"outside"},
+        "shadow":[{"y":2,"blur":4,"color":"#000000"}]});
+    let document = fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+        "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+            {"id":"t","parentId":"home","sortKey":0,"kind":"text","props":props}],
+        "tokens":[],"styles":[],"assets":[],"fonts":[]}));
+    let sheet = sheet(&document, "t", &default).unwrap();
+    assert_eq!(
+        section(&sheet, "Layout"),
+        [
+            "Fill=Linear gradient -",
+            "Stroke=Linear gradient -",
+            "Width=2 px",
+            "Align=Outside",
+            "Shadow=#000000 100%",
+            "Offset=0, 2 px",
+            "Blur=4 px"
+        ]
+    );
+}
+
 #[test]
 fn a_value_no_section_understands_stays_reachable() {
     let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[

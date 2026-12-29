@@ -228,6 +228,36 @@ fn strict_contract_codes_readiness_and_diagnostics() {
         s["nodes"][node]["extraFills"] = extras;
         cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
     }
+    // What only a text has, within its limits; a stroke's paint is one like a fill.
+    let line = |paint: Value| json!({"paint":paint,"width":2,"align":"outside"});
+    let shadow = |spread: f32| json!({"x":0,"y":2,"blur":4,"spread":spread,"color":"#000"});
+    for (node, field, value) in [
+        (text.unwrap(), "textStroke", line(falling.clone())),
+        (
+            text.unwrap(),
+            "textStroke",
+            json!({"paint":"#000","width":-1,"align":"outside"}),
+        ),
+        (
+            text.unwrap(),
+            "textStroke",
+            json!({"paint":"#000","width":1,"align":"left"}),
+        ),
+        (text.unwrap(), "textShadow", json!([shadow(1.0)])),
+        (text.unwrap(), "textShadow", json!(vec![shadow(0.0); 5])),
+        (0, "textStroke", line(json!("#000"))),
+        (0, "textShadow", json!([shadow(0.0)])),
+        (
+            0,
+            "stroke",
+            json!({"color":["#000","#000","#000","#000"],"width":[1,1,1,1],
+            "align":"inside","paint":falling}),
+        ),
+    ] {
+        let mut s = scene();
+        s["nodes"][node][field] = value;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");
@@ -415,6 +445,33 @@ fn hidden_nodes_need_no_font_or_image() {
             .remove("hidden");
         let outcome = export_outcome(&parse(shown), Some(FONT), Some(&png), 1.0);
         assert_eq!(outcome["code"], "RESOURCE_NOT_READY", "{outcome}");
+    }
+}
+
+/// So is one that only a stroke or the outline of a text refers to.
+#[test]
+fn the_image_of_a_stroke_has_to_be_there() {
+    let png = png_bytes();
+    let image = json!({"type":"image","assetId":"img","fit":"cover"});
+    let ring = json!({"color":["#888","#888","#888","#888"],"width":[2,2,2,2],"align":"inside",
+        "paint":image});
+    for (kind, field, stroke) in [
+        ("frame", "stroke", ring),
+        (
+            "text",
+            "textStroke",
+            json!({"paint":image,"width":2,"align":"center"}),
+        ),
+    ] {
+        let mut s = scene();
+        let nodes = s["nodes"].as_array_mut().unwrap();
+        nodes.retain(|n| n["kind"] != "image");
+        let node = nodes.iter_mut().find(|n| n["kind"] == kind).unwrap();
+        node[field] = stroke;
+        let there = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+        assert!(there.get("code").is_none(), "{there}");
+        let gone = export_outcome(&parse(s), Some(FONT), None, 1.0);
+        assert_eq!(gone["code"], "RESOURCE_NOT_READY", "{gone}");
     }
 }
 

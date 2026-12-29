@@ -555,6 +555,66 @@ fn smooth(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Paints, outlines and shadows for most texts, and paints for half of the strokes (Task 65, P3).
+fn dress(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(130_000 + seed);
+    for node in nodes {
+        let paint = |rng: &mut Rng| {
+            let color = |rng: &mut Rng| {
+                let alpha = ["", "", "", "80", "33", "00"][rng.next() as usize % 6];
+                json!(format!(
+                    "{}{alpha}",
+                    FILLS[rng.next() as usize % FILLS.len()]
+                ))
+            };
+            let stops = json!([[0, color(rng)], [1, color(rng)]]);
+            match rng.next() % 8 {
+                0 | 1 => json!({"type":"linear","angle":rng.range(-90.0, 90.0),"stops":stops}),
+                2 => json!({"type":"conic","stops":stops}),
+                3 => json!({"type":"diamond","center":[0.3, 0.4],"stops":stops}),
+                4 => json!({"type":"image","assetId":"half","fit":"contain"}),
+                _ => color(rng),
+            }
+        };
+        if node["stroke"].is_object() && rng.chance(0.5) {
+            node["stroke"]["paint"] = paint(&mut rng);
+            let first = node["stroke"]["color"][3].clone();
+            node["stroke"]["color"] = json!([first, first, first, first]);
+        }
+        if node["radius"] != 0 && rng.chance(0.5) {
+            node["cornerSmoothing"] = json!(0.6);
+        }
+        if node["kind"] != "text" {
+            continue;
+        }
+        if rng.chance(0.6) {
+            node["fill"] = paint(&mut rng);
+        }
+        if rng.chance(0.1) {
+            node["fill"] = json!("transparent");
+        }
+        if rng.chance(0.6) {
+            let align = ["outside", "outside", "center", "inside"][rng.next() as usize % 4];
+            let width = [0.5, 1.0, 2.0, 6.0][rng.next() as usize % 4];
+            node["textStroke"] = json!({"paint":paint(&mut rng),"width":width,"align":align});
+        }
+        if rng.chance(0.5) {
+            let shadow = |rng: &mut Rng| {
+                let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+                let color = ["#000000", "#d6245680", "#17324d33"][rng.next() as usize % 3];
+                json!({"x":pick(rng, &[0.0, 2.0, -5.0]),"y":pick(rng, &[0.0, 3.0, 40.0]),
+                    "blur":pick(rng, &[0.0, 0.0, 2.0, 8.0, 60.0]),"color":color})
+            };
+            let count = 1 + rng.next() % 3;
+            let shadows: Vec<_> = (0..count).map(|_| shadow(&mut rng)).collect();
+            node["textShadow"] = json!(shadows);
+        }
+        if rng.chance(0.2) {
+            node["opacity"] = json!(rng.range(0.05, 0.95));
+        }
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -569,6 +629,11 @@ fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), smooth);
+}
+
+#[test]
+fn random_designs_with_dressed_texts_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), dress);
 }
 
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {

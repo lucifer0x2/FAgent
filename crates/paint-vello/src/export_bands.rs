@@ -7,8 +7,10 @@
 //! a few levels. So a band grows until every blurred shadow reaching its kept rows lies inside
 //! it whole (exactly as in one pass), up to [`Bands::span`]; past that it falls back to an
 //! overlap of the widest blur's visible reach.
-use fagent_layout::{SceneNode, Shadow};
+use crate::{direct, geometry};
+use fagent_layout::Shadow;
 use fagent_paint_core::{PaintScene, RenderError};
+use vello_common::kurbo::Rect;
 
 /// vello_cpu's tile height: band rows, overlaps and band tops are multiples of it.
 pub(super) const STRIP: u32 = 4;
@@ -137,28 +139,30 @@ pub(super) fn band_rows(width: u32, bands: Bands, pad: u32) -> Option<u32> {
 fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
     let grow = 2.0 * f64::from(STRIP);
     blurred(scene)
-        .map(|(n, s)| {
+        .map(|(of, s)| {
             let offset = s.x.abs().max(s.y.abs()) + s.spread.abs();
             let reach = f64::from(offset) + 3.0 * f64::from(s.blur) + 1.0;
-            let (y, h) = (f64::from(n.bounds.y), f64::from(n.bounds.height));
-            ((y - reach) * scale - grow, (y + h + reach) * scale + grow)
+            (
+                (of.y0 - reach) * scale - grow,
+                (of.y1 + reach) * scale + grow,
+            )
         })
         .collect()
 }
 
 /// Shadows drawn with a blur filter, as `shadow.rs` draws them: never on a hidden node (whose
 /// `hidden` covers hidden ancestors too) nor when the shadow's source rectangle is empty (an
-/// outer one grown by its spread, an inner one shrunk by it, over-estimated from the bounds).
-fn blurred(scene: &PaintScene) -> impl Iterator<Item = (&SceneNode, &Shadow)> {
-    scene
-        .nodes
-        .iter()
-        .filter(|n| !n.hidden)
+/// outer one grown by its spread, an inner one shrunk by it, over-estimated from the bounds). With
+/// what casts them: the box, or where the glyphs of a text are.
+fn blurred(scene: &PaintScene) -> impl Iterator<Item = (Rect, &Shadow)> {
+    let shown = || scene.nodes.iter().filter(|n| !n.hidden);
+    let boxes = shown()
         .flat_map(|n| n.shadow.iter().map(move |s| (n, s)))
         .filter(|(n, s)| {
             let spread = if s.inset { -s.spread } else { s.spread };
-            s.blur > 0.0
-                && n.bounds.width + 2.0 * spread > 0.0
-                && n.bounds.height + 2.0 * spread > 0.0
+            n.bounds.width + 2.0 * spread > 0.0 && n.bounds.height + 2.0 * spread > 0.0
         })
+        .map(|(n, s)| (geometry::rect(&n.bounds), s));
+    let texts = shown().flat_map(|n| n.text_shadow.iter().map(move |s| (direct::room(n), s)));
+    boxes.chain(texts).filter(|(_, s)| s.blur > 0.0)
 }

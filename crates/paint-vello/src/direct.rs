@@ -148,8 +148,8 @@ impl Seen {
     }
 }
 
-/// Where a text node's glyphs are, with room for what those of most fonts have outside their
-/// line.
+/// Where a text node's glyphs and the line around them are, with room for what those of most fonts
+/// have outside their line of text.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
@@ -163,7 +163,9 @@ pub(crate) fn ink(n: &SceneNode) -> Rect {
             y + 0.4 * size,
         )
     });
-    lines.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
+    let reach = crate::text::reach(n);
+    let all = lines.reduce(|a, b| a.union(b));
+    all.map_or(Rect::ZERO, |all| all.inflate(reach, reach))
 }
 
 /// Where the glyphs of any font are. A clip around all of it does not have to be compared with what

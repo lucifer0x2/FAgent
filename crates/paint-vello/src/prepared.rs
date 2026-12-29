@@ -11,7 +11,7 @@ use crate::paint::{self, Parsed};
 use crate::resources::Resources;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
-use fagent_layout::SceneNode;
+use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use vello_common::kurbo::{BezPath, Rect};
@@ -42,7 +42,8 @@ pub struct Prepared {
     paints: Vec<NodePaint>,
     /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
     /// then one color per shadow, then one per gradient stop (only with a gradient fill), then
-    /// those of the `extraFills` ([`paint::colors`]).
+    /// those of the `extraFills` ([`paint::colors`]), then those of the strokes' paints, of
+    /// `textStroke` and of `textShadow`.
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
@@ -68,7 +69,7 @@ struct NodePaint {
     /// Run counts (saturating: a count that does not fit never matches its run
     /// length, so such a node is parsed afresh on every draw).
     shadows: u8,
-    /// Gradient stops of `fill` and all colors of the extra fills.
+    /// Gradient stops of `fill`, and all colors of what is only there sometimes ([`more`]).
     paints: u16,
     strokes: u8,
 }
@@ -80,20 +81,29 @@ impl NodePaint {
 }
 
 fn counts(n: &SceneNode) -> (usize, usize, usize) {
-    let extra = n.extra_fills.iter().map(|fill| paint::colors(fill).count());
-    let paints = n.fill.stops().len() + extra.sum::<usize>();
+    let paints = n.fill.stops().len() + more(n).count();
     (n.strokes().count(), n.shadow.len(), paints)
 }
 
+/// The colors of what few nodes have: extra fills, paints of strokes, and stroke and shadows of a
+/// text.
+fn more(n: &SceneNode) -> impl Iterator<Item = Option<Color>> + '_ {
+    let strokes = n.strokes().filter_map(|s| s.paint.as_deref());
+    let paints =
+        (n.extra_fills.iter().chain(strokes)).chain(n.text_stroke.iter().map(|s| &s.paint));
+    let shadows = n.text_shadow.iter().map(|s| color::parse(&s.color));
+    paints.flat_map(paint::colors).chain(shadows)
+}
+
 /// Appends `n`'s run: 4 colors per stroke, the shadow colors, the gradient stop colors, then
-/// the colors of the extra fills.
+/// [`more`].
 fn parse_run(n: &SceneNode, colors: &mut Vec<Option<Color>>) {
     for s in n.strokes() {
         colors.extend(s.color.iter().map(|c| color::parse(c)));
     }
     colors.extend(n.shadow.iter().map(|s| color::parse(&s.color)));
     colors.extend(n.fill.stops().iter().map(|(_, c)| color::parse(c)));
-    colors.extend(n.extra_fills.iter().flat_map(paint::colors));
+    colors.extend(more(n));
 }
 
 /// [`geometry::node_path`] shrunk to fit (it grows its buffer by doubling).
@@ -114,8 +124,8 @@ pub(crate) struct Cached<'a> {
     pub shadows: &'a [Option<Color>],
     /// Parallel to the gradient fill's stops; empty for a solid fill.
     pub stops: &'a [Option<Color>],
-    /// [`paint::colors`] of the extra fills, one after the other.
-    extra: &'a [Option<Color>],
+    /// Those of [`more`].
+    more: &'a [Option<Color>],
     path: &'a OnceLock<BezPath>,
 }
 
@@ -130,14 +140,14 @@ impl<'a> Cached<'a> {
     ) -> Self {
         let (strokes, rest) = run.split_at(4 * strokes);
         let (shadows, rest) = rest.split_at(shadows);
-        let (stops, extra) = rest.split_at(n.fill.stops().len());
+        let (stops, more) = rest.split_at(n.fill.stops().len());
         Cached {
             node: n,
             fill,
             strokes,
             shadows,
             stops,
-            extra,
+            more,
             path,
         }
     }
@@ -153,12 +163,9 @@ impl<'a> Cached<'a> {
 
     /// Every fill, bottom first.
     pub fn fills(&self) -> impl Iterator<Item = Parsed<'a>> {
-        let mut rest = self.extra;
-        let extra = self.node.extra_fills.iter().map(move |fill| {
-            let (fill, after) = Parsed::split(fill, rest);
-            rest = after;
-            fill
-        });
+        let mut rest = self.more;
+        let extra = self.node.extra_fills.iter();
+        let extra = extra.map(move |fill| split_off(fill, &mut rest));
         std::iter::once(self.fill()).chain(extra)
     }
 
@@ -167,10 +174,38 @@ impl<'a> Cached<'a> {
         Cached { path, ..self }
     }
 
+    /// The paint of every stroke that has one in place of its colors.
+    pub fn stroke_paints(&self) -> impl Iterator<Item = Option<Parsed<'a>>> {
+        let mut rest = self.more;
+        for fill in &self.node.extra_fills {
+            split_off(fill, &mut rest);
+        }
+        let strokes = self.node.strokes().map(|s| s.paint.as_deref());
+        strokes.map(move |paint| Some(split_off(paint?, &mut rest)))
+    }
+
+    /// The paint of `textStroke`, and the colors of `textShadow`.
+    pub fn text(&self) -> (Option<Parsed<'a>>, &'a [Option<Color>]) {
+        let n = self.node;
+        let (before, shadows) = self.more.split_at(self.more.len() - n.text_shadow.len());
+        let stroke = n.text_stroke.as_ref().map(|s| {
+            let own = before.len() - paint::colors(&s.paint).count();
+            Parsed::split(&s.paint, &before[own..]).0
+        });
+        (stroke, shadows)
+    }
+
     /// The node's rounded box in scene px.
     pub fn path(&self) -> &BezPath {
         self.path.get_or_init(|| fitted_path(self.node))
     }
+}
+
+/// `paint` with its colors, which are taken off the beginning of `rest`.
+fn split_off<'a>(paint: &'a Paint, rest: &mut &'a [Option<Color>]) -> Parsed<'a> {
+    let (paint, after) = Parsed::split(paint, rest);
+    *rest = after;
+    paint
 }
 
 /// A [`Prepared::cached`] lookup: borrowed from the cache, or parsed afresh for a node

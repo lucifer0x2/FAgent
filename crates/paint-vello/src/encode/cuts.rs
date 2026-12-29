@@ -84,6 +84,35 @@ impl Encoder<'_> {
         held.end(p);
     }
 
+    /// The shadows of text node `i`; bars that stand for glyphs have none.
+    pub(super) fn text_shadows<P: Painter>(
+        &mut self,
+        p: &mut P,
+        i: usize,
+        c: Cached<'_>,
+        alpha: f32,
+    ) {
+        let n = &self.nodes[i];
+        let id = n.font_id.as_ref();
+        let there = id.is_some_and(|id| self.resources.fonts.contains_key(id));
+        if !there || self.options.is_greek(n, self.device_scale) {
+            return;
+        }
+        let how = self.shadows(i);
+        let area = |e: &mut Self| {
+            let font = id.and_then(|id| e.resources.fonts.get_mut(id));
+            let ink = font.map_or(Rect::ZERO, |font| text::extent(n, font));
+            text::shadowed(n, ink)
+        };
+        // The plan counts them as one part in a layer.
+        let held = self.cut(p, i, true, area);
+        let view = (self.options.viewport).map(|v| self.camera.inverse().transform_rect_bbox(v));
+        if let Some(font) = id.and_then(|id| self.resources.fonts.get_mut(id)) {
+            self.stats.layers += text::shadows(p, n, c, font, alpha, how, view);
+        }
+        held.end(p);
+    }
+
     /// Cuts what node `i` paints under its children, without its outer shadows.
     pub(super) fn cut_own<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>) -> Held {
         let n = &self.nodes[i];
@@ -91,8 +120,10 @@ impl Encoder<'_> {
         // The cells of a placeholder's label meet: they are one part only in a layer.
         let missing = is_missing(n, self.resources);
         let apart = self.plan.as_ref().is_some_and(|plan| plan.cuts_apart(i));
+        // An outline and what it is around are two parts.
         let layered = missing
             || apart
+            || n.text_stroke.is_some()
             || inset && self.has_filter(i)
             || c.fills().any(|fill| fill.has_layers())
             || (self.prepared.vectors.get(i)).is_some_and(Vector::has_layers);
@@ -104,9 +135,10 @@ impl Encoder<'_> {
         self.cut_near(p, near, layered, |e| e.own_extent(i, n))
     }
 
-    pub(super) fn cut_strokes<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
+    pub(super) fn cut_strokes<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>) -> Held {
         let n = &self.nodes[i];
-        let layered = !n.strokes().all(stroke::is_ring);
+        let layered = !n.strokes().all(stroke::is_ring)
+            || c.stroke_paints().flatten().any(|paint| paint.has_layers());
         self.cut(p, i, layered, |_| stroke::extent(n))
     }
 

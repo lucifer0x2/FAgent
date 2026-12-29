@@ -195,7 +195,7 @@ pub(crate) enum Brushes {
 }
 
 impl Brushes {
-    fn solid(color: Option<Color>, alpha: f32) -> Self {
+    pub fn solid(color: Option<Color>, alpha: f32) -> Self {
         let color = color::solid_color(color, alpha);
         Self::one(color.map(|c| (c.into(), Affine::IDENTITY)))
     }

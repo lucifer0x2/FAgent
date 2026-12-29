@@ -41,6 +41,9 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
                 y + 2.0 * pad,
             ));
         }
+        let reach = crate::text::reach(n);
+        r = r.inflate(reach, reach);
+        r = r.union(crate::text::shadowed(n, r));
     }
     r
 }
