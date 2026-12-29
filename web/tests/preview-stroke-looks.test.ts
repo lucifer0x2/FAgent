@@ -5,7 +5,7 @@ import test from "node:test";
 import type { Scene, SceneNode, SceneStroke } from "../../renderer/types.ts";
 import { strokeDeclarations } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
-import { ringMarkup, strokeRings } from "../src/preview/strokeRing.ts";
+import { ringDeclarations, ringMarkup, strokeRings } from "../src/preview/strokeRing.ts";
 import { vectorDeclarations } from "../src/preview/vectorPaint.ts";
 
 const node = (patch: Partial<SceneNode>) =>
@@ -69,4 +69,69 @@ test("the stroke of a vector has its pattern and miters, and a part may take the
   const { css } = stateStyles(scene(vector), { hover: scene(hover) });
   assert.match(css, /\.oc-part-0\{stroke:#123456 !important\}/);
   assert.doesNotMatch(css, /oc-part-1/);
+});
+
+/** What `css` says of `property` of each element while all `states` hold: the last rule wins. */
+function shown(css: string, states: string[], property: string) {
+  const all = new Map<string, string>();
+  for (const [, selector, body] of css.matchAll(/^([^{]*)\{(.*)\}$/gm)) {
+    const [, state, element] = selector.match(/\](:[a-z-]+|\[[^\]]*\])>(.*)$/) ?? [];
+    const own = body.split(";").find((one) => one.startsWith(`${property}:`));
+    if (states.includes(state) && own)
+      all.set(element, own.slice(property.length + 1).replace(" !important", ""));
+  }
+  return all;
+}
+const pressed = [":hover", ":active"];
+
+test("a state that makes corners round keeps its dashes", () => {
+  const dots = stroke({ dash: [8, 6], cap: "round" });
+  const rest = node({ radius: 20, cornerSmoothing: 0.6, stroke: dots });
+  for (const hover of [node({ radius: 20, stroke: dots }), node({ stroke: dots })]) {
+    const { css, rings } = stateStyles(scene(rest), { hover: scene(hover) });
+    const n = rings.get("n")![0].findIndex((ring) => ring.radius === hover.radius && !ring.cornerSmoothing);
+    assert.equal(shown(css, [":hover"], "display").get(`.oc-rings-0>.oc-ring-${n}`), "inline", css);
+  }
+});
+
+test("the stroke of a state is alone, whatever an earlier one shows", () => {
+  const looks: Record<string, Partial<SceneNode>> = {
+    solid: { stroke: stroke() },
+    wide: { stroke: stroke({ width: [9, 9, 9, 9] }) },
+    round: { stroke: stroke({ dash: [4, 2], cap: "round" }) },
+    long: { stroke: stroke({ dash: [4, 2], dashes: [4, 2, 1, 2] }) },
+    two: { stroke: stroke(), extraStrokes: [stroke({ dash: [4, 2], cap: "square" })] },
+    none: {},
+  };
+  const all = Object.entries(looks);
+  for (const [first, rest] of all)
+    for (const [second, hover] of all)
+      for (const [third, down] of all) {
+        // A state that says nothing else than the one at rest leaves what is there.
+        if (third === first) continue;
+        const { css, rings, strokeCounts } = stateStyles(scene(node(rest)), {
+          hover: scene(node(hover)), pressed: scene(node(down)),
+        });
+        const [borders, paths] = [[] as string[], [] as string[]];
+        const alone = stateStyles(scene(node(down)), {});
+        const own = [node(down).stroke, ...(node(down).extraStrokes ?? [])].filter((one) => !!one);
+        // An element that no rule names looks as at rest.
+        const found = shown(css, pressed, "display");
+        const strokes = [node(rest).stroke, ...(node(rest).extraStrokes ?? [])];
+        for (let k = 0; k < (strokeCounts.get("n") ?? 0); k++) {
+          const border = strokeDeclarations(strokes[k], 0, node({}).bounds).display;
+          if ((found.get(`.oc-stroke-${k}`) ?? border) === "block") borders.push(`${k}`);
+          const known = rings.get("n")?.[k] ?? [];
+          const resting = ringDeclarations(node(rest), k, known);
+          known.forEach((ring, n) => {
+            const path = found.get(`.oc-rings-${k}>.oc-ring-${n}`) ?? resting[n].display;
+            if (path !== "inline") return;
+            assert.deepEqual(ring.stroke, own[k], `${first} ${second} ${third}`);
+            paths.push(`${k}`);
+          });
+        }
+        const wanted = own.map((_, k) => (alone.rings.get("n")?.[k] ? "path" : "border"));
+        const is = (kind: string) => wanted.flatMap((one, k) => (one === kind ? [`${k}`] : []));
+        assert.deepEqual([borders, paths], [is("border"), is("path")], `${first} ${second} ${third}`);
+      }
 });

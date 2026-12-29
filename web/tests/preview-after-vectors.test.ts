@@ -82,5 +82,26 @@ test("a state shows its own outline, or the stroke when that is even", () => {
   const { css } = stateStyles(atRest, { hover: hovered, focus: scene(focus) }, made);
   assert.match(css, /:hover>\.oc-box>\.oc-vector>\.oc-part-0-1\{display:none !important/);
   assert.match(css, /:hover>\.oc-box>\.oc-vector>\.oc-part-0-2\{display:inline !important;fill:#00f/);
-  assert.match(css, /:focus[^{]*>\.oc-box>\.oc-vector>\.oc-part-0-0\{stroke:#00f !important/);
+  assert.match(css, /:focus[^{]*>\.oc-box>\.oc-vector>\.oc-part-0-0\{[^}]*stroke:#00f !important/);
+});
+
+test("while two states hold, only the later one's stroke shows", () => {
+  const [rest, hover, down] = [line({}), line({ taper: [1, 0] }), line({ taper: [0, 1] })];
+  const [resting, hovered, pressed] = [rest, hover, down].map((one) => scene(one));
+  const outline = (d: string) => ({ outlines: [{ nodeId: "n", parts: [d] }] });
+  const made = madePictures([
+    { scene: hovered, pictures: outline("ONE") },
+    { scene: pressed, pictures: outline("TWO") },
+  ]);
+  const css = (states: object) => stateStyles(resting, states, made).css;
+  const both = css({ hover: hovered, pressed });
+  assert.match(both, /:active>\.oc-box>\.oc-vector>\.oc-part-0-1\{display:none !important/);
+  assert.match(both, /:active>\.oc-box>\.oc-vector>\.oc-part-0-2\{display:inline !important/);
+  // A solid one hides both outlines.
+  const solid = css({ hover: hovered, pressed: scene(line({ color: "#0f0" })) });
+  assert.match(solid, /:active>\.oc-box>\.oc-vector>\.oc-part-0-0\{[^}]*stroke:#0f0 !important/);
+  assert.match(solid, /:active>\.oc-box>\.oc-vector>\.oc-part-0-1\{display:none !important/);
+  // One that changes something else leaves the stroke of the other.
+  const faint = css({ hover: hovered, pressed: scene({ ...rest, opacity: 0.5 }) });
+  assert.doesNotMatch(faint, /:active>\.oc-box/);
 });

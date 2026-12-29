@@ -176,3 +176,21 @@ test("a state changes the smoothing, and takes it back", () => {
     assert.deepEqual(rules({ cornerSmoothing: 0.6 }, { cornerSmoothing: 0.6 }), [""]);
   });
 });
+
+test("corners of a state are its own, whatever another one makes of them", () => {
+  const scene = (patch: Partial<SceneNode>) => ({ nodes: [node(patch)] }) as unknown as Scene;
+  browser(true, () => {
+    const down = (rest: Partial<SceneNode>, hover: Partial<SceneNode>, pressed: Partial<SceneNode>) => {
+      const { css } = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(pressed) });
+      return css.split("\n").find((rule) => /:active>\.oc-box\{/.test(rule));
+    };
+    const [rest, hover] = [{ radius: 10 }, { radius: 10, cornerSmoothing: 1 }];
+    assert.match(down(rest, hover, { radius: 40 })!, /border-radius:40px .*corner-shape:round !important/);
+    // Smoothed at rest, and as round as that in the state: the shape comes with the radius.
+    const smooth = { radius: 24, cornerSmoothing: 0.6 };
+    const own = down(smooth, { radius: 24 }, { ...smooth, radius: 25 })!;
+    assert.match(own, /border-radius:.*corner-shape:superellipse/);
+    // One that says nothing of corners leaves them.
+    assert.equal(down(rest, hover, { ...rest, opacity: 0.5 }), undefined);
+  });
+});
