@@ -29,7 +29,8 @@
     "test:engine-load": "node tests/engine-load.mjs",
     "test:engine-cache": "node tests/engine-cache-browser.mjs",
     "test:engine-lod": "node tests/engine-lod.mjs",
-    "test:engine-effects": "node tests/engine-effects.mjs"
+    "test:engine-effects": "node tests/engine-effects.mjs",
+    "test:engine-turns": "node tests/engine-turns.mjs"
   },
   "dependencies": {
     "konva": "^10.0.0",
