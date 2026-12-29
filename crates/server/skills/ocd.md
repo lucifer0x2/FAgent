@@ -1,13 +1,14 @@
 # OCD source for apply_batch
 
-Send `source` (OCD v1) alone or before `operations`: one atomic batch. An invalid one writes
-nothing: fix its `line`/`column` (JSON: `opIndex` in `operations`) and all `otherErrors`, then
-resend, same key.
+Send `source`, alone or before `operations`, with `preview:1024`: one atomic batch whose
+result shows the changed screens. An invalid one writes nothing: fix its error and all
+`otherErrors`, then resend, same key.
 
 ```
 line  := indent (node | directive) [// comment]   indent = 2 spaces
 node  := kind[#id][.styleId] {attr | flag | WxH} ["text"]
 kind  := page | frame | group | rect | text | image | vector | comp | icon | use <componentId>
+         (a page shows only frames: put icon, text … in one)
 attr  := key=value   (no spaces outside quotes)
 value := number | fill | hug | 50% | #hex | $token | a,b,c | "json string" | {json} | [json]
 flag  := row | col | free | wrap | clip (clip=true)
@@ -31,17 +32,17 @@ flag  := row | col | free | wrap | clip (clip=true)
 | `use#a input fill=$pri ph="x"`, `b/t="y"` | instance `componentId`, root `fill`, `overrides {ph:{text},b/t:{text}}` |
 | `key={json}`, `props={json}`, `index=2` | raw value; props merged last; create index |
 
-Catalog keys (skill://fagent/props.md) work as written; later attributes win.
+Keys of skill://fagent/props.md work as written; later attributes win.
 On `use` a non-instance key (on `@set` a non-prop key) names a descendant (string:
 its `text`; `{json}`: its override); node props, and descendants missing from a `comp` in
 the source, fail. A trailing string is a text node's `text`, else `name`. `@set` replaces whole values (`layout={…}`, `stroke=#000,1,inside`); partial writes
-(flags, `gap=`, `layout.gap=`, `stroke=#000`, `ph.fill=`, `ph="x"`, `overrides=`, `key=null`) send
-`update_node` `merge:true`, a JSON merge patch keeping the rest (`null` deletes;
-`{tokenId}`, `{styleId}`, gradients replace).
+(flags, `gap=`, `layout.gap=`, `stroke=#000`, `ph.fill=`, `ph="x"`, `overrides=`, `key=null`)
+are a JSON merge patch (`merge:true`) keeping the rest (`null` deletes; `{tokenId}`,
+`{styleId}`, gradients replace).
 
-Defaults: root pages need `#id`; other nodes get `<nearest #id>-<kind>-<hash of
-parent, kind, text/name>`, returned as `autoIds` {line: id} (over 20: `autoIdCount`, use
-`find_nodes`): give nodes to edit an `#id`.
+Defaults: root pages need `#id`; other nodes get `<nearest #id>-<kind>-<hash>`,
+returned as `autoIds` {line: id} (over 20: `autoIdCount`, `find_nodes`): give nodes to
+edit an `#id`.
 Root frames without `h` hug in `row`/`col`. Text width: `"fill"` in a start-aligned `col`
 of non-hug width, unset under `align=stretch`, else `"hug"`; height `"hug"` (unset in a
 stretched row); with breakpoints only agreed sizes; none under `@in`. Token/style `name`:
@@ -58,7 +59,7 @@ an alias. A style of only `fill` is a fill style, else text.
 @style body font=font_bundled size=14/20 fill=$muted
 
 page#login
-  // Repeated items: one comp, a use each with only what differs
+  // Repeated items: one comp, a use each
   comp#input name=Input 336x44 r=8 stroke=$line row p=0,12 align=center
     text#ph .body "Placeholder"
   frame#screen 1280x800 fill=#F3F4F6 col align=center justify=center
