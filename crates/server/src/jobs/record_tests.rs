@@ -19,6 +19,7 @@ fn ready(export: bool) -> Entry {
         }],
         overflow: Vec::new(),
         warnings: None,
+        pictures: Default::default(),
     }
 }
 

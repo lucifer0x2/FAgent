@@ -81,6 +81,7 @@ struct Entry {
     overflow: Vec<String>,
     /// Warnings about a finished export's node: its record keeps no scene to find them in.
     warnings: Option<Warnings>,
+    pictures: pictures::Pictures,
 }
 /// Job records and the queue share one lock, so a queued job always has its record.
 #[derive(Default)]

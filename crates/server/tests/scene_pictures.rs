@@ -88,10 +88,14 @@ async fn a_scene_has_the_pictures_that_a_browser_cannot_make() {
             s.wait_job(id).await;
             let get = |url: String| async move {
                 let answer = s.client.get(url).send().await.unwrap();
+                assert_eq!(answer.headers()["content-type"], "application/json");
                 answer.json::<Value>().await.unwrap()
             };
             let job = format!("{}/api/v1/jobs/{id}", s.url);
-            (get(job.clone()).await, get(job + "/pictures").await)
+            let of = || get(format!("{job}/pictures"));
+            let first = of().await;
+            assert_eq!(of().await, first);
+            (get(job.clone()).await, first)
         }
     };
     let (job, found) = pictures("default").await;

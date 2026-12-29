@@ -131,8 +131,9 @@ async fn image(State(s): State<AppState>, Path(id): Path<String>) -> Result<Resp
     Ok(binary("image/png", s.jobs.image(&id).await?))
 }
 /// For the HTML preview.
-async fn pictures(State(s): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
-    Ok(Json(crate::jobs::pictures::of_job(&s, &id).await?))
+async fn pictures(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response> {
+    let answer = crate::jobs::pictures::of_job(&s, &id).await?;
+    Ok(binary("application/json", answer))
 }
 async fn asset(
     State(s): State<AppState>,

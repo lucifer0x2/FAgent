@@ -183,6 +183,7 @@ impl Table {
             files: Vec::new(),
             overflow,
             warnings: None,
+            pictures: Default::default(),
         });
         Ok(value)
     }
