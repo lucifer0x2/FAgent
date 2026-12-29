@@ -331,7 +331,7 @@ fn effect(values: Values<'_>, effect: &Map<String, Value>) -> Option<Vec<Row>> {
     let label = match effect.get("type")?.as_str()? {
         "blur" => "Layer blur",
         "backdrop-blur" => "Background blur",
-        _ => return None,
+        kind => return super::made::effect(values, kind, effect),
     };
     let radius = values.number(effect.get("radius")?, " px")?;
     Some(vec![Row::value(label, radius)])

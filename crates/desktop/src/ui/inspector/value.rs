@@ -212,6 +212,7 @@ impl Values<'_> {
         let paint = match kind {
             "solid" => self.solid(&own),
             "image" => self.image(&own),
+            "noise" | "pattern" | "mesh" => self.made(kind, &own),
             kind => self.gradient(kind, &own),
         }?;
         Some(match opacity {
@@ -370,7 +371,7 @@ pub fn rounded(value: f64, unit: &str) -> Shown {
 }
 
 /// A part of one as percents, without the digits that only the multiplication brings in.
-fn percents(share: f64) -> f64 {
+pub fn percents(share: f64) -> f64 {
     let percents = share * 100.0;
     format!("{percents:.9}").parse().unwrap_or(percents) + 0.0
 }

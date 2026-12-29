@@ -16,6 +16,7 @@ mod changes;
 mod flow;
 mod head;
 mod link;
+mod made;
 mod motion;
 mod reader;
 mod rows;
