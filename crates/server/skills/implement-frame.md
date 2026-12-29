@@ -121,7 +121,9 @@ dimensions in each layout, and check both sides of each threshold. Node
   1/64 px and its text is the transformed display text. Glyph diagnostics prove that the
   font maps the characters, not how they are shaped.
 - Render at the same revision, viewport, theme, state and pixel ratio: a browser
-  screenshot at 2x compares only with a render or export at `scale:2`. Compare
+  screenshot at 2x compares only with a render or export at `scale:2`. Take it with
+  Chrome's `--force-device-scale-factor=2`: an emulated `deviceScaleFactor` puts text up
+  to a pixel off. Compare
   `render_frame` pixels with `inspect_layout` bounds/text lines for that scene key (paged;
   `fields:["bounds"]` is smallest). Check declared stacks at a second viewport; they alone
   do not promise that every width fits. `get_design_context` with `viewports` (up to four)
