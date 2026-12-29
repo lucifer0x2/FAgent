@@ -376,12 +376,13 @@ impl Surface {
     /// Makes pictures that `view` needs, for as long as a frame may take. True when some are left
     /// for the next one.
     fn make(&mut self, model: &mut Model, view: &View) -> bool {
-        self.empty_bin();
         let start = now();
         let mut first = true;
         // One at least, so that the last one gets its turn.
         let mut more = || std::mem::take(&mut first) || now() - start < PICTURES_MS;
         let making = make_pictures(model, view, self, &mut more);
+        // With those that the new ones replace: a board at rest makes no other.
+        self.empty_bin();
         if let Some(error) = making.failed {
             web_sys::console::warn_1(&format!("fagent engine picture: {error}").into());
         }

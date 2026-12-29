@@ -210,13 +210,15 @@ impl VelloTarget {
         view: &View,
         more: &mut dyn FnMut() -> bool,
     ) -> Making {
-        self.empty_bin();
         let mut shelf = OnGpu {
             target: self,
             device,
             queue,
         };
-        make_pictures(model, view, &mut shelf, more)
+        let making = make_pictures(model, view, &mut shelf, more);
+        // With those that the new ones replace: a board at rest makes no other.
+        self.empty_bin();
+        making
     }
 
     /// Frees the pictures that nothing draws any more.
