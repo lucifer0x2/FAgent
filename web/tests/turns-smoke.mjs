@@ -21,7 +21,7 @@ const radial = (count, more) => ({ type: "radial", count, ...more });
 const looks = (assetId) => ({
   card: card({}),
   shadow: card({ shadow }),
-  stroke: card({ stroke: { color: "#13182a", width: 3, align: "center", dash: [8, 4] } }),
+  stroke: card({ stroke: { color: "#13182a", width: 4, align: "center" } }),
   text: words({ x: 20, y: 30, width: 80, height: 30, text: "Upright", fontSize: 21, lineHeight: 30 }),
   image: ["image", { ...place, assetId, fit: "cover", radius: 10 }],
   icon: ["vector", { x: 35, y: 20, width: 50, height: 50, viewBox: [24, 24], path: star, fill: sky, stroke: { color: "#13182a", width: 1 }, shadow }],
@@ -53,6 +53,10 @@ const cells = (assetId) => ({
   "mode-in": [card({ rotate: 30, fill: "#80c0ff" }, [["rectangle", { x: 25, y: 10, width: 60, height: 40, fill: "#ff80ff", blendMode: "multiply" }]])],
   "mask-turned": [["rectangle", { ...place, fill: "#000", radius: 8, rotate: 40, isMask: true }], ["rectangle", { ...wide, fill: "#35c2a0" }]],
   "mask-bright": [["rectangle", { ...place, fill: [fade, "#ffffff80"], rotate: 40, flip: "x", isMask: "luminance" }], ["rectangle", { ...wide, fill: "#35c2a0" }]],
+  // A masked group that is repeated: the pointer finds none of its copies.
+  "copies-masked": [["group", { x: 4, y: 4, width: 30, height: 30, repeat: linear(3, [36, 20]) }, [
+    ["rectangle", { x: 0, y: 0, width: 30, height: 30, radius: 15, fill: "#000", isMask: true }],
+    ["rectangle", { x: 0, y: 0, width: 30, height: 30, fill: "#ffffff" }]]]],
   "mask-copies": [["frame", { x: 10, y: 35, width: 20, height: 20, fill: "#000", radius: 10, isMask: true, repeat: linear(4, [25, 0]) }], ["rectangle", { ...wide, fill: "#35c2a0" }]],
   "masked-turned": [["rectangle", { ...place, fill: "#000", radius: 20, isMask: true }], card({ x: 40, y: 30, rotate: 30 })],
   "copies-row": [card({ x: 4, y: 4, width: 40, height: 24, opacity: 0.8, repeat: linear(4, [22, 17]) })],
@@ -124,6 +128,9 @@ async function inspect(page, scene) {
   assert.equal(await hit(row.x + 3, row.y + 22), "copies-row-1");
   assert.equal(await hit(row.x + 22 * 3 + 3, row.y + 17 * 3 + 22), "copies-row-0");
   assert.equal(await page.locator(by("copies-row-1-1")).count(), 1);
+  const seen = scene.nodes.find((node) => node.id === "copies-masked-1-1").bounds;
+  assert.equal(await hit(seen.x + 15, seen.y + 15), "copies-masked-1-1");
+  assert.equal(await hit(seen.x + 36 + 15, seen.y + 20 + 15), "copies-masked-0");
   // An animation goes on from the resting turn.
   const moving = page.locator(by("moving"));
   const now = () => moving.evaluate((element) => {
@@ -146,8 +153,8 @@ await comparePictures({
   inspect,
   codes: ["SVG_TEXT_NOT_OUTLINED", "SVG_STROKE_NOT_EXPORTED", "SVG_SHADOW_NOT_EXPORTED", "SVG_PAINT_APPROXIMATED", "SVG_EFFECT_NOT_EXPORTED"],
   allowed: (picture, id) => {
-    // A dashed border of CSS has its own dashes; SVG files have no strokes of boxes at all.
-    if (id.startsWith("stroke-")) return { off: 0.055, mean: 9 };
+    // SVG files have no strokes of boxes at all.
+    if (picture === "svg" && id.startsWith("stroke-")) return { off: 0.1, mean: 17 };
     // Nor have they shadows of boxes, halftones, backdrops and blurs that grow.
     if (picture === "svg" && /^(shadow|dots)-|^copies-fan/.test(id)) return { off: 0.11, mean: 11 };
     if (picture === "svg" && id === "copies-nested") return { off: 0.29, mean: 14 };

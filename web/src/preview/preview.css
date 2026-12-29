@@ -142,6 +142,9 @@
 .oc-masked > .oc-node {
   pointer-events: auto;
 }
+.oc-copy .oc-masked > .oc-node {
+  pointer-events: none;
+}
 .oc-defs {
   position: absolute;
 }
