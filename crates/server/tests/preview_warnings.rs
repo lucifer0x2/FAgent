@@ -212,6 +212,77 @@ async fn missing_vectors_are_told_for_the_picture_that_lacks_them() {
     }
 }
 
+/// So is each file of a text whose features, axes or path this backend knows nothing of. It measures
+/// texts without features, so an SVG file has none either.
+#[tokio::test]
+async fn a_file_says_what_it_lacks_of_a_text() {
+    let workspace = fake_worker::workspace();
+    let s = Server::configured(RenderBackend::Chromium, |config| {
+        config.workspace = workspace.path().into();
+    })
+    .await;
+    let p = s.project().await;
+    let words = |id: &str, y: u32, more: Value| {
+        let mut props = json!({"y":y,"width":200,"height":40,"fontSize":16,"lineHeight":24});
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        text(id, "frame", 0, props)
+    };
+    let mut nodes = vec![
+        json!({"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}}),
+        json!({"op":"create_node","id":"frame","kind":"frame","parentId":"page",
+            "props":{"width":300,"height":2000}}),
+        words("plain", 0, json!({})),
+        words("round", 40, json!({"textPath":{"path":"M0 30h200"}})),
+        words("ghost", 80, json!({"fontFeatures":{"tnum":1},"opacity":0})),
+    ];
+    // More than a scene lists one by one.
+    nodes.extend((0..30).map(|i| {
+        let set = match i % 3 {
+            0 => json!({"fontFeatures":{"tnum":1}}),
+            1 => json!({"fontVariations":{"wdth":85}}),
+            _ => json!({"textDecoration":{"line":"underline","skipInk":true}}),
+        };
+        words(&format!("set{i}"), 100 + 40 * i, set)
+    }));
+    s.batch(&p, 0, json!(nodes)).await;
+    let files = |node: &'static str| {
+        let ask = json!({"projectId":p,"nodeIds":[node],"settings":[{},{"format":"svg"}]});
+        let s = &s;
+        async move {
+            let shown = s.call("export_nodes", ask).await;
+            assert_eq!(shown["exports"][0]["status"], "ready", "{shown}");
+            let told = |i: usize| -> Vec<String> {
+                let told = shown["exports"][0]["files"][i]["diagnostics"].as_array();
+                let told = told
+                    .into_iter()
+                    .flatten()
+                    .map(|line| line.as_str().unwrap());
+                told.map(|line| line.split(" in th").next().unwrap().to_owned())
+                    .collect()
+            };
+            [told(0), told(1)]
+        }
+    };
+    let live = "SVG_TEXT_NOT_OUTLINED";
+    let settings = "fontFeatures, fontVariations or skipInk";
+    let one =
+        |id: &str| format!("TEXT_FEATURES_UNAVAILABLE node={id} 1 node is without its {settings}");
+    let all = format!("TEXT_FEATURES_UNAVAILABLE node=set0 30 nodes are without their {settings}");
+    let path = "CANVAS_NOT_DRAWN node=round 1 node is without its textPath";
+    let expected = |png: &[&str], svg: &[&str]| {
+        [png, svg].map(|all| all.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(files("plain").await, expected(&[], &[live]));
+    assert_eq!(files("round").await, expected(&[path], &[live]));
+    for id in ["set0", "set1", "set29"] {
+        assert_eq!(files(id).await, expected(&[&one(id)], &[live, &one(id)]));
+    }
+    assert_eq!(files("frame").await, expected(&[path, &all], &[live, &all]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 async fn warnings_are_those_of_the_picture_on_postgres() {

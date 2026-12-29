@@ -90,6 +90,7 @@ async fn run(
         let exported = work.export.as_ref().map(|spec| spec.node_id.as_str());
         crate::vector_diagnostics::append(&mut computed["scene"], exported);
         fagent_scene_input::scene_diagnostics::report_canvas(&mut computed["scene"]);
+        computed["typedTexts"] = json!(crate::vector_diagnostics::typed_texts(&work.input));
         let rendered = async {
             let mut painter = Painter::Chromium(worker_mut(config, worker)?);
             if let Some(spec) = &work.export {

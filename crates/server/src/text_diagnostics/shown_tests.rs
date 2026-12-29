@@ -162,9 +162,8 @@ fn vectors_are_reported_for_the_picture_that_shows_them() {
             "VECTOR_OUTSIDE_VIEW_BOX node=star the path covers 120,-840,720,720"
         )],
     );
-    let codes =
-        |scene: &Value, root: &str| -> Vec<(String, String)> { warnings(scene, root, &[]).found };
-    let pair = |code: &str, node: &str| (code.to_owned(), node.to_owned());
+    let codes = |scene: &Value, root: &str| warnings(scene, root, &[]).found;
+    let pair = |code: &str, node: &str| [code, node, ""].map(str::to_owned);
     let outside = pair("VECTOR_OUTSIDE_VIEW_BOX", "star");
     assert_eq!(codes(&scene, "card"), std::slice::from_ref(&outside));
     assert!(codes(&scene, "bar").is_empty());
@@ -210,6 +209,22 @@ fn missing_vectors_are_listed_past_other_warnings() {
     let two = listed(&[picture("a", LISTED), picture("b", LISTED)]);
     assert_eq!((two.len(), two.last()), (LISTED, Some(&undrawn)), "{two:?}");
     assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
+}
+
+/// One node may lack several properties, in one picture and in the next.
+#[test]
+fn each_missing_property_of_a_node_is_told() {
+    let text = json!({"id":"a","parentId":"frame","kind":"text","opacity":1,
+        "fontFeatures":{"tnum":1},"textPath":{"path":"M0 0h9"}});
+    let mut scene = scene(vec![frame("frame", None), text], vec![]);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    let of = |root: &str| warnings(&scene, root, &[]);
+    let (frame, alone) = (of("frame"), of("a"));
+    let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
+    assert_eq!(shown["total"], 2, "{shown}");
+    let items = shown["items"].as_array().unwrap().iter();
+    let properties: Vec<_> = items.map(|item| &item["property"]).collect();
+    assert_eq!(properties, ["fontFeatures", "textPath"], "{shown}");
 }
 
 /// What Canvas2D leaves out of texts is told like a missing vector, beside one.

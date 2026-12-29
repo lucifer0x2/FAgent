@@ -3,6 +3,7 @@
 //! metadata, never the scene; `record` moves their bytes to the export store (`export_store`).
 use super::{export_svg, export_svg::AssetSource, painter::Painter, png::Painted, subtree, Entry};
 use crate::error::{ApiError, Result};
+use crate::vector_diagnostics;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -91,12 +92,15 @@ pub async fn render(
     } else {
         computed["readiness"].clone()
     };
+    // Of both formats: the lines are placed as they were measured.
+    let not_measured =
+        vector_diagnostics::not_measured(&scene, &spec.node_id, &computed["typedTexts"]);
     let mut images = None;
     let mut svg_fonts = None;
     let mut files = Vec::with_capacity(spec.settings.len());
     let mut total = 0;
     for setting in &spec.settings {
-        let file = if setting.format == "svg" {
+        let mut file = if setting.format == "svg" {
             if images.is_none() {
                 painter.inspect_resources(&scene).await?;
                 images = Some(Arc::new(
@@ -119,11 +123,22 @@ pub async fn render(
             )
             .await?
         };
+        tell(&mut file.meta, not_measured.clone());
         total += file.bytes.len();
         check_budget(total)?;
         files.push(file);
     }
     Ok(Rendered::Export(files))
+}
+
+/// Adds `lines` to the diagnostics of a file.
+fn tell(meta: &mut Value, lines: impl IntoIterator<Item = String>) {
+    for line in lines {
+        match meta["diagnostics"].as_array_mut() {
+            Some(told) => told.push(json!(line)),
+            None => meta["diagnostics"] = json!([line]),
+        }
+    }
 }
 
 fn check_budget(total: usize) -> Result<()> {
@@ -164,9 +179,9 @@ async fn png_file(
     let mut meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
     if let Painter::Chromium(_) = painter {
         let root = scene["nodes"][0]["id"].as_str().unwrap_or_default();
-        if let Some(missing) = crate::vector_diagnostics::not_drawn(scene, root) {
-            meta["diagnostics"] = json!([missing]);
-        }
+        tell(&mut meta, vector_diagnostics::not_drawn(scene, root));
+        let properties = vector_diagnostics::properties_not_drawn(scene, root);
+        tell(&mut meta, properties.into_iter().map(|(_, line)| line));
     }
     Ok(StoredFile {
         meta,
