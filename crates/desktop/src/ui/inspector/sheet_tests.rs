@@ -568,7 +568,8 @@ fn turns_and_repeats_have_rows() {
             "Step=24, -4.5 px"
         ]
     );
-    let radial = json!({"type":"radial","count":3,"center":[0.5, 2],"angle":15});
+    // Some write every number with a point.
+    let radial = json!({"type":"radial","count":3.0,"center":[0.5, 2],"angle":15});
     assert_eq!(
         of(json!({"flip":"xy","repeat":radial})),
         [

@@ -186,8 +186,9 @@ impl Values<'_> {
                 (Some(Swatch::Solid(color)), Some(value.clone()), Some(value))
             }
             (None, Some(paint)) => {
-                let Shown { value, note, .. } = paint.shown;
-                (paint.swatch, value, note)
+                let value = paint.shown.copied().to_owned();
+                let note = paint.shown.note.unwrap_or_else(|| value.clone());
+                (paint.swatch, Some(value), Some(note))
             }
             (None, None) => (None, None, None),
         };
@@ -231,6 +232,19 @@ impl Values<'_> {
         // No other paint, which could lead back to this one.
         self.color(color)?;
         self.paint(color)
+    }
+
+    /// What stands where only one color may: none of the other paints, which could lead back to the one that
+    /// it is in.
+    pub(super) fn one_color(&self, value: &Value) -> Option<Paint> {
+        let style = reference(value, "styleId").and_then(|id| self.registry.style(id));
+        let solid = style.filter(|style| style.value["type"] == "solid");
+        let own = solid.map_or(value, |style| &style.value["color"]);
+        if solid.is_some() && reference(own, "styleId").is_some() {
+            return None;
+        }
+        self.color(own)?;
+        self.paint(value)
     }
 
     /// The sliders of an image that are not in the middle, by name and in percent.

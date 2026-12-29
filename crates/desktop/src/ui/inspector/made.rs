@@ -33,7 +33,7 @@ impl Values<'_> {
                     .into_iter()
                     .flatten()
                 {
-                    add(Some(self.paint(color)?.shown), "")?;
+                    add(Some(self.one_color(color)?.shown), "")?;
                 }
                 if let Some(seed) = own.get("seed") {
                     add(self.exact(seed), "seed ")?;
@@ -61,7 +61,7 @@ impl Values<'_> {
                     };
                     let place = [x, y].map(|v| v.as_f64().map(percents));
                     let place = format!("{}% {}% ", place[0]?, place[1]?);
-                    let paint = self.paint(color)?;
+                    let paint = self.one_color(color)?;
                     if let Some(Swatch::Solid(color)) = &paint.swatch {
                         colors.push(*color);
                     }
@@ -112,7 +112,7 @@ pub fn effect(values: Values<'_>, kind: &str, own: &Map<String, Value>) -> Optio
     {
         rows.push(Row::Paint {
             label: "Color".into(),
-            paint: values.paint(color)?,
+            paint: values.one_color(color)?,
         });
     }
     Some(rows)
@@ -124,6 +124,38 @@ mod tests {
     use crate::board::Registry;
     use crate::tab::fixture;
     use serde_json::json;
+
+    /// A commit refuses them, but a project may be damaged.
+    #[test]
+    fn a_style_that_needs_itself_is_shown_as_written() {
+        let named = |id: &str| json!({ "styleId": id });
+        let style = |id: &str, value: Value| json!({"id":id,"name":id,"kind":"fill","value":value});
+        let solid = |color: Value| json!({"type":"solid","color":color,"opacity":0.5});
+        let document = fixture::document(json!({"tokens":[],"styles":[
+            style("grain", json!({"type":"noise","colors":[named("grain")]})),
+            style("net", json!({"type":"mesh","points":[[0,0,named("net")],[1,0,"#000"],[0,1,"#f00"]]})),
+            style("a", solid(named("b"))),
+            style("b", solid(named("a"))),
+            style("faint", solid(json!("#f00"))),
+            style("plain", json!("#0f0")),
+        ]}));
+        let registry = Registry::new(document.view().metadata().clone());
+        let values = Values {
+            registry: &registry,
+            theme: "default",
+        };
+        for id in ["grain", "net", "a", "b"] {
+            let shown = values.paint(&named(id)).unwrap().shown;
+            assert_eq!((&*shown.text, &shown.value), (id, &None));
+            let noise = json!({"type":"noise","colors":[named(id)]});
+            assert_eq!(values.paint(&noise), None, "{id}");
+            let dots = json!({"type":"halftone","size":4,"colors":[named(id)]});
+            assert!(effect(values, "halftone", dots.as_object().unwrap()).is_none());
+        }
+        let noise = json!({"type":"noise","colors":[named("faint"), named("plain")]});
+        let shown = values.paint(&noise).unwrap().shown;
+        assert_eq!(shown.copied(), "Noise: #FF0000, #00FF00");
+    }
 
     #[test]
     fn a_made_paint_says_what_it_is_made_of() {
