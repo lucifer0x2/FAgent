@@ -217,6 +217,27 @@ async fn a_text_filled_with_an_image_is_read_in_every_form() {
     }
 }
 
+/// A style may be made of a color that is one as well.
+#[tokio::test]
+async fn a_compact_read_has_the_styles_and_tokens_behind_a_style() {
+    let s = Server::start().await;
+    let p = project(&s, "grain", DESIGN).await;
+    let fill = |id: &str, value: Value| json!({"op":"upsert_style","style":{"id":id,"name":id,"kind":"fill","value":value}});
+    let ops = json!([
+        {"op":"upsert_token","token":{"id":"dust","name":"Dust","type":"color","value":"#c0ffee"}},
+        fill("dusty", json!({"tokenId":"dust"})),
+        fill("grain", json!({"type":"noise","colors":[{"styleId":"dusty"}]})),
+        {"op":"update_node","id":"card","merge":true,"props":{"fill":{"styleId":"grain"}}},
+    ]);
+    assert_eq!(s.batch(&p, 1, "grain", ops).await["committedRevision"], 2);
+    let args = json!({"projectId":p,"frameId":"card","compact":true});
+    let read = s.call("get_design_context", args).await;
+    for (list, id) in [("styles", "grain"), ("styles", "dusty"), ("tokens", "dust")] {
+        let items = read[list].as_array().unwrap();
+        assert!(items.iter().any(|item| item["id"] == id), "{id}: {read}");
+    }
+}
+
 #[tokio::test]
 async fn an_outline_reads_as_lines_from_the_whole_project_down() {
     let s = Server::start().await;

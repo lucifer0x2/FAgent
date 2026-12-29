@@ -90,13 +90,17 @@ impl Referenced {
             }
         }
         refs.fonts.extend(fonts(&nodes)?);
-        // Storage rejects style-to-style aliases, so one pass over the styles is complete.
         let styles: HashMap<&str, &Value> =
             s.styles.iter().map(|x| (x.id.as_str(), &x.value)).collect();
-        for id in refs.styles.clone() {
-            if let Some(value) = styles.get(id.as_str()) {
-                refs.walk(value);
-            }
+        // No style is an alias of another one, but the colors of a noise may be styles.
+        let mut pending: Vec<String> = refs.styles.iter().cloned().collect();
+        while let Some(id) = pending.pop() {
+            let Some(value) = styles.get(id.as_str()) else {
+                continue;
+            };
+            let before = refs.styles.clone();
+            refs.walk(value);
+            pending.extend(refs.styles.difference(&before).cloned());
         }
         let tokens: HashMap<&str, &Value> =
             s.tokens.iter().map(|x| (x.id.as_str(), &x.value)).collect();
