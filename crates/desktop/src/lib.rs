@@ -5,7 +5,8 @@
 //! - `covers`, `recent`: what the project library shows besides the list;
 //! - `memory`: the projects in RAM, as the status bar shows them;
 //! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
-//! - `guard`: a panic that stays in the tab it happened in;
+//! - `guard`, `opening`: a panic that stays in the tab it happened in, and a project that ended
+//!   the last run;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it; `mark`: the FAgent mark;
 //! - `app`, `pace`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
 pub mod app;
@@ -21,6 +22,7 @@ pub mod lod;
 pub mod login;
 mod mark;
 pub mod memory;
+pub mod opening;
 pub mod pace;
 pub mod paths;
 mod platform;

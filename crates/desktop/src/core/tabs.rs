@@ -13,21 +13,32 @@ use crate::{
 impl Core {
     /// Opens the saved tabs once, when the same database or server is up.
     pub(super) fn restore(&mut self) {
-        let Some(session) = self.session.take() else {
+        let Some(mut session) = self.session.take() else {
             return;
         };
         if !self.settings.restore_session
             || session.connection != Session::connection(&self.settings)
         {
+            session.tabs.clear();
+        }
+        self.opening.clear();
+        if let Some(left) = self.left.take() {
+            self.hold_back(left, &mut session.tabs);
+        }
+        if session.tabs.is_empty() {
             return;
         }
+        let open = self.tabs.len();
         for saved in session.tabs {
             if self.position(&saved.project).is_none() {
-                self.backend.send(Command::Open(saved.project.clone()));
                 self.tabs.push(Tab::restored(saved));
             }
         }
         self.active = session.active.and_then(|id| self.position(&id));
+        self.note_opening();
+        for tab in &self.tabs[open..] {
+            self.backend.send(Command::Open(tab.project.clone()));
+        }
     }
 
     pub(super) fn live(&mut self, project: &str, live: Live) {
@@ -96,9 +107,12 @@ impl Core {
             eprintln!("recent projects: {error}");
         }
         self.ui.covers.opened(&project.project_id);
+        self.forget_offer(&project.project_id);
         let index = self.position(&project.project_id).unwrap_or_else(|| {
-            self.backend.send(Command::Open(project.project_id.clone()));
+            let id = project.project_id.clone();
             self.tabs.push(Tab::new(project.project_id, project.name));
+            self.note_opening();
+            self.backend.send(Command::Open(id));
             self.tabs.len() - 1
         });
         self.active = Some(index);
@@ -114,6 +128,7 @@ impl Core {
         self.backend.send(Command::Close(tab.project.clone()));
         self.release(&tab.project, painter);
         self.active = front_after(self.active, index, self.tabs.len());
+        self.note_opening();
     }
 
     /// What was said about a project goes with its tab.

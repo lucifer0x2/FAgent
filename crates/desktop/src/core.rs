@@ -6,6 +6,7 @@ use crate::{
     board::Camera,
     login::Login,
     memory::{Usage, Watched},
+    opening::{Opening, Projects},
     recent::Recent,
     render::{BoardView, Gpu, Painter},
     service::{Applied, ApplyError, Status},
@@ -26,6 +27,9 @@ use std::{
 mod apply_tests;
 #[cfg(test)]
 mod broken_tests;
+mod opening;
+#[cfg(test)]
+mod opening_tests;
 mod pass;
 #[cfg(test)]
 mod restore_tests;
@@ -64,6 +68,11 @@ pub struct Core {
     pub ui: UiState,
     /// The saved session until the first connection is up.
     session: Option<Session>,
+    /// What the last run was opening when it ended, as long.
+    left: Option<Projects>,
+    /// The projects that are being opened, and the one whose page is made ([`Tab::id`]).
+    opening: Opening,
+    drawing: Option<u64>,
     /// The camera of the last frame, and whether it moved there.
     looked: Option<Camera>,
     moving: bool,
@@ -88,6 +97,7 @@ impl Core {
     /// Starts the saved settings on `backend`.
     pub fn new(backend: Backend, config_dir: PathBuf, settings: Settings) -> Self {
         let session = Session::load(&config_dir);
+        let (opening, left) = Opening::load(&config_dir);
         let mut core = Self {
             recent: Recent::load(&config_dir),
             config_dir,
@@ -103,6 +113,9 @@ impl Core {
             ui: UiState::default(),
             window: session.window,
             session: Some(session),
+            left: Some(left),
+            opening,
+            drawing: None,
             settings,
             looked: None,
             moving: false,
@@ -212,15 +225,14 @@ impl Core {
                 resource,
                 image,
             } => {
-                let Some(index) = self.position(&project) else {
-                    return;
-                };
-                let source = image.zip(gpu).map(|(image, (gpu, painter))| {
-                    let (source, id) = painter.upload(gpu, &image);
-                    self.images.entry(project).or_default().push(id);
-                    source
-                });
-                self.tabs[index].image(resource, source);
+                if let Some(index) = self.position(&project) {
+                    let source = image.zip(gpu).map(|(image, (gpu, painter))| {
+                        let (source, id) = painter.upload(gpu, &image);
+                        self.images.entry(project).or_default().push(id);
+                        source
+                    });
+                    self.tabs[index].image(resource, source);
+                }
             }
             Message::Tested { id, test } => {
                 if let Some(form) = &mut self.ui.settings {
@@ -239,6 +251,7 @@ impl Core {
             Message::Memory(usage) => self.memory = Some(usage),
             Message::Stopped => {}
         }
+        self.note_opening();
     }
 
     pub fn act(&mut self, action: Action, painter: Option<&mut Painter>) {
@@ -251,6 +264,7 @@ impl Core {
                 self.ui.settings = None;
                 self.active = index;
             }
+            Action::Reopen(tab) => self.reopen(tab),
             Action::Close(index) => self.close(index, painter),
             Action::Reload(index) => {
                 if let Some(tab) = self.tabs.get_mut(index) {
@@ -335,6 +349,7 @@ impl Core {
 
     /// Computes what the tab in front still needs. Returns true when there is more to do.
     pub fn load(&mut self) -> bool {
+        self.begin_drawing();
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return false;
         };
@@ -395,6 +410,9 @@ impl Core {
     pub fn hidden(&mut self) {
         self.ui.memory.close();
         self.watch(Watched::Nothing);
+        // Nothing is made for the screen any more.
+        self.drawing = None;
+        self.note_opening();
     }
 
     fn watch(&mut self, watched: Watched) {
@@ -454,6 +472,16 @@ impl Core {
 
     /// Saves the session, then stops the backend and waits for it (within its own limits).
     pub fn quit(&mut self) {
+        self.end(true);
+    }
+
+    /// The same for an app that cannot go on. A project that never got to the screen may be the
+    /// reason, so the next launch hears of it.
+    pub fn quit_after_failure(&mut self) {
+        self.end(false);
+    }
+
+    fn end(&mut self, is_wanted: bool) {
         let unrestored = self
             .session
             .take()
@@ -470,6 +498,10 @@ impl Core {
         });
         if let Err(error) = session.save(&self.config_dir) {
             eprintln!("session: {error}");
+        }
+        // Nobody was told of what the last run left: it is for the next launch still.
+        if is_wanted && self.left.is_none() {
+            self.opening.clear();
         }
         self.backend.send(Command::Quit);
         self.backend.join();

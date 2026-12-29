@@ -85,6 +85,8 @@ pub struct Tab {
     pub content: u64,
     /// `compute` calls since the tab opened.
     pub computes: usize,
+    /// Its page was on screen once, complete, or what is in its way was.
+    pub was_shown: bool,
 }
 
 impl Tab {
@@ -114,6 +116,7 @@ impl Tab {
             broken: None,
             content: 0,
             computes: 0,
+            was_shown: false,
         }
     }
 
@@ -270,6 +273,18 @@ impl Tab {
             tab.load_page();
         });
         self.released.clear();
+    }
+
+    /// Nothing has come of the project yet, and nobody has said why.
+    pub fn is_awaited(&self) -> bool {
+        let is_known = self.document.is_some() || self.incoming.is_some() || self.error.is_some();
+        !is_known && !matches!(self.live, Live::Failed(_) | Live::Lost(_))
+    }
+
+    /// There is no more to come: the page is complete, or the board says what is wrong.
+    pub fn is_settled(&self) -> bool {
+        let is_complete = !self.has_work() && self.remaining() == 0;
+        self.error.is_some() || (!self.is_awaited() && is_complete)
     }
 
     /// Work [`Tab::run`] can do now.

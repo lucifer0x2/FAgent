@@ -13,6 +13,7 @@ use crate::{
     recent::Opened,
     scroll,
     service::{ApplyError, Status},
+    session::SavedTab,
     settings::{Draft, Settings},
     source::{ProjectRef, SourceError},
     tab::Tab,
@@ -57,6 +58,8 @@ pub enum Action {
     Open(ProjectRef),
     /// `None` is the project library.
     Select(Option<usize>),
+    /// Open a tab as it was.
+    Reopen(SavedTab),
     Close(usize),
     Reload(usize),
     /// Bring the tab of a project to the front, at a node.

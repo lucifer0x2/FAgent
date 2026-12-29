@@ -516,8 +516,10 @@ impl App {
         if is_broken {
             win.surface = None;
         }
-        if shown == Shown::Lost {
-            win.open_surface(gpu);
+        match shown {
+            Shown::Yes => self.core.shown(),
+            Shown::Lost => win.open_surface(gpu),
+            Shown::No => {}
         }
 
         let acted = !actions.is_empty();
@@ -758,7 +760,10 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(win) = &self.window {
             win.window.set_visible(false);
         }
-        self.core.quit();
+        match self.failure {
+            None => self.core.quit(),
+            Some(_) => self.core.quit_after_failure(),
+        }
         // Another one can start, also while this one still says why it closed.
         drop(instance);
     }

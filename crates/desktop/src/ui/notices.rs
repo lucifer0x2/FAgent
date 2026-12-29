@@ -6,6 +6,7 @@ use super::{
     widgets::{self, bold, icon_button, regular, Button, Look},
     Action, UiState,
 };
+use crate::session::SavedTab;
 use egui::{
     pos2,
     text::{LayoutJob, TextWrapping},
@@ -28,25 +29,31 @@ pub struct Notice {
 }
 
 /// What a message lets the user do about it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Offer {
     /// Goes to a node of the project.
     Show { node: String },
+    /// Opens the project, which leaves the message without a reason.
+    Open { tab: SavedTab },
 }
 
 impl Offer {
     fn label(&self) -> &'static str {
         match self {
             Self::Show { .. } => "Show node",
+            Self::Open { .. } => "Open",
         }
     }
 }
 
 impl Notice {
     fn action(&self) -> Option<Action> {
-        let project = self.project.clone()?;
         Some(match self.offer.clone()? {
-            Offer::Show { node } => Action::Show { project, node },
+            Offer::Show { node } => Action::Show {
+                project: self.project.clone()?,
+                node,
+            },
+            Offer::Open { tab } => Action::Reopen(tab),
         })
     }
 }
