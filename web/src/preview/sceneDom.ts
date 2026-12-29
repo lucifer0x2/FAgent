@@ -12,6 +12,8 @@
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
  *     .oc-rings-<k>       after it, one path per look beyond a CSS border that the stroke has in
  *                         some scene
+ *     .oc-copy             after them, the same once more for every other place of a repeated node, with what is
+ *                         in it as it is at rest
  *     .oc-picture          in place of all of these, for effects on whole pixels
  *   .oc-masked            the siblings that are seen through one before them, which is an SVG `<mask>`
  *                         (`maskContent.ts`) and whose own element is not in the document
@@ -39,6 +41,7 @@ import { maskElement, type MaskSource } from "./maskContent";
 import { ringDeclarations, ringMarkup, type Ring } from "./strokeRing";
 import { dressedNodes, type Dressed } from "./dressed";
 import { pictureDeclarations } from "./made";
+import { copyDeclarations } from "./turns";
 
 export interface NodeElements {
   node: HTMLElement;
@@ -137,6 +140,22 @@ const placed = ({ x, y, width, height }: Bounds, from = { x: 0, y: 0 }): Declara
   width: `${width}px`,
   height: `${height}px`,
 });
+
+/** Paints `node`, whose `element` has everything in it, in its other places. */
+function appendCopies(element: HTMLElement, node: SceneNode) {
+  const own = [...element.children].filter((child) => !child.matches(".oc-picture"));
+  const picture = element.querySelector(":scope > .oc-picture");
+  for (const declarations of copyDeclarations(node)) {
+    const copy = document.createElement("div");
+    copy.className = "oc-copy";
+    copy.setAttribute("aria-hidden", "true");
+    apply(copy, declarations);
+    copy.append(...own.map((child) => child.cloneNode(true)));
+    // They are not the nodes themselves: nothing finds them, and no state is theirs.
+    for (const inner of copy.querySelectorAll("[data-oc-id]")) inner.removeAttribute("data-oc-id");
+    element.insertBefore(copy, picture);
+  }
+}
 
 /** A mask and what is seen through it. */
 interface Masked {
@@ -252,5 +271,8 @@ export function buildSceneDom(
     }
     elements.set(node.id, { node: element, box, paint: box, ...vector });
   }
+  // What is in them first, copies too.
+  for (const node of scene.nodes.filter((node) => node.repeat).reverse())
+    appendCopies(elements.get(node.id)!.node, node);
   return { root, elements };
 }

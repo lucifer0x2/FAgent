@@ -153,9 +153,10 @@ export const EngineCanvasView = memo(function EngineCanvasView({
   const offset = (frameId: string) => placements.find((p) => p.id === frameId);
   const toBox = (bounds: NodeBounds | null | undefined): OverlayBox | undefined => {
     const at = bounds && offset(bounds.frameId);
-    return at && bounds
-      ? { x: at.x + bounds.x, y: at.y + bounds.y, width: bounds.width, height: bounds.height }
-      : undefined;
+    if (!at || !bounds) return undefined;
+    const { width, height } = bounds;
+    const quad = bounds.quad?.map(([x, y]) => [at.x + x, at.y + y]) as OverlayBox["quad"];
+    return { x: at.x + bounds.x, y: at.y + bounds.y, width, height, ...(quad && { quad }) };
   };
   const revision = view.requestedRevision ?? -1;
   const boardPoint = (event: { clientX: number; clientY: number }) => {

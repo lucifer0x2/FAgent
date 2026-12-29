@@ -200,10 +200,13 @@ function nodeRules(
 ) {
   // Pictures are found by the node of the scene itself.
   const own = state;
+  // What it paints it paints in every place it is in.
+  const node = selector;
+  if (base.repeat) selector = `:is(${selector},${selector}>.oc-copy)`;
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
   return [
-    rule(selector, changed(nodeDeclarations(base, image), {
+    rule(node, changed(nodeDeclarations(base, image), {
       ...nodeDeclarations(state, image),
       filter: layerFilter(own, image.made),
     })),
@@ -213,7 +216,7 @@ function nodeRules(
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...layerRules(selector, base, state, image, dressed),
-    ...pictureRules(selector, base, own, image, dressed),
+    ...pictureRules(node, base, own, image, dressed),
     ...strokeRules(selector, base, state, overlays),
     ...ringRules(selector, base, state, dressed),
     ...vectorRules(

@@ -117,6 +117,16 @@ export interface SceneNode {
   mask?: ScenePaint;
   /** Not drawn: the siblings after it, up to the next mask, are one group seen through it. */
   isMask?: "alpha" | "luminance";
+  /** Degrees clockwise about the middle of the box, after `flip` has mirrored it there. `bounds`, here and in all
+   * that is in it, are those of the upright node. This, `flip` and `repeat`: the Vello engine, the HTML preview and
+   * SVG export; Canvas2D and Chromium export draw it upright and once and report `CANVAS_NOT_DRAWN`. */
+  rotate?: number;
+  flip?: "x" | "y" | "xy";
+  /** The node with everything in it is painted `count` times: each `offset` px further than the one before, or
+   * turned by `angle` degrees more, 360 / `count` without it, about `center` in parts of the box. */
+  repeat?:
+    | { type: "linear"; count: number; offset: [number, number] }
+    | { type: "radial"; count: number; center?: [number, number]; angle?: number };
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
