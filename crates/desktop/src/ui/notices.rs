@@ -3,8 +3,8 @@ use super::{
     icons::Icon,
     press::Change,
     theme,
-    widgets::{self, icon_button, regular},
-    UiState,
+    widgets::{self, bold, icon_button, regular, Button, Look},
+    Action, UiState,
 };
 use egui::{
     pos2,
@@ -16,17 +16,77 @@ const WIDTH: f32 = 520.0;
 /// The newest ones; a line tells how many older ones wait below them.
 const SHOWN: usize = 4;
 const LINE: f32 = 28.0;
+const OFFER: f32 = 30.0;
 
-pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState) {
+/// One message.
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub text: String,
+    /// The project it is about, whose tab takes it along when it closes.
+    pub project: Option<String>,
+    pub offer: Option<Offer>,
+}
+
+/// What a message lets the user do about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// Goes to a node of the project.
+    Show { node: String },
+}
+
+impl Offer {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Show { .. } => "Show node",
+        }
+    }
+}
+
+impl Notice {
+    fn action(&self) -> Option<Action> {
+        let project = self.project.clone()?;
+        Some(match self.offer.clone()? {
+            Offer::Show { node } => Action::Show { project, node },
+        })
+    }
+}
+
+impl<T: Into<String>> From<T> for Notice {
+    fn from(text: T) -> Self {
+        Self {
+            text: text.into(),
+            project: None,
+            offer: None,
+        }
+    }
+}
+
+/// By its words.
+impl<T: AsRef<str>> PartialEq<T> for Notice {
+    fn eq(&self, text: &T) -> bool {
+        self.text == text.as_ref()
+    }
+}
+
+pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState, actions: &mut Vec<Action>) {
     let side = WIDTH.min(page.width() - 32.0);
     let mut top = page.top() + 16.0;
     let mut dismissed = None;
     let older = state.notices.len().saturating_sub(SHOWN);
     for (index, notice) in state.notices.iter().skip(older).enumerate() {
-        let mut job =
-            LayoutJob::single_section(notice.clone(), regular(theme::TEXT, theme::INK).format());
+        let mut job = LayoutJob::single_section(
+            notice.text.clone(),
+            regular(theme::TEXT, theme::INK).format(),
+        );
+        let offer = notice.offer.as_ref().map(|offer| {
+            let label = offer.label();
+            let style = bold(theme::TEXT, theme::ACCENT);
+            let width = (widgets::width(ui.painter(), label, &style) + 24.0).ceil();
+            (label, width)
+        });
+        let room = offer.map_or(0.0, |(_, width)| width + 12.0);
         job.wrap = TextWrapping {
-            max_width: side - 72.0,
+            max_width: side - 72.0 - room,
             max_rows: 4,
             ..TextWrapping::default()
         };
@@ -38,7 +98,7 @@ pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState) {
         );
         let id = ui.scope_id().with(("notice", index));
         ui.interact(card, id, egui::Sense::click())
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, notice));
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &notice.text));
         let radius = CornerRadius::same(12);
         for shadow in theme::card_shadows() {
             ui.painter().add(shadow.as_shape(card, radius));
@@ -51,6 +111,14 @@ pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState) {
         let close =
             Rect::from_center_size(pos2(card.right() - 24.0, card.center().y), vec2(28.0, 28.0));
         ui.push_id(index, |ui| {
+            if let Some((label, width)) = offer {
+                let at = pos2(close.left() - 10.0 - width, card.center().y - OFFER / 2.0);
+                let button = Rect::from_min_size(at, vec2(width, OFFER));
+                let button = Button::new(label, Look::Soft).show(ui, button);
+                if state.dismissed.clicked(ui, &button) {
+                    actions.extend(notice.action());
+                }
+            }
             let close = icon_button(ui, close, Icon::Close, 16.0, "Dismiss");
             // Another message comes to where this one was, and nobody has read it yet.
             if state.dismissed.clicked(ui, &close) {
@@ -93,6 +161,7 @@ mod tests {
         context: Context,
         state: UiState,
         named: Vec<(String, Rect)>,
+        actions: Vec<Action>,
         time: f64,
     }
 
@@ -106,9 +175,10 @@ mod tests {
                 context,
                 state: UiState::default(),
                 named: Vec::new(),
+                actions: Vec::new(),
                 time: 0.0,
             };
-            let notices = (1..=count).map(|number| format!("message {number}"));
+            let notices = (1..=count).map(|number| format!("message {number}").into());
             window.state.notices = notices.collect();
             window.pass(Vec::new());
             window.pass(Vec::new());
@@ -124,9 +194,9 @@ mod tests {
                 events,
                 ..RawInput::default()
             };
-            let mut output = self
-                .context
-                .run_ui(input, |ui| show(ui, page, &mut self.state));
+            let mut output = self.context.run_ui(input, |ui| {
+                show(ui, page, &mut self.state, &mut self.actions);
+            });
             output.textures_delta.clear();
             let tree = output.platform_output.accesskit_update.unwrap();
             let named = tree.nodes.iter().filter_map(|(_, node)| {
@@ -146,12 +216,19 @@ mod tests {
             shown.into_iter().map(|(name, _)| name.as_str()).collect()
         }
 
+        fn at(&self, name: &str) -> Rect {
+            let mut named = self.named.iter();
+            named.find(|(is, _)| is == name).expect("it is shown").1
+        }
+
         /// Clicks on the × of a message, as fast as those of a double click.
         fn dismiss(&mut self, message: &str, clicks: usize) {
+            let card = self.at(message);
+            self.click(pos2(card.right() - 24.0, card.center().y), clicks);
+        }
+
+        fn click(&mut self, pos: Pos2, clicks: usize) {
             self.time += 1.0;
-            let card = self.named.iter().find(|(name, _)| name == message);
-            let card = card.expect("the message is shown").1;
-            let pos = pos2(card.right() - 24.0, card.center().y);
             self.pass(vec![Event::PointerMoved(pos)]);
             for pressed in [true, false].repeat(clicks) {
                 self.pass(vec![Event::PointerButton {
@@ -188,7 +265,7 @@ mod tests {
             let mut window = Window::open(count);
             window.dismiss(message, 2);
             assert_eq!(window.state.notices.len(), count - 1, "{message}");
-            assert!(!window.state.notices.iter().any(|notice| notice == message));
+            assert!(!window.state.notices.iter().any(|notice| *notice == message));
             let next = window.shown()[0].to_owned();
             window.dismiss(&next, 1);
             assert_eq!(
@@ -197,6 +274,28 @@ mod tests {
                 "a click later counts"
             );
         }
+    }
+
+    #[test]
+    fn a_message_about_a_node_goes_to_it_and_stays() {
+        let mut window = Window::open(1);
+        let text = "Damaged data: ".to_owned() + &"a long reason ".repeat(20);
+        window.state.notices.push(Notice {
+            text: text.clone(),
+            project: Some("p".into()),
+            offer: Some(Offer::Show { node: "n".into() }),
+        });
+        window.pass(Vec::new());
+        let (card, button) = (window.at(&text), window.at("Show node"));
+        assert!(card.contains_rect(button));
+        window.click(button.center(), 1);
+        let [Action::Show { project, node }] = &window.actions[..] else {
+            panic!("the click asks for nothing");
+        };
+        assert_eq!((project.as_str(), node.as_str()), ("p", "n"));
+        assert_eq!(window.state.notices.len(), 2);
+        window.dismiss(&text, 1);
+        assert_eq!(window.state.notices, ["message 1"]);
     }
 
     #[test]

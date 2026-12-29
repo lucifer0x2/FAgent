@@ -8,7 +8,7 @@ use crate::{
     service::{Applied, ApplyError, DatabaseTarget, Prepared, Service, Status, Target},
     session::Session,
     settings::{Before, Draft, Settings},
-    source::{Export, ProjectRef, Source, SourceError},
+    source::{Export, Finding, ProjectRef, Source, SourceError},
 };
 use fagent_paint_core::DecodedImage;
 use futures_util::StreamExt;
@@ -114,6 +114,11 @@ pub enum Message {
     Live {
         project: String,
         live: Live,
+    },
+    /// The validation of a followed project found stored data that breaks a rule.
+    Found {
+        project: String,
+        finding: Finding,
     },
     Font {
         project: String,
@@ -428,6 +433,7 @@ impl Worker {
         if prepared.applied() == Applied::Switched {
             self.release();
         }
+        self.service.set_validate_on_load(settings.validate_on_load);
         let applied = self.service.install(prepared).await;
         // From what is saved: it names a database that was only typed until now.
         self.connection = Session::connection(&settings);

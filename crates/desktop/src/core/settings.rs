@@ -62,7 +62,7 @@ impl Core {
         match (login.map(|on| self.login.set(on)), &mut self.ui.settings) {
             // The settings run; only the login item is left to try again.
             (Some(Err(error)), Some(form)) => form.failed(error, Vec::new()),
-            (Some(Err(error)), None) => self.ui.notices.push(error),
+            (Some(Err(error)), None) => self.ui.notices.push(error.into()),
             // The tray's switch: what is typed on the page stays.
             (_, Some(form)) if !page => form.switched(self.settings.mcp.enabled),
             _ => self.ui.settings = None,
@@ -88,7 +88,7 @@ impl Core {
             }
             // At launch the project list explains what blocks it, unless something runs.
             _ if applying.is_none() && !self.running => {}
-            _ => self.ui.notices.push(text),
+            _ => self.ui.notices.push(text.into()),
         }
         // Settings that were never saved are not why nothing runs, if that is known.
         let known = self.problem.is_some() || self.given_up;
@@ -157,7 +157,7 @@ impl Core {
         self.detail_unsaved = false;
         if let Err(error) = self.settings.save(&self.config_dir) {
             let notice = format!("Settings could not be saved: {error}");
-            self.ui.notices.push(notice);
+            self.ui.notices.push(notice.into());
         }
     }
 

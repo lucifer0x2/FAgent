@@ -13,7 +13,7 @@ mod local;
 mod remote;
 mod sse;
 
-pub use local::{LocalSource, Reads};
+pub use local::{Findings, LocalSource, Reads};
 pub use remote::{
     is_exposed, is_loopback, is_same_listener, parse_origin, RemoteInfo, RemoteSource,
 };
@@ -138,6 +138,29 @@ pub enum SnapshotRead {
     Snapshot { design: Design, etag: String },
 }
 
+/// Stored data of a project that breaks a rule. The project is shown all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub revision: u64,
+    /// Its message can hold text of the project: it is for the screen, not for a log.
+    pub error: SourceError,
+    /// The property, as a path into the node.
+    pub field: Option<String>,
+    pub node: Option<String>,
+}
+
+impl From<fagent_storage::Finding> for Finding {
+    fn from(finding: fagent_storage::Finding) -> Self {
+        let node = finding.error.node.as_ref();
+        Self {
+            revision: finding.revision,
+            field: finding.error.field.clone(),
+            node: node.and_then(|node| node.node_id.clone()),
+            error: finding.error.into(),
+        }
+    }
+}
+
 /// One message of a followed project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
@@ -178,6 +201,12 @@ pub trait Source: Send + Sync {
     /// follower continues on the new one from its last revision) and after `LiveDisabled` or
     /// `Gone`.
     fn follow(&self, project: &str, revision: u64) -> BoxStream<'static, Change>;
+
+    /// What the validation of a project finds once it is loaded, where the settings want it:
+    /// what is known already, and then what is new. Another process keeps it for itself.
+    fn findings(&self, _project: &str) -> BoxStream<'static, Finding> {
+        Box::pin(futures_util::stream::empty())
+    }
 
     /// One item whenever the project list may have changed.
     fn workspace(&self) -> BoxStream<'static, ()>;

@@ -23,7 +23,22 @@ fn first_run_is_local_sqlite_with_mcp_off() {
     assert_eq!(settings.mode, Mode::Local);
     assert_eq!(settings.engine, Engine::Sqlite);
     assert!(!settings.mcp.enabled && settings.restore_session);
+    assert!(!settings.validate_on_load);
     assert!(!dir.path().join(FILE).exists(), "a read writes nothing");
+}
+
+#[test]
+fn a_file_from_before_the_check_of_projects_reads_as_off() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), r#"{"restoreSession":false}"#).unwrap();
+    let settings = Settings::load(dir.path()).unwrap();
+    assert!(!settings.restore_session && !settings.validate_on_load);
+    let on = Settings {
+        validate_on_load: true,
+        ..settings
+    };
+    on.save(dir.path()).unwrap();
+    assert_eq!(Settings::load(dir.path()).unwrap(), on);
 }
 
 #[test]

@@ -5,8 +5,9 @@ use crate::{
     recent,
     render::Painter,
     session::Session,
-    source::ProjectRef,
+    source::{Finding, ProjectRef},
     tab::Tab,
+    ui::{Notice, Offer},
 };
 
 impl Core {
@@ -38,12 +39,45 @@ impl Core {
             if error.code == "PROJECT_NOT_FOUND" && tab.document().is_none() {
                 // A restored tab whose project was deleted since.
                 let notice = format!("“{}” no longer exists; its tab was closed.", tab.name());
-                self.ui.notices.push(notice);
+                self.ui.notices.push(notice.into());
                 self.close(index, None);
                 return;
             }
         }
         tab.set_live(live);
+    }
+
+    /// The validation found damaged data in an open project.
+    pub(super) fn found(&mut self, project: String, finding: Finding) {
+        let Some(tab) = self.tab(&project) else {
+            return;
+        };
+        let place = finding.field.map(|field| format!(", {field}"));
+        let text = format!(
+            "“{}” has damaged data: {} ({}{})",
+            tab.name(),
+            finding.error.message,
+            finding.error.code,
+            place.unwrap_or_default(),
+        );
+        // It takes the place of what an earlier validation found.
+        let about = |notice: &Notice| notice.project.as_ref() == Some(&project);
+        self.ui.notices.retain(|notice| !about(notice));
+        self.ui.notices.push(Notice {
+            text,
+            offer: finding.node.map(|node| Offer::Show { node }),
+            project: Some(project),
+        });
+    }
+
+    /// Brings a tab to the front, at a node of any of its pages.
+    pub(super) fn show(&mut self, project: &str, node: &str) {
+        let Some(index) = self.position(project) else {
+            return;
+        };
+        self.ui.settings = None;
+        self.active = Some(index);
+        self.tabs[index].reveal(node);
     }
 
     pub(super) fn position(&self, project: &str) -> Option<usize> {
@@ -76,9 +110,16 @@ impl Core {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.leave(&tab);
         self.backend.send(Command::Close(tab.project.clone()));
         self.release(&tab.project, painter);
         self.active = front_after(self.active, index, self.tabs.len());
+    }
+
+    /// What was said about a project goes with its tab.
+    fn leave(&mut self, tab: &Tab) {
+        let about = |notice: &Notice| notice.project.as_ref() == Some(&tab.project);
+        self.ui.notices.retain(|notice| !about(notice));
     }
 
     /// Closes the settings page or the tab in front. False when that is the library.
@@ -101,6 +142,7 @@ impl Core {
     /// what was opened since the Apply was sent it follows on the new one.
     pub(super) fn close_all(&mut self, mut painter: Option<&mut Painter>) {
         for tab in std::mem::take(&mut self.tabs) {
+            self.leave(&tab);
             self.backend.send(Command::Close(tab.project.clone()));
             self.release(&tab.project, painter.as_deref_mut());
         }

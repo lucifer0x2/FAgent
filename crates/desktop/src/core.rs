@@ -193,6 +193,7 @@ impl Core {
                 }
             }
             Message::Live { project, live } => self.live(&project, live),
+            Message::Found { project, finding } => self.found(project, finding),
             Message::Font {
                 project,
                 resource,
@@ -225,10 +226,11 @@ impl Core {
             Message::Exported { export, result } => {
                 self.ui.exporting = None;
                 let format = export.format.name();
-                self.ui.notices.push(match result {
+                let text = match result {
                     Ok(path) => format!("{format} saved to {}", path.display()),
                     Err(message) => format!("{format} export failed: {message}"),
-                });
+                };
+                self.ui.notices.push(text.into());
             }
             Message::Memory(usage) => self.memory = Some(usage),
             Message::Stopped => {}
@@ -252,6 +254,7 @@ impl Core {
                     self.backend.send(Command::Reload(tab.project.clone()));
                 }
             }
+            Action::Show { project, node } => self.show(&project, &node),
             Action::Unload(project) => self.unload(&project, painter),
             Action::Send(command) => self.backend.send(command),
             Action::Settings(section) => self.show_settings(section),

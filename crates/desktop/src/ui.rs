@@ -47,6 +47,7 @@ pub const TITLE_BAR: f64 = layout::TOP_BAR as f64;
 pub use crate::source::{Export, ExportFormat};
 pub use library::Order;
 pub use memory::MemoryState;
+pub use notices::{Notice, Offer};
 pub use settings_page::{Section, SettingsForm};
 pub use theme::install;
 
@@ -57,6 +58,11 @@ pub enum Action {
     Select(Option<usize>),
     Close(usize),
     Reload(usize),
+    /// Bring the tab of a project to the front, at a node.
+    Show {
+        project: String,
+        node: String,
+    },
     /// Take a project out of RAM; its tabs close.
     Unload(String),
     Send(Command),
@@ -125,8 +131,8 @@ pub struct UiState {
     pub covers: Covers,
     /// The settings page is in front while this is set.
     pub settings: Option<SettingsForm>,
-    /// One-line messages shown until dismissed.
-    pub notices: Vec<String>,
+    /// Messages shown until dismissed.
+    pub notices: Vec<Notice>,
     /// The last one was.
     dismissed: press::Change,
     pub tool: Tool,
@@ -204,7 +210,7 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         controls::show(ui, &cards, rect, index, &mut shell, actions);
         Some(rect)
     });
-    notices::show(ui, page.response.rect, shell.state);
+    notices::show(ui, page.response.rect, shell.state, actions);
     memory::popover(ui, item.as_ref(), asked, &mut shell, actions);
     page.inner
 }
