@@ -3,8 +3,15 @@
 //! further steps out over later frames. It also keeps the keys of a whole gesture, so letting go
 //! of Shift would not turn it, and zooms by all of a frame's steps when Cmd is down at its end.
 //! This puts the events in an order egui applies whole and at once, and makes the zoom itself.
-//! Mouse wheels keep egui's smoothing: their steps are large.
+//! Mouse wheels keep egui's smoothing: their steps are large. Before that, `latch` takes out what
+//! belongs to another surface than the one under the pointer.
 use egui::{Event, InputOptions, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, Vec2};
+
+mod latch;
+mod surface;
+
+pub use latch::Latch;
+pub use surface::mark;
 
 /// Seconds without a step after which egui may have ended the gesture by itself: it waits a
 /// second for fingers and 150 ms for momentum.
@@ -22,6 +29,16 @@ pub struct Trackpad {
     end: Option<Event>,
     /// The keys of the mouse wheel's last step.
     wheel: Modifiers,
+}
+
+/// Whether a step comes from a trackpad, or from a program that acts like one, and not from a
+/// wheel.
+fn by_fingers(unit: MouseWheelUnit, source: MouseWheelSource) -> bool {
+    unit == MouseWheelUnit::Point
+        && matches!(
+            source,
+            MouseWheelSource::Trackpad | MouseWheelSource::Momentum
+        )
 }
 
 /// The keys of a gesture that began with `held`, once the keys are `now`. Shift and Alt turn it
@@ -61,7 +78,7 @@ impl Trackpad {
                 continue;
             };
             let momentum = source == MouseWheelSource::Momentum;
-            if unit != MouseWheelUnit::Point || !momentum && source != MouseWheelSource::Trackpad {
+            if !by_fingers(unit, source) {
                 self.turn_wheel(unit, source, modifiers, &mut out);
                 out.push(event);
                 continue;

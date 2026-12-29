@@ -84,6 +84,13 @@ title bar.
   egui 0.37 drops the first and last steps of a gesture and pays steps out late after a rest, and
   a list that scrolled is laid out again in the same frame. Mouse wheels keep egui's smoothing.
   Shift turns a scroll at its next step; momentum keeps the direction the fingers left with.
+- **A scroll belongs to the surface it began on**: a card, the board, the tab strip, a page or a
+  popup. What is still owed of it, the rest of a wheel's step or the momentum, moves nothing else
+  once the pointer is elsewhere; momentum goes on if the pointer comes back in time. A new gesture
+  or step counts at once. `scroll::Latch` takes these steps out before egui, which only scrolls
+  what is under the pointer; for the same reason the surface left behind stops instead of running
+  out as in macOS. A new surface that scrolls has to be marked (`scroll::mark`; `card_ui` does it,
+  and what has an egui layer of its own needs none).
 - **Panning** draws only what comes into view, see "How it is built"; nothing is stretched or soft.
 - **Tabs** keep their width and scroll sideways when they do not fit, with any scroll over the
   strip. The tab in front comes into view when it changes, and after a close the next tab's × is

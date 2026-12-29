@@ -28,6 +28,11 @@ Append-only. Rules for entries:
 - Phases 1–5 are merged (PR #32). Decisions, results and what SVG files may hold: [Task 61](../../tasks/61-vector-node.md).
 - Open: not tried in a real window, nor with a real export of a drawing program. [Task 63](../../tasks/63-load-without-full-validation.md) wants its phase 3, the version of the data, done before `vector` is released.
 
+### Scroll that moved the next card — 2026-12-29
+
+- A scroll belongs to the surface it began on; what is still owed of it is dropped once the pointer is elsewhere (`scroll::Latch`, [`docs/DESKTOP.md`](../DESKTOP.md)). The surface left behind stops at once instead of running out as in macOS: egui only scrolls what is under the pointer.
+- The user tried it in the real app and accepted it.
+
 ### App icon — 2026-12-29
 
 - The user chose the mark: two hands that frame a view with two eyes. It replaces the `#` in the Dock, the tab bar and the menu bar or tray, with a drawing for each: [`assets/app-icon`](../../crates/desktop/assets/app-icon/README.md).

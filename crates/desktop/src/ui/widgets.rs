@@ -5,7 +5,7 @@ use super::{
     icons::{Icon, Source},
     outlines, theme,
 };
-use crate::platform;
+use crate::{platform, scroll};
 use egui::{
     epaint::{text::VariationCoords, RectShape},
     pos2,
@@ -137,6 +137,7 @@ pub fn card_ui(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
     card(ui.painter(), rect);
     let id = ui.scope_id().with(("card", name));
     ui.interact(rect, id, Sense::CLICK | Sense::DRAG);
+    scroll::mark(ui, rect, id);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("card-content", name))

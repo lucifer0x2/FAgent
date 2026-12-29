@@ -9,7 +9,7 @@ use crate::{
     pace::Pace,
     paths, platform,
     render::{self, Gpu, Painter},
-    scroll::Trackpad,
+    scroll::{Latch, Trackpad},
     tray::Tray,
     ui::{self, Action, Pick, Section, WindowAction},
 };
@@ -137,6 +137,7 @@ pub struct App {
     /// The tray asked for a change that is on its way.
     asked: bool,
     modifiers: ModifiersState,
+    latch: Latch,
     trackpad: Trackpad,
     /// When the GPU was made anew lately (see [`REVIVALS`]).
     revivals: Vec<Instant>,
@@ -197,6 +198,7 @@ pub fn run_watched(
         hidden: false,
         asked: false,
         modifiers: ModifiersState::default(),
+        latch: Latch::default(),
         trackpad: Trackpad::default(),
         revivals: Vec::new(),
         repaint_at: None,
@@ -471,6 +473,7 @@ impl App {
         let more = self.core.load();
         let mut input = win.egui.take_egui_input(&win.window);
         let now = input.time.unwrap_or_default();
+        self.latch.hold(&self.context, &mut input.events, now);
         self.trackpad.arrange(&mut input.events, now);
         let mut actions = Vec::new();
         let mut canvas = None;

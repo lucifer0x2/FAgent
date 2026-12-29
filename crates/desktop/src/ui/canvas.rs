@@ -4,6 +4,7 @@ use super::{backdrop, controls, icons::Icon, layout::Cards, theme, widgets, Acti
 use crate::{
     board::{Area, Camera},
     render::board_picture,
+    scroll,
     tab::{Shape, Tab},
 };
 use egui::{
@@ -63,6 +64,7 @@ pub(super) fn show(
     let aim = free_area(rect, cards);
     let id = ui.scope_id().with(("board", &tab.project));
     let response = ui.interact(rect, id, Sense::click_and_drag());
+    scroll::mark(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(Role::Canvas, true, "Design board"));
     controls::keys(ui, tab, &mut shell.state.tool, aim, now);
     let hand = controls::is_hand(ui, shell.state.tool);
