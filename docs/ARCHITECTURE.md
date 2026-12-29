@@ -136,7 +136,9 @@ Choosing:
   ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
   draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
-  only the first (the scene's `stroke`; `extraStrokes` are ignored).
+  only the first (the scene's `stroke`; `extraStrokes` are ignored). It draws text without
+  features and axes, every underline solid, and a text along a path straight, and says so
+  (`CANVAS_NOT_DRAWN`).
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
   match"), where a 1–2% difference (text up to ~6.6%) can count. It needs the Node worker,

@@ -751,9 +751,11 @@ is unchanged. The picture never touches the commit, which is done before it is s
 ```
 
 - Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, a
-  glyph or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
-  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), and the vectors that a `chromium` server
-  leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them). Info items (small ink overhang, an authored
+  glyph, feature, axis or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
+  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), a text longer than its `textPath`
+  (`TEXT_PATH_TOO_SHORT`), the vectors that a `chromium` server
+  leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them), and what it leaves out
+  of texts (`CANVAS_NOT_DRAWN`, likewise). Info items (small ink overhang, an authored
   `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
 - Only nodes in the picture count: the shown nodes and their descendants, without
   `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
@@ -763,8 +765,8 @@ is unchanged. The picture never touches the commit, which is done before it is s
   a warning, and it is cut at its own edges, so text that sticks out of it is one, clip or not.
   `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
   picture of a batch, about which `inspect_layout` has nothing to say.
-- `items` holds at most 5, taking turns between the shown nodes, with a `VECTOR_NOT_DRAWN` always
-  among them; `total` counts all of them. `atLeast: true` is added when the scene had already cut
+- `items` holds at most 5, taking turns between the shown nodes, with a `VECTOR_NOT_DRAWN` and a
+  `CANVAS_NOT_DRAWN` always among them; `total` counts all of them. `atLeast: true` is added when the scene had already cut
   its list of 20 glyph items, so there may be more.
 - `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
   first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
@@ -782,7 +784,7 @@ call, so each has a size cap in `tests/discovery_workflow.rs`, and an agent read
 its case instead of all of them.
 
 The initialization capabilities advertise both tools and resources. `resources/list`
-returns eight Markdown documents (`text/markdown`) and one JSON capability
+returns nine Markdown documents (`text/markdown`) and one JSON capability
 document, available without project creation or filesystem access through `resources/read`:
 
 - `skill://fagent/implement-frame.md`: context-to-code checklist, stack/sizing
@@ -792,10 +794,11 @@ document, available without project creation or filesystem access through `resou
 - `skill://fagent/ocd.md`: the OCD line syntax of `source`.
 - `skill://fagent/json-operations.md`: tested examples for JSON `operations`.
 - `skill://fagent/props.md`: every authored `props` key with the node kinds that accept it,
-  value ranges and required keys, except those of the next three. All four are rendered at
+  value ranges and required keys, except those of the next four. All five are rendered at
   startup (`src/props_doc.rs`) from the storage validator's tables
   (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
   has its row in exactly one. Common wrong names come back as the error's `suggestion`.
+- `skill://fagent/type.md`: OpenType features, axes, underlines, text along a path.
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
 - `skill://fagent/states.md`: hover, pressed, focus and disabled variants.

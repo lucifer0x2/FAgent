@@ -11,11 +11,11 @@ keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
   `shadow`, `radius`, `opacity`, `states`, `clip`, `layout`, `responsive`.
 - Override keys (per master descendant): `text`, `fill`, `visible`, `styleId`,
   `assetId`, `name`, `stroke`, `shadow`, `states`, `opacity`, `radius`, `clip`,
-  `textDecoration`, `textTransform`, `textAlign`, `letterSpacing`, `textWrap`,
+  `textDecoration`, `textTransform`, `textAlign`, `letterSpacing`, `fontFeatures`, `fontVariations`, `textWrap`,
   `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`,
   `responsive`.
 
-`stroke` and `layout` merge key by key (a `layout` patch's `breakpoints` replace
+`stroke`, `layout` and `textDecoration` merge key by key (a `layout` patch's `breakpoints` replace
 the master's whole list) and `states` merges per state; every other key replaces
 the master value. So `{"inner":{"width":164,"layout":{"justify":"center"}}}`
 keeps the inner row's padding and gap, and an instance's own `layout:{"padding":8}`

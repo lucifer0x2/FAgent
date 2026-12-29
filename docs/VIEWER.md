@@ -341,7 +341,11 @@ Canvas2D/Konva remains selectable and is the fallback; this path never removes i
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
 the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
-entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
+entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. A text with
+`fontFeatures` or `fontVariations` (Task 65) Canvas2D draws without them at the measured places, and every
+underline as a solid line in the color of the text; one along a path (`textPath`) it draws straight. The
+scene says so with `CANVAS_NOT_DRAWN`. The scene module built for it finds no `gaps` (`skipInk`): that needs
+outlines, 78 KB of WASM (brotli) that only the engine has.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -1502,7 +1506,9 @@ sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
-spans the node's box. Elements are created with `createElementNS`, never parsed, and only literal
+spans the node's box. A text along a path is a `<textPath>` (`textPath.ts`). Features and
+axes are CSS of its `<svg>`; underlines are rects and paths as the engine draws them (`decoration.ts`),
+because `text-decoration` takes the color of an SVG text and skips ink unasked. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
@@ -1563,7 +1569,9 @@ focus); the preview loads one snapshot and does not follow live SSE commits (use
 Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint units),
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
-hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area) and
+hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
+`npm --prefix web run test:type` (features, axes, underlines and texts along a path, at rest and hovered: a temporary
+server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and `web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`
 and `renderer/dist`) with a temporary data root,
