@@ -8,14 +8,7 @@ use std::fmt::Write;
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &[
-    "fontFeatures",
-    "fontVariations",
-    "cornerSmoothing",
-    "effects",
-];
-/// Of those, what sets a text.
-const TEXT: &[&str] = &["fontFeatures", "fontVariations"];
+pub(super) const KEYS: &[&str] = &["cornerSmoothing", "effects"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
@@ -29,9 +22,7 @@ pub(super) fn render() -> String {
         writeln!(out, "| `{}` | {} |", spec.kind, spec.value).unwrap();
     }
     out.push_str(REST);
-    key_table(&mut out, |key| TEXT.contains(&key));
-    out.push_str(SETTINGS);
-    key_table(&mut out, |key| KEYS.contains(&key) && !TEXT.contains(&key));
+    key_table(&mut out, |key| KEYS.contains(&key));
     out.push_str(CORNERS);
     out.push_str("\n| Type of effect | Of |\n| --- | --- |\n");
     for spec in EFFECTS {
@@ -45,33 +36,14 @@ const REST: &str = "\n\
 `stops`: 2..16 `[position, color]`, positions 0..1 in order, colors hex or `{\"tokenId\"}`.\n\n\
 In CSS: `conic` is `conic-gradient(from <angle>deg at <center>, …)`; `image` is \
 `background-image` with `background-size` `cover`, `contain`, `100% 100%` (`fit`) or the \
-image's size × `scale` (`tile`, repeated); a `radial` with `angle` and `diamond` need an SVG.\n\n\
+image's size × `scale` (`tile`, repeated); a `radial` with `angle` and `diamond` need an SVG; \
+a painted stroke is a masked `::before`.\n\n\
 `radial` with `angle`, `linear` with `from`, `conic`, `diamond` and `image` are left out by \
 Chromium exports (`CANVAS_NOT_DRAWN`). SVG files draw a `conic` in 64 steps \
-(`SVG_PAINT_APPROXIMATED`).\n\n\
+(`SVG_PAINT_APPROXIMATED`). Chromium exports draw a painted stroke in its mean color.\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
-tokens, `color` a solid hex, color token or solid fill style.\n\n\
-## Text\n\n\
-- `stroke` outlines the glyphs: one, with one `width` and one `color` or paint, no `dash`. `align` \
-`outside` (default) is under the glyphs, `center` and `inside` over them.\n\
-- `shadow` follows the glyphs and their outline: 0..4 layers without `spread` and `inset`.\n\n\
-In CSS: a paint is `background-clip: text` with a transparent `color`; `outside` is \
-`-webkit-text-stroke` of twice the width with `paint-order: stroke`; `shadow` is `text-shadow`. A \
-painted stroke of a box is a masked `::before`. Chromium exports leave text with a paint, its \
-outline and its shadow out and draw the stroke of a box in its mean color (`CANVAS_NOT_DRAWN`).\n\n\
-### Features, axes and underlines\n\n";
-
-/// The styles and limits are those of `validate/text_look.rs`.
-const SETTINGS: &str = "\n\
-An axis the font lacks fails (`FONT_AXIS_MISSING`), a feature it lacks changes nothing.\n\n\
-`textDecoration` as `{line, style?, thickness?, offset?, color?, skipInk?}`: `style` solid (default), \
-double, dotted, dashed, wavy; `thickness` 0..1000 px (default `fontSize` / 10); `offset` ±1000 px, \
-baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes room for letters. \
-Numbers here take tokens; overrides change it key by key.\n\n\
-In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
-underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`. \
-Chromium exports only have a solid line (`TEXT_FEATURES_UNAVAILABLE`, `CANVAS_NOT_DRAWN`).\n\n\
+tokens, `color` a solid hex, color token or solid fill style. On text: type.md.\n\n\
 ## Effects\n\n";
 
 /// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
@@ -107,13 +79,6 @@ mod tests {
             assert!(text.contains(&format!("| `{}` |", spec.kind)));
         }
         for code in ["CANVAS_NOT_DRAWN", "SVG_PAINT_APPROXIMATED"] {
-            assert!(text.contains(code), "{code}");
-        }
-        // What the catalog's rows send a reader here for.
-        assert!(text.contains(&format!("0..{} layers", fagent_layout::MAX_TEXT_SHADOWS)));
-        assert!(text.contains("`outside` (default)"));
-        assert!(text.contains(&format!("0..{} px", fagent_layout::MAX_DECORATION)));
-        for code in ["FONT_AXIS_MISSING", "TEXT_FEATURES_UNAVAILABLE"] {
             assert!(text.contains(code), "{code}");
         }
     }

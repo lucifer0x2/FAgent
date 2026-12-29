@@ -18,6 +18,7 @@ const DOCUMENTS: &[(&str, usize, bool)] = &[
     ("skill://fagent/props.md", 9_000, true),
     // Read when a design has more than solid colors and plain shadows; no part of this workflow.
     ("skill://fagent/effects.md", 6_000, false),
+    ("skill://fagent/type.md", 3_000, false),
     ("skill://fagent/instances.md", 4_000, true),
     ("skill://fagent/animations.md", 4_000, true),
     ("skill://fagent/states.md", 4_000, true),

@@ -8,6 +8,7 @@ mod animations;
 mod effects;
 mod instances;
 mod states;
+mod typography;
 
 use fagent_storage::PROPS;
 use std::{fmt::Write, sync::OnceLock};
@@ -17,11 +18,12 @@ const NAME: &str = "FAgent node properties by kind";
 
 /// URI, name and text of each property resource, in `resources/list` order.
 pub(crate) fn resources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    static TEXTS: OnceLock<[String; 5]> = OnceLock::new();
+    static TEXTS: OnceLock<[String; 6]> = OnceLock::new();
     let texts = TEXTS.get_or_init(|| {
         [
             render(),
             effects::render(),
+            typography::render(),
             instances::render(),
             animations::render(),
             states::render(),
@@ -30,6 +32,7 @@ pub(crate) fn resources() -> impl Iterator<Item = (&'static str, &'static str, &
     [
         (URI, NAME),
         (effects::URI, effects::NAME),
+        (typography::URI, typography::NAME),
         (instances::URI, instances::NAME),
         (animations::URI, animations::NAME),
         (states::URI, states::NAME),
@@ -64,6 +67,7 @@ fn key_table(out: &mut String, wanted: impl Fn(&str) -> bool) {
 fn elsewhere(key: &str) -> bool {
     [
         effects::KEYS,
+        typography::KEYS,
         instances::KEYS,
         animations::KEYS,
         states::KEYS,
@@ -81,14 +85,16 @@ fn render() -> String {
     write!(
         out,
         "In other resources: {} and every key an `instance` node takes in {}; `animations` in {}; \
-         `states` in {}; {} in effects.md.\n\n\
+         `states` in {}; {} in effects.md; {} in {}.\n\n\
          ## Keys\n\n\
          Kinds are the node kinds that accept the key; `all` is every kind but `instance`.\n\n",
         code_list(instances::KEYS),
         instances::URI,
         animations::URI,
         states::URI,
-        code_list(effects::KEYS)
+        code_list(effects::KEYS),
+        code_list(typography::KEYS),
+        typography::URI
     )
     .unwrap();
     key_table(&mut out, |key| !elsewhere(key));

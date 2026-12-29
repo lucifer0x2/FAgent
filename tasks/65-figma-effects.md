@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13) is merged; P4, P5 and P6 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13) and P6 are merged; P4 and P5 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -249,8 +249,9 @@ These numbers are from before `main` with the vector node was merged in. On the 
 
 Rules for packages: a new property has its row and details in `effects.md`; `props.md` only names it; `implement-frame.md` stays as it is. `capabilities`
 publishes each key once, below the kinds that take it, and the exceptions by consumer (`capabilityVersion` 3, 2026-12-29): 6,925 → 5,124 B, workflow
-87,026 → 85,225 B, which pays for the keys to come. The cap of `effects.md` is a new budget, for a document that only designs with such effects read; no
-existing cap moves.
+87,026 → 85,225 B, which pays for the keys to come. The caps of `effects.md` (6,000 B) and, since 2026-12-29, `type.md` (3,000 B:
+looks and setting of text) are new budgets, for documents that only designs with such effects read; no existing cap moves. 3,950 and 1,949 B are used; what is left in
+`effects.md` has to do for P4, P5, P7, P8, P10 and P11, about 350 B each, so a package also tightens what is there. `props.md` has 456 B left: it only names a key.
 
 ## 7. Rows that need the owner, or are not worth it
 

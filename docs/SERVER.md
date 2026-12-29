@@ -797,6 +797,7 @@ document, available without project creation or filesystem access through `resou
   (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
   has its row in exactly one. Common wrong names come back as the error's `suggestion`.
 - `skill://fagent/effects.md`: paints beyond a solid color, limits of shadow layers, effects.
+- `skill://fagent/type.md`: paints, outlines and shadows of text, OpenType features, axes, underlines.
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
 - `skill://fagent/states.md`: hover, pressed, focus and disabled variants.
