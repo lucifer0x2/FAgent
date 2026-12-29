@@ -1,7 +1,8 @@
 # Task 65 — Fewer calls per design session, and HTML that matches the export at 2x
 
-**Status:** Requested by the user on 2026-12-29; in progress on `feat/agent-efficiency`. One pull request, one commit or more per
-part, so that a part can be left out.
+**Status:** Requested by the user on 2026-12-29. Parts A, B and D are done on `feat/agent-efficiency`, reviewed and
+tested. Part C is done too, but on a branch of its own, `feat/export-files` (user, 2026-12-29): it saves at most two calls and adds much more
+code than the others. The user measures the result.
 
 ## Why
 
@@ -71,11 +72,11 @@ to whole CSS pixels (`crates/text/src/metrics.rs`, `measure.rs`). Draw a baselin
 
 ## Acceptance
 
-- [ ] Each part works by its own tests; behaviour that is not named above is unchanged.
-- [ ] At 1x PNG exports are identical to those of `main`; at 2x a baseline sits where Chrome puts it.
-- [ ] No cap of the guides was raised.
-- [ ] `cargo fmt`, clippy with `-D warnings`, and the tests of the changed crates pass, or fail on `main` in the same way.
-- [ ] `scripts/check-public-content.sh` passes.
+- [x] Each part works by its own tests; behaviour that is not named above is unchanged.
+- [x] At 1x PNG exports are identical to those of `main`; at 2x a baseline sits where Chrome puts it.
+- [x] No cap of the guides was raised.
+- [x] `cargo fmt`, clippy with `-D warnings` and the tests of the changed parts pass. The whole server suite was not run (user, 2026-12-29).
+- [x] `scripts/check-public-content.sh` passes.
 
 ## Not in this task
 
