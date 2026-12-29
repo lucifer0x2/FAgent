@@ -1,0 +1,123 @@
+//! Effects and paints that a scene has and no renderer draws.
+use super::undrawn::LISTED;
+use crate::repeated_ids;
+use fagent_layout::MAX_BACKDROPS;
+use serde_json::{json, Value};
+
+/// The effect types about what is behind a node.
+const BACKDROPS: &[&str] = &["backdrop-blur", "glass"];
+
+/// Adds what [`backdrops`] and [`patterns`] find.
+pub fn report_effects(scene: &mut Value) {
+    let found: Vec<Value> = (backdrops(scene).into_iter())
+        .chain(patterns(scene))
+        .collect();
+    if let Some(diagnostics) = scene["diagnostics"].as_array_mut() {
+        diagnostics.extend(found);
+    }
+}
+
+/// A `PATTERN_EMPTY` diagnostic for the nodes with a pattern whose node takes no space in this scene:
+/// it is `visible:false`, or outside of a nested frame that is drawn alone.
+fn patterns(scene: &Value) -> Option<Value> {
+    let nodes = || scene["nodes"].as_array().into_iter().flatten();
+    let shown = || nodes().filter(|n| n["hidden"] != true);
+    let mut empty = Vec::new();
+    for node in shown() {
+        let has_box = |id: &&str| {
+            let found = shown().find(|n| n["id"] == *id);
+            let side = |n: &Value, side: &str| n["bounds"][side].as_f64().unwrap_or_default();
+            found.is_some_and(|n| side(n, "width") > 0.0 && side(n, "height") > 0.0)
+        };
+        if !repeated_ids(node).iter().all(has_box) {
+            empty.push(node["id"].clone());
+        }
+    }
+    (!empty.is_empty()).then(|| {
+        json!({"code":"PATTERN_EMPTY","count":empty.len(),"nodeIds":empty[..empty.len().min(LISTED)],
+            "message":"The node that these patterns repeat takes no space here, so they paint nothing. To hide it alone, set its opacity to 0 and keep it visible"})
+    })
+}
+
+/// An `EFFECT_LIMIT` diagnostic when the root frame has more backdrop effects than are drawn:
+/// how many are left out, the first in scene order being drawn, and the first of those.
+fn backdrops(scene: &Value) -> Option<Value> {
+    let is_backdrop = |effect: &Value| {
+        let kind = effect["type"].as_str();
+        kind.is_some_and(|kind| BACKDROPS.contains(&kind))
+    };
+    let has = |n: &&Value| {
+        let effects = n["effects"].as_array();
+        n["hidden"] != true && effects.is_some_and(|effects| effects.iter().any(is_backdrop))
+    };
+    let nodes = scene["nodes"].as_array().into_iter().flatten();
+    let beyond = nodes.filter(has).skip(MAX_BACKDROPS);
+    let ids: Vec<Value> = beyond.map(|n| n["id"].clone()).collect();
+    (!ids.is_empty()).then(|| {
+        json!({"code":"EFFECT_LIMIT","limit":MAX_BACKDROPS,"count":ids.len(),
+        "nodeIds":ids[..ids.len().min(LISTED)],
+        "message":"A root frame draws this many backdrop effects; these boxes show their fills alone"})
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_without_a_tile_are_named() {
+        let node = |id: &str, size: u32| {
+            json!({"id":id,"bounds":{"x":0,"y":0,"width":size,"height":size},
+            "extraFills":[{"type":"pattern","nodeId":"dots"}]})
+        };
+        let mut dots = node("dots", 4);
+        dots["extraFills"] = json!([]);
+        let mut scene = json!({"nodes":[node("a", 9), node("b", 9), dots],"diagnostics":[]});
+        report_effects(&mut scene);
+        assert_eq!(scene["diagnostics"], json!([]));
+        // What is hidden shows nothing and lacks nothing.
+        scene["nodes"][1]["hidden"] = json!(true);
+        for change in [
+            ("hidden", json!(true)),
+            ("bounds", json!({"width":4,"height":0})),
+        ] {
+            let mut scene = scene.clone();
+            scene["nodes"][2][change.0] = change.1;
+            report_effects(&mut scene);
+            let found = &scene["diagnostics"][0];
+            assert_eq!(
+                (&found["code"], &found["nodeIds"]),
+                (&json!("PATTERN_EMPTY"), &json!(["a"]))
+            );
+        }
+    }
+
+    #[test]
+    fn backdrops_beyond_the_limit_are_named() {
+        let node = |i: usize, kind: &str| json!({"id":format!("n{i}"),"effects":[{"type":kind,"radius":4}]});
+        let scene = |n: usize, kind: &str| {
+            let mut nodes: Vec<Value> = (0..n).map(|i| node(i, kind)).collect();
+            nodes[0]["hidden"] = json!(true);
+            let mut scene = json!({"nodes":nodes,"diagnostics":["KEPT"]});
+            report_effects(&mut scene);
+            scene["diagnostics"].clone()
+        };
+        // One is hidden.
+        assert_eq!(scene(33, "backdrop-blur"), json!(["KEPT"]));
+        assert_eq!(scene(80, "blur"), json!(["KEPT"]));
+        let found = &scene(35, "backdrop-blur")[1];
+        assert_eq!(
+            (&found["code"], &found["count"]),
+            (&json!("EFFECT_LIMIT"), &json!(2))
+        );
+        assert_eq!(found["nodeIds"], json!(["n33", "n34"]));
+        assert_eq!(scene(35, "glass")[1]["count"], json!(2));
+        assert_eq!(
+            scene(80, "backdrop-blur")[1]["nodeIds"]
+                .as_array()
+                .unwrap()
+                .len(),
+            LISTED
+        );
+    }
+}

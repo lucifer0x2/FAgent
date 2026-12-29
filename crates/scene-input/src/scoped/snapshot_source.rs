@@ -174,7 +174,7 @@ fn note_bytes(note: &Note) -> usize {
 }
 
 /// Reference keys a value names (nested overrides and state paints included):
-/// `token:`, `style:`, `font:`, `asset:`, `component:` and `link:` + id.
+/// `token:`, `style:`, `font:`, `asset:`, `component:`, `link:` and `node:` + id.
 pub fn references_of(value: &Value) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     scan(value, &mut keys);
@@ -192,6 +192,7 @@ fn scan(value: &Value, keys: &mut BTreeSet<String>) {
                     "assetId" => Some("asset"),
                     "componentId" => Some("component"),
                     "to" => Some("link"),
+                    "nodeId" => Some("node"),
                     _ => None,
                 };
                 if let (Some(kind), Some(id)) = (kind, value.as_str()) {

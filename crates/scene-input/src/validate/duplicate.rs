@@ -6,7 +6,7 @@
 //! props and placement are checked exactly as for `create_node`. The descendant list is
 //! taken before any write, so a destination inside the source subtree copies it once.
 //!
-//! Inside the copy, `links[].to` and `animations[].triggerNodeId` naming a node of the
+//! Inside the copy, `links[].to`, the `nodeId` of patterns and `animations[].triggerNodeId` naming a node of the
 //! source subtree point at its copy; other references are kept (an outside trigger only
 //! where it is still an ancestor of the copy, else the plan fails). `flowStart` is dropped
 //! (flow names are unique) and notes are not copied. A copied master is a new master
@@ -118,7 +118,7 @@ pub fn plan_duplicate(
                 0 => parent.clone(),
                 _ => node.parent_id.as_ref().map(|p| id_map[p].clone()),
             },
-            props: copy_props(&node.props, &id_map),
+            props: copy_props(lookup, node, &id_map),
             index: if i == 0 { index } else { None },
         })
         .collect();
@@ -204,8 +204,15 @@ fn check_outside_triggers(
 }
 
 /// The props of a copy: references into the source subtree remapped, `flowStart` dropped.
-fn copy_props(props: &Value, id_map: &BTreeMap<String, String>) -> Value {
-    let mut props = props.clone();
+fn copy_props(lookup: &dyn Lookup, node: &Node, id_map: &BTreeMap<String, String>) -> Value {
+    let mut props = node.props.clone();
+    let master = node.props.get("componentId").and_then(Value::as_str);
+    crate::patterns::rename(&mut props, &|named| {
+        let new = id_map.get(named)?;
+        // To an instance a node of its component is its own copy of that.
+        let own = master.is_some_and(|master| is_within(lookup, named, master));
+        (!own).then(|| new.clone())
+    });
     let Some(object) = props.as_object_mut() else {
         return props;
     };
@@ -220,4 +227,12 @@ fn copy_props(props: &Value, id_map: &BTreeMap<String, String>) -> Value {
         }
     }
     props
+}
+
+/// Whether `id` is a node below `around`.
+fn is_within(lookup: &dyn Lookup, id: &str, around: &str) -> bool {
+    let parent = |id: &str| lookup.node(id)?.parent_id.as_deref();
+    std::iter::successors(parent(id), |id| parent(id))
+        .take(crate::instances::MAX_TREE_DEPTH)
+        .any(|id| id == around)
 }

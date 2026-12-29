@@ -171,6 +171,43 @@ fn a_reference_in_a_property_that_is_not_taken_is_not_judged() {
     assert_eq!(missing(&[], &ops), NONE);
 }
 
+/// The image of a paint has to exist in a node, in overrides and in a style alike.
+#[test]
+fn a_paint_names_its_missing_image() {
+    let image = json!({"type": "image", "assetId": "nope"});
+    let bad = json!({"opacity": 2});
+    let failed = || rect("r", "f1", bad.clone());
+    let mut filled = bad.clone();
+    filled["fill"] = image.clone();
+    let ops = [failed(), rect("a1", "f1", filled.clone())];
+    assert_eq!(missing(&[], &ops), at(1, "asset:nope"));
+    let overrides = json!({"m1t": {"fill": image}});
+    let ops = [instance("i3", overrides, bad.clone())];
+    assert_eq!(missing(&[], &ops), at(0, "asset:nope"));
+    // Its name is too long, so the operation fails before anybody looks at its value.
+    let style = |value: &Value| Operation::UpsertStyle {
+        style: serde_json::from_value(
+            json!({"id": "photo", "name": "P".repeat(300), "kind": "fill", "value": value}),
+        )
+        .unwrap(),
+    };
+    // The name is one failure, the image another.
+    let (found, count) = missing(&[], &[failed(), style(&image)]);
+    assert_eq!((found, count), (at(1, "asset:nope").0, 2));
+    // That of a text style, and of a stroke.
+    let (found, _) = missing(&[], &[failed(), style(&json!({"fill": image}))]);
+    assert_eq!(found, at(1, "asset:nope").0);
+    let mut stroked = bad.clone();
+    stroked["stroke"] = json!({"color": image});
+    let ops = [failed(), rect("a1", "f1", stroked)];
+    assert_eq!(missing(&[], &ops), at(1, "asset:nope"));
+    // A gradient takes none: the key goes, and what it names with it.
+    filled["fill"]["type"] = json!("linear");
+    let ops = [failed(), rect("a1", "f1", filled.clone())];
+    assert_eq!(missing(&[], &ops).0, []);
+    assert_eq!(missing(&[], &[failed(), style(&filled["fill"])]).0, []);
+}
+
 /// A copy of something a skipped operation changes holds that too.
 #[test]
 fn what_a_copy_would_have_held_is_not_missing() {

@@ -15,7 +15,15 @@ impl Resolver<'_> {
                         "Style aliases are not supported",
                     ));
                 }
-                super::paint::paint(&self.resolve_paint(&style.value)?, &NodeKind::Rectangle)?;
+                let entries = style.value.as_array().into_iter().flatten();
+                if entries.clone().any(|paint| paint.get("styleId").is_some()) {
+                    return Err(StorageError::validation(
+                        "style.value",
+                        "A list in a fill style takes paints and tokens, no other styles",
+                    ));
+                }
+                let fill = self.resolve_fill(&style.value, "fill")?;
+                super::paint::check_fill(&fill, "fill", &NodeKind::Rectangle)?;
             }
             "text" => {
                 let o = style.value.as_object().ok_or_else(|| {
@@ -36,7 +44,7 @@ impl Resolver<'_> {
                                     "Style aliases are not supported",
                                 ));
                             }
-                            self.resolve_value(v, "color")?;
+                            super::paint::check_paint(&self.resolve_paint(v, "fill")?, "fill")?;
                         }
                         "fontSize" | "lineHeight" => {
                             number(&self.resolve_value(v, "dimension")?, 1., 10000., k)?;

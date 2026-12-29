@@ -3,6 +3,7 @@
 mod animation_catalog;
 pub mod bench_phase;
 mod content_key;
+mod effect_catalog;
 mod error;
 mod export_settings;
 mod image_fit;
@@ -12,6 +13,8 @@ pub mod instances;
 mod links;
 mod merge_patch;
 mod model;
+mod paint_catalog;
+mod patterns;
 mod props;
 pub mod slots;
 pub use props::{is_component_master, NodeProps};
@@ -26,19 +29,22 @@ mod viewport;
 
 pub use animation_catalog::{AnimationKey, ANIMATED_PROPS, ANIMATION_KEYS, KEYFRAME_KEYS};
 pub use content_key::{frame_content_bases, frame_content_basis, CONTENT_BASIS_VERSION};
+pub use effect_catalog::{effect_spec, EffectSpec, EFFECTS};
 pub use error::{NodeErrorContext, Result, StorageError, MAX_FAILURES};
 pub use export_settings::{
     check_export_settings, export_format, export_suffix, EXPORT_FORMATS, MAX_EXPORT_SETTINGS,
 };
 pub use image_fit::IMAGE_FITS;
 pub use input::{
-    frame_input, make_input, make_input_with_scale, root_hugs_height, ResolvedNodes, SceneOptions,
+    asset_ids, frame_input, make_input, make_input_with_scale, repeated_ids, root_hugs_height,
+    ResolvedNodes, SceneOptions,
 };
 pub use links::{
     flow_start, node_links, Link, LINK_ACTIONS, LINK_KEYS, LINK_TRIGGERS, MAX_FLOW_NAME,
 };
 pub use merge_patch::{merge_props, merges};
 pub use model::*;
+pub use paint_catalog::{paint_spec, PaintSpec, PAINTS};
 pub use props_catalog::{
     allowed_props, prop_spec, required_props, PropScope, PropSpec, NODE_KINDS, PROPS,
 };

@@ -59,30 +59,19 @@ fn state_paint_and_state_shadow_are_validated_with_state_paths() {
             .unwrap_err();
         assert_eq!(e.field.as_deref(), Some(field), "{e:?}");
     }
-    // Text has no box, so its states offer no shadow, like its resting props.
-    let e = p
-        .apply_batch(request(
-            &p,
-            1,
-            "text-state-shadow",
-            vec![Operation::UpdateNode {
-                merge: true,
-                id: "text".into(),
-                props: json!({"states":{"focus":{"shadow":[{"color":"#000"}]}}}),
-            }],
-        ))
-        .unwrap_err();
-    assert_eq!(e.field.as_deref(), Some("props.states.focus.shadow"));
-    let allowed = e.node.as_ref().and_then(|c| c.allowed_keys.clone());
-    assert_eq!(
-        allowed,
-        Some(vec!["fill".into(), "opacity".into(), "radius".into()])
-    );
-    assert!(
-        e.message.contains("requires a frame") && e.message.contains("wrap text in a frame"),
-        "{}",
-        e.message
-    );
+    // Those of a text are of its glyphs: they have no spread.
+    let of_text = |shadow: serde_json::Value| {
+        let op = Operation::UpdateNode {
+            merge: true,
+            id: "text".into(),
+            props: json!({"states":{"focus":{"shadow":[shadow]}}}),
+        };
+        p.apply_batch(request(&p, 1, "text-state-shadow", vec![op]))
+    };
+    let e = of_text(json!({"color":"#000","spread":4})).unwrap_err();
+    let field = "props.states.focus.shadow[0].spread";
+    assert_eq!(e.field.as_deref(), Some(field), "{e:?}");
+    assert!(e.message.contains("text-shadow"), "{}", e.message);
     let ok = json!({"states":{"pressed":{"radius":[2,6],"fill":{"type":"radial","center":[0.5,0],"stops":[[0,"#fff"],[1,"#0000"]]}}}});
     p.apply_batch(request(
         &p,
@@ -140,7 +129,7 @@ fn instance_gradient_overrides_resolve_per_theme_and_bundle_roundtrips_paint() {
         assert_eq!(focus("one"), json!([{"y":8,"color":ink}]));
         assert_eq!(focus("one/chip"), json!([{"spread":2,"color":ink}]));
     }
-    let bad = json!({"componentId":"master","overrides":{"chip":{"fill":{"type":"conic","stops":[[0,"#fff"],[1,"#000"]]}}}});
+    let bad = json!({"componentId":"master","overrides":{"chip":{"fill":{"type":"angular","stops":[[0,"#fff"],[1,"#000"]]}}}});
     let e = p
         .apply_batch(request(
             &p,

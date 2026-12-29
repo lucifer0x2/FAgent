@@ -109,9 +109,13 @@ fn invalid_paints_are_atomic_with_useful_paths() {
         assert_eq!(e.field.as_deref(), Some(field), "{e:?}");
         assert_eq!(p.snapshot().unwrap().revision, 1);
     }
-    for props in [
-        json!({"shadow":[]}),
-        json!({"fill":{"type":"linear","stops":[[0,"#fff"],[1,"#000"]]}}),
+    // What a box may have and a text may not.
+    for (props, field) in [
+        (
+            json!({"shadow":[{"spread":2,"color":"#000"}]}),
+            "shadow[0].spread",
+        ),
+        (json!({"stroke":{"color":["#fff","#000"]}}), "stroke.color"),
     ] {
         let e = p
             .apply_batch(request(
@@ -125,10 +129,7 @@ fn invalid_paints_are_atomic_with_useful_paths() {
                 }],
             ))
             .unwrap_err();
-        assert!(e
-            .field
-            .as_deref()
-            .is_some_and(|s| s == "props.shadow" || s == "fill.type"));
+        assert_eq!(e.field.as_deref(), Some(field), "{e:?}");
     }
 }
 #[test]

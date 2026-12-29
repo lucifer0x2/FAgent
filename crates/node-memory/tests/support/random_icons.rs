@@ -134,7 +134,7 @@ impl Gen<'_> {
             8 => json!({"fill": "none", "opacity": 0.5}),
             9 => json!({"width": "fill"}),
             _ => {
-                let key = ["layout", "theme", "clip", "radius", "shadow"][self.rng.below(5)];
+                let key = ["layout", "theme", "clip", "radius", "crop"][self.rng.below(5)];
                 let value = match key {
                     "layout" => json!({"mode": "row"}),
                     "theme" => json!("default"),
