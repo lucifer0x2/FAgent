@@ -9,13 +9,14 @@ pub struct MemoryStats {
     pub loads: u64,
     /// `load` calls that failed validation (a lost race is not a failure).
     pub load_failures: u64,
-    /// Time spent in successful loads, in `Clock` microseconds (admission excluded).
+    /// Time spent in successful loads, in `Clock` microseconds.
     pub load_micros: u64,
-    /// Full validations of a loaded revision (one per successful load).
+    /// Full validations of a loaded revision that ran to their end: none unless
+    /// `validate_on_load` is on.
     pub admissions: u64,
-    /// Admissions that found the stored revision invalid (it is still served).
+    /// Those that found the stored revision invalid (it is still served).
     pub admission_failures: u64,
-    /// Time spent in admissions, in `Clock` microseconds.
+    /// Time spent in them, in `Clock` microseconds.
     pub admission_micros: u64,
     /// Projects dropped by `evict`.
     pub evictions: u64,

@@ -101,6 +101,7 @@ impl App {
             Message::Image { .. } => panic!("the fixture has no images"),
             Message::Exported { .. } => panic!("nothing is exported"),
             Message::Cover { .. } => panic!("nothing asked for a cover"),
+            Message::Found { .. } => panic!("no project is checked"),
             Message::Rejected(message) => panic!("{message}"),
             Message::GivenUp => panic!("nothing was asked during the launch"),
             Message::Tested { id, test } => self.tested.push((id, test)),

@@ -254,3 +254,24 @@ fn export_retention_flags_and_env_are_validated() {
         "Data root is required",
     );
 }
+
+#[test]
+fn the_validation_of_loaded_projects_is_on_or_off() {
+    let variable = "FAGENT_VALIDATE_ON_LOAD";
+    assert_failure(
+        server().env(variable, SECRET).output().unwrap(),
+        "FAGENT_VALIDATE_ON_LOAD must be on or off",
+    );
+    assert_failure(
+        server()
+            .args(["--validate-on-load", "yes"])
+            .output()
+            .unwrap(),
+        "--validate-on-load must be on or off",
+    );
+    // A valid flag wins over an invalid variable; startup then stops at the data root.
+    let mut valid = server();
+    valid.env(variable, SECRET);
+    valid.args(["--validate-on-load", "on"]);
+    assert_failure(valid.output().unwrap(), "Data root is required");
+}

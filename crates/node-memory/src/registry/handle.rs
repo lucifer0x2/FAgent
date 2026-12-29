@@ -75,6 +75,24 @@ impl ProjectHandle {
             .clone()
     }
 
+    /// The revision [`Self::read_view`] would return. It counts as no access.
+    pub(crate) fn published_revision(&self) -> u64 {
+        let published = self.published.read();
+        let published = published.unwrap_or_else(PoisonError::into_inner);
+        published.metadata().revision
+    }
+
+    /// The last committed version, for work that takes longer than its lock may be held. It
+    /// counts as no access.
+    pub(crate) fn state(&self) -> ProjectState {
+        let state = self.state.read();
+        state.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn now(&self) -> Duration {
+        self.clock.now()
+    }
+
     /// Applies one atomic batch under the project's write lock and keeps it.
     pub fn apply(&self, ops: &[Operation]) -> Result<Delta> {
         Ok(self.begin(ops)?.commit())

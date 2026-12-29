@@ -30,7 +30,10 @@ pub use inbox::MAX_SVG_BYTES;
 mod memory;
 mod revision_indexes;
 mod root_probe;
-pub use memory::{MemorySweep, NodeMemoryStats, ResidentMemory, ResidentProject, ScopedRead};
+pub use memory::{
+    Finding, FindingListener, MemorySweep, NodeMemoryStats, ResidentMemory, ResidentProject,
+    ScopedRead,
+};
 pub use revision_indexes::{RevisionIndexes, SharedSnapshot};
 pub use root_probe::{probe_root, RootProbe};
 mod migration;

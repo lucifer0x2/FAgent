@@ -7,9 +7,11 @@
 //! project ([`writes`]) after the backend probed the database identity under its
 //! write lock; both backends begin the batch and build its result and history envelope
 //! through [`stage`]; strict page guards run on the engine views ([`guard`]). A host lists and
-//! unloads resident projects and sweeps idle ones through [`residency`]. Writes outside
+//! unloads resident projects and sweeps idle ones through [`residency`]. What a load leaves
+//! for later runs on a thread of its own ([`checks`]). Writes outside
 //! the engine (asset and font imports, privacy updates, bundle opens, a failed
 //! persist) call [`Memory::evict`]; the next access reloads the project.
+mod checks;
 pub(crate) mod collateral;
 pub(crate) mod guard;
 #[cfg(test)]
@@ -28,6 +30,8 @@ mod writes;
 mod writes_tests;
 
 use crate::{SharedSnapshot, SnapshotCacheIdentity};
+use checks::Checks;
+pub use checks::{Finding, FindingListener};
 use fagent_node_memory::{Clock, MemoryConfig, NodeMemory, SystemClock};
 use identity::Tags;
 pub use residency::{MemorySweep, ResidentMemory, ResidentProject};
@@ -45,6 +49,7 @@ struct Inner {
     engine: NodeMemory,
     tags: Tags,
     counters: Counters,
+    checks: Arc<Checks>,
 }
 
 impl Default for Memory {
@@ -61,6 +66,7 @@ impl Memory {
                 engine: NodeMemory::new(MemoryConfig::default(), clock),
                 tags: Tags::default(),
                 counters: Counters::default(),
+                checks: Arc::default(),
             }),
         }
     }
@@ -82,6 +88,7 @@ impl Memory {
     /// access loads the committed rows.
     pub fn evict(&self, project: &str) -> bool {
         self.inner.tags.remove(project);
+        self.inner.checks.forget(project);
         self.inner.engine.evict(project)
     }
 

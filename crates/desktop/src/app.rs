@@ -4,7 +4,7 @@
 pub use crate::tray::AppCommand;
 use crate::{
     backend::Message,
-    core::Core,
+    core::{Core, Pass},
     instance::Instance,
     pace::Pace,
     paths, platform,
@@ -14,11 +14,8 @@ use crate::{
     ui::{self, Action, Pick, Section, WindowAction},
 };
 use egui_winit::accesskit_winit;
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use revival::{Revival, Turn};
+use std::{panic::resume_unwind, path::PathBuf, sync::Arc, time::Instant};
 use tray_icon::menu::MenuEvent;
 use winit::{
     application::ApplicationHandler,
@@ -29,14 +26,12 @@ use winit::{
     window::{Fullscreen, Window, WindowId},
 };
 
+mod recovery;
+mod revival;
+
 const DEFAULT_SIZE: [f64; 2] = [1440.0, 900.0];
 /// The title bar buttons' distance from the window's edge (macOS).
 const BUTTONS_LEFT: f64 = 20.0;
-
-/// A driver that restarts takes a moment, and may take the GPU away more than once: a lost one is
-/// replaced at most this often, and after so many tries within a minute the app gives up.
-const REVIVE_EVERY: Duration = Duration::from_secs(1);
-const REVIVALS: usize = 8;
 
 /// How the app starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +88,7 @@ impl AppWindow {
     }
 }
 
-/// The GPU half, made with the first window, and again when the GPU is lost.
+/// The GPU half, made with the first window, and again when [`Revival`] says so.
 struct Graphics {
     gpu: Gpu,
     painter: Painter,
@@ -129,6 +124,8 @@ pub struct App {
     instance: Option<Instance>,
     proxy: EventLoopProxy<UserEvent>,
     context: egui::Context,
+    /// A screen reader or the like asked for the window's tree.
+    reader: bool,
     window: Option<AppWindow>,
     graphics: Option<Graphics>,
     tray: Option<Tray>,
@@ -139,8 +136,7 @@ pub struct App {
     modifiers: ModifiersState,
     latch: Latch,
     trackpad: Trackpad,
-    /// When the GPU was made anew lately (see [`REVIVALS`]).
-    revivals: Vec<Instant>,
+    revival: Revival,
     /// When egui asked for a later repaint.
     repaint_at: Option<Instant>,
     /// Why the app could not start or go on; `main` reports it.
@@ -191,6 +187,7 @@ pub fn run_watched(
         instance,
         proxy,
         context,
+        reader: false,
         window: None,
         graphics: None,
         tray: None,
@@ -200,7 +197,7 @@ pub fn run_watched(
         modifiers: ModifiersState::default(),
         latch: Latch::default(),
         trackpad: Trackpad::default(),
-        revivals: Vec::new(),
+        revival: Revival::default(),
         repaint_at: None,
         failure: None,
         watch,
@@ -250,14 +247,7 @@ impl App {
         platform::keep_presses(&window);
         let window = Arc::new(window);
         let (graphics, surface, config) = Graphics::new(&window)?;
-        let mut egui = egui_winit::State::new(
-            self.context.clone(),
-            egui::ViewportId::ROOT,
-            event_loop,
-            Some(window.scale_factor() as f32),
-            window.theme(),
-            Some(graphics.gpu.device.limits().max_texture_dimension_2d as usize),
-        );
+        let mut egui = recovery::egui_state(&self.context, &window, event_loop, &graphics.gpu);
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
         self.graphics = Some(graphics);
@@ -296,7 +286,9 @@ impl App {
         }
         win.window.set_visible(false);
         win.surface = None;
-        graphics.painter.release_board(&graphics.gpu);
+        if !self.revival.is_due() {
+            graphics.painter.release_board(&graphics.gpu);
+        }
         platform::set_hidden(true);
         self.hidden = true;
     }
@@ -307,7 +299,8 @@ impl App {
         };
         platform::set_hidden(false);
         platform::show_app_icon();
-        if win.surface.is_none() {
+        // Else the next frame makes the GPU half anew, and the surface with it.
+        if win.surface.is_none() && !self.revival.is_due() {
             win.open_surface(&graphics.gpu);
         }
         win.window.set_visible(true);
@@ -413,19 +406,17 @@ impl App {
             return;
         };
         let now = Instant::now();
-        let lately = |at: &Instant| now.duration_since(*at) < Duration::from_secs(60);
-        self.revivals.retain(lately);
-        let next = self.revivals.last().map(|last| *last + REVIVE_EVERY);
-        if let Some(next) = next.filter(|next| *next > now) {
-            // Every move of the mouse asks for a frame.
-            self.repaint_at = Some(next);
-            return;
+        match self.revival.turn(now) {
+            Turn::Now => {}
+            Turn::At(next) => {
+                self.repaint_at = Some(next);
+                return;
+            }
+            Turn::Never => {
+                self.failure = Some("The GPU was lost and could not be set up again".into());
+                return event_loop.exit();
+            }
         }
-        if self.revivals.len() == REVIVALS {
-            self.failure = Some("The GPU was lost and could not be set up again".into());
-            return event_loop.exit();
-        }
-        self.revivals.push(now);
         win.surface = None;
         match Graphics::new(&win.window) {
             Ok((graphics, surface, config)) => {
@@ -433,13 +424,15 @@ impl App {
                 win.egui.set_max_texture_side(side as usize);
                 (win.surface, win.config) = (Some(surface), config);
                 self.graphics = Some(graphics);
+                self.revival.done();
                 self.core.gpu_replaced();
                 ui::resend_textures(&self.context);
                 win.pace.want();
             }
             Err(error) => {
                 eprintln!("GPU: {error}");
-                self.repaint_at = Some(now + REVIVE_EVERY);
+                self.revival.lost();
+                self.repaint_at = Some(now + revival::EVERY);
             }
         }
     }
@@ -452,11 +445,10 @@ impl App {
             return;
         }
         let gone = |graphics: &Graphics| graphics.gpu.is_lost();
-        let no_surface = self
-            .window
-            .as_ref()
-            .is_some_and(|win| win.surface.is_none());
-        if no_surface || self.graphics.as_ref().is_some_and(gone) {
+        let is_lost = self.graphics.as_ref().is_some_and(gone);
+        let has_surface = |win: &AppWindow| win.surface.is_some();
+        let has_surface = self.window.as_ref().is_none_or(has_surface);
+        if self.revival.check(is_lost, has_surface) {
             return self.revive(event_loop);
         }
         let (Some(win), Some(graphics)) = (&mut self.window, &mut self.graphics) else {
@@ -475,11 +467,15 @@ impl App {
         let now = input.time.unwrap_or_default();
         self.latch.hold(&self.context, &mut input.events, now);
         self.trackpad.arrange(&mut input.events, now);
-        let mut actions = Vec::new();
-        let mut canvas = None;
-        let output = self.context.run_ui(input, |ui| {
-            canvas = self.core.build(ui, &mut actions);
-        });
+        let Pass {
+            output,
+            actions,
+            canvas,
+        } = match self.core.pass(&self.context, input) {
+            Ok(Some(pass)) => pass,
+            Ok(None) => return self.renew(event_loop, now),
+            Err(panic) => resume_unwind(panic),
+        };
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
         let ppp = output.pixels_per_point;
@@ -489,11 +485,13 @@ impl App {
             .map_or((win.config.width, win.config.height), |monitor| {
                 monitor.size().into()
             });
-        let jobs = self.context.tessellate(output.shapes, ppp);
         if let Some(watch) = &mut self.watch {
             (watch.frame)(&self.core);
         }
+        let front = self.core.front();
         let drawn = gpu.draw(|| {
+            // What a damaged project has egui draw can be just as odd as its board.
+            let jobs = self.context.tessellate(output.shapes, ppp);
             if let Some(canvas) = canvas {
                 self.core
                     .draw_board(gpu, painter, canvas, f64::from(ppp), screen);
@@ -501,11 +499,22 @@ impl App {
             painter.textures(gpu, &output.textures_delta);
             present(gpu, painter, surface, &win.config, &jobs, ppp)
         });
-        // The next frame starts with a new GPU when this one was lost.
+        let is_broken = drawn.is_err();
+        let drawn = drawn.unwrap_or_else(|panic| match self.core.blame(front, panic) {
+            Ok(()) => None,
+            Err(panic) => resume_unwind(panic),
+        });
+        // The next frame starts with a new GPU when this one was lost, or what draws is broken.
         let shown = drawn.filter(|_| !gpu.is_lost()).unwrap_or(Shown::No);
         painter.free_textures(output.textures_delta);
-        if shown == Shown::Lost {
-            win.open_surface(gpu);
+        if is_broken {
+            win.surface = None;
+            self.revival.broke();
+        }
+        match shown {
+            Shown::Yes => self.core.shown(canvas.is_some()),
+            Shown::Lost => win.open_surface(gpu),
+            Shown::No => {}
         }
 
         let acted = !actions.is_empty();
@@ -526,7 +535,7 @@ impl App {
                     }
                 }
                 Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
-                action => self.core.act(action, Some(painter)),
+                action => self.core.act(action, (!is_broken).then_some(&mut *painter)),
             }
         }
         let delay = output
@@ -667,12 +676,14 @@ impl ApplicationHandler<UserEvent> for App {
                 let Some(win) = &mut self.window else { return };
                 match event.window_event {
                     accesskit_winit::WindowEvent::InitialTreeRequested => {
+                        self.reader = true;
                         self.context.enable_accesskit();
                     }
                     accesskit_winit::WindowEvent::ActionRequested(request) => {
                         win.egui.on_accesskit_action_request(request);
                     }
                     accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                        self.reader = false;
                         self.context.disable_accesskit();
                     }
                 }
@@ -744,7 +755,10 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(win) = &self.window {
             win.window.set_visible(false);
         }
-        self.core.quit();
+        match self.failure {
+            None => self.core.quit(),
+            Some(_) => self.core.quit_after_failure(),
+        }
         // Another one can start, also while this one still says why it closed.
         drop(instance);
     }

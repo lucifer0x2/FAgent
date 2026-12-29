@@ -64,7 +64,9 @@ latest-revision full snapshots are copies of the resident project (the storage s
 
 The same master-child edit took 36.5 ms in phase 1 and 31.8 ms in phase 2 (it was reported there as the "small props
 edit"), and 988 ms on the former database-only path. The cold rows ran under more load than phase 3 (1.12–1.19 s
-then; admission itself measured the same 825 ms in one run). RAM is about 1.25 KB per authored node (engine estimate;
+then; admission itself measured the same 825 ms in one run). Since
+[Task 63](../tasks/63-load-without-full-validation.md) a load validates nothing by default, so both cold rows are
+without their largest part; they were not measured again. RAM is about 1.25 KB per authored node (engine estimate;
 1.6 KB of process footprint). Phase breakdown and engine-level numbers: [TASK41-REPORT.md](TASK41-REPORT.md) "Phase 3"
 and "Phase 4".
 The whole `get_design_context` MCP call on one frame (HTTP, read, scoped expansion and resolution, viewports,

@@ -47,6 +47,8 @@ pub struct Settings {
     /// The external server's origin; empty until the user enters one.
     pub external_url: String,
     pub restore_session: bool,
+    /// Local mode: check every rule of a project once it is loaded.
+    pub validate_on_load: bool,
     pub detail: crate::lod::Preset,
 }
 
@@ -80,6 +82,7 @@ impl Default for Settings {
             postgres: PostgresSettings::default(),
             external_url: String::new(),
             restore_session: true,
+            validate_on_load: false,
             detail: Default::default(),
         }
     }

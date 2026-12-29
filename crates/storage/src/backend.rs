@@ -133,6 +133,15 @@ pub trait StorageBackend: Send + Sync {
     }
     /// Drops the projects that were idle for too long or exceed the memory budget.
     fn expire_memory(&self) {}
+    /// Whether a project that is loaded into node memory is validated in full, on a thread of
+    /// its own and only to report what is broken ([`crate::Finding`]).
+    fn set_validate_on_load(&self, _on: bool) {}
+    /// Who is told what those validations find; one at a time.
+    fn on_finding(&self, _listener: crate::FindingListener) {}
+    /// What the validation of a project in node memory found, while it is at that revision.
+    fn finding(&self, _project_id: &str) -> Option<crate::Finding> {
+        None
+    }
     /// A reader failed on a memory view and the read was served again from the
     /// database snapshot.
     fn memory_read_failed(&self) {}

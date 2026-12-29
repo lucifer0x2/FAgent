@@ -7,7 +7,6 @@ use crate::{
 };
 use egui::{pos2, vec2, Rect};
 use serde_json::json;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod look;
 
@@ -582,13 +581,11 @@ fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
     let mut window = Window::open(&gpu);
     let before = look(&mut window);
     assert!(!gpu.is_lost());
-    let bug = catch_unwind(AssertUnwindSafe(|| gpu.draw(|| panic!("a bug"))));
-    assert!(bug.is_err(), "other panics go on");
+    assert!(gpu.draw(|| panic!("a bug")).is_err(), "it is no loss");
     gpu.device.destroy();
-    assert!(
-        gpu.draw(|| look(&mut window)).is_none(),
-        "this one does not"
-    );
+    assert!(gpu
+        .draw(|| look(&mut window))
+        .is_ok_and(|drawn| drawn.is_none()));
     assert!(gpu.is_lost());
     // Until the next frame the app may still do these.
     let (_, id) = window.painter.upload(&gpu, &image);

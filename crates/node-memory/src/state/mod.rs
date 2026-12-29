@@ -37,9 +37,9 @@ pub struct ProjectState {
     /// Revision at load: write stamps are offsets from it.
     loaded: u64,
     limits: Limits,
-    /// Counters the delta rules carry between revisions; set by admission or a
-    /// validated batch, computed on first use otherwise.
-    facts: OnceLock<Arc<Facts>>,
+    /// Counters the delta rules carry between revisions; set by a validated batch,
+    /// computed on first use after a load. Clones of one revision share the cell.
+    facts: Arc<OnceLock<Facts>>,
 }
 
 impl ProjectState {
@@ -60,7 +60,7 @@ impl ProjectState {
             loaded: snapshot.revision,
             meta: Arc::new(snapshot),
             limits,
-            facts: OnceLock::new(),
+            facts: Arc::default(),
         })
     }
 

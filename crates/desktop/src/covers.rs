@@ -96,6 +96,9 @@ pub struct Covers {
     entries: HashMap<String, Entry>,
     /// The cover the backend is making.
     running: Option<Request>,
+    /// Projects that ended an earlier run of the app: only opening one makes a cover that has to
+    /// load it.
+    held: HashSet<String>,
     /// Projects the user took out of RAM. Only a newer revision, or opening the project, makes a
     /// cover that has to load it.
     unloaded: HashMap<String, Unloaded>,
@@ -171,10 +174,11 @@ impl Covers {
                 Image::None => None,
                 _ => entry.known.map(|(revision, _)| revision),
             },
-            kept_only: self
-                .unloaded
-                .get(&project)
-                .is_some_and(|left| entry.revision <= left.revision),
+            kept_only: self.held.contains(&project)
+                || self
+                    .unloaded
+                    .get(&project)
+                    .is_some_and(|left| entry.revision <= left.revision),
             project,
         };
         self.running = Some(request.clone());
@@ -289,9 +293,15 @@ impl Covers {
         running.is_some_and(|request| request.project == project) && self.stop()
     }
 
+    /// The project may end the app: until the user opens it, its card only has what is on disk.
+    pub fn hold_back(&mut self, project: &str) {
+        self.held.insert(project.to_owned());
+    }
+
     /// The user opened the project: what its card lacks can be drawn again.
     pub fn opened(&mut self, project: &str) {
-        if self.unloaded.remove(project).is_none() {
+        let was_held = self.held.remove(project);
+        if self.unloaded.remove(project).is_none() && !was_held {
             return;
         }
         if let Some(entry) = self.entries.get_mut(project) {
@@ -309,6 +319,7 @@ impl Covers {
     /// Another GPU: every picture is sent again.
     pub fn forget_pictures(&mut self) {
         *self = Self {
+            held: std::mem::take(&mut self.held),
             unloaded: std::mem::take(&mut self.unloaded),
             ..Self::default()
         };

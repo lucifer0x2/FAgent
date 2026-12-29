@@ -65,7 +65,7 @@ impl App {
         app
     }
 
-    fn frame(&mut self) {
+    pub fn frame(&mut self) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -115,6 +115,32 @@ impl App {
             .map(|tab| tab.project.as_str())
             .collect()
     }
+}
+
+/// "Show node" of a message, for a tab behind the front that nobody has looked at yet.
+#[test]
+fn a_node_is_shown_in_a_tab_that_was_never_in_front() {
+    let mut app = App::new(&["a"]);
+    let frame = json!({"width":10,"height":10});
+    let page = |id: &str| node(id, None, "page", json!({}));
+    let nodes = json!([
+        page("home"),
+        node("first", Some("home"), "frame", frame.clone()),
+        page("other"),
+        node("bad", Some("other"), "frame", frame),
+    ]);
+    app.core.tabs.push(fixture::named("b", "B", nodes));
+    app.core.active = Some(0);
+    let show = Action::Show {
+        project: "b".into(),
+        node: "bad".into(),
+    };
+    app.core.act(show, None);
+    while app.core.load() {}
+    let tab = &app.core.tabs[1];
+    assert_eq!(app.core.active, Some(1));
+    assert_eq!(tab.page().map(|page| page.id.as_str()), Some("other"));
+    assert_eq!((tab.selection(), tab.focused()), (Some("bad"), Some("bad")));
 }
 
 #[test]

@@ -50,10 +50,16 @@ Append-only. Rules for entries:
 - D follows a real screen of that scale and `--force-device-scale-factor`. A screenshot with an emulated `deviceScaleFactor` is laid out for 1x and now differs by up to a pixel. The viewers keep the baselines of scale 1, so text does not jump while zooming.
 - Open: the user runs the benchmark. The whole server suite, PostgreSQL and containers were not run for this change.
 
+### Task 63 (load without the full validation), phases 1 and 2 — 2026-12-29
+
+- On `feat/load-without-validation`, not merged. A load validates nothing by default; a switch in the settings and `--validate-on-load` bring the check back as a report. A project that panics or hangs stays in its tab, or out of the next launch. Results, measurements and decisions: [Task 63](../../tasks/63-load-without-full-validation.md).
+- Corrected after a code review of the same day: a project that ended the app is held back until the user opens it, and its panics no longer count as a lost GPU ("After the review" in the task).
+- Not tried: the app on the user's projects, a screen reader after a panic in the shell. The settings page scrolls in a window of 1440 × 900 now.
+- Open: phase 3 (the version of the data) waits for two decisions of the user. A server still expands an oversized frame before it refuses it.
+
 ### Plans waiting for the user — 2026-12-29
 
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
-- [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
 - [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.
 

@@ -54,6 +54,8 @@ The `apply_batch` schema publishes the text and author limits in use, `get_edit_
 
 `--export-ttl-secs` / `FAGENT_EXPORT_TTL_SECS` (seconds, default 86400, from 60 to 604800) and `--export-budget-mib` / `FAGENT_EXPORT_BUDGET_MIB` (MiB, default 512, from 48 to 8192) set how long and how many bytes of export download files the server keeps in memory; see "Retention" under `export_nodes`.
 
+`--validate-on-load on|off` / `FAGENT_VALIDATE_ON_LOAD` (default off; also `1`/`0`, `true`/`false`; the flag overrides the variable, an empty variable is unset, anything else stops startup) checks every rule of a project after it was loaded into node memory. Loading indexes the project and refuses only a broken structure (a missing parent, a duplicate ID); any other invalid stored data is served, a batch is judged on what it changes, and a frame that cannot be drawn fails on its own. With the switch on, the full validation runs on a thread of its own, one project at a time: it delays neither the read nor a batch, needs several times the memory of the project while it runs, and ends early when a batch commits to the project or the project leaves memory. What it finds is logged as one line, `{"event":"node_memory_admission","project","code","field","node"}`, with IDs and codes only, and counted in the `admissions` and `admission_failures` of the node-memory counters. A project whose structure is refused has nothing to validate: with the switch on, the refusal is logged as `{"event":"node_memory_refused","project","code"}`, once for each load that is not tried again. The desktop app has the same switch in its settings and shows the message as well ([`DESKTOP.md`](DESKTOP.md)).
+
 `--host` takes `127.0.0.1` (default) or `0.0.0.0`, which listens on every interface for a container whose port is published on host loopback only; Host/Origin checks are unchanged, and worker callbacks and `imageUrl` still use `http://127.0.0.1:<port>`, so no other address is accepted. See "Docker" in `README.md`.
 
 The backend serves the built viewer. For frontend development, `npm --prefix web run dev` proxies `/api` to port 3847. No frontend call mutates design data.
@@ -343,7 +345,7 @@ replay precedes every check and returns the stored result, `concurrent` included
 `import_asset` keeps its exact
 `expectedRevision`. Storage stages every batch in the in-memory project (`NodeMemory`, always
 on), checks the page guard and history on its views, and persists only the rows that changed
-before publishing; a cold project is loaded and fully validated once on first access. A batch
+before publishing; a cold project is loaded on first access. A batch
 is validated from its delta only: each operation is checked right after it applies (op index
 kept), then the end-of-batch rules (notes, links and flows, properties under every theme,
 animation triggers, components and instances, expanded-node limit) run on the changed rows
@@ -351,10 +353,9 @@ and the nodes that depend on them, never on the whole project. Accept/reject equ
 validator on a valid project. When a batch has several end-of-batch errors, which one is
 reported first may differ from the full validator; per-op errors keep their op index. Stored
 data that fails validation is still served, and a defect in it rejects a batch only when the
-batch changes it or a node that depends on it. Latest-revision full snapshots (`/snapshot`,
+batch changes it or a node that depends on it; `--validate-on-load` reports it. Latest-revision full snapshots (`/snapshot`,
 export, `get_edit_context`) are copies of the resident project when its revision matches the
-database identity; a cold project is loaded on that read (load and admission, about 1 s at 200k
-nodes). `get_changes` reads the database; a past revision (Task 39) rewinds the latest full snapshot with before-images read from the database. A PostgreSQL identity carries no
+database identity; a cold project is loaded on that read. `get_changes` reads the database; a past revision (Task 39) rewinds the latest full snapshot with before-images read from the database. A PostgreSQL identity carries no
 asset readiness, so a binary deleted directly in the database stays "ready" for a resident
 project until it is reloaded (idle time, import, restart).
 

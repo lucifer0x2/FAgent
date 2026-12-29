@@ -4,9 +4,12 @@ use crate::{
     window::{covered, listed, loaded, Window, SMALLEST},
 };
 use fagent_desktop::{
+    backend::Message,
     recent::{self, Recent},
     session::Session,
     settings::Settings,
+    source::{Finding, SourceError},
+    ui::{Notice, Offer, Section},
 };
 use fagent_storage::Store;
 use std::path::{Path, PathBuf};
@@ -182,5 +185,50 @@ pub fn many_tabs(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) 
         window.resize(SMALLEST);
         window.save(path("tabs-small"));
     }
+    window.core.quit();
+}
+
+/// A project that made the app panic, with what the check found in it and one that was not opened
+/// again; and the switch of the check, at the end of the settings.
+pub fn broken(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
+    let root = dir.join("data");
+    support::tokens(&Store::open(&root).unwrap().into());
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::open(&dir.join("config"), settings.clone());
+    window.until("the database opens", listed);
+    let project = window.core.projects().unwrap().as_ref().unwrap()[0].clone();
+    let id = project.project_id.clone();
+    window.core.open(project);
+    window.until("the board loads", loaded);
+    let message = "Expected a number or one of fill and hug, but the stored value is a list";
+    let finding = Finding {
+        revision: 1,
+        error: SourceError::new("VALIDATION_FAILED", message),
+        field: Some("width".into()),
+        node: Some("card".into()),
+    };
+    let found = Message::Found {
+        project: id,
+        finding,
+    };
+    window.core.receive(found, None);
+    let front = window.core.active.unwrap();
+    let mut tab = window.core.tabs[front].saved();
+    tab.name = "Storefront".into();
+    let text = "“Storefront” was not opened again: FAgent ended last time before it was on screen.";
+    window.core.ui.notices.push(Notice {
+        text: text.into(),
+        project: Some("another".into()),
+        offer: Some(Offer::Open { tab }),
+    });
+    window.core.tabs[front].fail();
+    window.save_if(wanted("broken"), path("broken"));
+    window.core.ui.notices.clear();
+    window.form(&settings);
+    window.scroll_to(Section::Database);
+    window.save_if(wanted("settings-check"), path("settings-check"));
     window.core.quit();
 }

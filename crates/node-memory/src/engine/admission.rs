@@ -1,33 +1,66 @@
-//! Admission at load: the full validation of a stored revision, once, and the facts
-//! the delta rules start from (`ProjectState::admit`). Stored data that fails it is
-//! still loaded and served; the failure is counted and logged. Later batches are judged
-//! on their delta only, like on any other revision: a stored defect matters only when a
+//! What a load leaves for later, on a thread of the adapter: the facts the delta rules
+//! start from, and the full validation of the stored revision, where it is wanted. Stored
+//! data that fails it is served like any other; the failure is counted, logged and
+//! returned. Batches are judged on their delta only: a stored defect matters only when a
 //! batch's closure reaches it.
-use super::{nanos, NodeMemory, Stats};
-use crate::ProjectHandle;
-use fagent_scene_input::StorageError;
+use super::{HotProject, Stats};
+use fagent_scene_input::validate::Candidate;
+use fagent_scene_input::{bench_phase::time, Result, StorageError};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
-impl NodeMemory {
-    /// Validates the loaded revision of `handle` and computes its facts. Never fails
-    /// the load.
-    pub(super) fn admit(&self, handle: &ProjectHandle) {
-        let start = nanos(&*self.clock);
-        let result = handle.read().admit();
-        let micros = nanos(&*self.clock).saturating_sub(start) / 1_000;
+/// The full validation of one published revision.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    pub revision: u64,
+    /// The first rule it breaks. Its message can hold content of the project.
+    pub result: Result<()>,
+}
+
+impl HotProject {
+    /// Computes what the first batch needs of the whole project (the sizes of its
+    /// components). A batch that comes earlier waits for this, or does it itself.
+    pub fn prepare(&self) {
+        self.handle.state().facts();
+    }
+
+    /// Validates the published revision in full: seconds and several times the project's
+    /// memory for a large one. It holds no lock, so batches and reads go on. `None` when it
+    /// was given up because the project moved on or `wanted` turned false.
+    pub fn validate(&self, wanted: &dyn Fn() -> bool) -> Option<Checked> {
+        self.validate_by(wanted, |candidate, wanted| candidate.validate_while(wanted))
+    }
+
+    fn validate_by(
+        &self,
+        wanted: &dyn Fn() -> bool,
+        validate: impl FnOnce(&Candidate, &dyn Fn() -> bool) -> Option<Result<()>>,
+    ) -> Option<Checked> {
+        let start = self.handle.now();
+        let view = self.view();
+        let revision = view.metadata().revision;
+        let candidate = Candidate::from_snapshot(&view.to_snapshot());
+        // A held view would keep an idle project from being dropped.
+        drop(view);
+        let wanted = || self.handle.published_revision() == revision && wanted();
+        let result = time("memory.validate", || validate(&candidate, &wanted))?;
+        if !wanted() {
+            return None;
+        }
+        let micros = self.handle.now().saturating_sub(start).as_micros() as u64;
         self.stats
             .admission_micros
             .fetch_add(micros, Ordering::Relaxed);
         Stats::bump(&self.stats.admissions);
-        if let Err(error) = result {
+        if let Err(error) = &result {
             Stats::bump(&self.stats.admission_failures);
-            eprintln!("{}", event(handle.id(), &error));
+            eprintln!("{}", event(self.id(), error));
         }
+        Some(Checked { revision, result })
     }
 }
 
-/// The log line of a failed admission: ids and codes only, never the error message
+/// The log line of a failed validation: ids and codes only, never the error message
 /// or property content.
 pub(crate) fn event(project: &str, error: &StorageError) -> Value {
     json!({
@@ -48,38 +81,5 @@ fn field_head(field: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_event_names_ids_and_codes_only() {
-        let error = StorageError::validation("width", "Expected a number, got secret text")
-            .on_node("n1", "frame");
-        let line = event("p1", &error);
-        assert_eq!(
-            line,
-            json!({"event":"node_memory_admission","project":"p1","code":"VALIDATION_FAILED",
-                "field":"width","node":"n1"})
-        );
-        assert!(!line.to_string().contains("secret"));
-    }
-
-    #[test]
-    fn the_event_keeps_only_the_fixed_head_of_the_field() {
-        for (field, head) in [
-            ("props.privateKeyName", "props"),
-            ("props.overrides.customer-target.text", "props"),
-            ("states[secretState].fill", "states"),
-            ("layout.userKey", "layout"),
-            ("links[0].to", "links"),
-            ("width", "width"),
-        ] {
-            let error = StorageError::validation(field, "bad").on_node("n1", "frame");
-            let line = event("p1", &error);
-            assert_eq!(line["field"], head, "{field}");
-            for secret in ["privateKeyName", "customer", "secretState", "userKey"] {
-                assert!(!line.to_string().contains(secret), "{field}");
-            }
-        }
-    }
-}
+#[path = "admission_tests.rs"]
+mod tests;

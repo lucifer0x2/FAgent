@@ -86,6 +86,8 @@ const SHOTS: &[&str] = &[
     "memory-small-question-tabs",
     "memory-long",
     "memory-long-question",
+    "broken",
+    "settings-check",
 ];
 
 fn main() {
@@ -149,6 +151,9 @@ fn main() {
         window.core.quit();
     }
 
+    if wanted("broken") || wanted("settings-check") {
+        stories::broken(&dir.path().join("broken"), &wanted, &path);
+    }
     if wanted("inspector-names") || wanted("inspector-copied") {
         stories::token_names(&dir.path().join("tokens"), &wanted, &path);
     }

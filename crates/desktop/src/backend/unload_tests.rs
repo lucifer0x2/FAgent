@@ -1,7 +1,10 @@
 //! A project leaves the RAM for good, whatever the app was reading of it at that moment. The
 //! storage is one whose reads of a project take as long as the test wants.
 use super::{tests::channel, *};
-use crate::{source::LocalSource, source::Reads, tab::fixture};
+use crate::{
+    source::{Findings, LocalSource, Reads},
+    tab::fixture,
+};
 use fagent_server::{AppState, Config, RenderBackend};
 use fagent_storage::{
     Asset, BatchFileRequest, BatchRequest, BatchResult, Commit, DryRunResult, Font,
@@ -170,8 +173,11 @@ impl Test {
     /// As after the MCP switch: another source over the same storage.
     fn replace_source(&mut self) {
         let config = Config::for_backend("no-workspace".into(), 0, RenderBackend::Vello);
-        let state = AppState::new(Storage::new(Backed(self.slow.clone())), config);
-        self.worker.source = Some(Arc::new(LocalSource::new(state, self.reads.clone())));
+        let storage = Storage::new(Backed(self.slow.clone()));
+        let findings = Findings::of(&storage);
+        let state = AppState::new(storage, config);
+        let source = LocalSource::new(state, self.reads.clone(), findings);
+        self.worker.source = Some(Arc::new(source));
     }
 
     /// The library asks for a cover of `revision` that may load the project.

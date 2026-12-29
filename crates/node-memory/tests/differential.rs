@@ -179,8 +179,24 @@ fn random_icon_batches_match_candidate() {
     }
 }
 
-/// `HotProject::begin` against the reference for `seeds`.
+/// `HotProject::begin` against the reference for `seeds`: right after the load, and once more
+/// with the full validation and the prepared facts before the first batch. Both runs accept and
+/// refuse the same batches.
 fn begin_run(seeds: std::ops::RangeInclusive<u64>, mix: Mix) -> (Totals, MemoryStats) {
+    let (plain, stats) = begin_run_once(seeds.clone(), mix, false);
+    assert_eq!(stats.admissions, 0);
+    let (validated, checked) = begin_run_once(seeds.clone(), mix, true);
+    assert_eq!(checked.admissions, seeds.count() as u64);
+    assert_eq!(plain.accepted, validated.accepted);
+    assert_eq!(plain.rejected, validated.rejected);
+    (plain, stats)
+}
+
+fn begin_run_once(
+    seeds: std::ops::RangeInclusive<u64>,
+    mix: Mix,
+    validated: bool,
+) -> (Totals, MemoryStats) {
     let memory = NodeMemory::new(MemoryConfig::default(), Arc::new(SystemClock::new()));
     let mut totals = Totals::default();
     for seed in seeds {
@@ -190,6 +206,10 @@ fn begin_run(seeds: std::ops::RangeInclusive<u64>, mix: Mix) -> (Totals, MemoryS
         let mut snapshot = small();
         snapshot.project_id = format!("diff{seed}");
         let project = memory.load(snapshot.clone()).expect("project loads");
+        if validated {
+            project.prepare();
+            project.validate(&|| true).expect("not given up");
+        }
         let (batches, accepted) = (totals.batches, totals.accepted);
         for n in 0..300 {
             let ops = gen.batch(&snapshot);

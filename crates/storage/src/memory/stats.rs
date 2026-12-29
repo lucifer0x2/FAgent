@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeMemoryStats {
-    /// The engine's counters: loads and admissions (full validation at load, with
-    /// failures and time), evictions, expiry, commits, rollbacks and rejections.
+    /// The engine's counters: loads and admissions (full validations after a load where the
+    /// host wants them, with failures and time), evictions, expiry, commits, rollbacks and
+    /// rejections.
     pub memory: MemoryStats,
     /// Estimated bytes of resident projects.
     pub resident_bytes: u64,

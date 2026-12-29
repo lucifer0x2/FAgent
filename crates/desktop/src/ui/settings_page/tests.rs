@@ -333,3 +333,29 @@ fn the_tab_key_stops_only_at_what_has_a_name() {
     assert!(stops.contains(&"Apply changes".to_owned()));
     assert!(stops.iter().all(|name| !name.is_empty()), "{stops:?}");
 }
+
+#[test]
+fn the_check_of_projects_is_a_switch_of_local_mode_that_goes_with_apply() {
+    let name = "Check a project when it opens";
+    let mut window = Window::open(Settings::default());
+    window.click(name);
+    assert!(window.form().settings.validate_on_load);
+    window.click("Apply changes");
+    let [Action::Apply { draft, .. }] = &window.actions[..] else {
+        panic!("it was not applied");
+    };
+    assert!(draft.settings.validate_on_load);
+    assert!(!draft.switches(&window.settings), "the tabs stay open");
+
+    let mut window = Window::open(Settings {
+        mode: Mode::External,
+        validate_on_load: true,
+        ..Settings::default()
+    });
+    assert!(!window.named.iter().any(|(_, label, _)| label == name));
+    // Local mode has it as it was.
+    window.form().settings.mode = Mode::Local;
+    window.settle();
+    window.click(name);
+    assert!(!window.form().settings.validate_on_load);
+}
