@@ -621,3 +621,32 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
   with a shadow as masks, over a pattern with a mask in it, against content × mask computed apart: 2.5/255, 4 with `direct`; `npm --prefix web run test:paints` holds the PNG against
   SVG file and preview for the same. WebGPU and WebGL2 alike to the bit, `vello_cpu` within 8/255.
 - **Bytes.** Engine WASM (brotli q11) 1,559,219 B, raw 7,067,171 B: + 64.9 KB for the three.
+
+### P8 Turns and copies (rows 12, 32; 2026-12-29)
+
+`"rotate":-12.5` and `"flip":"x"` on every layer but a page and what stands on one, `"repeat":{"type":"linear","count":5,"offset":[24,0]}` or
+`{"type":"radial","count":12,"center":[0.5,2.5]}` on frames and groups. As value, with tokens, as override, on instances and in components.
+
+- **How.** Every node keeps the coordinates of layout, and the encoder's camera takes the way to where it is seen (`paint-vello/src/turns.rs`, `encode/turn.rs`).
+  What others ask of a node (extent, stand-in, child group) is the box around it in its parent. `bounds` stay those of layout; `NodeBounds.quad`
+  and `engine-wasm/src/spaces.rs` have what is seen, for hits, outlines and the camera's aim.
+- **With the other packages.** A turned or repeated node is one part for the clips around it and for the plans of `direct`, which keep all layers in it, and a
+  group for blend modes, as in CSS. The picture of a layer effect is made upright and drawn turned, a backdrop's in the space of its bar with what is behind
+  it turned back, mirrored at the edges of the root frame. A pattern repeats the upright node. Bands of an export hold a shadow wherever it is seen.
+- **Decided.** First `flip`, then `rotate`, about the middle of the box, as CSS `scale` and `rotate`; quarter turns are exact. `count` counts the node itself; `angle` is the
+  step from one copy to the next, 360 / `count` without it. `repeat` is one value, `"none"` takes a component's away. An export of a node is upright and once.
+- **Limits.** The repeats of a root frame paint at most 2,000 nodes more than it has, repeats in repeats multiplied and components expanded; a commit
+  checks it. Nothing in a repeated node may have an effect on what is behind it: every copy would need a picture of its own.
+- **Left the contract.** Interaction states take none of the three. `web/src/canvasHitTest.ts` is as it was: Canvas2D draws turned nodes upright, and a hit has to be what it
+  draws. `get_design_context` has no new advisory; the measured `TEXT_CLIPPED_BY_ANCESTOR` and `TEXT_CONTENT_OUTSIDE_BOX` look at a text where it is seen instead.
+- **Desktop app and viewer.** The outline follows the turned sides; the measured lines go to the box around it and have its distances, the badge has the
+  size that was given; "Computed bounds" stay those of layout, with the place that is seen below them.
+- **Preview.** A copy is an element that neither the pointer nor a query finds; the states and animations of what is in a repeated node play in the node
+  alone. A turned copy is a group in CSS, so what blends in it does not meet the copies before it, as it does on the board.
+- **Measured.** `vello_cpu` and `vello_gpu` within 1 ‰. Turned bars against what is behind them, computed apart: at most 4/255; blurs 4.3/255. 7,148 random designs, turned
+  ones among them, `direct` against layered: at most 4/255. A turned design against the same under a turned camera: 2/255. Text at 90° and mirrored has the pixels of the upright one.
+  In Chromium a click on any pixel of a turned node finds it, on WebGPU and `vello_cpu` (`npm --prefix web run test:engine-turns`). PNG, SVG file and preview: `web/tests/turns-smoke.mjs`.
+- **Without the new keys** 900 random designs, layered and `direct`, have the same pixels and counts as before, and `paint_bench` the same nine pictures. Its times are
+  within the noise of two builds that alternate (load 8 to 12): best of 30, drawing −1.7 to +1.9 %, export of 57 frames −3.1 %.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,581,911 B, + 22.7 KB; raw 7,067,171 → 7,214,889 B. Scene module 773,939 → 778,491 B. `shape.md` 1,268 → 2,499 B of 4,000,
+  `props.md` 8,813 of 9,000, `instances.md` 3,963 of 4,000, `tools/list` as before.

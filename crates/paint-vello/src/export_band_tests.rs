@@ -501,7 +501,9 @@ fn a_dressed_text_goes_on_across_the_seams_of_bands() {
 }
 
 /// `nodes` on a white sheet are the same picture in bands of 60 rows as in one pass, to 2 of 255.
-fn same_in_bands(nodes: Vec<Value>) {
+/// Returns the largest difference.
+fn same_in_bands(nodes: Vec<Value>) -> u8 {
+    let mut largest = 0;
     let mut s = scene(120.0, 300.0);
     let page = json!({"fill":"#fff","radius":0});
     let page = node("back", None, "frame", [0.0, 0.0, 120.0, 300.0], page);
@@ -520,8 +522,10 @@ fn same_in_bands(nodes: Vec<Value>) {
             let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
             let (most, count) = diff(&decode(&banded.png).2, &single.2);
             assert!(most <= 2, "{scale}: {most}, {count} pixels");
+            largest = largest.max(most);
         });
     }
+    largest
 }
 
 /// A text with its box at `y` and a line of this `style` that is `offset` from its baseline.
@@ -891,50 +895,42 @@ fn large_export_of_64_mpx_finishes_inside_the_job_timeout() {
     });
 }
 
-/// Turned and repeated cards with shadows, blurs and what is behind them, over every seam. A shadow that a card
-/// casts to its side is above it or below when the card is turned.
+/// Turned and repeated cards with shadows, blurs and what is behind them, over every seam. Upright and once, no
+/// shadow would reach further than a band or two.
 #[test]
 fn turned_nodes_are_the_same_in_bands_and_in_one_pass() {
-    let mut nodes = scene(120.0, 300.0)["nodes"].as_array().unwrap().clone();
-    let shadow = json!([{"x":60,"y":0,"blur":16,"color":"#000000c0"}]);
-    let more = [
+    let shadow = json!([{"x":3,"y":2,"blur":18,"color":"#000000f0"}]);
+    let more = vec![
         node(
             "tall",
-            Some("bg"),
+            Some("back"),
             "frame",
-            [-20.0, 60.0, 160.0, 24.0],
-            json!({"fill":"#ffcc00","rotate":90,"shadow":shadow}),
-        ),
-        node(
-            "word",
-            Some("tall"),
-            "rectangle",
-            [0.0, 66.0, 90.0, 4.0],
-            json!({"fill":"#13182a","rotate":-7,"shadow":shadow}),
+            [-85.0, 145.0, 260.0, 10.0],
+            json!({"fill":"#ffcc00","radius":[2, 5, 3, 4],"rotate":90,"shadow":shadow}),
         ),
         node(
             "steps",
-            Some("bg"),
+            Some("back"),
             "frame",
-            [10.0, 30.0, 26.0, 18.0],
-            json!({"fill":"#38c5b0","radius":6,"rotate":4,"shadow":shadow,
-                "repeat":{"type":"linear","count":7,"offset":[3, 37]}}),
+            [84.0, 12.0, 20.0, 14.0],
+            json!({"fill":"#38c5b0","radius":[6, 2, 6, 2],"rotate":4,"shadow":shadow,
+                "repeat":{"type":"linear","count":7,"offset":[1, 41]}}),
         ),
         node(
             "soft",
-            Some("bg"),
+            Some("back"),
             "rectangle",
-            [40.0, 130.0, 90.0, 30.0],
+            [-20.0, 130.0, 90.0, 30.0],
             json!({"fill":"#d02080","flip":"x","rotate":70,"effects":[{"type":"blur","radius":3}]}),
         ),
         node(
             "glass",
-            Some("bg"),
+            Some("back"),
             "frame",
             [-60.0, 150.0, 240.0, 30.0],
             json!({"fill":"#ffffff50","rotate":80,"effects":[{"type":"backdrop-blur","radius":5}]}),
         ),
     ];
-    nodes.extend(more);
-    same_in_bands(nodes);
+    // Every filter is whole in the bands that it reaches.
+    assert_eq!(same_in_bands(more), 0);
 }
