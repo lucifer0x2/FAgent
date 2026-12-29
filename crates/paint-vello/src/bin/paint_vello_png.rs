@@ -8,8 +8,8 @@ use fagent_paint_core::{decode_image, RenderOptions};
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect};
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
 use fagent_paint_vello::{
-    encode_prepared, pixmap_source, CpuShelf, EncodeOptions, PaintScene, Prepared, Resources,
-    Shadows,
+    adjust, encode_prepared, image_keys, pixmap_source, CpuShelf, EncodeOptions, PaintScene,
+    Prepared, Resources, Shadows,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -62,6 +62,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
             None => missing.push(f.id.clone()),
         }
     }
+    let keys = image_keys(&scene.nodes);
     for a in &scene.assets {
         let decoded = resource(&root, &a.url)?
             .ok_or("missing")
@@ -71,9 +72,17 @@ fn run() -> Result<Value, Box<dyn Error>> {
                 decode_image(&bytes, &a.media_type, &RenderOptions::default())
                     .map_err(|e| e.to_string())
             });
-        match decoded.and_then(|i| pixmap_source(i.rgba, i.width, i.height)) {
-            Ok(image) => resources.add_image(a.id.clone(), image),
-            Err(_) => missing.push(a.id.clone()),
+        let Ok(decoded) = decoded else {
+            missing.push(a.id.clone());
+            continue;
+        };
+        for key in keys.get(&a.id).into_iter().flatten() {
+            let mut rgba = decoded.rgba.clone();
+            adjust(key, &mut rgba);
+            match pixmap_source(rgba, decoded.width, decoded.height) {
+                Ok(image) => resources.add_image(key, image),
+                Err(_) => missing.push(a.id.clone()),
+            }
         }
     }
     if !missing.is_empty() {

@@ -26,7 +26,8 @@ mod vector_tests;
 use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
-    BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags, TextStroke,
+    Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags,
+    TextStroke,
 };
 use geometry::{shape, Radius};
 pub use image_meta::Image;
@@ -67,6 +68,7 @@ struct Node {
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
+    adjust: Option<Adjust>,
     #[serde(default = "one")]
     opacity: f64,
     #[serde(default)]

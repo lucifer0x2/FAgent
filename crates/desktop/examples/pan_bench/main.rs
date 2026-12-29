@@ -3,7 +3,7 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--sheet vector|text|rect] [--bars plain|blur|blend|badge] [--seconds N] [--zoom fit,0.16,1]
+//! [--sheet vector|text|rect] [--bars plain|blur|blend|badge|fade|shape|soft] [--seconds N] [--zoom fit,0.16,1]
 //! [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
@@ -12,7 +12,8 @@
 //! compares these numbers of strip threads, in turns within one process. With `--sheet` the board
 //! has sheets of small nodes instead of screens (`sheets`), looked at from 100 % and 50 %. With
 //! `--bars` every screen has a translucent bar over its cards, which may blur what is behind it or
-//! blend with it, or in place of that a badge which blends with one of its cards.
+//! blend with it, or in place of that a badge which blends with one of its cards, a card that fades out
+//! by a mask (`fade`), or a picture seen through a sibling, an opaque shape or one that fades (`soft`).
 mod bench;
 mod project;
 #[path = "../support/screen.rs"]

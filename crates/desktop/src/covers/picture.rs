@@ -121,7 +121,7 @@ impl Sketch {
         if wanted.is_empty() {
             return Step::Ready;
         }
-        let media = |resource: &Resource| self.document.media_type(&resource.id);
+        let media = |resource: &Resource| self.document.media_type(resource.source());
         Step::Fetch(
             wanted
                 .into_iter()

@@ -114,6 +114,9 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if text_bytes > 1024 * 1024 {
             return Err(err("Frame text exceeds 1 MiB budget"));
         }
+        if p.adjust.is_some_and(|adjust| !adjust.valid()) {
+            return Err(err("Invalid image adjustment"));
+        }
         if crate::scene_fit(p.fit.as_deref()).is_none() {
             return Err(err("Unsupported image fit"));
         }

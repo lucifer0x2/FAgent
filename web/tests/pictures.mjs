@@ -29,9 +29,9 @@ export function photo() {
   return encodePNG({ width: 40, height: 20, data });
 }
 
-/** Of a node's box: the share of pixels off by more than 16 of 255, and the mean difference. */
+/** Of a node's box: the share of pixels off by more than 16 of 255, the mean difference, and the largest. */
 function apart(a, b, { x, y, width, height }) {
-  let [off, sum] = [0, 0];
+  let [off, sum, largest] = [0, 0, 0];
   const at = [x, y, width, height].map((v) => v * SCALE);
   for (let row = at[1]; row < at[1] + at[3]; row++)
     for (let column = at[0]; column < at[0] + at[2]; column++) {
@@ -39,19 +39,20 @@ function apart(a, b, { x, y, width, height }) {
       const most = Math.max(...[0, 1, 2].map((k) => Math.abs(a.data[i + k] - b.data[i + k])));
       if (most > 16) off++;
       sum += most;
+      largest = Math.max(largest, most);
     }
   const pixels = at[2] * at[3];
-  return { off: off / pixels, mean: sum / pixels };
+  return { off: off / pixels, mean: sum / pixels, largest };
 }
 
 /**
  * `design(assetId)` gives the nodes of a white frame and its size, those in another node with its ID as
  * `parent`; nodes whose ID starts with
  * `hover-` are pointed at one by one. `codes` are the diagnostics of the SVG file; `allowed(name,
- * id)` is how much of a node may be `off`, and its `mean`. `inspect(page, scene)` looks at the preview.
- * `fonts` are imported first, as items of `import_assets`.
+ * id)` is how much of a node may be `off`, its `mean` and, if it says so, its `largest` difference. `inspect(page, scene)` looks at the preview.
+ * `fonts` are imported first, as items of `import_assets`. `image` is a PNG, `photo` when left out.
  */
-export async function comparePictures({ name, design, codes, allowed, inspect, fonts = [] }) {
+export async function comparePictures({ name, design, codes, allowed, inspect, fonts = [], image = photo() }) {
   const root = await mkdtemp(join(tmpdir(), `fagent-${name}-`));
   const server = await startServer(root);
   let browser;
@@ -65,7 +66,7 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
     const { projectId } = await call("create_project", { slug: name, name });
     const { asset } = await call("import_asset", {
       projectId, expectedRevision: 0, idempotencyKey: "photo", mediaType: "image/png",
-      base64: photo().toString("base64"),
+      base64: image.toString("base64"),
     });
     for (const [i, item] of fonts.entries())
       await call("import_asset", { projectId, expectedRevision: 1 + i, idempotencyKey: `font-${i}`, ...item });
@@ -140,10 +141,10 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
     const failures = [];
     const check = (picture, found, wanted, list) => {
       for (const { id, props } of list) {
-        const { off, mean } = apart(found, wanted, props);
-        console.log(`${picture.padEnd(8)}${id.padEnd(24)}${(off * 100).toFixed(2)} %  ${mean.toFixed(2)}`);
+        const { off, mean, largest } = apart(found, wanted, props);
+        console.log(`${picture.padEnd(8)}${id.padEnd(24)}${(off * 100).toFixed(2)} %  ${mean.toFixed(2)}  ${largest}`);
         const most = allowed(picture, id);
-        if (off > most.off || mean > most.mean) failures.push(`${picture} ${id}`);
+        if (off > most.off || mean > most.mean || largest > (most.largest ?? 255)) failures.push(`${picture} ${id}`);
       }
     };
     const vello = decodePNG(png);

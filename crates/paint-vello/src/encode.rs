@@ -501,11 +501,7 @@ impl Encoder<'_> {
                 }
                 None => self.placeholder(p, n, c, alpha),
             },
-            "image" => match n
-                .asset_id
-                .as_ref()
-                .and_then(|a| self.resources.images.get(a))
-            {
+            "image" => match n.image().and_then(|key| self.resources.images.get(&*key)) {
                 Some(image) => {
                     let direct = self.is_direct(i);
                     self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);

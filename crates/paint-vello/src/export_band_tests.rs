@@ -345,7 +345,8 @@ fn masks_are_the_same_in_bands_and_in_one_pass() {
     bands_match_the_single_pass(&masked);
     for node in v["nodes"].as_array_mut().unwrap() {
         let look = node.as_object_mut().unwrap();
-        (look.remove("mask"), look.remove("isMask"));
+        look.remove("mask");
+        look.remove("isMask");
     }
     let plain = parse(v);
     with_resources(|r| {

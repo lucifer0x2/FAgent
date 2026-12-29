@@ -14,6 +14,7 @@
  *     .oc-rings-<k>       after it, one path per paint that the stroke has in some scene
  */
 import { placeImage } from "../../../renderer/image-fit";
+import { adjustUrl } from "./adjust";
 import { appendText } from "./textContent";
 import type { Bounds, Resources, Scene, SceneNode } from "../../../renderer/types";
 import {
@@ -84,6 +85,7 @@ function imageContent(
     top: `${at.y - crop.y * fullHeight}px`,
     width: `${fullWidth}px`,
     height: `${fullHeight}px`,
+    ...(node.adjust && { filter: adjustUrl(node.adjust) }),
   });
   box.append(image);
 }
@@ -170,11 +172,13 @@ export function buildSceneDom(
   servers = fillServers(scene),
   dressed: Dressed = dressedNodes(scene),
 ): SceneDom {
-  const { texts, lines, rings, layers, extraFills } = dressed;
+  const { texts, lines, rings, layers, extraFills, filters } = dressed;
   const root = document.createElement("div");
   root.className = "oc-scene";
   root.style.width = `${scene.provenance.viewport.width}px`;
   root.style.height = `${scene.provenance.viewport.height}px`;
+  if (filters.length)
+    root.append(draw({ tag: "svg", attributes: { class: "oc-defs", width: 0, height: 0 }, children: filters }));
   const ids = new Set(scene.nodes.map((node) => node.id));
   const byId = new Map(scene.nodes.map((node) => [node.id, node]));
   const elements = new Map<string, NodeElements>();

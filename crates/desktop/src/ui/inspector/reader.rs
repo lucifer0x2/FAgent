@@ -154,6 +154,8 @@ impl<'a> Reader<'a> {
                 ..sides
             })
         });
+        let adjust = self.take("adjust", |v| adjustments(values, v));
+        self.rows.extend(adjust.into_iter().flatten());
         self.section("Image")
     }
 
@@ -210,6 +212,16 @@ impl<'a> Reader<'a> {
         self.row("textOverflow", "Overflow", named);
         self.section("Text")
     }
+}
+
+/// A row for each slider that is moved.
+fn adjustments(values: Values<'_>, adjust: &Value) -> Option<Vec<Row>> {
+    let moved = values.adjustments(adjust)?.into_iter();
+    Some(
+        moved
+            .map(|(label, value)| Row::value(&label, value))
+            .collect(),
+    )
 }
 
 /// The rows of one entry, or of each entry of a list with its number. `None` when an entry

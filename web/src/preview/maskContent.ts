@@ -37,7 +37,7 @@ const group = (attributes: Markup["attributes"] = {}, ...children: Element[]) =>
  * placed where that begins.
  */
 export function maskElement(node: SceneNode, id: string, area: Bounds, source: MaskSource) {
-  const svg = draw({ tag: "svg", attributes: { class: "oc-mask", width: 0, height: 0 } });
+  const svg = draw({ tag: "svg", attributes: { class: "oc-defs", width: 0, height: 0 } });
   svg.append(maskOf(node, id, { ...area, x: 0, y: 0 }, area, source));
   return svg;
 }
@@ -136,6 +136,7 @@ const imageOf = (node: SceneNode): ImagePaint => ({
   assetId: node.assetId ?? "",
   fit: node.fit === "cover" || node.fit === "contain" ? node.fit : "fit",
   ...(node.crop && { crop: node.crop }),
+  ...(node.adjust && { adjust: node.adjust }),
 });
 
 /** The outer shadows, first on top, each cut under the box unless it shows behind. */

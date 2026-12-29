@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+mod adjust;
 mod blend;
 mod decoration;
 mod effects;
@@ -9,6 +11,7 @@ mod shadow;
 mod stroke;
 mod text;
 mod vector;
+pub use adjust::{Adjust, Curves, STEPS as ADJUST_STEPS, image_key, image_of};
 pub use blend::BlendMode;
 pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
@@ -69,6 +72,9 @@ fn none_or_zero(v: &Option<f32>) -> bool {
 fn no_tags<T>(tags: &Option<impl std::borrow::Borrow<Tags<T>>>) -> bool {
     tags.as_ref().is_none_or(|tags| tags.borrow().is_empty())
 }
+fn no_adjust(v: &Option<Adjust>) -> bool {
+    v.is_none_or(|v| v.is_nothing())
+}
 fn none_or_normal(v: &Option<BlendMode>) -> bool {
     v.is_none_or(|v| v.is_normal())
 }
@@ -125,6 +131,9 @@ pub struct Props {
     pub fill: Option<Fills>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,
+    /// With every slider at 0 it is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "no_adjust")]
+    pub adjust: Option<Adjust>,
     pub opacity: Option<f32>,
     pub clip: Option<bool>,
     pub radius: Option<Sides<f32>>,
@@ -223,6 +232,9 @@ pub struct SceneNode {
     pub extra_fills: Vec<Fill>,
     pub asset_id: Option<String>,
     pub fit: String,
+    /// What is done to the pixels of an image node (Vello, SVG and the HTML preview). Omitted when nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<Box<Adjust>>,
     pub opacity: f32,
     pub clip: bool,
     /// The author set `clip: true` (not the frame default). Diagnostics only: painting reads `clip`.
@@ -282,15 +294,31 @@ impl SceneNode {
     }
     /// The assets whose images it paints with; that of an image node itself is `asset_id`.
     pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
+        self.paints().filter_map(Paint::asset_id)
+    }
+    /// That of an image node itself, by its [`image_key`].
+    pub fn image(&self) -> Option<Cow<'_, str>> {
+        let asset = self.asset_id.as_deref().filter(|_| self.kind == "image")?;
+        Some(image_key(asset, self.adjust.as_deref()))
+    }
+    /// The [`image_key`]s of all images it is painted with, its own included.
+    pub fn images(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let paints = self.paints().filter_map(|paint| match paint {
+            Paint::Image(image) => Some(image.key()),
+            _ => None,
+        });
+        self.image().into_iter().chain(paints)
+    }
+    /// Everything it is painted with.
+    fn paints(&self) -> impl Iterator<Item = &Paint> {
         let vector = self.vector.iter().flat_map(|vector| vector.fills());
         let fills = self.fills().chain(vector).map(|(paint, _)| paint);
         let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
         let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
-        let paints = fills
+        fills
             .chain(strokes)
             .chain(outline)
-            .chain(self.mask.as_deref());
-        paints.filter_map(Paint::asset_id)
+            .chain(self.mask.as_deref())
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {

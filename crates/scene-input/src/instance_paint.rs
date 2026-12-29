@@ -19,13 +19,13 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
     Some(root)
 }
 
-/// Applies `patch` to `base`: `stroke`, `layout` and `textDecoration` merge key by key (a `layout`
+/// Applies `patch` to `base`: `stroke`, `layout`, `adjust` and `textDecoration` merge key by key (a `layout`
 /// patch's `breakpoints` replace the master's whole list, and `"underline"` is a decoration with
 /// that `line`), `states` merge per state, the rest replace.
 pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
-            "stroke" | "layout" => merge_object(&mut base[key], value),
+            "stroke" | "layout" | "adjust" => merge_object(&mut base[key], value),
             "textDecoration" => {
                 if value.is_object() && base[key].is_string() {
                     base[key] = serde_json::json!({"line": base[key]});

@@ -99,6 +99,12 @@ const LOOKS: &[Look] = &[
         check: |v, _| super::mask::is_mask(v),
         states: false,
     },
+    Look {
+        key: "adjust",
+        resolve: |r, v, _| r.resolve_adjust(v, "adjust"),
+        check: |v, _| super::adjust::check(v, "adjust"),
+        states: false,
+    },
 ];
 
 /// The row of `key`, when it is about paint alone.

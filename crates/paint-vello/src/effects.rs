@@ -14,6 +14,7 @@ use crate::lod;
 use crate::made::Pictures;
 use crate::prepared::Prepared;
 use fagent_layout::{backdrops_beyond_limit, Effect, Paint, SceneNode};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use vello_common::kurbo::Rect;
 
@@ -174,10 +175,10 @@ impl Effects {
     }
 
     /// The images that are in pictures, so that their pixels are needed on the CPU as well.
-    pub fn images<'a>(&self, nodes: &'a [SceneNode], prepared: &Prepared) -> Vec<&'a str> {
-        let mut found: Vec<&str> = Vec::new();
+    pub fn images<'a>(&self, nodes: &'a [SceneNode], prepared: &Prepared) -> Vec<Cow<'a, str>> {
+        let mut found: Vec<Cow<'a, str>> = Vec::new();
         let mut add = |n: &'a SceneNode| {
-            for id in assets(n) {
+            for id in n.images() {
                 if !found.contains(&id) {
                     found.push(id);
                 }
@@ -219,12 +220,6 @@ impl Effects {
             + self.masks.capacity() * size_of::<(usize, usize)>()
             + self.made.heap_bytes()
     }
-}
-
-/// The images that `n` itself paints.
-fn assets(n: &SceneNode) -> impl Iterator<Item = &str> {
-    let own = n.asset_id.as_deref().filter(|_| n.kind == "image");
-    own.into_iter().chain(n.paint_assets())
 }
 
 const EVERYWHERE: Rect = Rect::new(-1e9, -1e9, 1e9, 1e9);

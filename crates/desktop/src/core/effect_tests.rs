@@ -113,3 +113,36 @@ fn comes_under_a_bar(kind: &str) {
         "neither the photo nor pictures of it are left"
     );
 }
+
+/// Every value of a slider is another image, and only the one on the board is kept.
+#[test]
+fn an_adjusted_image_is_one_of_its_own_and_goes_with_its_value() {
+    let Some(gpu) = crate::render::tests::gpu() else {
+        return;
+    };
+    let mut painter = Painter::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    let mut app = App::new(&[]);
+    let with = |adjust: Value| -> Value {
+        let mut nodes = photo("image", false);
+        nodes[2]["props"]["adjust"] = adjust;
+        nodes
+    };
+    app.core
+        .tabs
+        .push(fixture::named("p", "P", with(json!({"saturation":-1}))));
+    app.core.active = Some(0);
+    let gray = "photo?0,0,-1,0,0,0,0";
+    assert_eq!(load(&mut app, &gpu, &mut painter), [gray]);
+    draw(&mut app, &gpu, &mut painter);
+    for (revision, adjust, asked) in [
+        (2, json!({"exposure":0.5}), "photo?0.5,0,0,0,0,0,0"),
+        (3, json!({"exposure":0}), "photo"),
+    ] {
+        fixture::receive(&mut app.core.tabs[0], revision, with(adjust));
+        assert_eq!(load(&mut app, &gpu, &mut painter), [asked]);
+        draw(&mut app, &gpu, &mut painter);
+        let paint = &app.core.tabs[0].model.paint;
+        assert!(paint.has_image(asked) && !paint.has_image(gray));
+    }
+    assert_eq!(painter.images(), 1, "the others are off the GPU");
+}

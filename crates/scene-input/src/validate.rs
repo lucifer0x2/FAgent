@@ -1,3 +1,4 @@
+mod adjust;
 mod animated_fill;
 mod animation_refs;
 mod animation_triggers;

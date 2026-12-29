@@ -7,6 +7,7 @@
 use super::FrameSpec;
 use fagent_engine_wasm::{AssetRef, Model};
 use fagent_paint_vello::{
+    asset_of,
     vello_common::{paint::ImageSource, TextureId},
     Image,
 };
@@ -29,8 +30,19 @@ pub enum ResourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Resource {
     pub kind: ResourceKind,
+    /// Of an image that of its [`AssetRef`]: one that is adjusted is an image of its own.
     pub id: String,
     pub hash: String,
+}
+
+impl Resource {
+    /// What to ask the server for.
+    pub fn source(&self) -> &str {
+        match self.kind {
+            ResourceKind::Font => &self.id,
+            ResourceKind::Image => asset_of(&self.id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -148,7 +160,9 @@ impl Loader {
             _ => None,
         });
         let released = released.collect();
-        unused.iter().for_each(|id| model.paint.remove_image(id));
+        for id in &unused {
+            model.paint.remove_image(id);
+        }
         released
     }
 

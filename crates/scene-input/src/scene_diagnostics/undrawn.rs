@@ -24,6 +24,8 @@ const CANVAS: &[(&str, &str)] = &[
     ("decoration/color", "textDecoration"),
     ("lines/gaps", "textDecoration"),
     ("blendMode", "blendMode"),
+    // One of a paint is in `extraFills`.
+    ("adjust", "adjust"),
     ("mask", "mask"),
     // It draws the mask like any other node, and all of what that masks.
     ("isMask", "isMask"),

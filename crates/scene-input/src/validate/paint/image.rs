@@ -27,6 +27,9 @@ impl Resolver<'_> {
                 e
             })?;
         }
+        if let Some(adjust) = resolved.get_mut("adjust") {
+            self.resolve_adjust(adjust, &format!("{field}.adjust"))?;
+        }
         Ok(resolved)
     }
 }
@@ -58,6 +61,9 @@ pub(super) fn check(o: &Map<String, Value>, field: &str) -> Result<()> {
             ));
         }
         super::super::crop::check(crop, &format!("{field}.crop"))?;
+    }
+    if let Some(adjust) = o.get("adjust") {
+        super::super::adjust::check(adjust, &format!("{field}.adjust"))?;
     }
     if let Some(scale) = o.get("scale") {
         if !tiles {

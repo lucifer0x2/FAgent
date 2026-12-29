@@ -352,6 +352,13 @@ impl Surface {
         })
     }
 
+    /// Has the texture of `image`, which nothing draws any more, deleted before the next frame.
+    pub(crate) fn free(&self, image: &Image) {
+        if let ImageSource::ExternalTexture { id, .. } = image.source {
+            drop(self.bin.keep(id));
+        }
+    }
+
     /// Deletes the textures of pictures that nothing draws any more.
     fn empty_bin(&mut self) {
         for id in self.bin.take() {

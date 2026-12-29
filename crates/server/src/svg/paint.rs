@@ -131,8 +131,9 @@ impl Writer<'_> {
             1.0 => content,
             opacity => format!("<g opacity=\"{}\">{content}</g>", num(opacity.into())),
         };
+        let filter = self.adjust_filter(out, paint.adjust.as_deref());
         if paint.fit != PaintFit::Tile {
-            let content = faded(placed(image, b, paint.fit.as_str(), crop));
+            let content = faded(placed(image, b, paint.fit.as_str(), crop, &filter));
             return Ok(self.pattern(out, area, units, &content));
         }
         let tile = Bounds {
@@ -140,7 +141,7 @@ impl Writer<'_> {
             height: f64::from(image.height) * f64::from(paint.scale),
             ..b
         };
-        let content = faded(placed(image, tile, "fit", None));
+        let content = faded(placed(image, tile, "fit", None, &filter));
         Ok(self.pattern(out, tile, units, &content))
     }
 

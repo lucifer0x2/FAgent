@@ -36,7 +36,7 @@ use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
 use vello_common::peniko::{Color, Compose};
 
-/// The images that are there, by asset.
+/// The images that are there, by [`fagent_layout::image_key`].
 pub(crate) type Images = BTreeMap<String, Stored>;
 
 /// A paint with its colors, parsed once by [`crate::prepared::Prepared`].
@@ -114,8 +114,10 @@ impl<'a> Parsed<'a> {
 
     /// Whether it is an image that is not there.
     pub fn is_missing(&self, images: &Images) -> bool {
-        let id = self.paint.asset_id();
-        id.is_some_and(|id| !images.contains_key(id))
+        match self.paint {
+            Paint::Image(image) => !images.contains_key(&*image.key()),
+            Paint::Solid(_) | Paint::Gradient(_) => false,
+        }
     }
 
     /// What Vello paints with, placed in the box `b` (scene px). In place of a missing image there
@@ -127,7 +129,7 @@ impl<'a> Parsed<'a> {
                 diamond::brushes(g, self.stops, b, alpha)
             }
             Paint::Gradient(g) => Brushes::one(gradient::brush(g, self.stops, b, alpha)),
-            Paint::Image(paint) => match images.get(&paint.asset_id) {
+            Paint::Image(paint) => match images.get(&*paint.key()) {
                 Some(image) => Brushes::one(image::brush(paint, image, b, alpha)),
                 None => Brushes::solid(Some(PLACEHOLDER_BACKGROUND), alpha * paint.opacity),
             },

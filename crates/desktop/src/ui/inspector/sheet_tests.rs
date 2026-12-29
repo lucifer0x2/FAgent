@@ -535,6 +535,14 @@ fn a_list_of_fills_and_blend_modes_have_rows() {
     );
 }
 
+#[test]
+fn the_sliders_of_an_image_that_are_moved_have_rows() {
+    let props = json!({"assetId":"photo","adjust":{"shadows":0.4,"tint":0,"exposure":-1}});
+    let document = fixture::document(json!({"nodes":[node("n", None, "image", props)]}));
+    let rows = section(&sheet(&document, "n", &default).unwrap(), "Image");
+    assert_eq!(rows, ["Asset=photo", "Exposure=-100%", "Shadows=40%"]);
+}
+
 /// What a layer is seen through, and what of it others are.
 #[test]
 fn masks_have_rows() {

@@ -1,7 +1,7 @@
 //! Reading paints. All kinds share one record, read from a JSON value: the reader that serde derives
 //! for an enum of them is built anew for every kind, format and crate, and the viewer downloads it.
 use super::{Fill, Gradient, ImagePaint, Paint, PaintFit, Radius, Stop};
-use crate::model::{BlendMode, Crop};
+use crate::model::{Adjust, BlendMode, Crop};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 
@@ -57,6 +57,7 @@ struct Written {
     fit: Option<PaintFit>,
     crop: Option<Crop>,
     scale: Option<f32>,
+    adjust: Option<Adjust>,
     color: Option<String>,
     opacity: Option<f32>,
     blend_mode: Option<BlendMode>,
@@ -74,6 +75,9 @@ impl Written {
                 crop: self.crop.take(),
                 scale: self.scale.take().unwrap_or(1.0),
                 opacity: 1.0,
+                adjust: (self.adjust.take())
+                    .filter(|adjust| !adjust.is_nothing())
+                    .map(Box::new),
             }),
             kind => {
                 let stops = self.stops.take().ok_or("missing field `stops`")?;
@@ -122,6 +126,7 @@ impl Written {
             && self.fit.is_none()
             && self.crop.is_none()
             && self.scale.is_none()
+            && self.adjust.is_none()
             && self.color.is_none()
     }
 }

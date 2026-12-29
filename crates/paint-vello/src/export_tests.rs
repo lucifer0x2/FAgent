@@ -497,3 +497,90 @@ fn the_image_of_a_fill_has_to_be_there() {
     let hidden = export_outcome(&parse(s), Some(FONT), Some(&png), 1.0);
     assert!(hidden.get("code").is_none(), "{hidden}");
 }
+
+/// An image drawn pixel for pixel is what [`crate::adjust`] makes of the decoded one, to the bit: boards
+/// and covers draw that as well. The asset itself and another look of it are beside it.
+#[test]
+fn adjusted_pixels_are_the_same_in_an_export() {
+    let looks = [
+        json!({}),
+        json!({"exposure":0.25,"temperature":-0.5,"shadows":0.75}),
+        json!({"saturation":-1}),
+    ];
+    let mut v = scene();
+    let place = |i: usize| [3.0 * i as f32, 0.0, 3.0, 2.0];
+    let mut nodes = vec![node(
+        "root",
+        None,
+        "frame",
+        [0.0, 0.0, 96.0, 72.0],
+        json!({"fill":"transparent","radius":0}),
+    )];
+    for (i, look) in looks.iter().enumerate() {
+        let mut image = json!({"assetId":"img","fit":"fit","fill":"transparent","radius":0});
+        if i > 0 {
+            image["adjust"] = look.clone();
+        }
+        nodes.push(node(
+            &format!("n{i}"),
+            Some("root"),
+            "image",
+            place(i),
+            image,
+        ));
+        // As the fill of a box it is the same.
+        let paint = json!({"type":"image","assetId":"img","fit":"fit","adjust":look});
+        let [x, _, w, h] = place(i);
+        let fill = json!({"fill":"transparent","extraFills":[paint],"radius":0});
+        nodes.push(node(
+            &format!("b{i}"),
+            Some("root"),
+            "rectangle",
+            [x, 10.0, w, h],
+            fill,
+        ));
+    }
+    v["nodes"] = json!(nodes);
+    let (png, font_hash) = (png_bytes(), sha(FONT));
+    let image_hash = sha(&png);
+    let mut r = Resources::default();
+    r.fonts.insert(
+        "noto".into(),
+        ResourceBytes {
+            hash: &font_hash,
+            bytes: FONT,
+        },
+    );
+    r.assets.insert(
+        "img".into(),
+        ResourceBytes {
+            hash: &image_hash,
+            bytes: &png,
+        },
+    );
+    let options = RenderOptions::default();
+    let raster = export::render(&parse(v), &r, &options).unwrap();
+    let decoded = fagent_paint_core::decode_image(&png, "image/png", &options).unwrap();
+    let mut seen = Vec::new();
+    for (i, look) in looks.iter().enumerate() {
+        let adjust = serde_json::from_value(look.clone()).unwrap();
+        let mut expected = decoded.rgba.clone();
+        crate::adjust(
+            &fagent_layout::image_key("img", Some(&adjust)),
+            &mut expected,
+        );
+        for top in [0, 10] {
+            for row in 0..2 {
+                let at = ((top + row) * 96 + 3 * i) * 4;
+                let drawn = &raster.rgba[at..at + 12];
+                assert_eq!(
+                    drawn,
+                    &expected[row * 12..row * 12 + 12],
+                    "{look} at {top}, {row}"
+                );
+            }
+        }
+        seen.push(expected);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] == decoded.rgba);
+}

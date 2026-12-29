@@ -113,7 +113,8 @@
   border-radius: inherit;
   corner-shape: inherit;
 }
-/* The siblings seen through a mask, and the `<mask>` (`maskContent.ts`). */
+/* The siblings seen through a mask, and an SVG for what is only referred to: a `<mask>` (`maskContent.ts`)
+ * or filters. */
 .oc-masked {
   position: absolute;
   /* What has a `backdrop-filter` is not masked beyond the element. */
@@ -123,7 +124,7 @@
 .oc-masked > .oc-node {
   pointer-events: auto;
 }
-.oc-mask {
+.oc-defs {
   position: absolute;
 }
 .oc-stroke {

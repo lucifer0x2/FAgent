@@ -27,7 +27,7 @@ impl Worker {
                 let slot = slots.clone().acquire_owned().await;
                 let bytes = match resource.kind {
                     ResourceKind::Font => source.font(&project, &resource.id).await,
-                    ResourceKind::Image => source.asset(&project, &resource.id).await,
+                    ResourceKind::Image => source.asset(&project, resource.source()).await,
                 };
                 let bytes = bytes
                     .inspect_err(|error| eprintln!("{:?} {}: {error}", resource.kind, resource.id));
@@ -46,9 +46,9 @@ impl Worker {
                     bytes,
                 },
                 ResourceKind::Image => {
-                    let hash = resource.hash.clone();
+                    let wanted = resource.clone();
                     let image = tokio::task::spawn_blocking(move || {
-                        decode(&bytes?, &hash, media.as_deref()?)
+                        decode(&bytes?, &wanted, media.as_deref()?)
                     })
                     .await
                     .unwrap_or_default();
@@ -63,17 +63,20 @@ impl Worker {
     }
 }
 
-/// `None` when the bytes are not those of the manifest, or no image.
-pub(super) fn decode(bytes: &[u8], hash: &str, media: &str) -> Option<DecodedImage> {
+/// The pixels of `image`, adjusted where it says so. `None` when the bytes are not those of the manifest,
+/// or no image.
+pub(super) fn decode(bytes: &[u8], image: &Resource, media: &str) -> Option<DecodedImage> {
     let digest: String = Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    if !digest.eq_ignore_ascii_case(hash) {
+    if !digest.eq_ignore_ascii_case(&image.hash) {
         eprintln!("image: the bytes do not match their manifest");
         return None;
     }
-    decode_image(bytes, media, &RenderOptions::default())
+    let mut decoded = decode_image(bytes, media, &RenderOptions::default())
         .inspect_err(|error| eprintln!("image: {error:?}"))
-        .ok()
+        .ok()?;
+    fagent_paint_vello::adjust(&image.id, &mut decoded.rgba);
+    Some(decoded)
 }

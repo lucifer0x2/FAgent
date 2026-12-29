@@ -22,6 +22,7 @@ pub const OVERRIDE_KEYS: &[&str] = &[
     "visible",
     "styleId",
     "assetId",
+    "adjust",
     "name",
     "stroke",
     "shadow",

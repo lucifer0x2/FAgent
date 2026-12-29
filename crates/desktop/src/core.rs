@@ -351,7 +351,7 @@ impl Core {
         for resource in tab.take_requests() {
             let media = tab
                 .document()
-                .and_then(|document| document.media_type(&resource.id))
+                .and_then(|document| document.media_type(resource.source()))
                 .map(str::to_owned);
             self.backend.send(Command::Fetch {
                 project: tab.project.clone(),

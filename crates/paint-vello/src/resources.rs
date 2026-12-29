@@ -7,6 +7,8 @@ use crate::shaped::{Run, Shaped};
 use crate::typeface::{Faces, Setting, Shape as Drawn};
 use fagent_layout::SceneNode;
 use fagent_text::{DrawMemory, LineExtents, PathSink, ScalerFont};
+#[cfg(feature = "cpu")]
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape};
@@ -94,6 +96,7 @@ pub(crate) struct Size {
 #[derive(Default)]
 pub struct Resources {
     pub(crate) fonts: BTreeMap<String, Font>,
+    /// By [`fagent_layout::image_key`]: one that is adjusted is an image of its own.
     pub(crate) images: BTreeMap<String, Stored>,
     /// Pixels of those images that are in pictures ([`crate::made`]), which the CPU draws.
     copies: BTreeMap<String, Stored>,
@@ -181,9 +184,9 @@ impl Resources {
 
     /// Gets `images` ready to be drawn small. Within [`Resources::on_cpu`].
     #[cfg(feature = "cpu")]
-    pub(crate) fn halve(&mut self, images: &[&str]) {
+    pub(crate) fn halve(&mut self, images: &[Cow<'_, str>]) {
         for id in images {
-            if let Some(stored) = self.images.get_mut(*id) {
+            if let Some(stored) = self.images.get_mut(&**id) {
                 if stored.smaller.is_empty() {
                     stored.smaller = crate::made::halves(&stored.image);
                 }
@@ -199,10 +202,10 @@ impl Resources {
         }
     }
 
-    /// Forgets one image that its backend no longer has.
-    pub fn remove_image(&mut self, id: &str) {
-        self.images.remove(id);
+    /// Forgets one image that its backend no longer has, or is to free.
+    pub fn remove_image(&mut self, id: &str) -> Option<Image> {
         self.copies.remove(id);
+        self.images.remove(id).map(|stored| stored.image)
     }
 
     /// Forgets every image, when the backend that holds them is gone.

@@ -232,15 +232,39 @@ impl Values<'_> {
         self.paint(color)
     }
 
+    /// The sliders of an image that are not in the middle, by name and in percent.
+    pub fn adjustments(&self, adjust: &Value) -> Option<Vec<(String, Shown)>> {
+        let known = [
+            "exposure",
+            "contrast",
+            "saturation",
+            "temperature",
+            "tint",
+            "highlights",
+            "shadows",
+        ];
+        let sliders = adjust.as_object()?;
+        only(sliders, &known)?;
+        let moved = known
+            .iter()
+            .filter_map(|key| Some((words(key), sliders.get(*key)?)));
+        let moved = moved.filter(|(_, value)| value.as_f64() != Some(0.0));
+        moved
+            .map(|(label, value)| Some((label, self.percent(value)?)))
+            .collect()
+    }
+
     fn image(&self, value: &Value) -> Option<Paint> {
         only(
             value.as_object()?,
-            &["type", "assetId", "fit", "crop", "scale"],
+            &["type", "assetId", "fit", "crop", "scale", "adjust"],
         )?;
         let asset = value.get("assetId")?.as_str()?;
         let fit = value.get("fit").map_or(Some("cover"), Value::as_str)?;
         let scale = value.get("scale").map(|scale| self.percent(scale));
         let crop = value.get("crop").map(crop_sides);
+        let adjust = value.get("adjust").map(|adjust| self.adjustments(adjust));
+        let adjust = adjust.unwrap_or(Some(Vec::new()))?;
         let whole = |spelled: fn(&Shown) -> String| {
             let mut placed = fit.to_owned();
             if let Some(scale) = &scale {
@@ -248,6 +272,9 @@ impl Values<'_> {
             }
             if let Some(crop) = &crop {
                 placed += &format!(", part {}", crop.as_ref()?);
+            }
+            for (label, value) in &adjust {
+                placed += &format!(", {} {}", label.to_lowercase(), spelled(value));
             }
             Some(format!("Image, {placed}: {asset}"))
         };
@@ -535,11 +562,17 @@ mod tests {
             paint.shown.note.unwrap(),
             "Photo = Image, tile at Grain (50%): a1"
         );
+        let adjust = json!({"tint":{"tokenId":"t1"},"exposure":-0.25,"contrast":0});
+        let paint = values.paint(&json!({"type":"image","assetId":"a1","adjust":adjust}));
+        assert_eq!(
+            paint.unwrap().shown.note.unwrap(),
+            "Image, cover, exposure -25%, tint Grain (50%): a1"
+        );
         // What this version does not know is shown as it was written, not as a color.
         for value in [
             json!({"type":"plaid","color":"#fff"}),
             json!({"type":"image"}),
-            json!({"type":"image","assetId":"a1","adjust":{"tint":1}}),
+            json!({"type":"image","assetId":"a1","adjust":{"glow":1}}),
         ] {
             assert_eq!(values.paint(&value), None, "{value}");
         }

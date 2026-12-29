@@ -141,6 +141,9 @@ pub(crate) fn build(
             fit: crate::scene_fit(p.fit.as_deref())
                 .unwrap_or("contain")
                 .into(),
+            adjust: (p.adjust)
+                .filter(|adjust| n.kind == "image" && !adjust.is_nothing())
+                .map(Box::new),
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
             clip_authored: p.clip == Some(true),

@@ -8,7 +8,8 @@ use crate::draw::{Backdrop, View};
 use crate::frame::Placement;
 use crate::model::Model;
 use backend::{premultiply, Surface};
-use fagent_paint_vello::{small_copy, GpuText};
+use fagent_layout::image_of;
+use fagent_paint_vello::{adjust, small_copy, GpuText};
 use fagent_scene_wasm::StorageError;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -336,7 +337,8 @@ impl Engine {
         self.images.get(id).is_some_and(|i| i.hash == hash)
     }
 
-    /// Straight RGBA8 (from `getImageData`), premultiplied and uploaded to the surface.
+    /// Straight RGBA8 (from `getImageData`), premultiplied, adjusted as `id` (that of the frame's summary)
+    /// says, and uploaded to the surface.
     pub fn add_image(
         &mut self,
         id: &str,
@@ -349,6 +351,7 @@ impl Engine {
             return Err(JsError::new("image size mismatch"));
         }
         premultiply(&mut rgba);
+        adjust(id, &mut rgba);
         if let Some(surface) = &mut self.surface {
             let image = surface
                 .upload(&rgba, width, height)
@@ -370,6 +373,7 @@ impl Engine {
 
     pub fn commit(&mut self, frame_id: &str) -> bool {
         let shown = self.model.commit(frame_id);
+        self.release_images();
         self.copy_images();
         shown
     }
@@ -386,6 +390,7 @@ impl Engine {
     pub fn set_layout(&mut self, layout_json: &str) -> Result<(), JsError> {
         let layout: Vec<Placement> = serde_json::from_str(layout_json).map_err(js_err)?;
         self.model.set_layout(layout);
+        self.release_images();
         Ok(())
     }
 
@@ -475,6 +480,21 @@ impl Engine {
 }
 
 impl Engine {
+    /// Forgets adjusted images that no frame draws any more: every new value of a slider is another one.
+    fn release_images(&mut self) {
+        let is_adjusted = |id: &&String| image_of(id).1.is_some();
+        let adjusted = self.images.keys().filter(is_adjusted);
+        let unused = adjusted.filter(|id| !self.model.draws_image(id));
+        let unused: Vec<String> = unused.cloned().collect();
+        for id in unused {
+            self.images.remove(&id);
+            let image = self.model.paint.remove_image(&id);
+            if let (Some(image), Some(surface)) = (image, &self.surface) {
+                surface.free(&image);
+            }
+        }
+    }
+
     /// Gives the model the pixels of images that effects need.
     fn copy_images(&mut self) {
         let wanted: Vec<String> = self.model.copies_wanted().map(str::to_owned).collect();

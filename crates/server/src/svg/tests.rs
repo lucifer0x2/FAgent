@@ -382,6 +382,44 @@ fn image_paints_are_patterns_of_the_original_file() {
     assert_eq!(error.0.code, "RESOURCE_NOT_READY");
 }
 
+/// The file keeps the image as it was imported: what is done to it is a filter with the painters' numbers.
+#[test]
+fn an_adjusted_image_has_a_filter_wherever_it_is() {
+    let adjust = json!({"exposure":-1,"saturation":-1});
+    let image = json!({"assetId":"a1","fit":"cover","adjust":adjust,"radius":4});
+    let crop = json!({"x":0,"y":0,"width":0.5,"height":1});
+    let paint = |more: Value| {
+        let mut paint = json!({"type":"image","assetId":"a1","adjust":adjust});
+        let more = more.as_object().unwrap().clone();
+        paint.as_object_mut().unwrap().extend(more);
+        painted(paint, json!({}))
+    };
+    let scene = json!({"provenance":{"viewport":{"width":60,"height":30}},"fonts":[],"assets":[],
+        "nodes":[node("a", None, "image", [0.0, 0.0, 9.0, 9.0], image)]});
+    for markup in [
+        scene_to_svg(&scene, &images(), false).unwrap().markup,
+        paint(json!({})),
+        paint(json!({"fit":"tile"})),
+        paint(json!({"crop":crop})),
+    ] {
+        let doc = roxmltree::Document::parse(&markup).unwrap();
+        let images = named(&doc, "image");
+        assert_eq!(images.len(), 1);
+        let id = named(&doc, "filter")[0].attribute("id").unwrap();
+        assert_eq!(images[0].attribute("filter"), Some(&*format!("url(#{id})")));
+        for channel in ["feFuncR", "feFuncG", "feFuncB"] {
+            let table = named(&doc, channel)[0].attribute("tableValues").unwrap();
+            let table: Vec<f64> = table.split(' ').map(|v| v.parse().unwrap()).collect();
+            // Half as bright, and half a step of 255 more.
+            assert_eq!((table.len(), table[0], table[32]), (33, 0.00196, 0.50196));
+        }
+        let matrix = named(&doc, "feColorMatrix")[0].attribute("values").unwrap();
+        let gray = "0.2126 0.7152 0.0722 0 0";
+        assert_eq!(matrix, format!("{gray} {gray} {gray} 0 0 0 1 0"));
+    }
+    assert!(!painted(json!({"type":"image","assetId":"a1"}), json!({})).contains("filter"));
+}
+
 /// A color has its opacity in its alpha; the pixels of an image need a group.
 #[test]
 fn an_image_paint_fades_in_its_pattern() {
