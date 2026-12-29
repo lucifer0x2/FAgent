@@ -219,16 +219,23 @@ export interface GradientMarkup {
   stops: [number, string][];
 }
 
+/** How large a unit of the view box is in the box of its node; 1 where it is that box itself, which may have no
+ * height, as that of a line with a stroke. */
+export const unitOf = ({ width, height }: Bounds, [, , across, down]: SceneVector["viewBox"]) =>
+  width === across && height === down ? 1 : Math.min(width / across, height / down);
+
 /**
  * The gradient of a node's box, in the view box units its paths are drawn in: the inverse of
  * the placement (contained, centered). Nothing for a box without an area, which shows no path.
  */
 export function gradientMarkup(
   paint: Gradient,
-  { width, height }: Bounds,
-  [left, top, across, down]: SceneVector["viewBox"],
+  bounds: Bounds,
+  viewBox: SceneVector["viewBox"],
 ): GradientMarkup | undefined {
-  const scale = Math.min(width / across, height / down);
+  const { width, height } = bounds;
+  const [left, top, across, down] = viewBox;
+  const scale = unitOf(bounds, viewBox);
   if (!(scale > 0) || !Number.isFinite(scale)) return;
   const x = (at: number) => (at - (width - across * scale) / 2) / scale + left;
   const y = (at: number) => (at - (height - down * scale) / 2) / scale + top;

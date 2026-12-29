@@ -8,7 +8,7 @@ import { adjustUrl } from "./adjust.ts";
 import { MISSING, type FindImage } from "./fillStyle.ts";
 import { isMade } from "./made.ts";
 import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPicture.ts";
-import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
+import { gradientMarkup, unitOf, type FillServer } from "./vectorPaint.ts";
 
 export interface Markup {
   tag:
@@ -27,7 +27,7 @@ const marks = (stops: Stops): Markup[] =>
     attributes: { offset, "stop-color": color },
   }));
 
-/** Nothing for a box without an area, which shows no path. */
+/** Nothing for a vector without an area, which shows no path. */
 export function serverMarkup(
   { id, paint }: FillServer,
   bounds: Bounds,
@@ -36,7 +36,7 @@ export function serverMarkup(
 ): Markup | undefined {
   const { width, height } = bounds;
   const [left, top, across, down] = viewBox;
-  const scale = Math.min(width / across, height / down);
+  const scale = unitOf(bounds, viewBox);
   if (!(scale > 0) || !Number.isFinite(scale)) return;
   const [x, y] = [(width - across * scale) / 2, (height - down * scale) / 2];
   const units = `translate(${left} ${top}) scale(${1 / scale}) translate(${-x} ${-y})`;
@@ -68,8 +68,9 @@ export function serverMarkup(
     },
     children: [content],
   });
-  // Paths may reach out of the box, and a pattern repeats.
-  const around = { x: -width, y: -height, width: 3 * width, height: 3 * height };
+  // Paths and strokes may reach out of the box, and a pattern repeats.
+  const [aside, above] = [width || height, height || width];
+  const around = { x: -aside, y: -above, width: width + 2 * aside, height: height + 2 * above };
 
   if (paint.type === "image") return imageServer(paint, box, around, image, pattern);
   if (isMade(paint)) {

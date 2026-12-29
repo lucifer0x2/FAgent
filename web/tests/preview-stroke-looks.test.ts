@@ -6,7 +6,9 @@ import type { Scene, SceneNode, SceneVector } from "../../renderer/types.ts";
 import { dressedNodes } from "../src/preview/dressed.ts";
 import { filterMarkup } from "../src/preview/shadowFilter.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
+import { ringsBox } from "../src/preview/strokeRing.ts";
 import { fillServers, vectorDeclarations } from "../src/preview/vectorPaint.ts";
+import { serverMarkup } from "../src/preview/vectorServer.ts";
 
 const none = () => undefined;
 const node = (patch: Partial<SceneNode>) =>
@@ -91,4 +93,45 @@ test("a shadow of a vector that blends is an element of its own, over all fills 
     { display: "inline", filter: 'url("#oc-shadow-0-1")', "mix-blend-mode": "normal" },
   ]);
   assert.equal(look.copies[0].fill, "#000");
+});
+
+test("a painted stroke is there on a box without a height", () => {
+  const line = node({ bounds: { x: 0, y: 0, width: 100, height: 0 } });
+  assert.deepEqual(ringsBox(line), { width: 100, height: 1 });
+  const box: [number, number, number, number] = [0, 0, 100, 0];
+  for (const type of ["linear", "conic"]) {
+    const paint = { type, angle: 90, center: [0.5, 0.5], stops: sweep.stops } as never;
+    const markup = serverMarkup({ id: "s", paint }, line.bounds, box, none);
+    assert.ok(markup && !JSON.stringify(markup).includes("null"), JSON.stringify(markup));
+    if (type === "conic") assert.ok(Number(markup.attributes.height) > 0);
+  }
+  // A vector that has none shows no path.
+  assert.equal(serverMarkup({ id: "s", paint: sweep }, line.bounds, [0, 0, 24, 24], none), undefined);
+});
+
+/** The last rule for `key` of the element `at` while a node is hovered and pressed. */
+const pressed = (css: string, at: string, key: string) => {
+  const rules = css.split("\n").filter((rule) => /:hover|:active/.test(rule) && rule.includes(`${at}{`));
+  const values = rules.flatMap((rule) => rule.match(new RegExp(`[{;]${key}:([^;}]*) !important`))?.[1] ?? []);
+  return values.at(-1);
+};
+
+test("a property of the pressed state replaces that of the hovered one as a whole", () => {
+  const plain = { color: ["#ccc", "#ccc", "#ccc", "#ccc"], width: [2, 2, 2, 2], align: "inside" } as const;
+  const painted = { ...plain, paint: sweep } as unknown as SceneNode["stroke"];
+  const css = (rest: Partial<SceneNode>, hover: Partial<SceneNode>, press: Partial<SceneNode>) =>
+    stateStyles(scene(node(rest)), { hover: scene(node(hover)), pressed: scene(node(press)) }, none).css;
+  const green = { ...plain, color: ["#0f0", "#0f0", "#0f0", "#0f0"] } as unknown as SceneNode["stroke"];
+  const stroke = css({ stroke: plain as never }, { stroke: painted }, { stroke: green });
+  assert.equal(pressed(stroke, ">.oc-rings-0>.oc-ring-0", "display"), "none");
+  assert.equal(pressed(stroke, ">.oc-stroke-0", "display"), "block");
+  const fills = css({}, { extraFills: [{ type: "solid", color: "#f00", blendMode: "multiply" }], fill: "#1118" }, { fill: "#0f0" });
+  assert.equal(pressed(fills, ">.oc-box>.oc-layer-0", "display"), "none");
+  const low = { ...shadow, showBehind: true };
+  const cast = css({}, { shadow: [low] }, { shadow: [shadow] });
+  assert.equal(pressed(cast, ">.oc-below-0", "display"), "none");
+  // What it does not set stays that of the hovered one, as one state is not the whole look.
+  const other = css({}, { fill: "#f00", shadow: [low] }, { opacity: 0.5 });
+  assert.equal(pressed(other, ">.oc-box", "background-color"), "#f00");
+  assert.ok(!/:active>/.test(other), other);
 });

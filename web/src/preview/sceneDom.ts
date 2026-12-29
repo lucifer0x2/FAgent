@@ -38,7 +38,7 @@ import { serverMarkup } from "./vectorServer";
 import type { FindImage } from "./fillStyle";
 import { areaOf, backdropReach, childrenOf, runsOf } from "./masks";
 import { maskElement, type MaskSource } from "./maskContent";
-import { ringDeclarations, ringMarkup, type Ring } from "./strokeRing";
+import { ringDeclarations, ringMarkup, ringsBox, type Ring } from "./strokeRing";
 import { dressedNodes, type Dressed } from "./dressed";
 import { pictureDeclarations } from "./made";
 import { copyDeclarations } from "./turns";
@@ -112,7 +112,7 @@ function ringsElement(
   const markup = paints.map((server) => serverMarkup(server, node.bounds, [0, 0, width, height], image));
   const svg = draw({
     tag: "svg",
-    attributes: { class: `oc-rings oc-rings-${k}`, width, height },
+    attributes: { class: `oc-rings oc-rings-${k}`, ...ringsBox(node) },
     children: markup.flatMap((one) => one ?? []),
   });
   const shown = ringDeclarations(node, k, painted);
