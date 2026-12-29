@@ -232,6 +232,23 @@ fn masks() -> Vec<(&'static str, Vec<Value>)> {
         [20.0, 40.0, 60.0, 70.0],
         json!({"fill":"#ff8040","radius":20}),
     ));
+    // White that leaves the black as it is, and a color that does not.
+    let mut blending = vec![node(
+        "mask",
+        Some("frame"),
+        "frame",
+        place,
+        json!({"fill":"#000000"}),
+    )];
+    for (id, y, mode) in [("multiply", 20.0, "multiply"), ("screen", 60.0, "screen")] {
+        blending.push(node(
+            id,
+            Some("mask"),
+            "rectangle",
+            [30.0, y, 90.0, 24.0],
+            json!({"fill":"#ffffff","opacity":if mode == "screen" { 0.6 } else { 1.0 },"blendMode":mode}),
+        ));
+    }
     vec![
         one(
             "round",
@@ -284,6 +301,7 @@ fn masks() -> Vec<(&'static str, Vec<Value>)> {
         ),
         ("text", vec![letters]),
         ("group", group),
+        ("blending", blending),
     ]
 }
 

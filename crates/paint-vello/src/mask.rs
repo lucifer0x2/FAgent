@@ -104,7 +104,11 @@ impl Masks {
     /// Whether the colors of node `i`, which is `n`, are to be read as [`bright`] ones, because it
     /// masks by its luminance.
     pub fn is_bright(&self, i: usize, n: &SceneNode) -> bool {
-        n.is_mask == Some(MaskKind::Luminance) && self.runs.contains_key(&i) && is_alone(n)
+        n.is_mask == Some(MaskKind::Luminance)
+            && self.runs.contains_key(&i)
+            && is_alone(n)
+            // Its picture is made of it as it is: what is in it may blend with that.
+            && !self.needs_picture(i)
     }
 
     /// Whether mask `i`, which is `n`, does what a clip along its outline does: it is one box that hides
