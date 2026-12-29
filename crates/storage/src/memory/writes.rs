@@ -120,6 +120,7 @@ impl Memory {
                     if let Some(identity) = identity {
                         let tag = Tag::failed_with(identity, error.clone());
                         inner.tags.insert(&inner.engine, project_id.into(), tag);
+                        self.refused(identity, error.clone());
                     }
                     return Err(error);
                 }

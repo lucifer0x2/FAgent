@@ -1,10 +1,14 @@
 //! What a load leaves for later, on a thread of its own, so that whoever waits for the project
 //! has it at once: the facts its first batch needs, and the full validation where the host
 //! wants it. That one takes several times the memory of the project, so only one runs at a
-//! time, and it ends early when its project moves on or leaves memory.
+//! time, and it ends early when its project moves on or leaves memory. A project that node memory
+//! refuses to load never gets that far: where the host wants the validation, the refusal is told
+//! in its place.
+use super::identity::Tag;
 use super::{Inner, Memory};
-use crate::StorageError;
+use crate::{SnapshotCacheIdentity, StorageError};
 use fagent_node_memory::{HotProject, LoadId};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
@@ -19,15 +23,15 @@ pub struct Finding {
     pub error: StorageError,
 }
 
-/// Told on the thread of the validation.
+/// Told on a thread of its own or that of the validation.
 pub type FindingListener = Arc<dyn Fn(&Finding) + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Checks {
     /// Held by the validation that runs.
     turn: Mutex<()>,
-    /// By project, with the load it is about.
-    found: Mutex<HashMap<String, (LoadId, Finding)>>,
+    /// By project, with the load it is about; without one, node memory refused the project.
+    found: Mutex<HashMap<String, (Option<LoadId>, Finding)>>,
     listener: Mutex<Option<FindingListener>>,
 }
 
@@ -36,11 +40,27 @@ impl Checks {
     pub(super) fn forget(&self, project: &str) {
         lock(&self.found).remove(project);
     }
+
+    fn tell(&self, finding: &Finding) {
+        let listener = lock(&self.listener).clone();
+        if let Some(tell) = listener {
+            tell(finding);
+        }
+    }
+
+    /// The log gets IDs and codes only: the message can hold content of the project, and so can
+    /// a node ID that nothing has checked.
+    fn tell_refused(&self, refused: &Finding) {
+        let (project, code) = (&refused.project_id, &refused.error.code);
+        let event = json!({"event":"node_memory_refused","project":project,"code":code});
+        eprintln!("{event}");
+        self.tell(refused);
+    }
 }
 
 impl Memory {
     /// Whether every load from now on is validated in full. Turning it on also validates the
-    /// projects in memory: they have been loaded without.
+    /// projects in memory, which have been loaded without, and tells of those that were refused.
     pub fn set_validate_on_load(&self, on: bool) {
         let engine = &self.inner.engine;
         let was = engine.validates_on_load();
@@ -55,11 +75,21 @@ impl Memory {
                 Some((project.project_id, load))
             })
             .collect();
-        if loads.is_empty() {
+        let refused: Vec<_> = {
+            let found = lock(&self.inner.checks.found);
+            let refused = found.iter().filter(|(_, (load, _))| load.is_none());
+            refused.map(|(project, _)| project.clone()).collect()
+        };
+        let refused = refused.iter().filter_map(|project| self.finding(project));
+        let refused: Vec<_> = refused.collect();
+        if loads.is_empty() && refused.is_empty() {
             return;
         }
         let later = Later::of(self);
         spawn(move || {
+            for finding in &refused {
+                later.checks.tell_refused(finding);
+            }
             for (project, load) in loads {
                 later.validate(&project, load);
             }
@@ -71,13 +101,42 @@ impl Memory {
         *lock(&self.inner.checks.listener) = Some(listener);
     }
 
-    /// What the validation of the project in memory found, while it is at that revision.
+    /// What the validation of the project in memory found, while it is at that revision, or why
+    /// memory does not take the project.
     pub fn finding(&self, project: &str) -> Option<Finding> {
         let engine = &self.inner.engine;
         let (load, finding) = lock(&self.inner.checks.found).get(project).cloned()?;
-        let current = engine.resident(project) == Some(load)
-            && engine.published_revision(project) == Some(finding.revision);
+        let revision = finding.revision;
+        let is_refused = |tag: &Tag| tag.failed && tag.revision == revision;
+        let current = match load {
+            Some(load) => {
+                engine.resident(project) == Some(load)
+                    && engine.published_revision(project) == Some(revision)
+            }
+            None => {
+                engine.validates_on_load()
+                    && self.inner.tags.lock().get(project).is_some_and(is_refused)
+            }
+        };
         current.then_some(finding)
+    }
+
+    /// Node memory refused a project, which was just tagged so: later reads and batches do not
+    /// try it again. No validation gets to see the worst damage there is, so this is its finding.
+    pub(super) fn refused(&self, identity: &SnapshotCacheIdentity, error: StorageError) {
+        let finding = Finding {
+            project_id: identity.project_id.clone(),
+            revision: identity.revision,
+            error,
+        };
+        let checks = self.inner.checks.clone();
+        // Also where nobody wants to hear of it yet.
+        let kept = (None, finding.clone());
+        lock(&checks.found).insert(finding.project_id.clone(), kept);
+        if self.inner.engine.validates_on_load() {
+            // A batch holds the lock of its database here.
+            spawn(move || checks.tell_refused(&finding));
+        }
     }
 
     /// Starts what is left to do for a project that was just loaded.
@@ -146,12 +205,9 @@ impl Later {
             revision: checked.revision,
             error,
         };
-        found.insert(id.to_owned(), (load, finding.clone()));
+        found.insert(id.to_owned(), (Some(load), finding.clone()));
         drop(found);
-        let listener = lock(&self.checks.listener).clone();
-        if let Some(tell) = listener {
-            tell(&finding);
-        }
+        self.checks.tell(&finding);
     }
 }
 

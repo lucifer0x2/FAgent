@@ -202,9 +202,10 @@ impl Memory {
             }
             // Another read loaded it meanwhile and tags it.
             Err(e) if e.code == "PROJECT_EXISTS" => return,
-            Err(_) => {
+            Err(error) => {
                 bump(&counters.read_errors);
-                Tag::failed(&identity)
+                tags.insert(engine, id, Tag::failed(&identity));
+                return self.refused(&identity, error);
             }
         };
         tags.insert(engine, id, tag);

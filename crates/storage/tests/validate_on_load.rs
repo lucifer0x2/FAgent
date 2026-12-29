@@ -21,6 +21,16 @@ fn commit(storage: &Storage, project: &str, key: &str, ops: Value) -> Result<Bat
 
 /// A SQLite project whose node `broken` got properties no batch could write.
 fn damaged() -> (tempfile::TempDir, Storage, String) {
+    let props = r#"{"width":"a secret name","height":10}"#;
+    damaged_by(&format!("props_json='{props}'"))
+}
+
+/// The same with a parent that takes no children: node memory does not load that.
+fn refused() -> (tempfile::TempDir, Storage, String) {
+    damaged_by("parent_id='sound'")
+}
+
+fn damaged_by(change: &str) -> (tempfile::TempDir, Storage, String) {
     let temp = tempfile::tempdir().unwrap();
     let storage: Storage = Store::open(temp.path()).unwrap().into();
     let project = storage.create_project("damaged", "Damaged").unwrap();
@@ -41,9 +51,8 @@ fn damaged() -> (tempfile::TempDir, Storage, String) {
     commit(&storage, &id, "seed", ops).unwrap();
     drop(storage);
     let db = rusqlite::Connection::open(temp.path().join("damaged/db.sql")).unwrap();
-    let props = r#"{"width":"a secret name","height":10}"#;
-    let set = "UPDATE nodes SET props_json=?1 WHERE id='broken'";
-    assert_eq!(db.execute(set, [props]).unwrap(), 1);
+    let set = format!("UPDATE nodes SET {change} WHERE id='broken'");
+    assert_eq!(db.execute(&set, []).unwrap(), 1);
     drop(db);
     let storage = Store::open(temp.path()).unwrap().into();
     (temp, storage, id)
@@ -117,6 +126,49 @@ fn what_it_found_changes_no_batch_and_ends_with_the_revision() {
     assert!(storage.finding(&id).is_some());
     commit(&storage, &id, "beside", sound).unwrap();
     assert!(storage.finding(&id).is_none(), "it was about revision 1");
+}
+
+/// The worst damage leaves nothing to validate.
+#[test]
+fn a_project_that_memory_refuses_is_a_finding_too_and_is_told_once() {
+    let (_temp, storage, id) = refused();
+    let told = listen(&storage);
+    let quiet = |why: &str| {
+        let more = told.recv_timeout(Duration::from_millis(200));
+        assert!(more.is_err(), "{why}");
+    };
+    let (view, _) = storage.latest_view(&id).unwrap();
+    assert!(view.node("broken").is_some(), "it can be looked at");
+    assert_eq!(storage.memory_stats().memory.load_failures, 1);
+    quiet("nobody wants to know");
+    assert!(storage.finding(&id).is_none());
+
+    // It was refused before the switch was on.
+    storage.set_validate_on_load(true);
+    is_the_damage(&told.recv_timeout(PATIENCE).unwrap(), &id, 1);
+    is_the_damage(&storage.finding(&id).unwrap(), &id, 1);
+    // The first batch tries once more, to say why it fails. After it nobody does.
+    let sound = json!([{"op":"update_node","id":"sound","props":{"name":"S"}}]);
+    commit(&storage, &id, "beside", sound.clone()).unwrap_err();
+    is_the_damage(&told.recv_timeout(PATIENCE).unwrap(), &id, 1);
+    commit(&storage, &id, "again", sound.clone()).unwrap_err();
+    storage.latest_view(&id).unwrap();
+    assert_eq!(storage.memory_stats().memory.load_failures, 2);
+    quiet("there was no other try");
+    is_the_damage(&storage.finding(&id).unwrap(), &id, 1);
+
+    // The next try is told by itself, whoever makes it.
+    storage.unload_project(&id);
+    assert!(storage.finding(&id).is_none());
+    storage.latest_view(&id).unwrap();
+    is_the_damage(&told.recv_timeout(PATIENCE).unwrap(), &id, 1);
+    storage.unload_project(&id);
+    commit(&storage, &id, "first", sound).unwrap_err();
+    is_the_damage(&told.recv_timeout(PATIENCE).unwrap(), &id, 1);
+    storage.latest_view(&id).unwrap();
+    quiet("the batch was the try");
+    storage.set_validate_on_load(false);
+    assert!(storage.finding(&id).is_none());
 }
 
 #[test]
