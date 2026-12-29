@@ -69,25 +69,15 @@ to whole CSS pixels (`crates/text/src/metrics.rs`, `measure.rs`). Draw a baselin
 - Check the rule against real Chrome at 1x, 2x and 3x, for several sizes, line heights and at least two fonts.
 - Keep it in commits of its own: it changes how existing designs are exported at 2x, and the user may want it apart.
 
-### E. Measurement and review
-
-Files: a new folder in `spikes/`. An independent check, made without looking at the solutions.
-
-1. A synthetic fixture of three screens in the bundled font, with a hand-written HTML version that follows `get_design_context`, and one command that compares the
-   HTML in Chrome with the export at 1x and 2x: SSIM, share of pixels off by more than 25/255, and the offset of each text.
-2. A scripted design session that counts calls and characters of requests and results, as far as no model is needed.
-3. The numbers of `main` first; the same command on the finished branch later, together with a review of its diff.
-
 ## Acceptance
 
 - [ ] Each part works by its own tests; behaviour that is not named above is unchanged.
-- [ ] At 1x the PNG export of the fixture is identical to that of `main`.
-- [ ] At 2x the texts of the fixture sit within half a device pixel of Chrome's.
-- [ ] The scripted session needs fewer calls than on `main`.
+- [ ] At 1x PNG exports are identical to those of `main`; at 2x a baseline sits where Chrome puts it.
 - [ ] No cap of the guides was raised.
 - [ ] `cargo fmt`, clippy with `-D warnings`, and the tests of the changed crates pass, or fail on `main` in the same way.
 - [ ] `scripts/check-public-content.sh` passes.
 
 ## Not in this task
 
-Bundling another font, shortening the guides further, and running the benchmark again, which needs three to five runs per tool under equal conditions.
+Bundling another font, shortening the guides further, and measuring: the user runs the benchmark again personally (2026-12-29). A sound one needs
+three to five runs per tool under equal conditions.
