@@ -53,6 +53,9 @@ fn hides(n: &SceneNode) -> bool {
         Parsed::split(fill, &colors).0.is_opaque()
     };
     n.opacity >= 1.0
+        // Either may leave less of it, along its edges at least.
+        && n.mask.is_none()
+        && n.layer_effect().is_none()
         && n.fills()
             .any(|(fill, mode)| mode.is_normal() && opaque(fill))
 }

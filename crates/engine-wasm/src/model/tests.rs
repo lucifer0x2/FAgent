@@ -272,6 +272,12 @@ fn on_a_card(props: Value, at: [(u16, u16); 3]) -> [[u8; 4]; 3] {
         backdrop: Backdrop::Card,
         ..View::default()
     };
+    crate::make_pictures(
+        &mut model,
+        &view,
+        &mut fagent_paint_vello::CpuShelf,
+        &mut || true,
+    );
     let mut ctx = vello_cpu::RenderContext::new(280, 180);
     draw(&mut ctx, &mut model, &view);
     let mut pixmap = Pixmap::new(280, 180);
@@ -300,6 +306,28 @@ fn a_card_follows_the_frame_radius_and_is_white_only_under_a_see_through_fill() 
     assert_eq!(middle, [255; 4]);
     let [corner, ..] = on_a_card(frame("#112233", 0), at);
     assert_eq!(corner, [0x11, 0x22, 0x33, 255]);
+}
+
+/// The board is not seen through what a mask or an effect leaves of an opaque frame.
+#[test]
+fn a_card_is_white_under_a_frame_that_fades() {
+    let with = |key: &str, value: Value| {
+        let mut frame = json!({"width":200,"height":100,"clip":true,"fill":"#112233"});
+        frame[key] = value;
+        frame
+    };
+    // The left edge of the frame, its middle and its right edge.
+    let at = [(41, 90), (140, 90), (238, 90)];
+    let fade = json!({"type":"linear","angle":90,"stops":[[0,"#000"],[0.5,"#000"],[1,"#0000"]]});
+    let [_, middle, right] = on_a_card(with("mask", fade), at);
+    assert_eq!(middle, [0x11, 0x22, 0x33, 255]);
+    assert!(right[3] == 255 && right[0] > 240, "{right:?}");
+    let soft = json!([{"type":"blur","radius":6}]);
+    let [left, middle, right] = on_a_card(with("effects", soft), at);
+    assert_eq!(middle, [0x11, 0x22, 0x33, 255]);
+    for edge in [left, right] {
+        assert!(edge[3] == 255 && edge[0] > 0x60, "{edge:?}");
+    }
 }
 
 fn hit(model: &Model, x: f64, y: f64, revision: u64) -> Option<(String, String)> {
