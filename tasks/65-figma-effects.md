@@ -183,7 +183,7 @@ Preview and SVG `mix-blend-mode`, with `isolation: isolate` on the root and on g
   space; `direct` keeps layers inside it. Hit tests go back through the turns; `NodeBounds` and the web inspector get `quad` when turned,
   and outlines are drawn along it. An animation's `rotate` adds to it. CSS `rotate`, `scale`; SVG `transform`.
 - **`cornerSmoothing`** 0..1 (13), a number or number token, boxes: Figma's curve (0.6 is its iOS preset) in `geometry.rs`, for fill, clip, ring, dashes, placeholder and shadows alike.
-  A corner uses `radius × (1 + smoothing)` of its edges, less where an edge is too short; `cull::Shape` follows. Such shadows use the filter. States may set it.
+  A corner uses `radius × (1 + smoothing)` of its edges, less where an edge is too short; `cull::Shape` follows. Their shadows use the filter but where part 9 says otherwise. States may set it.
   CSS `corner-shape: superellipse(…)`, fitted and measured, where a browser has it, else plain corners; SVG path.
 - **`repeat`** (32) on a frame or group: `{type:"linear", count: 2..100, offset:[x,y]}` or `{type:"radial", count, center?, angle?}`. The subtree is
   painted again under another transform; copies are no nodes, take no space and are not hit.
@@ -361,3 +361,31 @@ style, state and override. `Gradient::run` in `layout` has the geometry for Vell
 - **Bytes.** Engine WASM (brotli q11) 1,376,264 → 1,383,422 B, + 7.2 KB; raw 6,160,017 → 6,157,818 B. A derived reader of the enum of paints cost another 8 KB, so
   `model/paint/written.rs` reads all kinds as one record; a new kind adds its keys there. `effects.md` 740 → 1,706 B,
   `props.md` + 36 B; `capabilities` only points to `effects.md` for paints now and is 25 B smaller, 6,868 of 7,000.
+
+### P13 Corner smoothing (2026-12-29)
+
+`cornerSmoothing` 0..1 or a number token on frames, groups, rectangles, images and instances, at rest, in states and
+overrides. The scene has it only when it is above 0 and a corner has a radius, so designs without it, or with 0, keep their
+bytes and `sourceSceneKey`.
+
+- **One curve**: `fagent_vector::Corners`, used by `paint-vello`, the SVG export and the desktop app's outlines. It gives the
+  numbers of Figma's own export for a radius of 24 at 60 %. The tangent is continuous everywhere, the curvature only at the
+  edges: at the arc Figma's curve bends 1.3 to 1.6 times as much as the arc.
+- **Short edges**: the edge with the least room decides for its two corners first; what one of them cannot use, the other gets.
+- **Outlines at a distance** (rings, dashes, spread) keep the angles and the easing, with the radius changed by the distance. At
+  a tenth of the radius they are 0.0002 of it from a true offset at 0.6 and 0.0007 at 1; at a whole radius outside 0.003 and
+  0.012, at 0.95 of it inside 0.01 and 0.025.
+- **Shadows** go through the filter in exports, in the web viewer and in layered drawing. Two exceptions, against part 5: below
+  50 %, where round boxes are computed as well, and in the desktop board's plans, smoothed corners count as round ones and what
+  that is off by counts against the 4 of 255 that a computed blur may be off. Without it every card with a soft shadow would
+  need its filter: 1,000 of them take 5 ms to record instead of 2, and 30 ms more on the GPU.
+- **Speed**, 1,000 boxes on a 4K board, recorded by `vello_gpu`: fills 1.3 ms round and 1.9 smoothed, with a stroke 3.9 and 5.8,
+  with a soft shadow 1.5 and 2.1; the GPU takes as long. A smoothed box is strips as a whole, a round one a rectangle where it
+  is straight. Round boxes take as long as before and are the same to the bit.
+- **Preview**: `corner-shape: superellipse(k)` with a radius × (1 + s²/3 + 2s⁶/3), and `k` so that the diagonal agrees. In
+  Chromium at a radius of 24 the outline is 0.15 px off at 0.6 and 0.08 px at 1. The inner edge of a border and a shadow's
+  spread are made by the browser with the same `k`: for a 6 px border 0.4 and 1.2 px off, for 8 px of spread 0.4 and 1.7.
+- **Placeholder** of a missing image: in the smoothed shape. Without smoothing it stays a square box, as before.
+- **Bytes**: a key costs 20 B per kind in `capabilities`. Phrases that repeat other documents were taken out there and in
+  `props.md`, and the note on Chromium is in `effects.md`: 6,925 of 7,000, workflow 87,026 of 87,048. The next key needs the
+  scopes of wave 2 first. Engine WASM (brotli q11) 1,383,422 → 1,384,467 B, + 1.0 KB; raw + 8.4 KB.

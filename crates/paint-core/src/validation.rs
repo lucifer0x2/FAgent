@@ -131,7 +131,8 @@ fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
     let boxed = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent")
         || n.stroke.is_some()
         || !n.shadow.is_empty()
-        || n.radius.each().iter().any(|r| *r != 0.0);
+        || n.radius.each().iter().any(|r| *r != 0.0)
+        || n.corner_smoothing != 0.0;
     let parts: Vec<&str> = v.parts.iter().map(|part| part.d.as_str()).collect();
     if boxed || v.check().is_err() || scan_node(&parts).is_err() {
         return Err(RenderError::scene("Invalid vector"));
@@ -149,6 +150,7 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         || !(0.0..=1.0).contains(&n.opacity)
         || !n.radius.valid_shape()
         || n.radius.each().iter().any(|r| !positive(*r))
+        || !(0.0..=1.0).contains(&n.corner_smoothing)
         || ![
             "page",
             "frame",

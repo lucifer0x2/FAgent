@@ -499,7 +499,7 @@ fn a_gradient_that_refers_to_its_own_style_is_named_and_not_followed() {
 #[test]
 fn a_rounded_number_copies_the_authored_one() {
     let props = json!({"x":33.3333,"y":16,"opacity":0.33333,"radius":[8,0.125],
-        "crop":{"x":0.12345,"y":0,"width":0.5,"height":1},"assetId":"logo"});
+        "cornerSmoothing":0.6,"crop":{"x":0.12345,"y":0,"width":0.5,"height":1},"assetId":"logo"});
     let document = fixture::document(json!({
         "nodes":[node("n", None, "image", props)],
         "tokens":[{"id":"t","name":"Third","type":"number","value":0.3333}]
@@ -516,6 +516,7 @@ fn a_rounded_number_copies_the_authored_one() {
         ("Position", "33.33, 16 px", "33.3333, 16 px"),
         ("Opacity", "33.33%", "33.333%"),
         ("Corner radius", "8, 0.13 px", "8, 0.125 px"),
+        ("Corner smoothing", "60%", "60%"),
         ("Crop", "12.35%, 0%, 50%, 100%", "12.345%, 0%, 50%, 100%"),
     ] {
         assert!(shown.contains(&row), "{row:?} in {shown:?}");

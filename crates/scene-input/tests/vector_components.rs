@@ -132,6 +132,7 @@ fn keys_a_vector_does_not_take_fail_on_the_instance_by_name() {
         ("theme", json!("night")),
         ("clip", json!(true)),
         ("radius", json!(4)),
+        ("cornerSmoothing", json!(0.6)),
         ("shadow", json!([])),
     ];
     let left: Vec<&str> = INSTANCE_KEYS

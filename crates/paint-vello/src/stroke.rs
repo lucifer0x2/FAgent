@@ -4,7 +4,7 @@
 //! then `extraStrokes`) are each placed at the node edge by their own align and painted
 //! in order, bottom first.
 use crate::color;
-use crate::geometry::{self, Radii};
+use crate::geometry::{self, Corners};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use fagent_layout::{SceneNode, SceneStroke};
@@ -14,8 +14,8 @@ use vello_common::peniko::Color;
 pub(crate) struct Edges {
     pub outer: Rect,
     pub inner: Rect,
-    pub outer_r: Radii,
-    pub inner_r: Radii,
+    pub outer_r: Corners,
+    pub inner_r: Corners,
     /// Per corner [horizontal width, vertical width].
     pub k: [[f64; 2]; 4],
 }
@@ -72,8 +72,9 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
     let [t, r, b, l] = width.map(f64::from);
     let f = align_factor(align);
     let k = [[l, t], [r, t], [r, b], [l, b]];
-    let radii = geometry::corners(n);
-    let outer_r: Radii = std::array::from_fn(|i| {
+    let corners = geometry::corners(n);
+    let radii = corners.radii();
+    let outer_r = std::array::from_fn(|i| {
         if radii[i][0] > 0.0 {
             [radii[i][0] + k[i][0] * f, radii[i][1] + k[i][1] * f]
         } else {
@@ -90,8 +91,8 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
     Some(Edges {
         outer,
         inner,
-        outer_r,
-        inner_r,
+        outer_r: corners.with_radii(outer_r),
+        inner_r: corners.with_radii(inner_r),
         k,
     })
 }
@@ -101,7 +102,7 @@ fn edges_for(n: &SceneNode, width: [f32; 4], align: &str) -> Option<Edges> {
 /// its antialiased coverage exactly, whereas even-odd turns two half-covered pixels
 /// into a full one (a hairline on sides that must stay unpainted).
 pub(crate) fn ring_path(e: &Edges) -> BezPath {
-    let mut p = BezPath::with_capacity(2 * geometry::ROUNDED);
+    let mut p = BezPath::with_capacity(2 * e.outer_r.elements());
     geometry::append(&mut p, e.outer, e.outer_r);
     if e.inner.width() > 0.0 && e.inner.height() > 0.0 {
         // Overlapping inner ellipses are reduced again here; tiny-skia keeps them
@@ -184,7 +185,7 @@ fn wedges(e: &Edges) -> [[[f64; 2]; 4]; 4] {
     let mut inner = corners(e.inner);
     for i in 0..4 {
         let [h, v] = e.k[i];
-        let [rx, ry] = e.inner_r[i];
+        let [rx, ry] = e.inner_r.radii()[i];
         let t = if rx > 0.0 && ry > 0.0 && h + v > 0.0 {
             1.0 / (h / rx + v / ry)
         } else {
@@ -233,7 +234,8 @@ fn sides<P: Painter>(
     for n in order {
         let shift = |pt: [f64; 2], m: usize, corner: usize, out: f64| {
             let same = s.width[m] == 0.0 || s.color[m] == s.color[n];
-            let square = e.outer_r[corner][0] == 0.0 || e.outer_r[corner][1] == 0.0;
+            let [rx, ry] = e.outer_r.radii()[corner];
+            let square = rx == 0.0 || ry == 0.0;
             let s = if same || (square && rank[m] > rank[n]) {
                 d
             } else {

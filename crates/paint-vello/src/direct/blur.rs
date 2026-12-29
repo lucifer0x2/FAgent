@@ -48,10 +48,8 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
         return None;
     }
     let bounds = geometry::rect(&n.bounds);
-    let radius = geometry::corners(n)
-        .iter()
-        .flatten()
-        .fold(0.0, |m, &v| v.max(m));
+    let corners = geometry::corners(n);
+    let radius = corners.largest();
     let moved = bounds + Vec2::new(f64::from(s.x), f64::from(s.y));
     let spread = f64::from(s.spread) * if s.inset { -1.0 } else { 1.0 };
     let core = moved.inflate(spread, spread);
@@ -64,6 +62,9 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
         (radius + spread).max(0.0) * scale,
         sigma * scale,
     );
+    // What is computed has round corners.
+    let sliver = 255.0 * corners.from_round_blurred(sigma);
+    let (most, far) = ((most + sliver).min(255.0), (far + sliver / 3.0).min(255.0));
     let area = shadow::area(n, s);
     Some(Blur {
         node,
@@ -116,7 +117,8 @@ pub(super) fn choose(
         let padding = stroke::inside_edges(n).map_or(geometry::corners(n), |e| e.inner_r);
         let even = |inset: bool| {
             let radius = if inset { padding } else { geometry::corners(n) };
-            !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_even(radius)
+            let round = band.filters || shadow::is_as_round(radius, band.scale);
+            !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_even(radius) && round
         };
         if !even(false) || !even(true) {
             computed[i] = false;

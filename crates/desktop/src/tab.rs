@@ -44,6 +44,8 @@ pub struct Shape {
     pub rect: [f64; 4],
     /// Corner radii, clockwise from the top left.
     pub radii: [f64; 4],
+    /// `cornerSmoothing`.
+    pub smoothing: f64,
 }
 
 pub struct Tab {
@@ -405,6 +407,7 @@ impl Tab {
                     height,
                 ],
                 radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
+                smoothing: node.corner_smoothing.into(),
             })
         })
     }
@@ -421,11 +424,12 @@ impl Tab {
     /// Where a root frame is as long as it is not computed.
     pub fn empty_shape(&self, at: &Placement) -> Shape {
         let node = self.document().and_then(|document| document.node(&at.id));
-        let radius = node.and_then(|node| node.props().get("radius")?.as_f64());
-        let radius = radius.unwrap_or(0.0);
+        let number = |key: &str| node.and_then(|node| node.props().get(key)?.as_f64());
+        let radius = number("radius").unwrap_or(0.0);
         Shape {
             rect: [at.x, at.y, at.width, at.height],
             radii: [radius.min(at.width.min(at.height) / 2.0); 4],
+            smoothing: number("cornerSmoothing").unwrap_or(0.0),
         }
     }
 

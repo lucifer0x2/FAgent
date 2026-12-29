@@ -68,8 +68,8 @@ function strokeRules(
   const rules: string[] = [];
   const used = Math.max(from.length, to.length);
   for (let k = 0; k < used; k++) {
-    const next = strokeDeclarations(to[k], state.radius ?? 0, state.bounds);
-    const before = strokeDeclarations(from[k], base.radius ?? 0, base.bounds);
+    const next = strokeDeclarations(to[k], state.radius ?? 0, state.bounds, state.cornerSmoothing);
+    const before = strokeDeclarations(from[k], base.radius ?? 0, base.bounds, base.cornerSmoothing);
     if (Object.keys(changed(before, next)).length)
       rules.push(rule(`${selector}>.oc-stroke-${k}`, next));
   }
@@ -106,6 +106,8 @@ function nodeRules(
   image: FindImage,
   servers?: FillServer[],
 ) {
+  // A scene leaves out what does not show: the rules have to say that corners are round again.
+  if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
   return [
     rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
     rule(

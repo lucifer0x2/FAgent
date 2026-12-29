@@ -87,6 +87,11 @@ pub(crate) fn build(
             Some(fill) if n.kind == "text" => (fill.clone(), Vec::new()),
             Some(fill) => fill.scene(),
         };
+        let radius = (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
+            Sides::All(v) => Sides::All(*v),
+            _ => Sides::Each(r.each()),
+        });
+        let round = n.kind != "text" && radius.each().iter().any(|r| *r > 0.0);
         nodes.push(SceneNode {
             id: n.id.clone(),
             effective_theme: p
@@ -126,10 +131,8 @@ pub(crate) fn build(
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
             clip_authored: p.clip == Some(true),
-            radius: (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
-                Sides::All(v) => Sides::All(*v),
-                _ => Sides::Each(r.each()),
-            }),
+            radius,
+            corner_smoothing: p.corner_smoothing.filter(|_| round).unwrap_or(0.0),
             shadow: p.shadow.clone().unwrap_or_default(),
             crop: p.crop.clone(),
             stroke,

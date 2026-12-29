@@ -1,6 +1,7 @@
 //! Unit tests: color/geometry helpers and small vello_cpu renders checked pixel by pixel.
 use crate::color;
 use crate::geometry;
+use crate::geometry::Corners;
 use crate::paint;
 use crate::{encode, EncodeOptions, EncodeStats, PaintScene, Resources, Shadows};
 use serde_json::{json, Value};
@@ -79,12 +80,13 @@ fn parses_css_hex_colors_and_rejects_others() {
 #[test]
 fn shadow_spread_changes_radii_like_chrome() {
     let r = [[10.0, 10.0]; 4];
-    assert_eq!(color::spread_radii(r, 4.0)[0], [14.0, 14.0]);
-    assert_eq!(color::spread_radii(r, -15.0)[0], [0.0, 0.0]);
+    let spread = |r: [[f64; 2]; 4], by: f64| color::spread_radii(Corners::round(r), by).radii();
+    assert_eq!(spread(r, 4.0)[0], [14.0, 14.0]);
+    assert_eq!(spread(r, -15.0)[0], [0.0, 0.0]);
     // Radius below the spread grows by the cubic falloff, never past r + s.
-    let small = color::spread_radii([[2.0, 2.0]; 4], 8.0)[0][0];
+    let small = spread([[2.0, 2.0]; 4], 8.0)[0][0];
     assert!(small > 2.0 && small < 10.0, "{small}");
-    assert_eq!(color::spread_radii([[0.0, 0.0]; 4], 8.0)[0], [0.0, 0.0]);
+    assert_eq!(spread([[0.0, 0.0]; 4], 8.0)[0], [0.0, 0.0]);
 }
 
 #[test]
@@ -101,11 +103,20 @@ fn corner_radii_shrink_by_one_css_factor() {
         20.0,
     );
     // Heights limit: 20 / (100 + 100) = 0.1 for every corner.
-    assert_eq!(geometry::corners(&s.nodes[0]), [[10.0, 10.0]; 4]);
-    let r = geometry::reduced(Rect::new(0.0, 0.0, 10.0, 40.0), [[10.0, 5.0]; 4]);
-    assert_eq!(r, [[5.0, 2.5]; 4]);
+    assert_eq!(geometry::corners(&s.nodes[0]).radii(), [[10.0, 10.0]; 4]);
+    let r = geometry::reduced(
+        Rect::new(0.0, 0.0, 10.0, 40.0),
+        Corners::round([[10.0, 5.0]; 4]),
+    );
+    assert_eq!(r.radii(), [[5.0, 2.5]; 4]);
     assert!(
-        (geometry::single_radius([[2.0, 2.0], [4.0, 4.0], [2.0, 2.0], [4.0, 4.0]]) - 3.0).abs()
+        (geometry::single_radius(Corners::round([
+            [2.0, 2.0],
+            [4.0, 4.0],
+            [2.0, 2.0],
+            [4.0, 4.0]
+        ])) - 3.0)
+            .abs()
             < 1e-6
     );
 }

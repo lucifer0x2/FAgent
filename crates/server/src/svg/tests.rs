@@ -381,3 +381,56 @@ fn image_paints_are_patterns_of_the_original_file() {
     let error = scene_to_svg(&scene, &images(), false).err().unwrap();
     assert_eq!(error.0.code, "RESOURCE_NOT_READY");
 }
+
+#[test]
+fn smoothed_corners_are_a_path_for_fills_clips_and_images() {
+    let corners = |more: Value| {
+        let mut look = json!({"radius":24,"cornerSmoothing":0.6,"fill":"#2456d6"});
+        look.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        look
+    };
+    let at = [10.0, 20.0, 100.0, 90.0];
+    let scene = json!({"provenance":{"viewport":{"width":120,"height":120}},"fonts":[],"assets":[],
+    "nodes":[
+        node("frame", None, "frame", [0.0, 0.0, 120.0, 120.0], json!({"fill":"#ffffff"})),
+        node("card", Some("frame"), "frame", at, corners(json!({"clip":true}))),
+        node("child", Some("card"), "rectangle", [0.0, 0.0, 120.0, 120.0], json!({"fill":"#00a35c"})),
+        node("pill", Some("frame"), "rectangle", [10.0, 0.0, 100.0, 48.0], corners(json!({}))),
+    ]});
+    let markup = scene_to_svg(&scene, &HashMap::new(), false).unwrap().markup;
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let paths = named(&doc, "path");
+    // The fill and the clip of the card; a pill keeps its half circles and is a rectangle.
+    let [fill, clip] = &paths[..] else {
+        panic!("{markup}");
+    };
+    assert_eq!(fill.attribute("fill"), Some("#2456d6"));
+    assert_eq!(clip.parent().unwrap().tag_name().name(), "clipPath");
+    let d = fill.attribute("d").unwrap();
+    assert_eq!(clip.attribute("d"), Some(d));
+    assert!(named(&doc, "rect")
+        .iter()
+        .any(|r| r.attribute("rx") == Some("24")));
+    // The corner of Figma's own export for 24 at 60 %, moved to (10, 20), and to three digits.
+    let start = "M48.4 20L71.6 20C85.041 20 91.762 20 96.896 22.616C101.412 24.917 105.083 28.588 107.384 33.104";
+    assert!(d.starts_with(start), "{d}");
+    let end = "C10 44.959 10 38.238 12.616 33.104C14.917 28.588 18.588 24.917 23.104 22.616C28.238 20 34.959 20 48.4 20Z";
+    assert!(d.ends_with(end), "{d}");
+
+    let photo = node(
+        "photo",
+        None,
+        "image",
+        at,
+        corners(json!({"assetId":"a1","fit":"cover"})),
+    );
+    let scene = json!({"provenance":{"viewport":{"width":120,"height":120}},"fonts":[],"assets":[],"nodes":[photo]});
+    let markup = scene_to_svg(&scene, &images(), false).unwrap().markup;
+    assert_eq!(
+        markup.matches(d).count(),
+        2,
+        "its fill and its clip: {markup}"
+    );
+}

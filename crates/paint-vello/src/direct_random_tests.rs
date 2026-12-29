@@ -522,6 +522,16 @@ fn repaint(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Smooths the corners of most boxes that have round ones, and paints with every kind.
+fn smooth(nodes: &mut [Value], seed: u64) {
+    repaint(nodes, seed);
+    let mut rng = Rng::new(70_000 + seed);
+    for node in nodes.iter_mut().filter(|node| node["radius"] != 0) {
+        let amount = [0.0, 0.3, 0.6, 0.6, 1.0, 1.0][rng.next() as usize % 6];
+        node["cornerSmoothing"] = json!(amount);
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -531,6 +541,11 @@ fn random_designs_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), repaint);
+}
+
+#[test]
+fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), smooth);
 }
 
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {

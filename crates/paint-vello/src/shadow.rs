@@ -7,7 +7,7 @@ mod wide;
 
 use crate::color;
 use crate::direct::Part;
-use crate::geometry::{self, Radii};
+use crate::geometry::{self, Corners};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::stroke;
@@ -66,12 +66,12 @@ pub(crate) struct How {
 
 impl How {
     /// The standard deviation to ask Vello for, when it computes the blur of `s` without a filter.
-    fn computed(self, r: Radii, s: &Shadow) -> Option<f64> {
+    fn computed(self, r: Corners, s: &Shadow) -> Option<f64> {
         let sigma = std_dev(s);
         let (widest, scale) = self.widest;
         if sigma <= 0.0 {
             None
-        } else if analytic(self.shadows, r) {
+        } else if self.shadows == Shadows::Analytic && is_even(r) && is_as_round(r, scale) {
             Some(sigma)
         } else if self.computed || is_too_wide(s, scale, widest) {
             // What was found holds, also when a spread makes more of radii that were as good as the
@@ -89,7 +89,7 @@ impl How {
         p: &mut P,
         area: &BezPath,
         reach: Rect,
-        (source, r): (Rect, Radii),
+        (source, r): (Rect, Corners),
         sigma: f64,
         invert: bool,
     ) {
@@ -115,9 +115,13 @@ pub(crate) fn is_too_wide(s: &Shadow, scale: f64, widest: f64) -> bool {
     widest > 0.0 && std_dev(s) * scale > widest
 }
 
-/// Whether every corner has the same radius, as Vello needs to compute a blur.
-pub(crate) fn is_even(r: Radii) -> bool {
-    analytic(Shadows::Analytic, r)
+/// Whether every corner has the same radius, as Vello needs to compute a blur. It takes smoothed
+/// corners for round ones: [`is_as_round`], or an error that [`crate::direct`] counts.
+pub(crate) fn is_even(r: Corners) -> bool {
+    let first = r.radii()[0][0];
+    r.radii()
+        .iter()
+        .all(|c| (c[0] - first).abs() < 1e-3 && (c[1] - first).abs() < 1e-3)
 }
 
 /// `s`, a shadow of `n`, as [`crate::direct`] sees it.
@@ -166,11 +170,9 @@ pub enum Shadows {
     Analytic,
 }
 
-fn analytic(how: Shadows, r: Radii) -> bool {
-    let first = r[0][0];
-    how == Shadows::Analytic
-        && r.iter()
-            .all(|c| (c[0] - first).abs() < 1e-3 && (c[1] - first).abs() < 1e-3)
+/// Whether smoothed corners `r` are round ones at `scale`, to within a part of a pixel.
+pub(crate) fn is_as_round(r: Corners, scale: f64) -> bool {
+    r.from_round() * scale <= 0.25
 }
 
 pub(crate) fn std_dev(s: &Shadow) -> f64 {
@@ -186,7 +188,7 @@ fn outer<P: Painter>(
     cached: Cached<'_>,
     s: &Shadow,
     bounds: Rect,
-    radius: Radii,
+    radius: Corners,
     how: How,
 ) -> usize {
     let (dx, dy, spread) = (f64::from(s.x), f64::from(s.y), f64::from(s.spread));
@@ -247,7 +249,7 @@ fn outer<P: Painter>(
     layers
 }
 
-fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how: How) -> usize {
+fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Corners, how: How) -> usize {
     if padding.width() <= 0.0 || padding.height() <= 0.0 {
         return 0;
     }
@@ -264,7 +266,9 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Radii, how
         p.fill_path(&box_path);
         return 0;
     }
-    let r = geometry::reduced(source, padding_r.map(|c| c.map(|v| (v - spread).max(0.0))));
+    let smaller = |v: f64| (v - spread).max(0.0);
+    let r = padding_r.with_radii(padding_r.radii().map(|c| c.map(smaller)));
+    let r = geometry::reduced(source, r);
     let sigma = std_dev(s);
     if let Some(sigma) = how.computed(r, s) {
         how.paint_blur(p, &box_path, padding, (source, r), sigma, true);

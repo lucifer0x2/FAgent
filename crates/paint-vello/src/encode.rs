@@ -367,7 +367,7 @@ impl Encoder<'_> {
                 Some(font) => {
                     self.stats.glyphs += text::paint(p, n, c.fill, font, alpha, self.camera);
                 }
-                None => self.placeholder(p, n, alpha),
+                None => self.placeholder(p, n, c, alpha),
             },
             "image" => match n
                 .asset_id
@@ -378,7 +378,7 @@ impl Encoder<'_> {
                     let direct = self.options.direct;
                     self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);
                 }
-                None => self.placeholder(p, n, alpha),
+                None => self.placeholder(p, n, c, alpha),
             },
             "vector" => {
                 if let Some(vector) = prepared.vectors.get(i) {
@@ -406,8 +406,8 @@ impl Encoder<'_> {
         }
     }
 
-    fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, alpha: f32) {
+    fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: f32) {
         self.stats.placeholders += 1;
-        image::placeholder(p, n, alpha);
+        image::placeholder(p, n, c.path(), alpha);
     }
 }

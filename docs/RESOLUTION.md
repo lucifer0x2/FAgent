@@ -52,7 +52,8 @@ Instance descendant paint patches use shared expansion/validation semantics:
 stroke object merge (a stroke list, or an object over a list, replaces whole); shadow
 whole-array replace; states per-state property merge,
 including stroke object merge inside each state; scalar opacity/radius replacement.
-The instance itself accepts fill/stroke/shadow/radius/opacity for its expanded root.
+The instance itself accepts fill/stroke/shadow/radius/cornerSmoothing/opacity for its expanded
+root.
 Full merged values and target kinds are validated atomically; layout/sizing,
 structure and component references remain non-overridable. A state shadow, also in
 overrides, replaces the whole layer list. See `docs/INSTANCE-SCHEMES-REPORT.md` for current evidence.
@@ -199,7 +200,7 @@ numbers, and `compact` `resources:"referenced"` still finds tokens inside the li
 
 ## P27: interaction variants
 
-`props.states` resolves typed fill/opacity/radius/stroke/shadow references with the same
+`props.states` resolves typed fill/opacity/radius/cornerSmoothing/stroke/shadow references with the same
 concrete theme as resting props. Every declared state is validated in every token
 theme before commit, including unused themes and dependent token/style updates.
 The snapshot retains authored references; context opt-in `statesMode:"resolved"`

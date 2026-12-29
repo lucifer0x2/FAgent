@@ -107,13 +107,18 @@ pub(crate) fn draw<P: Painter>(
 }
 
 /// "MISSING FONT/IMAGE" in a 3x5 bitmap alphabet, as the other painters draw it.
-pub(crate) fn placeholder<P: Painter>(p: &mut P, n: &SceneNode, alpha: f32) {
+/// `path` is that of the node's box.
+pub(crate) fn placeholder<P: Painter>(p: &mut P, n: &SceneNode, path: &BezPath, alpha: f32) {
     let image = n.kind == "image";
     let b = geometry::rect(&n.bounds);
     if image {
         if let Some(c) = color::solid_color(Some(PLACEHOLDER_BACKGROUND), alpha) {
             p.set_paint(c.into());
-            p.fill_rect(&b);
+            match geometry::corners(n).is_smooth() {
+                true => p.fill_path(path),
+                // Square also where the image will be round, as the other painters have it.
+                false => p.fill_rect(&b),
+            }
         }
     }
     let (label, ink) = if image {

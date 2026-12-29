@@ -619,7 +619,8 @@ band's scale); `vello_cpu` export and parity captures never set it and stay byte
 **Clip elision: on at every scale while LOD is on** (`View::options()`, user decision
 2026-11-30). A clipping node's layer is skipped when every visible child's culling extent
 (shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box rounded
-by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and text
+by the largest corner radius, or by all that a smoothed corner takes of an edge
+(`cull::inside_clip`, precomputed per node). Image and text
 descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are not
 known when this is precomputed, and the label runs past a small node). It is not
 guaranteed byte-identical (antialiasing at touching edges, layer compositing rounding), so it
@@ -1496,7 +1497,11 @@ theme/token resolution. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`)
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
 radius, outer `box-shadow`, clip and children, with an `.oc-inset` overlay for inset shadow
 layers, then `.oc-stroke`, a border overlay outside the node's own clip,
-sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
+sized like `renderer/stroke.ts`). `cornerSmoothing` is `corner-shape: superellipse(k)` with a
+`border-radius` of its own where the browser has it, plain round corners elsewhere
+(`web/src/preview/cornerShape.ts`): at a radius of 24 px the outline is within 0.2 px of the board's.
+The inner edge of a 6 px border and a shadow with 8 px of spread, which the browser makes from it, are
+up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an inline `<svg>` in its `.oc-box`
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or

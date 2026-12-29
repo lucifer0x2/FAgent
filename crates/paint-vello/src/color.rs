@@ -1,6 +1,6 @@
 //! Scene colors as Vello's. Callers pass colors parsed once by [`crate::prepared::Prepared`],
 //! before any alpha.
-use crate::geometry::Radii;
+use crate::geometry::Corners;
 use vello_common::peniko::Color;
 
 /// `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or `transparent`; anything else is `None`.
@@ -47,8 +47,8 @@ pub(crate) fn solid_color(c: Option<Color>, alpha: f32) -> Option<Color> {
 
 /// Spread changes corner radii like Chrome's box-shadow (the cubic falloff for
 /// radii smaller than the spread).
-pub(crate) fn spread_radii(r: Radii, s: f64) -> Radii {
-    r.map(|c| c.map(|r| spread_radius(r, s)))
+pub(crate) fn spread_radii(r: Corners, s: f64) -> Corners {
+    r.with_radii(r.radii().map(|c| c.map(|r| spread_radius(r, s))))
 }
 
 fn spread_radius(r: f64, s: f64) -> f64 {

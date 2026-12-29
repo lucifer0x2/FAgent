@@ -6,6 +6,7 @@ import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
+import { smoothCorners } from "./cornerShape.ts";
 
 export type Declarations = Record<string, string>;
 
@@ -32,6 +33,7 @@ export function boxDeclarations(node: SceneNode, image: FindImage): Declarations
     ? { color: typeof fill === "string" ? fill : "transparent", "background-color": "transparent" }
     : { ...backgroundDeclarations([fill, ...(node.extraFills ?? [])], node.bounds, image),
       "border-radius": corners(node.radius).map(px).join(" "),
+      ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
       "box-shadow": shadowCSS(node, false) };
 }
 function shadowCSS(n: SceneNode,inset: boolean) {
@@ -46,9 +48,11 @@ export function sceneStrokes(n: SceneNode): SceneStroke[] {
 export function insetDeclarations(n: SceneNode): Declarations {
   const inside=sceneStrokes(n).filter(s=>s.align === "inside");
   const [t,r,b,l]=inside.reduce<Quad>((w,s)=>[0,1,2,3].map(i=>Math.max(w[i],s.width[i])) as Quad,[0,0,0,0]);
-  const e=inside.length ? strokeEdges(n.bounds,clampedCorners(n.bounds,n.radius),[t,r,b,l],"inside") : null;
+  const own=clampedCorners(n.bounds,n.radius);
+  const e=inside.length ? strokeEdges(n.bounds,own,[t,r,b,l],"inside") : null;
   return { position:"absolute", top:px(t),right:px(r),bottom:px(b),left:px(l),"pointer-events":"none",
     "border-radius": e ? `${e.iR.map(v=>px(v.x)).join(" ")} / ${e.iR.map(v=>px(v.y)).join(" ")}` : corners(n.radius).map(px).join(" "),
+    ...smoothCorners(n.bounds,own,n.cornerSmoothing,e?.iR.map(v=>[v.x,v.y]),own.map(r=>[r,r])),
     "box-shadow":shadowCSS(n,true) };
 }
 
@@ -62,15 +66,19 @@ export function strokeDeclarations(
   stroke: SceneStroke | undefined,
   radius: SceneNode["radius"],
   bounds: SceneNode["bounds"],
+  smoothing?: number,
 ): Declarations {
   if (!stroke) return { display: "none" };
   const f = ALIGN[stroke.align] ?? 0;
   const [t, r, b, l] = stroke.width;
   // Inside, the overlay is the border box itself: CSS reduces the authored radii exactly.
-  const base = f ? clampedCorners(bounds, radius) : corners(radius);
-  const corner = (h: number, v: number, i:number) =>
-    base[i] > 0 ? [base[i] + h * f, base[i] + v * f] : [0, 0];
-  const radii = [corner(l, t,0), corner(r, t,1), corner(r, b,2), corner(l, b,3)];
+  const clamped = clampedCorners(bounds, radius);
+  const grown = (base: Quad) => {
+    const corner = (h: number, v: number, i:number): [number, number] =>
+      base[i] > 0 ? [base[i] + h * f, base[i] + v * f] : [0, 0];
+    return [corner(l, t,0), corner(r, t,1), corner(r, b,2), corner(l, b,3)];
+  };
+  const radii = grown(f ? clamped : corners(radius));
   return {
     display: "block",
     top: px(-t * f),
@@ -83,6 +91,7 @@ export function strokeDeclarations(
     "border-radius": `${radii.map((c) => px(c[0])).join(" ")} / ${radii
       .map((c) => px(c[1]))
       .join(" ")}`,
+    ...smoothCorners(bounds, clamped, smoothing, grown(clamped)),
   };
 }
 

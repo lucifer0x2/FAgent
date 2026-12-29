@@ -1,13 +1,14 @@
 //! `skill://fagent/effects.md`: the paints beyond a solid color, the limits of shadow layers, and
 //! the place for every effect a node can have. The kinds come from the validator's table, so they
 //! are the ones a commit accepts.
+use super::key_table;
 use fagent_storage::PAINTS;
 use std::fmt::Write;
 
 pub(super) const URI: &str = "skill://fagent/effects.md";
 pub(super) const NAME: &str = "FAgent paints and effects";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &[];
+pub(super) const KEYS: &[&str] = &["cornerSmoothing"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(
@@ -20,6 +21,8 @@ pub(super) fn render() -> String {
         writeln!(out, "| `{}` | {} |", spec.kind, spec.value).unwrap();
     }
     out.push_str(REST);
+    key_table(&mut out, |key| KEYS.contains(&key));
+    out.push_str(CORNERS);
     out
 }
 
@@ -33,7 +36,20 @@ Chromium exports (`CANVAS_NOT_DRAWN`). SVG files draw a `conic` in 64 steps \
 (`SVG_PAINT_APPROXIMATED`).\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
-tokens, `color` a solid hex, color token or solid fill style.\n";
+tokens, `color` a solid hex, color token or solid fill style.\n\n\
+## Effects\n\n";
+
+/// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
+const CORNERS: &str = "\n\
+### Smoothed corners\n\n\
+Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. A corner then takes `radius` × (1 + smoothing) of each \
+edge. Where an edge is shorter, the smoothing gives way before the radius does: a pill or a circle \
+stays one. Fill, clip, image, strokes and shadows follow the curve. A state or an override may set it. \
+A server that renders with Chromium draws round corners (`CANVAS_NOT_DRAWN`).\n\n\
+In code: iOS calls it a continuous corner, `RoundedRectangle(cornerRadius: 24, style: .continuous)` \
+in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
+browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
+superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1.\n";
 
 #[cfg(test)]
 mod tests {

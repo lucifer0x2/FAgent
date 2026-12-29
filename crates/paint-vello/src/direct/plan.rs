@@ -267,8 +267,7 @@ impl Walk<'_> {
             // through when one does.
             let (strength, even) = fill.strength();
             let alpha = alpha * if even { strength } else { 0.999 };
-            let corners = geometry::corners(n);
-            let radius = corners.iter().flatten().fold(0.0, |m, &v| v.max(m));
+            let radius = geometry::corners(n).largest();
             let radius = radius.min(bounds.width() / 2.0).min(bounds.height() / 2.0);
             let part = Part::filled(bounds, radius, alpha);
             parts.push(if even { part } else { part.uneven() });

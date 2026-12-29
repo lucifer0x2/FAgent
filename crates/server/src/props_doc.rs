@@ -81,19 +81,20 @@ fn render() -> String {
     write!(
         out,
         "In other resources: {} and every key an `instance` node takes in {}; `animations` in {}; \
-         `states` in {}.\n\n\
+         `states` in {}; {} in effects.md.\n\n\
          ## Keys\n\n\
          Kinds are the node kinds that accept the key; `all` is every kind but `instance`.\n\n",
         code_list(instances::KEYS),
         instances::URI,
         animations::URI,
-        states::URI
+        states::URI,
+        code_list(effects::KEYS)
     )
     .unwrap();
     key_table(&mut out, |key| !elsewhere(key));
     out.push_str(
         "\n## Notes\n\n\
-         - Text color and a container's background are `fill`; corner rounding is `radius`.\n\
+         - Text color and a container's background are `fill`.\n\
          - `update_node` replaces a whole value such as `layout`; with `merge:true` props are a JSON merge patch (objects merge, `null` deletes).\n\
          - Text wrapping collapses ASCII spaces and tabs and keeps LF and (narrow) NBSP; leading and trailing spaces of a paragraph are dropped, so indent with parent padding or gap. Long words break at graphemes. `nowrap` can overflow a fixed box.\n\
          - Not supported: blur, gradient or shadow on text, `alignSelf`, `space-around`/`space-evenly`. Do not invent keys for them.\n",

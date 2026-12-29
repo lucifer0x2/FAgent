@@ -5,7 +5,10 @@
 use serde_json::{json, Value};
 
 /// Scene fields that painter does not know, with the authored property each comes from.
-const CANVAS: &[(&str, &str)] = &[("extraFills", "fill")];
+const CANVAS: &[(&str, &str)] = &[
+    ("extraFills", "fill"),
+    ("cornerSmoothing", "cornerSmoothing"),
+];
 
 /// Nodes named per property; the diagnostic counts them all.
 const LISTED: usize = 20;
@@ -44,7 +47,7 @@ mod tests {
     #[test]
     fn what_canvas_leaves_out_is_named() {
         let plain = json!({"id":"a","fill":"#fff"});
-        let mut scene = json!({"nodes":[plain],"diagnostics":["KEPT"]});
+        let mut scene = json!({"nodes":[plain.clone()],"diagnostics":["KEPT"]});
         report_canvas(&mut scene);
         assert_eq!(scene["diagnostics"], json!(["KEPT"]));
 
@@ -56,5 +59,12 @@ mod tests {
         let expected =
             json!({"code":"CANVAS_NOT_DRAWN","property":"fill","count":2,"nodeIds":["b","c"]});
         assert_eq!(scene["diagnostics"], json!(["KEPT", expected]));
+
+        let smooth = json!({"id":"e","fill":"#fff","radius":8,"cornerSmoothing":0.6});
+        let mut scene = json!({"nodes":[plain, smooth],"diagnostics":[]});
+        report_canvas(&mut scene);
+        let expected = json!({"code":"CANVAS_NOT_DRAWN","property":"cornerSmoothing","count":1,
+            "nodeIds":["e"]});
+        assert_eq!(scene["diagnostics"], json!([expected]));
     }
 }

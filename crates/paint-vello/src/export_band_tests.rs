@@ -188,12 +188,23 @@ fn diff(a: &[u8], b: &[u8]) -> (u8, usize) {
 /// only a few antialiased edge pixels differ (float rounding of translated outlines).
 #[test]
 fn banded_pixels_match_the_single_pass_across_seams() {
-    let s = parse(scene(120.0, 300.0));
+    let mut smooth = scene(120.0, 300.0);
+    for node in smooth["nodes"].as_array_mut().unwrap() {
+        if node["radius"] != 0 {
+            node["cornerSmoothing"] = json!(1);
+        }
+    }
+    for scene in [scene(120.0, 300.0), smooth] {
+        bands_match_the_single_pass(&parse(scene));
+    }
+}
+
+fn bands_match_the_single_pass(s: &PaintScene) {
     let o = scaled(2.0);
-    let pad = shadow_pad(&s, 2.0);
+    let pad = shadow_pad(s, 2.0);
     assert_eq!(pad, 40, "blur 12 at 2x reaches 36 rows");
     with_resources(|r| {
-        let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+        let single = decode(&encode_png(&render(s, r, &o).unwrap()).unwrap());
         assert_eq!((single.0, single.1), (240, 600));
         let mut worst = [(0, 0); 2];
         for (mode, span) in [u64::MAX, 0].into_iter().enumerate() {
@@ -204,7 +215,7 @@ fn banded_pixels_match_the_single_pass_across_seams() {
                     span,
                     redraw: u64::MAX,
                 };
-                let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+                let banded = render_png_with(s, r, &o, usize::MAX, bands).unwrap();
                 assert_eq!((banded.width, banded.height), (240, 600));
                 let decoded = decode(&banded.png);
                 assert_eq!((decoded.0, decoded.1), (240, 600));
