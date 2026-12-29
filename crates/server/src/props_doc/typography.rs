@@ -19,13 +19,16 @@ An axis the font lacks fails (`FONT_AXIS_MISSING`), a feature it lacks changes n
 `textDecoration` as `{line, style?, thickness?, offset?, color?, skipInk?}`: `style` solid (default), \
 double, dotted, dashed, wavy; `thickness` 0..1000 px (default `fontSize` / 10); `offset` ±1000 px, \
 baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes room for letters. \
-Numbers here take tokens; overrides change it key by key.\n\n\
+`thickness` takes a dimension token, `offset`, features and axes number tokens. An override changes the \
+master's own decoration key by key; one from a text style is replaced whole, so give its `line`.\n\n\
 In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
-underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`. \
-Chromium exports only have a solid line (`TEXT_FEATURES_UNAVAILABLE`, `CANVAS_NOT_DRAWN`).\n\n\
+underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`, or `auto` \
+for `skipInk: true`. Chromium exports have only a solid line, no features and no axes \
+(`CANVAS_NOT_DRAWN`, `TEXT_FEATURES_UNAVAILABLE`).\n\n\
 ## Text along a path\n\n\
-`{\"width\":200,\"height\":100,\"textAlign\":\"center\",\"textPath\":{\"path\":\"M0 100A100 100 0 0 1 200 100\"}}` \
-is one line, its baseline on the path; from left to right the letters stand above it. `start` 0..1 leaves that \
+`{\"width\":200,\"height\":100,\"textAlign\":\"center\",\"textPath\":{\"path\":\"M20 100A80 80 0 0 1 180 100\"}}` \
+is one line, its baseline on the path; from left to right the letters stand above it. Leave them that room in the \
+box, here 20 px: a frame around it cuts what sticks out, and no warning says so. `start` 0..1 leaves that \
 share of the path free, `textAlign` places the text on the rest. Letters beyond the end are not drawn \
 (`TEXT_PATH_TOO_SHORT`). Not with line breaks, `maxLines`, `textOverflow` or `textDecoration`. In code: SVG \
 `<textPath>`; Chromium exports have it straight.\n";

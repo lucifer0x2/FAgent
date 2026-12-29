@@ -230,7 +230,7 @@ fn the_paint_of_an_entry_names_its_place() {
     check(
         at("stroke", json!({"color":{"tokenId":"thin"}})),
         "props.path[2].stroke.color",
-        "Token type does not match this property",
+        "Token type does not match this property, which takes a color token",
     );
     check(
         at("fill", json!({"styleId":"fade"})),

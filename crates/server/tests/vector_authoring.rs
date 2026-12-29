@@ -175,7 +175,10 @@ page#home
     // The token is in use there: it cannot become a number.
     let error = source(&s, &p, 1, "@token ink 4").await["error"].clone();
     assert_eq!(error["field"], "props.path[0].fill", "{error}");
-    assert_eq!(error["message"], "Token type does not match this property");
+    assert_eq!(
+        error["message"],
+        "Token type does not match this property, which takes a color token"
+    );
     assert_eq!(error["nodeId"], "bars", "{error}");
 
     // 2 units of 10 px each: 81 to 99 are inside the stroke, at rest and hovered.

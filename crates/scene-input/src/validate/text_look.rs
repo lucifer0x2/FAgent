@@ -159,7 +159,7 @@ fn decoration(value: &Value) -> Result<()> {
         ))
     };
     if !look.get("line").is_some_and(|line| known(line, &LINES)) {
-        return bad("line", "line is required: underline, line-through or none");
+        return bad("line", "line is required: underline, line-through or none. This replaces the decoration of a text style whole");
     }
     if look
         .get("style")

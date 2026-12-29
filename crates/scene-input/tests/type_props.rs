@@ -419,6 +419,73 @@ fn an_override_replaces_tags_and_changes_a_decoration_by_key() {
 }
 
 #[test]
+fn an_override_makes_a_strike_through_of_a_low_underline() {
+    let low = json!({"line":"underline","style":"dotted","offset":3,"skipInk":true});
+    let changed = resolved(
+        &[
+            merge("amount", json!({"textDecoration":low})),
+            instance(json!({"textDecoration":{"line":"line-through","color":"#ff0000"}})),
+        ],
+        "default",
+        "use/amount",
+    );
+    let through = json!({"line":"line-through","style":"dotted","color":"#ff0000"});
+    assert_eq!(changed["textDecoration"], through);
+}
+
+/// As a node's own value does, whichever key it is.
+#[test]
+fn a_decoration_replaces_that_of_a_text_style_whole() {
+    let style = json!({"op":"upsert_style","style":{"id":"wavy","name":"Wavy","kind":"text",
+        "value":{"textDecoration":{"line":"underline","style":"wavy"}}}});
+    let style: Operation = serde_json::from_value(style).unwrap();
+    let with = |more: Value, at: &str| {
+        let mut change = json!({"styleId":"wavy"});
+        if at == "price" {
+            change["textDecoration"] = more.clone();
+        }
+        let mut writes = vec![style.clone(), merge(at, change)];
+        if at == "amount" {
+            writes.insert(1, merge("amount", json!({"textDecoration":null})));
+            writes.push(instance(json!({"textDecoration":more})));
+        }
+        writes
+    };
+    for (at, shown) in [("price", "price"), ("amount", "use/amount")] {
+        let line = json!({"line":"underline","color":"#ff0000"});
+        let props = resolved(&with(line.clone(), at), "default", shown);
+        assert_eq!(props["textDecoration"], line, "{at}");
+        let error = commit(&with(json!({"color":"#ff0000"}), at)).err().unwrap();
+        assert!(
+            error.message.contains("line is required"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("of a text style"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn a_token_of_another_type_is_refused_with_the_right_one() {
+    for (key, token, wanted) in [
+        ("thickness", "tabular", "dimension"),
+        ("offset", "line", "number"),
+        ("color", "line", "color"),
+    ] {
+        let look = json!({"line":"underline",key:{"tokenId":token}});
+        let error = commit(&[merge("price", json!({"textDecoration":look}))]);
+        let error = error.err().unwrap();
+        assert_eq!(error.field, Some(format!("textDecoration.{key}")));
+        let end = format!("which takes a {wanted} token");
+        assert!(error.message.ends_with(&end), "{}", error.message);
+    }
+}
+
+#[test]
 fn a_merge_write_changes_single_tags_and_keys() {
     let first = json!({"fontFeatures":{"tnum":1,"liga":0},"textDecoration":{"line":"underline","style":"wavy"}});
     let then = json!({"fontFeatures":{"liga":null,"zero":1},"textDecoration":{"style":null,"thickness":3}});

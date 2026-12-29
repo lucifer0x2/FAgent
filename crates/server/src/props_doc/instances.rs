@@ -23,11 +23,11 @@ pub(super) fn render() -> String {
          `overrides` is keyed by authored master descendant IDs, never the master root's own ID. \
          `<nestedInstanceId>/<descendantId>` (`btn/label`, deeper paths alike) reaches into a \
          nested instance and wins over that instance's own override. Each value is a partial \
-         props object accepting {}, validated for the target's kind after merging. `layout` \
-         merges per key; its `breakpoints`, like `responsive`, replace the master's list (no \
+         props object accepting {}, validated for the target's kind after merging. `layout` and \
+         `textDecoration` merge per key; `breakpoints`, like `responsive`, replace the master's list (no \
          `x`/`y` in entries), and an entry that applies wins over the patched base, so patch \
          that list too. Shadow arrays and stroke lists replace; states merge per state and \
-         property. Not overridable: font keys, `x`/`y`, structure, component references.\n\n\
+         property. Not overridable: font, size, line height, `x`/`y`, structure, component references.\n\n\
          {REST}",
         code_list(INSTANCE_KEYS),
         code_list(OVERRIDE_KEYS)
