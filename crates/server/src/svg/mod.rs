@@ -24,14 +24,17 @@ mod tests;
 mod text;
 #[cfg(test)]
 mod text_tests;
+mod turn;
+#[cfg(test)]
+mod turn_tests;
 mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
-    Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags,
-    TextStroke,
+    Adjust, BlendMode, Effect, Fill, Flip, MaskKind, Paint, Repeat, SceneDecoration, SceneVector,
+    Tags, TextStroke,
 };
 use geometry::{shape, Radius};
 pub use image_meta::Image;
@@ -69,6 +72,11 @@ struct Node {
     blend_mode: BlendMode,
     mask: Option<Paint>,
     is_mask: Option<MaskKind>,
+    #[serde(default)]
+    rotate: f64,
+    #[serde(default)]
+    flip: Flip,
+    repeat: Option<Repeat>,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
@@ -260,13 +268,12 @@ impl<'a> Writer<'a> {
             true => self.picture,
             false => node.bounds,
         };
-        let mut before = String::new();
-        let filter = self.filter(&mut before, node, at);
-        let group = filter.is_some()
+        let group = node.has_filter()
             || node.mask.is_some()
             || own < 1.0
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
                     || fills > 1
+                    || node.repeat.is_some()
                     || self.blends.holds(node)
                     || node.vector.as_ref().is_some_and(|v| !v.shadow.is_empty())
                     || text::self_overlaps(node));
@@ -280,49 +287,14 @@ impl<'a> Writer<'a> {
             true => BlendMode::Normal,
             false => node.blend_mode,
         };
-        if group || !mode.is_normal() {
+        if group || node.is_placed() || !mode.is_normal() {
             // One part, whatever is in it.
             let around = std::mem::take(&mut self.open);
-            let mut content = before;
-            let mask = self.paint_mask(&mut content, node, depth)?;
-            // A mask is in the user space of the file.
-            let moved = matches!(filter, Some((_, Some(_))));
-            let apart = mask.as_ref().filter(|_| moved);
-            if let Some(id) = apart {
-                let _ = write!(content, "<g mask=\"url(#{id})\">");
-            }
-            if group {
-                content.push_str("<g");
-                if let Some((_, Some([x, y]))) = &filter {
-                    let _ = write!(content, " transform=\"translate({} {})\"", num(*x), num(*y));
-                }
-                if let Some((id, _)) = &filter {
-                    let _ = write!(content, " filter=\"url(#{id})\"");
-                }
-                // A browser applies it after the filter, whatever the order of the attributes is.
-                if let Some(id) = mask.as_ref().filter(|_| !moved) {
-                    let _ = write!(content, " mask=\"url(#{id})\"");
-                }
-                if own < 1.0 {
-                    let _ = write!(content, " opacity=\"{}\"", num(own));
-                }
-                content.push('>');
-                if let Some((_, Some([x, y]))) = &filter {
-                    let _ = write!(
-                        content,
-                        "<g transform=\"translate({} {})\">",
-                        num(-x),
-                        num(-y)
-                    );
-                }
-            }
-            self.contents(&mut content, node, children, opacity, depth)?;
-            if group {
-                content.push_str(if moved { "</g></g>" } else { "</g>" });
-            }
-            if apart.is_some() {
-                content.push_str("</g>");
-            }
+            let mut content = String::new();
+            self.in_place(&mut content, node, tile, |writer, content| match group {
+                true => writer.group(content, node, children, (own, at), depth),
+                false => writer.contents(content, node, children, opacity, depth),
+            })?;
             self.open = around;
             self.part(out, mode, &content);
         } else {
@@ -334,8 +306,70 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// What `node` paints itself, then its `children`.
+    /// `node` with its `children` as one `<g>` with its filter, its mask and its `opacity`. `at` is its box in the
+    /// units of the file.
+    fn group(
+        &mut self,
+        content: &mut String,
+        node: &'a Node,
+        children: Option<Vec<&'a Node>>,
+        (opacity, at): (f64, Bounds),
+        depth: usize,
+    ) -> Result<()> {
+        let filter = self.filter(content, node, at);
+        let mask = self.paint_mask(content, node, depth)?;
+        // A mask is in the user space of what is around the group.
+        let moved = matches!(filter, Some((_, Some(_))));
+        let apart = mask.as_ref().filter(|_| moved);
+        if let Some(id) = apart {
+            let _ = write!(content, "<g mask=\"url(#{id})\">");
+        }
+        content.push_str("<g");
+        if let Some((_, Some([x, y]))) = &filter {
+            let _ = write!(content, " transform=\"translate({} {})\"", num(*x), num(*y));
+        }
+        if let Some((id, _)) = &filter {
+            let _ = write!(content, " filter=\"url(#{id})\"");
+        }
+        // A browser applies it after the filter, whatever the order of the attributes is.
+        if let Some(id) = mask.as_ref().filter(|_| !moved) {
+            let _ = write!(content, " mask=\"url(#{id})\"");
+        }
+        if opacity < 1.0 {
+            let _ = write!(content, " opacity=\"{}\"", num(opacity));
+        }
+        content.push('>');
+        if let Some((_, Some([x, y]))) = &filter {
+            let _ = write!(
+                content,
+                "<g transform=\"translate({} {})\">",
+                num(-x),
+                num(-y)
+            );
+        }
+        self.contents(content, node, children, 1.0, depth)?;
+        content.push_str(if moved { "</g></g>" } else { "</g>" });
+        if apart.is_some() {
+            content.push_str("</g>");
+        }
+        Ok(())
+    }
+
+    /// What `node` paints itself, then its `children`, in every place that it is in.
     fn contents(
+        &mut self,
+        out: &mut String,
+        node: &'a Node,
+        children: Option<Vec<&'a Node>>,
+        opacity: f64,
+        depth: usize,
+    ) -> Result<()> {
+        self.in_places(out, node, |writer, out| {
+            writer.once(out, node, children, opacity, depth)
+        })
+    }
+
+    fn once(
         &mut self,
         out: &mut String,
         node: &'a Node,

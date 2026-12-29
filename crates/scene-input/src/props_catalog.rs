@@ -25,6 +25,8 @@ pub enum PropScope {
     NotVector,
     /// Nodes with a painted box: frame, group, rectangle, image.
     Box,
+    /// Containers that are drawn: frame, group.
+    Holder,
 }
 
 impl PropScope {
@@ -43,6 +45,7 @@ impl PropScope {
             Self::Vector => *kind == NodeKind::Vector,
             Self::NotVector => *kind != NodeKind::Vector,
             Self::Box => !matches!(kind, NodeKind::Page | NodeKind::Text | NodeKind::Vector),
+            Self::Holder => matches!(kind, NodeKind::Frame | NodeKind::Group),
         }
     }
     pub fn label(self) -> &'static str {
@@ -59,6 +62,7 @@ impl PropScope {
             Self::Vector => "vector",
             Self::NotVector => "all but vector",
             Self::Box => "frame, group, rectangle, image",
+            Self::Holder => "frame, group",
         }
     }
     /// The validation message when a key is authored on a kind outside this scope.
@@ -79,6 +83,7 @@ impl PropScope {
             Self::Vector => "Path properties require a vector node",
             Self::NotVector => "A vector has no corners and clips nothing; put it in a frame for that",
             Self::Box => "Only a frame, group, rectangle or image has a box to paint",
+            Self::Holder => "Only a frame or a group is repeated; put the node in a group",
         }
     }
 }
@@ -160,6 +165,9 @@ pub const PROPS: &[PropSpec] = &[
     prop("blendMode", Layer, false, "as CSS `mix-blend-mode`: `normal` to `luminosity`, `plus-lighter`", &["mixBlendMode", "mix-blend-mode", "blend", "blending", "layerBlendMode", "compositing"]),
     prop("mask", Layer, false, "one paint, or \"none\": the layer, shadows too, is seen through its alpha, in its box", &["maskImage", "mask-image", "fade", "alphaMask", "opacityMask"]),
     prop("isMask", Layer, false, "true (by its alpha) or \"luminance\": not drawn; the siblings after it, up to the next mask, are seen through it. For free layouts", &["maskType", "clipPath", "clip-path", "maskLayer", "clippingMask"]),
+    prop("rotate", Layer, false, "degrees -360..360 clockwise about the middle of the box, or number token; paint only, like CSS", &["rotation", "angle", "transform", "rotateZ", "orientation", "degrees"]),
+    prop("flip", Layer, false, "`x` mirrors left and right, `y` top and bottom, `xy`, `none`; before `rotate`", &["mirror", "scaleX", "scaleY", "flipX", "flipY", "flipHorizontal", "flipVertical"]),
+    prop("repeat", PropScope::Holder, false, "paints the node with all in it `count` times", &["copies", "repeatGrid", "clones", "transformModifiers", "radialRepeat", "linearRepeat"]),
     prop("path", Vector, true, "SVG path data, or a list of 1..64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first; a paint left out is the node's, \"none\" draws nothing", &["d", "paths", "pathData", "svg", "svgPath"]),
     prop("viewBox", Vector, false, "[width, height] or [x, y, width, height]; default [24, 24]; shown whole and centered; unset width/height follow it", &["view_box", "view-box"]),
     prop("fillRule", Vector, false, "nonzero (default) or evenodd", &["fill-rule", "fill_rule", "clipRule", "windingRule"]),

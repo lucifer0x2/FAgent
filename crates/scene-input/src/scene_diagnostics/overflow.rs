@@ -1,4 +1,8 @@
-//! Evidence from immutable measured lines. Advance width is never called glyph ink.
+//! Evidence from immutable measured lines. Advance width is never called glyph ink. What a clip cuts of a
+//! turned text is looked at where it is seen, in the box of the clip as layout has it.
+use fagent_layout::{turned, Flip};
+use fagent_vector::kurbo::{Affine, Rect};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +41,40 @@ struct Cut<'a> {
     bounds: [f64; 4],
     authored: bool,
     ink: f64,
+    /// From where layout has the text to where `bounds` are, when something between them is turned.
+    way: Option<Affine>,
+}
+
+impl Cut<'_> {
+    /// Whether it cuts anything of a line with this `advance` and `ink`.
+    fn cuts(&self, advance: [f64; 4], ink: Option<[f64; 4]>) -> bool {
+        let Some(way) = self.way else {
+            return outside_x(advance, self.bounds, EDGE_TOLERANCE)
+                || ink.is_some_and(|r| outside(r, self.bounds, self.ink));
+        };
+        let seen = |[x, y, width, height]: [f64; 4]| {
+            let r = way.transform_rect_bbox(Rect::new(x, y, x + width, y + height));
+            [r.x0, r.y0, r.width(), r.height()]
+        };
+        // Its line may stand upright there.
+        outside(seen(advance), self.bounds, EDGE_TOLERANCE)
+            || ink.is_some_and(|r| outside(seen(r), self.bounds, self.ink))
+    }
+}
+
+/// The `rotate` and `flip` of `node` as [`fagent_layout::SceneNode::turn`] has them.
+fn turn(node: &Value) -> Option<Affine> {
+    let (angle, flip) = (node.get("rotate"), node.get("flip"));
+    if angle.is_none() && flip.is_none() {
+        return None;
+    }
+    let [x, y, width, height] = rect(&node["bounds"])?;
+    let flip = flip.and_then(|flip| Flip::deserialize(flip).ok());
+    let [across, down] = flip.unwrap_or_default().scale();
+    let middle = (x + width / 2.0, y + height / 2.0);
+    let turn = turned(angle.and_then(finite).unwrap_or(0.0));
+    let turn = turn * Affine::scale_non_uniform(across, down);
+    Some(Affine::translate(middle) * turn * Affine::translate((-middle.0, -middle.1)))
 }
 
 /// Adds the items of the whole scene to its diagnostics, at most [`MAX_NODES`], and a summary.
@@ -87,6 +125,7 @@ fn measured(scene: &Value, picture: Option<&str>, intentional: &[String]) -> Vec
         let mut current = Some(node);
         let mut hidden = false;
         let mut shown = picture.is_none();
+        let mut way: Option<Affine> = None;
         while let Some(ancestor) = current {
             hidden |= ancestor["opacity"].as_f64() == Some(0.);
             shown |= picture.is_some_and(|root| ancestor["id"] == root);
@@ -98,10 +137,14 @@ fn measured(scene: &Value, picture: Option<&str>, intentional: &[String]) -> Vec
                     bounds,
                     authored: ancestor["clipAuthored"] == true && !std::ptr::eq(ancestor, node),
                     ink: if clip { EDGE_TOLERANCE } else { tolerance },
+                    way,
                 });
             }
             if edge {
                 break;
+            }
+            if let Some(turn) = turn(ancestor) {
+                way = Some(turn * way.unwrap_or_default());
             }
             current = ancestor["parentId"]
                 .as_str()
@@ -129,13 +172,7 @@ fn measured(scene: &Value, picture: Option<&str>, intentional: &[String]) -> Vec
             has_ink |= ink.is_some();
             let advance_outside = outside_x(advance, own, EDGE_TOLERANCE);
             let ink_class = ink.map_or(Ink::Fits, |r| classify(r, advance, own, tolerance));
-            let cuts: Vec<_> = clips
-                .iter()
-                .filter(|cut| {
-                    outside_x(advance, cut.bounds, EDGE_TOLERANCE)
-                        || ink.is_some_and(|r| outside(r, cut.bounds, cut.ink))
-                })
-                .collect();
+            let cuts: Vec<_> = clips.iter().filter(|cut| cut.cuts(advance, ink)).collect();
             if !advance_outside && ink_class == Ink::Fits && cuts.is_empty() {
                 continue;
             }

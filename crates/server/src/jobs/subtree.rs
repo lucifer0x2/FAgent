@@ -1,7 +1,8 @@
 //! Cuts one node's subtree out of a computed frame scene, as a scene of its own: the node at the
 //! origin, its viewport equal to its layout bounds, and no ancestors, so ancestor clip and
 //! opacity do not apply. Text line positions are node-relative and need no shift. The nodes that its patterns
-//! repeat come along from wherever they are, as roots that are not drawn themselves.
+//! repeat come along from wherever they are, as roots that are not drawn themselves. The picture is of the node as
+//! it is laid out, upright and once, in its box: whoever puts it into a page turns and repeats it there.
 use crate::error::{ApiError, Result};
 use fagent_scene_input::repeated_ids;
 use serde_json::{json, Value};
@@ -53,6 +54,9 @@ pub fn scene(frame: &Value, node_id: &str) -> Result<Value> {
         let mut node = node.clone();
         if id == node_id {
             node["parentId"] = Value::Null;
+            for key in ["rotate", "flip", "repeat"] {
+                node.as_object_mut().map(|node| node.remove(key));
+            }
         } else if !parent.is_some_and(|parent| kept.contains(parent)) {
             node["parentId"] = Value::Null;
             node["opacity"] = json!(0);
@@ -116,6 +120,25 @@ mod tests {
             sub["provenance"]["viewport"],
             json!({"width":133.5,"height":64.0})
         );
+    }
+
+    #[test]
+    fn a_node_by_itself_is_upright_and_once() {
+        let mut nodes = vec![
+            node("card", None, 0.0, 0.0, 40.0, 30.0),
+            node("icon", Some("card"), 8.0, 4.0, 16.0, 16.0),
+        ];
+        let turn = json!({"rotate":30,"flip":"x","repeat":{"type":"radial","count":4}});
+        for node in &mut nodes {
+            let turn = turn.as_object().unwrap().clone();
+            node.as_object_mut().unwrap().extend(turn);
+        }
+        let sub = scene(&json!({"provenance":{},"nodes":nodes}), "card").unwrap();
+        for (i, there) in [false, true].into_iter().enumerate() {
+            let keys = ["rotate", "flip", "repeat"];
+            let has = |key: &str| sub["nodes"][i].get(key).is_some();
+            assert_eq!(keys.map(has), [there; 3]);
+        }
     }
 
     #[test]
