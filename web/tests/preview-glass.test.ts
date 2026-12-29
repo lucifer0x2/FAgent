@@ -85,4 +85,6 @@ test("a state puts one in place of another, or of a shadow", () => {
   assert.match(rule(0), /mix-blend-mode:normal !important.*backdrop-filter:blur\(3px\) !important/);
   assert.match(rule(0), /mask-image:none !important/);
   for (const k of [1, 2, 3]) assert.match(rule(k), /\{display:none !important\}/);
+  const back = stateStyles(scene(hovered), { hover: scene(resting) }, image).css.split("\n");
+  assert.match(back.find((line) => line.includes("oc-below-0{"))!, /backdrop-filter:none !important;mask-image:none !important/);
 });

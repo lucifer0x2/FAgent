@@ -621,3 +621,30 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
   with a shadow as masks, over a pattern with a mask in it, against content × mask computed apart: 2.5/255, 4 with `direct`; `npm --prefix web run test:paints` holds the PNG against
   SVG file and preview for the same. WebGPU and WebGL2 alike to the bit, `vello_cpu` within 8/255.
 - **Bytes.** Engine WASM (brotli q11) 1,559,219 B, raw 7,067,171 B: + 64.9 KB for the three.
+
+### P11 Glass and growing blur (rows 20, 21; 2026-12-29)
+
+`{"type":"backdrop-blur","radius":[20,0]}` and `{"type":"blur","radius":[0,12],"angle":90}` grow across the box of a node, `{"type":"glass"}` is a pane of
+glass on a box; as value, token (lengths and plain numbers), state, override and in components. Keys, defaults and formulas are in `docs/CONTRACT.md`, "Effects".
+
+- **Growing blurs** (`paint-vello/src/made/growing.rs`) are **one picture**, not 5 through gradient masks. Every pixel is mixed from the two of a few even blurs next to it,
+  each twice as wide as the one before and made only where it is needed. How it is mixed matters more than how many there are: linear in the deviation is
+  twice as good on text as linear in the variance, and no worse on photos. A backdrop is empty where its radius is 0, so the board itself is seen there, sharp at any zoom.
+- **Glass** (`made/glass.rs`): what is behind the box, blurred, looked up further inside near the outline; five places of a spectrum where it is dispersed; a lit line
+  along the round or smoothed outline. The bend has corners of at least `depth`, or a wide edge would have creases. Without frost the middle is empty and sharp.
+- **Left the contract.** `splay` spreads the light, as Figma's help says, and does not bend. Defaults are ours, as Figma names none: frost 3, `refraction` 0.8, `depth` 20,
+  `dispersion` 0.3, light 0.8 from the top left, `splay` 0.2. A little shade where no light falls gives a pane on white an outline. Fills lie over the light. Glass at 0 has no
+  picture at all. Even radii `[r, r]` are `r` in the scene.
+- **Next to Figma and Apple.** The same names and parts as Figma's, without its formulas, which are not published. Apple's glass also changes its tint and the color of what is on it
+  with the ground, casts a shadow and moves; here an author adds `fill` and `shadow`.
+- **Accuracy.** Against a Gaussian of changing width by definition: at most 2.4/255 on a smooth photo, with steps between lines within 1.8; on text and hard edges 11/255, and 22 where the
+  radius is below 1 px. `vello_cpu` and `vello_gpu` within 4/255. 2,000 random designs, `direct` against layered: at most 5/255. Export bands 2/255 in up to 16 pixels.
+  In Chromium WebGPU and WebGL2 alike to the bit, `vello_cpu` within 7/255.
+- **Without the new keys** 1,200 random designs with every older look have the same scene, counts and pixels as before, layered and `direct`.
+- **HTML preview** (`preview/backdrop.ts`): a growing backdrop is a stack of `backdrop-filter`s with masks, a growing layer one SVG filter; at most 6 % of a cell's pixels over 16/255, of
+  which 3.6 are the glyphs of Chromium. Glass is a blur with inset shadows for the light, and what is at its edge is not bent: up to 20 % of the pixels of a cell with text. An SVG
+  filter in `backdrop-filter` could bend it in Chromium, but other browsers accept that and draw no blur at all, so neither the preview nor the document proposes it.
+- **Time of a picture**, once, natively and in WASM (M3 Pro, load 4 to 9), 390 × 90 px: glass 4.5 and 8.7 ms, a backdrop that grows from 0 to 20 4.2 and 7.5, a layer that does 8.1 and 13, as
+  it is 512 × 212 px with what is around it. The largest, 1 Mpx: glass 25 and 50, growing 29 and 41: the desktop app holds up one frame for that long, where a texture takes up to 53.
+  Memory 0.75 MB for a bar, 5.2 for the largest. `pan_bench --screens 32 --bars plain|blur|glass`: panning takes as long with either.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,572,020 B, + 12.8 KB; raw 7,067,171 → 7,125,289 B. Scene module + 1.0 KB. `effects.md` 4,853 → 5,668 B of 6,000.

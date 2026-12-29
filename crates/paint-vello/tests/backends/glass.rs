@@ -127,33 +127,35 @@ fn off(
     most
 }
 
-/// Down, to the right, and from corner to corner of 120 × 80 at (90, 60): how far along that is.
-fn along(angle: i32, x: f64, y: f64) -> f64 {
-    let (x, y) = ((x - 90.0) / 120.0, (y - 60.0) / 80.0);
+/// How far `(x, y)` is along the line of an angle across a box.
+fn along(angle: i32, [left, top, width, height]: [f64; 4], x: f64, y: f64) -> f64 {
+    let (x, y) = (x - left, y - top);
     match angle {
-        180 => y,
-        90 => x,
-        // By 45° across a box that is wider than high.
-        _ => (x * 120.0 + y * 80.0) / 200.0,
+        180 => y / height,
+        90 => x / width,
+        135 => (x + y) / (width + height),
+        _ => unreachable!(),
     }
 }
 
 #[test]
 fn a_backdrop_that_grows_is_a_gaussian_of_changing_width() {
-    let place = [90.0, 60.0, 120.0, 80.0];
+    let middle = [90.0, 60.0, 120.0, 80.0];
     for (ground, most) in [(vec![root(soft())], [2.5; 2]), (busy(), [25.0, 11.0])] {
-        for (angle, ends, zoom) in [
-            (180, [0.0, 12.0], 1.0),
-            (90, [9.0, 1.0], 2.0),
-            (135, [3.0, 10.0], 1.0),
-            (180, [6.0, 0.0], 2.0),
+        for (place, angle, ends, zoom) in [
+            (middle, 180, [0.0, 12.0], 1.0),
+            (middle, 90, [9.0, 1.0], 2.0),
+            (middle, 135, [3.0, 10.0], 1.0),
+            (middle, 180, [6.0, 0.0], 2.0),
+            // Beyond the edges of the frame it goes on mirrored.
+            ([180.0, 140.0, 120.0, 60.0], 180, [0.0, 16.0], 1.0),
         ] {
             let effect = json!({"type":"backdrop-blur","radius":ends,"angle":angle});
             let sharp = draw(ground.clone(), zoom);
             let soft = draw(with(ground.clone(), pane(place, 0.0, effect)), zoom);
             let sigma = |x: f64, y: f64| {
                 let [start, end] = ends;
-                start + (end - start) * along(angle, x, y)
+                start + (end - start) * along(angle, place, x, y)
             };
             let far = off((&soft, &sharp), place, zoom, 3, true, sigma);
             println!("{angle}°, {ends:?} at {zoom}: {far:?}");
@@ -220,7 +222,7 @@ fn a_layer_grows_with_what_is_around_it() {
         let soft = both(&name, &shown(nodes(growing), 2.0), (600, 400), PARITY);
         let sigma = |x: f64, y: f64| {
             let [start, end] = ends;
-            start + (end - start) * along(angle, x, y).clamp(0.0, 1.0)
+            start + (end - start) * along(angle, place, x, y).clamp(0.0, 1.0)
         };
         let far = off((&soft, &sharp), bounds, 2.0, 9, false, sigma);
         println!("{angle}°: {far:?}");
