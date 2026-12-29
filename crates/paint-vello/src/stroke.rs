@@ -4,11 +4,12 @@
 //! then `extraStrokes`) are each placed at the node edge by their own align and painted
 //! in order, bottom first.
 use crate::color;
+use crate::dash::Dashed;
 use crate::geometry::{self, Corners};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use fagent_layout::{SceneNode, SceneStroke};
-use vello_common::kurbo::{BezPath, Cap, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::peniko::Color;
 
 pub(crate) struct Edges {
@@ -123,17 +124,22 @@ pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, c: Option<Color>, alpha: f3
 }
 
 /// Painted after descendants, outside the node's own clip: every stroke in order, bottom
-/// first. Returns the number of layers pushed (dash clips, per-side wedge clips).
+/// first. The transform is the camera, with the scale of that, before and after. Returns the
+/// number of layers pushed (dash clips, per-side wedge clips).
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     c: Cached<'_>,
     alpha: f32,
-    device_scale: f64,
+    camera: (Affine, f64),
 ) -> usize {
     n.strokes()
         .zip(c.strokes.as_chunks::<4>().0)
-        .map(|(s, colors)| paint_one(p, n, s, colors, alpha, device_scale))
+        .enumerate()
+        .map(|(i, (s, colors))| {
+            let dashed = c.rings.get(i).and_then(Option::as_deref);
+            paint_one(p, n, (s, dashed), colors, alpha, camera)
+        })
         .sum()
 }
 
@@ -151,22 +157,21 @@ pub(crate) fn is_ring(s: &SceneStroke) -> bool {
     s.uniform_dash().is_none() && painted.all(|i| Some(&s.color[i]) == first.map(|f| &s.color[f]))
 }
 
-/// One stroke; `colors` are its 4 parsed side colors.
+/// One stroke with its dashes; `colors` are its 4 parsed side colors.
 fn paint_one<P: Painter>(
     p: &mut P,
     n: &SceneNode,
-    s: &SceneStroke,
+    (s, dashed): (&SceneStroke, Option<&Dashed>),
     colors: &[Option<Color>],
     alpha: f32,
-    device_scale: f64,
+    camera: (Affine, f64),
 ) -> usize {
     let Some(e) = edges(n, s) else {
         return 0;
     };
-    if let Some(dashes) = s.uniform_dash() {
-        let w = f64::from(s.width[0]);
-        let dashes = (dashes, s.cap.map_or(Cap::Butt, Cap::from));
-        return crate::dash::paint(p, &e, colors[0], w, dashes, alpha, device_scale);
+    let (_, device_scale) = camera;
+    if let Some(dashed) = dashed {
+        return dashed.paint(p, &e, colors[0], alpha, camera);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
     let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);

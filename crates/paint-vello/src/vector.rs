@@ -105,8 +105,12 @@ struct Piece {
 }
 
 impl Vectors {
-    pub fn new(nodes: &[SceneNode]) -> Self {
-        let mut outlines = Outlines::default();
+    /// `kept` counts the lines of the scene.
+    pub fn new(nodes: &[SceneNode], kept: Kept) -> Self {
+        let mut outlines = Outlines {
+            kept,
+            ..Outlines::default()
+        };
         let mut by_node = Vec::new();
         for (i, n) in nodes.iter().enumerate() {
             let Some(vector) = n.vector.as_deref().filter(|_| !n.hidden) else {

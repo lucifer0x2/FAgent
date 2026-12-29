@@ -1,5 +1,5 @@
-//! The outlines of vectors as the lines that Vello draws. How fine they are follows the size on
-//! screen in steps of 19 %, so a zoom makes new ones at a step only, and a painter that draws later,
+//! The outlines of vectors and of dashes as the lines that Vello draws. How fine they are follows the size
+//! on screen in steps of 19 %, so a zoom makes new ones at a step only, and a painter that draws later,
 //! or on another thread, can keep them instead of copying them.
 use fagent_vector::{flatten, Outline};
 use std::collections::VecDeque;
@@ -75,7 +75,13 @@ pub(crate) type Kept = Arc<AtomicUsize>;
 #[derive(Debug)]
 pub(crate) struct Drawn {
     pub outline: Outline,
-    /// The step of [`SMALLEST`].
+    lines: BySize,
+}
+
+/// The lines of one thing for the sizes it was drawn at last.
+#[derive(Debug)]
+pub(crate) struct BySize {
+    /// The step below which they do not get coarser.
     least: i32,
     steps: Mutex<Steps>,
     kept: Kept,
@@ -95,14 +101,46 @@ impl Drawn {
     pub fn new(outline: Outline, longest: f64, kept: Kept) -> Self {
         Self {
             outline,
-            least: step(SMALLEST / longest),
-            steps: Mutex::default(),
-            kept,
+            lines: BySize::new(SMALLEST / longest, kept),
         }
     }
 
     /// One more node has this outline, with `scale` scene px per view box unit.
     pub fn add_size(&self, scale: f64) {
+        self.lines.add_size(scale);
+    }
+
+    /// The outline for `scale` device px per view box unit.
+    pub fn lines(&self, scale: f64) -> Arc<Lines> {
+        let make = |size: Size| flatten(&self.outline.path, size.tolerance);
+        self.lines.get(scale, make)
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        size_of_val(self.outline.path.elements()) + self.lines.heap_bytes()
+    }
+}
+
+/// What lines are made for: a step of the scale.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Size {
+    /// The largest scale of the step.
+    pub scale: f64,
+    /// How far the lines may be from what they are of, before they are scaled.
+    pub tolerance: f64,
+}
+
+impl BySize {
+    /// They do not get coarser below the scale `least`.
+    pub fn new(least: f64, kept: Kept) -> Self {
+        Self {
+            least: step(least),
+            steps: Mutex::default(),
+            kept,
+        }
+    }
+
+    fn add_size(&self, scale: f64) {
         let size = step(scale);
         let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
         if !steps.sizes.contains(&size) {
@@ -110,8 +148,8 @@ impl Drawn {
         }
     }
 
-    /// The outline for `scale` device px per view box unit.
-    pub fn lines(&self, scale: f64) -> Arc<Lines> {
+    /// Those for `scale`, which `make` makes when there are none for its step.
+    pub fn get(&self, scale: f64, make: impl FnOnce(Size) -> BezPath) -> Arc<Lines> {
         let step = step(scale).max(self.least);
         let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
         let most = STEPS * steps.sizes.len().max(1);
@@ -124,8 +162,12 @@ impl Drawn {
             }
             return steps[steps.len() - 1].1.clone();
         }
-        let tolerance = TOLERANCE / 2.0_f64.powf(f64::from(step) / PER_DOUBLING);
-        let lines = Arc::new(Lines::new(flatten(&self.outline.path, tolerance)));
+        let scale = 2.0_f64.powf(f64::from(step) / PER_DOUBLING);
+        let size = Size {
+            scale,
+            tolerance: TOLERANCE / scale,
+        };
+        let lines = Arc::new(Lines::new(make(size)));
         let fits = || self.kept.load(Ordering::Relaxed) + lines.len() <= MOST_KEPT;
         while steps.len() >= most || !fits() {
             let Some((_, old)) = steps.pop_front() else {
@@ -143,7 +185,7 @@ impl Drawn {
     pub fn heap_bytes(&self) -> usize {
         let steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
         let lines: usize = steps.lines.iter().map(|(_, lines)| lines.len()).sum();
-        (self.outline.path.elements().len() + lines) * size_of::<PathEl>()
+        lines * size_of::<PathEl>()
             + steps.sizes.capacity() * size_of::<i32>()
             + steps.lines.capacity() * size_of::<(i32, Arc<Lines>)>()
             + steps.lines.len() * size_of::<Lines>()

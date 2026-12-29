@@ -287,3 +287,112 @@ fn a_ring_without_a_hole_draws_the_solid_square() {
     .0;
     assert_eq!(dashed, solid);
 }
+
+/// Boxes of 60×40 with `strokes`, each somewhere else.
+fn boxes(count: usize, stroke: impl Fn(usize) -> Value) -> crate::PaintScene {
+    let nodes = (0..count).map(|i| {
+        let at = [(i % 20) as f32 * 70.0, (i / 20) as f32 * 50.0, 60.0, 40.0];
+        let look = json!({"stroke": stroke(i), "radius": 8, "cornerSmoothing": 0.6});
+        node(&format!("b{i}"), None, "rectangle", at, look)
+    });
+    scene(nodes.collect(), 1400.0, 500.0)
+}
+
+fn dotted(on: f64) -> Value {
+    let mut s = stroke(json!([2, 2, 2, 2]), "inside", None);
+    s["dash"] = json!([on, 4]);
+    s["cap"] = json!("round");
+    s
+}
+
+fn drawn(s: &crate::PaintScene, prepared: &crate::Prepared, scale: f64) {
+    let mut ctx = RenderContext::new(8, 8);
+    let options = EncodeOptions::default();
+    let camera = Affine::scale(scale);
+    crate::encode_prepared(
+        &mut ctx,
+        s,
+        prepared,
+        &mut Resources::new(),
+        camera,
+        options,
+    );
+}
+
+#[test]
+fn equal_rings_share_their_dashes_and_keep_them() {
+    let one = boxes(1, |_| dotted(0.01));
+    let all = boxes(200, |_| dotted(0.01));
+    let (first, prepared) = (crate::Prepared::new(&one), crate::Prepared::new(&all));
+    let before = [&first, &prepared].map(|p| p.rings.heap_bytes());
+    drawn(&one, &first, 1.0);
+    drawn(&all, &prepared, 1.0);
+    let grown = |p: &crate::Prepared, before: usize| p.rings.heap_bytes() - before;
+    let lines = grown(&first, before[0]);
+    assert!(lines > 10_000, "{lines}");
+    assert_eq!(grown(&prepared, before[1]), lines);
+    // A second frame takes nothing, another size takes lines of its own, and no more than two stay.
+    drawn(&all, &prepared, 1.0);
+    assert_eq!(grown(&prepared, before[1]), lines);
+    for power in (-1..12).rev() {
+        drawn(&all, &prepared, 1.3_f64.powi(power));
+    }
+    let two = grown(&prepared, before[1]);
+    assert!(
+        (3 * lines / 2..5 * lines / 2).contains(&two),
+        "{two} {lines}"
+    );
+    // Other lengths are other dashes.
+    let other = boxes(200, |i| dotted(0.01 + i as f64 / 1e4));
+    let prepared = crate::Prepared::new(&other);
+    let before = prepared.rings.heap_bytes();
+    drawn(&other, &prepared, 1.0);
+    assert!(grown(&prepared, before) > 100 * lines);
+}
+
+/// What the dashes of a wide box cover, in px².
+fn ink_of(dash: [f64; 2], cap: &str, width: f64, scale: f64) -> f64 {
+    let mut s = stroke(json!([width, width, width, width]), "inside", None);
+    s["dash"] = json!(dash);
+    s["cap"] = json!(cap);
+    let all = scene(
+        vec![node(
+            "a",
+            None,
+            "frame",
+            [8.0, 8.0, 184.0, 104.0],
+            json!({"stroke": s}),
+        )],
+        200.0,
+        120.0,
+    );
+    let (w, h) = ((200.0 * scale) as u16, (120.0 * scale) as u16);
+    let sum: f64 = scaled_alphas(&all, scale, w, h)
+        .into_iter()
+        .map(f64::from)
+        .sum();
+    sum / 255.0 / (scale * scale)
+}
+
+#[test]
+fn dots_are_as_large_as_circles_and_thin_dashes_stay() {
+    // With the edges of the ring between two px: a dot that touches one within a px loses a little there.
+    for scale in [1.0, 2.0, 3.0] {
+        for width in [2.0_f64, 4.0, 8.0] {
+            // As many as periods on the centreline.
+            let count = |period: f64| (2.0 * (184.0 + 104.0 - 2.0 * width) / period).ceil();
+            let dots = ink_of([0.01, 12.0], "round", width, scale);
+            let circles = count(12.01) * std::f64::consts::FRAC_PI_4 * width * width;
+            assert!(
+                (dots / circles - 1.0).abs() < 0.04,
+                "{scale} {width}: {dots} {circles}"
+            );
+            let thin = ink_of([0.1, 11.9], "butt", width, scale);
+            let expected = count(12.0) * 0.1 * width;
+            assert!(
+                (thin / expected - 1.0).abs() < 0.3,
+                "{scale} {width}: {thin} {expected}"
+            );
+        }
+    }
+}

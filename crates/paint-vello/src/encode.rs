@@ -431,7 +431,8 @@ impl Encoder<'_> {
         // Deliberately after descendants, outside this node's own clip.
         if n.strokes().next().is_some() {
             let held = self.cut_strokes(p, i);
-            self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
+            let camera = (self.camera, self.device_scale);
+            self.stats.layers += stroke::paint(p, n, c, alpha, camera);
             held.end(p);
         }
     }
