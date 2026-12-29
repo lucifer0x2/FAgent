@@ -102,14 +102,25 @@ pub(crate) fn place(nodes: &mut [Node]) {
 
 /// Gives every pattern in the painted parts of `props` the node that `meant` says for it.
 pub(crate) fn rename(props: &mut Value, meant: &dyn Fn(&str) -> Option<String>) {
+    rename_at(props, &|_, named| meant(named));
+}
+
+/// [`rename`] for the props of an instance too: `meant` also gets the node of the component that an
+/// override is for, `""` for what is not in one.
+pub(crate) fn rename_at(props: &mut Value, meant: &dyn Fn(&str, &str) -> Option<String>) {
     let Some(props) = props.as_object_mut() else {
         return;
     };
-    for (_, value) in props
+    for (key, value) in props
         .iter_mut()
         .filter(|(k, _)| PAINTED.contains(&k.as_str()))
     {
-        rename_in(value, meant);
+        match value.as_object_mut().filter(|_| key == "overrides") {
+            Some(patches) => patches
+                .iter_mut()
+                .for_each(|(target, patch)| rename_in(patch, &|named| meant(target, named))),
+            None => rename_in(value, &|named| meant("", named)),
+        }
     }
 }
 

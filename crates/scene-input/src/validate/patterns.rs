@@ -210,7 +210,9 @@ impl<'a> Frame<'a> {
                 "`{named}` is a mask, which is not drawn itself; a pattern repeats a node without isMask"
             ));
         }
-        let is_component = |node: &&Node| node.props.get("component").is_some();
+        // Not the copy of one that an instance has: that has no instances.
+        let is_component =
+            |node: &&Node| node.props.get("component").is_some() && !node.id.contains('/');
         if let Some(component) = self.upward(user).find(is_component) {
             let within = |node: &'a Node| self.upward(node).any(|node| node.id == component.id);
             if !self.by_id.get(source.as_str()).is_some_and(|n| within(n)) {

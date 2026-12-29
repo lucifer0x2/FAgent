@@ -206,11 +206,10 @@ fn check_outside_triggers(
 /// The props of a copy: references into the source subtree remapped, `flowStart` dropped.
 fn copy_props(lookup: &dyn Lookup, node: &Node, id_map: &BTreeMap<String, String>) -> Value {
     let mut props = node.props.clone();
-    let master = node.props.get("componentId").and_then(Value::as_str);
-    crate::patterns::rename(&mut props, &|named| {
+    crate::patterns::rename_at(&mut props, &|target, named| {
         let new = id_map.get(named)?;
         // To an instance a node of its component is its own copy of that.
-        let own = master.is_some_and(|master| is_within(lookup, named, master));
+        let own = masters(lookup, node, target).any(|master| is_within(lookup, named, master));
         (!own).then(|| new.clone())
     });
     let Some(object) = props.as_object_mut() else {
@@ -227,6 +226,18 @@ fn copy_props(lookup: &dyn Lookup, node: &Node, id_map: &BTreeMap<String, String
         }
     }
     props
+}
+
+/// The components that node `target` below `instance` is in a copy of (`btn/label`: that of `instance`
+/// and that of `btn`), itself in one for `""`. None for a node that is no instance.
+fn masters<'a>(
+    lookup: &'a dyn Lookup,
+    instance: &'a Node,
+    target: &'a str,
+) -> impl Iterator<Item = &'a str> {
+    let on_the_way = target.split('/').filter_map(|id| lookup.node(id));
+    let instances = std::iter::once(instance).chain(on_the_way);
+    instances.filter_map(|node| node.props.get("componentId")?.as_str())
 }
 
 /// Whether `id` is a node below `around`.

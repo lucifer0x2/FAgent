@@ -676,6 +676,95 @@ fn a_copy_repeats_the_copies() {
     assert_eq!(props(&scene, "v2-use")["fill"]["nodeId"], "v2-use/spot");
 }
 
+/// An override reaches through instances in the component, and there names what those have.
+#[test]
+fn a_copy_of_instances_in_components_names_the_tiles_they_have() {
+    let create = |id: &str, kind: NodeKind, parent: &str, props: Value| Operation::CreateNode {
+        id: id.into(),
+        kind,
+        parent_id: Some(parent.into()),
+        props,
+        index: None,
+    };
+    // `panel` has an instance `button` of `card`; `both` is one of `panel`.
+    let sized = |more: Value| {
+        let mut props = json!({"width":80,"height":80});
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        props
+    };
+    let whole = sized(json!({"component":{"name":"Panel"}}));
+    let of =
+        |component: &str, overrides: Value| json!({"componentId":component,"overrides":overrides});
+    let within = json!({"front":{"fill":pattern("spot")}});
+    let through = json!({"button/front":{"fill":["#fff", pattern("spot")],"states":{"hover":{"fill":pattern("mark")}}},
+        "button":{"fill":pattern("spot")}, "mark":{"fill":pattern("dots")}});
+    let before = commit(
+        &project(),
+        &[
+            create("panel", NodeKind::Frame, "page", whole),
+            create("mark", NodeKind::Rectangle, "panel", sized(json!({}))),
+            create("button", NodeKind::Instance, "panel", of("card", within)),
+            create("both", NodeKind::Instance, "home", of("panel", through)),
+        ],
+    )
+    .unwrap();
+    let copy = Operation::DuplicateSubtree {
+        id: "page".into(),
+        prefix: "x-".into(),
+        parent_id: None,
+        index: None,
+    };
+    let snapshot = commit(&before, &[copy]).unwrap();
+    let copied = snapshot.nodes.iter().find(|n| n.id == "x-both").unwrap();
+    let overrides = &copied.props["overrides"];
+    assert_eq!(
+        overrides["button/front"]["fill"],
+        json!(["#fff", pattern("spot")])
+    );
+    // Beside the two is a node of the screen, which is copied.
+    assert_eq!(overrides["mark"]["fill"], pattern("x-dots"));
+    let scene = input(&snapshot, "x-home");
+    let front = &props(&scene, "x-both/button/front");
+    assert_eq!(front["fill"][1]["nodeId"], "x-both/button/spot");
+    assert_eq!(front["states"]["hover"]["fill"]["nodeId"], "x-both/mark");
+    assert_eq!(
+        props(&scene, "x-both/button")["fill"]["nodeId"],
+        "x-both/button/spot"
+    );
+}
+
+/// What an instance has of a component that is defined in its own is no component with instances.
+#[test]
+fn an_override_in_a_copy_of_a_component_in_another_names_the_screen() {
+    let small = json!({"component":{"name":"Small"},"width":20,"height":20});
+    let ops = [
+        Operation::CreateNode {
+            id: "small".into(),
+            kind: NodeKind::Frame,
+            parent_id: Some("card".into()),
+            props: small,
+            index: None,
+        },
+        Operation::CreateNode {
+            id: "leaf".into(),
+            kind: NodeKind::Rectangle,
+            parent_id: Some("small".into()),
+            props: json!({"width":10,"height":10}),
+            index: None,
+        },
+    ];
+    let before = after(&ops).unwrap();
+    let dotted = json!({"overrides":{"leaf":{"fill":pattern("dots")}}});
+    let snapshot = commit(&before, &[merge("use", dotted)]).unwrap();
+    let scene = input(&snapshot, "home");
+    assert_eq!(props(&scene, "use/leaf")["fill"]["nodeId"], "dots");
+    // The component itself may not.
+    assert!(commit(&before, &[fill("leaf", pattern("dots"))]).is_err());
+}
+
 /// Noise over a color, and patterns in a list and in a style that is one.
 #[test]
 fn a_list_of_fills_takes_them_with_opacity_and_blend_mode() {
