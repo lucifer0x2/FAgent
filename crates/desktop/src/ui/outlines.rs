@@ -1,5 +1,6 @@
-//! The icons that are not in the symbol font. Their outlines are drawn into textures, once for
-//! each size in pixels.
+//! The icons that are not in the symbol font, and the FAgent mark. They are drawn into textures,
+//! once for each size in pixels.
+use crate::mark;
 use egui::{
     pos2, Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions,
 };
@@ -37,9 +38,25 @@ pub static SHAPES: Outline = Outline {
 
 /// Paints it `size` points high, or wide where it is wider.
 pub fn show(painter: &Painter, outline: &Outline, center: Pos2, size: f32, color: Color32) {
+    let side = (size * painter.pixels_per_point()).round().max(1.0) as u16;
+    let texture = texture(painter.ctx(), outline.name, side, || draw(outline, side));
+    image(painter, &texture, center, color);
+}
+
+/// Paints the FAgent mark `size` points wide.
+pub fn show_mark(painter: &Painter, center: Pos2, size: f32) {
+    let side = (size * painter.pixels_per_point()).round().max(1.0) as u16;
+    let texture = texture(painter.ctx(), "mark", side, || {
+        let pixels = mark::draw(&mark::SMALL, side);
+        let colors = pixels.data().iter();
+        let colors = colors.map(|c| Color32::from_rgba_premultiplied(c.r, c.g, c.b, c.a));
+        ColorImage::new([usize::from(side); 2], colors.collect())
+    });
+    image(painter, &texture, center, Color32::WHITE);
+}
+
+fn image(painter: &Painter, texture: &TextureHandle, center: Pos2, color: Color32) {
     let pixels = painter.pixels_per_point();
-    let side = (size * pixels).round().max(1.0) as u16;
-    let texture = texture(painter.ctx(), outline, side);
     let side = texture.size_vec2() / pixels;
     // On whole pixels, as the texture was drawn.
     let corner = ((center - side / 2.0).to_vec2() * pixels).round() / pixels;
@@ -61,15 +78,20 @@ pub(super) fn forget(context: &Context) {
     context.data_mut(|data| data.remove::<Textures>(kept()));
 }
 
-fn texture(context: &Context, outline: &Outline, side: u16) -> TextureHandle {
-    let key = (outline.name, side);
+fn texture(
+    context: &Context,
+    name: &'static str,
+    side: u16,
+    draw: impl FnOnce() -> ColorImage,
+) -> TextureHandle {
+    let key = (name, side);
     let textures = |add: &dyn Fn(&mut Textures) -> Option<TextureHandle>| {
         context.data_mut(|data| add(data.get_temp_mut_or_default(kept())))
     };
     if let Some(texture) = textures(&|textures| textures.get(&key).cloned()) {
         return texture;
     }
-    let texture = context.load_texture(outline.name, draw(outline, side), TextureOptions::LINEAR);
+    let texture = context.load_texture(name, draw(), TextureOptions::LINEAR);
     textures(&|textures| textures.insert(key, texture.clone()));
     texture
 }
@@ -137,6 +159,9 @@ mod tests {
 
     #[test]
     fn a_texture_is_made_once_for_an_icon_and_a_size() {
+        let texture = |context: &Context, outline: &Outline, side| {
+            super::texture(context, outline.name, side, || draw(outline, side))
+        };
         let context = Context::default();
         let first = texture(&context, &HAND, 20);
         let others = [

@@ -149,8 +149,11 @@ second launch brings the running window to the front, unless it is one with `--h
 app quits, it waits for that and starts. An app that cannot start, for example because
 `desktop.json` is damaged, says why in a dialog.
 
-The icon in the menu bar or tray is the `#` of the FAgent mark in a rounded frame, drawn at two
-pixels per point with every straight edge on a whole pixel (`src/tray/mark.rs`).
+The FAgent mark, two hands that frame a view with two eyes, has three drawings: one for the Dock
+and the app switcher (macOS, set while the app runs, for it has no bundle yet), one for the tab bar
+and one for the menu bar or tray. The two small ones are drawn from their paths in the size that is
+shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
+[`assets/app-icon`](../crates/desktop/assets/app-icon/README.md).
 
 ## Files and passwords
 

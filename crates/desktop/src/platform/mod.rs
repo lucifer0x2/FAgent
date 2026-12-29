@@ -9,8 +9,8 @@ mod reopen;
 pub use clock::ScreenClock;
 #[cfg(target_os = "macos")]
 pub use macos::{
-    keep_presses, own_title_bar, place_buttons, set_hidden, start_hidden, tray_icon, ui_font,
-    ui_tracking, with_the_window,
+    keep_presses, own_title_bar, place_buttons, set_hidden, show_app_icon, start_hidden, tray_icon,
+    ui_font, ui_tracking, with_the_window,
 };
 #[cfg(target_os = "macos")]
 pub use reopen::on_reopen;
@@ -36,6 +36,10 @@ impl ScreenClock {
 /// No dock/taskbar change outside macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn set_hidden(_hidden: bool) {}
+
+/// Elsewhere the icon comes with the package.
+#[cfg(not(target_os = "macos"))]
+pub fn show_app_icon() {}
 
 /// Elsewhere opening the app again starts a second process, which asks this one (`instance`).
 #[cfg(not(target_os = "macos"))]
