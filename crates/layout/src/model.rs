@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+mod blend;
 mod decoration;
 mod effects;
 mod layout;
@@ -7,6 +8,7 @@ mod shadow;
 mod stroke;
 mod text;
 mod vector;
+pub use blend::BlendMode;
 pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
 };
@@ -14,7 +16,7 @@ pub use effects::{
     Effect, MAX_BACKDROPS, MAX_BLUR, backdrops_beyond_limit, shown_effects, valid_effects,
 };
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
-pub use paint::{Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
+pub use paint::{Fill, Fills, Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
 pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
     MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
@@ -64,6 +66,9 @@ fn none_or_zero(v: &Option<f32>) -> bool {
 }
 fn no_tags<T>(tags: &Option<impl std::borrow::Borrow<Tags<T>>>) -> bool {
     tags.as_ref().is_none_or(|tags| tags.borrow().is_empty())
+}
+fn none_or_normal(v: &Option<BlendMode>) -> bool {
+    v.is_none_or(|v| v.is_normal())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,7 +120,7 @@ pub struct Props {
     pub font_features: Option<Tags<u16>>,
     #[serde(default, skip_serializing_if = "no_tags")]
     pub font_variations: Option<Tags<f32>>,
-    pub fill: Option<Paint>,
+    pub fill: Option<Fills>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,
     pub opacity: Option<f32>,
@@ -127,6 +132,9 @@ pub struct Props {
     pub shadow: Option<Vec<Shadow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Vec<Effect>>,
+    /// `normal` is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_normal")]
+    pub blend_mode: Option<BlendMode>,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeProp>,
@@ -202,10 +210,10 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoration: Option<Box<SceneDecoration>>,
     pub fill: Paint,
-    /// Fills painted over `fill`, in order (Vello only; other renderers draw `fill` alone).
-    /// Omitted when empty.
+    /// Fills painted over `fill`, in order (Vello, SVG and the HTML preview; Canvas2D draws `fill`
+    /// alone). Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extra_fills: Vec<Paint>,
+    pub extra_fills: Vec<Fill>,
     pub asset_id: Option<String>,
     pub fit: String,
     pub opacity: f32,
@@ -225,6 +233,10 @@ pub struct SceneNode {
     /// the layer blur). Omitted when none shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// How the node, as one picture, is put on what its group has painted before it (Vello, SVG and the
+    /// HTML preview). Omitted when normal and on the root: there is nothing behind that.
+    #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
+    pub blend_mode: BlendMode,
     pub crop: Option<Crop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<SceneStroke>,
@@ -249,15 +261,17 @@ pub struct SceneNode {
 }
 impl SceneNode {
     /// Every fill, bottom first: `fill`, then `extraFills`.
-    pub fn fills(&self) -> impl Iterator<Item = &Paint> {
-        std::iter::once(&self.fill).chain(&self.extra_fills)
+    pub fn fills(&self) -> impl Iterator<Item = (&Paint, BlendMode)> {
+        let bottom = (&self.fill, BlendMode::Normal);
+        std::iter::once(bottom).chain(self.extra_fills.iter().map(Fill::as_ref))
     }
     /// The assets whose images it paints with; that of an image node itself is `asset_id`.
     pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
-        let vector = self.vector.iter().filter_map(|vector| vector.fill.as_ref());
+        let vector = self.vector.iter().flat_map(|vector| vector.fills());
+        let fills = self.fills().chain(vector).map(|(paint, _)| paint);
         let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
         let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
-        let paints = self.fills().chain(vector).chain(strokes).chain(outline);
+        let paints = fills.chain(strokes).chain(outline);
         paints.filter_map(Paint::asset_id)
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.

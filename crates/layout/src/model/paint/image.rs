@@ -15,6 +15,8 @@ pub struct ImagePaint {
     /// Px per pixel of the image, for tiles.
     #[serde(skip_serializing_if = "is_one")]
     pub scale: f32,
+    #[serde(skip_serializing_if = "is_one")]
+    pub opacity: f32,
 }
 
 /// Its `type`.
@@ -52,8 +54,8 @@ impl PaintFit {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde calls it with a reference"
 )]
-fn is_one(scale: &f32) -> bool {
-    *scale == 1.0
+fn is_one(factor: &f32) -> bool {
+    *factor == 1.0
 }
 
 impl ImagePaint {
@@ -71,5 +73,6 @@ impl ImagePaint {
             && crop
             && (0.01..=100.0).contains(&self.scale)
             && (tiles || self.scale == 1.0)
+            && (0.0..=1.0).contains(&self.opacity)
     }
 }

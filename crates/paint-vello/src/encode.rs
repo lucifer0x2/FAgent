@@ -1,6 +1,6 @@
 //! scene-3 → Vello drawing calls, in the Canvas2D painter's order: outer shadows,
 //! fill, text/image/vector, inset shadows, children (clipped when `clip`), then stroke.
-use crate::cull::Shape;
+use crate::blend::{Detail, Own};
 use crate::direct::{Band, Plan, Seen};
 use crate::geometry;
 use crate::lod::{self, StandIn};
@@ -17,10 +17,11 @@ use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
 
 mod backdrop;
+mod blended;
 mod cuts;
 mod group;
-use cuts::Held;
-pub(crate) use group::overlaps;
+use cuts::Clip;
+pub(crate) use group::is_one;
 use group::Group;
 
 /// The parts of a scene-3 document the painter reads; other fields are ignored.
@@ -118,11 +119,12 @@ pub struct EncodeStats {
     pub glyphs: usize,
     /// Every layer pushed: node clips, group opacity, image clips, outer shadow cuts
     /// and blur filters, inset shadow clips and blurs, dash clips, per-side stroke
-    /// wedge clips and the parts of diamond gradients.
+    /// wedge clips, the parts of diamond gradients and what blends.
     pub layers: usize,
     /// Clips that cut single parts instead of a layer (`direct`).
     pub cuts: usize,
-    /// Of `layers`, the isolated group-opacity layers.
+    /// Of `layers`, those of nodes that are one picture: for their opacity, a blend mode, or because
+    /// something in them blends.
     pub opacity_layers: usize,
     pub placeholders: usize,
     /// Subtrees and child groups skipped by viewport culling (counted at their root).
@@ -222,7 +224,7 @@ pub struct Encoder<'a> {
     labels: Option<Arc<Labels>>,
     /// The clipping nodes around the current one that have no layer, outermost first: their
     /// shapes cut each part on its own.
-    cut: Vec<(usize, Shape)>,
+    cut: Vec<Clip>,
     /// The node that a picture is made of ([`crate::made`]): it is drawn without its layer effect.
     pictured: Option<usize>,
     /// What is drawn is a picture: others in it are taken from memory.
@@ -321,11 +323,18 @@ impl Encoder<'_> {
         let kids = &prepared.children[i];
         match prepared.groups.top(i, kids.len()) {
             Some(top) => self.groups(p, kids, top, alpha, depth),
-            None => {
-                for &k in kids {
-                    self.draw(p, k, alpha, depth + 1);
-                }
-            }
+            None => self.in_order(p, kids, alpha, depth),
+        }
+    }
+
+    /// Children `kids` of a node at `depth`, one after the other.
+    fn in_order<P: Painter>(&mut self, p: &mut P, kids: &[usize], alpha: f32, depth: usize) {
+        if self.cut.last().is_some_and(Clip::is_open) {
+            self.in_open(p, kids, |e, p, k| e.draw(p, k, alpha, depth + 1));
+            return;
+        }
+        for &k in kids {
+            self.draw(p, k, alpha, depth + 1);
         }
     }
 
@@ -368,9 +377,7 @@ impl Encoder<'_> {
             }
             let span = groups.span(g);
             if span.leaf {
-                for &k in &kids[span.range()] {
-                    self.draw(p, k, alpha, depth + 1);
-                }
+                self.in_order(p, &kids[span.range()], alpha, depth);
             } else {
                 self.groups(p, kids, span.range(), alpha, depth);
             }
@@ -388,13 +395,17 @@ impl Encoder<'_> {
         if self.with_layer_effect(p, i, alpha) {
             return;
         }
-        self.under(p, i, c, alpha);
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
-        if !prepared.children[i].is_empty() {
-            if n.clip {
+        if prepared.blends.seals(i, self.detail()) {
+            self.outer_shadows(p, i, c, alpha);
+            self.sealed(p, i, c, alpha, |e, p| e.children(p, i, alpha, depth));
+        } else {
+            self.under(p, i, c, alpha);
+            let has_children = !prepared.children[i].is_empty();
+            if has_children && n.clip {
                 self.clipped_children(p, i, c, alpha, depth);
-            } else {
+            } else if has_children {
                 self.children(p, i, alpha, depth);
             }
         }
@@ -411,22 +422,29 @@ impl Encoder<'_> {
 
     /// What node `i` paints under its children.
     fn under<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
-        let n = &self.nodes[i];
-        if n.shadow.iter().any(|s| !s.inset) {
-            self.outer_shadows(p, i, c, alpha);
-        }
-        if !n.text_shadow.is_empty() {
+        self.outer_shadows(p, i, c, alpha);
+        if !self.nodes[i].text_shadow.is_empty() {
             self.text_shadows(p, i, c, alpha);
         }
+        self.own(p, i, c, alpha);
+    }
+
+    /// [`Encoder::under`] without its outer shadows.
+    fn own<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
+        let n = &self.nodes[i];
         // A container without a look of its own has nothing to cut here.
         let paints = matches!(n.kind.as_str(), "text" | "image" | "vector")
             || c.fills().any(|fill| fill.is_visible())
             || n.shadow.iter().any(|s| s.inset)
             || n.backdrop().is_some();
-        let held = match paints {
-            true => self.cut_own(p, i, c),
-            false => Held::default(),
-        };
+        if !paints {
+            return;
+        }
+        if self.prepared.blends.own(i) != Own::Plain {
+            self.own_blended(p, i, c, alpha);
+            return;
+        }
+        let held = self.cut_own(p, i, c);
         let filled = self.backdrop(p, i, c, alpha);
         if n.kind != "text" && !filled {
             let b = geometry::rect(&n.bounds);
@@ -437,6 +455,14 @@ impl Encoder<'_> {
                 self.stats.layers += brushes.paint(p, |p, _| p.fill_path(c.path()));
             }
         }
+        self.content(p, i, c, alpha);
+        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows(i));
+        held.end(p);
+    }
+
+    /// The text, image or vector of node `i`, over its fills.
+    fn content<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
+        let n = &self.nodes[i];
         match n.kind.as_str() {
             "text" => match n
                 .font_id
@@ -468,7 +494,7 @@ impl Encoder<'_> {
                 .and_then(|a| self.resources.images.get(a))
             {
                 Some(image) => {
-                    let direct = self.options.direct;
+                    let direct = self.is_direct(i);
                     self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);
                 }
                 None => self.placeholder(p, n, c, alpha),
@@ -482,8 +508,14 @@ impl Encoder<'_> {
             }
             _ => {}
         }
-        self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows(i));
-        held.end(p);
+    }
+
+    /// How small a subtree has to be for its stand-in.
+    fn detail(&self) -> Detail {
+        Detail {
+            collapse: self.options.collapse_below_px,
+            scale: self.options.lod_scale,
+        }
     }
 
     fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: f32) {

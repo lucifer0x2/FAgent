@@ -130,12 +130,14 @@ fn positive(v: f32) -> bool {
 /// A vector paints what is in `v` and nothing else, so it must not look like a box.
 fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
     let boxed = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent")
+        || !n.extra_fills.is_empty()
         || n.stroke.is_some()
         || !n.shadow.is_empty()
         || n.radius.each().iter().any(|r| *r != 0.0)
         || n.corner_smoothing != 0.0;
     let parts: Vec<&str> = v.parts.iter().map(|part| part.d.as_str()).collect();
-    if boxed || v.check().is_err() || scan_node(&parts).is_err() {
+    let many = v.extra_fills.len() > MAX_FILLS;
+    if boxed || many || v.check().is_err() || scan_node(&parts).is_err() {
         return Err(RenderError::scene("Invalid vector"));
     }
     Ok(())
@@ -282,10 +284,12 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     if !valid_effects(&n.effects, &n.kind) {
         return Err(invalid());
     }
-    // Text has one fill until a scene can say how several share its glyphs.
+    // Text has one fill until a scene can say how several share its glyphs. A box without a bottom one
+    // that every painter knows has it among the others.
+    let bottom = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent");
     let most = if n.kind == "text" { 1 } else { MAX_FILLS };
-    if n.fills().count() > most {
+    if n.extra_fills.len() + usize::from(bottom || n.kind == "text") > most {
         return Err(invalid());
     }
-    n.fills().try_for_each(paint::check)
+    n.fills().try_for_each(|(fill, _)| paint::check(fill))
 }

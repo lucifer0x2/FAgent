@@ -1,13 +1,14 @@
 //! Vectors: outlines prepared once per scene, in view box units, and filled like glyphs. Equal paths
 //! with equal strokes share their outline, and the lines it is drawn with ([`crate::lines`]).
+use crate::blend::Own;
 use crate::color;
 use crate::lines::{Drawn, Kept};
 use crate::lod::{self, Premul};
 use crate::paint::{self, Images, Parsed};
 use crate::painter::Painter;
 use fagent_layout::{
-    FillRule, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin, VectorFill,
-    VectorStroke,
+    BlendMode, FillRule, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin,
+    VectorFill, VectorStroke,
 };
 use fagent_vector::limits::MAX_PARTS;
 use fagent_vector::{scan, Budget, Outline, StrokeStyle, ViewBox};
@@ -32,24 +33,30 @@ pub(crate) struct Vectors {
 pub(crate) struct Vector {
     /// Bottom first, at least one.
     pieces: Vec<Piece>,
-    /// Of the pieces that take the node's fill, when that is no solid, with its
+    /// What fills those pieces that take a paint of the node which is no solid, with its
     /// [`paint::colors`].
-    fill: Option<(Paint, Vec<Option<Color>>)>,
+    paints: Vec<(Paint, Vec<Option<Color>>)>,
     /// View box units to scene px.
     at: Affine,
     /// Everything it covers, scene px.
     pub ink: Rect,
 }
 
-/// The fill or the stroke of one part.
+/// A fill or the stroke of one part.
 #[derive(Clone, Debug)]
 struct Piece {
     drawn: Arc<Drawn>,
     even_odd: bool,
-    /// `None` for the vector's [`Vector::fill`].
-    color: Option<Color>,
-    /// Of that fill; a color has it already.
-    opacity: f32,
+    ink: Ink,
+    /// How it is put on what is there.
+    mode: BlendMode,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Ink {
+    Color(Color),
+    /// One of [`Vector::paints`], with this opacity.
+    Paint(usize, f32),
 }
 
 impl Vectors {
@@ -100,14 +107,12 @@ impl Vector {
         let view = vector.view()?;
         let at = view.place(bounds)?;
         let mut pieces = Vec::new();
-        let mut fill = None;
+        let mut paints = Vec::new();
         for part in vector.paints().take(MAX_PARTS) {
-            pieces.extend(Piece::fill(&part, &view, outlines));
-            if let Some(VectorFill::Paint(all)) = part.fill {
-                fill.get_or_insert(all);
-            }
+            pieces.extend(Piece::fills(&part, &view, outlines, &mut paints));
             pieces.extend(Piece::stroke(&part, &view, outlines));
         }
+        let colors = |paint: &'a Paint| (paint.clone(), paint::colors(paint).collect());
         let inks = pieces.iter().filter_map(|piece| piece.drawn.outline.ink);
         let ink = at.transform_rect_bbox(inks.reduce(|a, b| a.union(b))?);
         let near = bounds.inflate(REACH, REACH);
@@ -118,7 +123,7 @@ impl Vector {
         pieces.iter().for_each(|piece| piece.drawn.add_size(scale));
         Some(Self {
             pieces,
-            fill: fill.map(|all| (all.clone(), paint::colors(all).collect())),
+            paints: paints.into_iter().map(colors).collect(),
             at,
             ink,
         })
@@ -129,23 +134,60 @@ impl Vector {
         self.pieces.len()
     }
 
-    fn fill(&self) -> Option<Parsed<'_>> {
-        let (all, colors) = self.fill.as_ref()?;
-        Some(Parsed::split(all, colors).0)
+    fn fills(&self) -> impl Iterator<Item = Parsed<'_>> {
+        (0..self.paints.len()).map(|at| self.fill(at))
     }
 
-    /// Whether [`Vector::paint`] pushes layers.
+    fn fill(&self, at: usize) -> Parsed<'_> {
+        let (paint, colors) = &self.paints[at];
+        Parsed::split(paint, colors).0
+    }
+
+    /// Whether [`Vector::paint_piece`] pushes layers.
     pub fn has_layers(&self) -> bool {
-        self.fill().is_some_and(|fill| fill.has_layers())
+        self.fills().any(|fill| fill.has_layers())
     }
 
     /// Whether an image it is filled with is not there.
     pub fn is_missing(&self, images: &Images) -> bool {
-        self.fill().is_some_and(|fill| fill.is_missing(images))
+        self.fills().any(|fill| fill.is_missing(images))
+    }
+
+    /// How piece `k` is put on what is there.
+    pub fn mode(&self, k: usize) -> BlendMode {
+        self.pieces[k].mode
+    }
+
+    /// Whether any piece blends, and if those that do have a fill below them, in the same shape, that
+    /// hides everything else.
+    pub fn own(&self) -> Own {
+        let pieces = self.pieces.iter().enumerate();
+        let mut blending = pieces
+            .filter(|(_, piece)| !piece.mode.is_normal())
+            .peekable();
+        if blending.peek().is_none() {
+            return Own::Plain;
+        }
+        let hidden = |(k, piece): (usize, &Piece)| {
+            let mut below = self.pieces[..k].iter();
+            below.any(|other| Arc::ptr_eq(&other.drawn, &piece.drawn) && self.hides(other))
+        };
+        match blending.all(hidden) {
+            true => Own::Within,
+            false => Own::Through,
+        }
+    }
+
+    fn hides(&self, piece: &Piece) -> bool {
+        let hides = match piece.ink {
+            Ink::Color(own) => color::alpha(own) >= 1.0,
+            Ink::Paint(at, opacity) => opacity >= 1.0 && self.fill(at).hides(),
+        };
+        hides && piece.mode.is_normal()
     }
 
     /// Paints it into the box `bounds` of its node and returns the number of layers that took. The
-    /// transform is `camera` before and after.
+    /// transform is `camera` before and after. Nothing in it may blend.
     pub fn paint<P: Painter>(
         &self,
         p: &mut P,
@@ -154,37 +196,53 @@ impl Vector {
         camera: Affine,
         images: &Images,
     ) -> usize {
+        let pieces = 0..self.pieces.len();
+        pieces
+            .map(|k| self.paint_piece(p, k, bounds, alpha, camera, images))
+            .sum()
+    }
+
+    /// [`Vector::paint`] for piece `k` alone, without its [`Vector::mode`].
+    pub fn paint_piece<P: Painter>(
+        &self,
+        p: &mut P,
+        k: usize,
+        bounds: Rect,
+        alpha: f32,
+        camera: Affine,
+        images: &Images,
+    ) -> usize {
+        let piece = &self.pieces[k];
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
-        let mut layers = 0;
-        for piece in &self.pieces {
-            let lines = |p: &mut P| {
-                if piece.even_odd {
-                    p.set_fill_rule(Fill::EvenOdd);
-                }
-                p.fill_lines(&piece.drawn.lines(scale), at);
-                // Everything else is drawn with these as they were.
-                if piece.even_odd {
-                    p.set_fill_rule(Fill::NonZero);
-                }
-                p.set_transform(camera);
-            };
-            if let Some(own) = piece.color {
+        let lines = |p: &mut P| {
+            if piece.even_odd {
+                p.set_fill_rule(Fill::EvenOdd);
+            }
+            p.fill_lines(&piece.drawn.lines(scale), at);
+            // Everything else is drawn with these as they were.
+            if piece.even_odd {
+                p.set_fill_rule(Fill::NonZero);
+            }
+            p.set_transform(camera);
+        };
+        match piece.ink {
+            Ink::Color(own) => {
                 if let Some(own) = color::solid_color(Some(own), alpha) {
                     p.set_paint(own.into());
                     lines(p);
                 }
-                continue;
+                0
             }
-            let Some(fill) = self.fill() else { continue };
-            let brushes = fill.brushes(bounds, alpha * piece.opacity, images);
-            layers += brushes.paint(p, |p, placed| {
-                // It is placed in the box of the node, which is in scene px.
-                p.set_paint_transform(self.at.inverse() * placed);
-                lines(p);
-            });
+            Ink::Paint(paint, opacity) => {
+                let brushes = self.fill(paint).brushes(bounds, alpha * opacity, images);
+                brushes.paint(p, |p, placed| {
+                    // It is placed in the box of the node, which is in scene px.
+                    p.set_paint_transform(self.at.inverse() * placed);
+                    lines(p);
+                })
+            }
         }
-        layers
     }
 
     /// What it looks like from too far away to have a shape: each color with the area in scene
@@ -206,48 +264,67 @@ impl Vector {
     pub fn parts(&self) -> impl Iterator<Item = (Rect, f64, bool)> + '_ {
         self.pieces.iter().filter_map(|piece| {
             let area = self.at.transform_rect_bbox(piece.drawn.outline.ink?);
-            let (alpha, even) = match piece.color {
-                Some(own) => (color::alpha(own).into(), true),
-                None => {
-                    let (alpha, even) = self.fill()?.strength();
-                    (
-                        alpha * f64::from(piece.opacity),
-                        even && piece.opacity >= 1.0,
-                    )
+            let (alpha, even) = match piece.ink {
+                Ink::Color(own) => (color::alpha(own).into(), true),
+                Ink::Paint(paint, opacity) => {
+                    let (alpha, even) = self.fill(paint).strength();
+                    (alpha * f64::from(opacity), even && opacity >= 1.0)
                 }
             };
-            Some((area, alpha, even))
+            Some((area, alpha, even && piece.mode.is_normal()))
         })
     }
 
     /// The color of a piece, the mean of a paint that has several.
     fn color(&self, piece: &Piece) -> Option<Color> {
-        piece
-            .color
-            .or_else(|| Some(self.fill()?.mean()?.multiply_alpha(piece.opacity)))
+        match piece.ink {
+            Ink::Color(own) => Some(own),
+            Ink::Paint(paint, opacity) => Some(self.fill(paint).mean()?.multiply_alpha(opacity)),
+        }
     }
 }
 
 impl Piece {
-    /// `None` when nothing of it would be seen.
-    fn fill<'a>(
+    /// The fills of `part`, bottom first, without those of which nothing would be seen. Paints that are no
+    /// color are put into `paints`.
+    fn fills<'a>(
         part: &PaintedPart<'a>,
         view: &ViewBox,
         outlines: &mut Outlines<'a>,
-    ) -> Option<Self> {
-        let color = match part.fill? {
-            VectorFill::Solid(own) => Some(visible(own, part.opacity)?),
-            VectorFill::Paint(_) if part.opacity > 0.0 => None,
-            VectorFill::Paint(_) => return None,
-        };
+        paints: &mut Vec<&'a Paint>,
+    ) -> Vec<Self> {
         let even_odd = part.fill_rule == FillRule::Evenodd;
-        let drawn = outlines.get(part.d, Shape::Fill { even_odd }, view)?;
-        Some(Self {
-            drawn,
-            even_odd,
-            color,
-            opacity: part.opacity,
-        })
+        let extra = part.extra_fills.iter().map(|fill| match &fill.paint {
+            Paint::Solid(own) => (VectorFill::Solid(own), fill.blend_mode),
+            all => (VectorFill::Paint(all), fill.blend_mode),
+        });
+        let own = part.fill.map(|fill| (fill, BlendMode::Normal));
+        let mut pieces = Vec::new();
+        for (fill, mode) in own.into_iter().chain(extra) {
+            let ink = match fill {
+                VectorFill::Solid(own) => visible(own, part.opacity).map(Ink::Color),
+                VectorFill::Paint(all) if part.opacity > 0.0 => {
+                    let known = paints.iter().position(|paint| std::ptr::eq(*paint, all));
+                    let at = known.unwrap_or(paints.len());
+                    if known.is_none() {
+                        paints.push(all);
+                    }
+                    Some(Ink::Paint(at, part.opacity))
+                }
+                VectorFill::Paint(_) => None,
+            };
+            let Some(ink) = ink else { continue };
+            let Some(drawn) = outlines.get(part.d, Shape::Fill { even_odd }, view) else {
+                break;
+            };
+            pieces.push(Self {
+                drawn,
+                even_odd,
+                ink,
+                mode,
+            });
+        }
+        pieces
     }
 
     fn stroke<'a>(
@@ -262,8 +339,8 @@ impl Piece {
         Some(Self {
             drawn,
             even_odd: false,
-            color: Some(color),
-            opacity: 1.0,
+            ink: Ink::Color(color),
+            mode: BlendMode::Normal,
         })
     }
 }

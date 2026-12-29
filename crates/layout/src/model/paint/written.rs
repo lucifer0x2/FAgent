@@ -1,29 +1,39 @@
 //! Reading paints. All kinds share one record, read from a JSON value: the reader that serde derives
 //! for an enum of them is built anew for every kind, format and crate, and the viewer downloads it.
-use super::{Gradient, ImagePaint, Paint, PaintFit, Radius, Stop};
-use crate::model::Crop;
+use super::{Fill, Gradient, ImagePaint, Paint, PaintFit, Radius, Stop};
+use crate::model::{BlendMode, Crop};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 
 impl<'de> Deserialize<'de> for Paint {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        read(Value::deserialize(deserializer)?).map_err(D::Error::custom)
+        let fill = read(Value::deserialize(deserializer)?).map_err(D::Error::custom)?;
+        match fill.blend_mode.is_normal() {
+            true => Ok(fill.paint),
+            false => Err(D::Error::custom("only a paint of a list has a `blendMode`")),
+        }
     }
 }
 
-/// Not generic, so that it is there once.
-fn read(value: Value) -> Result<Paint, String> {
-    match value {
-        Value::String(color) => Ok(Paint::Solid(color)),
-        value => Written::deserialize(value)
-            .map_err(|e| e.to_string())?
-            .paint(),
+/// Not generic, so that it is there once. The opacity of a color goes into its alpha.
+pub(super) fn read(value: Value) -> Result<Fill, String> {
+    if let Value::String(color) = value {
+        return Ok(Paint::Solid(color).into());
     }
+    let mut written = Written::deserialize(value).map_err(|e| e.to_string())?;
+    let opacity = written.opacity.take().unwrap_or(1.0);
+    if !(0.0..=1.0).contains(&opacity) {
+        return Err("`opacity` is a number from 0 to 1".into());
+    }
+    let blend_mode = written.blend_mode.take().unwrap_or_default();
+    let paint = written.paint()?.faded(opacity);
+    Ok(Fill { paint, blend_mode })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
+    Solid,
     Linear,
     Radial,
     Conic,
@@ -47,18 +57,23 @@ struct Written {
     fit: Option<PaintFit>,
     crop: Option<Crop>,
     scale: Option<f32>,
+    color: Option<String>,
+    opacity: Option<f32>,
+    blend_mode: Option<BlendMode>,
 }
 
 impl Written {
     fn paint(mut self) -> Result<Paint, String> {
         const MIDDLE: [f32; 2] = [0.5, 0.5];
         let paint = match self.kind {
+            Kind::Solid => Paint::Solid(self.color.take().ok_or("missing field `color`")?),
             Kind::Image => Paint::Image(ImagePaint {
                 kind: Default::default(),
                 asset_id: self.asset_id.take().ok_or("missing field `assetId`")?,
                 fit: self.fit.take().unwrap_or_default(),
                 crop: self.crop.take(),
                 scale: self.scale.take().unwrap_or(1.0),
+                opacity: 1.0,
             }),
             kind => {
                 let stops = self.stops.take().ok_or("missing field `stops`")?;
@@ -81,7 +96,7 @@ impl Written {
                         angle: angle.unwrap_or(0.0),
                         stops,
                     },
-                    Kind::Diamond | Kind::Image => Gradient::Diamond {
+                    Kind::Diamond | Kind::Solid | Kind::Image => Gradient::Diamond {
                         center: self.center.take().unwrap_or(MIDDLE),
                         radius: self.radius.take(),
                         angle: angle.unwrap_or(0.0),
@@ -107,5 +122,6 @@ impl Written {
             && self.fit.is_none()
             && self.crop.is_none()
             && self.scale.is_none()
+            && self.color.is_none()
     }
 }

@@ -11,7 +11,17 @@ pub struct PaintSpec {
     pub value: &'static str,
 }
 
+/// A key that every one of them takes besides its own.
+pub const OF_ANY: &str = "opacity";
+/// One that they take in a list of fills.
+pub const IN_A_LIST: &str = "blendMode";
+
 pub const PAINTS: &[PaintSpec] = &[
+    PaintSpec {
+        kind: "solid",
+        keys: &["type", "color"],
+        value: "`color`, for a list",
+    },
     PaintSpec {
         kind: "linear",
         keys: &["type", "angle", "from", "to", "stops"],
@@ -49,6 +59,7 @@ impl PaintSpec {
     pub(crate) fn noun(&self) -> String {
         match self.kind {
             "image" => "an image".into(),
+            "solid" => "a solid paint".into(),
             kind => format!("a {kind} gradient"),
         }
     }

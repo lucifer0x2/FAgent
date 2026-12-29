@@ -6,6 +6,7 @@
 //! A layer effect is a picture of the node with everything in it, drawn in place of that. A
 //! backdrop effect is one of what is behind the node: of everything that its group painted before
 //! it, up to the root frame's edge and mirrored beyond it.
+use crate::blend::isolates;
 use crate::cull;
 use crate::geometry;
 use crate::lod;
@@ -272,8 +273,9 @@ impl Walk<'_> {
         }
         let bounds = geometry::rect(&n.bounds);
         let shown = bounds.intersect(root).intersect(clip);
-        let is_solid = |fill: &Paint| matches!(fill, Paint::Solid(_));
-        let all_solid = n.fills().all(is_solid);
+        let all_solid = n
+            .fills()
+            .all(|(fill, mode)| matches!(fill, Paint::Solid(_)) && mode.is_normal());
         let filled = !is_text && all_solid && ends_within(&self.nodes[self.path[0]], n);
         if self.push(i, recipe, shown, around.group, around.since, root) {
             self.items.last_mut().expect("just pushed").filled = filled;
@@ -318,10 +320,4 @@ impl Walk<'_> {
 /// Whether nothing of `n` is seen beyond its root `frame`, where there is nothing behind it.
 pub(crate) fn ends_within(frame: &SceneNode, n: &SceneNode) -> bool {
     frame.clip || cull::Shape::of(frame).holds(geometry::rect(&n.bounds))
-}
-
-/// Whether what is in `n` only sees what is in `n` behind it, as in CSS. Whatever makes a node one
-/// layer that is not just put over what is there belongs here.
-fn isolates(n: &SceneNode) -> bool {
-    n.opacity < 1.0 || n.layer_effect().is_some()
 }

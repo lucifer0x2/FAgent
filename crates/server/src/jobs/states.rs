@@ -1,6 +1,6 @@
 //! Paint interaction overrides after layout/measurement, including inside stroke changes.
 //! A variant never changes bounds, line wrapping, or descendant positions.
-use fagent_layout::{Shadow, VectorStroke, VectorStrokePatch, MAX_TEXT_SHADOWS};
+use fagent_layout::{Fill, Fills, Shadow, VectorStroke, VectorStrokePatch, MAX_TEXT_SHADOWS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -51,10 +51,21 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         let text = node["kind"] == "text";
         for (key, value) in overrides.iter().filter(|(key, _)| !(painted && boxed(key))) {
             if key == "fill" {
-                // A state fill replaces every resting one, as a state stroke does.
-                node.as_object_mut().unwrap().remove("extraFills");
-            }
-            if key == "stroke" {
+                // A state fill (one or a list) replaces every resting one, as a state stroke does.
+                let Ok(fills) = Fills::deserialize(value) else {
+                    continue;
+                };
+                let (fill, extra) = match fills.text().filter(|_| text) {
+                    Some(own) => (own.clone(), Vec::new()),
+                    None => fills.scene(),
+                };
+                node[key] = json!(fill);
+                set(node, "extraFills", listed(&extra));
+            } else if key == "blendMode" {
+                // As in a layout: there is nothing behind the root.
+                let shows = value != "normal" && !node["parentId"].is_null();
+                set(node, key, shows.then(|| value.clone()));
+            } else if key == "stroke" {
                 // A state stroke (object or list) replaces every resting stroke, through the
                 // layout's scene rules. Validation rejects a value that does not read.
                 let Ok(stroke) = fagent_layout::StrokeProp::deserialize(value) else {
@@ -101,19 +112,6 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 }
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
-            } else if key == "fill" && value.is_object() {
-                let Some(paint) = paint(value) else {
-                    continue;
-                };
-                if text {
-                    node[key] = json!(paint);
-                    continue;
-                }
-                let (fill, extra) = paint.scene();
-                node[key] = json!(fill);
-                if !extra.is_empty() {
-                    node["extraFills"] = json!(extra);
-                }
             } else if key != "cornerSmoothing" {
                 node[key] = value.clone();
             }
@@ -152,8 +150,10 @@ fn corner_smoothing(node: &mut Value, value: &Value) {
 /// resting one key by key, so that a color alone does not thin the icon; without a resting stroke
 /// it is one of its own if it has a color.
 fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) {
-    if let Some(fill) = overrides.get("fill") {
-        vector["fill"] = paint(fill).map_or(Value::Null, |fill| json!(fill));
+    if let Some(Ok(fills)) = overrides.get("fill").map(Fills::deserialize) {
+        let (fill, extra) = fills.vector();
+        vector["fill"] = json!(fill);
+        set(vector, "extraFills", listed(&extra));
     }
     // A list would be read by position.
     let patch = overrides.get("stroke").filter(|stroke| stroke.is_object());
@@ -166,10 +166,9 @@ fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) 
     }
 }
 
-/// A state's paint as the layout reads it at rest, with its defaults. Validation rejects a value that
-/// does not read.
-fn paint(value: &Value) -> Option<fagent_layout::Paint> {
-    fagent_layout::Paint::deserialize(value).ok()
+/// What a scene has of a list of fills over the bottom one.
+fn listed(extra: &[Fill]) -> Option<Value> {
+    (!extra.is_empty()).then(|| json!(extra))
 }
 
 /// Reported once per scene when a state shadow cannot be painted; the resting shadow stays.

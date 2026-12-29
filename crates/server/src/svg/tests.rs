@@ -382,6 +382,21 @@ fn image_paints_are_patterns_of_the_original_file() {
     assert_eq!(error.0.code, "RESOURCE_NOT_READY");
 }
 
+/// A color has its opacity in its alpha; the pixels of an image need a group.
+#[test]
+fn an_image_paint_fades_in_its_pattern() {
+    for fit in ["cover", "tile"] {
+        let markup = painted(
+            json!({"type":"image","assetId":"a1","fit":fit,"opacity":0.25}),
+            json!({}),
+        );
+        let doc = roxmltree::Document::parse(&markup).unwrap();
+        let image = named(&doc, "image")[0];
+        assert_eq!(image.parent().unwrap().attribute("opacity"), Some("0.25"));
+        assert_eq!(server(&doc).tag_name().name(), "pattern");
+    }
+}
+
 #[test]
 fn smoothed_corners_are_a_path_for_fills_clips_and_images() {
     let corners = |more: Value| {

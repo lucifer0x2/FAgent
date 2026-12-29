@@ -10,8 +10,6 @@ use super::{
 };
 use crate::error::{ApiError, Result};
 use fagent_layout::{Gradient, ImagePaint, Paint, PaintFit, Run, Stop};
-use serde::Deserialize;
-use serde_json::Value;
 use std::f64::consts::TAU;
 use std::fmt::Write;
 
@@ -25,12 +23,10 @@ impl Writer<'_> {
         &mut self,
         out: &mut String,
         node: &Node,
-        fill: &Value,
+        fill: &Paint,
         opacity: f64,
     ) -> Result<()> {
-        let invalid = |_| ApiError::new("SCENE_INVALID", "Scene cannot be converted to SVG");
-        let fill = Paint::deserialize(fill).map_err(invalid)?;
-        if let Some(fill) = self.fill(out, &fill, node.bounds, node.bounds, None)? {
+        if let Some(fill) = self.fill(out, fill, node.bounds, node.bounds, None)? {
             let paint = Some((fill.as_str(), opacity));
             out.push_str(&shape(node.bounds, node.radius, paint));
         }
@@ -131,8 +127,12 @@ impl Writer<'_> {
             width: c.width.into(),
             height: c.height.into(),
         });
+        let faded = |content: String| match paint.opacity {
+            1.0 => content,
+            opacity => format!("<g opacity=\"{}\">{content}</g>", num(opacity.into())),
+        };
         if paint.fit != PaintFit::Tile {
-            let content = placed(image, b, paint.fit.as_str(), crop);
+            let content = faded(placed(image, b, paint.fit.as_str(), crop));
             return Ok(self.pattern(out, area, units, &content));
         }
         let tile = Bounds {
@@ -140,7 +140,7 @@ impl Writer<'_> {
             height: f64::from(image.height) * f64::from(paint.scale),
             ..b
         };
-        let content = placed(image, tile, "fit", None);
+        let content = faded(placed(image, tile, "fit", None));
         Ok(self.pattern(out, tile, units, &content))
     }
 

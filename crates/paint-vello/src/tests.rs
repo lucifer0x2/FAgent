@@ -71,6 +71,7 @@ fn parses_css_hex_colors_and_rejects_others() {
             paint: &paint,
             solid,
             stops,
+            blend: Default::default(),
         }
         .is_opaque()
     };

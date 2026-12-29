@@ -3,13 +3,16 @@
 //! same type, and every kind of paint has its shape and its limits in a file below this one.
 use crate::util::err;
 use serde::Serialize;
+mod fills;
 mod gradient;
 mod image;
 mod written;
+pub use fills::{Fill, Fills};
 pub use gradient::{Gradient, Radius, Run, Stop};
 pub use image::{ImagePaint, PaintFit};
 
-/// Most fills one node takes: the scene's `fill` and up to 7 `extraFills`.
+/// Most fills one node takes. Where its bottom one is not in the scene's `fill`, so many are in
+/// `extraFills`.
 pub const MAX_FILLS: usize = 8;
 
 #[derive(Clone, Debug, Serialize)]
@@ -48,21 +51,6 @@ impl Paint {
         match self {
             Self::Image(image) => Some(&image.asset_id),
             _ => None,
-        }
-    }
-    /// The `fill` and `extraFills` that a box with this fill has in a scene. The Canvas2D painter
-    /// reads `fill` alone and draws any object there as one of the first two gradients, so a paint
-    /// it does not know goes on top of a transparent `fill`: it draws nothing for that, and the
-    /// scene says so (`CANVAS_NOT_DRAWN`).
-    pub fn scene(&self) -> (Self, Vec<Self>) {
-        let plain = match self {
-            Self::Solid(_) => true,
-            Self::Gradient(g) => g.is_plain(),
-            Self::Image(_) => false,
-        };
-        match plain {
-            true => (self.clone(), Vec::new()),
-            false => ("transparent".into(), vec![self.clone()]),
         }
     }
     pub(crate) fn check(&self) -> Result<(), super::LayoutError> {

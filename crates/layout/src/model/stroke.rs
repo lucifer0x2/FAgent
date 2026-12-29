@@ -222,7 +222,7 @@ impl StrokeInput {
         width.iter().any(|w| *w > 0.0).then(|| SceneStroke {
             color: self.color.sides(),
             paint: match &self.color {
-                StrokeColor::Sides(_) => None,
+                StrokeColor::Sides(_) | StrokeColor::Paint(Paint::Solid(_)) => None,
                 StrokeColor::Paint(paint) => Some(Box::new(paint.clone())),
             },
             width,

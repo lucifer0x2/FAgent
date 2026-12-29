@@ -92,9 +92,11 @@ pub(crate) fn scene(p: &Props) -> Result<SceneVector, &'static str> {
         let rule = part.fill_rule.or(p.fill_rule);
         part.fill_rule = rule.filter(|rule| *rule != FillRule::default());
     }
+    let (fill, extra_fills) = p.fill.as_ref().map(Fills::vector).unzip();
     Ok(SceneVector {
         view_box: [view.x, view.y, view.width, view.height].map(|v| v as f32),
-        fill: p.fill.clone(),
+        fill,
+        extra_fills: extra_fills.unwrap_or_default(),
         stroke: p.stroke.as_ref().map(stroke).transpose()?,
         parts,
     })

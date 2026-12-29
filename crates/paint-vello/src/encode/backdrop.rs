@@ -123,17 +123,31 @@ impl Encoder<'_> {
             let _ = corners.set(geometry::rect(&n.bounds).to_path(0.1));
             c = c.shaped(&corners);
         }
+        let before = |e: &mut Self, p: &mut P| {
+            let kids = prepared.children[i].iter();
+            for &k in kids.take_while(|&&k| k != next) {
+                e.draw(p, k, 1.0, depth + 1);
+            }
+            e.behind(p, &path[1..], depth + 1);
+        };
+        if clips && prepared.blends.seals(i, self.detail()) {
+            self.outer_shadows(p, i, c, 1.0);
+            self.sealed(p, i, c, 1.0, before);
+            return;
+        }
         self.under(p, i, c, 1.0);
-        if clips {
+        if !clips {
+            before(self, p);
+        } else if prepared.blends.opens(i, self.detail()) {
+            self.clipping(i, true, |e| before(e, p));
+        } else {
+            let held = self.cut(p, i, true, |e| e.kept(i));
+            let around = std::mem::take(&mut self.cut);
             p.push_clip_layer(c.path());
-        }
-        let before = prepared.children[i].iter().take_while(|&&k| k != next);
-        for &k in before {
-            self.draw(p, k, 1.0, depth + 1);
-        }
-        self.behind(p, &path[1..], depth + 1);
-        if clips {
+            before(self, p);
             p.pop_layer();
+            self.cut = around;
+            held.end(p);
         }
     }
 }

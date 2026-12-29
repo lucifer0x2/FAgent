@@ -1,11 +1,13 @@
 //! What a scene can do without layers at one band of scales, found by walking it as the encoder
 //! does.
 use super::edge::{self, Edge};
+use super::exact::exact;
 use super::part::{is_empty, Part};
 use super::sweep::{GaveUp, Work};
 use super::{blur, glyphs, ink, room, Band};
+use crate::blend::Own;
 use crate::cull::Shape;
-use crate::encode::overlaps;
+use crate::encode::is_one;
 use crate::missing::is_missing;
 use crate::paint::Parsed;
 use crate::prepared::Prepared;
@@ -30,6 +32,8 @@ pub(crate) struct Plan {
     computed: Vec<bool>,
     /// Texts and vectors that a clip cuts in a layer of their own.
     apart: Vec<bool>,
+    /// [`exact`].
+    exact: Vec<bool>,
 }
 
 impl Plan {
@@ -40,22 +44,30 @@ impl Plan {
         band: Band,
     ) -> Self {
         let mut work = Work::new();
-        let computed = blur::choose(
+        let pixel = PIXEL / band.scale;
+        let exact = exact(nodes, prepared, band.detail(), pixel, &mut work);
+        let is_exact = |i: usize| exact.get(i).copied().unwrap_or(false);
+        let mut computed = blur::choose(
             nodes,
-            |i| lod::paints(&nodes[i]),
+            |i| lod::paints(&nodes[i]) && !is_exact(i),
             |i| prepared.cached(i, &nodes[i]).get().shadows.to_vec(),
             band,
             &mut work,
         );
+        let mut layers = vec![false; nodes.len()];
+        for i in (0..nodes.len()).filter(|&i| is_exact(i)) {
+            (computed[i], layers[i]) = (false, true);
+        }
         let mut walk = Walk {
             nodes,
             prepared,
             resources,
             band,
-            pixel: PIXEL / band.scale,
+            pixel,
             around: Vec::new(),
+            open: Vec::new(),
             computed: &computed,
-            layers: vec![false; nodes.len()],
+            layers,
             apart: vec![false; nodes.len()],
             overlap: BTreeSet::new(),
             work,
@@ -65,6 +77,7 @@ impl Plan {
             layers: walk.layers,
             apart: walk.apart,
             computed,
+            exact,
         }
     }
 
@@ -80,8 +93,16 @@ impl Plan {
         self.apart[i]
     }
 
+    /// Whether node `i` is drawn as without a plan.
+    pub fn is_exact(&self, i: usize) -> bool {
+        self.exact.get(i).copied().unwrap_or(false)
+    }
+
     pub fn heap_bytes(&self) -> usize {
-        self.layers.capacity() + self.computed.capacity() + self.apart.capacity()
+        self.layers.capacity()
+            + self.computed.capacity()
+            + self.apart.capacity()
+            + self.exact.capacity()
     }
 }
 
@@ -96,6 +117,9 @@ struct Walk<'a> {
     pixel: f64,
     /// The clips that the walk is in.
     around: Vec<Shape>,
+    /// The open ones ([`crate::blend`]) that cut what the walk is in part by part, also in the layered
+    /// drawing.
+    open: Vec<Shape>,
     /// What keeps its layer. Also asked for, so that a walk can be repeated.
     layers: Vec<bool>,
     /// [`Plan::apart`].
@@ -164,20 +188,27 @@ impl Walk<'_> {
         }
         let start = parts.len();
         let all = alpha * f64::from(n.opacity);
-        let lookup = prepared.cached(i, n);
+        let (lookup, detail) = (prepared.cached(i, n), self.band.detail());
         // Its effect is on one picture, or on one layer until that is made.
         let effect = n.layer_effect().is_some();
-        let layer = effect || all < 1.0 && overlaps(nodes, prepared, i, lookup.get());
+        let layer = effect || is_one(nodes, prepared, i, lookup.get(), all < 1.0, detail);
         let alpha = if layer { 1.0 } else { all };
+        let open = self.enter(layer);
         self.shadows(i, false, alpha, parts);
-        self.own(i, alpha, parts);
-        self.shadows(i, true, alpha, parts);
-        self.children(i, alpha, depth, parts);
+        if prepared.blends.seals(i, detail) {
+            self.sealed(i, depth, parts);
+        } else {
+            self.own(i, alpha, parts);
+            self.shadows(i, true, alpha, parts);
+            self.children(i, alpha, depth, parts);
+        }
         self.strokes(i, alpha, parts);
         if layer {
+            self.open = open;
             self.layer(parts, start, all);
         }
-        if effect {
+        // How strong something is that blends cannot be told from its alpha.
+        if effect || prepared.blends.mode(i).is_some() {
             for layer in &mut parts[start..] {
                 *layer = Part {
                     area: prepared.extents[i],
@@ -185,6 +216,30 @@ impl Walk<'_> {
                     ..layer.uneven()
                 };
             }
+        }
+    }
+
+    /// The open clips around a `layer` cut it as one, and nothing in it: they are left out in there.
+    fn enter(&mut self, layer: bool) -> Vec<Shape> {
+        match layer {
+            true => std::mem::take(&mut self.open),
+            false => Vec::new(),
+        }
+    }
+
+    /// The layer of node `i` that has its fills and its children.
+    fn sealed(&mut self, i: usize, depth: usize, parts: &mut Vec<Part>) {
+        let (start, shape) = (parts.len(), Shape::of(&self.nodes[i]));
+        let open = self.enter(true);
+        self.around.push(shape);
+        self.own(i, 1.0, parts);
+        self.shadows(i, true, 1.0, parts);
+        self.kids(i, 1.0, depth, parts);
+        self.around.pop();
+        self.open = open;
+        self.layer(parts, start, 1.0);
+        for layer in &mut parts[start..] {
+            layer.area = layer.area.intersect(shape.bounds());
         }
     }
 
@@ -283,6 +338,11 @@ impl Walk<'_> {
     fn own(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
+        if self.prepared.blends.own(i) == Own::Within {
+            let area = self.prepared.vectors.ink(i).unwrap_or(bounds);
+            parts.push(Part::solid(area, 0.999 * alpha).uneven());
+            return;
+        }
         let missing = is_missing(n, self.resources);
         let label = image::placeholder_box(n).filter(|_| missing);
         let label = label.map(|area| Part::solid(area, alpha));
@@ -370,28 +430,29 @@ impl Walk<'_> {
 
     fn children(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
         let prepared = self.prepared;
-        let kids = &prepared.children[i];
-        if kids.is_empty() {
+        if prepared.children[i].is_empty() {
             return;
         }
         let n = &self.nodes[i];
         let shape = Shape::of(n);
         let clips = n.clip && !(self.band.elides && prepared.lod.clip_free(i));
-        if clips {
-            self.around.push(shape);
-        }
-        let start = parts.len();
-        match prepared.groups.top(i, kids.len()) {
-            Some(top) => self.groups(kids, top, alpha, depth, parts),
-            None => {
-                for &k in kids {
-                    self.node(k, alpha, depth + 1, parts);
-                }
-            }
-        }
         if !clips {
+            self.kids(i, alpha, depth, parts);
             return;
         }
+        let start = parts.len();
+        if prepared.blends.opens(i, self.band.detail()) {
+            self.open.push(shape);
+            self.kids(i, alpha, depth, parts);
+            self.open.pop();
+            // Layered or not, it cuts them one by one: they are off by nothing more for it.
+            for part in &mut parts[start..] {
+                part.area = part.area.intersect(shape.bounds());
+            }
+            return;
+        }
+        self.around.push(shape);
+        self.kids(i, alpha, depth, parts);
         self.around.pop();
         let edge = match self.layers[i] {
             true => None,
@@ -416,6 +477,44 @@ impl Walk<'_> {
         parts.extend(edge::marks(&shape, i, &edge));
     }
 
+    fn kids(&mut self, i: usize, alpha: f64, depth: usize, parts: &mut Vec<Part>) {
+        let prepared = self.prepared;
+        let kids = &prepared.children[i];
+        match prepared.groups.top(i, kids.len()) {
+            Some(top) => self.groups(kids, top, alpha, depth, parts),
+            None => self.in_order(kids, alpha, depth, parts),
+        }
+    }
+
+    /// As the encoder does it (`Encoder::in_open`).
+    fn in_order(&mut self, kids: &[usize], alpha: f64, depth: usize, parts: &mut Vec<Part>) {
+        let prepared = self.prepared;
+        if self.open.is_empty() {
+            for &k in kids {
+                self.node(k, alpha, depth + 1, parts);
+            }
+            return;
+        }
+        for (reaches, run) in prepared.blends.runs(kids, self.band.detail()) {
+            let area = |&k: &usize| prepared.extents[k].inflate(self.pixel, self.pixel);
+            let is_held = |k| self.open.iter().all(|open| open.holds(area(k)));
+            let held = run.iter().all(is_held);
+            let alone = matches!(run, [k] if prepared.children[*k].is_empty());
+            let layer = !reaches && !held && !alone;
+            let open = self.enter(!reaches && (held || layer));
+            let start = parts.len();
+            for &k in run {
+                self.node(k, alpha, depth + 1, parts);
+            }
+            if !open.is_empty() {
+                self.open = open;
+            }
+            if layer {
+                self.layer(parts, start, 1.0);
+            }
+        }
+    }
+
     fn groups(
         &mut self,
         kids: &[usize],
@@ -432,9 +531,7 @@ impl Walk<'_> {
             }
             let span = groups.span(g);
             if span.leaf {
-                for &k in &kids[span.range()] {
-                    self.node(k, alpha, depth + 1, parts);
-                }
+                self.in_order(&kids[span.range()], alpha, depth, parts);
             } else {
                 self.groups(kids, span.range(), alpha, depth, parts);
             }

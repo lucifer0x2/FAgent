@@ -15,8 +15,15 @@ impl Resolver<'_> {
                         "Style aliases are not supported",
                     ));
                 }
-                let fill = self.resolve_paint(&style.value, "fill")?;
-                super::paint::check_paint(&fill, "fill")?;
+                let entries = style.value.as_array().into_iter().flatten();
+                if entries.clone().any(|paint| paint.get("styleId").is_some()) {
+                    return Err(StorageError::validation(
+                        "style.value",
+                        "A list in a fill style takes paints and tokens, no other styles",
+                    ));
+                }
+                let fill = self.resolve_fill(&style.value, "fill")?;
+                super::paint::check_fill(&fill, "fill", &NodeKind::Rectangle)?;
             }
             "text" => {
                 let o = style.value.as_object().ok_or_else(|| {

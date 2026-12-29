@@ -82,6 +82,15 @@ impl Gradient {
         }
     }
 
+    pub(super) fn stops_mut(&mut self) -> &mut [Stop] {
+        match self {
+            Self::Linear { stops, .. }
+            | Self::Radial { stops, .. }
+            | Self::Conic { stops, .. }
+            | Self::Diamond { stops, .. } => stops,
+        }
+    }
+
     /// Where it runs in a box of that size; `None` for a line or rings without a length, as in a
     /// box without a width.
     pub fn run(&self, [width, height]: [f64; 2]) -> Option<Run> {

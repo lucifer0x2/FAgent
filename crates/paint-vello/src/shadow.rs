@@ -32,9 +32,12 @@ pub(crate) fn paint<P: Painter>(
     let radius = geometry::corners(n);
     let edges = stroke::inside_edges(n);
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
-    let shadows = n.shadow.iter().zip(cached.shadows).rev();
+    let shadows = n.shadow.iter().zip(cached.shadows).enumerate().rev();
     let mut layers = 0;
-    for (s, c) in shadows.filter(|(s, _)| s.inset == inset) {
+    for (k, (s, c)) in shadows.filter(|(_, (s, _))| s.inset == inset) {
+        if how.only.is_some_and(|only| only != k) {
+            continue;
+        }
         let Some(c) = color::solid_color(*c, alpha) else {
             continue;
         };
@@ -62,6 +65,8 @@ pub(crate) struct How {
     pub within: Option<Rect>,
     /// From scene px to device px.
     pub camera: Affine,
+    /// One of the shadows of the node, by its place in the list.
+    pub only: Option<usize>,
 }
 
 impl How {
@@ -204,9 +209,9 @@ fn outer<P: Painter>(
     let r = geometry::reduced(source, color::spread_radii(radius, spread));
     let sigma = std_dev(s);
     let reach = source.inflate(3.0 * sigma + 1.0, 3.0 * sigma + 1.0);
-    // CSS never paints an outer shadow under its own box. Skipping the cut is
-    // invisible when the box fill is opaque, and saves a layer.
-    let cut = !cached.fills().any(|fill| fill.is_opaque());
+    // CSS never paints an outer shadow under its own box, unless it is to show there. Skipping the
+    // cut is invisible when the box fill is opaque, and saves a layer.
+    let cut = !s.show_behind && !cached.fills().any(|fill| fill.is_opaque());
     let computed = how.computed(r, s);
     let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {

@@ -36,7 +36,7 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         crate::text_lines::validate(p)?;
         // Those of a vector are its own: `crate::vector`.
         if let Some(fill) = p.fill.as_ref().filter(|_| n.kind != "vector") {
-            fill.check()?;
+            fill.check(n.kind == "text")?;
         }
         if p.radius.as_ref().is_some_and(|r| {
             !r.valid_shape()
@@ -62,6 +62,9 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         let effects = p.effects.as_deref().unwrap_or_default();
         if !effects.is_empty() && (n.kind == "page" || !valid_effects(effects, &n.kind)) {
             return Err(err("Invalid effects"));
+        }
+        if n.kind == "page" && p.blend_mode.is_some() {
+            return Err(err("A page has no blend mode"));
         }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {

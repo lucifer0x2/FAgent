@@ -395,7 +395,7 @@ fn each_fill_has_its_own_colors() {
     let fade = json!({"type": "linear", "stops": [[0, "#010203"], [0.5, "bad"], [1, "#040506"]]});
     let fade: fagent_layout::Paint = serde_json::from_value(fade).unwrap();
     b.nodes[i].fill = "#0a0b0c".into();
-    b.nodes[i].extra_fills = vec![fade, "#070809".into()];
+    b.nodes[i].extra_fills = vec![fade.into(), fagent_layout::Paint::from("#070809").into()];
     let gained = before.cached(i, &b.nodes[i]);
     assert!(matches!(gained, crate::prepared::Lookup::Miss { .. }));
     let prepared = Prepared::new(&b);

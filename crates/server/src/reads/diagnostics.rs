@@ -69,8 +69,15 @@ pub(super) fn hidden_effects<'a>(
     })
 }
 
-/// Whether nothing shows through a resolved `fill`.
+/// Whether nothing shows through a resolved `fill`, one or a list of which one is enough.
 fn is_opaque(fill: &Value) -> bool {
+    if let Some(list) = fill.as_array() {
+        return list.iter().any(is_opaque);
+    }
+    let blends = |mode: &Value| !mode.is_null() && mode != "normal";
+    if blends(&fill["blendMode"]) || fill["opacity"].as_f64().is_some_and(|v| v < 1.0) {
+        return false;
+    }
     let color = |color: &Value| {
         let hex = color.as_str().and_then(|color| color.strip_prefix('#'));
         hex.is_some_and(|hex| match hex.len() {
@@ -81,6 +88,7 @@ fn is_opaque(fill: &Value) -> bool {
     };
     match fill["stops"].as_array() {
         Some(stops) => !stops.is_empty() && stops.iter().all(|stop| color(&stop[1])),
+        None if fill["type"] == "solid" => color(&fill["color"]),
         None => color(fill),
     }
 }
@@ -119,6 +127,7 @@ mod tests {
             .unwrap()
         };
         let fade = |end: &str| json!({"type":"linear","stops":[[0,"#fff"],[1,end]]});
+        let faint = |opacity: f64, mode: &str| json!({"type":"solid","color":"#ffffff","opacity":opacity,"blendMode":mode});
         let nodes = [
             node("solid", json!("#ffffff"), "backdrop-blur", 8.0),
             node("full", json!("#FFFFFFFF"), "backdrop-blur", 8.0),
@@ -128,12 +137,25 @@ mod tests {
             node("none", Value::Null, "backdrop-blur", 8.0),
             node("layer", json!("#ffffff"), "blur", 8.0),
             node("off", json!("#ffffff"), "backdrop-blur", 0.0),
+            node(
+                "tinted",
+                json!([faint(1.0, "screen")]),
+                "backdrop-blur",
+                8.0,
+            ),
+            node("faint", json!([faint(0.5, "normal")]), "backdrop-blur", 8.0),
+            node(
+                "list",
+                json!(["#fff", faint(1.0, "screen")]),
+                "backdrop-blur",
+                8.0,
+            ),
         ];
         let scope: Vec<(&Node, usize)> = nodes.iter().map(|n| (n, 1)).collect();
         let find = |id: &str| nodes.iter().find(|n| n.id == id);
         let found = hidden_effects(&scope, find).unwrap();
         assert_eq!(found["code"], "EFFECT_HIDDEN");
-        assert_eq!(found["nodeIds"], json!(["solid", "full", "fade"]));
-        assert!(hidden_effects(&scope[3..], find).is_none());
+        assert_eq!(found["nodeIds"], json!(["solid", "full", "fade", "list"]));
+        assert!(hidden_effects(&scope[3..10], find).is_none());
     }
 }

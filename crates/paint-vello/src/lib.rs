@@ -1,6 +1,7 @@
 //! scene-3 recorded for Vello (Task 29 P0, Task 34 export). One encoder serves both
 //! `vello_cpu` (export, parity reference, no-GPU fallback) and `vello_gpu`
 //! (WebGPU with WebGL2 fallback), through the small [`Painter`] trait.
+mod blend;
 mod card;
 mod color;
 mod contour;
@@ -55,6 +56,8 @@ pub use resources::pixmap_source;
 pub use resources::{Image, Resources};
 pub use shadow::Shadows;
 pub use vello_common;
+#[cfg(all(test, feature = "cpu"))]
+mod blend_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod dash_tests;
 #[cfg(all(test, feature = "cpu"))]

@@ -12,7 +12,7 @@ const HASH: &str = "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe8
 
 /// A phone screen in small: a gradient with cards, lines of text and an image on it.
 const SIZE: (u16, u16) = (200, 240);
-const SKY: &str = "sky";
+pub const SKY: &str = "sky";
 
 /// Width, height and premultiplied RGBA8.
 type Photo = (u32, u32, Vec<u8>);
@@ -59,7 +59,7 @@ fn photos() -> [(&'static str, Photo); 3] {
     ]
 }
 
-fn text(id: &str, parent: &str, [x, y]: [f64; 2], line: &str, size: f64) -> Value {
+pub fn text(id: &str, parent: &str, [x, y]: [f64; 2], line: &str, size: f64) -> Value {
     let look = json!({"fill":"#13182a","fontId":"font","fontSize":size,"lineHeight":size * 1.4,
         "lines":[{"text":line,"x":0,"y":size * 1.1,"width":size * 0.55 * line.len() as f64}]});
     let bounds = [x, y, size * 0.55 * line.len() as f64, size * 1.4];
@@ -148,13 +148,13 @@ fn blur(radius: f64) -> Value {
     json!({"effects":[{"type":"blur","radius":radius}]})
 }
 
-struct Shown {
-    scene: PaintScene,
-    options: EncodeOptions,
-    camera: Affine,
+pub struct Shown {
+    pub scene: PaintScene,
+    pub options: EncodeOptions,
+    pub camera: Affine,
 }
 
-fn shown(nodes: Vec<Value>, zoom: f64) -> Shown {
+pub fn shown(nodes: Vec<Value>, zoom: f64) -> Shown {
     Shown {
         scene: serde_json::from_value(json!({ "nodes": nodes })).unwrap(),
         options: EncodeOptions::default(),

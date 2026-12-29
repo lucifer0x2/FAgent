@@ -103,6 +103,7 @@ fn facts(key: &str) -> Value {
         "cornerSmoothing" => ("diagnostic", "supported", "supported"),
         // Chromium-backend PNGs measure and draw without them, with TEXT_FEATURES_UNAVAILABLE.
         "fontFeatures" | "fontVariations" => ("diagnostic", "supported", "supported"),
+        "blendMode" => ("diagnostic", "supported", "supported"),
         "visible" | "styleId" | "x" | "y" | "width" | "height" | "minWidth" | "maxWidth"
         | "minHeight" | "maxHeight" | "layout" | "fontId" | "fontSize" | "lineHeight" | "fill"
         | "opacity" | "clip" | "radius" | "assetId" | "fit" | "crop" | "componentId"

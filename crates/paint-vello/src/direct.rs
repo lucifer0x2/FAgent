@@ -10,11 +10,13 @@
 //! has to look as it does in the whole of it.
 mod blur;
 mod edge;
+mod exact;
 mod glyphs;
 mod part;
 mod plan;
 mod sweep;
 
+use crate::blend::Detail;
 use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
@@ -46,6 +48,13 @@ pub(crate) struct Band {
 }
 
 impl Band {
+    pub fn detail(&self) -> Detail {
+        Detail {
+            collapse: self.collapse,
+            scale: self.lod_scale,
+        }
+    }
+
     pub fn of(options: &EncodeOptions, device_scale: f64) -> Self {
         Self {
             scale: band_scale(device_scale),

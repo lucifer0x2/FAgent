@@ -1,9 +1,9 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
-use super::Paint;
 use super::paint::solid;
 use super::stroke::{dash_or_solid, valid_dash};
+use super::{BlendMode, Fill, Paint};
 use fagent_vector::{ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -158,6 +158,9 @@ pub struct SceneVector {
     /// Of all parts without their own: any paint of a box, placed in the bounds as in that box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Paint>,
+    /// Painted over `fill` in the same parts, in order. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_fills: Vec<Fill>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VectorStroke>,
     /// Bottom first.
@@ -172,14 +175,16 @@ pub enum VectorFill<'a> {
     Paint(&'a Paint),
 }
 
-/// A part with the paint it gets from its vector: the fill, then the stroke over it.
+/// A part with the paint it gets from its vector: the fills, then the stroke over them.
 #[derive(Clone, Debug)]
 pub struct PaintedPart<'a> {
     pub d: &'a str,
     pub fill_rule: FillRule,
     pub fill: Option<VectorFill<'a>>,
+    /// Over it, bottom first: the vector's, where the part has no fill of its own.
+    pub extra_fills: &'a [Fill],
     pub stroke: Option<VectorStroke>,
-    /// Of both paints.
+    /// Of all of them.
     pub opacity: f32,
 }
 
@@ -192,6 +197,10 @@ impl SceneVector {
             d: &part.d,
             fill_rule: part.fill_rule.unwrap_or_default(),
             fill: self.fill_of(part),
+            extra_fills: match part.fill {
+                None => &self.extra_fills,
+                Some(_) => &[],
+            },
             stroke: match &part.stroke {
                 None => self.stroke.clone(),
                 Some(PartStroke::None(_)) => None,
@@ -200,6 +209,12 @@ impl SceneVector {
             .filter(|stroke| stroke.width > 0.0),
             opacity: part.opacity.unwrap_or(1.0),
         })
+    }
+
+    /// Its own fills, bottom first.
+    pub fn fills(&self) -> impl Iterator<Item = (&Paint, BlendMode)> {
+        let bottom = self.fill.iter().map(|paint| (paint, BlendMode::Normal));
+        bottom.chain(self.extra_fills.iter().map(Fill::as_ref))
     }
 
     fn fill_of<'a>(&'a self, part: &'a VectorPart) -> Option<VectorFill<'a>> {
@@ -233,7 +248,8 @@ impl SceneVector {
             Some(Paint::Solid(color)) => named(color),
             Some(paint) => paint.check().is_ok(),
         };
-        if !good {
+        let mut others = self.extra_fills.iter();
+        if !good || !others.all(|fill| fill.paint.check().is_ok()) {
             return Err(FILL);
         }
         let stroke = |color: Option<&String>, width: Option<f32>, dash: Option<[f32; 2]>| {

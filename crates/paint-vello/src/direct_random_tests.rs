@@ -360,7 +360,13 @@ impl Design<'_> {
 
 /// `tight` and `wide` ones have cases that were added later, and so have those with `icons`. The
 /// others are still what they were, for the seeds that found something.
-fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool, icons: Vec<Value>) -> Vec<Value> {
+pub(crate) fn design(
+    rng: &mut Rng,
+    scale: f64,
+    tight: bool,
+    wide: bool,
+    icons: Vec<Value>,
+) -> Vec<Value> {
     let mut design = Design {
         rng,
         nodes: Vec::new(),
@@ -432,15 +438,17 @@ impl Look<'_> {
 
     /// Fails when a layer is inside a clip path.
     fn check_nesting(&self, resources: &mut Resources) {
-        let options = EncodeOptions {
-            viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
-            direct: true,
-            ..self.options
-        };
-        let mut nesting = Nesting::default();
-        let (scene, prepared, camera) = (self.scene, self.prepared, self.camera);
-        encode_prepared(&mut nesting, scene, prepared, resources, camera, options);
-        nesting.finish();
+        for direct in [true, false] {
+            let options = EncodeOptions {
+                viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
+                direct,
+                ..self.options
+            };
+            let mut nesting = Nesting::default();
+            let (scene, prepared, camera) = (self.scene, self.prepared, self.camera);
+            encode_prepared(&mut nesting, scene, prepared, resources, camera, options);
+            nesting.finish();
+        }
     }
 }
 
@@ -658,30 +666,109 @@ fn underline(nodes: &mut [Value], seed: u64) {
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
-    look_the_same(&seeds(), |_, _| {});
+    look_the_same(&seeds(), |_, _| {}, true);
 }
 
 #[test]
 fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
-    look_the_same(&seeds(), repaint);
+    look_the_same(&seeds(), repaint, true);
 }
 
 #[test]
 fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
-    look_the_same(&seeds(), smooth);
+    look_the_same(&seeds(), smooth, true);
 }
 
 #[test]
 fn random_designs_with_dressed_texts_look_the_same_whole_and_in_parts() {
-    look_the_same(&seeds(), dress);
+    look_the_same(&seeds(), dress, true);
 }
 
 #[test]
 fn random_designs_with_underlines_look_the_same_whole_and_in_parts() {
-    look_the_same(&seeds(), underline);
+    look_the_same(&seeds(), underline, true);
 }
 
-fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
+/// Gives some of the nodes, their fills and their shadows blend modes, and boxes several fills.
+pub(crate) fn mix(nodes: &mut [Value], seed: u64) {
+    const MODES: [&str; 16] = [
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+        "plus-lighter",
+    ];
+    let mut rng = Rng::new(30_000 + seed);
+    // Some have only a few: most of a design is then drawn as without any.
+    let often = [0.03, 0.12, 0.3][rng.next() as usize % 3];
+    let mode = |rng: &mut Rng| MODES[rng.next() as usize % MODES.len()];
+    for node in nodes.iter_mut() {
+        if rng.chance(often) {
+            node["blendMode"] = json!(mode(&mut rng));
+        }
+        let vector = node["kind"] == "vector";
+        if node["kind"] != "text" && rng.chance(often) {
+            let count = 1 + rng.next() % 3;
+            let extra = (0..count).map(|_| {
+                let color = FILLS[rng.next() as usize % FILLS.len()];
+                let alpha = ["", "", "80", "33"][rng.next() as usize % 4];
+                let color = json!(format!("{color}{alpha}"));
+                let blend = if rng.chance(0.7) { mode(&mut rng) } else { "normal" };
+                match rng.next() % 4 {
+                    0 => json!({"type":"image","assetId":"half","fit":"tile","scale":3,
+                        "opacity":0.6,"blendMode":blend}),
+                    1 => json!({"type":"diamond","stops":[[0,color],[1,"#20c0a0"]],"blendMode":blend}),
+                    _ => json!({"type":"solid","color":color,"blendMode":blend}),
+                }
+            });
+            let extra = json!(extra.collect::<Vec<_>>());
+            if vector {
+                node["vector"]["extraFills"] = extra;
+            } else {
+                node["extraFills"] = extra;
+            }
+        }
+        let own = if node["kind"] == "text" {
+            "textShadow"
+        } else {
+            "shadow"
+        };
+        let shadows = node.get_mut(own).and_then(Value::as_array_mut);
+        for shadow in shadows.into_iter().flatten() {
+            if rng.chance(often) {
+                shadow["blendMode"] = json!(mode(&mut rng));
+            }
+            if own == "shadow" && shadow["inset"] != true && rng.chance(often) {
+                shadow["showBehind"] = json!(true);
+            }
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_blend_modes_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        mix(nodes, seed);
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+/// `gentle`: nothing in the designs makes more of a difference below it, as some blend modes do.
+fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
     let mut resources = resources();
     let show = std::env::var_os("SHOW").is_some();
     let (mut far, mut worst, mut strips, mut coarse) = (0, 0, 0, 0);
@@ -787,5 +874,5 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
     assert_close(far, worst);
     // The filter is off at the ends of a strip, and the whole is off by its rounding.
     assert!(strips <= 2, "{strips}");
-    assert!(coarse + strips <= 10, "{coarse} + {strips}");
+    assert!(!gentle || coarse + strips <= 10, "{coarse} + {strips}");
 }

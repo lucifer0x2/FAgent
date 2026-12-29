@@ -2,6 +2,9 @@
 //! (`renderer/paint.ts`): scene order, fill then text or image, clip by every clipping ancestor,
 //! and CSS group opacity (`renderer/layers.ts`). Text keeps the scene's measured lines and is not
 //! outlined; images embed their original bytes; vectors keep their path data.
+mod blend;
+#[cfg(test)]
+mod blend_tests;
 mod decoration;
 mod elements;
 mod geometry;
@@ -18,7 +21,10 @@ mod vector;
 #[cfg(test)]
 mod vector_tests;
 use crate::error::{ApiError, Result};
-use fagent_layout::{Effect, SceneDecoration, SceneVector, Tags, TextStroke};
+use blend::Blends;
+use fagent_layout::{
+    BlendMode, Effect, Fill, Paint, SceneDecoration, SceneVector, Tags, TextStroke,
+};
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -48,9 +54,11 @@ struct Node {
     #[serde(default)]
     fill: Value,
     #[serde(default)]
-    extra_fills: Vec<Value>,
+    extra_fills: Vec<Fill>,
     #[serde(default)]
     effects: Vec<Effect>,
+    #[serde(default)]
+    blend_mode: BlendMode,
     asset_id: Option<String>,
     #[serde(default)]
     fit: String,
@@ -65,6 +73,16 @@ struct Node {
     hidden: bool,
     vector: Option<SceneVector>,
     text_stroke: Option<TextStroke>,
+}
+
+impl Node {
+    /// The deviation of its layer blur.
+    fn blur(&self) -> Option<f64> {
+        self.effects.iter().find_map(|effect| match effect {
+            Effect::Blur { radius } if *radius > 0.0 => Some(f64::from(*radius)),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -96,6 +114,10 @@ struct Font {
     style: String,
 }
 
+fn invalid(_: serde_json::Error) -> ApiError {
+    ApiError::new("SCENE_INVALID", "Scene cannot be converted to SVG")
+}
+
 fn one() -> f64 {
     1.0
 }
@@ -113,7 +135,6 @@ pub fn scene_to_svg(
     images: &HashMap<String, Image>,
     id_attribute: bool,
 ) -> Result<Svg> {
-    let invalid = |_| ApiError::new("SCENE_INVALID", "Scene cannot be converted to SVG");
     let nodes: Vec<Node> = serde_json::from_value(scene["nodes"].clone()).map_err(invalid)?;
     let fonts: Vec<Font> = serde_json::from_value(scene["fonts"].clone()).unwrap_or_default();
     let root = nodes
@@ -131,8 +152,14 @@ pub fn scene_to_svg(
         Some(vector) => vector::view_box(vector),
         None => format!("0 0 {w} {h}"),
     };
+    let blends = Blends::new(&nodes);
+    // What is around the file has nothing to do with it.
+    let alone = match blends.is_empty() {
+        true => "",
+        false => " style=\"isolation:isolate\"",
+    };
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\">"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\"{alone}>"
     );
     // In the units of the file, which are those of the view box for a vector alone.
     let alone = root.vector.as_ref();
@@ -144,6 +171,8 @@ pub fn scene_to_svg(
         images,
         id_attribute,
         clips: 0,
+        blends,
+        open: Vec::new(),
         picture,
         unit,
         has_text: false,
@@ -163,6 +192,9 @@ struct Writer<'a> {
     images: &'a HashMap<String, Image>,
     id_attribute: bool,
     clips: usize,
+    blends: Blends<'a>,
+    /// The IDs of the clips around what is written that have to be in each part of it.
+    open: Vec<String>,
     /// What the file shows.
     picture: Bounds,
     /// Units of the file for one px.
@@ -184,63 +216,104 @@ impl Writer<'_> {
         // CSS group opacity, as the renderer composites it: a node with children or several fills, or
         // text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
         // its opacity on its own elements.
-        let fills = std::iter::once(&node.fill).chain(&node.extra_fills);
-        let fills: Vec<_> = fills.filter(|fill| **fill != "transparent").collect();
-        let blur = node.effects.iter().find_map(|effect| match effect {
-            Effect::Blur { radius } if *radius > 0.0 => Some(f64::from(*radius)),
-            _ => None,
-        });
+        let fills = usize::from(node.fill != "transparent") + node.extra_fills.len();
+        let blur = node.blur();
         let group = blur.is_some()
             || node.opacity < 1.0
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
-                    || fills.len() > 1
+                    || fills > 1
+                    || self.blends.holds(node)
                     || text::self_overlaps(node));
         let opacity = if group { 1.0 } else { node.opacity };
         if self.id_attribute {
             let _ = write!(out, "<g id=\"{}\">", attr(&node.id));
         }
-        let filter = blur.map(|radius| self.blur_filter(out, radius));
-        if group {
-            out.push_str("<g");
-            if let Some(id) = &filter {
-                let _ = write!(out, " filter=\"url(#{id})\"");
+        // Blending ends at the root, which has nothing behind it.
+        let mode = match depth {
+            0 => BlendMode::Normal,
+            _ => node.blend_mode,
+        };
+        if group || !mode.is_normal() {
+            // One part, whatever is in it.
+            let around = std::mem::take(&mut self.open);
+            let mut content = String::new();
+            let filter = blur.map(|radius| self.blur_filter(&mut content, radius));
+            if group {
+                content.push_str("<g");
+                if let Some(id) = &filter {
+                    let _ = write!(content, " filter=\"url(#{id})\"");
+                }
+                if node.opacity < 1.0 {
+                    let _ = write!(content, " opacity=\"{}\"", num(node.opacity));
+                }
+                content.push('>');
             }
-            if node.opacity < 1.0 {
-                let _ = write!(out, " opacity=\"{}\"", num(node.opacity));
+            self.contents(&mut content, node, children, opacity, depth)?;
+            if group {
+                content.push_str("</g>");
             }
-            out.push('>');
-        }
-        if node.kind != "text" {
-            for fill in fills {
-                self.paint(out, node, fill, opacity)?;
-            }
-        }
-        match node.kind.as_str() {
-            "text" => self.text(out, node, opacity)?,
-            "image" => self.image(out, node, opacity)?,
-            "vector" => self.vector(out, node, opacity, depth == 0)?,
-            _ => {}
-        }
-        if let Some(children) = children.filter(|c| !c.is_empty()) {
-            let clip = node
-                .clip
-                .then(|| self.clip_path(out, node.bounds, node.radius));
-            if let Some(id) = &clip {
-                let _ = write!(out, "<g clip-path=\"url(#{id})\">");
-            }
-            for child in children {
-                self.node(out, child, depth + 1)?;
-            }
-            if clip.is_some() {
-                out.push_str("</g>");
-            }
-        }
-        if group {
-            out.push_str("</g>");
+            self.open = around;
+            self.part(out, mode, &content);
+        } else {
+            self.contents(out, node, children, opacity, depth)?;
         }
         if self.id_attribute {
             out.push_str("</g>");
         }
+        Ok(())
+    }
+
+    /// What `node` paints itself, then its `children`.
+    fn contents(
+        &mut self,
+        out: &mut String,
+        node: &Node,
+        children: Option<Vec<&Node>>,
+        opacity: f64,
+        depth: usize,
+    ) -> Result<()> {
+        let mut own = Vec::new();
+        if node.kind != "text" {
+            let bottom = Paint::deserialize(&node.fill).map_err(invalid)?;
+            let bottom = (&bottom, BlendMode::Normal);
+            for (fill, mode) in
+                std::iter::once(bottom).chain(node.extra_fills.iter().map(Fill::as_ref))
+            {
+                let mut part = String::new();
+                if !matches!(fill, Paint::Solid(color) if color == "transparent") {
+                    self.paint(&mut part, node, fill, opacity)?;
+                }
+                own.push((mode, part));
+            }
+        }
+        let mut content = String::new();
+        match node.kind.as_str() {
+            "text" => self.text(&mut content, node, opacity)?,
+            "image" => self.image(&mut content, node, opacity)?,
+            "vector" => own.extend(self.vector(node, opacity, depth == 0)?),
+            _ => {}
+        }
+        own.push((BlendMode::Normal, content));
+        self.parts(out, own);
+        let Some(children) = children.filter(|c| !c.is_empty()) else {
+            return Ok(());
+        };
+        if !node.clip {
+            return self.children(out, &children, depth + 1);
+        }
+        let clip = self.clip_path(out, node.bounds, node.radius);
+        if self.blends.opens(node) {
+            self.open.push(clip);
+            self.children(out, &children, depth + 1)?;
+            self.open.pop();
+            return Ok(());
+        }
+        let around = std::mem::take(&mut self.open);
+        let mut content = format!("<g clip-path=\"url(#{clip})\">");
+        self.children(&mut content, &children, depth + 1)?;
+        content.push_str("</g>");
+        self.open = around;
+        self.part(out, BlendMode::Normal, &content);
         Ok(())
     }
 

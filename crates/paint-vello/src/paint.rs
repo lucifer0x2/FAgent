@@ -30,7 +30,7 @@ use crate::image::PLACEHOLDER_BACKGROUND;
 use crate::lod::IMAGE_STAND_IN;
 use crate::painter::Painter;
 use crate::resources::Stored;
-use fagent_layout::{Gradient, Paint};
+use fagent_layout::{BlendMode, Gradient, Paint};
 use std::collections::BTreeMap;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -47,6 +47,8 @@ pub(crate) struct Parsed<'a> {
     pub solid: Option<Color>,
     /// Parallel to [`Paint::stops`]; empty for one without.
     pub stops: &'a [Option<Color>],
+    /// How it is put on what is there, which is up to whoever paints with it.
+    pub blend: BlendMode,
 }
 
 /// The colors of `paint`: its own or its stops'. `None` is one that does not parse.
@@ -75,6 +77,7 @@ impl<'a> Parsed<'a> {
                 paint,
                 solid,
                 stops,
+                blend: BlendMode::Normal,
             },
             rest,
         )
@@ -87,9 +90,21 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    /// Whether it fully hides what is under its shape.
+    /// Whether it is not just put over what is there.
+    pub fn blends(&self) -> bool {
+        !self.blend.is_normal()
+    }
+
+    /// Whether it is one color that fully hides what is under its shape.
     pub fn is_opaque(&self) -> bool {
-        matches!(self.paint, Paint::Solid(_)) && self.solid.is_some_and(|c| color::alpha(c) == 1.0)
+        !self.blends()
+            && matches!(self.paint, Paint::Solid(_))
+            && self.solid.is_some_and(|c| color::alpha(c) == 1.0)
+    }
+
+    /// Whether it fully hides what is under its shape.
+    pub fn hides(&self) -> bool {
+        !self.blends() && self.strength() == (1.0, true)
     }
 
     /// Whether [`Brushes::paint`] pushes layers for it.
@@ -114,7 +129,7 @@ impl<'a> Parsed<'a> {
             Paint::Gradient(g) => Brushes::one(gradient::brush(g, self.stops, b, alpha)),
             Paint::Image(paint) => match images.get(&paint.asset_id) {
                 Some(image) => Brushes::one(image::brush(paint, image, b, alpha)),
-                None => Brushes::solid(Some(PLACEHOLDER_BACKGROUND), alpha),
+                None => Brushes::solid(Some(PLACEHOLDER_BACKGROUND), alpha * paint.opacity),
             },
         }
     }
@@ -124,11 +139,12 @@ impl<'a> Parsed<'a> {
         match self.paint {
             Paint::Solid(_) => self.solid,
             Paint::Gradient(_) => gradient::mean(self.stops),
-            Paint::Image(_) => Some(IMAGE_STAND_IN),
+            Paint::Image(image) => Some(IMAGE_STAND_IN.multiply_alpha(image.opacity)),
         }
     }
 
-    /// Its least alpha, and whether that is the same everywhere.
+    /// Its least alpha, and whether that is the same everywhere. It does not say how much one that
+    /// blends changes.
     pub fn strength(&self) -> (f64, bool) {
         match self.paint {
             Paint::Solid(_) => (self.solid.map_or(0.0, color::alpha).into(), true),

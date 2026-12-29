@@ -133,6 +133,15 @@ pub struct Apart {
 }
 
 impl Pixels {
+    /// The same size, for pixels that are changed.
+    pub fn copy(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            rgba: self.rgba.clone(),
+        }
+    }
+
     pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 4].try_into().unwrap()

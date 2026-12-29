@@ -7,6 +7,7 @@ use vello_common::kurbo::{Affine, Rect, Shape};
 use vello_common::peniko::Extend;
 
 pub(super) fn brush(paint: &ImagePaint, image: &Stored, b: Rect, alpha: f32) -> Option<Brush> {
+    let alpha = alpha * paint.opacity;
     let fit = match paint.fit {
         PaintFit::Tile => {
             let at = Affine::translate((b.x0, b.y0)) * Affine::scale(paint.scale.into());

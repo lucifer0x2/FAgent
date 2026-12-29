@@ -1,7 +1,7 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{apart, attr, color, num, opaque, paint};
-use super::{decoration, Bounds, Node, Writer};
-use crate::error::{ApiError, Result};
+use super::{decoration, invalid, Bounds, Node, Writer};
+use crate::error::Result;
 use fagent_layout::{Paint, Tags, TextStroke};
 use serde::Deserialize;
 use std::fmt::Write;
@@ -86,7 +86,6 @@ impl Writer<'_> {
             return Ok(());
         }
         self.has_text = true;
-        let invalid = |_| ApiError::new("SCENE_INVALID", "Scene cannot be converted to SVG");
         let fill = Paint::deserialize(&node.fill).map_err(invalid)?;
         let (bounds, area) = (node.bounds, area(node));
         let paint = self.fill(out, &fill, bounds, area, None)?;

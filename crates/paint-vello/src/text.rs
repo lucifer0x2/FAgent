@@ -397,7 +397,11 @@ pub(crate) fn shadows<P: Painter>(
 ) -> usize {
     let mut glyphs = None;
     let mut layers = 0;
-    for (s, color) in n.text_shadow.iter().zip(c.text().1).rev() {
+    let shadows = n.text_shadow.iter().zip(c.text().1).enumerate().rev();
+    for (k, (s, color)) in shadows {
+        if how.only.is_some_and(|only| only != k) {
+            continue;
+        }
         let Some(color) = color::solid_color(*color, drawing.alpha) else {
             continue;
         };

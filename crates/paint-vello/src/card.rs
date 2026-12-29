@@ -52,5 +52,7 @@ fn hides(n: &SceneNode) -> bool {
         let colors: Vec<_> = paint::colors(fill).collect();
         Parsed::split(fill, &colors).0.is_opaque()
     };
-    n.opacity >= 1.0 && n.fills().any(opaque)
+    n.opacity >= 1.0
+        && n.fills()
+            .any(|(fill, mode)| mode.is_normal() && opaque(fill))
 }

@@ -222,8 +222,8 @@ fn extra_fills_are_in_a_scene_only_when_there_are_some() {
     assert!(wire["nodes"][0].get("extraFills").is_none());
     let node = &mut scene.nodes[0];
     assert_eq!(node.fills().count(), 1);
-    node.extra_fills = vec!["#0003".into(), node.fill.clone()];
-    let stops: Vec<_> = node.fills().map(|fill| fill.stops().len()).collect();
+    node.extra_fills = vec![Paint::from("#0003").into(), node.fill.clone().into()];
+    let stops: Vec<_> = node.fills().map(|(fill, _)| fill.stops().len()).collect();
     assert_eq!(stops, [2, 0, 2], "bottom first");
     let wire = serde_json::to_value(&scene).unwrap();
     assert_eq!(wire["nodes"][0]["extraFills"][0], "#0003");
@@ -311,11 +311,47 @@ fn new_paints_have_limits_without_storage() {
         json!({"type":"linear","center":[0,0],"stops":stops}),
         json!({"type":"image","assetId":"a","tint":1}),
         json!({"assetId":"a"}),
-        json!(["#fff"]),
+        json!(["red"]),
+        json!([["#fff"]]),
+        json!(vec!["#fff"; 9]),
+        json!({"type":"solid","color":"#fff","blendMode":"screen"}),
+        json!([{"type":"solid","color":"#fff","blendMode":"glow"}]),
+        json!({"type":"image","assetId":"a","opacity":-1}),
         json!(4),
     ] {
         assert!(rejected("rectangle", json!({ "fill": fill })), "{fill}");
     }
+}
+
+#[test]
+fn a_list_of_fills_is_the_bottom_one_and_those_over_it() {
+    let red = json!({"type":"solid","color":"#f00","blendMode":"multiply"});
+    for (fill, bottom, over) in [
+        (json!([]), json!("transparent"), Value::Null),
+        (json!(["#fff"]), json!("#fff"), Value::Null),
+        (
+            json!(["#fff", "#0003", red]),
+            json!("#fff"),
+            json!(["#0003", red]),
+        ),
+        // Canvas2D would draw the bottom one as any other.
+        (
+            json!([red, "#fff"]),
+            json!("transparent"),
+            json!([red, "#fff"]),
+        ),
+        (
+            json!({"type":"solid","color":"#ffffff","opacity":0.2}),
+            json!("#ffffff33"),
+            Value::Null,
+        ),
+    ] {
+        assert_eq!(scene_fills(&fill), (bottom, over), "{fill}");
+    }
+    assert!(!rejected("rectangle", json!({"fill":vec!["#fff"; 8]})));
+    let text =
+        json!({"text":"x","fontId":"font_bundled","fontSize":12,"lineHeight":16,"fill":["#fff"]});
+    assert!(rejected("text", text));
 }
 
 #[test]

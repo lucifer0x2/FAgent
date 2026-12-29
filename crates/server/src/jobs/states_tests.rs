@@ -330,3 +330,56 @@ fn a_state_dresses_the_glyphs_of_a_text_in_fields_of_their_own() {
     assert_eq!(bad["nodes"][0], resting);
     assert_eq!(bad["diagnostics"], json!([STATE_SHADOW_INVALID]));
 }
+
+/// A list replaces every resting fill, a mode the resting one; both as a layout has them.
+#[test]
+fn a_state_lists_fills_and_blends() {
+    let after = |mut node: Value, state: Value| {
+        node["id"] = json!("a");
+        let mut scene = json!({"diagnostics":[],"nodes":[node]});
+        let input =
+            json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":state}}}]});
+        apply(&mut scene, &input);
+        scene["nodes"][0].take()
+    };
+    let glow = json!({"type":"solid","color":"#ff0000","blendMode":"screen"});
+    let resting = json!({"parentId":"f","kind":"rectangle","fill":"#fff","extraFills":["#0003"],
+        "blendMode":"multiply"});
+    let node = after(resting.clone(), json!({"fill":["#111", glow]}));
+    assert_eq!(
+        (&node["fill"], &node["extraFills"]),
+        (&json!("#111"), &json!([glow]))
+    );
+    assert_eq!(node["blendMode"], "multiply");
+    let node = after(resting.clone(), json!({"fill":[glow]}));
+    assert_eq!(
+        (&node["fill"], &node["extraFills"]),
+        (&json!("transparent"), &json!([glow]))
+    );
+    let node = after(resting.clone(), json!({"fill":[]}));
+    assert_eq!(node["fill"], "transparent");
+    assert!(node.get("extraFills").is_none());
+
+    let node = after(resting.clone(), json!({"blendMode":"hue"}));
+    assert_eq!(node["blendMode"], "hue");
+    let node = after(resting.clone(), json!({"blendMode":"normal"}));
+    assert!(node.get("blendMode").is_none());
+    let mut root = resting;
+    root["parentId"] = Value::Null;
+    root.as_object_mut().unwrap().remove("blendMode");
+    assert!(after(root, json!({"blendMode":"hue"}))
+        .get("blendMode")
+        .is_none());
+
+    let text = json!({"parentId":"f","kind":"text","fill":"#fff"});
+    let faint = json!({"type":"solid","color":"#ff0000","opacity":0.5});
+    assert_eq!(after(text, json!({"fill":faint}))["fill"], "#ff000080");
+
+    let icon = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}],"extraFills":["#0003"]});
+    let node = state_vector(json!({"fill":["#111", glow]}), icon.clone());
+    assert_eq!(node["vector"]["fill"], "#111");
+    assert_eq!(node["vector"]["extraFills"], json!([glow]));
+    let node = state_vector(json!({"fill":"#222"}), icon);
+    assert!(node["vector"].get("extraFills").is_none());
+    assert!(node.get("extraFills").is_none());
+}

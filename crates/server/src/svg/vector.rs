@@ -6,7 +6,8 @@ use super::{
 };
 use crate::error::Result;
 use fagent_layout::{
-    FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
+    BlendMode, FillRule, Paint, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill,
+    VectorStroke,
 };
 use fagent_vector::kurbo::{Affine, Point, Rect};
 use std::fmt::Write;
@@ -48,16 +49,15 @@ fn matrix(at: Affine) -> String {
 }
 
 impl Writer<'_> {
-    /// `alone`: the file has the view box of the vector already.
+    /// What it paints, each with its mode. `alone`: the file has the view box of the vector already.
     pub(super) fn vector(
         &mut self,
-        out: &mut String,
         node: &Node,
         opacity: f64,
         alone: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<(BlendMode, String)>> {
         let Some(vector) = &node.vector else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let Bounds {
             x,
@@ -67,14 +67,10 @@ impl Writer<'_> {
         } = node.bounds;
         let bounds = Rect::new(x, y, x + width, y + height);
         let Some(at) = vector.view().and_then(|view| view.place(bounds)) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        let shared = vector.paints().find_map(|part| match part.fill {
-            Some(VectorFill::Paint(all)) => Some(all),
-            _ => None,
-        });
-        // It is placed in the box of the node, in the units of the paths, which may reach out of
-        // that box.
+        // A paint of the vector is placed in the box of the node, in the units of the paths, which
+        // may reach out of that box.
         let around = Bounds {
             x: x - width,
             y: y - height,
@@ -82,34 +78,58 @@ impl Writer<'_> {
             height: 3.0 * height,
         };
         let units = matrix(at.inverse());
+        let mut servers = String::new();
+        let mut server =
+            |all: &Paint| self.fill(&mut servers, all, node.bounds, around, Some(&units));
+        let shared = vector.paints().find_map(|part| match part.fill {
+            Some(VectorFill::Paint(all)) => Some(all),
+            _ => None,
+        });
         let shared = match shared {
-            Some(all) => self.fill(out, all, node.bounds, around, Some(&units))?,
+            Some(all) => server(all)?,
             None => None,
         };
+        let mut extra = Vec::new();
+        for fill in &vector.extra_fills {
+            extra.push((fill.blend_mode, server(&fill.paint)?));
+        }
+        let mut paths = Vec::new();
+        for part in vector.paints() {
+            path(&mut paths, &part, shared.as_deref(), &extra);
+        }
         // All parts fade as one.
         let group = !alone || opacity < 1.0;
-        if group {
-            out.push_str("<g");
-            if !alone {
-                let _ = write!(out, " transform=\"{}\"", matrix(at));
+        let mut out = vec![(BlendMode::Normal, servers)];
+        // Those that only lie on one another are in one group.
+        for run in paths.chunk_by(|a, b| a.0.is_normal() && b.0.is_normal()) {
+            let mut content = String::new();
+            if group {
+                content.push_str("<g");
+                if !alone {
+                    let _ = write!(content, " transform=\"{}\"", matrix(at));
+                }
+                if opacity < 1.0 {
+                    let _ = write!(content, " opacity=\"{}\"", exact(opacity));
+                }
+                content.push('>');
             }
-            if opacity < 1.0 {
-                let _ = write!(out, " opacity=\"{}\"", exact(opacity));
+            content.extend(run.iter().map(|(_, path)| path.as_str()));
+            if group {
+                content.push_str("</g>");
             }
-            out.push('>');
+            out.push((run[0].0, content));
         }
-        for part in vector.paints() {
-            path(out, &part, shared.as_deref());
-        }
-        if group {
-            out.push_str("</g>");
-        }
-        Ok(())
+        Ok(out)
     }
 }
 
-/// `shared` is the `fill` for the parts that take the vector's.
-fn path(out: &mut String, part: &PaintedPart<'_>, shared: Option<&str>) {
+/// `shared` is the `fill` for the parts that take the vector's, and `extra` are those over it.
+fn path(
+    out: &mut Vec<(BlendMode, String)>,
+    part: &PaintedPart<'_>,
+    shared: Option<&str>,
+    extra: &[(BlendMode, Option<String>)],
+) {
     let opacity = short(part.opacity);
     let fill = match part.fill {
         Some(VectorFill::Solid(color)) => paint("fill", color, opacity),
@@ -117,17 +137,39 @@ fn path(out: &mut String, part: &PaintedPart<'_>, shared: Option<&str>) {
         None => None,
     };
     let stroke = part.stroke.as_ref();
-    let stroke = stroke.and_then(|stroke| lines(stroke, opacity));
-    if fill.is_none() && stroke.is_none() {
-        return;
+    let mut stroke = stroke.and_then(|stroke| lines(stroke, opacity));
+    let mut add = |mode: BlendMode, fill: Option<String>, stroke: Option<String>| {
+        if fill.is_none() && stroke.is_none() {
+            return;
+        }
+        let mut path = format!("<path d=\"{}\"", attr(part.d));
+        if fill.is_some() && part.fill_rule == FillRule::Evenodd {
+            path.push_str(" fill-rule=\"evenodd\"");
+        }
+        path.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
+        path.push_str(&stroke.unwrap_or_default());
+        path.push_str("/>");
+        out.push((mode, path));
+    };
+    // The stroke goes over all fills.
+    let extra = if part.extra_fills.is_empty() {
+        &[]
+    } else {
+        extra
+    };
+    let lowest = if extra.is_empty() {
+        stroke.take()
+    } else {
+        None
+    };
+    add(BlendMode::Normal, fill, lowest);
+    for (mode, fill) in extra {
+        let fill = fill
+            .as_deref()
+            .and_then(|fill| paint("fill", fill, opacity));
+        add(*mode, fill, None);
     }
-    let _ = write!(out, "<path d=\"{}\"", attr(part.d));
-    if fill.is_some() && part.fill_rule == FillRule::Evenodd {
-        out.push_str(" fill-rule=\"evenodd\"");
-    }
-    out.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
-    out.push_str(&stroke.unwrap_or_default());
-    out.push_str("/>");
+    add(BlendMode::Normal, None, stroke);
 }
 
 /// The attributes of a stroke that differ from what SVG has without them. Its miter limit is the

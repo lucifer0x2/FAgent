@@ -249,7 +249,7 @@ fn screen(image: &str) -> Vec<Value> {
             "panel",
             "frame",
             "main",
-            json!({"name":"Panel","theme":"night","width":"fill","height":200,"maxHeight":400,"fill":{"tokenId":"ink"},"opacity":{"tokenId":"half"},
+            json!({"name":"Panel","theme":"night","width":"fill","height":200,"maxHeight":400,"fill":{"tokenId":"ink"},"opacity":{"tokenId":"half"},"blendMode":"multiply",
             "stroke":{"color":["#111","#222","#333",{"tokenId":"brand"}],"width":[1,2,1,2]},
             "effects":[{"type":"backdrop-blur","radius":{"tokenId":"tight"}},{"type":"blur","radius":0.5}],
             "shadow":[{"y":8,"blur":24,"color":"#00000033"},{"inset":true,"spread":1,"color":{"tokenId":"brand"}}]}),
@@ -258,7 +258,7 @@ fn screen(image: &str) -> Vec<Value> {
             "bar",
             "rectangle",
             "panel",
-            json!({"x":12,"y":-4.25,"width":"50%","height":2,"fill":{"tokenId":"brand"},"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
+            json!({"x":12,"y":-4.25,"width":"50%","height":2,"fill":[{"tokenId":"brand"},{"type":"solid","color":{"tokenId":"ink"},"opacity":0.5,"blendMode":"overlay"}],"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
         ),
         node(
             "ring",

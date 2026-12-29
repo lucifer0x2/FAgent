@@ -88,10 +88,12 @@ pub(crate) fn build(
             false => (shadow, Vec::new()),
         };
         let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
-            None if text => ("#182230".into(), Vec::new()),
-            None => ("transparent".into(), Vec::new()),
             // Glyphs have one fill, whatever its kind.
-            Some(fill) if text => (fill.clone(), Vec::new()),
+            fill if text => {
+                let own = fill.and_then(Fills::text).cloned();
+                (own.unwrap_or_else(|| "#182230".into()), Vec::new())
+            }
+            None => ("transparent".into(), Vec::new()),
             Some(fill) => fill.scene(),
         };
         let radius = (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
@@ -146,6 +148,11 @@ pub(crate) fn build(
             corner_smoothing: p.corner_smoothing.filter(|_| round).unwrap_or(0.0),
             shadow,
             effects: crate::model::shown_effects(p.effects.as_deref().unwrap_or_default()),
+            blend_mode: match idx == root_idx {
+                // Blending ends there.
+                true => BlendMode::Normal,
+                false => p.blend_mode.unwrap_or_default(),
+            },
             crop: p.crop.clone(),
             stroke,
             extra_strokes,

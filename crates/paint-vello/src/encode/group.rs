@@ -1,31 +1,56 @@
 //! A node that is one picture, with everything in it, before it is put on what is there. Every
 //! property of a node that needs this belongs in [`Group`], so that a node gets one layer for all
-//! of them.
+//! of them. Which nodes others take for a group is in [`crate::blend`].
 use super::{backdrop::Layer, Encoder};
+use crate::blend::Detail;
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
 use crate::stroke;
 use crate::vector::Vector;
 use fagent_layout::SceneNode;
+use vello_common::peniko::BlendMode;
 
 /// How that picture is put there.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Group {
     opacity: f32,
+    /// `None` is over what is there.
+    blend: Option<BlendMode>,
 }
 
 impl Group {
-    /// `None` when node `i` looks the same drawn part by part, each at `alpha`: opacity needs a
-    /// layer only when parts can overlap.
+    /// `None` when node `i` looks the same drawn part by part, each at `alpha`.
     pub fn of(e: &Encoder<'_>, i: usize, c: Cached<'_>, alpha: f32) -> Option<Self> {
+        let blend = e.prepared.blends.mode(i);
         let needed = match e.layer_effect(i) {
-            Layer::No => alpha < 1.0 && overlaps(e.nodes, e.prepared, i, c),
+            Layer::No => is_one(e.nodes, e.prepared, i, c, alpha < 1.0, e.detail()),
             // What is around it is cut as if it were its picture already.
             Layer::Unmade => true,
-            Layer::Made(..) => false,
+            // The picture is drawn as one thing.
+            Layer::Made(..) => blend.is_some(),
         };
-        needed.then_some(Self { opacity: alpha })
+        needed.then_some(Self {
+            opacity: alpha,
+            blend,
+        })
     }
+}
+
+/// Whether node `i` (cached paint data `c`) is drawn as one layer for anything but its effect: it is put
+/// there by a blend mode, or something in it blends with it and only with it, or it is `faded` and
+/// its parts can overlap.
+pub(crate) fn is_one(
+    nodes: &[SceneNode],
+    prepared: &Prepared,
+    i: usize,
+    c: Cached<'_>,
+    faded: bool,
+    detail: Detail,
+) -> bool {
+    let blends = &prepared.blends;
+    blends.mode(i).is_some()
+        || blends.needs_group(i, detail)
+        || faded && overlaps(nodes, prepared, i, c)
 }
 
 impl Encoder<'_> {
@@ -37,14 +62,38 @@ impl Encoder<'_> {
         group: Group,
         depth: usize,
     ) {
-        // The clips around it cut it as one.
-        let held = self.cut(p, i, true, |e| e.extent(i));
-        let around = std::mem::take(&mut self.cut);
         self.stats.layers += 1;
         self.stats.opacity_layers += 1;
-        p.push_opacity_layer(group.opacity);
-        self.contents(p, i, c, 1.0, depth);
+        let Some(blend) = group.blend else {
+            // The clips around it cut it as one.
+            self.cut_whole(p, i, |e, p| {
+                p.push_opacity_layer(group.opacity);
+                e.contents(p, i, c, 1.0, depth);
+                p.pop_layer();
+            });
+            return;
+        };
+        // A layer around this one would leave it nothing to blend with: they are in it.
+        p.push_blend_layer(blend, group.opacity);
+        let kids = &self.prepared.children[i];
+        if kids.is_empty() && !overlaps(self.nodes, self.prepared, i, c) {
+            self.contents(p, i, c, 1.0, depth);
+        } else {
+            self.cut_whole(p, i, |e, p| e.contents(p, i, c, 1.0, depth));
+        }
         p.pop_layer();
+    }
+
+    /// Has `draw` paint node `i` with all that is in it as one part for the clips around it.
+    pub(super) fn cut_whole<P: Painter>(
+        &mut self,
+        p: &mut P,
+        i: usize,
+        draw: impl FnOnce(&mut Self, &mut P),
+    ) {
+        let held = self.cut(p, i, true, |e| e.extent(i));
+        let around = std::mem::take(&mut self.cut);
+        draw(self, p);
         self.cut = around;
         held.end(p);
     }
@@ -52,7 +101,7 @@ impl Encoder<'_> {
 
 /// Whether node `i` (cached paint data `c`) paints two or more units that can overlap. Stops
 /// at the second visible child, so a wide parent is not scanned whole.
-pub(crate) fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Cached<'_>) -> bool {
+fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Cached<'_>) -> bool {
     let n = &nodes[i];
     let own = n.kind == "text" || n.kind == "image" || c.fill().is_visible();
     let units = usize::from(own)

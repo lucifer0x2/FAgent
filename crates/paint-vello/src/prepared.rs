@@ -2,6 +2,7 @@
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+use crate::blend::Blends;
 use crate::direct::Plans;
 use crate::effects::Effects;
 use crate::groups::{self, Groups};
@@ -11,7 +12,7 @@ use crate::paint::{self, Parsed};
 use crate::resources::Resources;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
-use fagent_layout::{Paint, SceneNode};
+use fagent_layout::{BlendMode, Paint, SceneNode};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use vello_common::kurbo::{BezPath, Rect};
@@ -58,6 +59,7 @@ pub struct Prepared {
     pub(crate) vectors: Vectors,
     /// Pictures that effects need ([`crate::made`]).
     pub(crate) effects: Effects,
+    pub(crate) blends: Blends,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,8 +91,8 @@ fn counts(n: &SceneNode) -> (usize, usize, usize) {
 /// text.
 fn more(n: &SceneNode) -> impl Iterator<Item = Option<Color>> + '_ {
     let strokes = n.strokes().filter_map(|s| s.paint.as_deref());
-    let paints =
-        (n.extra_fills.iter().chain(strokes)).chain(n.text_stroke.iter().map(|s| &s.paint));
+    let fills = n.extra_fills.iter().map(|fill| &fill.paint);
+    let paints = (fills.chain(strokes)).chain(n.text_stroke.iter().map(|s| &s.paint));
     let shadows = n.text_shadow.iter().map(|s| color::parse(&s.color));
     paints.flat_map(paint::colors).chain(shadows)
 }
@@ -158,6 +160,7 @@ impl<'a> Cached<'a> {
             paint: &self.node.fill,
             solid: self.fill,
             stops: self.stops,
+            blend: BlendMode::Normal,
         }
     }
 
@@ -165,7 +168,10 @@ impl<'a> Cached<'a> {
     pub fn fills(&self) -> impl Iterator<Item = Parsed<'a>> {
         let mut rest = self.more;
         let extra = self.node.extra_fills.iter();
-        let extra = extra.map(move |fill| split_off(fill, &mut rest));
+        let extra = extra.map(move |fill| Parsed {
+            blend: fill.blend_mode,
+            ..split_off(&fill.paint, &mut rest)
+        });
         std::iter::once(self.fill()).chain(extra)
     }
 
@@ -178,7 +184,7 @@ impl<'a> Cached<'a> {
     pub fn stroke_paints(&self) -> impl Iterator<Item = Option<Parsed<'a>>> {
         let mut rest = self.more;
         for fill in &self.node.extra_fills {
-            split_off(fill, &mut rest);
+            split_off(&fill.paint, &mut rest);
         }
         let strokes = self.node.strokes().map(|s| s.paint.as_deref());
         strokes.map(move |paint| Some(split_off(paint?, &mut rest)))
@@ -252,6 +258,7 @@ impl Prepared {
         let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
         prepared.groups = groups;
         prepared.effects = Effects::new(nodes, &prepared);
+        prepared.blends = Blends::new(nodes, &prepared);
         prepared
     }
 
@@ -307,6 +314,7 @@ impl Prepared {
             missing: Missing::default(),
             vectors,
             effects: Effects::default(),
+            blends: Blends::default(),
         }
     }
 
@@ -400,6 +408,7 @@ impl Prepared {
             + self.missing.heap_bytes()
             + self.vectors.heap_bytes()
             + self.effects.heap_bytes()
+            + self.blends.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

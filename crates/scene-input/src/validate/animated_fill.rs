@@ -6,12 +6,7 @@ use crate::{error::*, paint_catalog::paint_spec};
 use serde_json::{Map, Value};
 
 pub(super) fn check_animated_fill(props: &Map<String, Value>) -> Result<()> {
-    let Some(paint) = props
-        .get("fill")
-        .and_then(|fill| fill.get("type"))
-        .and_then(Value::as_str)
-        .and_then(paint_spec)
-    else {
+    let Some(paint) = props.get("fill").and_then(over_a_color) else {
         return Ok(());
     };
     let Some(animations) = props.get("animations").and_then(Value::as_array) else {
@@ -24,10 +19,19 @@ pub(super) fn check_animated_fill(props: &Map<String, Value>) -> Result<()> {
                 &format!("props.animations[{i}].keyframes[{j}].fill"),
                 &format!(
                     "Fill animation requires a solid resting fill; this node's fill is {}, which would hide the animated color. Make the resting fill solid, or animate opacity/transform instead",
-                    paint.noun()
+                    paint
                 ),
             ));
         }
     }
     Ok(())
+}
+
+/// What `fill` is, if not one color that an animation can change.
+fn over_a_color(fill: &Value) -> Option<String> {
+    if fill.is_array() {
+        return Some("a list".into());
+    }
+    let spec = paint_spec(fill.get("type")?.as_str()?)?;
+    (spec.kind != "solid").then(|| spec.noun())
 }

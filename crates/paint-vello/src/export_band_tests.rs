@@ -270,6 +270,50 @@ fn every_paint_goes_on_across_the_seams_of_bands() {
 }
 
 /// The pictures of effects are made once, before the first band, and every band draws those.
+/// Frames that only clip, a node and fills in them that blend, and a shadow with a mode over the seams.
+#[test]
+fn what_blends_is_the_same_in_bands_and_in_one_pass() {
+    let mut v = scene(120.0, 300.0);
+    let clip = |id: &str, parent: &str, b: [f32; 4]| {
+        let look = json!({"clip":true,"radius":18,"fill":"transparent"});
+        node(id, Some(parent), "frame", b, look)
+    };
+    let solid = |color: &str, mode: &str| json!({"type":"solid","color":color,"blendMode":mode});
+    let shadow =
+        json!([{"y":6,"blur":9,"color":"#d0208090","blendMode":"multiply","showBehind":true}]);
+    let more = [
+        clip("outer", "bg", [7.0, 10.0, 100.0, 280.0]),
+        clip("inner", "outer", [15.0, 17.0, 105.0, 250.0]),
+        node(
+            "ink",
+            Some("inner"),
+            "rectangle",
+            [10.0, 30.0, 60.0, 230.0],
+            json!({"fill":"#ffcc00","blendMode":"difference"}),
+        ),
+        node(
+            "list",
+            Some("inner"),
+            "rectangle",
+            [55.0, 45.0, 45.0, 190.0],
+            json!({"fill":"#ffffff60","shadow":shadow,
+                "extraFills":[solid("#38c5b0", "multiply"), solid("#ff5a36", "soft-light")]}),
+        ),
+    ];
+    v["nodes"].as_array_mut().unwrap().extend(more);
+    let blended = parse(v.clone());
+    bands_match_the_single_pass(&blended);
+    for node in v["nodes"].as_array_mut().unwrap() {
+        node.as_object_mut().unwrap().remove("blendMode");
+    }
+    let plain = parse(v);
+    with_resources(|r| {
+        let of = |s: &PaintScene| render(s, r, &scaled(1.0)).unwrap().rgba;
+        let (_, apart) = diff(&of(&plain), &of(&blended));
+        assert!(apart > 5_000, "{apart}: it blends");
+    });
+}
+
 #[test]
 fn effects_are_the_same_in_bands_and_in_one_pass() {
     let blurred = |radius: f32| json!([{"type":"blur","radius":radius}]);

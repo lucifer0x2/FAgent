@@ -19,13 +19,13 @@ const LOOKS: &[Look] = &[
         key: "fill",
         resolve: |r, v, kind| {
             if !(*kind == NodeKind::Vector && vector::is_none(v)) {
-                *v = r.resolve_paint(v, "fill")?;
+                *v = r.resolve_fill(v, "fill")?;
             }
             Ok(())
         },
         check: |v, kind| match kind {
             NodeKind::Vector if vector::is_none(v) => Ok(()),
-            _ => super::paint::check_paint(v, "fill"),
+            kind => super::paint::check_fill(v, "fill", kind),
         },
         states: true,
     },
@@ -79,6 +79,12 @@ const LOOKS: &[Look] = &[
         key: "effects",
         resolve: |r, v, _| r.resolve_effects(v),
         check: super::effects::effects,
+        states: true,
+    },
+    Look {
+        key: "blendMode",
+        resolve: |_, _, _| Ok(()),
+        check: |v, _| super::blend::blend_mode(v, "blendMode"),
         states: true,
     },
 ];

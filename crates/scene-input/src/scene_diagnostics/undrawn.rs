@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 /// Scene fields that painter does not know, with the authored property each comes from. A `/` goes
-/// into an object, or into one of the lines; the rows of a property stand together.
+/// into an object or the entries of a list; the rows of a property stand together.
 const CANVAS: &[(&str, &str)] = &[
     ("extraFills", "fill"),
     ("cornerSmoothing", "cornerSmoothing"),
@@ -14,12 +14,16 @@ const CANVAS: &[(&str, &str)] = &[
     ("stroke/paint", "stroke"),
     ("textStroke", "stroke"),
     ("textShadow", "shadow"),
+    // It draws them like any other.
+    ("shadow/blendMode", "shadow"),
+    ("shadow/showBehind", "shadow"),
     ("fontFeatures", "fontFeatures"),
     ("fontVariations", "fontVariations"),
     // It draws a solid line in the color of the text, without gaps.
     ("decoration/style", "textDecoration"),
     ("decoration/color", "textDecoration"),
     ("lines/gaps", "textDecoration"),
+    ("blendMode", "blendMode"),
 ];
 
 /// Whether `node` has what `field` names. A gradient is no news to that painter, but it fills boxes
@@ -27,14 +31,15 @@ const CANVAS: &[(&str, &str)] = &[
 fn has(node: &Value, field: &str) -> bool {
     let gradient_text =
         || field == "extraFills" && node["kind"] == "text" && node["fill"].is_object();
-    let in_lines = |field: &str| {
-        let mut lines = node["lines"].as_array().into_iter().flatten();
-        lines.any(|line| line.get(field).is_some())
-    };
-    match field.strip_prefix("lines/") {
-        Some(field) => in_lines(field),
-        None => node.pointer(&format!("/{field}")).is_some() || gradient_text(),
+    let mut found = vec![node];
+    for key in field.split('/') {
+        let lists = found.into_iter().flat_map(|v| match v {
+            Value::Array(entries) => entries.as_slice(),
+            one => std::slice::from_ref(one),
+        });
+        found = lists.filter_map(|v| v.get(key)).collect();
     }
+    !found.is_empty() || gradient_text()
 }
 
 /// Nodes named per property; the diagnostic counts them all.
@@ -138,6 +143,24 @@ mod tests {
                 ["fontVariations", ["a"]],
                 ["textDecoration", ["b", "c"]]
             ])
+        );
+    }
+
+    #[test]
+    fn blend_modes_and_the_options_of_shadows_are_named() {
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            {"id":"a","blendMode":"multiply"},
+            {"id":"b","shadow":[{"y":1}]},
+            {"id":"c","shadow":[{"y":1},{"y":2,"blendMode":"screen"}]},
+            {"id":"d","shadow":[{"y":2,"showBehind":true}],"blendMode":"hue"},
+            {"id":"e","kind":"vector","blendMode":"hue"},
+        ]});
+        report_canvas(&mut scene);
+        let found = scene["diagnostics"].as_array().unwrap().iter();
+        let found: Vec<_> = found.map(|d| (&d["property"], &d["nodeIds"])).collect();
+        assert_eq!(
+            json!(found),
+            json!([["shadow", ["c", "d"]], ["blendMode", ["a", "d"]]])
         );
     }
 
