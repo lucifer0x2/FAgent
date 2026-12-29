@@ -374,8 +374,8 @@ fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
                     area(bar.intersect(r))
                 })
                 .sum();
-            if let Some(ink) = crate::text::mean(c) {
-                p = over(p, premul(ink.multiply_alpha(0.4)), bars / total);
+            if let Some((ink, share)) = crate::text::mean(n, c) {
+                p = over(p, premul(ink.multiply_alpha(share)), bars / total);
             }
         }
         "image" => p = over(p, premul(IMAGE_STAND_IN), share),

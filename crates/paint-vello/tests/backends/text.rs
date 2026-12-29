@@ -557,7 +557,7 @@ fn culling_counts_shadows_and_outlines() {
     }
 }
 
-/// Bars in the mean color of the fill, without a shadow or an outline.
+/// Bars in the mean color of the fill and the outline, as much of each as they cover, without a shadow.
 #[test]
 fn text_too_small_to_read_is_bars() {
     let shadow = json!([{"x":0,"y":30,"color":"#000000"}]);
@@ -566,27 +566,82 @@ fn text_too_small_to_read_is_bars() {
         drawn.options.greek_below_px = 50.0;
         both("text-greek", &drawn, SIZE, PARITY)
     };
-    let bar = |r: u8, g: u8, b: u8| {
-        let over = |v: u8| (f64::from(v) * 0.4 + 255.0 * 0.6).round() as u8;
-        [over(r), over(g), over(b), 255]
+    let bar = |parts: &[([u8; 3], f64)]| {
+        let covered: f64 = parts.iter().map(|(_, share)| share).sum();
+        let of = |k: usize| {
+            let own = parts
+                .iter()
+                .map(|(color, share)| f64::from(color[k]) * share);
+            (own.sum::<f64>() + 255.0 * (1.0 - covered)).round() as u8
+        };
+        [of(0), of(1), of(2), 255]
     };
     let paint = sweep(["#ff0000", "#0000ff"]);
-    let line = ring(json!("#00ff00"), 4.0, "outside");
+    let line = |width: f64, align: &str| ring(json!("#00ff00"), width, align);
+    let (red, green) = ([255, 0, 0], [0, 255, 0]);
     for (look, color) in [
         (
             json!({"fill":"#ff0000","textShadow":shadow}),
-            bar(255, 0, 0),
+            bar(&[(red, 0.4)]),
         ),
-        (json!({"fill":paint,"textStroke":line}), bar(128, 0, 128)),
+        (
+            json!({"fill":paint,"textStroke":line(1.0, "outside")}),
+            bar(&[([128, 0, 128], 0.4), (green, 0.25)]),
+        ),
+        (
+            json!({"fill":"#ff0000","textStroke":line(1.0, "center")}),
+            bar(&[(red, 0.275), (green, 0.25)]),
+        ),
+        (
+            json!({"fill":"#ff0000","textStroke":line(1.0, "inside")}),
+            bar(&[(red, 0.15), (green, 0.25)]),
+        ),
+        // More than there is room for in a bar.
+        (
+            json!({"fill":"#ff0000","textStroke":line(6.4, "outside")}),
+            bar(&[(red, 0.2), (green, 0.8)]),
+        ),
         // Hollow: only its outline can be seen.
         (
-            json!({"fill":"transparent","textStroke":line}),
-            bar(0, 255, 0),
+            json!({"fill":"transparent","textStroke":line(2.0, "outside")}),
+            bar(&[(green, 0.5)]),
         ),
     ] {
         let shown = greek(look.clone());
         assert_eq!(count(&shown, color), 110 * 22, "{look}");
         assert_eq!(count(&shown, GROUND), 300 * 120 - 110 * 22, "{look}");
+    }
+}
+
+/// A bar is as dark as the line it stands for is up close, whatever it is that is dark in that.
+#[test]
+fn bars_are_about_as_dark_as_the_glyphs_they_stand_for() {
+    let looks = [
+        json!({"fill":"#000000"}),
+        json!({"fill":"#ffffff","textStroke":ring(json!("#000000"), 3.0, "outside")}),
+        json!({"fill":"#ffffff","textStroke":ring(json!("#000000"), 1.0, "outside")}),
+        json!({"fill":"#ffffff","textStroke":ring(json!("#000000"), 2.0, "center")}),
+        json!({"fill":"#ffffff","textStroke":ring(json!("#000000"), 1.0, "inside")}),
+        json!({"fill":"#000000","textStroke":ring(json!("#ffffff"), 2.0, "center")}),
+        json!({"fill":"transparent","textStroke":ring(json!("#000000"), 2.0, "outside")}),
+    ];
+    for look in looks {
+        let dark = |greek: f64, scale: f64| {
+            // As wide as its letters are, in the regular weight.
+            let mut own = text("t", None, [20.0, 70.0], &["Hamburgefonstiv"], look.clone());
+            own["fontId"] = json!("regular");
+            own["lines"][0]["width"] = json!(322);
+            let mut drawn = drawn(vec![own], scale);
+            drawn.options.greek_below_px = greek;
+            let shown = cpu(&drawn, (360, 120));
+            let dark = pixels(&shown).map(|(_, pixel)| f64::from(255 - pixel[0]));
+            dark.sum::<f64>() / scale / scale
+        };
+        let (glyphs, bars) = (dark(0.0, 1.0), dark(4.0, 0.09));
+        assert!(
+            (0.75..1.25).contains(&(bars / glyphs)),
+            "{look}: {bars}, not {glyphs}"
+        );
     }
 }
 

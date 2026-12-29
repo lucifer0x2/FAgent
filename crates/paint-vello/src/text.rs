@@ -5,6 +5,7 @@
 //! The scene has the baselines of a 1x screen. A picture of a larger scale can have them where a
 //! browser puts them on such a screen ([`Placement::on_screen`]).
 use crate::contour::REACH;
+use crate::lod::{premul, unpremultiply};
 use crate::outlines::Outlines;
 use crate::paint::{Images, Parsed};
 use crate::painter::{GlyphRun, Painter};
@@ -442,18 +443,44 @@ pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
     all.map_or(none, |all| all.inflate(reach, reach))
 }
 
-/// One color for the glyphs: that of the fill, or of the line around them when they are hollow.
-pub(crate) fn mean(c: Cached<'_>) -> Option<Color> {
+/// How much of a bar over the x-height band of a line its glyphs cover, and what a line as wide as the font size
+/// would cover on one side of their outlines. Measured with Noto Sans.
+const GLYPHS: f32 = 0.4;
+const ALONG: f32 = 10.0;
+
+/// One color for the glyphs with the line around them, and how much of the bar in their place has it.
+pub(crate) fn mean(n: &SceneNode, c: Cached<'_>) -> Option<(Color, f32)> {
     let own = c.fill().mean();
-    let shows = |c: &Color| color::alpha(*c) > 0.0;
-    let line = || c.text().0.as_ref().and_then(Parsed::mean);
-    own.filter(shows).or_else(line).or(own)
+    let stroke = n.text_stroke.as_ref();
+    let line = c.text().0.as_ref().and_then(Parsed::mean);
+    let line = line.filter(|line| color::alpha(*line) > 0.0);
+    let Some((line, stroke)) = line.zip(stroke) else {
+        return Some((own?, GLYPHS));
+    };
+    let along = ALONG * stroke.width / n.font_size;
+    let (inside, outside) = match stroke.align.as_str() {
+        "outside" => (0.0, along),
+        "center" => (0.5 * along, 0.5 * along),
+        _ => (along, 0.0),
+    };
+    let inside = inside.min(GLYPHS);
+    let parts = [
+        (own.map_or([0.0; 4], premul), GLYPHS - inside),
+        (premul(line), inside + outside),
+    ];
+    // A wide line reaches out of the bar.
+    let covered = parts[0].1 + parts[1].1;
+    let room = covered.max(1.0).recip();
+    let mixed = std::array::from_fn(|k| parts.iter().map(|(v, share)| v[k] * share * room).sum());
+    Some((unpremultiply(mixed), 1.0))
 }
 
 /// Level-of-detail stand-in for text too small to read: one bar per line over the
-/// x-height band, at 40% of the text alpha. Returns the number of lines drawn.
+/// x-height band, at 40% of the text alpha, or more with a line around the glyphs. Returns the number of
+/// lines drawn.
 pub(crate) fn greek<P: Painter>(p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: f32) -> usize {
-    let Some(c) = color::solid_color(mean(c), alpha * 0.4) else {
+    let (mean, share) = mean(n, c).unzip();
+    let Some(c) = color::solid_color(mean, alpha * share.unwrap_or(GLYPHS)) else {
         return 0;
     };
     p.set_paint(c.into());
