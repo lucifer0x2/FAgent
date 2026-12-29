@@ -160,6 +160,10 @@ impl Seen {
 /// Where a text node's glyphs, the line around them and its underlines are, with room for what those
 /// of most fonts have outside their line of text.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
+    if let Some(around) = crate::text_path::around(n) {
+        let reach = crate::text::reach(n);
+        return around.inflate(reach, reach);
+    }
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
     let lines = n.lines.iter().map(|l| {

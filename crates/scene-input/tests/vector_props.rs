@@ -179,7 +179,7 @@ fn path_data_is_refused_with_the_place_of_the_mistake() {
 /// Layout reads an entry by position too; a commit takes entries by name only.
 #[test]
 fn an_entry_is_an_object_with_known_keys() {
-    let shape = "An entry of path is an object {d, fill?, stroke?, fillRule?, opacity?}";
+    let shape = "An entry of path is an object {d, fill?, stroke?, fillRule?, opacity?, op?}";
     for entry in [json!(["M0 0h5", "evenodd"]), json!("M0 0h5"), json!(null)] {
         check(
             json!({"path":[{"d":"M0 0"}, entry]}),
@@ -195,12 +195,12 @@ fn an_entry_is_an_object_with_known_keys() {
     check(
         json!({"path":[{"d":"M0 0","transform":"scale(2)"}]}),
         "props.path[0].transform",
-        "Unsupported key 'transform'; an entry of path takes d, fill, stroke, fillRule and opacity",
+        "Unsupported key 'transform'; an entry of path takes d, fill, stroke, fillRule, opacity and op",
     );
     check(
         json!({"path":{"d":"M0 0"}}),
         "props.path",
-        "path takes SVG path data, or a list of 1 to 64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first",
+        "path takes SVG path data, or a list of 1 to 64 {d, fill?, stroke?, fillRule?, opacity?, op?}, bottom first",
     );
     // A path in the place of a key is not repeated as a whole.
     let long = format!("M0 0{}", "h1".repeat(400));
@@ -265,7 +265,7 @@ fn a_vector_takes_one_centered_stroke() {
         "A vector's stroke is centered on its path; use color, width, cap, join and dash",
     );
     let shape =
-        "A vector takes one stroke {color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}";
+        "A vector takes one stroke {color, width?, cap?, join?, miterLimit?, dash?, dashOffset?, taper?}";
     check(
         with(json!([{"color":"#000"}])),
         "props.stroke",
@@ -315,7 +315,7 @@ fn a_vector_takes_one_centered_stroke() {
     check(
         with(json!({"color":"#000","linecap":"round"})),
         "props.stroke.linecap",
-        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join, miterLimit, dash and dashOffset",
+        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join, miterLimit, dash, dashOffset and taper",
     );
     for limit in [json!(0.5), json!(101), json!("4")] {
         check(

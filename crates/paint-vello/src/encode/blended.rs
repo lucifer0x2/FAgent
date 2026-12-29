@@ -24,7 +24,7 @@ impl Encoder<'_> {
         let mode = blend::layer_mode(mode);
         if let Some(mode) = mode {
             self.stats.layers += 1;
-            p.push_blend_layer(mode, 1.0);
+            p.push_blend_layer_in(&self.around(area), mode, 1.0);
         }
         let held = self.cut(p, i, layered, |_| area);
         draw(self, p);

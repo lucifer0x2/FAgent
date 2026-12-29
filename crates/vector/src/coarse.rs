@@ -68,7 +68,7 @@ impl Coarse {
     }
 
     /// By Wang's formula, as in `lines`.
-    fn pieces(&self, segment: &PathSeg) -> f64 {
+    pub fn pieces(&self, segment: &PathSeg) -> f64 {
         let PathSeg::Line(_) = segment else {
             let c = segment.to_cubic();
             let bend = |a: Point, b: Point, c: Point| ((a - b) + (c - b)).hypot();

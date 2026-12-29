@@ -308,7 +308,31 @@ fn made_masks() -> Vec<(&'static str, Vec<Value>)> {
         tile,
     );
     tiles.1.push(tile);
+    // A disc without a star in it, a line that runs out, and words on an arc.
+    let joined = json!({"viewBox":[0,0,24,24],"fill":fade.clone(),"parts":[
+        {"d":"M12 1a11 11 0 1 0 0 22 11 11 0 1 0 0-22z"},
+        {"d":"M12 5l2 5h5l-4 4 1 6-4-3-4 3 1-6-4-4h5z","op":"subtract"},
+        {"d":"M2 10h20v4h-20z","op":"exclude"}]});
+    let taper = json!({"viewBox":[0,0,24,24],"fill":"none","parts":[{"d":"M2 20C8 0 14 24 22 4"}],
+        "stroke":{"color":"#ffe0a0","width":6,"cap":"round","taper":[1,0.1]}});
+    let mut words = text("mask", "frame", [20.0, 10.0], "Along it", 30.0);
+    words["fill"] = json!("#ffc864");
+    words["textPath"] = json!({"path":"M0 80Q60 0 120 80","offset":0,
+        "bounds":{"x":0,"y":0,"width":120,"height":80}});
     vec![
+        one(
+            "joined",
+            "vector",
+            [40.0, 15.0, 80.0, 80.0],
+            json!({"vector":joined}),
+        ),
+        one(
+            "taper",
+            "vector",
+            [30.0, 15.0, 90.0, 90.0],
+            json!({"vector":taper}),
+        ),
+        ("words", vec![words]),
         one(
             "noise",
             "rectangle",

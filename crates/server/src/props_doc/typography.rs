@@ -4,7 +4,7 @@ use super::key_table;
 pub(super) const URI: &str = "skill://fagent/type.md";
 pub(super) const NAME: &str = "FAgent looks and setting of text";
 /// The keys whose rows are here instead of in `props.md`.
-pub(super) const KEYS: &[&str] = &["fontFeatures", "fontVariations"];
+pub(super) const KEYS: &[&str] = &["fontFeatures", "fontVariations", "textPath"];
 
 pub(super) fn render() -> String {
     let mut out = String::from(LOOKS);
@@ -34,7 +34,13 @@ baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes r
 Numbers here take tokens; overrides change it key by key.\n\n\
 In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
 underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`. \
-Chromium exports only have a solid line (`TEXT_FEATURES_UNAVAILABLE`, `CANVAS_NOT_DRAWN`).\n";
+Chromium exports only have a solid line (`TEXT_FEATURES_UNAVAILABLE`, `CANVAS_NOT_DRAWN`).\n\n\
+## Text along a path\n\n\
+`{\"width\":200,\"height\":100,\"textAlign\":\"center\",\"textPath\":{\"path\":\"M0 100A100 100 0 0 1 200 100\"}}` \
+is one line, its baseline on the path; from left to right the letters stand above it. `start` 0..1 leaves that \
+share of the path free, `textAlign` places the text on the rest. Letters beyond the end are not drawn \
+(`TEXT_PATH_TOO_SHORT`). Not with line breaks, `maxLines`, `textOverflow` or `textDecoration`. In code: SVG \
+`<textPath>`; Chromium exports have it straight.\n";
 
 #[cfg(test)]
 mod tests {
@@ -49,6 +55,7 @@ mod tests {
             "FONT_AXIS_MISSING",
             "TEXT_FEATURES_UNAVAILABLE",
             "CANVAS_NOT_DRAWN",
+            "TEXT_PATH_TOO_SHORT",
         ];
         for code in codes {
             assert!(text.contains(code), "{code}");

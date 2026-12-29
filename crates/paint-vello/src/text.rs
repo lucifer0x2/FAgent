@@ -12,7 +12,8 @@ use crate::painter::{GlyphRun, Painter};
 use crate::prepared::Cached;
 use crate::resources::Font;
 use crate::shadow::{cast, Filled, How};
-use crate::{color, geometry};
+use crate::typeface::Setting;
+use crate::{color, geometry, text_path};
 use fagent_layout::{Paint, SceneNode, TextLine};
 use fagent_text::LineExtents;
 use std::sync::Arc;
@@ -230,7 +231,12 @@ fn plain<P: Painter>(
     let mut drawn = 0;
     for l in &n.lines {
         let origin = origin(n, l, placement);
-        if let Some(run) = font.run(&l.text, set) {
+        if n.text_path.is_some() {
+            if let Some((outlines, origin)) = line(n, l, font, set, placement, 0.0) {
+                p.fill_outlines(&outlines, camera, origin, size.scale);
+                drawn += outlines.len();
+            }
+        } else if let Some(run) = font.run(&l.text, set) {
             let line = GlyphRun {
                 font: &font.data,
                 size: n.font_size,
@@ -270,6 +276,38 @@ fn origin(n: &SceneNode, l: &TextLine, placement: Placement) -> (f64, f64) {
 /// Outlines and the origin of their line.
 type Line = (Arc<Outlines>, (f64, f64));
 
+/// The glyphs of line `l` of `n`, or lines `width` px wide along their outlines when that is not 0.
+fn line(
+    n: &SceneNode,
+    l: &TextLine,
+    font: &mut Font,
+    set: Setting,
+    placement: Placement,
+    width: f32,
+) -> Option<Line> {
+    let run = font.run(&l.text, set)?;
+    if let Some(bent) = text_path::bent(n, &l.text, &run, font, set, width) {
+        let corner = (n.bounds.x.into(), n.bounds.y.into());
+        return Some((bent.outlines, corner));
+    }
+    let outlines = match width > 0.0 {
+        true => font.stroked(&run, set, width)?,
+        false => font.outlines(&run, set).clone(),
+    };
+    Some((outlines, origin(n, l, placement)))
+}
+
+/// The glyphs of every line of `n` where the scene has them, and CSS px for one font unit.
+pub(crate) fn outlines(n: &SceneNode, font: &mut Font) -> (Vec<Line>, f64) {
+    let set = font.setting(n);
+    let Some(size) = font.size(set) else {
+        return (Vec::new(), 0.0);
+    };
+    let lines = n.lines.iter();
+    let lines = lines.filter_map(|l| line(n, l, font, set, Placement::SCENE, 0.0));
+    (lines.collect(), size.scale)
+}
+
 /// The glyphs of a text, and what the line around them covers.
 struct Glyphs {
     camera: Affine,
@@ -297,13 +335,12 @@ impl Glyphs {
         let width = line_width(n);
         let (mut fills, mut lines) = (Vec::new(), Vec::new());
         for l in &n.lines {
-            let Some(run) = font.run(&l.text, set) else {
+            let Some(fill) = line(n, l, font, set, placement, 0.0) else {
                 continue;
             };
-            let at = origin(n, l, placement);
-            fills.push((font.outlines(&run, set).clone(), at));
+            fills.push(fill);
             if width > 0.0 {
-                lines.push((font.stroked(&run, set, width)?, at));
+                lines.push(line(n, l, font, set, placement, width)?);
             }
         }
         Some(Self {
@@ -380,12 +417,13 @@ struct Shape {
 }
 
 impl cast::Cast for Shape {
-    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) {
+    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) -> usize {
         let glyphs = &mut self.glyphs;
         glyphs.camera = camera;
         glyphs.solid(p, &glyphs.fills, color);
         glyphs.solid(p, &glyphs.lines, color);
         decoration::fill(p, self.marks.iter().cloned());
+        0
     }
 
     fn overlaps(&self) -> bool {
@@ -443,6 +481,10 @@ pub(crate) fn reach(n: &SceneNode) -> f64 {
 pub(crate) fn extent(n: &SceneNode, font: &mut Font) -> Rect {
     let set = font.setting(n);
     let lines = n.lines.iter().filter_map(|l| {
+        let run = font.run(&l.text, set)?;
+        if let Some(bent) = text_path::bent(n, &l.text, &run, font, set, 0.0) {
+            return Some(bent.ink? + Vec2::new(n.bounds.x.into(), n.bounds.y.into()));
+        }
         let at = baseline(n, l);
         let ink = font.ink(&l.text, set);
         let rule = n.decoration.as_ref().map(|d| decoration::extent(d, l));
@@ -476,6 +518,12 @@ pub(crate) fn greek<P: Painter>(p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: 
         f64::from(n.bounds.y),
         f64::from(n.font_size),
     );
+    if let Some(path) = n.text_path.as_deref() {
+        if let Some(band) = text_path::band(n, path, 0.55 * size) {
+            p.fill_path(&band);
+        }
+        return n.lines.len();
+    }
     for l in &n.lines {
         let (x, baseline) = (bx + f64::from(l.x), by + f64::from(l.y));
         p.fill_rect(&Rect::new(

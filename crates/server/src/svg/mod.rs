@@ -16,6 +16,9 @@ mod markup;
 mod mask;
 #[cfg(test)]
 mod mask_tests;
+mod outline;
+#[cfg(test)]
+mod outline_tests;
 mod paint;
 mod shadow;
 mod stops;
@@ -34,11 +37,13 @@ use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
     Adjust, BlendMode, Effect, Fill, Flip, MaskKind, Paint, Repeat, SceneDecoration, SceneVector,
-    Tags, TextStroke,
+    Tags, TextPath, TextStroke,
 };
+use fagent_vector::Budget;
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
+pub(crate) use outline::tapers;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write};
@@ -92,6 +97,7 @@ struct Node {
     hidden: bool,
     vector: Option<SceneVector>,
     text_stroke: Option<TextStroke>,
+    text_path: Option<TextPath>,
 }
 
 impl Node {
@@ -213,6 +219,7 @@ pub fn scene_to_svg(
         picture,
         unit,
         reach: reach * unit,
+        budget: Budget::default(),
         has_text: false,
         depth: nodes.len(),
     };
@@ -243,6 +250,8 @@ struct Writer<'a> {
     unit: f64,
     /// How far from what it shows something may be and still be seen, for its filters.
     reach: f64,
+    /// For the outlines of strokes.
+    budget: Budget,
     has_text: bool,
     depth: usize,
 }

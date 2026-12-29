@@ -3,6 +3,7 @@
 //! text.
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
+use crate::text_path::Bent;
 use crate::typeface::{Setting, Shape};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -18,6 +19,8 @@ pub(crate) struct Run {
     pub(crate) ink: OnceLock<Option<Rect>>,
     /// See `Font::stroked`, by the bits of the width.
     stroked: Mutex<Vec<(u32, Arc<Outlines>)>>,
+    /// Along paths ([`crate::text_path`]), by the hash of what decides about them.
+    bent: Mutex<Vec<(u64, Bent)>>,
 }
 
 impl Run {
@@ -27,7 +30,24 @@ impl Run {
             outlines: OnceLock::new(),
             ink: OnceLock::new(),
             stroked: Mutex::default(),
+            bent: Mutex::default(),
         }
+    }
+
+    /// The line along the path that `key` stands for, which `bend` makes if it is not known.
+    pub(crate) fn bent(&self, key: u64, bend: impl FnOnce() -> Bent) -> Bent {
+        /// Paths of one text, or widths around it.
+        const MOST: usize = 8;
+        let mut lines = self.bent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, known)) = lines.iter().find(|(of, _)| *of == key) {
+            return known.clone();
+        }
+        if lines.len() == MOST {
+            lines.remove(0);
+        }
+        let new = bend();
+        lines.push((key, new.clone()));
+        new
     }
 
     /// With the outlines' places, which come later.

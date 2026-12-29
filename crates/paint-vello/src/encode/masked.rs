@@ -3,6 +3,7 @@ use super::Encoder;
 use crate::geometry;
 use crate::paint::Images;
 use crate::painter::Painter;
+use vello_common::kurbo::{BezPath, Rect, Shape as _};
 use vello_common::peniko::Compose;
 
 impl Encoder<'_> {
@@ -27,8 +28,10 @@ impl Encoder<'_> {
         self.cut_whole(p, i, |e, p| {
             let layer = !clips || alpha < 1.0;
             e.stats.layers += usize::from(layer) + usize::from(clips);
-            if layer {
-                p.push_opacity_layer(alpha);
+            match (clips, layer) {
+                (false, _) => e.bounded(p, i, alpha),
+                (_, true) => p.push_opacity_layer(alpha),
+                _ => {}
             }
             if clips {
                 let lookup = e.prepared.cached(i, &e.nodes[i]);
@@ -43,6 +46,19 @@ impl Encoder<'_> {
                 p.pop_layer();
             }
         });
+    }
+
+    /// Begins a layer for what is seen of node `i`, or through it, with `alpha`. What a mask takes away costs
+    /// as much as the layer around it is large, which is the whole picture for one without an end.
+    pub(super) fn bounded<P: Painter>(&self, p: &mut P, i: usize, alpha: f32) {
+        p.push_faint_clip_layer(&self.around(self.extent(i)), alpha);
+    }
+
+    /// The end of a layer with everything in it in `area`: beyond the pixels along the edge of that, which a
+    /// fill that is cut may go on for.
+    pub(super) fn around(&self, area: Rect) -> BezPath {
+        let more = 4.0 / self.device_scale;
+        area.inflate(more, more).to_path(0.1)
     }
 
     /// Leaves of the layer that is painted what `mask` covers.

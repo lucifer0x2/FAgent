@@ -138,7 +138,7 @@ in a list, `blendMode?`. A fill style may be any of them.
   `stroke`, under or over the glyphs, with masks.
 - **`dash`** (15): 2, 4, 6 or 8 lengths. Scene: `dash` stays the first pair, `dashes` has all. **`cap`** `butt` (default), `round`, `square`,
   inside the ring as dashes are now. The preview draws longer patterns, caps and offsets as a path.
-- **`miterLimit`**: vectors only. **`taper: [start, end]`** 0..1 (31): vectors only, width along the path as a polygon.
+- **`miterLimit`**: vectors only. **`taper: [start, end]`** 0..1 (31): vectors only, the shares of the width at both ends of each subpath, as a polygon; not with `dash`.
 - SVG still omits box strokes (`SVG_STROKE_NOT_EXPORTED`); text and vector strokes are drawn.
 
 ### Shadows (rows 1, 16)
@@ -203,9 +203,9 @@ The node kind, its paths, solid and gradient fills, one stroke with `cap`, `join
 - **`shadow`** without `spread` and `inset`, and **`effects`**, which follow the outline (P5, P2).
 - **`stroke.dash`** with more than one pair and **`stroke.miterLimit`** (P5), in view box units.
 - Its diagnostic is `VECTOR_NOT_DRAWN`; a vector's paint is never also a `CANVAS_NOT_DRAWN`.
-- **Booleans** (23): `op` on an entry of `path`: `union` (default), `subtract`, `intersect`, `exclude` with what the entries before it cover. Joined by layers, then painted with
+- **Booleans** (23): `op` on an entry of `path`: `union` (default), `subtract`, `intersect`, `exclude` with what the entries before it cover. One that is set makes all entries one shape. Joined by layers, then painted with
   the node's fill. No stroke on the result (rejected). SVG: `<mask>`.
-- **`textPath`** (30) on text: `{path, viewBox?, start?}`. One line, glyphs placed along the arc length and turned; needs a fixed box. SVG `<textPath>`.
+- **`textPath`** (30) on text: `{path, viewBox?, start?}`. One line, glyphs placed along the arc length and turned; needs a fixed box. Without `viewBox` the path is in px of the box; `start` is a share of its length, `textAlign` places the text on the rest. SVG `<textPath>`.
 
 ### Text (rows 8, 14)
 
@@ -680,3 +680,41 @@ glass on a box; as value, token (lengths and plain numbers), state, override and
   `props.md` 8,813 of 9,000, `instances.md` 3,963 of 4,000, `tools/list` as before.
 - **With glass and growing blurs** (P11): a pane turned by a quarter or a half or mirrored has the pixels of the upright one over the ground turned back, to 1/255, over the edges of
   the frame too; a tilted one at a corner of the frame has no hole. The light of a glass turns with it, as shadows do. A `repeat` refuses glass.
+
+### P9 After vectors (rows 23, 30, 31; 2026-12-29)
+
+`"path":[{"d":"M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z"},{"d":"M8 8h8v8H8z","op":"subtract"}]` and `"stroke":{"color":"#111","width":3,"taper":[1,0]}` on vectors,
+`"textPath":{"path":"M0 100A100 100 0 0 1 200 100"}` on texts. As value, in components, the taper also in states, entries and overrides.
+
+- **Joined shapes.** `fagent_vector::join::steps` finds what a fill rule covers as well: a hole in a convex outline, shapes beside or in each other, even-odd
+  shapes that exclude, outlines that run the same way. That is one outline like any other, on the board and in SVG files, and needs no layer; nor do shapes that only add up
+  under a fill that hides what is below. Every other shape is `paint-vello/src/vector/boolean.rs`: a layer that ends around the shape, one more for each run of the other
+  operations, one for a paint. **`SrcIn` and `DestOut` cost as much as the layer around them is large**: 200 such icons on a 4K sheet took `vello_cpu`
+  1.5 s in a layer as large as the sheet, and take 17 ms in one with a clip (`Painter::push_faint_clip_layer`).
+- **Tapers** are one polygon for each subpath (`crates/vector/src/taper.rs`) from the lines that coarse strokes use, within the same budgets. With the same share at both ends
+  it is a stroke of that width.
+- **Text along a path** is turned outlines (`paint-vello/src/text_path.rs`), kept with the shaped line, so paints, outlines, shadows, clips and plans take it as any
+  text. Its baseline is never rounded, at no scale. Layout finds where the line begins and the bounds of the path, for all renderers.
+- **Decided.** An entry of a joined shape has no paint, the vector and its states no stroke; the first entry has no operation but `union`. `taper` is the width at the
+  ends, not how far they thin out; `[0,0]` is refused, `[1,1]` is even. A `textPath` has at most 2 KiB, because reads show it whole, and no underline. It stays with the master of a component.
+- **Left the contract.** The preview gets the outlines of tapers from the server (`outlines` of `/jobs/:id/pictures`) instead of a second implementation. `exclude` is
+  `mix-blend-mode: difference` in the `<mask>`: masks alone would be drawn twice for each one before.
+- **Accuracy.** Every operation against the coverage of its shapes, found by looking at 144 places of every pixel: at most 17/255, on few pixels over 10, which is how far Vello's outlines of
+  curves are off anyway. `vello_cpu` and `vello_gpu` within 1 ‰, WebGPU and WebGL2 in Chromium alike to the bit. On a straight path a text is the same as without one within 2/255. 6,000 random designs with all of it,
+  half of them with every other look, `direct` against layered: at most 5/255. PNG, SVG file and preview (`web/tests/after-vectors-smoke.mjs`, 43 cells): at most 1.0 % of
+  a vector's pixels over 16/255, texts up to 4.0, as on a line.
+- **Speed** (M3 Pro). `pan_bench --sheet hole|joined|taper|curve|cards --zoom 1`, 200 nodes of 88 px on every sheet, 4K, the better of two rounds in turns, others at work on the machine
+  (load 9 to 20): a whole redraw while pinching at 100 % takes 3.1 ms (p95 4.9) for shapes that a fill rule makes, 4.3 (7.4) for those in layers, 3.5 (5.3) for tapers, 3.1 (4.8) for words on an arc;
+  200 cards 4.0 (6.0). 200 equal ones share one outline.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,588,774 B, + 29.6 KB; raw 7,067,171 → 7,219,036 B. Scene module 773,939 → 778,742 B. `shape.md` 1,268 → 2,149 B of 4,000,
+  `type.md` 1,949 → 2,616 of 3,000, `props.md` 8,785 → 8,809 of 9,000, `capabilities` 5,458 of 7,000, workflow 86,204 of 87,048.
+- **Limits.** An image as the fill of a text ends at the box in SVG files and in the preview, while on the board its edge goes on, which shows more often along a path. SVG files have no
+  shadows of texts, as before. Where two edges lie on one another, layers leave a faint line.
+- **Without the new keys** 2,870 random designs of the other packages have the same scene bytes, counts and pixels as before.
+
+### All packages together (2026-12-29)
+
+- **Layers end where their contents do.** On `vello_cpu` a layer that a mask or a blend mode works on costs as much as the picture is large, unless it has an end. An export of 200 cards of 170 × 190 px at 3840 × 2160 took, before
+  and after they have one (`Encoder::around`), with a `mask` 1,592 and 29 ms, behind a sibling 1,397 and 22, with `multiply` 347 and 29, `hue` 824 and 57, a shadow that blends 494 and 112; plain cards take 17.
+- **Checked.** Joined shapes, tapers and words on a path as masks by alpha and by luminance, over patterns, meshes and textures: as content × mask computed apart. The same, glass and growing blurs, turned by a quarter, a half and
+  mirrored, in the middle and over two edges of the frame: at most 6/255 from the upright picture. 574 random designs with every look of all packages at once, `direct` against layered.

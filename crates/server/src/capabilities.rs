@@ -103,7 +103,8 @@ fn facts(key: &str) -> Value {
         "cornerSmoothing" => ("diagnostic", "supported", "supported"),
         // Chromium-backend PNGs measure and draw without them, with TEXT_FEATURES_UNAVAILABLE.
         "fontFeatures" | "fontVariations" => ("diagnostic", "supported", "supported"),
-        "blendMode" | "mask" | "isMask" | "adjust" | "rotate" | "flip" | "repeat" => {
+        // Chromium-backend PNGs draw a text on a path straight, with CANVAS_NOT_DRAWN.
+        "blendMode" | "mask" | "isMask" | "adjust" | "rotate" | "flip" | "repeat" | "textPath" => {
             ("diagnostic", "supported", "supported")
         }
         "visible" | "styleId" | "x" | "y" | "width" | "height" | "minWidth" | "maxWidth"

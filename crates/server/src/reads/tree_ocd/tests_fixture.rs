@@ -246,6 +246,12 @@ fn screen(image: &str) -> Vec<Value> {
             json!({"text":"24","styleId":"body","fontWeight":700,"maxLines":1,"textOverflow":"ellipsis","width":80,"height":20,"minWidth":10}),
         ),
         node(
+            "motto",
+            "text",
+            "header",
+            json!({"text":"Round","styleId":"body","width":80,"height":40,"textAlign":"center","textPath":{"path":"M0 40Q40 0 80 40","start":0.1}}),
+        ),
+        node(
             "panel",
             "frame",
             "main",

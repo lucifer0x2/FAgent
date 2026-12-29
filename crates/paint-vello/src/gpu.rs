@@ -64,6 +64,9 @@ impl Painter for GpuPainter<'_> {
     fn push_clip_layer(&mut self, path: &BezPath) {
         self.scene.push_clip_layer(path);
     }
+    fn push_faint_clip_layer(&mut self, path: &BezPath, opacity: f32) {
+        Painter::push_faint_clip_layer(self.scene, path, opacity);
+    }
     fn push_clip_path(&mut self, path: &BezPath) {
         self.scene.push_clip_path(path);
     }
@@ -75,6 +78,9 @@ impl Painter for GpuPainter<'_> {
     }
     fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
         Painter::push_blend_layer(self.scene, blend, opacity);
+    }
+    fn push_blend_layer_in(&mut self, path: &BezPath, blend: BlendMode, opacity: f32) {
+        Painter::push_blend_layer_in(self.scene, path, blend, opacity);
     }
     fn push_filter_layer(&mut self, filter: Filter) {
         self.scene.push_filter_layer(filter);

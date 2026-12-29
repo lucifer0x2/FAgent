@@ -350,7 +350,7 @@ know (Task 65: images, conic and diamond gradients, handles, turned radials, noi
 `transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`. The same goes
 for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color. A text
 with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
-a solid line in the color of the text. The scene module built for it finds no `gaps` (`skipInk`): that needs
+a solid line in the color of the text; one along a path (`textPath`) it draws straight. The scene module built for it finds no `gaps` (`skipInk`): that needs
 outlines, 78 KB of WASM (brotli) that only the engine has.
 Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`. Turned nodes (`rotate`, `flip`) it draws
 upright and repeated ones once, and `web/src/canvasHitTest.ts` finds them there.
@@ -1534,7 +1534,9 @@ its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` ca
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
 an image is placed in the node's box (`vectorServer.ts`). A `shadow` is an SVG filter (`shadowFilter.ts`,
 as for texts) over black copies of the paths, `.oc-cast` under them, which are there only when some
-state has one. The fills of a box are CSS backgrounds
+state has one. Entries with an `op` are one box with the vector's fills, seen through a `<mask>` that they are drawn into
+(`joined.ts`). A stroke that tapers is its outline, which comes from the server with the pictures below: one path for
+each that some state has. The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
 (`gradientPicture.ts`). Noise, patterns and
 meshes are pictures from the server (`GET /jobs/:jobId/pictures`, `made.ts`), which only a scene with one of them asks for;
@@ -1548,7 +1550,7 @@ mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolati
 dashes, a cap or an offset, is a path in an SVG over the box, one per stroke that some state has
 (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
-the shadows (`textLook.ts`). A text in one color has none of it. Features and axes are CSS of the `<svg>`; underlines are rects and paths
+the shadows (`textLook.ts`). A text in one color has none of it. A text along a path is a `<textPath>` (`textPath.ts`). Features and axes are CSS of the `<svg>`; underlines are rects and paths
 as the engine draws them (`decoration.ts`), because `text-decoration` takes the color of an SVG text and skips
 ink unasked. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or

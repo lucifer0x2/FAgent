@@ -44,6 +44,9 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
                 y + 2.0 * pad,
             ));
         }
+        if let Some(around) = crate::text_path::around(n) {
+            r = r.union(around.inflate(pad, pad));
+        }
         r = crate::decoration::area(n).map_or(r, |area| r.union(area));
         let reach = crate::text::reach(n);
         r = r.inflate(reach, reach);

@@ -62,3 +62,35 @@ fn hostile_settings_are_refused() {
         assert!(check(look.clone()).is_err(), "{look}");
     }
 }
+
+#[test]
+fn a_text_along_a_path_is_one_line_on_a_sound_path() {
+    let bounds = json!({"x":0,"y":20,"width":80,"height":0});
+    let path = json!({"path":"M0 20h80","offset":-4,"bounds":bounds});
+    let with = |key: &str, value: Value| {
+        let mut path = path.clone();
+        path[key] = value;
+        json!({ "textPath": path })
+    };
+    let line = json!({"text":"gypsy","x":0,"y":18,"width":44});
+    let view = with("viewBox", json!([0, 0, 24, 24]));
+    for look in [
+        json!({"textPath":path}),
+        json!({"textPath":path,"lines":[]}),
+        view,
+    ] {
+        assert_eq!(check(look.clone()), Ok(()), "{look}");
+    }
+    for look in [
+        with("path", json!("20 20")),
+        with("path", json!("M0 0")),
+        with("offset", json!(1e39)),
+        with("viewBox", json!([0, 0, 0, 24])),
+        with("bounds", json!({"x":0,"y":20,"width":-1,"height":0})),
+        json!({"textPath":path,"lines":[line, line]}),
+        json!({"textPath":path,"decoration":{"line":"underline","offset":1,"thickness":1}}),
+        json!({"textPath":path,"kind":"rectangle"}),
+    ] {
+        assert!(check(look.clone()).is_err(), "{look}");
+    }
+}

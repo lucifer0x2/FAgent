@@ -68,14 +68,17 @@ impl Encoder<'_> {
         let Some(blend) = group.blend else {
             // The clips around it cut it as one.
             self.cut_whole(p, i, |e, p| {
-                p.push_opacity_layer(group.opacity);
+                match e.nodes[i].mask {
+                    Some(_) => e.bounded(p, i, group.opacity),
+                    None => p.push_opacity_layer(group.opacity),
+                }
                 e.seen_through(p, i, c, depth);
                 p.pop_layer();
             });
             return;
         };
         // A layer around this one would leave it nothing to blend with: they are in it.
-        p.push_blend_layer(blend, group.opacity);
+        p.push_blend_layer_in(&self.around(self.extent(i)), blend, group.opacity);
         let kids = &self.prepared.children[i];
         let is_one = self.nodes[i].mask.is_some() || self.prepared.turns.is_one(i);
         if kids.is_empty() && !is_one && !overlaps(self.nodes, self.prepared, i, c) {
@@ -128,6 +131,8 @@ fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Cached<'_>) -
         + n.shadow.len()
         + usize::from(n.backdrop().is_some())
         + usize::from(n.text_stroke.is_some())
+        // Letters meet where a path turns under them.
+        + usize::from(n.text_path.is_some())
         + n.cast_shadows().len()
         + prepared.turns.places(i).map_or(0, <[_]>::len);
     units >= 2

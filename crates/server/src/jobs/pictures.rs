@@ -12,8 +12,9 @@ use fagent_paint_vello::export::{pictures, Embedded};
 use serde_json::{json, Value};
 use std::time::Instant;
 
-/// `{paints:[{paint, uri, area}], nodes:[{nodeId, uri, area}]}` of render job `id`; `area` is x, y, width
-/// and height in px, as [`Embedded::area`].
+/// `{paints:[{paint, uri, area}], nodes:[{nodeId, uri, area}], outlines:[{nodeId, parts:[d]}]}` of render
+/// job `id`; `area` is x, y, width and height in px, as [`Embedded::area`], and `d` the outline of a
+/// stroke that tapers, by the parts of its vector.
 pub(crate) async fn of_job(state: &AppState, id: &str) -> Result<Value> {
     let job = state.jobs.get(id).await?;
     let scene = job.get("scene").filter(|scene| scene.is_object());
@@ -63,9 +64,16 @@ pub(crate) async fn of_job(state: &AppState, id: &str) -> Result<Value> {
         };
         let paints = made.paints.iter();
         let nodes = made.nodes.iter();
+        let mut budget = fagent_vector::Budget::default();
+        let outlines = scene.nodes.iter().filter_map(|n| {
+            let parts = crate::svg::tapers(n.vector.as_deref()?, &mut budget)?;
+            Some(json!({"nodeId":n.id,"parts":parts}))
+        });
+        let outlines: Vec<_> = outlines.collect();
         Ok(json!({
             "paints":paints.map(|(paint, p)| with("paint", json!(paint), p)).collect::<Vec<_>>(),
             "nodes":nodes.map(|(id, p)| with("nodeId", json!(id), p)).collect::<Vec<_>>(),
+            "outlines":outlines,
         }))
     })
     .await

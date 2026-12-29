@@ -753,7 +753,8 @@ is unchanged. The picture never touches the commit, which is done before it is s
 
 - Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, a
   glyph, feature, axis or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
-  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), and the vectors that a `chromium` server
+  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), a text longer than its `textPath`
+  (`TEXT_PATH_TOO_SHORT`), and the vectors that a `chromium` server
   leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them), and the fills it leaves out
   of boxes (`CANVAS_NOT_DRAWN`, likewise). Info items (small ink overhang, an authored
   `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.

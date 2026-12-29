@@ -27,6 +27,8 @@ const CANVAS: &[(&str, &str)] = &[
     ("decoration/style", "textDecoration"),
     ("decoration/color", "textDecoration"),
     ("lines/gaps", "textDecoration"),
+    // It draws the line straight.
+    ("textPath", "textPath"),
     ("blendMode", "blendMode"),
     // One of a paint is in `extraFills`.
     ("adjust", "adjust"),

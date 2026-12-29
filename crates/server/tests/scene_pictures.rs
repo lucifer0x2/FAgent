@@ -76,6 +76,17 @@ async fn a_scene_has_the_pictures_that_a_browser_cannot_make() {
                 json!({"fill":"#ffffff","effects":[{"type":"blur","radius":2}]})
             )
         ),
+        create(
+            "line",
+            "vector",
+            Some("frame"),
+            at(
+                150,
+                json!({"path":[{"d":"M2 12h20"},{"d":"M2 20h20","stroke":{"taper":[1, 1]}}],
+                    "stroke":{"color":"#111111","width":4,"cap":"butt","taper":[1, 0.5]},
+                    "states":{"hover":{"stroke":{"width":2}}}})
+            )
+        ),
     ]);
     assert_eq!(s.batch(&p, 0, "design", ops).await["committedRevision"], 1);
     let pictures = |state: &'static str| {
@@ -135,8 +146,12 @@ async fn a_scene_has_the_pictures_that_a_browser_cannot_make() {
         [0, 0, 255, 255],
         "white is the lighter one"
     );
+    // The outline of a stroke that tapers, for each part.
+    let line = |d: &str| json!([{"nodeId":"line","parts":[d, null]}]);
+    assert_eq!(found["outlines"], line("M2 14L22 13L22 11L2 10Z"));
 
     let (_, found) = pictures("hover").await;
+    assert_eq!(found["outlines"], line("M2 13L22 12.5L22 11.5L2 11Z"));
     let kinds: Vec<_> = found["paints"]
         .as_array()
         .unwrap()

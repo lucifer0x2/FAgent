@@ -48,6 +48,12 @@ pub trait Painter {
         invert: bool,
     );
     fn push_clip_layer(&mut self, path: &BezPath);
+    /// [`Painter::push_clip_layer`] whose contents are put there at `opacity`. A mode that takes something
+    /// away, as in [`Painter::push_blend_layer`], costs as much as the layer around it is large: this ends
+    /// it.
+    fn push_faint_clip_layer(&mut self, path: &BezPath, _opacity: f32) {
+        self.push_clip_layer(path);
+    }
     /// Cuts everything drawn until the matching `pop_clip` by `path`, each part on its own:
     /// no layer, so parts that overlap blend at the edge. Not around layers.
     fn push_clip_path(&mut self, path: &BezPath) {
@@ -61,6 +67,11 @@ pub trait Painter {
     /// what the layer around it has so far. A mode that takes something away from what is there,
     /// such as `Compose::DestIn`, needs a layer around it that ends where it does.
     fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32);
+    /// [`Painter::push_blend_layer`] with everything in it inside of `path`. It costs as much as that is large,
+    /// and without an end as much as the whole picture.
+    fn push_blend_layer_in(&mut self, _path: &BezPath, blend: BlendMode, opacity: f32) {
+        self.push_blend_layer(blend, opacity);
+    }
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
     /// [`Painter::push_filter_layer`] whose result is put there at `opacity`.
@@ -155,6 +166,9 @@ macro_rules! vello_painter {
             fn push_clip_layer(&mut self, path: &BezPath) {
                 <$ty>::push_clip_layer(self, path);
             }
+            fn push_faint_clip_layer(&mut self, path: &BezPath, opacity: f32) {
+                <$ty>::push_layer(self, Some(path), None, Some(opacity), None, None);
+            }
             fn push_clip_path(&mut self, path: &BezPath) {
                 <$ty>::push_clip_path(self, path);
             }
@@ -166,6 +180,9 @@ macro_rules! vello_painter {
             }
             fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
                 <$ty>::push_layer(self, None, Some(blend), Some(opacity), None, None);
+            }
+            fn push_blend_layer_in(&mut self, path: &BezPath, blend: BlendMode, opacity: f32) {
+                <$ty>::push_layer(self, Some(path), Some(blend), Some(opacity), None, None);
             }
             fn push_filter_layer(&mut self, filter: Filter) {
                 <$ty>::push_filter_layer(self, filter);

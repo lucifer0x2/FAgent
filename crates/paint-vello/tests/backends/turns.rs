@@ -243,7 +243,7 @@ fn a_bar_in_a_turned_card_shows_what_is_behind_the_card() {
 /// A pane that was turned by a quarter, or mirrored, over a ground looks like the upright one over the ground
 /// turned back: the places of the boxes are worked out here, and pixels only change places.
 #[test]
-fn glass_and_growing_blurs_turn_with_their_box() {
+fn glass_growing_blurs_and_paths_turn_with_their_box() {
     const SIDE: f64 = 160.0;
     let ground = [
         ([0.0, 0.0, 160.0, 70.0], "#1d3f8f"),
@@ -292,7 +292,47 @@ fn glass_and_growing_blurs_turn_with_their_box() {
             json!({"type":"backdrop-blur","radius":[10,0],"angle":90}),
         ),
         ("layer", json!({"type":"blur","radius":[0,8],"angle":180})),
+        ("joined", json!(null)),
+        ("taper", json!(null)),
+        ("words", json!(null)),
     ];
+    // What is no box: a joined shape in two paints, a stroke that runs out, and words on an arc.
+    let drawn = |effect: &str, bounds: [f64; 4], look: Value| {
+        let fade = json!({"type":"linear","angle":60,"stops":[[0,"#d62456"],[1,"#ffcc0080"]]});
+        let vector = |vector: Value| {
+            let look = look.as_object().unwrap().clone();
+            let mut n = node(
+                "pane",
+                Some("frame"),
+                "vector",
+                bounds,
+                json!({ "vector": vector }),
+            );
+            n.as_object_mut().unwrap().extend(look);
+            n
+        };
+        match effect {
+            "joined" => vector(
+                json!({"viewBox":[0,0,24,16],"fill":fade,"shadow":[{"y":0,"blur":6,"color":"#000"}],
+                "parts":[{"d":"M2 2h14v12h-14z"},{"d":"M8 5l12 2-9 8z","op":"exclude"},{"d":"M4 4h3v3h-3z","op":"subtract"}]}),
+            ),
+            "taper" => vector(
+                json!({"viewBox":[0,0,24,16],"fill":"none","parts":[{"d":"M2 14C8 0 14 16 22 2"}],
+                "stroke":{"color":fade,"width":4,"cap":"square","taper":[0,1]}}),
+            ),
+            _ => {
+                let mut n =
+                    crate::blur::text("pane", "frame", [bounds[0], bounds[1]], "Round it", 22.0);
+                n["bounds"] =
+                    json!({"x":bounds[0],"y":bounds[1],"width":bounds[2],"height":bounds[3]});
+                n["textPath"] = json!({"path":"M0 60Q50 0 100 60","offset":4,
+                    "bounds":{"x":0,"y":0,"width":100,"height":60}});
+                let look = look.as_object().unwrap().clone();
+                n.as_object_mut().unwrap().extend(look);
+                n
+            }
+        }
+    };
     let square = |look: Value| {
         let mut all = frame(look);
         all["bounds"] = json!({"x":0,"y":0,"width":SIDE,"height":SIDE});
@@ -320,8 +360,16 @@ fn glass_and_growing_blurs_turn_with_their_box() {
                 } else {
                     "#ffffff20"
                 };
-                let look = json!({"fill":fill,"radius":[20,8,20,0],"effects":[look]});
-                let upright = boxed("pane", "frame", bounds, look.clone());
+                let is_box = !look.is_null();
+                let look = match is_box {
+                    true => json!({"fill":fill,"radius":[20,8,20,0],"effects":[look]}),
+                    false => json!({}),
+                };
+                let pane = |bounds: [f64; 4], look: Value| match is_box {
+                    true => boxed("pane", "frame", bounds, look),
+                    false => drawn(effect, bounds, look),
+                };
+                let upright = pane(bounds, look.clone());
                 let name = format!("upright-{effect}-{i}-{zoom}");
                 let upright = draw(&name, &|bounds| bounds, upright, zoom);
                 for (way, turn, seen, from) in &ways {
@@ -338,7 +386,7 @@ fn glass_and_growing_blurs_turn_with_their_box() {
                     let turn = turn.as_object().unwrap().clone();
                     look.as_object_mut().unwrap().extend(turn);
                     let name = format!("{way}-{effect}-{i}-{zoom}");
-                    let turned = draw(&name, seen, boxed("pane", "frame", own, look), zoom);
+                    let turned = draw(&name, seen, pane(own, look), zoom);
                     let side = turned.width as usize;
                     let mut most = 0;
                     for (k, pixel) in turned.rgba.as_chunks::<4>().0.iter().enumerate() {

@@ -105,10 +105,15 @@ export function textDeclarations(
 }
 
 /** Everything the glyphs, the line around them and their shadows may cover, in px of the box. */
-function around({ bounds, lines, fontSize }: SceneNode, more: number) {
+function around({ bounds, lines, fontSize, textPath }: SceneNode, more: number) {
   const pad = fontSize + more;
   const xs = lines.flatMap((line) => [line.x - pad, line.x + line.width + pad]);
   const ys = lines.flatMap((line) => [line.y - fontSize - pad, line.y + pad]);
+  if (textPath) {
+    const { x, y, width, height } = textPath.bounds;
+    xs.push(x - fontSize - pad, x + width + fontSize + pad);
+    ys.push(y - fontSize - pad, y + height + fontSize + pad);
+  }
   const [x, y] = [Math.min(0, ...xs), Math.min(0, ...ys)];
   const width = Math.max(bounds.width, ...xs) - x;
   return { x, y, width, height: Math.max(bounds.height, ...ys) - y };

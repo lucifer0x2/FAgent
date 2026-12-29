@@ -4,6 +4,7 @@
  * one, never parsed from a string, so path data cannot add markup.
  */
 import type { Bounds, SceneNode, SceneVector } from "../../../renderer/types.ts";
+import { isJoined, paintedParts, shapeMarkup } from "./joined.ts";
 import { applyDeclarations } from "./paintStyle.ts";
 import type { FindImage } from "./fillStyle.ts";
 import { filterMarkup, shadowReach, type ShadowFilter, type ShadowLayers } from "./shadowFilter.ts";
@@ -26,6 +27,21 @@ export function draw({ tag, attributes, children = [] }: Markup): SVGElement {
   const created = element(tag, attributes);
   created.append(...children.map(draw));
   return created;
+}
+
+/** Vectors with a shape so far: their masks need names of their own. */
+let shapes = 0;
+
+/** The node's box in the units of the view box, and as much again on every side. */
+function areaAround([left, top, across, down]: SceneVector["viewBox"], { width, height }: Bounds) {
+  const unit = 1 / Math.min(width / across, height / down);
+  const [w, h] = Number.isFinite(unit) ? [width * unit, height * unit] : [across, down];
+  return {
+    x: left + (across - w) / 2 - w,
+    y: top + (down - h) / 2 - h,
+    width: 3 * w,
+    height: 3 * h,
+  };
 }
 
 /** Filters in the units of the view box, over the node's box and as much again on every side. */
@@ -59,8 +75,8 @@ export function appendVector(
   node: SceneNode,
   servers: FillServer[],
   image: FindImage,
-  { extra, casts }: { extra?: number; casts?: ShadowLayers } = {},
-): { paint: SVGSVGElement; unfilled: SVGPathElement[] } | undefined {
+  { extra = 0, casts }: { extra?: number; casts?: ShadowLayers } = {},
+): { paint: SVGSVGElement; unfilled: SVGElement[] } | undefined {
   const { vector, bounds } = node;
   if (!vector) return;
   const svg = element("svg", {
@@ -70,30 +86,43 @@ export function appendVector(
     viewBox: vector.viewBox.join(" "),
     preserveAspectRatio: "xMidYMid meet",
   });
-  const paint = vectorDeclarations(vector, servers, extra, casts);
+  const tapers = image.made?.tapers(node);
+  const paint = vectorDeclarations(vector, servers, extra, casts, tapers);
   applyDeclarations(svg, paint.svg);
   for (const server of servers) {
     const markup = serverMarkup(server, bounds, vector.viewBox, image);
     if (markup) svg.append(draw(markup));
   }
   if (casts) svg.append(...shadowMarkup(vector.viewBox, bounds, casts.filters).map(draw));
+  const parts = paintedParts(vector);
+  let shape: ReturnType<typeof shapeMarkup> | undefined;
+  const area = areaAround(vector.viewBox, bounds);
+  if (isJoined(vector)) {
+    shape = shapeMarkup(vector, area, `oc-shape-${++shapes}`);
+    svg.append(...shape.masks.map(draw));
+  }
+  const outline = (name: string, d: string): SVGElement =>
+    shape
+      ? element("rect", { class: name, ...area, mask: shape.url })
+      : element("path", { class: name, d });
   paint.casts.forEach((shadow, n) => {
     const cast = element("g", { class: `oc-cast oc-cast-${n}` });
     applyDeclarations(cast, shadow);
-    vector.parts.forEach((part, k) => {
-      const copy = element("path", { class: `oc-copy-${k}`, d: part.d });
+    [...parts.map((part) => part.d), ...(tapers?.all.flat() ?? [])].forEach((d, k) => {
+      const copy = outline(`oc-copy-${k}`, d);
       applyDeclarations(copy, paint.copies[k]);
       cast.append(copy);
     });
     svg.append(cast);
   });
-  const unfilled: SVGPathElement[] = [];
-  vector.parts.forEach((part, k) => {
-    const path = element("path", { class: `oc-part-${k}`, d: part.d });
+  const unfilled: SVGElement[] = [];
+  parts.forEach((part, k) => {
+    const path = outline(`oc-part-${k}`, part.d);
     applyDeclarations(path, paint.parts[k]);
     svg.append(path);
     paint.over[k].forEach((over, n) => {
-      const copy = element("path", { class: `oc-part-${k}-${n}`, d: part.d });
+      // The fills and the stroke, then the outlines of that.
+      const copy = outline(`oc-part-${k}-${n}`, tapers?.all[k]?.[n - extra - 1] ?? part.d);
       applyDeclarations(copy, over);
       svg.append(copy);
     });

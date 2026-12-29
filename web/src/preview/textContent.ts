@@ -8,7 +8,10 @@ import { glyphsId, shadowClass, textDeclarations, textMarkup, type TextLook } fr
 import { draw } from "./vectorContent";
 import type { FillServer } from "./vectorPaint";
 import { serverMarkup } from "./vectorServer";
+import { textPathMarkup } from "./textPath";
 const SVG = "http://www.w3.org/2000/svg";
+/** Texts on a path so far: each path needs a name of its own. */
+let ways = 0;
 
 /** What a text with more than one color needs (`textLook.ts`). */
 export interface Dress {
@@ -39,11 +42,19 @@ export function appendText(
   apply(svg, settings(node));
   const [glyphs, rules] = dress ? dressed(svg, node, dress) : [svg, svg];
   const marks = node.decoration?.color ? ownMarks(svg, node, dress) : rules;
+  const way = textPathMarkup(node, `oc-way-${++ways}`);
+  if (way) svg.prepend(draw(way.defs));
   for (const line of node.lines) {
     const text = document.createElementNS(SVG, "text");
-    text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
     text.setAttribute("xml:space", "preserve");
-    text.textContent = line.text;
+    if (way) {
+      const along = draw({ tag: "textPath", attributes: way.attributes });
+      along.textContent = line.text;
+      text.append(along);
+    } else {
+      text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
+      text.textContent = line.text;
+    }
     glyphs.append(text);
     marks.append(...decorationMarkup(node, line).map(draw));
   }

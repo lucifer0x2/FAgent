@@ -65,7 +65,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId` and `preview`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` or `preview` (MCP only) in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
-- `GET /jobs/:jobId/pictures` → `{paints:[{paint,uri,area}],nodes:[{nodeId,uri,area}]}`: what of the scene the HTML preview cannot make itself, drawn when it is asked for. `paint` is a noise, pattern or mesh as the scene has it, without its `blendMode`; `nodes` are those with a `halftone` or a `dither`. `uri` is a PNG as a data URI at 2 pixels per px, `area` `[x,y,width,height]` in px: of a tile from the corner of the box, `[0,0,1,1]` for a mesh, in the scene for a node. `IMAGE_NOT_READY` while the job has no scene.
+- `GET /jobs/:jobId/pictures` → `{paints:[{paint,uri,area}],nodes:[{nodeId,uri,area}],outlines:[{nodeId,parts}]}`: what of the scene the HTML preview cannot make itself, drawn when it is asked for. `paint` is a noise, pattern or mesh as the scene has it, without its `blendMode`; `nodes` are those with a `halftone` or a `dither`. `uri` is a PNG as a data URI at 2 pixels per px, `area` `[x,y,width,height]` in px: of a tile from the corner of the box, `[0,0,1,1]` for a mesh, in the scene for a node. `outlines` are those of the strokes of vectors with a `taper`: path data in view box units, or null, for each part. `IMAGE_NOT_READY` while the job has no scene.
 - `GET /jobs/:jobId/files/:index` → one file of a ready export job (`export_nodes`) with its MIME type and an attachment `Content-Disposition`; `FILE_NOT_FOUND` 404 for a wrong index or a render job, `IMAGE_NOT_READY` 409 while pending/failed.
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
@@ -251,11 +251,11 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 
 | Key | Value | Default |
 | --- | --- | --- |
-| `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?}`, bottom first | |
+| `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?, op?}`, bottom first | |
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
 | `fill` | As on boxes (gradients and images are placed in the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
-| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}`, centered on the path, lengths in view box units; `color` a solid or a paint over the node's box; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
+| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?, taper?}`, centered on the path, lengths in view box units; `color` a solid or a paint over the node's box; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
 | `shadow` | 0..4 layers `{x?, y?, blur?, color, blendMode?}` in px, no `spread`, `inset` or `showBehind` (Task 65) | none |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
@@ -274,6 +274,19 @@ A `shadow` is cast by all that the vector paints, fills and strokes as one shape
 color, however much they let through; it shows under them too. In a scene it is `vector.shadow`, never the
 `shadow` of a box, and `vector.stroke` has the paint in `color`. SVG files draw both, a shadow as a
 `<filter>` over a black copy of the paths.
+
+**`op`** (Task 65) on an entry makes all entries one shape: each is put together with what those before it
+cover, `union` (what an entry without it does), `subtract`, `intersect` or `exclude`, by its own `fillRule`. The
+vector's `fill`, any paint or a list, paints the shape, and its `shadow` follows it. The first entry takes only
+`union`. No entry has a `fill`, `stroke` or `opacity` then, and neither the vector nor a state of it a
+`stroke`: nothing here has the outline of the result, so the outline to stroke is a path without `op`. Where a
+fill rule covers the same, as for a hole in a disc, an SVG file has one path, else a `<mask>`; one with
+`exclude` uses `mix-blend-mode`. Where edges of two shapes lie on one another, antialiasing can leave a faint line.
+
+**`taper`** (Task 65) of a stroke is `[start, end]`, the shares 0..1 of `width` that it has where a subpath
+begins and where it ends, in a straight line by length between; not both 0. `cap` is for each end in its width,
+`join` for the corners of the path. A closed subpath has its caps where it begins. `[1, 1]` is even, so that an
+entry, a state or an instance can take a taper away. It has no `dash`. An SVG file has the outline as a path.
 
 The view box is drawn whole and centered in the node's box. An unset or `hug` side is that of the
 view box, or keeps its ratio beside the other side; a parent does not stretch it.
@@ -477,6 +490,23 @@ boxes.
 - A scene has them as `textStroke {paint, width, align}` and `textShadow`, never as `stroke` and `shadow`,
   which are those of a box for every renderer. SVG files leave out the shadows (`SVG_SHADOW_NOT_EXPORTED`).
   Canvas2D draws neither, nor a text whose fill is a paint, and says `CANVAS_NOT_DRAWN`.
+
+### Text along a path
+
+`textPath` of a text node (Task 65) is `{path, viewBox?, start?}`; not in styles, states, breakpoints or overrides.
+
+- `path`: SVG path data with a length, at most 2,048 bytes, in px from the top left of the node's box, or placed in it
+  as a vector's when there is a `viewBox`. A merge write changes single keys.
+- The text is one line on it, as SVG `<textPath>` has it: each letter, with its marks, is turned about the middle of its
+  baseline, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
+- `start` (0..1, 0) is the share of the path that stays free before the text; `textAlign` places it on the rest. One
+  that is longer says so: `TEXT_PATH_TOO_SHORT node=…`.
+- It needs a `width` and a `height` that are not `hug`, also in `responsive`: the path takes no space, and layout, bounds and
+  hit tests are those of the box. Line breaks, `maxLines`, `textOverflow` and `textDecoration` are refused, `textWrap` does nothing.
+  Paints, outline, shadows, features, axes, spacing and case are as on a straight line; paints lie over the box.
+- Scene: `textPath {path, viewBox?, offset, bounds}`, `offset` px along the path to where the line begins, `bounds` around the
+  path in px of the box. The one entry of `lines` has the place it would have without a path, which is where Canvas2D
+  draws it (`CANVAS_NOT_DRAWN`).
 
 ### Setting and underlines of text
 
