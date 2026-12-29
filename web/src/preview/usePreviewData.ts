@@ -3,15 +3,10 @@ import { loadResources } from "../../../renderer/index";
 import type { Resources, Scene } from "../../../renderer/types";
 import { read } from "../api";
 import { fetchSceneJob } from "../sceneJob";
-import {
-  madePictures,
-  needsPictures,
-  type MadePictures,
-  type ScenePictures,
-} from "./made";
+import { readPictures, type MadePictures } from "./made";
 import { declaredStates, frameSize, rootFrames } from "./model";
 import type { PreviewSnapshot, StateName } from "./types";
-import { previewDiagnostics } from "../diagnostics";
+import { pageDiagnostics } from "../diagnostics";
 
 export interface PreviewScenes {
   status: "loading" | "ready" | "failed";
@@ -86,15 +81,9 @@ export function usePreviewScenes(
       const resources = await loadResources(scene.fonts, assets, {
         strict: false,
       });
-      const drawn = [base, ...variants].filter((job) => job.scene && needsPictures(job.scene));
-      const pictures = await Promise.all(
-        drawn.map(async (job) => ({
-          scene: job.scene!,
-          pictures: await read<ScenePictures>(
-            `/api/v1/jobs/${encodeURIComponent(job.jobId)}/pictures`,
-            controller.signal,
-          ),
-        })),
+      const { made, diagnostics } = await readPictures(
+        [base, ...variants],
+        (path) => read(path, controller.signal),
       );
       if (controller.signal.aborted) return;
       const states: PreviewScenes["states"] = {};
@@ -104,12 +93,13 @@ export function usePreviewScenes(
         scene,
         states,
         resources,
-        made: pictures.length ? madePictures(pictures) : undefined,
+        made,
         diagnostics: [
           ...new Set(
-            previewDiagnostics([
+            pageDiagnostics([
               ...scene.diagnostics,
               ...resources.diagnostics,
+              ...diagnostics,
             ]),
           ),
         ],

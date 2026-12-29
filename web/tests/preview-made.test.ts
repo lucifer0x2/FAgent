@@ -5,7 +5,7 @@ import type { Effect, MadePaint, Scene, SceneNode } from "../../renderer/types.t
 import { dressedNodes } from "../src/preview/dressed.ts";
 import { backgroundDeclarations, findImage, type FindImage } from "../src/preview/fillStyle.ts";
 import {
-  layerFilter, madePictures, needsPictures, pictureDeclarations, textureFilters,
+  layerFilter, madePictures, needsPictures, pictureDeclarations, readPictures, textureFilters,
 } from "../src/preview/made.ts";
 import { boxDeclarations, nodeDeclarations } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
@@ -105,4 +105,38 @@ test("a state brings its own picture, or shows again what the resting one stood 
   assert.match(back, /:hover>\.oc-picture\{display:none !important\}/);
   assert.match(back, /:hover>:not\(\.oc-picture\)\{opacity:1 !important\}/);
   assert.equal(stateStyles(dotted, { hover: dotted }, images(h)).css, "");
+});
+
+test("a pattern has the picture of its own scene, though both write it alike", () => {
+  const dots = (): MadePaint => ({ type: "pattern", nodeId: "dots" });
+  const own = (uri: string, of: Scene) => {
+    const area = [0, 0, 8, 8] as [number, number, number, number];
+    return { scene: of, pictures: { paints: [{ paint: dots(), uri, area }], nodes: [] } };
+  };
+  const filled = () => scene(box({ extraFills: [dots()] }), box({ id: "t", kind: "text", fill: dots() }));
+  const [rest, hover, pressed] = [filled(), filled(), filled()];
+  const image = findImage([], { images: new Map() } as never,
+    madePictures([own("data:rest", rest), own("data:hover", hover), own("data:rest", pressed)]));
+  const uri = (of: Scene) => boxDeclarations(of.nodes[0], image)["background-image"];
+  assert.deepEqual([rest, hover, pressed].map(uri), ['url("data:rest")', 'url("data:hover")', 'url("data:rest")']);
+  const { css, servers } = stateStyles(rest, { hover, pressed }, image);
+  assert.equal(servers.get("t")!.length, 2, "a text refers to each");
+  assert.match(css, /:hover>\.oc-box\{background-image:url\("data:hover"\) !important\}/);
+  assert.ok(!css.includes(":active"), css);
+});
+
+test("a preview without its pictures says so and shows the rest", async () => {
+  const [plain, noisy, other] = [scene(box()), scene(box({ fill: noise })), scene(box({ fill: mesh }))];
+  const jobs = [{ jobId: "a", scene: plain }, { jobId: "b/1", scene: noisy }, { jobId: "c", scene: other }, { jobId: "d" }];
+  const asked: string[] = [];
+  const { made, diagnostics } = await readPictures(jobs, async (path) => {
+    asked.push(path);
+    if (path.includes("/b")) throw new Error("Render job exceeded its deadline");
+    return found(other).pictures;
+  });
+  assert.deepEqual(asked, ["/api/v1/jobs/b%2F1/pictures", "/api/v1/jobs/c/pictures"]);
+  assert.equal(made!.paint(mesh)!.uri, "data:mesh");
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0], /are not shown: Render job exceeded its deadline$/);
+  assert.deepEqual(await readPictures([jobs[0]], async () => assert.fail()), { made: undefined, diagnostics: [] });
 });

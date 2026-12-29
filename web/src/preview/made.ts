@@ -38,29 +38,70 @@ const key = (paint: MadePaint) => JSON.stringify({ ...paint, blendMode: undefine
 const onPixels = ({ type }: Effect) => type === "halftone" || type === "dither";
 export const isPictured = (node: SceneNode) => !!node.effects?.some(onPixels);
 
-/** Whether `scene` has anything that needs a picture. */
-export function needsPictures(scene: Scene) {
-  const paints = (node: SceneNode): (SceneFill | undefined)[] => [
-    node.fill,
-    ...(node.extraFills ?? []),
-    node.vector?.fill,
-    node.vector?.stroke?.color,
-    ...(node.vector?.extraFills ?? []),
-    node.textStroke?.paint,
-    ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),
-  ];
-  return scene.nodes.some((node) => isPictured(node) || paints(node).some(isMade));
-}
+/** Everything that `node` is painted with. */
+const paintsOf = (node: SceneNode): (SceneFill | undefined)[] => [
+  node.fill,
+  ...(node.extraFills ?? []),
+  node.vector?.fill,
+  node.vector?.stroke?.color,
+  ...(node.vector?.extraFills ?? []),
+  node.textStroke?.paint,
+  ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),
+];
 
+/** Whether `scene` has anything that needs a picture. */
+export const needsPictures = (scene: Scene) =>
+  scene.nodes.some((node) => isPictured(node) || paintsOf(node).some(isMade));
+
+/** Two scenes write a pattern alike whose node looks other in them: `tile` says which picture is meant,
+ * also to whatever else compares paints. */
+type Tiled = MadePaint & { tile?: number };
+
+/** The scenes are those of this preview alone: their patterns get the number of their picture. */
 export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): MadePictures {
   const paints = new Map<string, Picture>();
   const nodes = new Map<SceneNode, Picture>();
+  const tiles = new Map<string, number>();
   for (const { scene, pictures } of all) {
-    for (const one of pictures.paints) paints.set(key(one.paint), one);
+    const own = new Map(pictures.paints.map((one) => [key(one.paint), one]));
+    for (const paint of scene.nodes.flatMap(paintsOf).filter(isMade) as Tiled[]) {
+      const one = paint.type === "pattern" && own.get(key({ ...paint, tile: undefined } as Tiled));
+      if (!one) continue;
+      if (!tiles.has(one.uri)) tiles.set(one.uri, tiles.size);
+      paint.tile = tiles.get(one.uri);
+      paints.set(key(paint), one);
+    }
+    for (const [name, one] of own) paints.set(name, one);
     const byId = new Map(scene.nodes.map((node) => [node.id, node]));
     for (const one of pictures.nodes) nodes.set(byId.get(one.nodeId)!, one);
   }
   return { paint: (paint) => paints.get(key(paint)), node: (node) => nodes.get(node) };
+}
+
+/**
+ * The pictures of those of `jobs` that need some. A scene whose pictures cannot be read is shown without
+ * them, and `diagnostics` say so.
+ */
+export async function readPictures(
+  jobs: { jobId: string; scene?: Scene }[],
+  read: (path: string) => Promise<ScenePictures>,
+): Promise<{ made?: MadePictures; diagnostics: string[] }> {
+  const diagnostics = new Set<string>();
+  const drawn = jobs.map(async ({ jobId, scene }) => {
+    if (!scene || !needsPictures(scene)) return [];
+    try {
+      return [{ scene, pictures: await read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`) }];
+    } catch (cause) {
+      const what = "Noise, patterns, meshes, halftones and dithers are not shown";
+      diagnostics.add(`${what}: ${(cause as Error).message}`);
+      return [];
+    }
+  });
+  const pictures = (await Promise.all(drawn)).flat();
+  return {
+    made: pictures.length ? madePictures(pictures) : undefined,
+    diagnostics: [...diagnostics],
+  };
 }
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
