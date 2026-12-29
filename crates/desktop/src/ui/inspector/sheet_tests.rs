@@ -161,6 +161,48 @@ fn a_stroke_and_shadows_of_a_text_have_rows_of_their_own() {
 }
 
 #[test]
+fn glass_and_a_blur_that_grows_have_rows_for_what_is_written() {
+    let read = |effects: Value| {
+        let props = json!({"width":10,"effects":effects});
+        let document = fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+            "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+                {"id":"b","parentId":"home","sortKey":0,"kind":"rectangle","props":props}],
+            "tokens":[{"id":"soft","name":"Soft","type":"dimension","value":12}],
+            "styles":[],"assets":[],"fonts":[]}));
+        let sheet = sheet(&document, "b", &default).unwrap();
+        (section(&sheet, "Layout")[1..].to_vec(), lines(&sheet.more))
+    };
+    let growing = json!({"type":"blur","radius":[0, {"tokenId":"soft"}],"angle":90});
+    let (rows, _) = read(json!([growing, {"type":"backdrop-blur","radius":[8, 0]}]));
+    assert_eq!(
+        rows,
+        [
+            "Layer blur=0, Soft px",
+            "Angle=90°",
+            "Background blur=8, 0 px",
+            "Angle=180°"
+        ]
+    );
+    assert_eq!(read(json!([{"type":"glass"}])).0, ["Glass=On"]);
+    let all = json!({"type":"glass","radius":4,"depth":12,"refraction":0.5,"dispersion":0.1,"splay":1,
+        "lightIntensity":0.8,"lightAngle":-45});
+    assert_eq!(
+        read(json!([all])).0,
+        [
+            "Glass=4 px",
+            "Depth=12 px",
+            "Refraction=50%",
+            "Dispersion=10%",
+            "Splay=100%",
+            "Light=80%",
+            "Light from=-45°"
+        ]
+    );
+    let (rows, more) = read(json!([{"type":"glass","tint":"#fff"}]));
+    assert!(rows.is_empty() && more.len() == 1, "{rows:?}, {more:?}");
+}
+
+#[test]
 fn how_a_text_is_set_reads_in_words_and_copies_as_css() {
     let props = json!({"text":"1,204","fontId":"f","fontSize":14,"lineHeight":20,
         "fontFeatures":{"aalt":2,"liga":0,"tnum":1},"fontVariations":{"wdth":{"tokenId":"narrow"}},

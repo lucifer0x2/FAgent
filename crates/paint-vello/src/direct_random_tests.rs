@@ -921,6 +921,39 @@ pub(crate) fn mask_some(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Gives some of the boxes glass or a blur behind them that grows, and some layers one of their own
+/// (Task 65, P11).
+fn glaze(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(130_000 + seed);
+    for n in nodes.iter_mut() {
+        let boxed = n["kind"] != "text" && n["kind"] != "vector";
+        let ends = [rng.range(0.0, 20.0), rng.range(0.0, 20.0)];
+        let angle = 45.0 * (rng.next() % 8) as f64;
+        let effect = match rng.next() % 12 {
+            0 | 1 if boxed => json!({"type":"glass"}),
+            2 if boxed => json!({"type":"glass","radius":0,"depth":rng.range(0.0, 60.0),
+                "dispersion":1,"splay":1,"lightAngle":angle}),
+            3 | 4 if boxed => json!({"type":"backdrop-blur","radius":ends,"angle":angle}),
+            5 => json!({"type":"blur","radius":ends,"angle":angle}),
+            6 => {
+                n["effects"] = json!([{"type":"texture","size":4,"radius":3},
+                    {"type":"blur","radius":[0, ends[1]],"angle":angle}]);
+                continue;
+            }
+            _ => continue,
+        };
+        n["effects"] = json!([effect]);
+        if boxed && rng.chance(0.6) {
+            n["fill"] = json!("#ffffff33");
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_glass_and_growing_blurs_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), glaze, false);
+}
+
 /// On the board they are drawn without layers where that looks the same, like everything else.
 #[test]
 fn random_designs_with_made_textures_look_the_same_whole_and_in_parts() {
@@ -951,6 +984,7 @@ fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
         }
         line(nodes, seed);
         roughen(nodes, seed);
+        glaze(nodes, seed);
         mask_some(nodes, seed);
         if seed.is_multiple_of(3) {
             mix(nodes, seed);

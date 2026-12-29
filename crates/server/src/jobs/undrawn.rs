@@ -16,7 +16,10 @@ const SVG: &[Omission] = &[
     }),
     ("SVG_EFFECT_NOT_EXPORTED", |n| {
         let mut effects = n["effects"].as_array().into_iter().flatten();
-        effects.any(|effect| effect["type"] != "blur" && effect["type"] != "texture")
+        effects.any(|effect| {
+            let is_even = !effect["radius"].is_array();
+            !(effect["type"] == "texture" || effect["type"] == "blur" && is_even)
+        })
     }),
 ];
 
@@ -70,12 +73,14 @@ mod tests {
         let vector = json!({"stroke":{"color":{"type":"conic"}},"shadow":[{"y":4}]});
         let icon = json!({"nodes":[{"fill":"transparent","vector":vector}]});
         assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
-        let effects = |kind: &str| {
-            let scene = json!({"nodes":[{"effects":[{"type":kind,"radius":4}]}]});
+        let effects = |kind: &str, radius: Value| {
+            let scene = json!({"nodes":[{"effects":[{"type":kind,"radius":radius}]}]});
             by_svg(&scene).count()
         };
-        assert_eq!((effects("blur"), effects("backdrop-blur")), (0, 1));
-        assert_eq!((effects("texture"), effects("dither")), (0, 1));
+        let four = |kind: &str| effects(kind, json!(4));
+        assert_eq!((four("blur"), four("backdrop-blur")), (0, 1));
+        assert_eq!((four("texture"), four("dither"), four("glass")), (0, 1, 1));
+        assert_eq!(effects("blur", json!([0, 4])), 1, "it grows");
         // The outline of a text is drawn, its shadow is not.
         let text = |kind: &str| json!({"nodes":[{"textStroke":{"paint":{"type":kind}}}]});
         assert_eq!(by_svg(&text("linear")).count(), 0);

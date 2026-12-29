@@ -146,6 +146,7 @@ fn screen(index: usize, bars: Option<&str>) -> Vec<Value> {
         }
         Some("plain") => json!({"fill":"#ffffff99"}),
         Some("blur") => json!({"fill":"#ffffff99","effects":blur}),
+        Some("glass") => json!({"fill":"#ffffff33","effects":[{"type":"glass"}]}),
         Some("blend") => multiply("#ffe08099"),
         Some(other) => panic!("no such bars: {other}"),
     };

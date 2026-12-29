@@ -561,7 +561,7 @@ none is. A board at rest draws nothing. `status().lastRender.unfinished` is the 
 deleted when their frame is replaced or released, and a new surface (a lost device, another backend) gets
 pictures of its own. A 390 × 90 px bar takes 0.4 to 2.3 ms in WASM (radius 40 to 4, Apple M3 Pro), the very
 first one after the module loads up to 8. Noise takes 2 to 7 ms, a mesh 1, a tile less; an effect on 1 Mpx (500 ×
-500 px) 24 ms for a dither, 43 for a halftone, and for a texture 24 where most of the layer is of one color, else 80.
+500 px) 24 ms for a dither, 43 for a halftone, and for a texture 24 where most of the layer is of one color, else 80. A 390 × 90 px bar of `glass` takes 9 ms and one whose blur grows 8, 1 Mpx of either 40 to 50.
 
 ### Font and image loading
 

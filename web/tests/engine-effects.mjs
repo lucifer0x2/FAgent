@@ -1,4 +1,4 @@
-// Blurs, made textures, blend modes, masks and adjusted images in the engine (Task 65), in the pinned Chromium. Pictures are
+// Blurs, glass, made textures, blend modes, masks and adjusted images in the engine (Task 65), in the pinned Chromium. Pictures are
 // made a few milliseconds per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are
 // made anew after a lost WebGPU device; a board that has them all draws nothing more. `KEEP=<folder>` writes the
 // boards there.
@@ -61,7 +61,7 @@ function screen(blurs) {
     node("tint", "rectangle", "frame", 43, {
       x: 60, y: 480, width: 200, height: 70, fill: "#34c759", opacity: 0.7, blendMode: "luminosity",
     }),
-    ...(blurs ? textures(sky) : []),
+    ...(blurs ? [...textures(sky), ...panes()] : []),
     // A list that fades at both ends, a photo behind text, and one behind a frame that is a picture for
     // its luminance; the photos in three looks, two of them of one asset at once.
     node("fading", "frame", "frame", 44, {
@@ -104,6 +104,21 @@ function textures(photo) {
     node("tile", "rectangle", "frame", 44, { x: 500, y: 0, width: 16, height: 16, fill: "#5856d6", radius: 6, opacity: 0, effects: [{ type: "blur", radius: 1 }] }),
     ...looks.map((look, i) => node(`made${i}`, "rectangle", "frame", 45, at(i, look))),
   ];
+}
+
+/** Glass, plain and with all its looks, over cards and at the edge, and blurs that grow. */
+function panes() {
+  const looks = [
+    [{ x: 100, y: 96, width: 180, height: 44, radius: 22 }, { type: "glass" }],
+    [
+      { x: 250, y: 250, width: 160, height: 60, radius: 20, cornerSmoothing: 0.6, fill: "#ffffff22" },
+      { type: "glass", radius: 0, depth: 30, refraction: 1, dispersion: 1, splay: 1, lightAngle: 60 },
+    ],
+    [{ x: 0, y: 0, width: 390, height: 60 }, { type: "backdrop-blur", radius: [16, 0] }],
+    [{ x: 20, y: 290, width: 90, height: 60, fill: "#34c759", radius: 12 }, { type: "blur", radius: [0, 8], angle: 90 }],
+  ];
+  return looks.map(([look, effect], i) =>
+    node(`pane${i}`, "rectangle", "frame", 51 + i, { ...look, effects: [effect] }));
 }
 
 const status = (page) => page.evaluate(() => window.fagentEngine.status());

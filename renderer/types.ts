@@ -195,6 +195,12 @@ export interface SceneShadow {
  * deviation, as in CSS `blur()`, that of a texture how far a point is moved. */
 export type Effect =
   | { type: "blur" | "backdrop-blur"; radius: number }
+  /** From one side of the box to the other, along `angle` as that of a gradient. */
+  | { type: "blur" | "backdrop-blur"; radius: [number, number]; angle: number }
+  | {
+      type: "glass"; radius: number; refraction: number; depth: number; dispersion: number;
+      splay: number; lightIntensity: number; lightAngle: number;
+    }
   | { type: "texture"; size: number; radius: number }
   | { type: "halftone" | "dither"; size: number; colors?: string[] };
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */

@@ -384,6 +384,11 @@ fn effects_are_the_same_in_bands_and_in_one_pass() {
     // Over the photo and every seam, and at the edge of the frame.
     nodes.push(glass("tall", [30.0, 20.0, 50.0, 240.0], 7.0));
     nodes.push(glass("bottom", [0.0, 262.0, 120.0, 38.0], 14.0));
+    let mut pane = glass("pane", [84.0, 30.0, 30.0, 200.0], 1.0);
+    pane["effects"] = json!([{"type":"glass"}]);
+    let mut growing = glass("growing", [4.0, 30.0, 22.0, 200.0], 1.0);
+    growing["effects"] = json!([{"type":"backdrop-blur","radius":[0, 9]}]);
+    nodes.extend([pane, growing]);
     let s = parse(v);
     let o = scaled(2.0);
     with_resources(|r| {
@@ -421,7 +426,7 @@ fn effects_are_the_same_in_bands_and_in_one_pass() {
         bare.nodes.iter_mut().for_each(|n| n.effects.clear());
         let (_, before) = checks(&bare, usize::MAX);
         let (_, all) = checks(&s, usize::MAX);
-        assert_eq!(all, before + 3);
+        assert_eq!(all, before + 5);
         assert!((0..all).all(|most| checks(&s, most) == (false, most + 1)));
     });
 }

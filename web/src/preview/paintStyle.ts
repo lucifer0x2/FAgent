@@ -5,6 +5,7 @@
 import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { isGrowing } from "./backdrop.ts";
 import { blends, modeOf, paintOf } from "./blend.ts";
 import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
 import { backgroundDeclarations, maskDeclarations, type FindImage } from "./fillStyle.ts";
@@ -24,10 +25,10 @@ export function applyDeclarations(
     element.style.setProperty(key, value);
 }
 
-/** The CSS filter of what is behind the node. */
+/** The CSS filter of what is behind the node; more than one is elements of their own (`backdrop.ts`). */
 function backdropFilter(node: SceneNode) {
-  const own = node.effects?.find((effect) => effect.type === "backdrop-blur");
-  return own && "radius" in own && own.radius ? `blur(${px(own.radius)})` : "none";
+  const own = node.effects?.find((effect) => effect.type === "backdrop-blur" && !isGrowing(effect));
+  return own && "radius" in own && own.radius ? `blur(${px(own.radius as number)})` : "none";
 }
 
 /**

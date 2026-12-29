@@ -20,7 +20,8 @@ use crate::made::Pictures;
 use crate::paint::key;
 use crate::prepared::Prepared;
 use fagent_layout::{
-    backdrops_beyond_limit, Effect, MadePaint, Paint, PatternOffset, SceneNode, MAX_DITHER_COLORS,
+    backdrops_beyond_limit, Effect, Glass, MadePaint, Paint, PatternOffset, SceneNode,
+    MAX_DITHER_COLORS,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -45,6 +46,8 @@ pub(crate) enum Recipe {
     Steps(Vec<Step>),
     /// Of what is behind it.
     BackdropBlur(f64),
+    GrowingBackdropBlur(Growing),
+    Glass(Glass),
     /// Of the box of the node, to be repeated.
     Tile(Cell),
     /// Of nothing in the scene.
@@ -57,6 +60,7 @@ pub(crate) enum Recipe {
 #[derive(Clone, Debug)]
 pub(crate) enum Step {
     Blur(f64),
+    GrowingBlur(Growing),
     /// Moved by noise.
     Texture {
         size: f64,
@@ -72,6 +76,43 @@ pub(crate) enum Step {
         size: f64,
         colors: Vec<Color>,
     },
+}
+
+/// A blur that is not the same everywhere in a box.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Growing {
+    /// The standard deviations at the ends of the line, px. Beyond them it stays.
+    pub ends: [f64; 2],
+    /// Of the line, as that of a gradient.
+    pub angle: f32,
+}
+
+impl Growing {
+    fn new(radius: &[f32; 2], angle: f32) -> Self {
+        Self {
+            ends: radius.map(f64::from),
+            angle,
+        }
+    }
+
+    pub fn widest(&self) -> f64 {
+        self.ends[0].max(self.ends[1])
+    }
+
+    pub fn finest(&self) -> f64 {
+        self.ends[0].min(self.ends[1])
+    }
+}
+
+/// How much less red and more blue is bent than green, at the full dispersion of a glass.
+const DISPERSED: f64 = 0.2;
+
+/// How far the edge of `glass` moves red, green and blue at the most, px: from inside the box to its
+/// outline.
+pub(crate) fn bent(glass: &Glass) -> [f64; 3] {
+    let by = f64::from(glass.refraction) * f64::from(glass.depth);
+    let apart = DISPERSED * f64::from(glass.dispersion);
+    [by * (1.0 - apart), by, by * (1.0 + apart)]
 }
 
 /// How a node is repeated.
@@ -90,6 +131,9 @@ impl Step {
         };
         Some(match effect {
             Effect::Blur { radius } => Self::Blur((*radius).into()),
+            Effect::GrowingBlur { radius, angle } => {
+                Self::GrowingBlur(Growing::new(radius, *angle))
+            }
             Effect::Texture { size, radius } => Self::Texture {
                 size: (*size).into(),
                 radius: (*radius).into(),
@@ -105,15 +149,18 @@ impl Step {
                 size: (*size).into(),
                 colors: colors(list),
             },
-            Effect::BackdropBlur { .. } => return None,
+            Effect::BackdropBlur { .. } | Effect::GrowingBackdropBlur { .. } | Effect::Glass(_) => {
+                return None
+            }
         })
     }
 
     /// How far what a point shows may come from, px.
-    fn reach(&self) -> f64 {
+    pub fn reach(&self) -> f64 {
         match self {
             // Less than 3 ‰ is further away.
             Self::Blur(sigma) => 3.0 * sigma + 1.0,
+            Self::GrowingBlur(growing) => Self::Blur(growing.widest()).reach(),
             Self::Texture { radius, .. } => radius + 1.0,
             // Dots and squares have the mean color of what is there; a dot is on a turned grid.
             Self::Halftone { size, .. } => 1.5 * size + 1.0,
@@ -124,7 +171,7 @@ impl Step {
     /// How far it paints out of the layer.
     fn growth(&self) -> f64 {
         match self {
-            Self::Blur(_) | Self::Texture { .. } => self.reach(),
+            Self::Blur(_) | Self::GrowingBlur(_) | Self::Texture { .. } => self.reach(),
             Self::Halftone { .. } | Self::Dither { .. } => 0.0,
         }
     }
@@ -145,12 +192,19 @@ impl Recipe {
     fn of_backdrop(n: &SceneNode) -> Option<Self> {
         match n.backdrop()? {
             Effect::BackdropBlur { radius } => Some(Self::BackdropBlur((*radius).into())),
+            Effect::GrowingBackdropBlur { radius, angle } => {
+                Some(Self::GrowingBackdropBlur(Growing::new(radius, *angle)))
+            }
+            Effect::Glass(glass) => Some(Self::Glass(*glass)),
             _ => None,
         }
     }
 
     pub fn is_backdrop(&self) -> bool {
-        matches!(self, Self::BackdropBlur(_))
+        matches!(
+            self,
+            Self::BackdropBlur(_) | Self::GrowingBackdropBlur(_) | Self::Glass(_)
+        )
     }
 
     /// Whether it is for a paint, which any number of nodes may have.
@@ -160,13 +214,22 @@ impl Recipe {
 
     /// Whether it may have edges as fine as a pixel.
     fn is_sharp(&self) -> bool {
-        matches!(self, Self::Steps(_) | Self::Tile(_) | Self::Luminance)
+        matches!(
+            self,
+            Self::Steps(_)
+                | Self::GrowingBackdropBlur(_)
+                | Self::Glass(_)
+                | Self::Tile(_)
+                | Self::Luminance
+        )
     }
 
     /// How far what a point shows may come from, px.
     pub fn reach(&self) -> f64 {
         match self {
             Self::Blur(sigma) | Self::BackdropBlur(sigma) => Step::Blur(*sigma).reach(),
+            Self::GrowingBackdropBlur(growing) => Step::Blur(growing.widest()).reach(),
+            Self::Glass(glass) => bent(glass)[2] + Step::Blur(glass.radius.into()).reach(),
             Self::Steps(steps) => steps.iter().map(Step::reach).sum(),
             // The pixels around it, which its edge is drawn with.
             Self::Luminance => 1.0,

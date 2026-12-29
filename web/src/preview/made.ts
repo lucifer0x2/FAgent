@@ -1,9 +1,11 @@
 /**
  * Paints and effects that are pictures to the renderer. Noise, patterns and meshes come from the
  * server as data URIs (`/jobs/:id/pictures`), and so do nodes with a halftone or a dither, whose
- * effect works on whole pixels. A texture is an SVG filter with the noise that the renderer uses.
+ * effect works on whole pixels. A texture is an SVG filter with the noise that the renderer uses, and
+ * so is a blur that grows, with a few even ones.
  */
 import type { Effect, MadePaint, Scene, SceneFill, SceneNode } from "../../../renderer/types.ts";
+import { blursOf, isGrowing } from "./backdrop.ts";
 import type { Declarations } from "./paintStyle.ts";
 import type { Markup } from "./vectorServer.ts";
 
@@ -85,18 +87,81 @@ const OCTAVES = 3;
 const AROUND = 2000;
 
 type Texture = Extract<Effect, { type: "texture" }>;
-const textureId = ({ size, radius }: Texture, { bounds }: SceneNode) =>
-  `oc-texture-${[size, radius, bounds.width, bounds.height].join("-").replaceAll(".", "_")}`;
+type Growing = Extract<Effect, { angle: number }>;
+const needsFilter = (effect: Effect): effect is Texture | Growing =>
+  effect.type === "texture" || (effect.type === "blur" && isGrowing(effect));
+const filterId = (effect: Texture | Growing, { bounds }: SceneNode) => {
+  const own = effect.type === "texture" ? [effect.size, effect.radius] : [...effect.radius, effect.angle];
+  const name = [...own, bounds.width, bounds.height].join("-").replaceAll(".", "_");
+  return `oc-${effect.type === "texture" ? "texture" : "growing"}-${name}`;
+};
 
 /** The CSS `filter` of the effects of `node` on itself, in the order of the list. */
 export function layerFilter(node: SceneNode, made?: MadePictures) {
   // Its picture has them all.
   if (isPictured(node) && made?.node(node)) return "none";
   const steps = (node.effects ?? []).flatMap((effect) => {
-    if (effect.type === "blur") return effect.radius ? [`blur(${px(effect.radius)})`] : [];
-    return effect.type === "texture" ? [`url("#${textureId(effect, node)}")`] : [];
+    if (needsFilter(effect)) return [`url("#${filterId(effect, node)}")`];
+    return effect.type === "blur" && effect.radius ? [`blur(${px(effect.radius as number)})`] : [];
   });
   return steps.join(" ") || "none";
+}
+
+const noise = (effect: Texture): Markup[] => [
+  {
+    tag: "feTurbulence",
+    attributes: {
+      type: "fractalNoise",
+      baseFrequency: 0.5 / effect.size,
+      numOctaves: OCTAVES,
+      result: "noise",
+    },
+  },
+  {
+    tag: "feDisplacementMap",
+    attributes: {
+      in: "SourceGraphic",
+      in2: "noise",
+      scale: 2 * effect.radius,
+      xChannelSelector: "R",
+      yChannelSelector: "G",
+    },
+  },
+];
+
+/** The sum of a few even blurs, each through a gradient: all there is where its radius is the one there,
+ * nothing where that of the next one is. */
+function mixed(effect: Growing, { bounds: { width, height } }: SceneNode): Markup[] {
+  const blurs = blursOf(effect);
+  const turn = (effect.angle * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+  const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+  const end = (way: number) =>
+    [width / 2 + way * dx * half, height / 2 + way * dy * half].map((v) => Math.round(v * 1000) / 1000 + 0);
+  const [[x1, y1], [x2, y2]] = [end(-1), end(1)];
+  const view = [-AROUND, -AROUND, width + 2 * AROUND, height + 2 * AROUND];
+  const place = { x: view[0], y: view[1], width: view[2], height: view[3] };
+  const share = (k: number) => {
+    const stops = blurs.map(({ at }, i) => `<stop offset="${at}" stop-opacity="${i === k ? 1 : 0}"/>`);
+    if (effect.radius[0] > effect.radius[1]) stops.reverse();
+    return `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${view[2]}" height="${view[3]}" viewBox="${view.join(" ")}">` +
+      `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">` +
+      `${stops.join("")}</linearGradient>` +
+      `<rect x="${view[0]}" y="${view[1]}" width="100%" height="100%" fill="url(#g)"/></svg>`,
+    )}`;
+  };
+  return blurs.flatMap(({ radius }, k): Markup[] => {
+    const part = { in: `blur${k}`, in2: `share${k}`, operator: "in", result: k ? `part${k}` : "sum0" };
+    const steps: Markup[] = [
+      { tag: "feGaussianBlur", attributes: { in: "SourceGraphic", stdDeviation: radius, result: `blur${k}` } },
+      { tag: "feImage", attributes: { href: share(k), ...place, preserveAspectRatio: "none", result: `share${k}` } },
+      { tag: "feComposite", attributes: part },
+    ];
+    const sum = { in: `part${k}`, in2: `sum${k - 1}`, operator: "arithmetic", k1: 0, k2: 1, k3: 1, k4: 0 };
+    if (k) steps.push({ tag: "feComposite", attributes: { ...sum, result: `sum${k}` } });
+    return steps;
+  });
 }
 
 /** The filters that `layerFilter` names, for all `scenes`. */
@@ -104,9 +169,9 @@ export function textureFilters(scenes: Scene[]): Markup[] {
   const filters = new Map<string, Markup>();
   for (const node of scenes.flatMap((scene) => scene.nodes))
     for (const effect of node.effects ?? []) {
-      if (effect.type !== "texture") continue;
+      if (!needsFilter(effect)) continue;
       const { width, height } = node.bounds;
-      const id = textureId(effect, node);
+      const id = filterId(effect, node);
       filters.set(id, {
         tag: "filter",
         attributes: {
@@ -118,27 +183,7 @@ export function textureFilters(scenes: Scene[]): Markup[] {
           height: height + 2 * AROUND,
           "color-interpolation-filters": "sRGB",
         },
-        children: [
-          {
-            tag: "feTurbulence",
-            attributes: {
-              type: "fractalNoise",
-              baseFrequency: 0.5 / effect.size,
-              numOctaves: OCTAVES,
-              result: "noise",
-            },
-          },
-          {
-            tag: "feDisplacementMap",
-            attributes: {
-              in: "SourceGraphic",
-              in2: "noise",
-              scale: 2 * effect.radius,
-              xChannelSelector: "R",
-              yChannelSelector: "G",
-            },
-          },
-        ],
+        children: effect.type === "texture" ? noise(effect) : mixed(effect, node),
       });
     }
   return [...filters.values()];

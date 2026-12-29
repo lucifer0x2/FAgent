@@ -366,12 +366,41 @@ fn made_textures_are_in_a_scene_as_written_and_within_limits() {
         json!({"type":"dither","size":4,"colors":["#000"]}),
         json!({"type":"dither","size":4,"colors":["#000","white"]}),
         json!({"type":"blur","radius":4,"size":2}),
+        json!({"type":"blur","radius":[0,4,8]}),
+        json!({"type":"blur","radius":[0,251]}),
+        json!({"type":"blur","radius":[0,4],"angle":361}),
+        json!({"type":"blur","radius":[0,4],"depth":1}),
+        json!({"type":"texture","size":4,"radius":[0,4]}),
+        json!({"type":"halftone","size":4,"angle":4}),
+        json!({"type":"glass","radius":[0,4]}),
+        json!({"type":"glass","size":4}),
+        json!({"type":"glass","depth":201}),
+        json!({"type":"glass","refraction":1.1}),
+        json!({"type":"glass","lightAngle":-361}),
     ] {
         assert!(
             rejected("rectangle", json!({ "effects": [effect] })),
             "{effect}"
         );
     }
+}
+
+#[test]
+fn a_node_has_one_blur_and_one_backdrop() {
+    let blur = |radius: Value| json!({"type":"blur","radius":radius});
+    let backdrop = |radius: Value| json!({"type":"backdrop-blur","radius":radius});
+    let glass = json!({"type":"glass"});
+    for twice in [
+        json!([blur(json!(4)), blur(json!([0, 4]))]),
+        json!([backdrop(json!(4)), backdrop(json!([0, 4]))]),
+        json!([backdrop(json!(4)), glass]),
+        json!([glass, glass]),
+    ] {
+        assert!(rejected("rectangle", json!({"effects":twice})), "{twice}");
+    }
+    let both = json!([blur(json!([0, 4])), glass]);
+    assert!(!rejected("rectangle", json!({"effects":both})));
+    assert!(rejected("text", json!({"effects":both})));
 }
 
 #[test]

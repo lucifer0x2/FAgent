@@ -358,10 +358,51 @@ fn effect(values: Values<'_>, effect: &Map<String, Value>) -> Option<Vec<Row>> {
     let label = match effect.get("type")?.as_str()? {
         "blur" => "Layer blur",
         "backdrop-blur" => "Background blur",
+        "glass" => return glass(values, effect),
         kind => return super::made::effect(values, kind, effect),
     };
-    let radius = values.number(effect.get("radius")?, " px")?;
-    Some(vec![Row::value(label, radius)])
+    only(effect, &["type", "radius", "angle"])?;
+    let radius = effect.get("radius")?;
+    let Some(ends) = radius.as_array() else {
+        return Some(vec![Row::value(label, values.number(radius, " px")?)]);
+    };
+    let ends: Option<Vec<Shown>> = ends.iter().map(|end| values.number(end, "")).collect();
+    let angle = effect.get("angle").unwrap_or(&Value::Null);
+    let angle = match angle {
+        Value::Null => "180°".into(),
+        angle => values.number(angle, "°")?,
+    };
+    let radius = Row::value(label, Shown::list(&ends?, " px"));
+    Some(vec![radius, Row::value("Angle", angle)])
+}
+
+/// What is written of a glass, its frost first.
+fn glass(values: Values<'_>, own: &Map<String, Value>) -> Option<Vec<Row>> {
+    let shares = [
+        ("refraction", "Refraction"),
+        ("dispersion", "Dispersion"),
+        ("splay", "Splay"),
+        ("lightIntensity", "Light"),
+    ];
+    let known = ["type", "radius", "depth", "lightAngle"];
+    only(own, &[&known[..], &shares.map(|(key, _)| key)].concat())?;
+    let frost = match own.get("radius") {
+        Some(radius) => values.number(radius, " px")?,
+        None => "On".into(),
+    };
+    let mut rows = vec![Row::value("Glass", frost)];
+    if let Some(depth) = own.get("depth") {
+        rows.push(Row::value("Depth", values.number(depth, " px")?));
+    }
+    for (key, label) in shares {
+        if let Some(value) = own.get(key) {
+            rows.push(Row::value(label, values.percent(value)?));
+        }
+    }
+    if let Some(angle) = own.get("lightAngle") {
+        rows.push(Row::value("Light from", values.number(angle, "°")?));
+    }
+    Some(rows)
 }
 
 /// What of a layer masks the siblings after it.

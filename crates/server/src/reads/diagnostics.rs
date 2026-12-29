@@ -1,4 +1,6 @@
+use fagent_layout::Effect;
 use fagent_storage::Node;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -53,10 +55,8 @@ pub(super) fn hidden_effects<'a>(
         let effects = node.props["effects"].as_array();
         let mut effects = effects.into_iter().flatten();
         effects.any(|effect| {
-            let spec = effect["type"]
-                .as_str()
-                .and_then(fagent_storage::effect_spec);
-            spec.is_some_and(|spec| spec.boxes) && effect["radius"].as_f64() != Some(0.0)
+            let effect = Effect::deserialize(effect);
+            effect.is_ok_and(|effect| effect.is_backdrop() && effect.shows())
         }) && is_opaque(&node.props["fill"])
     };
     let nodes = nodes.iter().filter_map(|(node, _)| resolved(&node.id));
@@ -200,6 +200,7 @@ mod tests {
             node("none", Value::Null, "backdrop-blur", 8.0),
             node("layer", json!("#ffffff"), "blur", 8.0),
             node("off", json!("#ffffff"), "backdrop-blur", 0.0),
+            node("pane", json!("#ffffff"), "glass", 0.0),
             node(
                 "tinted",
                 json!([faint(1.0, "screen")]),
@@ -218,7 +219,11 @@ mod tests {
         let find = |id: &str| nodes.iter().find(|n| n.id == id);
         let found = hidden_effects(&scope, find).unwrap();
         assert_eq!(found["code"], "EFFECT_HIDDEN");
-        assert_eq!(found["nodeIds"], json!(["solid", "full", "fade", "list"]));
-        assert!(hidden_effects(&scope[3..10], find).is_none());
+        assert_eq!(
+            found["nodeIds"],
+            json!(["solid", "full", "fade", "pane", "list"])
+        );
+        assert!(hidden_effects(&scope[3..8], find).is_none());
+        assert!(hidden_effects(&scope[9..11], find).is_none());
     }
 }

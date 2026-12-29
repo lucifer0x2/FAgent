@@ -14,7 +14,7 @@ export interface Markup {
   tag:
     | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
     | "path" | "use" | "mask" | "filter" | "g" | "defs" | "clipPath"
-    | "feTurbulence" | "feDisplacementMap"
+    | "feTurbulence" | "feDisplacementMap" | "feImage"
     | "feComponentTransfer" | "feFuncR" | "feFuncG" | "feFuncB" | "feColorMatrix"
     | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";
   attributes: Record<string, string | number>;

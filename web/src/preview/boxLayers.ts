@@ -1,6 +1,7 @@
 /**
  * Fills and shadows of a box that one background and one `box-shadow` cannot show: each is an element
- * of its own, for `mix-blend-mode`, for an opacity, or because CSS cuts it under the box. Pure.
+ * of its own, for `mix-blend-mode`, for an opacity, or because CSS cuts it under the box. And what is
+ * behind it as `backdrop.ts` has it. Pure.
  *
  * The box itself is no group in CSS, whether it clips or not, so what is in it blends with what is
  * behind it, as on the board. Only a `backdrop-filter` makes it one.
@@ -14,6 +15,7 @@ import type {
 } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { adjustOf, adjustUrl } from "./adjust.ts";
+import { behind } from "./backdrop.ts";
 import { blends, hides, modeOf, paintOf } from "./blend.ts";
 import { smoothCorners } from "./cornerShape.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
@@ -21,7 +23,7 @@ import type { Declarations } from "./paintStyle.ts";
 
 /** The elements of a box, bottom first in each place. */
 export interface BoxLayers<Layer = Declarations> {
-  /** Outer shadows, under the box. */
+  /** Outer shadows, and what shows what is behind the box, under it. */
   below: Layer[];
   /** Fills, in the box under its content. */
   fills: Layer[];
@@ -104,11 +106,14 @@ function outline(node: SceneNode, more = 0): Declarations {
 }
 
 const shown = (mode: BlendMode): Declarations => ({ display: "block", "mix-blend-mode": mode });
+/** Of what is behind a box a shadow shows nothing (`backdrop.ts`). */
+const opaque: Declarations = { "backdrop-filter": "none", "mask-image": "none" };
 
 function below(node: SceneNode, s: SceneShadow): Declarations {
   if (!s.showBehind)
     return {
       ...shown(modeOf(s)),
+      ...opaque,
       inset: "0px",
       "background-color": "transparent",
       filter: "none",
@@ -120,6 +125,7 @@ function below(node: SceneNode, s: SceneShadow): Declarations {
   const sides = [s.y - s.spread, -s.x - s.spread, -s.y - s.spread, s.x - s.spread];
   return {
     ...shown(modeOf(s)),
+    ...opaque,
     inset: sides.map(px).join(" "),
     "background-color": s.color,
     filter: s.blur ? `blur(${px(s.blur / 2)})` : "none",
@@ -135,7 +141,10 @@ export function boxLayers(
 ): BoxLayers {
   if (node.kind === "text" || node.vector) return { below: [], fills: [], above: [] };
   return {
-    below: apart(outer(node)).map((s) => below(node, s)),
+    below: [
+      ...apart(outer(node)).map((s) => below(node, s)),
+      ...behind(node).map((layer) => ({ ...layer, ...outline(node) })),
+    ],
     fills: splitFills(node).over.map((fills) => ({
       ...shown(modeOf(fills[0])),
       opacity: String(fade(fills[0])),
@@ -155,10 +164,11 @@ export function layerCounts(scenes: Scene[]): Map<string, BoxLayers<null>> {
   const counts = new Map<string, BoxLayers<null>>();
   const some = (n: number) => Array<null>(n).fill(null);
   for (const node of scenes.flatMap((scene) => scene.nodes)) {
-    if (!node.extraFills && !node.shadow) continue;
+    if (!node.extraFills && !node.shadow && !node.effects) continue;
     if (node.kind === "text" || node.vector) continue;
     const own = [apart(outer(node)), splitFills(node).over, apart(inset(node))];
-    const [a, b, c] = own.map((list) => list.length);
+    const [shadows, b, c] = own.map((list) => list.length);
+    const a = shadows + behind(node).length;
     if (!a && !b && !c) continue;
     const { below, fills, above } = counts.get(node.id) ?? { below: [], fills: [], above: [] };
     counts.set(node.id, {
