@@ -1,4 +1,4 @@
-//! Blurs on the board: their pictures are made while it is drawn, a few milliseconds per frame.
+//! Blurs and made textures on the board: their pictures are made while it is drawn, a few milliseconds per frame.
 use super::{
     tests::{difference, gpu, Window, SCALE},
     *,
@@ -9,7 +9,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-/// Three phone screens with cards and text, each under a bar at the top and one at the bottom edge.
+/// Three phone screens with cards and text, each under a bar at the top and one at the bottom edge; one
+/// card is blurred, one has noise, one the dot of another as its pattern, and one a rough edge.
 fn screens(effects: bool, title: &str) -> Value {
     let glass = |radius: f32| match effects {
         true => json!([{"type":"backdrop-blur","radius":radius}]),
@@ -24,9 +25,28 @@ fn screens(effects: bool, title: &str) -> Value {
         for card in 0..7 {
             let id = format!("{frame}-{card}");
             let blur = json!([{"type":"blur","radius":3}]);
+            let (fill, own) = match card {
+                3 => (json!("#ffffff"), blur),
+                4 => (
+                    json!(["#ffffff", {"type":"noise","size":2,"opacity":0.2}]),
+                    json!([]),
+                ),
+                5 => (
+                    json!({"type":"pattern","nodeId":format!("{frame}-0-d"),"scale":0.3}),
+                    json!([]),
+                ),
+                6 => (
+                    json!("#ffcc00"),
+                    json!([{"type":"texture","size":4,"radius":6}]),
+                ),
+                _ => (json!("#ffffff"), json!([])),
+            };
+            let (fill, own) = match effects {
+                true => (fill, own),
+                false => (json!("#ffffff"), json!([])),
+            };
             let look = json!({"x":16,"y":16 + card * 96,"width":358,"height":84,"radius":16,
-                "fill":"#ffffff","clip":true,"layout":{"mode":"free"},
-                "effects":if effects && card == 3 { blur } else { json!([]) }});
+                "fill":fill,"clip":true,"layout":{"mode":"free"},"effects":own});
             nodes.push(node(&id, Some(frame), "frame", look));
             let text = json!({"x":90,"y":12,"width":250,"height":60,"fontId":FONT,"text":title,
                 "fontSize":17,"lineHeight":22,"fill":"#13182a"});
@@ -120,13 +140,14 @@ fn textures_of_pictures_are_freed_with_their_frames() {
     tab.camera.zoom = 0.4;
     let mut window = Window::open(&gpu);
     settle(&mut window, &mut tab);
-    // Of the nine there are.
+    // Of all there are: three blurs in each frame, and noise, a tile and a rough edge in several sizes.
+    const ALL: usize = 3 * (3 + 4 + 5 + 9);
     let bin = |window: &mut Window<'_>| window.painter.board.vello.freed();
     assert_eq!(bin(&mut window), 0);
     fixture::receive(&mut tab, 2, screens(true, "Other words behind it all"));
     fixture::load(&mut tab);
     settle(&mut window, &mut tab);
-    assert_eq!(bin(&mut window), 9, "of the frames before");
+    assert_eq!(bin(&mut window), ALL, "of the frames before");
     assert_ne!(window.pixels(), {
         let mut old = fixture::with_text(screens(true, TITLE));
         old.camera = tab.camera;
@@ -135,7 +156,7 @@ fn textures_of_pictures_are_freed_with_their_frames() {
     // The project is closed. No board is drawn any more, but the shell is.
     drop(tab);
     window.painter.free_textures(Default::default());
-    assert_eq!(bin(&mut window), 18);
+    assert_eq!(bin(&mut window), 2 * ALL);
     assert_eq!(window.painter.board.vello.drain_images(), 0);
 }
 

@@ -15,4 +15,4 @@ const opaque = (color: string) => /^#(?:.{3}|.{3}f|.{6}|.{6}ff)$/i.test(color);
 export const hides = (paint: ScenePaint) =>
   typeof paint === "string"
     ? opaque(paint)
-    : paint.type !== "image" && paint.stops.every(([, color]) => opaque(color));
+    : "stops" in paint && paint.stops.every(([, color]) => opaque(color));

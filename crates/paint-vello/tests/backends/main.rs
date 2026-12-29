@@ -13,5 +13,6 @@ mod paints;
 mod soft;
 mod support;
 mod text;
+mod textures;
 mod typeset;
 mod vectors;

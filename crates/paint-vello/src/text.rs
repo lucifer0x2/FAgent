@@ -101,7 +101,7 @@ pub(crate) struct Drawn {
 /// How and where a text is drawn.
 #[derive(Clone, Copy)]
 pub(crate) struct Drawing<'a> {
-    pub images: &'a Images,
+    pub images: &'a Images<'a>,
     pub alpha: f32,
     pub camera: Affine,
     /// The scale of the screen whose baselines it gets, if not those of the scene.
@@ -192,7 +192,7 @@ struct Ink<'a> {
     paint: Parsed<'a>,
     over: Rect,
     alpha: f32,
-    images: &'a Images,
+    images: &'a Images<'a>,
 }
 
 impl Ink<'_> {

@@ -113,9 +113,9 @@ in a list, `blendMode?`. A fill style may be any of them.
 | `conic` | `angle?`:0 is up, `center?`, `stops` | 5 | sweep gradient | `conic-gradient(from …)` | `SVG_PAINT_APPROXIMATED`: 64 wedges |
 | `diamond` | `center?`, `radius?`, `angle?`, `stops` | 19 | 2 mirrored linear gradients, each in two opposite quarters, added up | SVG background | `<pattern>` with the same 2 |
 | `image` | `assetId`, `fit?`: `cover` (default), `contain`, `fit`, `tile`; `crop?`, not for tiles; `scale?` 0.01..100 for tiles; `adjust?` | 2 | image paint, `Extend::Repeat` for tiles, `Medium` | `background-image/-size/-repeat` | `<pattern>` with the `<image>` |
-| `noise` | `size?` 0.5..100 px:1, `density?` 0..1:0.5, `colors?` 1..3, `seed?` | 18 | a 128 px tile from a fixed generator; below half a device pixel per grain its mean color | tile as data URI | `<pattern>` |
-| `pattern` | `nodeId`, `scale?`, `gap?`, `offset?`: `row`, `column` | 24 | a tile made of that node | tile as data URI | `<pattern>` |
-| `mesh` | `points`: 3..16 `[x, y, color]` | 27 | a made 256 px picture, stretched | data URI | `<image>` |
+| `noise` | `size?` 0.5..100 px:1, `density?` 0..1:0.5, `colors?` 1..3, `seed?` | 18 | a tile of 64 to 256 grains from a fixed generator; below half a device pixel per grain its mean color | tile as data URI | `<pattern>` |
+| `pattern` | `nodeId`, `scale?`, `gap?`, `offset?`: `row`, `column` | 24 | a tile made of that node, without its own opacity | tile as data URI | `<pattern>` with its elements |
+| `mesh` | `points`: 3..16 `[x, y, color]` | 27 | a made 256 px picture, stretched | data URI | `<pattern>` with the picture |
 
 - **`fill`** (10): a paint or a list of 0..8. Scene: `fill` is the bottom one, `extraFills` the others (built, drawn by Vello
   and SVG). `[]` is transparent. A state fill replaces all. Canvas draws the bottom one. A bottom one it does not know stands in
@@ -545,3 +545,34 @@ on a box; as value, state, override and in components.
   preparing sheets of 1,980 nodes, 0.01 to 0.03 ms more. 200 equal icons have one outline, with dashes, offsets and shadows as well.
 - **Bytes.** Engine WASM (brotli q11) 1,494,286 → 1,505,468 B, + 11.2 KB; raw 6,714,078 → 6,783,139 B. Scene module 756,013 → 759,447 B.
   `effects.md` 4,386 → 4,771 B of 6,000, `props.md` 8,655 → 8,710 of 9,000, `capabilities` 5,336 of 7,000.
+
+### P10 Made textures (rows 18, 24, 29 and the presets of 27; 2026-12-29)
+
+The paints `noise`, `pattern` and `mesh`, on boxes, vectors, texts and strokes, and the effects `texture`, `halftone` and `dither`, on
+every layer; as value, style, token, state, override and in components. Keys, limits and formulas are in `docs/CONTRACT.md`, "Paints" and "Effects".
+
+- **Where.** `paint-vello/src/effects.rs` finds the pictures, one per paint and frame however many nodes have it; `made/drawn.rs` draws noise
+  and meshes, `made/texture.rs` and `made/screen.rs` the effects, each a step over the pixels of one picture. An effect is a `Step` there, a variant in
+  `layout/src/model/effects.rs` and a row of the catalog. `paint::Images` is what brushes find pictures in.
+- **Decided.** Several effects of a node work in the order of the list, like a CSS `filter`. `texture` is the noise that SVG prescribes for
+  `feTurbulence`, so preview and SVG files have the same edges as the board. `halftone` and `dither` keep the alpha of the layer. The colors of a mesh are
+  weighted by `1 / (d² + 0.04)²`. A repeated node counts without its own `opacity`: with 0 it is seen in its patterns alone.
+- **Left the contract.** `visible: false` cannot be repeated: such a node has no layout, so the pattern paints nothing and says `PATTERN_EMPTY`. Noise repeats after 64 to 256
+  grains instead of 128 px. Pictures with edges come with halves of themselves, or they would flicker and lose their mean color when zoomed out: a third more
+  memory. All of one frame have at most 32 Mpx together. A deleted or moved node is refused while a pattern needs it, like a component with
+  instances. A style with a pattern serves one root frame, so `duplicate_subtree` of a frame that uses one is refused.
+- **References.** `nodeId` is the reference `node:<id>`. Which node it may be is checked per root frame with its instances expanded, only where a batch touched one and only in
+  projects with a pattern. An export of one node takes the repeated ones along as roots with opacity 0.
+- **Preview.** `GET /api/v1/jobs/:id/pictures` has tiles, meshes and dotted nodes as data URIs, drawn when asked for; a design without them never asks.
+- **Measured.** `vello_cpu` and `vello_gpu` within 1 ‰, WebGPU and WebGL2 in Chromium alike to the bit. Tiles have no seam at scales 0.31 to 3.3 and in export bands. All pictures have the
+  same bytes natively and in WASM, checked for ten of them. 574 random designs with and without `direct`: at most 4 of 255. `npm --prefix web run test:paints` holds the PNG against the
+  SVG file and the preview: paints within 0.6 % of a node's pixels over 16/255 (texts up to 4.6, as with other paints), textures up to 10 %, because a browser takes the nearest pixel where Vello blends.
+- **Time and memory of a picture**, once, natively and in WASM (M3 Pro, load 5 to 9): noise 2 and 2 ms at 1 px (1.4 MB), 7 and 7 at 4 px (5.3 MB); a mesh 0.7 and 0.9 (0.3 MB); a tile of 24 px 0.1 and 0.2; on 500 × 500 px
+  (5.3 MB) a dither 15 and 24, a halftone 28 and 43, a texture 20 and 24 where most of the layer has one color, else 53 and 81. The web engine draws in a worker, the desktop app stands still for as long.
+- **Limits.** Dots and squares as large as the device pixels they are seen in make a moiré, as in every viewer. SVG files leave out `halftone` and `dither`. In the preview a hovered child
+  of a dotted node looks as at rest.
+- **Without the new kinds** 1,200 random designs with every older paint, mode and blur have the same layout input and content basis as before, and the 900 of them
+  without text the same scene bytes and pixels, layered and `direct`. `paint_bench`: the same nine pictures, drawing and export within 2.5 % of the base either way; preparing 1,980 nodes takes
+  0.02 to 0.05 ms more, once.
+- **Bytes.** Engine WASM (brotli q11) 1,495,211 → 1,523,106 B, + 27.9 KB; raw 6,714,270 → 6,870,951 B. Scene module 756,132 → 765,689 B.
+  `effects.md` 4,386 → 4,879 B of 6,000, `props.md` 8,655 → 8,677 of 9,000, `tools/list` as before.

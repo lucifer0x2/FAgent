@@ -1,6 +1,8 @@
 //! Reading paints. All kinds share one record, read from a JSON value: the reader that serde derives
 //! for an enum of them is built anew for every kind, format and crate, and the viewer downloads it.
-use super::{Fill, Gradient, ImagePaint, Paint, PaintFit, Radius, Stop};
+use super::{
+    Fill, Gradient, ImagePaint, MadePaint, MeshPoint, Paint, PaintFit, PatternOffset, Radius, Stop,
+};
 use crate::model::{BlendMode, Crop};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
@@ -39,6 +41,9 @@ enum Kind {
     Conic,
     Diamond,
     Image,
+    Noise,
+    Pattern,
+    Mesh,
 }
 
 /// The keys of every kind; each takes its own and leaves none.
@@ -60,6 +65,14 @@ struct Written {
     color: Option<String>,
     opacity: Option<f32>,
     blend_mode: Option<BlendMode>,
+    size: Option<f32>,
+    density: Option<f32>,
+    colors: Option<Vec<String>>,
+    seed: Option<u32>,
+    node_id: Option<String>,
+    gap: Option<f32>,
+    offset: Option<PatternOffset>,
+    points: Option<Vec<MeshPoint>>,
 }
 
 impl Written {
@@ -74,6 +87,22 @@ impl Written {
                 crop: self.crop.take(),
                 scale: self.scale.take().unwrap_or(1.0),
                 opacity: 1.0,
+            }),
+            Kind::Noise => Paint::Made(MadePaint::Noise {
+                size: self.size.take().unwrap_or(1.0),
+                density: self.density.take().unwrap_or(0.5),
+                colors: (self.colors.take()).unwrap_or_else(|| vec!["#000000".into()]),
+                seed: self.seed.take().unwrap_or(0),
+            }),
+            Kind::Pattern => Paint::Made(MadePaint::Pattern {
+                node_id: self.node_id.take().ok_or("missing field `nodeId`")?,
+                scale: self.scale.take().unwrap_or(1.0),
+                gap: self.gap.take().unwrap_or(0.0),
+                offset: self.offset.take(),
+                opacity: 1.0,
+            }),
+            Kind::Mesh => Paint::Made(MadePaint::Mesh {
+                points: self.points.take().ok_or("missing field `points`")?,
             }),
             kind => {
                 let stops = self.stops.take().ok_or("missing field `stops`")?;
@@ -96,7 +125,7 @@ impl Written {
                         angle: angle.unwrap_or(0.0),
                         stops,
                     },
-                    Kind::Diamond | Kind::Solid | Kind::Image => Gradient::Diamond {
+                    _ => Gradient::Diamond {
                         center: self.center.take().unwrap_or(MIDDLE),
                         radius: self.radius.take(),
                         angle: angle.unwrap_or(0.0),
@@ -123,5 +152,13 @@ impl Written {
             && self.crop.is_none()
             && self.scale.is_none()
             && self.color.is_none()
+            && self.size.is_none()
+            && self.density.is_none()
+            && self.colors.is_none()
+            && self.seed.is_none()
+            && self.node_id.is_none()
+            && self.gap.is_none()
+            && self.offset.is_none()
+            && self.points.is_none()
     }
 }

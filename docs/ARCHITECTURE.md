@@ -40,8 +40,8 @@ The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` 
 [docs/VIEWER.md](VIEWER.md), [docs/SERVER.md](SERVER.md#render-backends-render_backend),
 [Task 34](../tasks/34-vello-cpu-export-unify.md).
 
-Blurs (`effects`, [Task 65](../tasks/65-figma-effects.md)) are **pictures made once on the CPU** and
-drawn as images by every backend, since a filter layer would be made anew in every frame. `Prepared`
+Effects and the paints `noise`, `pattern` and `mesh` ([Task 65](../tasks/65-figma-effects.md)) are
+**pictures made once on the CPU** and drawn as images by every backend, since a filter layer would be made anew in every frame. `Prepared`
 lists the pictures a scene needs (`paint-vello/src/effects.rs`) in the order in which they are drawn, so
 that one that shows others comes after them. `Prepared::make` (`made/make.rs`) draws them with
 `vello_cpu` through the same encoder: a layer blur is the node with everything in it, a backdrop what its
@@ -56,6 +56,14 @@ fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone,
 (`Resources::add_copy`). A picture is much smaller than what it shows, so the encoder takes the copy
 halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
 of its mean.
+
+Pictures with edges (`texture`, `halftone`, `dither`, and the tile of a pattern) are made at 2 pixels per px, at most
+1 Mpx each and 32 Mpx in one frame, and come with halves of themselves, which are drawn from further away. The
+effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A paint has one
+picture for all that is painted with it; noise and meshes (`made/drawn.rs`) show nothing of the scene, so nothing makes
+them anew. What a pattern repeats is drawn as if it were a root frame: a blur in it has another picture there than in
+its place on the board. Brushes find the pictures in `paint::Images`. `export::pictures` gives them to the HTML
+preview as PNG files.
 
 **Blend modes** work on what a node's group has painted before it (`paint-vello/src/blend.rs`; the web preview and
 SVG files follow the same rules). A layer starts empty, so between what blends and its group there may be none. A
@@ -126,7 +134,7 @@ compare the two backends rather than set a baseline.
 | Board, cold (p50) | ~1 972 ms | ~2 501 ms |
 | Frame, warm (p50 / p95) | ~125 / 162 ms | ~132 / 151 ms |
 | Vectors (icons and shapes) | Drawn | Left out; the PNG says so with `VECTOR_NOT_DRAWN` |
-| Image, conic and diamond fills, gradient handles, turned radials | Drawn | Left out; the PNG says so with `CANVAS_NOT_DRAWN` |
+| Image, conic, diamond, noise, pattern and mesh fills, gradient handles, turned radials | Drawn | Left out; the PNG says so with `CANVAS_NOT_DRAWN` |
 | Pixels match | What the FAgent viewer draws: the same layout → text → `paint-vello` path (baselines above scale 1: see below) | What a Chromium browser draws (Canvas2D in headless Chromium) |
 
 **Two renderers, one design.** The backends differ the way two browser engines do (Firefox's
@@ -168,7 +176,7 @@ Choosing:
   ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
   draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
-  only the first (the scene's `stroke`; `extraStrokes` are ignored). Blurs (`effects`, Task 65)
+  only the first (the scene's `stroke`; `extraStrokes` are ignored). Effects (Task 65)
   are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`. So it does with a
   painted stroke, which it draws in its mean color, with the paint, outline and shadows of a text, which it leaves
   out, and with blend modes and all fills over the first, which it draws as if they were not

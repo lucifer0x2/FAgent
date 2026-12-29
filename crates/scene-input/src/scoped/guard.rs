@@ -57,7 +57,7 @@ impl ReadView {
                             .map(|id| format!("font:{id}")),
                     );
                 }
-                "component" | "link" => {
+                "component" | "link" | "node" => {
                     if let Some(page) = self.page(id) {
                         queue.push(format!("page:{page}"));
                     }

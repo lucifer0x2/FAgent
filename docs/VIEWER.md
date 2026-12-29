@@ -344,7 +344,7 @@ longer patterns, caps and offsets, which Canvas2D reports as `CANVAS_NOT_DRAWN` 
 list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
-know (Task 65: images, conic and diamond gradients, handles, turned radials) come as `extraFills` over a
+know (Task 65: images, conic and diamond gradients, handles, turned radials, noise, patterns, meshes) come as `extraFills` over a
 `transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`. The same goes
 for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color. A text
 with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
@@ -554,13 +554,14 @@ builds it in the `engine-wasm` stage. Without the module, `renderer=vello` falls
 
 ### Effects
 
-Blurs (`effects`, Task 65) are pictures the engine makes with `vello_cpu` and keeps as textures
-([ARCHITECTURE.md](ARCHITECTURE.md)). `render()` makes those in view for 4 ms at most, one at least;
+Effects and the paints `noise`, `pattern` and `mesh` (Task 65) are pictures the engine makes with `vello_cpu`
+and keeps as textures ([ARCHITECTURE.md](ARCHITECTURE.md)). `render()` makes those in view for 4 ms at most, one at least;
 `unfinished()` then says whether some are left, and the worker draws again at the next animation frame until
 none is. A board at rest draws nothing. `status().lastRender.unfinished` is the same for tests. Textures are
 deleted when their frame is replaced or released, and a new surface (a lost device, another backend) gets
 pictures of its own. A 390 × 90 px bar takes 0.4 to 2.3 ms in WASM (radius 40 to 4, Apple M3 Pro), the very
-first one after the module loads up to 8.
+first one after the module loads up to 8. Noise takes 2 to 7 ms, a mesh 1, a tile less; an effect on 1 Mpx (500 ×
+500 px) 24 ms for a dither, 43 for a halftone, and for a texture 24 where most of the layer is of one color, else 80.
 
 ### Font and image loading
 
@@ -1530,7 +1531,11 @@ an image is placed in the node's box (`vectorServer.ts`). A `shadow` is an SVG f
 as for texts) over black copies of the paths, `.oc-cast` under them, which are there only when some
 state has one. The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
-(`gradientPicture.ts`). Fills with blend modes over an
+(`gradientPicture.ts`). Noise, patterns and
+meshes are pictures from the server (`GET /jobs/:jobId/pictures`, `made.ts`), which only a scene with one of them asks for;
+so are nodes with a `halftone` or a `dither`: an element `.oc-picture` is shown in place of all others in the node, which
+stay there for the pointer. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
+pixel where Vello blends, so its edges are harder. Fills with blend modes over an
 opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
 an `opacity` are elements of their own (`.oc-layer-<k>` in the box, `boxLayers.ts`), and so are shadows with a
 mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolation: isolate`. Unlike on the board, a

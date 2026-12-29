@@ -483,3 +483,276 @@ fn blurs_that_meet_at_the_edge_of_a_clip_look_as_in_its_layer() {
         }
     }
 }
+
+/// A frame with a box `user` that repeats `tile`, which is beside the frame and not drawn itself.
+fn tiled(tile: Value, children: Vec<Value>, paint: Value) -> PaintScene {
+    let mut own = node("tile", Some("f"), "frame", [300.0, 0.0, 20.0, 20.0], tile);
+    own["opacity"] = json!(0);
+    let look = json!({"extraFills": [paint]});
+    let user = node(
+        "user",
+        Some("f"),
+        "rectangle",
+        [10.0, 10.0, 100.0, 100.0],
+        look,
+    );
+    let mut nodes = vec![own];
+    nodes.extend(children.into_iter().map(|mut child| {
+        child["parentId"] = json!("tile");
+        child
+    }));
+    nodes.push(user);
+    frame(nodes)
+}
+
+fn pattern() -> Value {
+    json!({"type": "pattern", "nodeId": "tile"})
+}
+
+fn at(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
+    pixels[(y * 200 + x) * 4..][..4].try_into().unwrap()
+}
+
+const GROUND: [u8; 4] = [0x3d, 0x6b, 0xd9, 255];
+const RED: [u8; 4] = [200, 0, 0, 255];
+
+#[test]
+fn a_tile_shows_its_node_as_it_is_now_and_nothing_when_that_is_gone() {
+    let shown = |change: &dyn Fn(&mut PaintScene)| {
+        let mut scene = tiled(json!({"fill": "#c80000"}), vec![], pattern());
+        change(&mut scene);
+        let mut host = Host::new(scene);
+        host.make(None, 9);
+        at(&picture(&host), 50, 50)
+    };
+    assert_eq!(shown(&|_| {}), RED);
+    let green = |scene: &mut PaintScene| scene.nodes[1].fill = "#00c800".into();
+    assert_eq!(shown(&green), [0, 200, 0, 255]);
+    assert_eq!(shown(&|scene| scene.nodes[1].hidden = true), GROUND);
+    assert_eq!(shown(&|scene| drop(scene.nodes.remove(1))), GROUND);
+    assert_eq!(shown(&|scene| scene.nodes[1].bounds.width = 0.0), GROUND);
+    // Its own opacity does not count, whatever it is.
+    assert_eq!(shown(&|scene| scene.nodes[1].opacity = 0.5), RED);
+    // One that needs itself, which no commit has, ends there.
+    let own = |scene: &mut PaintScene| {
+        let paint = serde_json::from_value(json!([pattern()])).unwrap();
+        scene.nodes[1].extra_fills = paint;
+    };
+    assert_eq!(shown(&own), RED);
+    let mut scene = tiled(json!({"fill": "#c80000"}), vec![], pattern());
+    own(&mut scene);
+    assert_eq!(Prepared::new(&scene).effects.items.len(), 1);
+    // A tile may have tiles.
+    let chain = |scene: &mut PaintScene| {
+        let paint = json!([{"type": "pattern", "nodeId": "deep"}]);
+        scene.nodes[1].extra_fills = serde_json::from_value(paint).unwrap();
+        let look = json!({"fill": "#00c800"});
+        let deep = node("deep", Some("f"), "rectangle", [400.0, 0.0, 9.0, 9.0], look);
+        scene.nodes.push(serde_json::from_value(deep).unwrap());
+    };
+    assert_eq!(shown(&chain), [0, 200, 0, 255]);
+}
+
+#[test]
+fn a_tile_is_made_again_for_an_image_that_comes_late_and_noise_is_not() {
+    let noise = json!({"type": "noise", "size": 2});
+    let mut scene = tiled(json!({}), vec![photo("rectangle", "late", 0.0)], pattern());
+    let look = json!({"extraFills": [noise]});
+    let grain = node(
+        "grain",
+        Some("f"),
+        "rectangle",
+        [10.0, 200.0, 50.0, 50.0],
+        look,
+    );
+    scene.nodes.push(serde_json::from_value(grain).unwrap());
+    scene.nodes[2].bounds.x = 300.0;
+    let mut host = Host::new(scene);
+    let wanted = host.prepared.copied_images(&host.scene.nodes);
+    assert_eq!(wanted, ["late"], "that is in the tile");
+    host.make(None, 9);
+    let before = picture(&host);
+    assert_eq!(at(&before, 50, 50), [255, 0xe4, 0xe6, 255], "a placeholder");
+    let red = pixmap_source([200, 0, 0, 255].repeat(16), 4, 4).unwrap();
+    host.resources.add_copy("late", red);
+    let making = host.make(None, 9);
+    assert_eq!(tops(&making), [10.0], "only the tile, where it is seen");
+    assert_eq!(at(&picture(&host), 50, 50), RED);
+}
+
+/// Equal paints are one picture; what is in a tile is made for it, wherever its node is.
+#[test]
+fn a_picture_of_a_paint_is_shared_and_only_made_when_it_is_seen() {
+    let soft = json!({"fill": "#c80000", "effects": [{"type": "blur", "radius": 2}]});
+    let dot = node("dot", None, "rectangle", [304.0, 4.0, 8.0, 8.0], soft);
+    let mut scene = tiled(json!({"fill": "#ffffff"}), vec![dot], pattern());
+    let mut again = scene.nodes[3].clone();
+    (again.id, again.bounds.y) = ("again".into(), 300.0);
+    let mut stroked = scene.nodes[3].clone();
+    (stroked.id, stroked.bounds.y) = ("noise".into(), 200.0);
+    let noise = json!([{"type": "noise", "size": 1}]);
+    stroked.extra_fills = serde_json::from_value(noise).unwrap();
+    scene.nodes.extend([again, stroked]);
+
+    let mut host = Host::new(scene);
+    // Where only the node is that is repeated, nobody sees the tile.
+    assert!(tops(&host.make(view(300.0, 0.0, 320.0, 9.0), 9)).is_empty());
+    // The blur in the tile, though the tile itself is far out of view, then the tile.
+    let making = host.make(view(0.0, 0.0, 200.0, 100.0), 9);
+    assert_eq!(making.shown.len(), 2, "{making:?}");
+    assert!(
+        tops(&host.make(view(0.0, 310.0, 200.0, 390.0), 9)).is_empty(),
+        "it is there already"
+    );
+    assert_eq!(tops(&host.make(None, 9)), [200.0], "the noise is left");
+    // With another opacity it is the same picture, with another gap it is not.
+    let mut scene = host.scene.clone();
+    let (user, again) = (3, 4);
+    let change = |key: &str, value: Value| {
+        let mut paint = pattern();
+        paint[key] = value;
+        serde_json::from_value(json!([paint])).unwrap()
+    };
+    scene.nodes[user].extra_fills = change("opacity", json!(0.5));
+    let made = |scene: &PaintScene| Host::new(scene.clone()).make(None, 9).shown.len();
+    assert_eq!(made(&scene), 3);
+    scene.nodes[again].extra_fills = change("gap", json!(3));
+    assert_eq!(made(&scene), 4);
+
+    // Grains that nobody can see need no picture, and nor does what is a stand-in.
+    let far = |scale: f64, collapse: f64| {
+        let options = EncodeOptions {
+            collapse_below_px: collapse,
+            lod_scale: scale,
+            ..EncodeOptions::default()
+        };
+        Some((Affine::scale(scale), options))
+    };
+    host.prepared.drop_pictures();
+    assert_eq!(host.make(far(0.45, 0.0), 9).shown.len(), 2);
+    host.prepared.drop_pictures();
+    assert!(host.make(far(0.45, 60.0), 9).shown.is_empty());
+}
+
+#[test]
+fn a_backdrop_in_a_tile_sees_only_the_tile() {
+    // The tile lies over something red, which a bar in it blurs where the tile itself is.
+    let look = json!({"fill": "#ffffff01", "effects": [{"type": "backdrop-blur", "radius": 4}]});
+    let bar = node("bar", None, "frame", [300.0, 0.0, 20.0, 20.0], look);
+    let mut scene = tiled(json!({"fill": "#00c80080"}), vec![bar], pattern());
+    scene.nodes[1].opacity = 1.0;
+    let red = json!({"fill": "#c80000"});
+    let under = node(
+        "under",
+        Some("f"),
+        "rectangle",
+        [280.0, 0.0, 60.0, 60.0],
+        red,
+    );
+    scene
+        .nodes
+        .insert(1, serde_json::from_value(under).unwrap());
+    let mut host = Host::new(scene);
+    host.make(None, 9);
+    // Only the ground of the frame shows through its green.
+    let [r, g, b, _] = at(&picture(&host), 50, 50);
+    assert!(r < 24 && g > 160 && b < 70, "{r} {g} {b}");
+}
+
+#[test]
+fn large_textures_stay_within_the_limits() {
+    let rough = |id: &str, size: [f32; 2]| {
+        let look = json!({"fill": "#c80000",
+            "effects": [{"type": "dither", "size": 4}, {"type": "texture", "size": 5, "radius": 5}]});
+        node(id, None, "rectangle", [0.0, 0.0, size[0], size[1]], look)
+    };
+    let puts = |nodes: Vec<Value>| {
+        let mut host = Host::new(scene(nodes, 100.0, 100.0));
+        host.make(None, usize::MAX);
+        host.gpu.puts
+    };
+    let pixels = |puts: &[(u32, u32)]| puts.iter().map(|(w, h)| w * h).sum::<u32>();
+    for size in [[3000.0, 2000.0], [40_000.0, 30.0], [100_000.0, 100_000.0]] {
+        let puts = puts(vec![rough("a", size)]);
+        let (width, height) = puts[0];
+        assert!(
+            width.max(height) <= 4096 && width * height <= 1_030_000,
+            "{width} × {height}"
+        );
+        // The smaller ones add a third.
+        assert!(pixels(&puts) < 1_380_000, "{puts:?}");
+        assert!(puts
+            .windows(2)
+            .all(|two| two[1].0 <= two[0].0.div_ceil(2) + 1));
+    }
+    // At their size, two pixels for one px.
+    let (width, height) = puts(vec![rough("a", [100.0, 50.0])])[0];
+    assert_eq!(
+        (width, height),
+        (232, 128),
+        "100 × 50 px and 6 around them, from and to a multiple of 4 px"
+    );
+    let many: Vec<Value> = (0..40)
+        .map(|i| rough(&format!("n{i}"), [900.0, 900.0]))
+        .collect();
+    assert!(pixels(&puts(many)) < 45_000_000, "all of them together");
+
+    let tile = |scale: f32| {
+        let mut paint = pattern();
+        paint["scale"] = json!(scale);
+        let mut scene = tiled(json!({"fill": "#c80000"}), vec![], paint);
+        scene.nodes[1].bounds.width = 5000.0;
+        let mut host = Host::new(scene);
+        host.make(None, 9);
+        host.gpu.puts
+    };
+    let (width, height) = tile(100.0)[0];
+    assert!(
+        width * height <= 1_010_000 && width <= 4096,
+        "{width} × {height}"
+    );
+    assert_eq!(tile(1.0).last(), Some(&(1, 1)), "down to its mean color");
+}
+
+/// Too small to be drawn itself, a node has the mean color of what it is painted with, a pattern that
+/// of the node it repeats, which may have a pattern too.
+#[test]
+fn the_stand_in_of_a_made_paint_is_its_mean_color() {
+    let color = |scene: PaintScene, id: &str| {
+        let i = scene.nodes.iter().position(|n| n.id == id).unwrap();
+        let color = Prepared::new(&scene).lod.color(i).to_rgba8();
+        [color.r, color.g, color.b, color.a]
+    };
+    let of = |paint: Value| color(tiled(json!({"fill": "#c80000"}), vec![], paint), "user");
+    assert_eq!(of(pattern()), RED);
+    // A tile of 20 px with a gap of 20 is a quarter of its cell.
+    let mut thin = pattern();
+    (thin["gap"], thin["opacity"]) = (json!(20), json!(0.5));
+    let [r, g, b, a] = of(thin);
+    assert!(
+        r.abs_diff(200) < 2 && (g, b, a) == (0, 0, 32),
+        "{r} {g} {b} {a}"
+    );
+    let noise = json!({"type": "noise", "density": 0.5, "colors": ["#ff0000", "#0000ff"]});
+    let [r, g, b, a] = of(noise);
+    assert!(
+        r.abs_diff(128) < 3 && g == 0 && b.abs_diff(128) < 3 && a == 128,
+        "{r} {g} {b} {a}"
+    );
+    let mesh = json!({"type": "mesh", "points": [[0, 0, "#f00"], [1, 0, "#0f0"], [0, 1, "#00f"]]});
+    assert_eq!(of(mesh), [85, 85, 85, 255]);
+
+    // `tile` repeats `deep`, and a vector and a stroke have the pattern.
+    let paint = json!({"type": "pattern", "nodeId": "deep"});
+    let mut scene = tiled(json!({"extraFills": [paint]}), vec![], pattern());
+    let deep = json!({"fill": "#00c800"});
+    let deep = node("deep", Some("f"), "rectangle", [400.0, 0.0, 9.0, 9.0], deep);
+    let icon = json!({"vector": {"viewBox": [0, 0, 10, 10], "fill": pattern(),
+        "parts": [{"d": "M0 0h10v10h-10z"}]}});
+    let icon = node("icon", Some("f"), "vector", [0.0, 0.0, 10.0, 10.0], icon);
+    scene.nodes.push(serde_json::from_value(deep).unwrap());
+    scene.nodes.push(serde_json::from_value(icon).unwrap());
+    for id in ["user", "icon"] {
+        assert_eq!(color(scene.clone(), id), [0, 200, 0, 255], "{id}");
+    }
+}

@@ -138,7 +138,17 @@ export type ScenePaint = Paint
   | { type: "linear"; angle?: number; from: [number, number]; to: [number, number]; stops: Stops }
   | RingPaint
   | { type: "conic"; angle: number; center: [number, number]; stops: Stops }
-  | ImagePaint;
+  | ImagePaint
+  | MadePaint;
+/** Pictures to the renderer: grain, the node `nodeId` repeated, and colors that melt into one another. */
+export type MadePaint =
+  | { type: "noise"; size: number; density: number; colors: string[]; seed: number }
+  | {
+    type: "pattern"; nodeId: string; scale?: number; gap?: number; offset?: "row" | "column";
+    /** Of the other two it is in the colors. */
+    opacity?: number;
+  }
+  | { type: "mesh"; points: [x: number, y: number, color: string][] };
 /** `radius` null reaches the farthest corner; `angle` turns the rings about the center. */
 interface Rings<Type> {
   type: Type; center: [number, number]; radius: number | [number, number] | null;
@@ -166,8 +176,12 @@ export interface SceneShadow {
   x: number; y: number; blur: number; spread: number; color: string; inset: boolean;
   blendMode?: BlendMode; showBehind?: boolean;
 }
-/** `radius` is the standard deviation, as in CSS `blur()`. */
-export interface Effect { type: "blur" | "backdrop-blur"; radius: number }
+/** Those on the layer are applied in the order of the list. The `radius` of a blur is the standard
+ * deviation, as in CSS `blur()`, that of a texture how far a point is moved. */
+export type Effect =
+  | { type: "blur" | "backdrop-blur"; radius: number }
+  | { type: "texture"; size: number; radius: number }
+  | { type: "halftone" | "dither"; size: number; colors?: string[] };
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */
 export interface SceneStroke {
   color: [string, string, string, string];

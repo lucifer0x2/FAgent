@@ -165,6 +165,33 @@ fn closures_and_footprints_match_frozen_reference() {
     assert!(keys.contains("page:p1") && keys.contains("page:p2"));
 }
 
+/// A pattern refers to the node it repeats, by its paint, a state or a style.
+#[test]
+fn closures_and_footprints_of_patterns_match_the_reference() {
+    let paint = |id: &str| json!({"type":"pattern","nodeId":id});
+    let operations = json!([
+        {"op":"create_node","id":"dots","kind":"rectangle","parentId":"tail","props":{"width":20,"height":20}},
+        {"op":"create_node","id":"wall","kind":"rectangle","parentId":"tail","props":{"width":20,"height":20,"fill":paint("dots")}},
+        {"op":"upsert_style","style":{"id":"tiles","name":"Tiles","kind":"fill","value":paint("r1")}},
+        {"op":"create_node","id":"styled","kind":"rectangle","parentId":"f1","props":{"width":20,"height":20,"fill":{"styleId":"tiles"}}},
+        {"op":"create_node","id":"hovered","kind":"rectangle","parentId":"f2","props":{"width":20,"height":20,"states":{"hover":{"fill":paint("r2")}}}}
+    ]);
+    let (before, _) = step(&seed(), serde_json::from_value(operations).unwrap());
+    let index = DependencyIndex::from_snapshot(&before).unwrap();
+    for (page, node) in [("p1", "node:dots"), ("p1", "node:r1"), ("p2", "node:r2")] {
+        let keys = index.closure(&[page.into()]).unwrap();
+        assert!(keys.contains(node), "{page}: {keys:?}");
+    }
+    for case in [
+        json!([{"op":"update_node","id":"dots","props":{"fill":"#ff0000"}}]),
+        json!([{"op":"update_node","id":"wall","props":{"fill":"#ff0000"}}]),
+        json!([{"op":"delete_subtree","id":"wall"},{"op":"delete_subtree","id":"dots"}]),
+        json!([{"op":"upsert_style","style":{"id":"tiles","name":"Tiles","kind":"fill","value":"#ff0000"}}]),
+    ] {
+        step(&before, serde_json::from_value(case).unwrap());
+    }
+}
+
 #[test]
 fn resource_import_full_fallback_preserves_old_and_new_font_families_and_assets() {
     let mut before = seed();

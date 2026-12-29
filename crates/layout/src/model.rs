@@ -15,10 +15,14 @@ pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
 };
 pub use effects::{
-    Effect, MAX_BACKDROPS, MAX_BLUR, backdrops_beyond_limit, shown_effects, valid_effects,
+    Effect, MAX_BACKDROPS, MAX_BLUR, MAX_DITHER_COLORS, MAX_ROUGHNESS, backdrops_beyond_limit,
+    shown_effects, valid_effects,
 };
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
-pub use paint::{Fill, Fills, Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
+pub use paint::{
+    Fill, Fills, GRAIN, Gradient, ImagePaint, MAX_FILLS, MAX_GAP, MAX_MESH_POINTS,
+    MAX_NOISE_COLORS, MadePaint, MeshPoint, Paint, PaintFit, PatternOffset, Radius, Run, Stop,
+};
 pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
     MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke,
@@ -232,7 +236,7 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
     /// Effects on the node and on what is behind it, as authored (Vello and the HTML preview; SVG
-    /// the layer blur). Omitted when none shows.
+    /// blurs and textures of the layer). Omitted when none shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
     /// How the node, as one picture, is put on what its group has painted before it (Vello, SVG and the
@@ -267,8 +271,8 @@ impl SceneNode {
         let bottom = (&self.fill, BlendMode::Normal);
         std::iter::once(bottom).chain(self.extra_fills.iter().map(Fill::as_ref))
     }
-    /// The assets whose images it paints with; that of an image node itself is `asset_id`.
-    pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
+    /// Everything it paints with: its fills, and the paints of its vector, strokes and outline.
+    pub fn paints(&self) -> impl Iterator<Item = &Paint> {
         let vector = self.vector.iter().flat_map(|vector| vector.fills());
         let fills = self.fills().chain(vector).map(|(paint, _)| paint);
         let lines = self
@@ -278,8 +282,11 @@ impl SceneNode {
         let lines = lines.map(|stroke| &stroke.color);
         let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
         let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
-        let paints = fills.chain(lines).chain(strokes).chain(outline);
-        paints.filter_map(Paint::asset_id)
+        fills.chain(lines).chain(strokes).chain(outline)
+    }
+    /// The assets whose images it paints with; that of an image node itself is `asset_id`.
+    pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
+        self.paints().filter_map(Paint::asset_id)
     }
     /// The shadows that follow what a text or a vector paints, first on top. `shadow` has those of
     /// boxes.

@@ -14,6 +14,7 @@ mod links;
 mod merge_patch;
 mod model;
 mod paint_catalog;
+mod patterns;
 mod props;
 pub mod slots;
 pub use props::{is_component_master, NodeProps};
@@ -35,8 +36,8 @@ pub use export_settings::{
 };
 pub use image_fit::IMAGE_FITS;
 pub use input::{
-    asset_ids, frame_input, make_input, make_input_with_scale, root_hugs_height, ResolvedNodes,
-    SceneOptions,
+    asset_ids, frame_input, make_input, make_input_with_scale, repeated_ids, root_hugs_height,
+    ResolvedNodes, SceneOptions,
 };
 pub use links::{
     flow_start, node_links, Link, LINK_ACTIONS, LINK_KEYS, LINK_TRIGGERS, MAX_FLOW_NAME,

@@ -40,10 +40,8 @@ each with a `blendMode`.\n\n\
 In CSS: `conic` is `conic-gradient(from <angle>deg at <center>, …)`; `image` is \
 `background-image` with `background-size` `cover`, `contain`, `100% 100%` (`fit`) or the \
 image's size × `scale` (`tile`, repeated); a `radial` with `angle` and `diamond` need an SVG; \
-a painted stroke is a masked `::before`.\n\n\
-`radial` with `angle`, `linear` with `from`, `conic`, `diamond` and `image` are left out by \
-Chromium exports (`CANVAS_NOT_DRAWN`). SVG files draw a `conic` in 64 steps \
-(`SVG_PAINT_APPROXIMATED`). Chromium exports draw a painted stroke in its mean color.\n\n\
+a painted stroke is a masked `::before`; for `noise`, `pattern` and `mesh` export the node.\n\n\
+SVG files draw a `conic` in 64 steps (`SVG_PAINT_APPROXIMATED`).\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a solid hex, color token or solid fill style. `showBehind: true`: also seen \
@@ -58,29 +56,31 @@ dots. `miterLimit` 1..100 (4): vectors. CSS: SVG `stroke-dasharray`.\n\n\
 /// What a group is: `paint-vello/src/blend.rs`.
 const BLENDING: &str = "\n\
 A node with a `blendMode`, as one picture, meets what its group painted before it. Groups: the root, nodes with \
-a mode, `opacity` below 1 or `blur`; not one that only clips. In code: `isolation: isolate` on the \
-root. Chromium exports ignore modes and all fills but the bottom one.\n";
+a mode, `opacity` below 1 or an effect on the layer; not one that only clips. In code: `isolation: isolate` on the \
+root.\n";
 
 /// The numbers for CSS are those of `web/src/preview/cornerShape.ts`.
 const CORNERS: &str = "\n\
 ### Smoothed corners\n\n\
 Example: `{\"radius\":24,\"cornerSmoothing\":0.6}`. A corner then takes `radius` × (1 + smoothing) of each \
 edge. Where an edge is shorter, the smoothing gives way before the radius does: a pill or a circle \
-stays one. Clip, strokes and shadows follow the curve. A server that renders with Chromium draws round corners (`CANVAS_NOT_DRAWN`).\n\n\
+stays one. Clip, strokes and shadows follow the curve.\n\n\
 In code: `RoundedRectangle(cornerRadius: 24, style: .continuous)` \
 in SwiftUI, always at about 0.6. CSS, within 0.2 px at a radius of 24, plain round corners where a \
 browser lacks it: `@supports (corner-shape: squircle)` { `border-radius`: radius × f; `corner-shape: \
 superellipse(k)` } with f, k = 1.15, 1.24 for 0.6 and 2, 2.13 for 1.\n";
 
 const EFFECT_NOTES: &str = "\n\
-`radius` is px or a dimension token, the number of CSS `blur()`: half of what Figma shows. A \
-state's or an override's list replaces the resting one.\n\n\
+Applied in list order, one of each type. A blur's `radius` is that of CSS `blur()`: half of \
+what Figma shows. A state's or an override's list replaces the resting one.\n\n\
 Glass bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
-siblings, so that it lies over them; it blurs what its group painted before it. At most 32 \
-backdrops per root frame (`EFFECT_LIMIT`); an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
-In code: `filter: blur(20px)`, `backdrop-filter: blur(20px)`. SVG files leave `backdrop-blur` out \
-(`SVG_EFFECT_NOT_EXPORTED`), `?renderer=canvas2d` and Chromium exports both \
-(`CANVAS_NOT_DRAWN`).\n";
+siblings: it blurs what its group painted before it. At most 32 backdrops per \
+root frame (`EFFECT_LIMIT`); an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
+In code: `filter: blur(20px)`, `backdrop-filter: blur(20px)`; `texture`: `feTurbulence` (`fractalNoise`, \
+`baseFrequency` 0.5 / size, 3 octaves), `feDisplacementMap` (`scale` 2 × radius); for others export the node. \
+SVG files have blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n\n\
+Chromium exports draw only the bottom fill, if solid or plain `linear` or `radial`, and a painted \
+stroke in its mean color (`CANVAS_NOT_DRAWN`).\n";
 
 #[cfg(test)]
 mod tests {

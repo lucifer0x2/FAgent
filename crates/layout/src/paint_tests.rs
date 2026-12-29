@@ -317,9 +317,60 @@ fn new_paints_have_limits_without_storage() {
         json!({"type":"solid","color":"#fff","blendMode":"screen"}),
         json!([{"type":"solid","color":"#fff","blendMode":"glow"}]),
         json!({"type":"image","assetId":"a","opacity":-1}),
+        json!({"type":"noise","size":0.4}),
+        json!({"type":"noise","density":2}),
+        json!({"type":"noise","colors":[]}),
+        json!({"type":"noise","colors":["#fff","red"]}),
+        json!({"type":"noise","seed":-1}),
+        json!({"type":"pattern"}),
+        json!({"type":"pattern","nodeId":""}),
+        json!({"type":"pattern","nodeId":"a","gap":-1}),
+        json!({"type":"pattern","nodeId":"a","offset":"both"}),
+        json!({"type":"pattern","nodeId":"a","fit":"tile"}),
+        json!({"type":"mesh","points":[[0,0,"#fff"],[1,0,"#000"]]}),
+        json!({"type":"mesh","points":[[0,0,"#fff"],[2,0,"#000"],[0,1,"#000"]]}),
         json!(4),
     ] {
         assert!(rejected("rectangle", json!({ "fill": fill })), "{fill}");
+    }
+}
+
+#[test]
+fn made_textures_are_in_a_scene_as_written_and_within_limits() {
+    let effects = json!([{"type":"texture","size":4.0,"radius":6.0}, {"type":"halftone","size":4.0},
+        {"type":"dither","size":2.0,"colors":["#000","#fff"]}]);
+    let noise = json!({"type":"noise","opacity":0.5});
+    let pattern = json!({"type":"pattern","nodeId":"f","gap":2.0,"offset":"row","opacity":0.5});
+    let props = json!({"fill":["#fff", noise, pattern],"effects":effects});
+    let LayoutStep::Ready { scene } = compute(&input(props), &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    let node = &serde_json::to_value(scene).unwrap()["nodes"][0];
+    assert_eq!(node["effects"], effects);
+    // The opacity of noise is in its colors.
+    let noise = json!({"type":"noise","size":1.0,"density":0.5,"colors":["#00000080"],"seed":0});
+    assert_eq!(node["extraFills"], json!([noise, pattern]));
+    // Canvas2D would fail on one in `fill`; what is in `extraFills` it is known to leave out.
+    let mesh = json!({"type":"mesh","points":[[0.0,0.0,"#fff"],[1.0,0.0,"#000"],[0.0,1.0,"#f00"]]});
+    for paint in [noise, pattern, mesh] {
+        let (fill, extra) = scene_fills(&paint);
+        assert_eq!((fill, extra), (json!("transparent"), json!([paint])));
+    }
+    for effect in [
+        json!({"type":"texture","size":4}),
+        json!({"type":"texture","size":101,"radius":1}),
+        json!({"type":"texture","size":4,"radius":51}),
+        json!({"type":"halftone"}),
+        json!({"type":"halftone","size":4,"radius":1}),
+        json!({"type":"halftone","size":4,"colors":["#000","#fff","#f00"]}),
+        json!({"type":"dither","size":4,"colors":["#000"]}),
+        json!({"type":"dither","size":4,"colors":["#000","white"]}),
+        json!({"type":"blur","radius":4,"size":2}),
+    ] {
+        assert!(
+            rejected("rectangle", json!({ "effects": [effect] })),
+            "{effect}"
+        );
     }
 }
 

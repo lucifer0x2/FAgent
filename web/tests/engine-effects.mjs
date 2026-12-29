@@ -1,15 +1,18 @@
-// Blurs and blend modes in the engine (Task 65), in the pinned Chromium. The pictures of blurs are
+// Blurs, made textures and blend modes in the engine (Task 65), in the pinned Chromium. Pictures are
 // made a few milliseconds per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are made
-// anew after a lost WebGPU device; a board that has them all draws nothing more.
+// anew after a lost WebGPU device; a board that has them all draws nothing more. `KEEP=<folder>` writes
+// the screenshots there.
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { decodePNG } from "../../spikes/native-paint-parity/png.mjs";
 import { launch, withFixture } from "./engine-support.mjs";
 
 const node = (id, kind, parentId, sortKey, props) => ({ id, kind, parentId, sortKey, props });
 
 /**
- * A phone screen with cards, text, an icon, things that blend with them, and glass over it all;
- * without `blurs` all is sharp.
+ * A phone screen with cards, text, an icon, things that blend with them, paints and effects that are
+ * textures, and glass over it all; without `blurs` all is sharp and even.
  */
 function screen(blurs) {
   const blur = (type, radius) => (blurs ? { effects: [{ type, radius }] } : {});
@@ -57,9 +60,28 @@ function screen(blurs) {
     node("tint", "rectangle", "frame", 43, {
       x: 60, y: 480, width: 200, height: 70, fill: "#34c759", opacity: 0.7, blendMode: "luminosity",
     }),
+    ...(blurs ? textures(sky) : []),
     node("bar", "frame", "frame", 50, {
       x: 0, y: 510, width: 390, height: 90, fill: "#ffffff80", ...blur("backdrop-blur", 20),
     }),
+  ];
+}
+
+/** Noise, a pattern whose tile has a blur of its own, a mesh, and a texture, a halftone and a dither. */
+function textures(photo) {
+  const at = (i, look) => ({ x: 200 + (i % 3) * 60, y: 20 + Math.floor(i / 3) * 60, width: 52, height: 52, ...look });
+  const effect = (type, more) => ({ fill: photo, effects: [{ type, size: 4, ...more }] });
+  const looks = [
+    { fill: ["#ffcc00", { type: "noise", opacity: 0.5 }] },
+    { fill: { type: "pattern", nodeId: "tile", gap: 3, offset: "row" } },
+    { fill: { type: "mesh", points: [[0, 0, "#f97316"], [1, 0, "#ec4899"], [0.5, 1, "#22d3ee"]] } },
+    { fill: "#334155", effects: [{ type: "texture", size: 3, radius: 6 }] },
+    effect("halftone"),
+    effect("dither", { colors: ["#13182a", "#ffffff"] }),
+  ];
+  return [
+    node("tile", "rectangle", "frame", 44, { x: 500, y: 0, width: 16, height: 16, fill: "#5856d6", radius: 6, opacity: 0, effects: [{ type: "blur", radius: 1 }] }),
+    ...looks.map((look, i) => node(`made${i}`, "rectangle", "frame", 45, at(i, look))),
   ];
 }
 
@@ -165,4 +187,7 @@ try {
 } finally {
   await browser.close();
 }
+if (process.env.KEEP)
+  for (const [renderer, shot] of Object.entries(shots))
+    await writeFile(join(process.env.KEEP, `engine-${renderer}.png`), shot);
 console.log(JSON.stringify(results));

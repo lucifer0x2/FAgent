@@ -5,6 +5,7 @@
  */
 import type { Bounds, ImagePaint, SceneVector } from "../../../renderer/types.ts";
 import { MISSING, type FindImage } from "./fillStyle.ts";
+import { isMade } from "./made.ts";
 import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPicture.ts";
 import { gradientMarkup, type FillServer } from "./vectorPaint.ts";
 
@@ -12,6 +13,7 @@ export interface Markup {
   tag:
     | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
     | "path" | "use" | "mask" | "filter"
+    | "feTurbulence" | "feDisplacementMap"
     | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";
   attributes: Record<string, string | number>;
   children?: Markup[];
@@ -68,6 +70,14 @@ export function serverMarkup(
   const around = { x: -width, y: -height, width: 3 * width, height: 3 * height };
 
   if (paint.type === "image") return imageServer(paint, box, around, image, pattern);
+  if (isMade(paint)) {
+    const found = image.made?.paint(paint);
+    if (!found) return;
+    const [, , w, h] = found.area;
+    const place = paint.type === "mesh" ? box : { ...box, width: w, height: h };
+    const attributes = { href: found.uri, preserveAspectRatio: "none", ...place };
+    return pattern(paint.type === "mesh" ? around : place, { tag: "image", attributes });
+  }
   if (paint.type === "linear" && "from" in paint) {
     const [x1, y1] = [paint.from[0] * width, paint.from[1] * height];
     const [x2, y2] = [paint.to[0] * width, paint.to[1] * height];

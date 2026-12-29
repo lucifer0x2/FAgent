@@ -12,7 +12,7 @@
 //!
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
 //! in paint order like the encoder draws: the own fills (a gradient as the mean of its
-//! stops, an image as a neutral gray), text as its greek bars (0.55 × font size per line at
+//! stops, an image as a neutral gray, a pattern as what it repeats), text as its greek bars (0.55 × font size per line at
 //! 40% alpha) in the mean of its fill, an image node as that gray too, a vector as its colors
 //! over the area each one covers, then the children's stand-ins composited source-over as one
 //! layer ([`children`]: side by side they add up by area, as child groups do, and a child over a
@@ -26,6 +26,7 @@ use crate::prepared::{Cached, Prepared};
 use crate::vector::Vector;
 use crate::{cull, stroke};
 use fagent_layout::SceneNode;
+use std::collections::{HashMap, HashSet};
 use vello_common::kurbo::Rect;
 use vello_common::peniko::Color;
 
@@ -163,8 +164,13 @@ pub(crate) fn paints(n: &SceneNode) -> bool {
 }
 
 /// Stand-ins for `nodes`, the list `prepared` (whose tree and colors are complete) was
-/// built from.
-pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
+/// built from; and the mean colors of the nodes with the IDs `repeated`, without their own opacity.
+pub(crate) fn build<'a>(
+    nodes: &'a [SceneNode],
+    prepared: &Prepared,
+    repeated: &HashSet<&str>,
+) -> (StandIns, HashMap<&'a str, Color>) {
+    let mut means = HashMap::new();
     let mut rects: Vec<Option<Rect>> = vec![None; nodes.len()];
     let mut colors: Vec<Premul> = vec![[0.0; 4]; nodes.len()];
     let mut clip_free = vec![false; nodes.len()];
@@ -176,7 +182,9 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
     while let Some((i, done)) = stack.pop() {
         if done {
             let n = &nodes[i];
-            if !paints(n) {
+            // A pattern may repeat what is not drawn itself.
+            let repeats = !n.hidden && !repeated.is_empty() && repeated.contains(n.id.as_str());
+            if !paints(n) && !repeats {
                 continue;
             }
             let kids = &prepared.children[i];
@@ -236,6 +244,12 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
                     p = over(p, sides(&s.width, colors), ring / total);
                 }
             }
+            if repeats {
+                means.insert(n.id.as_str(), unpremultiply(p));
+            }
+            if !paints(n) {
+                continue;
+            }
             let opacity = n.opacity.clamp(0.0, 1.0);
             colors[i] = p.map(|v| v * opacity);
             rects[i] = Some(r);
@@ -260,12 +274,13 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             }
         })
         .collect();
-    StandIns {
+    let stand_ins = StandIns {
         rects,
         longest,
         colors: colors.into_iter().map(pack).collect(),
         clip_free,
-    }
+    };
+    (stand_ins, means)
 }
 
 /// The node's own paint before its children: box fill, then greek bars or the image

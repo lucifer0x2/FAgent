@@ -13,8 +13,8 @@
 //!
 //! Order of the rules, as in `Candidate::validate`: notes, navigation, then per theme
 //! styles and nodes, animation triggers, instances (component graph, expansion, expanded
-//! node budget, per-node instance checks, properties of expanded nodes). Each runs under
-//! a `delta.*` bench phase timer; `delta.closure.nodes` and `delta.instances.expanded`
+//! node budget, per-node instance checks, properties of expanded nodes), patterns. Each runs under a
+//! `delta.*` bench phase timer; `delta.closure.nodes` and `delta.instances.expanded`
 //! count the closure and the expanded nodes.
 mod affected;
 mod enclosed;
@@ -31,7 +31,7 @@ mod themes;
 #[path = "wrap_tests.rs"]
 mod wrap_tests;
 
-use super::{animation_triggers::check_triggers, scope::Resolver, Lookup};
+use super::{animation_triggers::check_triggers, patterns::check_around, scope::Resolver, Lookup};
 use crate::bench_phase::{count, time};
 use crate::Result;
 pub use facts::{facts, Facts};
@@ -78,5 +78,10 @@ pub fn validate_batch(
         }
         Ok(())
     })?;
-    instances::check(before, after, &affected, &themes, (facts, batch.max_nodes))
+    let facts = instances::check(before, after, &affected, &themes, (facts, batch.max_nodes))?;
+    time("delta.patterns", || {
+        let changed = affected.nodes.iter().map(String::as_str);
+        check_around(before, after, changed, facts.total().max(batch.max_nodes))
+    })?;
+    Ok(facts)
 }

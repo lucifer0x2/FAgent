@@ -29,6 +29,7 @@ mod node;
 mod notes;
 mod override_targets;
 mod paint;
+mod patterns;
 mod prop_keys;
 mod properties;
 mod quad;

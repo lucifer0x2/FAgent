@@ -26,6 +26,24 @@ pub const EFFECTS: &[EffectSpec] = &[
         boxes: true,
         value: "what is behind a box, seen through its translucent `fill` (`#ffffff99`); `radius` 0..250",
     },
+    EffectSpec {
+        kind: "texture",
+        keys: &["type", "size", "radius"],
+        boxes: false,
+        value: "the layer moved by noise: bumps of `size` 0.5..100, by `radius` 0..50 px",
+    },
+    EffectSpec {
+        kind: "halftone",
+        keys: &["type", "size", "colors"],
+        boxes: false,
+        value: "the layer in dots every `size` px, larger where darker; `colors?` [dot, between]",
+    },
+    EffectSpec {
+        kind: "dither",
+        keys: &["type", "size", "colors"],
+        boxes: false,
+        value: "the layer in squares of `size` px; `colors?` 2..8, dark to light",
+    },
 ];
 
 /// The effect whose `type` is `kind`.

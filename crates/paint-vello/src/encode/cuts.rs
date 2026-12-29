@@ -4,6 +4,7 @@ use super::Encoder;
 use crate::cull::Shape;
 use crate::direct::{self, Plan};
 use crate::missing::is_missing;
+use crate::paint::Images;
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::shadow::cast;
@@ -165,12 +166,13 @@ impl Encoder<'_> {
             cast::area(n.cast_shadows(), ink.unwrap_or(Rect::ZERO))
         };
         let view = (self.options.viewport).map(|v| self.camera.inverse().transform_rect_bbox(v));
+        let target = self.target();
         let draw = |e: &mut Self, p: &mut P, how| {
             if let Some(vector) = vector {
                 e.stats.layers += vector.shadows(p, n, c.text().1, alpha, how, view);
             } else if let Some(font) = id.and_then(|id| e.resources.fonts.get_mut(id)) {
                 let drawing = text::Drawing {
-                    images: &e.resources.images,
+                    images: &Images::new(&e.resources.images, e.prepared, target),
                     alpha,
                     camera: e.camera,
                     screen: e.screen,

@@ -281,7 +281,7 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
-- **Blurs** (`effects`) are pictures made on the CPU, once, and kept as textures
+- **Effects** and the paints `noise`, `pattern` and `mesh` are pictures made on the CPU, once, and kept as textures
   ([ARCHITECTURE.md](ARCHITECTURE.md)). Before the board is drawn it makes those of the view and of the
   68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
   are left; the frame that makes the last one asks for none. A new picture is drawn where it shows, in

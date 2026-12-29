@@ -21,6 +21,11 @@ use vello_cpu::{Pixmap, RenderContext, RenderSettings};
 #[path = "export_bands.rs"]
 mod bands;
 use bands::{Bands, Plan, BANDS};
+#[path = "export_pictures.rs"]
+mod pictures;
+/// Of the noise that a texture is moved by, for SVG's `feTurbulence`.
+pub use crate::made::{frequency, OCTAVES};
+pub use pictures::{picture, pictures, Embedded, Pictures};
 
 /// Provenance `engineVersion` of PNGs from [`render`].
 pub const ENGINE_VERSION: &str = "fagent-paint-vello-0.1.0/vello_cpu-0.4.0";

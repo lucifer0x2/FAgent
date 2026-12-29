@@ -11,6 +11,7 @@ pub(super) fn check(paint: &Paint) -> Result<(), RenderError> {
     let placed = match paint {
         Paint::Solid(_) => return Ok(()),
         Paint::Image(image) => return image.valid().then_some(()).ok_or_else(invalid),
+        Paint::Made(made) => return made.valid().then_some(()).ok_or_else(invalid),
         Paint::Gradient(Gradient::Linear {
             angle,
             from: None,

@@ -24,20 +24,54 @@
 mod diamond;
 mod gradient;
 mod image;
+mod made;
 
 use crate::color;
+use crate::effects::Effects;
 use crate::image::PLACEHOLDER_BACKGROUND;
 use crate::lod::IMAGE_STAND_IN;
+use crate::made::{Picture, Screen};
 use crate::painter::Painter;
+use crate::prepared::Prepared;
 use crate::resources::Stored;
-use fagent_layout::{BlendMode, Gradient, Paint};
+use fagent_layout::{BlendMode, Gradient, MadePaint, Paint};
+pub(crate) use made::{key, FAINTEST};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
 use vello_common::peniko::{Color, Compose};
 
-/// The images that are there, by asset.
-pub(crate) type Images = BTreeMap<String, Stored>;
+/// What there is to paint with, for one draw.
+pub(crate) struct Images<'a> {
+    /// The images that are there, by asset.
+    stored: &'a BTreeMap<String, Stored>,
+    /// Has the pictures of those paints that are one.
+    effects: &'a Effects,
+    screen: Screen,
+}
+
+impl<'a> Images<'a> {
+    pub fn new(
+        stored: &'a BTreeMap<String, Stored>,
+        prepared: &'a Prepared,
+        screen: Screen,
+    ) -> Self {
+        Self {
+            stored,
+            effects: &prepared.effects,
+            screen,
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.stored.contains_key(id)
+    }
+
+    fn picture(&self, paint: &MadePaint) -> Option<Arc<Picture>> {
+        self.effects.made.get(self.effects.paint(paint)?)
+    }
+}
 
 /// A paint with its colors, parsed once by [`crate::prepared::Prepared`].
 #[derive(Clone, Copy)]
@@ -45,20 +79,24 @@ pub(crate) struct Parsed<'a> {
     pub paint: &'a Paint,
     /// That of a solid.
     pub solid: Option<Color>,
-    /// Parallel to [`Paint::stops`]; empty for one without.
+    /// Parallel to [`Paint::stops`], or those of a made paint; empty for others.
     pub stops: &'a [Option<Color>],
     /// How it is put on what is there, which is up to whoever paints with it.
     pub blend: BlendMode,
 }
 
-/// The colors of `paint`: its own or its stops'. `None` is one that does not parse.
+/// The colors of `paint`: its own or its stops'. `None` is one that does not parse, or the mean color of
+/// a pattern, which `Prepared` puts there.
 pub(crate) fn colors(paint: &Paint) -> impl Iterator<Item = Option<Color>> + '_ {
-    let solid = match paint {
-        Paint::Solid(s) => Some(color::parse(s)),
-        Paint::Gradient(_) | Paint::Image(_) => None,
+    let (solid, made) = match paint {
+        Paint::Solid(s) => (Some(color::parse(s)), None),
+        Paint::Made(MadePaint::Pattern { .. }) => (Some(None), None),
+        Paint::Made(made) => (None, Some(made)),
+        Paint::Gradient(_) | Paint::Image(_) => (None, None),
     };
-    let stops = paint.stops().iter().map(|(_, c)| color::parse(c));
-    solid.into_iter().chain(stops)
+    let stops = paint.stops().iter().map(|(_, c)| c.as_str());
+    let made = made.into_iter().flat_map(MadePaint::colors);
+    solid.into_iter().chain(stops.chain(made).map(color::parse))
 }
 
 impl<'a> Parsed<'a> {
@@ -67,10 +105,11 @@ impl<'a> Parsed<'a> {
         let (own, rest) = run.split_at(match paint {
             Paint::Solid(_) => 1,
             Paint::Gradient(_) | Paint::Image(_) => paint.stops().len(),
+            Paint::Made(made) => made::colors(made),
         });
         let (solid, stops) = match paint {
             Paint::Solid(_) => (own[0], &own[1..]),
-            Paint::Gradient(_) | Paint::Image(_) => (None, own),
+            _ => (None, own),
         };
         (
             Self {
@@ -86,7 +125,7 @@ impl<'a> Parsed<'a> {
     pub fn is_visible(&self) -> bool {
         match self.paint {
             Paint::Solid(_) => self.solid.is_some_and(|c| color::alpha(c) > 0.0),
-            Paint::Gradient(_) | Paint::Image(_) => true,
+            _ => true,
         }
     }
 
@@ -115,7 +154,7 @@ impl<'a> Parsed<'a> {
     /// Whether it is an image that is not there.
     pub fn is_missing(&self, images: &Images) -> bool {
         let id = self.paint.asset_id();
-        id.is_some_and(|id| !images.contains_key(id))
+        id.is_some_and(|id| !images.has(id))
     }
 
     /// What Vello paints with, placed in the box `b` (scene px). In place of a missing image there
@@ -127,10 +166,21 @@ impl<'a> Parsed<'a> {
                 diamond::brushes(g, self.stops, b, alpha)
             }
             Paint::Gradient(g) => Brushes::one(gradient::brush(g, self.stops, b, alpha)),
-            Paint::Image(paint) => match images.get(&paint.asset_id) {
+            Paint::Image(paint) => match images.stored.get(&paint.asset_id) {
                 Some(image) => Brushes::one(image::brush(paint, image, b, alpha)),
                 None => Brushes::solid(Some(PLACEHOLDER_BACKGROUND), alpha * paint.opacity),
             },
+            Paint::Made(paint) => {
+                let picture = images.picture(paint);
+                made::brushes(
+                    paint,
+                    self.stops,
+                    b,
+                    alpha,
+                    picture.as_deref(),
+                    images.screen,
+                )
+            }
         }
     }
 
@@ -140,6 +190,7 @@ impl<'a> Parsed<'a> {
             Paint::Solid(_) => self.solid,
             Paint::Gradient(_) => gradient::mean(self.stops),
             Paint::Image(image) => Some(IMAGE_STAND_IN.multiply_alpha(image.opacity)),
+            Paint::Made(paint) => made::mean(paint, self.stops),
         }
     }
 
@@ -155,7 +206,7 @@ impl<'a> Parsed<'a> {
                 (least, least >= 1.0 && !self.has_layers())
             }
             // Its pixels may have any, and it need not cover the box.
-            Paint::Image(_) => (0.0, false),
+            Paint::Image(_) | Paint::Made(_) => (0.0, false),
         }
     }
 }

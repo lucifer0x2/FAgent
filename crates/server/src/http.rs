@@ -77,6 +77,7 @@ pub(crate) fn viewer_routes(state: &AppState) -> Router<AppState> {
         .route("/api/v1/fonts/font_bundled", get(font))
         .route("/api/v1/jobs/{job}", get(job))
         .route("/api/v1/jobs/{job}/image", get(image))
+        .route("/api/v1/jobs/{job}/pictures", get(pictures))
         .route("/api/v1/jobs/{job}/files/{index}", get(crate::export::file))
         .fallback_service(crate::viewer_static::service(&dist))
         .layer(DefaultBodyLimit::max(15 * 1024 * 1024))
@@ -128,6 +129,10 @@ async fn job(
 }
 async fn image(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response> {
     Ok(binary("image/png", s.jobs.image(&id).await?))
+}
+/// For the HTML preview.
+async fn pictures(State(s): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(crate::jobs::pictures::of_job(&s, &id).await?))
 }
 async fn asset(
     State(s): State<AppState>,
