@@ -65,6 +65,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId` and `preview`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` or `preview` (MCP only) in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
+- `GET /jobs/:jobId/pictures` → `{paints:[{paint,uri,area}],nodes:[{nodeId,uri,area}]}`: what of the scene the HTML preview cannot make itself, drawn when it is asked for. `paint` is a noise, pattern or mesh as the scene has it, without its `blendMode`; `nodes` are those with a `halftone` or a `dither`. `uri` is a PNG as a data URI at 2 pixels per px, `area` `[x,y,width,height]` in px: of a tile from the corner of the box, `[0,0,1,1]` for a mesh, in the scene for a node. `IMAGE_NOT_READY` while the job has no scene.
 - `GET /jobs/:jobId/files/:index` → one file of a ready export job (`export_nodes`) with its MIME type and an attachment `Content-Disposition`; `FILE_NOT_FOUND` 404 for a wrong index or a render job, `IMAGE_NOT_READY` 409 while pending/failed.
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
@@ -303,14 +304,30 @@ vector and entries of its `path` take solids.
 | `conic` | `angle?` (0, up), `center?`, `stops` |
 | `solid` | `color`; only needed for an `opacity` or a `blendMode` |
 | `image` | `assetId`; `fit?` `cover` (default), `contain`, `fit` or `tile`; `crop?` (not for tiles); `scale?` 0.01..100 (tiles, px per image pixel) |
+| `noise` | `size?` 0.5..100 (1, px of a grain), `density?` 0..1 (0.5, places that have one), `colors?` 1..3 (black), `seed?` 0..4294967295 (0) |
+| `pattern` | `nodeId`, `scale?` 0.01..100 (1), `gap?` 0..10000 px (0), `offset?` `row` or `column` |
+| `mesh` | `points`: 3..16 `[x, y, color]`, x and y 0..1, parts of the box |
 
 - `from`, `to` and `center` are parts of the box, -10..10; angles are degrees clockwise. `stops` are
-  2..16 `[position, color]`, blended premultiplied as in CSS. Colors take color tokens, `scale` a number
-  token, both in the node's theme.
-- Each takes `opacity?` 0..1. In a scene it is in the alpha of the colors, and only an `image` has the field.
+  2..16 `[position, color]`, blended premultiplied as in CSS. Colors take color tokens, `scale` and
+  `density` number tokens, `size` and `gap` dimension tokens, all in the node's theme.
+- Each takes `opacity?` 0..1. In a scene it is in the alpha of the colors, and only an `image` and a
+  `pattern` have the field.
 - An `assetId` in a paint counts as a reference like an image node's: a missing one is refused, the
   asset is in the scene's `assets`, in the page's guards and in the scope of an export, and a file that
   cannot be read fails strict exports. Boards show `#ffe4e6` in the shape until it is there.
+- **`noise`** is square grains over what is below: a tile that repeats from the box's top left corner, the same
+  bytes for the same keys on every platform. Grains below half a device px are drawn as their mean color.
+- **`pattern`** repeats the box of another node from the top left corner on, cut at that box and without the
+  node's own `opacity`: with 0 it is seen in its patterns alone. `offset` moves every other row (column) by half a
+  tile. `nodeId` counts as a reference (`node:<id>`): an authored node of the same root frame, in a component one
+  of that component, not the node itself or one around it, and no chain of patterns that needs itself or has more
+  than 8 links. That is checked on the result of a batch, so a node cannot be deleted or moved away while a
+  pattern needs it. In an instance the ID means the instance's own copy if there is one; a scene has that one's
+  ID. A copy of a subtree (`duplicate_subtree`) repeats the copies in it. A style with a pattern serves one root
+  frame. A repeated node with `visible:false` takes no space, so there is nothing to repeat: `PATTERN_EMPTY`.
+- **`mesh`** melts colors into one another: at a place each counts `1 / (d² + 0.04)²`, where `d` is its distance
+  in parts of the box; the sum of the premultiplied colors is divided by that of the weights.
 - In a scene, a box has the paints that Canvas2D knows (solids, `linear` by angle, `radial` without a
   turn) in `fill` and the others in `extraFills`; a vector has its own in `vector.fill`.
 - `fill` of a box or a vector is also a list of 0..8 paints and colors, bottom first (`[]` is transparent), in
@@ -330,7 +347,7 @@ vector and entries of its `path` take solids.
 refused with the name that is meant.
 
 - A node is put as one picture on what its **group** painted before it. Groups are the root frame, on which a
-  mode has no effect, and nodes with a mode of their own, `opacity` below 1 or a layer `blur`. A frame that only
+  mode has no effect, and nodes with a mode of their own, `opacity` below 1 or an effect on the layer. A frame that only
   clips is none, whatever its fill. `normal` is the same as no mode.
 - A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
   that through.
@@ -339,6 +356,29 @@ refused with the name that is meant.
 - Scenes have `blendMode` and `showBehind` only where they do something, and never a `blendMode` on the root.
   SVG files have the modes of nodes and fills. Canvas2D draws everything as `normal`, the bottom fill alone, and
   says `CANVAS_NOT_DRAWN`.
+
+### Effects
+
+`effects` of any node but a page is a list with at most one of each `type` (Task 65):
+
+| `type` | Keys | What it does |
+| --- | --- | --- |
+| `blur` | `radius` 0..250 | Blurs the node with all in it; `radius` is the standard deviation, as in CSS `blur()` |
+| `backdrop-blur` | `radius` 0..250 | Blurs what is behind a box |
+| `texture` | `size` 0.5..100, `radius` 0..50 | Moves every point of the node by up to `radius` px, as noise with bumps of `size` px says |
+| `halftone` | `size` 0.5..100, `colors?` 1..2 | Dots on a grid turned by 45°, `size` px apart, that cover as much as the node is dark there; `colors` are that of the dots and that between them, else their own on nothing |
+| `dither` | `size` 0.5..100, `colors?` 2..8 | Squares of `size` px, each of one of `colors` (from dark to light), mixed in Bayer's 8 × 8 order; without them each channel is 0 or full |
+
+- Lengths take dimension tokens, colors color tokens and solid fill styles. A state's and an override's list
+  replaces the resting one.
+- Those on the node are applied in the order of the list, like a CSS `filter`; `backdrop-blur` is not one of them.
+  `halftone` and `dither` keep the shape of the node, its alpha, and only change its colors.
+- `texture` is `feTurbulence` (`fractalNoise`, `baseFrequency` 0.5 / `size`, 3 octaves, seed 0) and
+  `feDisplacementMap` (`scale` 2 × `radius`, channels R and G) from the node's top left corner on.
+- They are drawn at 2 pixels per px, so they get softer beyond 200 %, and coarser where a node is larger than 1
+  Mpx at that size or a frame has more than 32 Mpx of them.
+- SVG files have `blur` and `texture`, and say `SVG_EFFECT_NOT_EXPORTED` for the others. Canvas2D draws none
+  (`CANVAS_NOT_DRAWN`).
 
 ### Outlines and shadows of text
 
