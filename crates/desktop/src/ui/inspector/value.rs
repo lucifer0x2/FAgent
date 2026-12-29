@@ -69,6 +69,16 @@ pub struct Paint {
     pub opacity: Option<String>,
 }
 
+impl Paint {
+    pub fn none() -> Self {
+        Self {
+            swatch: None,
+            shown: "None".into(),
+            opacity: None,
+        }
+    }
+}
+
 pub type Rgba = [u8; 4];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,11 +153,7 @@ impl Values<'_> {
     pub fn paint(&self, value: &Value) -> Option<Paint> {
         // Only a vector can say so.
         if value == "none" {
-            return Some(Paint {
-                swatch: None,
-                shown: "None".into(),
-                opacity: None,
-            });
+            return Some(Paint::none());
         }
         if let Some(paint) = self.typed(value) {
             return Some(paint);
@@ -196,12 +202,34 @@ impl Values<'_> {
         })
     }
 
-    /// What says its `type`.
+    /// What says its `type`. Its blend mode is for the list that it is in.
     fn typed(&self, value: &Value) -> Option<Paint> {
-        match value.get("type")?.as_str()? {
-            "image" => self.image(value),
-            kind => self.gradient(kind, value),
-        }
+        let kind = value.get("type")?.as_str()?;
+        let mut own = value.as_object()?.clone();
+        own.remove("blendMode");
+        let opacity = own.remove("opacity").map(|opacity| self.percent(&opacity));
+        let own = Value::Object(own);
+        let paint = match kind {
+            "solid" => self.solid(&own),
+            "image" => self.image(&own),
+            kind => self.gradient(kind, &own),
+        }?;
+        Some(match opacity {
+            None => paint,
+            Some(opacity) => Paint {
+                opacity: Some(opacity?.copied().to_owned()),
+                ..paint
+            },
+        })
+    }
+
+    /// A color with an opacity beside it.
+    fn solid(&self, value: &Value) -> Option<Paint> {
+        only(value.as_object()?, &["type", "color"])?;
+        let color = value.get("color")?;
+        // No other paint, which could lead back to this one.
+        self.color(color)?;
+        self.paint(color)
     }
 
     fn image(&self, value: &Value) -> Option<Paint> {

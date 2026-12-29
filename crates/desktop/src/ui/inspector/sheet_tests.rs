@@ -504,6 +504,37 @@ fn a_fill_style_from_an_instance_reads_as_the_fill_where_it_is_drawn() {
     );
 }
 
+/// Each fill of a list has its number, and what blends says how.
+#[test]
+fn a_list_of_fills_and_blend_modes_have_rows() {
+    let stops = json!([[0, "#fff"], [1, "#000"]]);
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "rectangle", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let fills = json!(["#336699", {"type":"solid","color":"#ff0000","opacity":0.25,"blendMode":"color-burn"},
+        {"type":"linear","stops":stops,"opacity":0.5}]);
+    let shadow = json!([{"color":"#000","blendMode":"multiply","showBehind":true}]);
+    assert_eq!(
+        of(json!({"blendMode":"soft-light","fill":fills,"shadow":shadow})),
+        [
+            "Blend mode=Soft light",
+            "Fill 1=#336699 100%",
+            "Fill 2=#FF0000 25%",
+            "Blend mode=Color burn",
+            "Fill 3=Linear gradient 50%",
+            "Shadow=#000000 100%",
+            "Show behind=On",
+            "Blend mode=Multiply"
+        ]
+    );
+    assert_eq!(of(json!({"fill":[]})), ["Fill=None -"]);
+    assert_eq!(
+        of(json!({"fill":{"type":"solid","color":"#ff0000","opacity":0.5}})),
+        ["Fill=#FF0000 50%"]
+    );
+}
+
 #[test]
 fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
     let stops = json!([[0, "#fff"], [1, "#000"]]);
@@ -519,6 +550,15 @@ fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
         ("stroke", with(known.clone(), "dash", json!("dotted"))),
         ("stroke", json!([known, {"color":"#111","join":"miter"}])),
         ("shadow", json!([{"color":"#000","y":4,"mode":"glow"}])),
+        ("shadow", json!([{"color":"#000","showBehind":"yes"}])),
+        (
+            "fill",
+            json!(["#fff", {"type":"solid","color":"#000","tint":1}]),
+        ),
+        (
+            "fill",
+            json!(["#fff", {"type":"solid","color":"#000","blendMode":1}]),
+        ),
         (
             "animations",
             json!([{"name":"a","duration":9,"rate":2,"keyframes":[{"opacity":0}]}]),
@@ -660,6 +700,7 @@ fn authored(key: &str) -> Value {
         "fill" => json!("none"),
         "opacity" => json!(0.5),
         "effects" => json!([{"type":"blur","radius":6}]),
+        "blendMode" => json!("multiply"),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
         "path" => json!([{"d":"M0 0h5"}, {"d":"M0 5h5","fill":"#f00","opacity":0.4}]),

@@ -72,12 +72,11 @@ impl<'a> Reader<'a> {
             self.row(key, label, |v| values.size(v));
         }
         self.row("opacity", "Opacity", |v| values.percent(v));
+        self.row("blendMode", "Blend mode", named);
         self.row("visible", "Visible", on_off);
         self.arrangement();
-        if let Some(paint) = self.take("fill", |v| values.paint(v)) {
-            let label = "Fill".into();
-            self.rows.push(Row::Paint { label, paint });
-        }
+        let rows = self.take("fill", |v| fills(values, v));
+        self.rows.extend(rows.into_iter().flatten());
         // A vector's runs along its path, in other units.
         if kind != "vector" {
             let rows = self.take("stroke", |v| each(v, "Stroke", |v, l| stroke(values, v, l)));
@@ -118,7 +117,6 @@ impl<'a> Reader<'a> {
             self.props.insert(format!("layout.{key}"), value);
         }
         self.props.remove("layout");
-        let named = |v: &Value| Some(words(v.as_str()?).into());
         // `free` places children by their own position, as no layout does: not a direction.
         self.row("layout.mode", "Direction", |v| {
             named(v).filter(|_| v != "free")
@@ -173,7 +171,6 @@ impl<'a> Reader<'a> {
         self.row("styleId", "Style", |v| {
             Some(registry.style(v.as_str()?)?.name.as_str().into())
         });
-        let named = |v: &Value| Some(words(v.as_str()?).into());
         let font = self.take("fontId", |v| registry.font(v.as_str()?));
         match font {
             Some(font) => self.rows.push(Row::value("Font", font.family.as_str())),
@@ -235,6 +232,40 @@ pub fn numbered(label: &str, index: usize, count: usize) -> String {
     }
 }
 
+/// A fill, or each of a list, bottom first, with its number and its blend mode.
+fn fills(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let list = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), |list| list);
+    if list.is_empty() {
+        let (label, paint) = ("Fill".into(), Paint::none());
+        return Some(vec![Row::Paint { label, paint }]);
+    }
+    let mut rows = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let label = numbered("Fill", index, list.len());
+        let paint = values.paint(value)?;
+        rows.push(Row::Paint { label, paint });
+        if let Some(entry) = value.as_object() {
+            rows.extend(mode(entry)?);
+        }
+    }
+    Some(rows)
+}
+
+/// The row for the blend mode of a paint or a shadow that has one.
+fn mode(of: &Map<String, Value>) -> Option<Option<Row>> {
+    let mode = of.get("blendMode").map(named);
+    match mode {
+        None => Some(None),
+        Some(mode) => Some(Some(Row::value("Blend mode", mode?))),
+    }
+}
+
+fn named(value: &Value) -> Option<Shown> {
+    Some(words(value.as_str()?).into())
+}
+
 fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
     only(stroke, &["color", "width", "align", "dash"])?;
     let color = stroke.get("color")?;
@@ -270,7 +301,8 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
 }
 
 fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
-    only(layer, &["color", "x", "y", "blur", "spread", "inset"])?;
+    let known = ["color", "x", "y", "blur", "spread", "inset"];
+    only(layer, &[&known[..], &["blendMode", "showBehind"]].concat())?;
     let paint = values.paint(layer.get("color")?)?;
     let mut rows = vec![Row::Paint { label, paint }];
     let side = |key: &str| match layer.get(key) {
@@ -286,9 +318,12 @@ fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Opti
             rows.push(Row::value(label, values.number(value, " px")?));
         }
     }
-    if let Some(inset) = layer.get("inset") {
-        rows.push(Row::value("Inset", on_off(inset)?));
+    for (key, label) in [("inset", "Inset"), ("showBehind", "Show behind")] {
+        if let Some(value) = layer.get(key) {
+            rows.push(Row::value(label, on_off(value)?));
+        }
     }
+    rows.extend(mode(layer)?);
     Some(rows)
 }
 

@@ -38,7 +38,7 @@ impl Screen {
         self.node(parent, "text", at, props);
     }
 
-    fn card(&mut self, parent: &str, at: [u32; 4], index: usize) {
+    fn card(&mut self, parent: &str, at: [u32; 4], index: usize) -> String {
         let [_, _, width, _] = at;
         let mut props = json!({"fill":"#ffffff","radius":16,"clip":true,"layout":{"mode":"free"}});
         if index.is_multiple_of(2) {
@@ -62,10 +62,11 @@ impl Screen {
             json!({"fill":"#2456d6","radius":17,"layout":{"mode":"free"}}),
         );
         self.text(&button, [20, 9, 80, 18], 12, "#ffffff", "Read more");
+        card
     }
 }
 
-fn screen(index: usize, bars: Option<bool>) -> Vec<Value> {
+fn screen(index: usize, bars: Option<&str>) -> Vec<Value> {
     let phone = index % 3 == 2;
     let (width, sections, columns) = if phone { (390, 3, 1) } else { (1440, 3, 4) };
     let section_height = if phone { 1100 } else { 700 };
@@ -115,6 +116,7 @@ fn screen(index: usize, bars: Option<bool>) -> Vec<Value> {
         ink,
         COPY[index % COPY.len()],
     );
+    let mut first = None;
     for section in 0..sections {
         let top = 540 + section * section_height;
         let name = format!("Section {}", section + 1);
@@ -124,21 +126,35 @@ fn screen(index: usize, bars: Option<bool>) -> Vec<Value> {
         for slot in 0..if phone { 3 } else { 8 } {
             let (column, row) = (slot % columns, slot / columns);
             let at = [24 + column * (card + gap), top + 56 + row * 324, card, 306];
-            screen.card(&root, at, (index + slot as usize) % 7);
+            let card = screen.card(&root, at, (index + slot as usize) % 7);
+            first.get_or_insert(card);
         }
     }
-    if let Some(blurs) = bars {
-        let mut look = json!({"fill":"#ffffff99"});
-        if blurs {
-            look["effects"] = json!([{"type":"backdrop-blur","radius":20}]);
+    let multiply = |fill: &str| json!({"fill":fill,"blendMode":"multiply"});
+    let blur = json!([{"type":"backdrop-blur","radius":20}]);
+    let look = match bars {
+        None => return screen.operations,
+        // On the gradient of the first card.
+        Some("badge") => {
+            screen.node(
+                &first.expect("every screen has cards"),
+                "rectangle",
+                [24, 60, 90, 40],
+                multiply("#ffcc00"),
+            );
+            return screen.operations;
         }
-        screen.node(&root, "frame", [0, height - 300, width, 90], look);
-    }
+        Some("plain") => json!({"fill":"#ffffff99"}),
+        Some("blur") => json!({"fill":"#ffffff99","effects":blur}),
+        Some("blend") => multiply("#ffe08099"),
+        Some(other) => panic!("no such bars: {other}"),
+    };
+    screen.node(&root, "frame", [0, height - 300, width, 90], look);
     screen.operations
 }
 
 /// The operations that make `screens` root frames on the page `home`; `bars` as `--bars` says.
-pub fn operations(screens: usize, bars: Option<bool>) -> Vec<Value> {
+pub fn operations(screens: usize, bars: Option<&str>) -> Vec<Value> {
     (0..screens).flat_map(|index| screen(index, bars)).collect()
 }
 

@@ -3,7 +3,7 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--sheet vector|text|rect] [--bars plain|blur] [--seconds N] [--zoom fit,0.16,1]
+//! [--sheet vector|text|rect] [--bars plain|blur|blend|badge] [--seconds N] [--zoom fit,0.16,1]
 //! [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
@@ -11,7 +11,8 @@
 //! prints the time between the frames on the screen; the window has to stay in sight. With `--threads` it
 //! compares these numbers of strip threads, in turns within one process. With `--sheet` the board
 //! has sheets of small nodes instead of screens (`sheets`), looked at from 100 % and 50 %. With
-//! `--bars` every screen has a translucent bar over its cards, which may blur what is behind it.
+//! `--bars` every screen has a translucent bar over its cards, which may blur what is behind it or
+//! blend with it, or in place of that a badge which blends with one of its cards.
 mod bench;
 mod project;
 #[path = "../support/screen.rs"]
@@ -36,8 +37,8 @@ struct Args {
     screens: usize,
     /// The kind of the nodes on the sheets, when the board has sheets.
     sheet: Option<String>,
-    /// Whether the bars of the screens blur, when they have some.
-    bars: Option<bool>,
+    /// What is over the cards of the screens, if anything.
+    bars: Option<String>,
     seconds: f64,
     zooms: Vec<String>,
     /// Numbers of strip threads to compare.
@@ -49,7 +50,7 @@ impl Args {
     fn operations(&self) -> Vec<serde_json::Value> {
         match &self.sheet {
             Some(kind) => sheets::operations(kind),
-            None => project::operations(self.screens, self.bars),
+            None => project::operations(self.screens, self.bars.as_deref()),
         }
     }
 }
@@ -80,7 +81,7 @@ fn args() -> Args {
                 args.sheet = Some(value());
                 args.zooms = vec!["1".into(), "0.5".into()];
             }
-            "--bars" => args.bars = Some(value() == "blur"),
+            "--bars" => args.bars = Some(value()),
             "--seconds" => args.seconds = value().parse().unwrap(),
             "--zoom" => args.zooms = value().split(',').map(String::from).collect(),
             "--threads" => {
