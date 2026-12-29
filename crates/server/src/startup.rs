@@ -9,7 +9,7 @@ use fagent_server::{embed::StorageOptions, ExportRetention, PublicViewer, Render
 use fagent_storage::NoteLimits;
 use options::{
     bind_host, env_port, live_updates, render_backend, switch, trusted_proxy, url_import,
-    viewer_overscan,
+    validate_on_load, viewer_overscan,
 };
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
 
@@ -18,7 +18,7 @@ pub const HELP: &str =
 [--public-viewer-port 3848 --public-viewer-origin https://machine.tailnet.ts.net]
 [--public-viewer-live-updates on|off]
 [--render-backend chromium|vello] [--export-ttl-secs SECONDS] [--export-budget-mib MIB]
-[--url-import on|off]
+[--url-import on|off] [--validate-on-load on|off]
 RENDER_BACKEND defaults to the backend chosen at build time by FAGENT_RENDER_BACKEND (vello
 unless the binary was built with chromium). --render-backend overrides RENDER_BACKEND. chromium
 needs the Node worker runtime (worker/, renderer/dist, layout-step) in the workspace; a vello
@@ -57,7 +57,11 @@ Export download files are kept in memory only, so a restart ends every download 
 overrides its variable.
 import_asset can download one asset from a public https url (no private, loopback or link-local
 addresses). --url-import off or FAGENT_URL_IMPORT=off turns that off for servers that must not
-make outbound requests; the flag overrides the variable (default on).";
+make outbound requests; the flag overrides the variable (default on).
+--validate-on-load on or FAGENT_VALIDATE_ON_LOAD=on checks every rule of a project after it is
+loaded into memory and logs the code and node of what is broken; the project is served either
+way. It delays no request but needs several times the project's memory while it runs (default
+off; the flag overrides the variable).";
 
 pub struct Startup {
     pub storage: StorageOptions,
@@ -74,6 +78,9 @@ pub struct Startup {
     pub export_retention: ExportRetention,
     /// Whether `import_asset` accepts `url` (`--url-import`, `FAGENT_URL_IMPORT`; default on).
     pub url_import: bool,
+    /// Whether a loaded project is validated in full (`--validate-on-load`,
+    /// `FAGENT_VALIDATE_ON_LOAD`; default off).
+    pub validate_on_load: bool,
 }
 
 impl Startup {
@@ -92,6 +99,7 @@ impl Startup {
         let mut export_ttl = None;
         let mut export_budget = None;
         let mut url_flag = None;
+        let mut validate_flag = None;
         let mut workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut args = env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -155,6 +163,12 @@ impl Startup {
                             .ok_or("--url-import must be on or off")?,
                     )
                 }
+                "--validate-on-load" => {
+                    validate_flag = Some(
+                        switch(&args.next().ok_or("--validate-on-load needs on or off")?)
+                            .ok_or("--validate-on-load must be on or off")?,
+                    )
+                }
                 "--export-budget-mib" => {
                     export_budget = Some(args.next().ok_or("--export-budget-mib needs a number")?)
                 }
@@ -167,6 +181,7 @@ impl Startup {
         let note_limits = note_limits::note_limits()?;
         let export_retention = export_retention::export_retention(export_ttl, export_budget)?;
         let url_import = url_import(url_flag)?;
+        let validate_on_load = validate_on_load(validate_flag)?;
         let port = match port {
             Some(port) => port,
             None => env_port()?,
@@ -215,6 +230,7 @@ impl Startup {
             note_limits,
             export_retention,
             url_import,
+            validate_on_load,
         }))
     }
 }
