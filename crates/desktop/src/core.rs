@@ -265,6 +265,7 @@ impl Core {
                 self.active = index;
             }
             Action::Reopen(tab) => self.reopen(tab),
+            Action::Decline(project) => self.decline(&project),
             Action::Close(index) => self.close(index, painter),
             Action::Reload(index) => {
                 if let Some(tab) = self.tabs.get_mut(index) {

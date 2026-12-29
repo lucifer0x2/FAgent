@@ -1,8 +1,8 @@
 //! What a project that breaks the app leaves behind, in the real window. After a panic in the
 //! cards and in the drawing the app goes on with an error in that tab, and shows the project again
 //! once the cause is gone; after a third one it leaves the project to the user. An app that is
-//! killed while it opens a project starts again without it and says so. Everything lives in a
-//! temporary directory.
+//! killed while it opens a project starts again without it and says so, every time. Everything
+//! lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --features fault-injection --example panic_check`
 #[path = "support/quit.rs"]
@@ -102,8 +102,11 @@ fn check() {
     child.kill().unwrap();
     child.wait().unwrap();
     println!("killed after {:?}", started.elapsed());
-    assert!(this("--again").status().unwrap().success());
-    assert!(!file.exists());
+    // Quit without opening it, the next one has it still.
+    for _ in 0..2 {
+        assert!(this("--again").status().unwrap().success());
+        assert!(file.exists());
+    }
     println!("pass");
 }
 

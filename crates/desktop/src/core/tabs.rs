@@ -4,27 +4,33 @@ use crate::{
     backend::{Command, Live},
     recent,
     render::Painter,
-    session::Session,
+    session::{SavedTab, Session},
     source::{Finding, ProjectRef},
     tab::Tab,
     ui::{Notice, Offer},
 };
 
 impl Core {
-    /// Opens the saved tabs once, when the same database or server is up.
+    /// A connection is up. The first one opens the saved tabs, if they are its own; each offers
+    /// what is held back on it.
     pub(super) fn restore(&mut self) {
-        let Some(mut session) = self.session.take() else {
-            return;
-        };
-        if !self.settings.restore_session
-            || session.connection != Session::connection(&self.settings)
-        {
+        if let Some(session) = self.session.take() {
+            self.open_saved(session);
+        }
+        self.offer_held();
+    }
+
+    fn open_saved(&mut self, mut session: Session) {
+        if let Some(left) = self.left.take() {
+            self.hold_back(left, &mut session);
+        }
+        let connection = Session::connection(&self.settings);
+        if !self.settings.restore_session || session.connection != connection {
             session.tabs.clear();
         }
-        self.opening.clear();
-        if let Some(left) = self.left.take() {
-            self.hold_back(left, &mut session.tabs);
-        }
+        // A session from before a run that was killed still has them.
+        let is_held = |tab: &SavedTab| self.opening.is_held(&connection, &tab.project);
+        session.tabs.retain(|tab| !is_held(tab));
         if session.tabs.is_empty() {
             return;
         }
@@ -107,8 +113,7 @@ impl Core {
         if let Err(error) = self.recent.save(&self.config_dir) {
             eprintln!("recent projects: {error}");
         }
-        self.ui.covers.opened(&project.project_id);
-        self.forget_offer(&project.project_id);
+        self.unhold(&project.project_id);
         let index = self.position(&project.project_id).unwrap_or_else(|| {
             let id = project.project_id.clone();
             self.tabs.push(Tab::new(project.project_id, project.name));
@@ -163,6 +168,9 @@ impl Core {
             self.release(&tab.project, painter.as_deref_mut());
         }
         self.active = None;
+        // What is held back is offered again where it belongs: it is on disk.
+        let is_offer = |notice: &Notice| matches!(notice.offer, Some(Offer::Open { .. }));
+        self.ui.notices.retain(|notice| !is_offer(notice));
     }
 
     /// The GPU is a new one: images and covers are fetched again, scenes are kept.

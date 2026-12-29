@@ -78,7 +78,7 @@ impl<T: AsRef<str>> PartialEq<T> for Notice {
 pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState, actions: &mut Vec<Action>) {
     let side = WIDTH.min(page.width() - 32.0);
     let mut top = page.top() + 16.0;
-    let mut dismissed = None;
+    let (mut dismissed, mut is_taken) = (None, false);
     let older = state.notices.len().saturating_sub(SHOWN);
     for (index, notice) in state.notices.iter().skip(older).enumerate() {
         let mut job = LayoutJob::single_section(
@@ -124,6 +124,7 @@ pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState, actions: &mut V
                 let button = Button::new(label, Look::Soft).show(ui, button);
                 if state.dismissed.clicked(ui, &button) {
                     actions.extend(notice.action());
+                    is_taken = matches!(notice.offer, Some(Offer::Open { .. }));
                 }
             }
             let close = icon_button(ui, close, Icon::Close, 16.0, "Dismiss");
@@ -138,7 +139,13 @@ pub(super) fn show(ui: &mut Ui, page: Rect, state: &mut UiState, actions: &mut V
         waiting(ui, pos2(page.center().x, top), older);
     }
     if let Some(index) = dismissed {
-        state.notices.remove(index);
+        let notice = state.notices.remove(index);
+        if let Some(Offer::Open { tab }) = notice.offer {
+            actions.push(Action::Decline(tab.project));
+        }
+    }
+    // The message of an offer that is taken goes as well, once the project is opened.
+    if dismissed.is_some() || is_taken {
         state.dismissed = Change::now(ui);
     }
 }
@@ -206,6 +213,14 @@ mod tests {
             });
             output.textures_delta.clear();
             let tree = output.platform_output.accesskit_update.unwrap();
+            // As the core opens a project.
+            for action in &self.actions {
+                if let Action::Reopen(tab) = action {
+                    let project = Some(&tab.project);
+                    let notices = &mut self.state.notices;
+                    notices.retain(|notice| notice.project.as_ref() != project);
+                }
+            }
             let named = tree.nodes.iter().filter_map(|(_, node)| {
                 let at = node.bounds()?;
                 let [x0, y0, x1, y1] = [at.x0, at.y0, at.x1, at.y1].map(|side| side as f32);
@@ -303,6 +318,69 @@ mod tests {
         assert_eq!(window.state.notices.len(), 2);
         window.dismiss(&text, 1);
         assert_eq!(window.state.notices, ["message 1"]);
+    }
+
+    /// With an offer for each of these projects, the first one on top.
+    fn offers(projects: &[&str]) -> Window {
+        let mut window = Window::open(0);
+        let offer = |project: &&str| Notice {
+            text: format!("message {project}"),
+            project: Some((*project).to_owned()),
+            offer: Some(Offer::Open {
+                tab: SavedTab {
+                    project: (*project).to_owned(),
+                    name: (*project).to_owned(),
+                    page: String::new(),
+                    camera: None,
+                    selection: None,
+                },
+            }),
+        };
+        window.state.notices = projects.iter().map(offer).collect();
+        window.pass(Vec::new());
+        window.pass(Vec::new());
+        window
+    }
+
+    #[test]
+    fn a_double_click_takes_one_offer() {
+        let mut window = offers(&["a", "b", "c"]);
+        let top = |window: &Window| {
+            let card = window.at(window.shown()[0]);
+            let buttons = window.named.iter().filter(|(name, _)| name == "Open");
+            let mut buttons = buttons.map(|(_, button)| *button);
+            let button = buttons.find(|button| card.contains_rect(*button));
+            button.unwrap().center()
+        };
+        let opened = |window: &Window| -> Vec<String> {
+            let actions = window.actions.iter();
+            let opened = actions.filter_map(|action| match action {
+                Action::Reopen(tab) => Some(tab.project.clone()),
+                _ => None,
+            });
+            opened.collect()
+        };
+        let at = top(&window);
+        window.click(at, 2);
+        assert_eq!(opened(&window), ["a"]);
+        assert_eq!(window.state.notices, ["message b", "message c"]);
+        assert_eq!(top(&window), at, "the next one is under the pointer");
+        window.click(at, 1);
+        assert_eq!(opened(&window), ["a", "b"], "a click later counts");
+    }
+
+    #[test]
+    fn an_offer_that_is_dismissed_is_declined() {
+        let mut window = offers(&["a", "b"]);
+        window.state.notices.push("another message".into());
+        window.pass(Vec::new());
+        window.dismiss("message b", 1);
+        window.dismiss("another message", 1);
+        let [Action::Decline(project)] = &window.actions[..] else {
+            panic!("one offer is declined");
+        };
+        assert_eq!(project, "b");
+        assert_eq!(window.state.notices, ["message a"]);
     }
 
     #[test]

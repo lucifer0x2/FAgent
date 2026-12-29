@@ -512,7 +512,7 @@ impl App {
             self.revival.broke();
         }
         match shown {
-            Shown::Yes => self.core.shown(),
+            Shown::Yes => self.core.shown(canvas.is_some()),
             Shown::Lost => win.open_surface(gpu),
             Shown::No => {}
         }

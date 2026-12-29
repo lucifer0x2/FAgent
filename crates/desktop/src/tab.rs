@@ -290,16 +290,24 @@ impl Tab {
         self.released.clear();
     }
 
+    /// There is a revision of the project to show.
+    pub fn has_arrived(&self) -> bool {
+        self.document.is_some() || self.incoming.is_some()
+    }
+
     /// Nothing has come of the project yet, and nobody has said why.
     pub fn is_awaited(&self) -> bool {
-        let is_known = self.document.is_some() || self.incoming.is_some() || self.error.is_some();
+        let is_known = self.has_arrived() || self.error.is_some();
         !is_known && !matches!(self.live, Live::Failed(_) | Live::Lost(_))
     }
 
-    /// There is no more to come: the page is complete, or the board says what is wrong.
+    /// There is no more to come: the page is complete, or the board says why there is none. A
+    /// server that is away for now may still send it.
     pub fn is_settled(&self) -> bool {
-        let is_complete = !self.has_work() && self.remaining() == 0;
-        self.error.is_some() || (!self.is_awaited() && is_complete)
+        match self.has_arrived() {
+            true => !self.has_work() && self.remaining() == 0,
+            false => self.error.is_some() || matches!(self.live, Live::Lost(_)),
+        }
     }
 
     /// Work [`Tab::run`] can do now.

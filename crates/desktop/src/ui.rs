@@ -60,6 +60,8 @@ pub enum Action {
     Select(Option<usize>),
     /// Open a tab as it was.
     Reopen(SavedTab),
+    /// Offer this project, which is held back, no more.
+    Decline(String),
     Close(usize),
     Reload(usize),
     /// Bring the tab of a project to the front, at a node.
@@ -137,7 +139,7 @@ pub struct UiState {
     pub settings: Option<SettingsForm>,
     /// Messages shown until dismissed.
     pub notices: Vec<Notice>,
-    /// The last one was.
+    /// When the last one went.
     dismissed: press::Change,
     pub tool: Tool,
     /// The window fills the screen, without title bar buttons.
