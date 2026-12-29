@@ -5,8 +5,13 @@
 //!
 //! Errors name the whole field, down to `props.path[2].stroke.color`, and quote at most
 //! [`QUOTED`] characters of what was written: a path has up to 16 KiB.
-use super::{scope::Resolver, stroke::solid_dash, values::*};
+use super::{
+    scope::Resolver,
+    stroke::{dash_offset, dash_pattern, one_of},
+    values::*,
+};
 use crate::error::*;
+use fagent_layout::MAX_MITER_LIMIT;
 use fagent_vector::{limits::MAX_PARTS, scan_node, ViewBox};
 use serde_json::{Map, Value};
 
@@ -14,7 +19,7 @@ use serde_json::{Map, Value};
 /// that was copied from one.
 pub(super) const PATH_REQUIRED: &str = "A vector requires path. Tree reads leave it out: copy the node with duplicate_subtree, or read it with properties:[\"path\"]";
 const ENTRY_KEYS: &str = "{d, fill?, stroke?, fillRule?, opacity?}";
-const STROKE_KEYS: &str = "{color, width?, cap?, join?, dash?}";
+const STROKE_KEYS: &str = "{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}";
 /// The most characters of a value that an error repeats.
 const QUOTED: usize = 40;
 
@@ -40,8 +45,20 @@ impl Resolver<'_> {
         Ok(())
     }
 
-    /// The references of a vector's stroke at `field`, whole or a part of one.
-    pub(super) fn resolve_vector_stroke(&self, stroke: &mut Value, field: &str) -> Result<()> {
+    /// The references of a vector's stroke at `field`, whole or a part of one. Its color may be a
+    /// paint, that of an `entry` of `path` may not.
+    pub(super) fn resolve_vector_stroke(
+        &self,
+        stroke: &mut Value,
+        field: &str,
+        entry: bool,
+    ) -> Result<()> {
+        if let Some(color) = stroke.get_mut("color").filter(|_| !entry) {
+            let is_paint = color.get("type").is_some() || color.get("styleId").is_some();
+            if is_paint {
+                self.resolve_stroke_paint(color, &format!("{field}.color"))?;
+            }
+        }
         for (key, expected) in [("color", "color"), ("width", "dimension")] {
             if let Some(value) = stroke.as_object_mut().and_then(|s| s.get_mut(key)) {
                 self.vector_reference(value, expected, &format!("{field}.{key}"))?;
@@ -62,7 +79,7 @@ impl Resolver<'_> {
                 }
             }
             if let Some(stroke) = entry.get_mut("stroke") {
-                self.resolve_vector_stroke(stroke, &format!("props.path[{i}].stroke"))?;
+                self.resolve_vector_stroke(stroke, &format!("props.path[{i}].stroke"), true)?;
             }
         }
         Ok(())
@@ -86,8 +103,9 @@ pub fn merge_state_strokes(props: &mut Map<String, Value>) {
     }
 }
 
-/// Checks the resolved stroke at `field`, or the part of one that a state or an entry gives.
-pub(super) fn stroke(value: &Value, field: &str) -> Result<()> {
+/// Checks the resolved stroke at `field`, or the part of one that a state or an `entry` of `path`
+/// gives.
+pub(super) fn stroke(value: &Value, field: &str, entry: bool) -> Result<()> {
     let stroke = value.as_object().ok_or_else(|| {
         let kind = if value.is_array() { ", not a list" } else { "" };
         invalid(
@@ -97,37 +115,32 @@ pub(super) fn stroke(value: &Value, field: &str) -> Result<()> {
     })?;
     for (key, value) in stroke {
         let at = format!("{field}.{key}");
-        let one_of = |names: &[&str]| match value.as_str() {
-            Some(name) if names.contains(&name) => Ok(()),
-            _ => Err(invalid(
-                &at,
-                format!("Stroke {key} must be {}", names.join(", ")),
-            )),
-        };
         match key.as_str() {
+            "color" if value.get("type").is_some() => match entry {
+                true => return Err(invalid(&at, "The stroke of an entry is solid; put any other paint on the vector's own stroke")),
+                false => super::paint::check_paint(value, &at)?,
+            },
             "color" => color(value).map_err(|_| {
-                invalid(&at, "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style")
+                invalid(&at, match entry {
+                    true => "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style",
+                    false => "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a fill style or a paint such as a gradient",
+                })
             })?,
             "width" => number(value, 0., 100_000., &at).map_err(|_| {
                 invalid(&at, "Stroke width must be one number 0..100000 in viewBox units, or a dimension token")
             })?,
-            "cap" => one_of(&["round", "butt", "square"])?,
-            "join" => one_of(&["round", "miter", "bevel"])?,
-            "dash" if solid_dash(value) => {}
-            "dash" => {
-                let pair = value.as_array().and_then(|d| match d.as_slice() {
-                    [on, off] => Some([on.as_f64()? as f32, off.as_f64()? as f32]),
-                    _ => None,
-                });
-                if !pair.is_some_and(fagent_layout::valid_dash) {
-                    return Err(invalid(&at, "Stroke dash must be [on, off]: two lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid"));
-                }
-            }
+            "cap" => one_of(value, &at, key, &["round", "butt", "square"])?,
+            "join" => one_of(value, &at, key, &["round", "miter", "bevel"])?,
+            "miterLimit" => number(value, 1., MAX_MITER_LIMIT.into(), &at).map_err(|_| {
+                invalid(&at, format!("Stroke miterLimit must be a number 1..{MAX_MITER_LIMIT}: the longest miter in stroke widths"))
+            })?,
+            "dash" => dash_pattern(value, &at, "viewBox units")?,
+            "dashOffset" => dash_offset(value, &at, "viewBox units")?,
             "align" => return Err(invalid(&at, "A vector's stroke is centered on its path; use color, width, cap, join and dash")),
             key => {
                 return Err(invalid(
                     &at,
-                    format!("Unsupported stroke key '{}'; a vector's stroke takes color, width, cap, join and dash", quoted(key)),
+                    format!("Unsupported stroke key '{}'; a vector's stroke takes color, width, cap, join, miterLimit, dash and dashOffset", quoted(key)),
                 ))
             }
         }
@@ -234,7 +247,7 @@ fn entry(value: &Value, index: usize) -> Result<&str> {
                 invalid(&field, "The fill of an entry must be #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a solid fill style or \"none\"")
             })?,
             "stroke" if is_none(value) => {}
-            "stroke" => stroke(value, &field)?,
+            "stroke" => stroke(value, &field, true)?,
             "fillRule" => fill_rule(value, &field)?,
             "opacity" => number(value, 0., 1., &field)?,
             _ => {

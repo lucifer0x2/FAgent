@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 mod blend;
+mod dash;
 mod decoration;
 mod effects;
 mod layout;
@@ -9,6 +10,7 @@ mod stroke;
 mod text;
 mod vector;
 pub use blend::BlendMode;
+pub use dash::{Dash, MAX_DASH_OFFSET, valid_dash_offset};
 pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
 };
@@ -19,15 +21,15 @@ pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use paint::{Fill, Fills, Gradient, ImagePaint, MAX_FILLS, Paint, PaintFit, Radius, Run, Stop};
 pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
-    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
+    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke,
 };
 pub use text::{
     MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
     Tags, TextLine, valid_tag,
 };
 pub use vector::{
-    FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
-    VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
+    FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap,
+    StrokeJoin, VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -269,10 +271,21 @@ impl SceneNode {
     pub fn paint_assets(&self) -> impl Iterator<Item = &str> {
         let vector = self.vector.iter().flat_map(|vector| vector.fills());
         let fills = self.fills().chain(vector).map(|(paint, _)| paint);
+        let lines = self
+            .vector
+            .iter()
+            .filter_map(|vector| vector.stroke.as_ref());
+        let lines = lines.map(|stroke| &stroke.color);
         let strokes = self.strokes().filter_map(|stroke| stroke.paint.as_deref());
         let outline = self.text_stroke.iter().map(|stroke| &stroke.paint);
-        let paints = fills.chain(strokes).chain(outline);
+        let paints = fills.chain(lines).chain(strokes).chain(outline);
         paints.filter_map(Paint::asset_id)
+    }
+    /// The shadows that follow what a text or a vector paints, first on top. `shadow` has those of
+    /// boxes.
+    pub fn cast_shadows(&self) -> &[Shadow] {
+        let of_vector = self.vector.as_deref().map(|vector| &vector.shadow);
+        of_vector.unwrap_or(&self.text_shadow)
     }
     /// Every painted stroke, bottom first: `stroke`, then `extraStrokes`.
     pub fn strokes(&self) -> impl Iterator<Item = &SceneStroke> {

@@ -60,11 +60,11 @@ const LOOKS: &[Look] = &[
     Look {
         key: "stroke",
         resolve: |r, v, kind| match kind {
-            NodeKind::Vector => r.resolve_vector_stroke(v, "stroke"),
+            NodeKind::Vector => r.resolve_vector_stroke(v, "stroke", false),
             _ => r.resolve_stroke(v),
         },
         check: |v, kind| match kind {
-            NodeKind::Vector => vector::stroke(v, "stroke"),
+            NodeKind::Vector => vector::stroke(v, "stroke", false),
             kind => super::stroke::validate_stroke(v, *kind == NodeKind::Text),
         },
         states: true,
@@ -72,7 +72,7 @@ const LOOKS: &[Look] = &[
     Look {
         key: "shadow",
         resolve: |r, v, _| r.resolve_shadow(v),
-        check: |v, kind| super::shadow::shadow(v, *kind == NodeKind::Text),
+        check: super::shadow::shadow,
         states: true,
     },
     Look {

@@ -44,7 +44,7 @@ pub struct Prepared {
     /// Per node, from `paints[i].at`: 4 colors per stroke (`stroke`, then `extraStrokes`),
     /// then one color per shadow, then one per gradient stop (only with a gradient fill), then
     /// those of the `extraFills` ([`paint::colors`]), then those of the strokes' paints, of
-    /// `textStroke` and of `textShadow`.
+    /// `textStroke` and of [`SceneNode::cast_shadows`].
     /// `None` is a color that does not parse.
     colors: Vec<Option<Color>>,
     /// [`geometry::node_path`] of each node, built on first use and shrunk to fit.
@@ -87,13 +87,13 @@ fn counts(n: &SceneNode) -> (usize, usize, usize) {
     (n.strokes().count(), n.shadow.len(), paints)
 }
 
-/// The colors of what few nodes have: extra fills, paints of strokes, and stroke and shadows of a
-/// text.
+/// The colors of what few nodes have: extra fills, paints of strokes, the stroke of a text, and the
+/// shadows of a text or a vector.
 fn more(n: &SceneNode) -> impl Iterator<Item = Option<Color>> + '_ {
     let strokes = n.strokes().filter_map(|s| s.paint.as_deref());
     let fills = n.extra_fills.iter().map(|fill| &fill.paint);
     let paints = (fills.chain(strokes)).chain(n.text_stroke.iter().map(|s| &s.paint));
-    let shadows = n.text_shadow.iter().map(|s| color::parse(&s.color));
+    let shadows = n.cast_shadows().iter().map(|s| color::parse(&s.color));
     paints.flat_map(paint::colors).chain(shadows)
 }
 
@@ -190,10 +190,10 @@ impl<'a> Cached<'a> {
         strokes.map(move |paint| Some(split_off(paint?, &mut rest)))
     }
 
-    /// The paint of `textStroke`, and the colors of `textShadow`.
+    /// The paint of `textStroke`, and the colors of [`SceneNode::cast_shadows`].
     pub fn text(&self) -> (Option<Parsed<'a>>, &'a [Option<Color>]) {
         let n = self.node;
-        let (before, shadows) = self.more.split_at(self.more.len() - n.text_shadow.len());
+        let (before, shadows) = self.more.split_at(self.more.len() - n.cast_shadows().len());
         let stroke = n.text_stroke.as_ref().map(|s| {
             let own = before.len() - paint::colors(&s.paint).count();
             Parsed::split(&s.paint, &before[own..]).0

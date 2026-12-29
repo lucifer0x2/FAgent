@@ -104,7 +104,7 @@ impl Resolver<'_> {
                 self.resolve_path(v)?;
             }
             if k == "stroke" && vector {
-                self.resolve_vector_stroke(v, "props.stroke")?;
+                self.resolve_vector_stroke(v, "props.stroke", false)?;
             } else if let Some(look) = look(k) {
                 (look.resolve)(self, v, &node.kind)?;
             }

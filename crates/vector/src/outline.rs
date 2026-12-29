@@ -4,7 +4,7 @@ use crate::coarse::{has_curves, work, Coarse, COARSER, DASH, JOIN};
 use crate::dots::hole;
 use crate::joints::{end_at, strands};
 use crate::limits::{MAX_DASHES, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
-use crate::ViewBox;
+use crate::{Dashes, ViewBox};
 use kurbo::{
     segments, BezPath, Cap, Circle, Join, ParamCurve, PathEl, PathSeg, Point, Rect, Shape, Stroke,
     StrokeCtx, StrokeOpts,
@@ -16,12 +16,13 @@ pub struct StrokeStyle {
     pub width: f64,
     pub cap: Cap,
     pub join: Join,
-    /// `[on, off]`, both greater than 0.
-    pub dash: Option<[f64; 2]>,
+    /// Miters reach out by up to half of this many widths; what would be longer is cut off.
+    pub miter_limit: f64,
+    pub dash: Option<Dashes>,
 }
 
-/// SVG's default, and the only one.
-const MITER_LIMIT: f64 = 4.0;
+/// SVG's default.
+pub const MITER_LIMIT: f64 = 4.0;
 
 /// Something to fill, in view box units.
 #[derive(Clone, Debug, Default)]
@@ -99,16 +100,16 @@ impl Outline {
         let mut stroke = Stroke::new(width)
             .with_caps(style.cap)
             .with_join(style.join)
-            .with_miter_limit(MITER_LIMIT);
+            .with_miter_limit(style.miter_limit);
         let length: f64 = subpaths(&lines).map(polygon_length).sum();
         let mut area = length * width;
         let mut alpha = 1.0;
-        if let Some([on, off]) = style.dash {
-            let periods = (length / (on + off)).ceil();
-            let share = share(style, on, off);
-            if periods <= MAX_DASHES.min(budget.dashes) as f64 {
-                budget.dashes -= periods as usize;
-                stroke = stroke.with_dashes(0.0, [on, off]);
+        if let Some(dashes) = style.dash {
+            let count = dashes.along(length);
+            let share = dashes.share(style.cap, width);
+            if count <= MAX_DASHES.min(budget.dashes) as f64 {
+                budget.dashes -= count as usize;
+                stroke = stroke.with_dashes(dashes.offset(), dashes.lengths().iter().copied());
                 area *= share;
             } else {
                 alpha = share;
@@ -160,17 +161,6 @@ impl Outline {
             ink,
         }
     }
-}
-
-/// How much of the line a dash covers, with its caps.
-fn share(style: &StrokeStyle, on: f64, off: f64) -> f64 {
-    let caps = match style.cap {
-        Cap::Butt => 0.0,
-        Cap::Square => style.width,
-        // Two half circles, as long as they are wide on average.
-        Cap::Round => style.width * std::f64::consts::FRAC_PI_4,
-    };
-    ((on + caps) / (on + off)).min(1.0)
 }
 
 /// Every subpath, from its move on.
@@ -314,7 +304,10 @@ impl Pen {
     fn stroke(&mut self, subpath: &[PathEl], stroke: &Stroke) {
         let dash: f64 = stroke.dash_pattern.iter().sum();
         let dashes = match dash > 0.0 {
-            true => (polygon_length(subpath) / dash).ceil() as usize,
+            true => {
+                let pairs = stroke.dash_pattern.len() / 2;
+                (polygon_length(subpath) / dash).ceil() as usize * pairs
+            }
             false => 0,
         };
         let most = work(subpath, dashes);
@@ -331,7 +324,9 @@ impl Pen {
         self.left = self.left.saturating_sub(lines.elements().len());
         if stroke.join == Join::Miter && dashes == 0 {
             let half = stroke.width / 2.0;
-            let miters = corners.iter().filter_map(|c| c.miter(half, MITER_LIMIT));
+            let miters = corners
+                .iter()
+                .filter_map(|c| c.miter(half, stroke.miter_limit));
             self.out.extend(miters.flatten());
         }
     }
@@ -380,8 +375,9 @@ fn expand(
         Some(all.map_or(Rect::from_points(p, p), |all| all.union_pt(p)))
     });
     let Some(around) = around else { return };
-    // Miters reach out by two widths. The rest is for control points of curves.
-    let room = 4.0 * stroke.width + around.width().max(around.height());
+    // Miters reach out by half as many widths as their limit. The rest is for control points of curves.
+    let room = (2.0 + stroke.miter_limit.max(MITER_LIMIT) / 2.0) * stroke.width
+        + around.width().max(around.height());
     let around = around.inflate(room, room);
     let fits = |path: &BezPath| {
         let mut points = path.elements().iter().flat_map(points);

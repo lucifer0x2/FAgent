@@ -97,13 +97,13 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             assert!(definition.get("resolvedStates").is_none());
         }
     }
-    // Font keys stay off instances; a vector descendant has no state shadow (no box).
+    // Font keys stay off instances; a vector descendant has no state radius (no box).
     for (props, field) in [
         // Root `states` (FB-40) and `layout` (FB-30) are instance keys; font keys are not.
         (json!({"fontSize":12}), "props.fontSize"),
         (
-            json!({"overrides":{"icon":{"states":{"focus":{"shadow":[]}}}}}),
-            "props.overrides.icon.states.focus.shadow",
+            json!({"overrides":{"icon":{"states":{"focus":{"radius":4}}}}}),
+            "props.overrides.icon.states.focus.radius",
         ),
     ] {
         let rejected = s
@@ -116,17 +116,13 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             .await;
         assert_eq!(rejected["error"]["field"], field, "{rejected}");
         let allowed = rejected["error"]["allowedKeys"].as_array().unwrap();
-        // Instance keys include the resting shadow; those of a vector's states do not.
+        // Instance keys include the resting radius; those of a vector's states do not.
         let state_keys = field.contains(".states.");
         assert_eq!(
-            !allowed.contains(&json!("shadow")),
+            !allowed.contains(&json!("radius")),
             state_keys,
             "{rejected}"
         );
-        if state_keys {
-            let message = rejected["error"]["message"].as_str().unwrap();
-            assert!(message.contains("wrap the vector in a frame"), "{rejected}");
-        }
     }
     assert_eq!(
         s.get(&format!("/api/v1/projects/{p}/snapshot")).await["revision"],

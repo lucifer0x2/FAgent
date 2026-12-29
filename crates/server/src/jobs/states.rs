@@ -40,6 +40,18 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         // The box of a vector stays empty: its paint is in a field of its own.
         if let Some(vector) = node.get_mut("vector") {
             vector_paint(vector, overrides);
+            if let Some(shadow) = overrides.get("shadow") {
+                match shadow_layers(shadow, true) {
+                    Some(layers) => {
+                        set(
+                            vector,
+                            "shadow",
+                            (!layers.is_empty()).then(|| json!(layers)),
+                        );
+                    }
+                    None => invalid_shadow = true,
+                }
+            }
         }
         let painted = node.get("vector").is_some();
         let boxed = |key: &str| {
@@ -148,7 +160,7 @@ fn corner_smoothing(node: &mut Value, value: &Value) {
 
 /// A state's `fill` replaces the one that parts without their own take. Its `stroke` changes the
 /// resting one key by key, so that a color alone does not thin the icon; without a resting stroke
-/// it is one of its own if it has a color.
+/// it is one of its own if it has a color, which may be a paint.
 fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) {
     if let Some(Ok(fills)) = overrides.get("fill").map(Fills::deserialize) {
         let (fill, extra) = fills.vector();
@@ -175,17 +187,18 @@ fn listed(extra: &[Fill]) -> Option<Value> {
 const STATE_SHADOW_INVALID: &str = "STATE_SHADOW_INVALID";
 
 /// Normalized state layers (defaults filled in), or `None` when any layer is malformed or out
-/// of the scene limits, or the list is longer than what a box or a `text` accepts.
-fn shadow_layers(value: &Value, text: bool) -> Option<Vec<Shadow>> {
+/// of the scene limits, or the list is longer than what a box accepts, or what has an `outline` of its
+/// own: a text or a vector.
+fn shadow_layers(value: &Value, outline: bool) -> Option<Vec<Shadow>> {
     let layers = Vec::<Shadow>::deserialize(value).ok()?;
-    let valid = match text {
-        true => layers.len() <= MAX_TEXT_SHADOWS && layers.iter().all(Shadow::valid_on_text),
+    let valid = match outline {
+        true => layers.len() <= MAX_TEXT_SHADOWS && layers.iter().all(Shadow::valid_on_outline),
         false => layers.len() <= 8 && layers.iter().all(Shadow::valid),
     };
     valid.then_some(layers)
 }
 
-/// Puts `value` into `field` of a scene node, which has none without a value.
+/// Puts `value` into `field` of a scene node, or of its `vector`, which has none without a value.
 fn set(node: &mut Value, field: &str, value: Option<Value>) {
     let fields = node.as_object_mut().unwrap();
     match value {

@@ -155,7 +155,7 @@ fn malformed_values_name_the_stroke_field() {
         (
             json!({"color":"#fff","weight":2}),
             "stroke.weight",
-            "color, width, align and dash",
+            "color, width, align, dash, dashOffset and cap",
         ),
         (json!({"width":1}), "stroke.color", "requires color"),
         (json!({"color":"red"}), "stroke.color", "#RRGGBB"),
@@ -206,7 +206,7 @@ fn catalog_lists_stroke_for_all_that_is_drawn() {
 }
 
 #[test]
-fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
+fn dashed_strokes_take_pairs_of_lengths_and_one_width_and_color() {
     let (_temp, _store, p) = project();
     let ops = vec![
         rect("a", json!({"color":"#000","dash":[4,2]})),
@@ -239,10 +239,14 @@ fn dashed_strokes_take_two_lengths_and_one_width_and_color() {
         stroke("c"),
         json!({"color":"#D0D5DD","width":2,"dash":[4,2],"align":"center"})
     );
-    let bad_dash = "two lengths in px";
+    let bad_dash = "lengths in px";
     for (stroke, hint) in [
         (json!({"color":"#000","dash":[4]}), bad_dash),
         (json!({"color":"#000","dash":[4,2,1]}), bad_dash),
+        (
+            json!({"color":"#000","dash":[1,1,1,1,1,1,1,1,1,1]}),
+            bad_dash,
+        ),
         (json!({"color":"#000","dash":[0,2]}), bad_dash),
         (json!({"color":"#000","dash":[-1,2]}), bad_dash),
         (json!({"color":"#000","dash":["4",2]}), bad_dash),

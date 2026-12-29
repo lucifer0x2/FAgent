@@ -474,6 +474,33 @@ fn the_shadow_of_a_far_underline_lies_whole_in_a_band() {
     same_in_bands(vec![lined("wavy", 3.0, 150.0, soft)]);
 }
 
+/// Icons whose shadows reach further than their boxes, with painted strokes, and boxes with long
+/// dash patterns.
+#[test]
+fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
+    let stops = json!([[0, "#ff2d55"], [0.5, "#ffcc0080"], [1, "#1d4ed8"]]);
+    let shadow =
+        json!([{"x":2,"y":9,"blur":14,"color":"#13182acc"},{"x":-3,"y":2,"color":"#7a2ad080"}]);
+    // Its ink goes on for three times the height of its box.
+    let icon = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,
+        "stroke":{"color":{"type":"conic","stops":stops},"width":3,"dash":[6,2,1,2],"cap":"butt"},
+        "parts":[{"d":"M4 2h16v60l-16-9z"},{"d":"M8 8h8v8H8z","fill":"#1d4ed880"}]}});
+    let ring = json!({"radius":14,"cornerSmoothing":0.6,"stroke":{
+        "color":["#888","#888","#888","#888"],"width":[6,6,6,6],"align":"inside",
+        "dash":[9,8],"dashes":[9,8,1,8],"cap":"round","dashOffset":-4}});
+    let bounds = [3.3, 5.1, 113.0, 281.0];
+    same_in_bands(vec![
+        node("ring", Some("back"), "rectangle", bounds, ring),
+        node(
+            "icon",
+            Some("back"),
+            "vector",
+            [15.0, 20.5, 90.0, 90.0],
+            icon,
+        ),
+    ]);
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

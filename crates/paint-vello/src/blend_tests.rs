@@ -295,3 +295,34 @@ fn an_open_frame_cuts_what_does_not_blend_as_one() {
         assert_eq!(inside, 400);
     }
 }
+
+/// Also below something whose fills blend with nothing but one another: its shadow has no part in that.
+#[test]
+fn what_a_shadow_blends_with_is_drawn_as_the_layers_do() {
+    let mut resources = resources();
+    let blurred = json!([{"x":0,"y":6,"blur":18,"spread":0,"inset":false,"color":"#c0804060"}]);
+    let look = json!({"fill":"#406080","radius":12,"shadow":blurred});
+    let ground = json!({"fill":"#302010"});
+    let card = [30.0, 30.0, 90.0, 70.0];
+    let nodes = vec![
+        node("root", None, "frame", [0.0, 0.0, 200.0, 160.0], ground),
+        node("card", Some("root"), "rectangle", card, look),
+    ];
+    let dodge = json!([{"x":-150,"y":0,"blur":0,"spread":0,"inset":false,"color":"#e0e0e0",
+        "blendMode":"color-dodge"}]);
+    let over = json!([{"type":"solid","color":"#808080","blendMode":"multiply"}]);
+    let boxed = json!({"fill":"#ffffff","extraFills":over,"shadow":dodge});
+    let own = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h24v24H0z"}],"fill":"#ffffff",
+        "extraFills":over,"shadow":dodge});
+    let place = [160.0, 10.0, 130.0, 130.0];
+    for (kind, look) in [("rectangle", boxed), ("vector", json!({ "vector": own }))] {
+        let thing = node("it", Some("root"), kind, place, look);
+        let all = [nodes.clone(), vec![thing]].concat();
+        let layered = draw(&all, 1.0, false, &mut resources);
+        assert_ne!(layered, draw(&nodes, 1.0, false, &mut resources), "{kind}");
+        assert_eq!(layered, draw(&all, 1.0, true, &mut resources), "{kind}");
+    }
+    // A card has its shadow computed, which is close to that of the filter, but not the same.
+    let layered = draw(&nodes, 1.0, false, &mut resources);
+    assert_ne!(layered, draw(&nodes, 1.0, true, &mut resources));
+}

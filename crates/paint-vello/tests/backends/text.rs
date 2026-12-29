@@ -43,7 +43,7 @@ fn line(words: &str, look: Value) -> Drawn {
 }
 
 /// Red beside blue, 20 × 10.
-fn halves() -> (&'static str, u32, u32, Vec<u8>) {
+pub fn halves() -> (&'static str, u32, u32, Vec<u8>) {
     let of = |x: u32| {
         if x < 10 {
             [255, 0, 0, 255]
@@ -72,11 +72,11 @@ fn under() -> Value {
 }
 
 /// Every pixel, with its place.
-fn pixels(of: &Pixels) -> impl Iterator<Item = ((u32, u32), [u8; 4])> + '_ {
+pub fn pixels(of: &Pixels) -> impl Iterator<Item = ((u32, u32), [u8; 4])> + '_ {
     (0..of.height).flat_map(move |y| (0..of.width).map(move |x| ((x, y), of.at(x, y))))
 }
 
-fn near(a: [u8; 4], b: [u8; 4], most: u8) -> bool {
+pub fn near(a: [u8; 4], b: [u8; 4], most: u8) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= most)
 }
 
@@ -349,7 +349,7 @@ fn a_blurred_shadow_is_the_blur_of_the_glyphs() {
 }
 
 /// The ink of a black and white picture at `at`, blurred by hand.
-fn blur(sharp: &Pixels, sigma: f64, at: (u32, u32)) -> f64 {
+pub fn blur(sharp: &Pixels, sigma: f64, at: (u32, u32)) -> f64 {
     let of = |((x, y), p): ((u32, u32), [u8; 4])| {
         let (dx, dy) = (
             f64::from(x) - f64::from(at.0),

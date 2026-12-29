@@ -23,7 +23,7 @@ pub struct Shadow {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_behind: bool,
 }
-/// Most shadows of a text.
+/// Most shadows of a text or a vector.
 pub const MAX_TEXT_SHADOWS: usize = 4;
 impl Shadow {
     /// Finite offsets, blur and spread inside the scene limits, with a solid color.
@@ -39,8 +39,8 @@ impl Shadow {
             && super::paint::solid(&self.color)
             && !(self.inset && self.show_behind)
     }
-    /// [`Shadow::valid`] for a text: its glyphs cannot spread, and nothing is inside them.
-    pub fn valid_on_text(&self) -> bool {
+    /// [`Shadow::valid`] for glyphs and paths: they cannot spread, and nothing is inside them.
+    pub fn valid_on_outline(&self) -> bool {
         self.valid() && self.spread == 0.0 && !self.inset && !self.show_behind
     }
 }

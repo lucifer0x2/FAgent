@@ -293,6 +293,44 @@ fn a_state_smooths_corners_where_it_leaves_any() {
     }
 }
 
+/// From a paint to a color and back, key by key; its shadows are replaced as a whole.
+#[test]
+fn a_state_changes_the_paint_of_a_stroke_and_the_shadow_of_a_vector() {
+    let shadow =
+        |y: f64| json!([{"x":0.,"y":y,"blur":0.,"spread":0.,"color":"#123","inset":false}]);
+    let resting = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}],"shadow":shadow(2.0),
+        "stroke":{"color":"#111111","width":2.0,"cap":"butt","join":"round","dash":[4.,2.,1.,2.],
+            "dashOffset":1.0}});
+    let conic = json!({"type":"conic","stops":[[0,"#fff"],[1,"#000"]]});
+    let read =
+        json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":[[0.,"#fff"],[1.,"#000"]]});
+    let hover = json!({"stroke":{"color":conic},"shadow":[{"y":8,"color":"#123"}]});
+    let node = state_vector(hover, resting.clone());
+    let mut painted = resting["stroke"].clone();
+    painted["color"] = read;
+    assert_eq!(node["vector"]["stroke"], painted);
+    assert_eq!(node["vector"]["shadow"], shadow(8.0));
+    assert!(node.get("shadow").is_none() && node.get("stroke").is_none());
+    let mut other = resting.clone();
+    other["stroke"] = painted;
+    let back = json!({"stroke":{"color":"#ff0000","miterLimit":8,"dash":[3,3]},"shadow":[]});
+    let node = state_vector(back, other);
+    assert_eq!(
+        node["vector"]["stroke"],
+        json!({"color":"#ff0000","width":2.0,"cap":"butt","join":"round","miterLimit":8.0,
+            "dash":[3.,3.],"dashOffset":1.0})
+    );
+    assert!(node["vector"].get("shadow").is_none());
+    // What a box may have and a vector may not.
+    let mut scene =
+        json!({"nodes":[{"id":"v","kind":"vector","opacity":1,"vector":resting}],"diagnostics":[]});
+    let inset = json!({"shadow":[{"color":"#000","inset":true}]});
+    let input = json!({"state":"hover","nodes":[{"id":"v","props":{"states":{"hover":inset}}}]});
+    apply(&mut scene, &input);
+    assert_eq!(scene["nodes"][0]["vector"], resting);
+    assert_eq!(scene["diagnostics"], json!([STATE_SHADOW_INVALID]));
+}
+
 /// Its box fields stay empty: every renderer reads them as the border and shadow of a box.
 #[test]
 fn a_state_dresses_the_glyphs_of_a_text_in_fields_of_their_own() {

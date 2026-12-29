@@ -89,7 +89,10 @@ impl Walk<'_> {
         let group = if isolates(n) { here } else { group };
         if self.blends.blends(i, n) {
             self.found[i] = self.found[i].max(Found::Node);
-            if self.blends.own(i) != Own::Within {
+            let outer = n.shadow.iter().filter(|s| !s.inset);
+            let mut outer = outer.chain(n.cast_shadows());
+            let casts = outer.any(|s| !s.blend_mode.is_normal());
+            if casts || self.blends.own(i) != Own::Within {
                 self.below(group, area, work)?;
             }
         }

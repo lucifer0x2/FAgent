@@ -7,6 +7,7 @@
 //! does work that the limits do not bound.
 mod coarse;
 mod corners;
+mod dash;
 mod dots;
 mod joints;
 pub mod limits;
@@ -17,9 +18,11 @@ mod scan;
 mod tests;
 mod view_box;
 
+pub use coarse::directions;
 pub use corners::{Corners, Radii};
+pub use dash::{Dashes, MAX_LENGTHS};
 pub use kurbo;
 pub use lines::flatten;
-pub use outline::{ink, Budget, Outline, StrokeStyle};
+pub use outline::{ink, Budget, Outline, StrokeStyle, MITER_LIMIT};
 pub use scan::{scan, scan_node, Expected, NodeError, Path, PathError};
 pub use view_box::ViewBox;

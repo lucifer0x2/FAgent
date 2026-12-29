@@ -423,8 +423,8 @@ impl Encoder<'_> {
     /// What node `i` paints under its children.
     fn under<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
         self.outer_shadows(p, i, c, alpha);
-        if !self.nodes[i].text_shadow.is_empty() {
-            self.text_shadows(p, i, c, alpha);
+        if !self.nodes[i].cast_shadows().is_empty() {
+            self.cast_shadows(p, i, c, alpha);
         }
         self.own(p, i, c, alpha);
     }

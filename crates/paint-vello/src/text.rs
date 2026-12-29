@@ -4,8 +4,6 @@
 //!
 //! The scene has the baselines of a 1x screen. A picture of a larger scale can have them where a
 //! browser puts them on such a screen ([`Placement::on_screen`]).
-mod wide;
-
 use crate::contour::REACH;
 use crate::decoration::{self, Mark};
 use crate::outlines::Outlines;
@@ -13,9 +11,9 @@ use crate::paint::{Images, Parsed};
 use crate::painter::{GlyphRun, Painter};
 use crate::prepared::Cached;
 use crate::resources::Font;
-use crate::shadow::{self, How};
+use crate::shadow::{cast, Filled, How};
 use crate::{color, geometry};
-use fagent_layout::{Paint, SceneNode, Shadow, TextLine};
+use fagent_layout::{Paint, SceneNode, TextLine};
 use fagent_text::LineExtents;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect, Vec2};
@@ -373,19 +371,47 @@ impl Glyphs {
         }
         p.set_transform(self.camera);
     }
+}
 
-    /// Everything that casts a shadow, in one color: the glyphs, the line around them and `marks`.
-    fn shape<P: Painter>(&self, p: &mut P, marks: &[Mark], color: Color) {
-        self.solid(p, &self.fills, color);
-        self.solid(p, &self.lines, color);
-        decoration::fill(p, marks.iter().cloned());
+/// Everything of a text that casts a shadow: the glyphs, the line around them and the underlines.
+struct Shape {
+    glyphs: Glyphs,
+    marks: Vec<Mark>,
+}
+
+impl cast::Cast for Shape {
+    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) {
+        let glyphs = &mut self.glyphs;
+        glyphs.camera = camera;
+        glyphs.solid(p, &glyphs.fills, color);
+        glyphs.solid(p, &glyphs.lines, color);
+        decoration::fill(p, self.marks.iter().cloned());
+    }
+
+    fn overlaps(&self) -> bool {
+        !(self.glyphs.lines.is_empty() && self.marks.is_empty())
+    }
+
+    fn lines(&self, by: Vec2) -> Vec<Filled> {
+        let scale = self.glyphs.scale;
+        let all = self.glyphs.fills.iter().chain(&self.glyphs.lines);
+        let outlines = all.flat_map(|(outlines, origin)| {
+            outlines.iter().filter_map(|outline| {
+                let at = Vec2::from(*origin) + Vec2::new(outline.x.into(), outline.y.into()) + by;
+                let place = Affine::translate(at) * Affine::scale_non_uniform(scale, -scale);
+                Filled::new(outline.path.iter().map(|el| place * el), false)
+            })
+        });
+        let marks = self.marks.iter().filter_map(|mark| {
+            let outline = mark.outline();
+            Filled::new(outline.iter().map(|el| Affine::translate(by) * el), false)
+        });
+        outlines.chain(marks).collect()
     }
 }
 
-/// Paints `n`'s shadows, the first on top. Returns the number of layers pushed.
-///
-/// Like CSS `text-shadow` they are as strong as their color, whatever the fill lets through, and are
-/// there under the glyphs too. `view` is all that is seen, in scene px.
+/// Paints `n`'s shadows ([`cast`]). Returns the number of layers pushed. `view` is all that is seen,
+/// in scene px.
 pub(crate) fn shadows<P: Painter>(
     p: &mut P,
     n: &SceneNode,
@@ -395,74 +421,22 @@ pub(crate) fn shadows<P: Painter>(
     how: How,
     view: Option<Rect>,
 ) -> usize {
-    let mut glyphs = None;
-    let mut layers = 0;
-    let shadows = n.text_shadow.iter().zip(c.text().1).enumerate().rev();
-    for (k, (s, color)) in shadows {
-        if how.only.is_some_and(|only| only != k) {
-            continue;
+    let shadows = (n.cast_shadows(), c.text().1);
+    cast::paint(p, shadows, drawing.alpha, how, view, || {
+        let mut glyphs = Glyphs::new(n, font, how.camera, drawing.screen)?;
+        // A line inside covers nothing that the glyphs do not.
+        if reach(n) == 0.0 {
+            glyphs.lines.clear();
         }
-        let Some(color) = color::solid_color(*color, drawing.alpha) else {
-            continue;
-        };
-        if glyphs.is_none() {
-            glyphs = Glyphs::new(n, font, how.camera, drawing.screen);
-            // A line inside covers nothing that the glyphs do not.
-            if let Some(glyphs) = glyphs.as_mut().filter(|_| reach(n) == 0.0) {
-                glyphs.lines.clear();
-            }
-        }
-        let Some(glyphs) = &mut glyphs else {
-            return layers;
-        };
-        let marks: Vec<Mark> = decoration::of_node(n, glyphs.placement).collect();
-        let moved = Vec2::new(f64::from(s.x), f64::from(s.y));
-        let (opaque, strength) = (color.with_alpha(1.0), color::alpha(color));
-        glyphs.camera = how.camera * Affine::translate(moved);
-        let (widest, scale) = how.widest;
-        if shadow::is_too_wide(s, scale, widest) {
-            glyphs.camera = how.camera;
-            wide::paint(p, glyphs, &marks, moved, shadow::std_dev(s), color, view);
-            continue;
-        }
-        // Its parts are one, however they overlap.
-        let parts = usize::from(!glyphs.lines.is_empty()) + usize::from(!marks.is_empty());
-        match shadow::std_dev(s) {
-            sigma if sigma > 0.0 => {
-                p.set_transform(how.camera);
-                p.push_faint_filter_layer(shadow::blur(sigma), strength);
-                glyphs.shape(p, &marks, opaque);
-                p.pop_layer();
-                layers += 1;
-            }
-            _ if parts > 0 && strength < 1.0 => {
-                p.push_opacity_layer(strength);
-                glyphs.shape(p, &marks, opaque);
-                p.pop_layer();
-                layers += 1;
-            }
-            _ => glyphs.shape(p, &marks, color),
-        }
-    }
-    p.set_transform(how.camera);
-    layers
+        let marks = decoration::of_node(n, glyphs.placement).collect();
+        Some(Shape { glyphs, marks })
+    })
 }
 
 /// How far the line around the glyphs of `n` may reach out of them.
 pub(crate) fn reach(n: &SceneNode) -> f64 {
     let stroke = n.text_stroke.as_ref().filter(|s| s.align != "inside");
     stroke.map_or(0.0, |_| f64::from(line_width(n)) / 2.0 * REACH)
-}
-
-/// Everything the shadows of `n` cover, when `ink` is what casts them.
-pub(crate) fn shadowed(n: &SceneNode, ink: Rect) -> Rect {
-    let areas = n.text_shadow.iter().map(|s| shadow_area(s, ink));
-    areas.reduce(|a, b| a.union(b)).unwrap_or(ink)
-}
-
-fn shadow_area(s: &Shadow, ink: Rect) -> Rect {
-    let reach = 3.0 * shadow::std_dev(s) + 1.0;
-    (ink + Vec2::new(f64::from(s.x), f64::from(s.y))).inflate(reach, reach)
 }
 
 /// Everything [`paint`] covers without a `screen`, scene px.

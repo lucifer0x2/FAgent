@@ -57,7 +57,7 @@ impl Resolver<'_> {
         };
         // First, since its states take over whatever is wrong with it.
         if let Some(stroke) = p.get("stroke").filter(|_| vector) {
-            super::vector::stroke(stroke, "props.stroke")?;
+            super::vector::stroke(stroke, "props.stroke", false)?;
         }
         for (k, v) in p {
             if vector && k == "stroke" {

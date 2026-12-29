@@ -1,5 +1,6 @@
 //! Vectors (Task 61): what a commit accepts and refuses, with the field and the message of each
 //! mistake, and what resolution makes of tokens, themes and states.
+#[allow(dead_code)]
 mod fixture_support;
 use fagent_scene_input::{validate::Candidate, *};
 use fixture_support::*;
@@ -263,7 +264,8 @@ fn a_vector_takes_one_centered_stroke() {
         "props.stroke.align",
         "A vector's stroke is centered on its path; use color, width, cap, join and dash",
     );
-    let shape = "A vector takes one stroke {color, width?, cap?, join?, dash?}";
+    let shape =
+        "A vector takes one stroke {color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}";
     check(
         with(json!([{"color":"#000"}])),
         "props.stroke",
@@ -278,7 +280,7 @@ fn a_vector_takes_one_centered_stroke() {
     check(
         with(json!({"color":["#000","#fff"]})),
         "props.stroke.color",
-        "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style",
+        "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a fill style or a paint such as a gradient",
     );
     check(
         with(json!({"color":"#000","width":[1,2]})),
@@ -295,22 +297,38 @@ fn a_vector_takes_one_centered_stroke() {
         "props.stroke.join",
         "Stroke join must be round, miter, bevel",
     );
-    for dash in [json!([1]), json!([0, 1]), json!([1, 20_000]), json!("4 2")] {
+    for dash in [
+        json!([1]),
+        json!([0, 1]),
+        json!([1, 20_000]),
+        json!("4 2"),
+        json!([4, 2, 1]),
+        json!([4, 2, "1", 2]),
+        json!(vec![1; 10]),
+    ] {
         check(
             with(json!({"color":"#000","dash":dash})),
             "props.stroke.dash",
-            "Stroke dash must be [on, off]: two lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid",
+            "Stroke dash must be [on, off] or up to 4 such pairs: lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid",
         );
     }
     check(
         with(json!({"color":"#000","linecap":"round"})),
         "props.stroke.linecap",
-        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join and dash",
+        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join, miterLimit, dash and dashOffset",
     );
-    // The keys of a vector's stroke stay unknown on a box.
-    let boxed = json!({"stroke":{"color":"#000","cap":"round"}});
-    let error = commit(&[update("bar", boxed)]);
-    assert_eq!(error.err().unwrap().field.as_deref(), Some("stroke.cap"));
+    for limit in [json!(0.5), json!(101), json!("4")] {
+        check(
+            with(json!({"color":"#000","miterLimit":limit})),
+            "props.stroke.miterLimit",
+            "Stroke miterLimit must be a number 1..100: the longest miter in stroke widths",
+        );
+    }
+    check(
+        with(json!({"color":"#000","dashOffset":100_001})),
+        "props.stroke.dashOffset",
+        "Stroke dashOffset must be a number -100000..100000: how far into the dash the stroke begins, in viewBox units",
+    );
 }
 
 #[test]
@@ -339,7 +357,6 @@ fn keys_of_boxes_and_text_are_refused_with_the_allowed_ones() {
     for (key, value) in [
         ("radius", json!(4)),
         ("clip", json!(true)),
-        ("shadow", json!([])),
         ("layout", json!({"mode":"row"})),
         ("theme", json!("night")),
         ("text", json!("x")),
@@ -362,7 +379,7 @@ fn keys_of_boxes_and_text_are_refused_with_the_allowed_ones() {
         assert_eq!(node.suggestion.as_deref(), near, "{key}");
     }
     let boxed = allowed_props(&NodeKind::Rectangle);
-    assert!(!boxed.contains(&"path") && boxed.contains(&"radius") && boxed.contains(&"shadow"));
+    assert!(!boxed.contains(&"path") && boxed.contains(&"radius"));
 }
 
 #[test]
@@ -481,16 +498,15 @@ fn a_state_patches_the_resting_stroke() {
     let error = refused(state(json!({"radius":4})));
     assert_eq!(error.field.as_deref(), Some("props.states.hover.radius"));
     let allowed = error.node.unwrap().allowed_keys.unwrap();
-    assert_eq!(
-        allowed,
-        ["fill", "opacity", "stroke", "effects", "blendMode"]
-    );
-    let error = refused(state(json!({"shadow":[]})));
-    assert!(
-        error.message.contains("wrap the vector in a frame"),
-        "{}",
-        error.message
-    );
+    let known = [
+        "fill",
+        "opacity",
+        "stroke",
+        "shadow",
+        "effects",
+        "blendMode",
+    ];
+    assert_eq!(allowed, known);
 }
 
 /// A vector inside a component frame is recolored by an override, like any descendant.

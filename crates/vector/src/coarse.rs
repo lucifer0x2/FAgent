@@ -110,7 +110,7 @@ impl Coarse {
 }
 
 /// Of a segment where it begins and where it ends. `None` when it has no length.
-fn directions(segment: &PathSeg) -> Option<[Vec2; 2]> {
+pub fn directions(segment: &PathSeg) -> Option<[Vec2; 2]> {
     let c = segment.to_cubic();
     let first = [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0];
     let last = [c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0];
@@ -132,7 +132,8 @@ impl Corner {
     pub fn miter(&self, half: f64, limit: f64) -> Option<[PathEl; 5]> {
         let (one, two) = (self.before, self.after);
         let (cross, dot) = (one.cross(two), one.dot(two));
-        if 2.0 >= (1.0 + dot) * limit * limit || cross.abs() < 0.05 {
+        let is_nearly_straight = dot > 0.0 && cross.abs() < 0.05;
+        if 2.0 >= (1.0 + dot) * limit * limit || is_nearly_straight {
             return None;
         }
         // The outer side, and the order in which it turns as the outside of a stroke.

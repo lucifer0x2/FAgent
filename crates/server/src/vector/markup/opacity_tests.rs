@@ -276,6 +276,7 @@ fn paints(drawing: &Drawing) -> Vec<(BezPath, Pixel)> {
                 width: stroke.width,
                 cap: Cap::Butt,
                 join: Join::Miter,
+                miter_limit: 4.0,
                 dash: None,
             };
             let outline = Outline::stroke(&path, &style, &ViewBox::DEFAULT, &mut 0).path;

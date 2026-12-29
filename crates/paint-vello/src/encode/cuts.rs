@@ -6,6 +6,7 @@ use crate::direct::{self, Plan};
 use crate::missing::is_missing;
 use crate::painter::Painter;
 use crate::prepared::Cached;
+use crate::shadow::cast;
 use crate::vector::Vector;
 use crate::{geometry, image, shadow, stroke, text};
 use fagent_layout::SceneNode;
@@ -140,8 +141,8 @@ impl Encoder<'_> {
         held.end(p);
     }
 
-    /// The shadows of text node `i`; bars that stand for glyphs have none.
-    pub(super) fn text_shadows<P: Painter>(
+    /// The shadows of node `i`, a text or a vector; bars that stand for glyphs have none.
+    pub(super) fn cast_shadows<P: Painter>(
         &mut self,
         p: &mut P,
         i: usize,
@@ -151,18 +152,23 @@ impl Encoder<'_> {
         let n = &self.nodes[i];
         let id = n.font_id.as_ref();
         let there = id.is_some_and(|id| self.resources.fonts.contains_key(id));
-        if !there || self.options.is_greek(n, self.device_scale) {
+        let glyphs = n.kind == "text" && there && !self.options.is_greek(n, self.device_scale);
+        let vector = self.prepared.vectors.get(i);
+        if !glyphs && vector.is_none() {
             return;
         }
         let how = self.shadows(i);
         let area = |e: &mut Self| {
             let font = id.and_then(|id| e.resources.fonts.get_mut(id));
-            let ink = font.map_or(Rect::ZERO, |font| text::extent(n, font));
-            text::shadowed(n, ink)
+            let ink = vector.map(|vector| vector.ink);
+            let ink = ink.or(font.map(|font| text::extent(n, font)));
+            cast::area(n.cast_shadows(), ink.unwrap_or(Rect::ZERO))
         };
         let view = (self.options.viewport).map(|v| self.camera.inverse().transform_rect_bbox(v));
         let draw = |e: &mut Self, p: &mut P, how| {
-            if let Some(font) = id.and_then(|id| e.resources.fonts.get_mut(id)) {
+            if let Some(vector) = vector {
+                e.stats.layers += vector.shadows(p, n, c.text().1, alpha, how, view);
+            } else if let Some(font) = id.and_then(|id| e.resources.fonts.get_mut(id)) {
                 let drawing = text::Drawing {
                     images: &e.resources.images,
                     alpha,
@@ -172,9 +178,9 @@ impl Encoder<'_> {
                 e.stats.layers += text::shadows(p, n, c, font, drawing, how, view);
             }
         };
-        if n.text_shadow.iter().any(|s| !s.blend_mode.is_normal()) {
+        if n.cast_shadows().iter().any(|s| !s.blend_mode.is_normal()) {
             let area = area(self);
-            for (k, s) in n.text_shadow.iter().enumerate().rev() {
+            for (k, s) in n.cast_shadows().iter().enumerate().rev() {
                 let only = Some(k);
                 self.part(p, i, s.blend_mode, (true, area), |e, p| {
                     draw(e, p, shadow::How { only, ..how });

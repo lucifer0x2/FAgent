@@ -28,7 +28,7 @@ impl<'a> Blends<'a> {
         let mut found = Self::default();
         for node in nodes.iter().rev().filter(|node| !node.hidden) {
             let id = node.id.as_str();
-            let own = fills(node).any(|mode| !mode.is_normal());
+            let own = modes(node).any(|mode| !mode.is_normal());
             if own || found.open.contains(id) {
                 found.holding.insert(id);
             }
@@ -64,10 +64,12 @@ impl<'a> Blends<'a> {
     }
 }
 
-/// The modes of the fills of `node`.
-fn fills(node: &Node) -> impl Iterator<Item = BlendMode> + '_ {
+/// The modes of the fills of `node`, and of the shadows that a file has.
+fn modes(node: &Node) -> impl Iterator<Item = BlendMode> + '_ {
     let vector = node.vector.iter().flat_map(|vector| &vector.extra_fills);
-    node.extra_fills.iter().chain(vector).map(|f| f.blend_mode)
+    let fills = node.extra_fills.iter().chain(vector).map(|f| f.blend_mode);
+    let shadows = node.vector.iter().flat_map(|vector| &vector.shadow);
+    fills.chain(shadows.map(|s| s.blend_mode))
 }
 
 /// The attribute that puts an element there by `mode`.

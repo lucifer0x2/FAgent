@@ -6,15 +6,18 @@ use crate::lines::{Drawn, Kept};
 use crate::lod::{self, Premul};
 use crate::paint::{self, Images, Parsed};
 use crate::painter::Painter;
+use crate::shadow::{cast, Filled, How};
 use fagent_layout::{
     BlendMode, FillRule, Paint, PaintedPart, SceneNode, SceneVector, StrokeCap, StrokeJoin,
     VectorFill, VectorStroke,
 };
 use fagent_vector::limits::MAX_PARTS;
-use fagent_vector::{scan, Budget, Outline, StrokeStyle, ViewBox};
+use fagent_vector::{
+    scan, Budget, Dashes, Outline, StrokeStyle, ViewBox, MAX_LENGTHS, MITER_LIMIT,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
-use vello_common::kurbo::{Affine, BezPath, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect, Vec2};
 use vello_common::peniko::{Color, Fill};
 
 /// Scene px that a path may reach out of its node's box and still be drawn. Icons stay close to
@@ -33,7 +36,7 @@ pub(crate) struct Vectors {
 pub(crate) struct Vector {
     /// Bottom first, at least one.
     pieces: Vec<Piece>,
-    /// What fills those pieces that take a paint of the node which is no solid, with its
+    /// What is in those pieces that take a paint of the node which is no solid, with its
     /// [`paint::colors`].
     paints: Vec<(Paint, Vec<Option<Color>>)>,
     /// View box units to scene px.
@@ -108,9 +111,10 @@ impl Vector {
         let at = view.place(bounds)?;
         let mut pieces = Vec::new();
         let mut paints = Vec::new();
+        let own = vector.stroke.as_ref().map(|stroke| &stroke.color);
         for part in vector.paints().take(MAX_PARTS) {
             pieces.extend(Piece::fills(&part, &view, outlines, &mut paints));
-            pieces.extend(Piece::stroke(&part, &view, outlines));
+            pieces.extend(Piece::stroke(&part, own, &view, outlines, &mut paints));
         }
         let colors = |paint: &'a Paint| (paint.clone(), paint::colors(paint).collect());
         let inks = pieces.iter().filter_map(|piece| piece.drawn.outline.ink);
@@ -216,14 +220,7 @@ impl Vector {
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
         let lines = |p: &mut P| {
-            if piece.even_odd {
-                p.set_fill_rule(Fill::EvenOdd);
-            }
-            p.fill_lines(&piece.drawn.lines(scale), at);
-            // Everything else is drawn with these as they were.
-            if piece.even_odd {
-                p.set_fill_rule(Fill::NonZero);
-            }
+            piece.fill(p, at, scale);
             p.set_transform(camera);
         };
         match piece.ink {
@@ -243,6 +240,21 @@ impl Vector {
                 })
             }
         }
+    }
+
+    /// Paints the shadows of `n`, the node it belongs to, in their parsed `colors` ([`cast`]).
+    /// Returns the number of layers pushed. `view` is all that is seen, in scene px.
+    pub fn shadows<P: Painter>(
+        &self,
+        p: &mut P,
+        n: &SceneNode,
+        colors: &[Option<Color>],
+        alpha: f32,
+        how: How,
+        view: Option<Rect>,
+    ) -> usize {
+        let shadows = (n.cast_shadows(), colors);
+        cast::paint(p, shadows, alpha, how, view, || Some(self))
     }
 
     /// What it looks like from too far away to have a shape: each color with the area in scene
@@ -284,7 +296,45 @@ impl Vector {
     }
 }
 
+/// Casts what it paints, as strongly where that lets something through.
+impl cast::Cast for &Vector {
+    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) {
+        let at = camera * self.at;
+        let scale = at.determinant().abs().sqrt();
+        p.set_paint(color.into());
+        let pieces = self.pieces.iter();
+        pieces.for_each(|piece| piece.fill(p, at, scale));
+        p.set_transform(camera);
+    }
+
+    fn overlaps(&self) -> bool {
+        self.pieces.len() > 1
+    }
+
+    fn lines(&self, by: Vec2) -> Vec<Filled> {
+        let at = Affine::translate(by) * self.at;
+        let filled = |piece: &Piece| {
+            let path = piece.drawn.outline.path.iter();
+            Filled::new(path.map(|el| at * el), piece.even_odd)
+        };
+        self.pieces.iter().filter_map(filled).collect()
+    }
+}
+
 impl Piece {
+    /// Fills it with the paint that is set. `at` maps view box units to device px, `scale` of them for
+    /// one unit. Which transform is set afterwards is up to the painter.
+    fn fill<P: Painter>(&self, p: &mut P, at: Affine, scale: f64) {
+        if self.even_odd {
+            p.set_fill_rule(Fill::EvenOdd);
+        }
+        p.fill_lines(&self.drawn.lines(scale), at);
+        // Everything else is drawn with it as it was.
+        if self.even_odd {
+            p.set_fill_rule(Fill::NonZero);
+        }
+    }
+
     /// The fills of `part`, bottom first, without those of which nothing would be seen. Paints that are no
     /// color are put into `paints`.
     fn fills<'a>(
@@ -304,12 +354,7 @@ impl Piece {
             let ink = match fill {
                 VectorFill::Solid(own) => visible(own, part.opacity).map(Ink::Color),
                 VectorFill::Paint(all) if part.opacity > 0.0 => {
-                    let known = paints.iter().position(|paint| std::ptr::eq(*paint, all));
-                    let at = known.unwrap_or(paints.len());
-                    if known.is_none() {
-                        paints.push(all);
-                    }
-                    Some(Ink::Paint(at, part.opacity))
+                    Some(Ink::Paint(shared(paints, all), part.opacity))
                 }
                 VectorFill::Paint(_) => None,
             };
@@ -327,22 +372,43 @@ impl Piece {
         pieces
     }
 
+    /// Its stroke, when something of it is seen. `own` is the paint of the vector's: a part has solids
+    /// alone.
     fn stroke<'a>(
         part: &PaintedPart<'a>,
+        own: Option<&'a Paint>,
         view: &ViewBox,
         outlines: &mut Outlines<'a>,
+        paints: &mut Vec<&'a Paint>,
     ) -> Option<Self> {
         let stroke = part.stroke.as_ref()?;
-        let color = visible(&stroke.color, part.opacity)?;
+        let color = match &stroke.color {
+            Paint::Solid(color) => Some(visible(color, part.opacity)?),
+            _ if part.opacity > 0.0 => None,
+            _ => return None,
+        };
         let drawn = outlines.get(part.d, Shape::stroke(stroke), view)?;
-        let color = color.multiply_alpha(drawn.outline.alpha as f32);
+        let alpha = drawn.outline.alpha as f32;
+        let ink = match color {
+            Some(color) => Ink::Color(color.multiply_alpha(alpha)),
+            None => Ink::Paint(shared(paints, own?), part.opacity * alpha),
+        };
         Some(Self {
             drawn,
             even_odd: false,
-            ink: Ink::Color(color),
+            ink,
             mode: BlendMode::Normal,
         })
     }
+}
+
+/// Where `paint` is in `paints`, which has each once.
+fn shared<'a>(paints: &mut Vec<&'a Paint>, paint: &'a Paint) -> usize {
+    let known = paints.iter().position(|known| std::ptr::eq(*known, paint));
+    known.unwrap_or_else(|| {
+        paints.push(paint);
+        paints.len() - 1
+    })
 }
 
 fn visible(color: &str, opacity: f32) -> Option<Color> {
@@ -360,17 +426,33 @@ enum Shape {
         width: u32,
         cap: StrokeCap,
         join: StrokeJoin,
-        dash: Option<[u32; 2]>,
+        miter_limit: u32,
+        /// Lengths, 0 where there are fewer, and the offset.
+        dash: Option<([u32; MAX_LENGTHS], u32)>,
     },
 }
 
 impl Shape {
     fn stroke(stroke: &VectorStroke) -> Self {
+        let dash = stroke.dash.map(|dash| {
+            let mut lengths = [0; MAX_LENGTHS];
+            let own = dash.lengths().iter().map(|length| length.to_bits());
+            lengths
+                .iter_mut()
+                .zip(own)
+                .for_each(|(to, bits)| *to = bits);
+            (lengths, stroke.dash_offset.to_bits())
+        });
         Self::Stroke {
             width: stroke.width.to_bits(),
             cap: stroke.cap,
             join: stroke.join,
-            dash: stroke.dash.map(|dash| dash.map(f32::to_bits)),
+            // Those that it says nothing about share an outline.
+            miter_limit: match stroke.join {
+                StrokeJoin::Miter => stroke.miter_limit.to_bits(),
+                _ => (MITER_LIMIT as f32).to_bits(),
+            },
+            dash,
         }
     }
 
@@ -379,6 +461,7 @@ impl Shape {
             width,
             cap,
             join,
+            miter_limit,
             dash,
         } = self
         else {
@@ -389,7 +472,11 @@ impl Shape {
             width: length(width),
             cap: cap.into(),
             join: join.into(),
-            dash: dash.map(|dash| dash.map(length)),
+            miter_limit: length(miter_limit),
+            dash: dash.and_then(|(lengths, offset)| {
+                let count = lengths.iter().take_while(|bits| **bits != 0).count();
+                Dashes::new(&lengths.map(length)[..count], length(offset))
+            }),
         })
     }
 }
