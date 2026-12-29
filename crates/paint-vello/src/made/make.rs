@@ -82,7 +82,7 @@ impl Prepared {
                 Recipe::Drawn(_) => 0,
                 _ => missing,
             };
-            let is_new = |k: usize| made.get(k).is_some_and(|p| p.missing == missing(k));
+            let is_new = |k: usize| made.is_new(k, missing(k));
             let mut needed: Vec<bool> = items
                 .iter()
                 .enumerate()

@@ -849,7 +849,7 @@ pub(crate) fn mask_some(nodes: &mut [Value], seed: u64) {
 
 /// Gives some of the boxes glass or a blur behind them that grows, and some layers one of their own
 /// (Task 65, P11).
-fn glaze(nodes: &mut [Value], seed: u64) {
+pub(crate) fn glaze(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(130_000 + seed);
     for n in nodes.iter_mut() {
         let boxed = n["kind"] != "text" && n["kind"] != "vector";

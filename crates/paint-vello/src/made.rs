@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use vello_common::kurbo::{Affine, Point, Rect};
-use vello_common::paint::{self, PaintType};
+use vello_common::paint::{self, ImageSource, PaintType};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 use vello_common::TextureId;
 
@@ -172,6 +172,14 @@ impl Picture {
         brush(image.unwrap_or(&level.image), area, extend, alpha)
     }
 
+    /// Whether `vello_cpu` can draw it, in each of its sizes.
+    fn has_pixels(&self) -> bool {
+        let has = |level: &Level| {
+            level.pixels.is_some() || matches!(level.image.source, ImageSource::Pixmap(_))
+        };
+        self.levels.iter().all(has)
+    }
+
     /// The largest one, and what it covers.
     #[cfg(feature = "export")]
     pub fn whole(&self) -> (&Image, Rect) {
@@ -221,8 +229,20 @@ impl Pictures {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    pub fn get(&self, item: usize) -> Option<Arc<Picture>> {
-        self.with(|made| made.pictures.get(item).cloned().flatten())
+    /// The one of `item`, when there is one that `screen` can show. Pixels are only kept of those that
+    /// another picture needs ([`crate::effects::Item::within`]). The canvas of that is a little larger, and what
+    /// lies there is drawn as if its own picture were still to be made.
+    pub fn get(&self, item: usize, screen: Screen) -> Option<Arc<Picture>> {
+        let picture = self.with(|made| made.pictures.get(item).cloned().flatten());
+        picture.filter(|picture| !screen.on_cpu || picture.has_pixels())
+    }
+
+    /// Whether there is one of `item` that was made when as much was `missing`.
+    #[cfg(feature = "cpu")]
+    fn is_new(&self, item: usize, missing: u64) -> bool {
+        let is_new = |picture: &Arc<Picture>| picture.missing == missing;
+        self.with(|made| made.pictures.get(item)?.as_ref().map(is_new))
+            .unwrap_or_default()
     }
 
     /// Of the pictures, wherever they are.

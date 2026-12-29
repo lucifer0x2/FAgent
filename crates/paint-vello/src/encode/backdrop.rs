@@ -31,7 +31,7 @@ impl Encoder<'_> {
     fn made(&self, i: usize, backdrop: bool) -> Option<(&Item, Option<Arc<Picture>>)> {
         let effects = &self.prepared.effects;
         let item = effects.item(i, backdrop, self.tile)?;
-        Some((&effects.items[item], effects.made.get(item)))
+        Some((&effects.items[item], effects.made.get(item, self.target())))
     }
 
     pub(super) fn layer_effect(&self, i: usize) -> Layer {
@@ -73,7 +73,7 @@ impl Encoder<'_> {
         let Some(item) = effects.mask(i, self.tile) else {
             return false;
         };
-        let Some(picture) = effects.made.get(item) else {
+        let Some(picture) = effects.made.get(item, self.target()) else {
             return false;
         };
         let (paint, at) = picture.paint(1.0, self.target());

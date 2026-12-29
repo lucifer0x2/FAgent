@@ -69,7 +69,8 @@ impl<'a> Images<'a> {
     }
 
     fn picture(&self, paint: &MadePaint) -> Option<Arc<Picture>> {
-        self.effects.made.get(self.effects.paint(paint)?)
+        let item = self.effects.paint(paint)?;
+        self.effects.made.get(item, self.screen)
     }
 }
 

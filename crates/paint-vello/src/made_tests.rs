@@ -8,6 +8,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
+use vello_common::paint::{ImageSource, TextureRegion};
 use vello_common::peniko::ImageAlphaType;
 use vello_common::TextureId;
 use vello_cpu::{Pixmap, RenderContext};
@@ -18,6 +19,8 @@ struct Gpu {
     bin: Arc<Bin>,
     /// Width and height of every picture that was put there.
     puts: Vec<(u32, u32)>,
+    /// It gives out textures, as a real one does, which `vello_cpu` cannot draw.
+    textures: bool,
 }
 
 impl Gpu {
@@ -26,6 +29,7 @@ impl Gpu {
             id: shelf_id(),
             bin: Arc::default(),
             puts: Vec::new(),
+            textures: false,
         }
     }
 }
@@ -36,8 +40,12 @@ impl Shelf for Gpu {
     }
     fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
         self.puts.push((width, height));
-        let keep = self.bin.keep(TextureId(self.puts.len() as u64));
-        Ok((pixmap_source(rgba, width, height)?, keep))
+        let id = TextureId(self.puts.len() as u64);
+        let mut image = pixmap_source(rgba, width, height)?;
+        if self.textures {
+            image.source = ImageSource::external_texture(id, TextureRegion::Full, true);
+        }
+        Ok((image, self.bin.keep(id)))
     }
 }
 
@@ -814,4 +822,62 @@ fn glass_and_blurs_that_grow_are_pictures_like_the_others() {
     assert!(width * height <= 1_050_000, "{width} × {height}");
     let (width, _) = size(json!({"type": "backdrop-blur", "radius": [60, 90]}));
     assert!((300..=316).contains(&width), "{width}");
+}
+
+/// A picture is drawn on a canvas that is a little larger than what it needs. What lies there has a picture that
+/// it does not show, and of which the CPU has no pixels.
+#[test]
+fn a_picture_just_beyond_the_reach_of_another_is_no_part_of_it() {
+    let look = json!({"fill": "#ffffff40", "effects": [{"type": "backdrop-blur", "radius": 40}]});
+    let soft = json!({"fill": "#c80000", "effects": [{"type": "blur", "radius": 10}]});
+    for step in 0..60 {
+        let y = 192.0 + 0.2 * step as f32;
+        let nodes = vec![
+            node(
+                "soft",
+                Some("f"),
+                "rectangle",
+                [40.0, y, 120.0, 120.0],
+                soft.clone(),
+            ),
+            node(
+                "bar",
+                Some("f"),
+                "frame",
+                [0.0, 0.0, 200.0, 40.0],
+                look.clone(),
+            ),
+        ];
+        let mut host = Host::new(frame(nodes));
+        host.gpu.textures = true;
+        assert_eq!(host.make(None, 9).shown.len(), 2, "{y}");
+    }
+}
+
+/// The same with every effect, in random designs.
+#[test]
+fn pictures_of_random_designs_are_made_from_pixels_alone() {
+    use crate::direct_random_tests::*;
+    // Without the first ones nothing lay just beyond the reach of another picture.
+    let mut made = 0;
+    let near = [181, 314, 332, 470, 526, 559, 595, 995, 1169, 1318];
+    for seed in near.into_iter().chain(0..10) {
+        let mut rng = crate::lod_tests::Rng::new(700_000 + seed);
+        let mut nodes = design(&mut rng, 1.0, true, true, crate::vector::tests::icons());
+        soften(&mut rng, &mut nodes, 1.0);
+        roughen(&mut nodes, seed);
+        if seed % 2 == 0 {
+            glaze(&mut nodes, seed);
+        }
+        if seed % 3 == 0 {
+            mask_some(&mut nodes, seed);
+        }
+        if seed % 4 == 0 {
+            turn_some(&mut nodes, seed);
+        }
+        let mut host = Host::new(scene(nodes, 400.0, 300.0));
+        (host.resources, host.gpu.textures) = (resources(), true);
+        made += host.make(None, usize::MAX).shown.len();
+    }
+    assert!(made > 200, "{made}");
 }

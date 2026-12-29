@@ -2,7 +2,7 @@
 //! the HTML preview.
 use super::Setup;
 use crate::effects::{Item, Recipe, Step};
-use crate::made::{paint_picture, Picture};
+use crate::made::{paint_picture, Picture, Screen};
 use fagent_layout::MadePaint;
 use fagent_paint_core::{
     encode_png, DrawStats, PaintScene, Raster, RenderError, RenderOptions, Resources,
@@ -29,6 +29,12 @@ pub struct Pictures {
     /// the node with everything in it.
     pub nodes: Vec<(String, Embedded)>,
 }
+
+/// Pictures are taken as they were made.
+const PIXELS: Screen = Screen {
+    scale: 1.0,
+    on_cpu: true,
+};
 
 /// The picture of a paint that shows nothing of a scene; `None` for a pattern.
 pub fn picture(paint: &MadePaint) -> Option<Embedded> {
@@ -57,13 +63,13 @@ pub fn pictures(
         };
         let made = effects.paint(paint);
         let made = made.filter(|k| seen.insert((*k, opacity.to_bits())));
-        if let Some(picture) = made.and_then(|k| effects.made.get(k)) {
+        if let Some(picture) = made.and_then(|k| effects.made.get(k, PIXELS)) {
             options.check()?;
             found.paints.push((paint.clone(), of(&picture, opacity)?));
         }
     }
     for (k, item) in effects.items.iter().enumerate() {
-        if let Some(picture) = effects.made.get(k).filter(|_| needs_pixels(item)) {
+        if let Some(picture) = effects.made.get(k, PIXELS).filter(|_| needs_pixels(item)) {
             options.check()?;
             let id = scene.nodes[item.node].id.clone();
             found.nodes.push((id, of(&picture, 1.0)?));
