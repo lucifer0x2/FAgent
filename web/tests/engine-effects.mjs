@@ -203,7 +203,8 @@ try {
           assert.ok(rebuilt.most <= 3, `a new device: ${JSON.stringify(rebuilt)}`);
         }
         results[renderer] = apart(shots.vello, shots[renderer]);
-        assert.ok(results[renderer].share <= 1, `${renderer}: ${JSON.stringify(results[renderer])}`);
+        const { share, most } = results[renderer];
+        assert.ok(share <= 1 && most <= 8, `${renderer}: ${JSON.stringify(results[renderer])}`);
         assert.deepEqual(view.errors, []);
         await view.close();
       }
