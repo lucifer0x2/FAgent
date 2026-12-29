@@ -236,6 +236,27 @@ fn a_mistake_says_what_to_write() {
     }
 }
 
+/// Some writers have no whole numbers, only `3.0`.
+#[test]
+fn a_count_with_a_point_is_a_whole_number_in_a_scene() {
+    for repeat in [
+        json!({"type":"linear","count":3.0,"offset":[10,0]}),
+        json!({"type":"radial","count":3.0}),
+    ] {
+        let mut snapshot = commit(&[merge("group", json!({ "repeat": repeat }))]).unwrap();
+        // Nothing here to measure texts with.
+        snapshot.nodes.retain(|n| n.id != "words");
+        let scene = scene(&snapshot, "screen");
+        let nodes = scene["nodes"].as_array().unwrap();
+        let group = nodes.iter().find(|n| n["id"] == "group").unwrap();
+        assert_eq!(group["repeat"]["count"].as_u64(), Some(3), "{repeat}");
+    }
+    for count in [2.5, 1.0, 101.0, -3.0, 1e30] {
+        let repeat = json!({"repeat":{"type":"radial","count":count}});
+        assert_eq!(refused(&[merge("group", repeat)]).0, "repeat.count");
+    }
+}
+
 /// Neither when it is written nor when a turned layer is moved there; and the page itself has none.
 #[test]
 fn a_frame_on_a_page_is_not_turned() {

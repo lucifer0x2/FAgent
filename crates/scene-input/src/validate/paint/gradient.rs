@@ -24,7 +24,7 @@ pub(super) fn check(o: &Map<String, Value>, field: &str) -> Result<()> {
     if let Some(radius) = o.get("radius") {
         let valid = |v: &Value| {
             v.as_f64()
-                .is_some_and(|n| n.is_finite() && n > 0. && n <= 100_000.)
+                .is_some_and(|n| n.is_finite() && n as f32 > 0. && n <= 100_000.)
         };
         if !(valid(radius)
             || radius
@@ -85,7 +85,9 @@ fn handles(
     if o.contains_key("angle") {
         return Err(("angle", "Use either angle or from and to"));
     }
-    let numbers = |end: Option<&Value>| [0, 1].map(|i| end.and_then(|v| v[i].as_f64()));
+    // As the numbers of a scene, in which two that differ may be the same.
+    let numbers =
+        |end: Option<&Value>| [0, 1].map(|i| end.and_then(|v| Some(v[i].as_f64()? as f32)));
     if numbers(from) == numbers(to) {
         return Err(("to", "from and to must be different points"));
     }

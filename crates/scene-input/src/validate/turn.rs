@@ -27,6 +27,13 @@ impl Resolver<'_> {
         if let Some(v) = repeat.get_mut("angle") {
             resolve(v, "number", "angle")?;
         }
+        // Whole, as a scene has it, for what writes every number with a point.
+        if let Some(count) = repeat.get_mut("count") {
+            let whole = count.as_f64().filter(|n| n.fract() == 0.0 && *n > 0.0);
+            if let Some(whole) = whole.filter(|n| *n <= MAX_REPEATS.into()) {
+                *count = Value::from(whole as u32);
+            }
+        }
         let offset = repeat.get_mut("offset").and_then(Value::as_array_mut);
         for (k, v) in offset.into_iter().flatten().enumerate() {
             resolve(v, "dimension", &format!("offset[{k}]"))?;

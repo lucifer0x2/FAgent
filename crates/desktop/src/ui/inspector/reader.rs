@@ -428,7 +428,8 @@ fn repeats(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
     let repeat = value.as_object()?;
     let kind = repeat.get("type")?.as_str()?;
     only(repeat, &["type", "count", "offset", "center", "angle"])?;
-    let times = repeat.get("count")?.as_u64()?;
+    // `3.0` is 3 here, as in a scene.
+    let times = repeat.get("count")?.as_f64()?;
     let mut rows = vec![count(format!("{times} times, {kind}").into())];
     if let Some(offset) = repeat.get("offset") {
         let [x, y] = offset.as_array()?.as_slice() else {

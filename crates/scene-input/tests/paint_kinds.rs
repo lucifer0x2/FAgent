@@ -105,6 +105,17 @@ fn an_error_names_the_key_of_the_paint() {
             "to",
             "different",
         ),
+        // The numbers of a scene are half as long.
+        (
+            json!({"type":"linear","from":[0.5,0.5],"to":[0.5,0.50000001],"stops":stops()}),
+            "to",
+            "different",
+        ),
+        (
+            json!({"type":"radial","radius":[4,1e-46],"stops":stops()}),
+            "radius",
+            "positive",
+        ),
         (
             json!({"type":"linear","angle":0,"from":[0,1],"to":[0,0],"stops":stops()}),
             "angle",
