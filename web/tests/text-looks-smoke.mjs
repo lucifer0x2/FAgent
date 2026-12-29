@@ -23,7 +23,7 @@ const texts = (assetId) => ({
   hollow: { fill: "#0000", stroke: { color: dusk, width: 2 } },
   faint: { fill: "#ffffff", stroke: { color: "#1f2a4480", width: 6 } },
   group: { fill: dusk, opacity: 0.5, stroke: { color: "#1f2a44", width: 2 } },
-  lines: { fill: "#ffffff", text: "Tight gjy\nTwo Åç", lineHeight: 30, stroke: { color: "#1f2a44", width: 4 } },
+  lines: { fill: "#ffffff", text: "Tight gjy\nTwo Åç", lineHeight: 31, stroke: { color: "#1f2a44", width: 4 } },
   "shadow-soft": { fill: "#1f2a44", shadow: soft },
   "shadow-hard": { fill: "#ffffff", shadow: hard, stroke: { color: "#1f2a44" }, textDecoration: "underline" },
 });
@@ -35,7 +35,9 @@ const strokes = (assetId) => ({
   "ring-image": { color: { type: "image", assetId }, width: 8 },
   "ring-smooth": { color: dusk, width: 8 },
 });
-const TYPE = { text: "Hamburg gyÅ", fontId: "font_bundled", fontSize: 30, lineHeight: 44, textWrap: "nowrap" };
+// A PNG at 2x has the baselines of a real 2x screen, and a browser that only emulates one keeps those
+// of 1x: line heights at which both are the same.
+const TYPE = { text: "Hamburg gyÅ", fontId: "font_bundled", fontSize: 30, lineHeight: 43, textWrap: "nowrap" };
 
 function design(assetId) {
   const text = (id, props) => ({ id, kind: "text", props: { ...TYPE, ...props } });
