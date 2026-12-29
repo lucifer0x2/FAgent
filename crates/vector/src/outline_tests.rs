@@ -3,13 +3,14 @@ use super::*;
 use crate::limits::{MAX_COMMANDS, MAX_SCENE_DASHES};
 use crate::scan;
 use crate::tests::{icons, lines, Random};
-use kurbo::{Affine, ParamCurve, ParamCurveNearest, PathSeg};
+use kurbo::{Affine, ParamCurve, ParamCurveArclen, ParamCurveNearest, PathSeg};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const ICON: StrokeStyle = StrokeStyle {
     width: 2.0,
     cap: Cap::Round,
     join: Join::Round,
+    miter_limit: 4.0,
     dash: None,
 };
 
@@ -131,7 +132,7 @@ fn a_subpath_without_a_length_is_a_dot_with_caps() {
         assert_eq!(stroke(d, square).ink, Some(Rect::new(4.0, 4.0, 6.0, 6.0)));
         assert!(stroke(d, butt).ink.is_none(), "{d}");
         let dashed = StrokeStyle {
-            dash: Some([1.0, 1.0]),
+            dash: Dashes::new(&[1.0, 1.0], 0.0),
             ..ICON
         };
         assert!(stroke(d, dashed).ink.is_none(), "{d}");
@@ -163,7 +164,7 @@ fn what_rounding_leaves_at_the_end_of_a_subpath_is_no_corner() {
 fn a_dash_is_drawn_until_it_is_too_fine() {
     let dashed = |on: f64, off: f64, cap: Cap, left: &mut usize| {
         let style = StrokeStyle {
-            dash: Some([on, off]),
+            dash: Dashes::new(&[on, off], 0.0),
             cap,
             ..ICON
         };
@@ -191,7 +192,7 @@ fn a_dash_is_drawn_until_it_is_too_fine() {
 fn the_largest_paths_give_outlines_of_a_bounded_size() {
     let curves = format!("M0 0{}", "t1 9".repeat(MAX_COMMANDS - 1));
     let d = path(&curves);
-    let dash = Some([5.0, 5.0]);
+    let dash = Dashes::new(&[5.0, 5.0], 0.0);
     for style in [ICON, StrokeStyle { dash, ..ICON }] {
         let mut left = MAX_SCENE_DASHES;
         let outline = Outline::stroke(&d, &style, &ViewBox::DEFAULT, &mut left);
@@ -247,7 +248,13 @@ fn random_paths_have_sane_outlines() {
             width,
             cap: [Cap::Round, Cap::Butt, Cap::Square][random.below(3)],
             join: [Join::Round, Join::Miter, Join::Bevel][random.below(3)],
-            dash: [None, Some([1.0, 2.0]), Some([1e-30, 1e4])][random.below(3)],
+            miter_limit: [1.0, 4.0, 100.0][random.below(3)],
+            dash: match random.below(4) {
+                0 => None,
+                1 => Dashes::new(&[1.0, 2.0], 0.0),
+                2 => Dashes::new(&[1e-30, 1e4], -3.0),
+                _ => Dashes::new(&[3.0, 1.0, 0.1, 1.0, 7.0, 2.0, 0.5, 0.5], 1e5),
+            },
         };
         let name = format!("round {round}: {d} {style:?} {view:?}");
         let mut left = MAX_SCENE_DASHES;
@@ -260,7 +267,8 @@ fn random_paths_have_sane_outlines() {
             assert!(elements.len() < 200_000, "{name}: {}", elements.len());
             if let Some(ink) = outline.ink {
                 let size = own.width().max(own.height());
-                let room = 2.0 * width + 0.01 * (size + view.longest());
+                let room =
+                    (style.miter_limit / 2.0).max(2.0) * width + 0.01 * (size + view.longest());
                 let around = own.inflate(room, room);
                 assert!(around.contains_rect(ink), "{name}: {ink:?} {own:?}");
             }
@@ -430,6 +438,7 @@ fn a_curve_tighter_than_its_stroke_leaves_no_hole() {
                         width,
                         cap,
                         join,
+                        miter_limit: 4.0,
                         dash: None,
                     };
                     let outline = Outline::stroke(&path, &style, &ViewBox::DEFAULT, &mut 0);
@@ -585,4 +594,148 @@ fn nearest(path: &BezPath, place: Point) -> (f64, bool) {
     let step = |t: f64| segment.eval((t + 1e-4).min(1.0)) - segment.eval((t - 1e-4).max(0.0));
     let (along, to) = (step(t).normalize(), place - segment.eval(t));
     (away, along.dot(to).abs() > 1e-4)
+}
+
+/// Dashes are looked for along the path, by a walk of its own: a place shows when the pattern says so
+/// there, or within half of the width of a dash that has caps.
+#[test]
+fn dashes_and_their_caps_are_where_the_lengths_say() {
+    const WIDTH: f64 = 0.5;
+    let paths = [
+        "M1 1h22",
+        "M2 2h9v12h8v7",
+        "M4 4h16v13H4z",
+        "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20",
+        "M2 20C2 4 22 20 22 4M3 3h9",
+    ];
+    let patterns: [&[f64]; 5] = [
+        &[3.0, 2.0],
+        &[4.0, 1.5, 0.75, 1.5],
+        &[4.0, 1.2, 0.5, 1.2, 0.5, 1.2],
+        &[3.0, 1.0, 2.0, 1.25, 1.0, 1.5, 0.25, 1.75],
+        &[0.01, 1.5],
+    ];
+    let mut seen = [0; 2];
+    for (d, lengths) in paths.iter().flat_map(|d| patterns.map(|p| (d, p))) {
+        for (cap, offset) in [Cap::Butt, Cap::Round, Cap::Square]
+            .into_iter()
+            .flat_map(|cap| [0.0, 1.3, -2.0, 25.5].map(|offset| (cap, offset)))
+        {
+            let style = StrokeStyle {
+                width: WIDTH,
+                cap,
+                join: Join::Miter,
+                dash: Dashes::new(lengths, offset),
+                ..ICON
+            };
+            let outline = lines(&stroke(d, style).path);
+            let period: f64 = lengths.iter().sum();
+            // How far `at` is from the nearest dash that a subpath of `length` has.
+            let away = |at: f64, length: f64, closed: bool| {
+                let first = -((offset / period).abs().ceil() + 2.0) * period - offset;
+                let (mut from, mut nearest) = (first, f64::INFINITY);
+                while from < length {
+                    for pair in lengths.chunks(2) {
+                        let (start, end) = (from.max(0.0), (from + pair[0]).min(length));
+                        from += pair[0] + pair[1];
+                        if start < end {
+                            // The other way round it is as far.
+                            let turns = if closed {
+                                [0.0, length, -length]
+                            } else {
+                                [0.0; 3]
+                            };
+                            let far = turns.map(|t| (start - at - t).max(at + t - end).max(0.0));
+                            nearest = far.into_iter().fold(nearest, f64::min);
+                        }
+                    }
+                }
+                nearest
+            };
+            let whole = path(d);
+            for subpath in subpaths(&whole) {
+                let subpath: BezPath = subpath.iter().copied().collect();
+                let closed = matches!(subpath.elements().last(), Some(PathEl::ClosePath));
+                let length = subpath.perimeter(1e-9);
+                let mut walked = 0.0;
+                for segment in subpath.segments() {
+                    let own = segment.arclen(1e-9);
+                    for step in 0..40 {
+                        let at = own * (f64::from(step) + 0.5) / 40.0;
+                        let place = segment.eval(segment.inv_arclen(at, 1e-9));
+                        let far = away(walked + at, length, closed);
+                        let caps = if cap == Cap::Butt { 0.0 } else { WIDTH / 2.0 };
+                        // Too close to an end to tell, or around a corner from it.
+                        let near_corner = at.min(own - at) < WIDTH;
+                        if (far - caps).abs() < 0.03 || near_corner && far > 0.0 {
+                            continue;
+                        }
+                        let shows = far < caps || far == 0.0;
+                        let name =
+                            format!("{d} {lengths:?} {offset} {cap:?} at {:.2}", walked + at);
+                        assert_eq!(outline.winding(place) != 0, shows, "{name}");
+                        seen[usize::from(shows)] += 1;
+                    }
+                    walked += own;
+                }
+            }
+        }
+    }
+    assert!(seen[0] > 5_000 && seen[1] > 10_000, "{seen:?}");
+}
+
+#[test]
+fn dashes_without_a_place_for_them_count_for_what_they_cover() {
+    let dash = Dashes::new(&[0.003, 0.001, 0.001, 0.003], 0.0);
+    let fine = |cap| stroke("M0 4h24", StrokeStyle { dash, cap, ..ICON });
+    assert_eq!(fine(Cap::Butt).alpha, 0.5);
+    assert_eq!(fine(Cap::Round).alpha, 1.0);
+    // Two dashes in each of the periods.
+    let dash = Dashes::new(&[2.0, 1.0, 2.0, 1.0], 0.5);
+    let mut left = 9;
+    let style = StrokeStyle { dash, ..ICON };
+    Outline::stroke(&path("M0 4h24"), &style, &ViewBox::DEFAULT, &mut left);
+    assert_eq!(left, 1);
+}
+
+/// A corner of 20° is 5.8 widths long, one of 3° 38.2.
+#[test]
+fn a_miter_is_as_long_as_its_limit_allows() {
+    for (corner, limit, tip) in [
+        (20_f64, 4.0, false),
+        (20.0, 5.7, false),
+        (20.0, 5.8, true),
+        (20.0, 100.0, true),
+        (3.0, 38.0, false),
+        (3.0, 39.0, true),
+    ] {
+        let (sin, cos) = corner.to_radians().sin_cos();
+        let joined = format!("M21 12h-9l{} {}", 9.0 * cos, 9.0 * sin);
+        let style = StrokeStyle {
+            join: Join::Miter,
+            cap: Cap::Butt,
+            miter_limit: limit,
+            ..ICON
+        };
+        // The coarse strokes of a scene that has no work left have miters of their own.
+        for work in [MAX_SCENE_WORK, 0] {
+            let mut budget = Budget {
+                work,
+                ..Budget::default()
+            };
+            let curved = format!("{joined}q1 1 2 0");
+            let d = if work == 0 { &curved } else { &joined };
+            let view = &ViewBox::DEFAULT;
+            let outline = Outline::stroke_within(&path(d), &style, view, &mut budget);
+            let reach = 12.0 - outline.ink.unwrap().x0;
+            // Half of that, along the middle of the corner.
+            let whole = 1.0 / (corner / 2.0).to_radians().tan();
+            assert_eq!(
+                (reach - whole).abs() < 0.05,
+                tip,
+                "{corner} {limit} {work}: {reach} of {whole}"
+            );
+            assert!(tip || reach < 1.1, "{limit} {work}: {reach}");
+        }
+    }
 }

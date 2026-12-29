@@ -114,7 +114,7 @@ component and defaults to the ID.
   instance. `fill` replaces the node's fill; entries of `path` with a paint of their own keep it.
 - `path`, `viewBox` and `fillRule` are neither instance nor override keys. For another icon in
   each use of a component, place the icons in a [slot](#slots).
-- `layout`, `theme`, `clip`, `radius` and `shadow` do not apply to a vector and fail at
+- `layout`, `theme`, `clip` and `radius` do not apply to a vector and fail at
   `props.<key>` with the keys that remain in `allowedKeys`. Put the instance in a frame for them.
 - An icon has no descendants and no slots: `overrides` have nothing to name, and a child of an
   instance fails at `parentId`.

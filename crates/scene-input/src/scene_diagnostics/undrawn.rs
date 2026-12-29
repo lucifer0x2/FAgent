@@ -12,6 +12,10 @@ const CANVAS: &[(&str, &str)] = &[
     ("effects", "effects"),
     // It draws the mean color.
     ("stroke/paint", "stroke"),
+    // It draws any dash as a solid line.
+    ("stroke/dashes", "stroke"),
+    ("stroke/dashOffset", "stroke"),
+    ("stroke/cap", "stroke"),
     ("textStroke", "stroke"),
     ("textShadow", "shadow"),
     // It draws them like any other.
@@ -112,6 +116,32 @@ mod tests {
         report_canvas(&mut scene);
         let expected =
             json!({"code":"CANVAS_NOT_DRAWN","property":"effects","count":1,"nodeIds":["e"]});
+        assert_eq!(scene["diagnostics"], json!([expected]));
+    }
+
+    /// One pair of lengths is what it has always drawn as a solid line without a word.
+    #[test]
+    fn a_dash_beyond_its_first_pair_is_named_on_boxes() {
+        let quad = json!(["#000", "#000", "#000", "#000"]);
+        let boxed = |id: &str, more: Value| {
+            let mut stroke = json!({"color":quad,"dash":[4,2]});
+            stroke
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            json!({"id":id,"kind":"frame","fill":"#fff","stroke":stroke})
+        };
+        let vector = json!({"stroke":{"dash":[4,2,1,2],"dashOffset":1},"shadow":[{}]});
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            boxed("a", json!({})),
+            boxed("b", json!({"dashes":[4,2,1,2]})),
+            boxed("c", json!({"cap":"round"})),
+            boxed("d", json!({"dashOffset":3})),
+            {"id":"v","kind":"vector","vector":vector},
+        ]});
+        report_canvas(&mut scene);
+        let expected = json!({"code":"CANVAS_NOT_DRAWN","property":"stroke","count":3,
+            "nodeIds":["b","c","d"]});
         assert_eq!(scene["diagnostics"], json!([expected]));
     }
 

@@ -40,6 +40,7 @@ fn stroke(path: &BezPath, view: &ViewBox) -> BezPath {
         width: view.longest() / 12.0,
         cap: Cap::Round,
         join: Join::Round,
+        miter_limit: 4.0,
         dash: None,
     };
     Outline::stroke(path, &style, view, &mut 0).path

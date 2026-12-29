@@ -105,7 +105,7 @@ title bar.
   component's page and selects it. What an instance changes is told in the words of the other
   sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its JSON.
 - **A vector** has a section of its own (`inspector/vector.rs`) with its view box, fill rule, stroke
-  and path; its fill is under Layout as everywhere. Lengths there are in view box units, so they
+  and path; its fill and shadow are under Layout as everywhere. Lengths there are in view box units, so they
   have no unit and are not rounded. A path shows its first 200 characters and its length, and copies
   whole. A list has a row for each entry with its own paint and opacity: a filled square is a fill, a
   ring a stroke. Such a row copies the path data, and its tooltip has the rest of the entry. An icon

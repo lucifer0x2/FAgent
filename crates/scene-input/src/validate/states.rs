@@ -15,16 +15,6 @@ fn unknown(field: &str, allowed: &[&str]) -> StorageError {
     )
 }
 
-/// A state key outside this kind's list; a shadow on a vector says how to get one.
-fn unknown_key(prefix: &str, key: &str, allowed: &[&str]) -> StorageError {
-    let field = format!("{prefix}.{key}");
-    if key != "shadow" {
-        return unknown(&field, allowed);
-    }
-    let message = super::shadow::needs_box("Shadow in an interaction state");
-    with_allowed(StorageError::validation(&field, &message), allowed)
-}
-
 fn with_allowed(mut e: StorageError, allowed: &[&str]) -> StorageError {
     e.node_context().allowed_keys = Some(allowed.iter().map(|k| (*k).into()).collect());
     e
@@ -55,7 +45,7 @@ impl Resolver<'_> {
             })?;
             for (key, value) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, &allowed));
+                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
                 }
                 // Refs are checked by resolve_states; literals (gradients included) share the
                 // base prop checks.
@@ -88,7 +78,7 @@ impl Resolver<'_> {
             })?;
             for (key, v) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, &allowed));
+                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
                 }
                 let result = look(key).map_or(Ok(()), |look| (look.resolve)(self, v, kind));
                 result.map_err(|e| at(e, &prefix, key))?;

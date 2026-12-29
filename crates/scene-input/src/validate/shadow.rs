@@ -1,6 +1,6 @@
-//! CSS box-shadow layers, in authored top-to-bottom order; on text those of text-shadow.
+//! CSS box-shadow layers, in authored top-to-bottom order; on text and vectors those of text-shadow.
 use super::{scope::Resolver, values::*};
-use crate::error::*;
+use crate::{error::*, model::NodeKind};
 use fagent_layout::MAX_TEXT_SHADOWS;
 use serde_json::Value;
 
@@ -24,11 +24,6 @@ impl Resolver<'_> {
         Ok(())
     }
 }
-/// Why a vector takes no `subject`.
-pub(super) fn needs_box(subject: &str) -> String {
-    format!("{subject} requires a frame, group, rectangle, text or image node; wrap the vector in a frame to give it a box shadow")
-}
-
 /// Every key of a layer.
 const SHADOW_KEYS: [&str; 8] = [
     "x",
@@ -41,10 +36,16 @@ const SHADOW_KEYS: [&str; 8] = [
     "showBehind",
 ];
 
-/// `text`: it is for glyphs, which cannot spread and have nothing inside.
-pub(super) fn shadow(v: &Value, text: bool) -> Result<()> {
-    if text && v.as_array().is_some_and(|a| a.len() > MAX_TEXT_SHADOWS) {
-        let message = format!("Text takes up to {MAX_TEXT_SHADOWS} shadow layers");
+/// Those of a text or a vector follow what it paints, which cannot spread and has nothing inside.
+pub(super) fn shadow(v: &Value, kind: &NodeKind) -> Result<()> {
+    let outline = match kind {
+        NodeKind::Text => Some(("Text", "text follows its glyphs")),
+        NodeKind::Vector => Some(("A vector", "a vector follows its paths")),
+        _ => None,
+    };
+    let too_many = v.as_array().is_some_and(|a| a.len() > MAX_TEXT_SHADOWS);
+    if let Some((what, _)) = outline.filter(|_| too_many) {
+        let message = format!("{what} takes up to {MAX_TEXT_SHADOWS} shadow layers");
         return Err(StorageError::validation("shadow", &message));
     }
     let layers = v.as_array().filter(|a| a.len() <= 8).ok_or_else(|| StorageError::validation("shadow", "Shadow is an array of up to 8 layers [{x, y, blur, spread, color, inset, blendMode, showBehind}], first on top like CSS box-shadow"))?;
@@ -89,23 +90,28 @@ pub(super) fn shadow(v: &Value, text: bool) -> Result<()> {
             super::blend::blend_mode(mode, &field("blendMode"))?;
         }
         let is_on = |key: &str| layer.get(key) == Some(&Value::Bool(true));
-        if is_on("showBehind") && (text || is_on("inset")) {
-            let message = match text {
-                true => "A shadow on text is always there behind the glyphs; leave showBehind out",
-                false => "Only an outer shadow is cut under its box; an inset one always shows",
+        if is_on("showBehind") && (outline.is_some() || is_on("inset")) {
+            let message = match kind {
+                NodeKind::Text => {
+                    "A shadow on text is always there behind the glyphs; leave showBehind out"
+                }
+                NodeKind::Vector => {
+                    "A shadow on a vector is always there behind the paths; leave showBehind out"
+                }
+                _ => "Only an outer shadow is cut under its box; an inset one always shows",
             };
             return Err(StorageError::validation(&field("showBehind"), message));
         }
-        if !text {
+        let Some((_, follows)) = outline else {
             continue;
-        }
+        };
         let spread = layer.get("spread").and_then(Value::as_f64);
         for (key, set) in [
             ("spread", spread.is_some_and(|v| v != 0.)),
             ("inset", is_on("inset")),
         ] {
             if set {
-                let message = format!("A shadow on text follows its glyphs and has no {key}, like CSS text-shadow; put a box shadow on a frame around the text");
+                let message = format!("A shadow on {follows} and has no {key}, like CSS text-shadow; put a box shadow on a frame around it");
                 return Err(StorageError::validation(&field(key), &message));
             }
         }

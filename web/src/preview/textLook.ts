@@ -8,19 +8,22 @@
  * fill that is seen through, and what is not in a glyph. Shadows are a filter over one more copy
  * with the outline, in which nothing lies on anything else.
  */
-import type { Scene, SceneNode, SceneShadow, ScenePaint } from "../../../renderer/types.ts";
-import { blends, hides, modeOf } from "./blend.ts";
+import type { Scene, SceneNode, ScenePaint } from "../../../renderer/types.ts";
+import { hides } from "./blend.ts";
 import type { Declarations } from "./paintStyle.ts";
+import {
+  addShadows,
+  filterMarkup,
+  shadowDeclarations,
+  shadowReach,
+  type ShadowLayers,
+} from "./shadowFilter.ts";
 import { hexColor, serverUrl, type FillServer } from "./vectorPaint.ts";
 import type { Markup } from "./vectorServer.ts";
 
-export interface TextLook {
+export interface TextLook extends ShadowLayers {
   /** Ends every element ID of the node. */
   key: number;
-  /** Each list of shadows that some scene has, or each shadow where one of them blends. */
-  filters: { id: string; shadows: SceneShadow[] }[];
-  /** The most of these that one scene has. */
-  layers: number;
 }
 
 /** The parts of a dressed text's `<svg>`, bottom first. */
@@ -29,16 +32,11 @@ export type TextParts = Record<"svg" | "face" | "under" | "fill" | "over", Decla
   shadows: Declarations[];
 };
 
-/** What one filter draws: all shadows, or each alone when one of them blends. Bottom first. */
-const layersOf = (shadows: SceneShadow[]) =>
-  !shadows.length ? [] : shadows.some(blends) ? shadows.map((s) => [s]).reverse() : [shadows];
-
 /** Of the elements that draw the shadows, bottom first. */
 export const shadowClass = (k: number) => (k ? `oc-shadow-${k}` : "oc-shadow");
 export const glyphsId = (look: TextLook) => `oc-glyphs-${look.key}`;
 const cutId = (look: TextLook) => `oc-cut-${look.key}`;
 const insideId = (look: TextLook) => `oc-inside-${look.key}`;
-const same = (a: SceneShadow[], b: SceneShadow[]) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The texts that need more than one color, at rest or in a state. */
 export function textLooks(base: Scene, states: Scene[] = []): Map<string, TextLook> {
@@ -50,11 +48,7 @@ export function textLooks(base: Scene, states: Scene[] = []): Map<string, TextLo
     const plain = typeof node.fill !== "object" && !node.textStroke && !shadows.length;
     if (node.kind !== "text" || plain || key === undefined) continue;
     const look = looks.get(node.id) ?? { key, filters: [], layers: 0 };
-    const layers = layersOf(shadows);
-    look.layers = Math.max(look.layers, layers.length);
-    for (const one of layers)
-      if (!look.filters.some((filter) => same(filter.shadows, one)))
-        look.filters.push({ id: `oc-shadow-${key}-${look.filters.length}`, shadows: one });
+    addShadows(look, key, shadows);
     looks.set(node.id, look);
   }
   return looks;
@@ -95,16 +89,9 @@ export function textDeclarations(
       mask,
     };
   };
-  const layers = layersOf(shadows);
-  const shadow = (layer?: SceneShadow[]): Declarations => {
-    const filter = layer && look.filters.find((entry) => same(entry.shadows, layer));
-    if (!filter) return NONE;
-    const mode = modeOf(layer[0]);
-    return { display: "inline", filter: `url("#${filter.id}")`, "mix-blend-mode": mode };
-  };
   return {
     svg: { "--oc-line": stroke && stroke.align !== "inside" ? `${width}px` : "0px" },
-    shadows: Array.from({ length: look.layers }, (_, k) => shadow(layers[k])),
+    shadows: shadowDeclarations(look, shadows),
     // Without its shadows, which may blend with what is behind the text.
     face: { isolation: cut ? "isolate" : "auto" },
     under: outside ? line(cut ? `url("#${cutId(look)}")` : "none") : NONE,
@@ -146,43 +133,8 @@ export function textMarkup(node: SceneNode, look: TextLook, line: number): Marku
   ];
   return [
     ...(line ? masks : []),
-    ...look.filters.map(({ id, shadows }): Markup => {
-      const reach = Math.max(
-        ...shadows.map((s) => Math.max(Math.abs(s.x), Math.abs(s.y)) + 1.5 * s.blur + 1),
-      );
-      const units = { filterUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" };
-      return {
-        tag: "filter",
-        attributes: { id, ...units, ...around(node, 4 * line + reach) },
-        children: [
-          ...shadows.flatMap(shadowMarkup),
-          {
-            tag: "feMerge",
-            attributes: {},
-            // The first of the list is on top.
-            children: shadows
-              .map((_, i): Markup => ({ tag: "feMergeNode", attributes: { in: `s${i}` } }))
-              .reverse(),
-          },
-        ],
-      };
-    }),
-  ];
-}
-
-function shadowMarkup({ x, y, blur, color }: SceneShadow, i: number): Markup[] {
-  const shape = blur ? `b${i}` : "SourceAlpha";
-  return [
-    ...(blur
-      ? [
-          {
-            tag: "feGaussianBlur",
-            attributes: { in: "SourceAlpha", stdDeviation: blur / 2, result: shape },
-          } as const,
-        ]
-      : []),
-    { tag: "feOffset", attributes: { in: shape, dx: x, dy: y, result: `o${i}` } },
-    { tag: "feFlood", attributes: { "flood-color": hexColor(color) ?? "#0000", result: `c${i}` } },
-    { tag: "feComposite", attributes: { in: `c${i}`, in2: `o${i}`, operator: "in", result: `s${i}` } },
+    ...look.filters.map((filter) =>
+      filterMarkup(filter, around(node, 4 * line + shadowReach(filter.shadows))),
+    ),
   ];
 }

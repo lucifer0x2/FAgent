@@ -115,7 +115,7 @@ impl Blends {
         let modes = |n: &SceneNode| {
             let vector = n.vector.iter().flat_map(|vector| &vector.extra_fills);
             let fills = n.extra_fills.iter().chain(vector).map(|f| f.blend_mode);
-            let shadows = n.shadow.iter().chain(&n.text_shadow);
+            let shadows = n.shadow.iter().chain(n.cast_shadows());
             let shadows = shadows.map(|s| s.blend_mode);
             fills
                 .chain(shadows)
@@ -152,7 +152,7 @@ impl Blends {
                 .clone()
                 .any(|&k| marks[k].deep || blends(&nodes[k], &marks[k]));
             let inner = kids.map(|&k| marks[k].reach).fold(0.0, f32::max);
-            let shadows = n.shadow.iter().filter(|s| !s.inset).chain(&n.text_shadow);
+            let shadows = n.shadow.iter().filter(|s| !s.inset).chain(n.cast_shadows());
             let through = own == Own::Through || shadows.clone().any(|s| !s.blend_mode.is_normal());
             let seals = n.clip && base.is_some() && inner > 0.0;
             let through = f32::max(
@@ -261,7 +261,7 @@ impl Blends {
 fn blends(n: &SceneNode, mark: &Mark) -> bool {
     !mark.mode.is_normal()
         || mark.own != Own::Plain
-        || (n.shadow.iter().chain(&n.text_shadow)).any(|s| !s.blend_mode.is_normal())
+        || (n.shadow.iter().chain(n.cast_shadows())).any(|s| !s.blend_mode.is_normal())
 }
 
 /// How `n` paints itself, and its topmost fill that hides those below it and what is behind.

@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13), P4 and P6 are merged; P5, P7 and P10 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved by the lead on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Wave 1 (P1, P2, P3, P13), P4 and P6 are merged; P5 is built; P7 and P10 in progress; P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -137,7 +137,7 @@ in a list, `blendMode?`. A fill style may be any of them.
   named. Outlines grow by kurbo once per glyph and width. Extent grows by 4 widths, the miter limit. Scene: `textStroke`. Preview and SVG:
   `stroke`, under or over the glyphs, with masks.
 - **`dash`** (15): 2, 4, 6 or 8 lengths. Scene: `dash` stays the first pair, `dashes` has all. **`cap`** `butt` (default), `round`, `square`,
-  inside the ring as dashes are now. Preview: `round` dashes are `dotted` when on ≤ width, else approximate.
+  inside the ring as dashes are now. The preview draws longer patterns, caps and offsets as a path.
 - **`miterLimit`**: vectors only. **`taper: [start, end]`** 0..1 (31): vectors only, width along the path as a polygon.
 - SVG still omits box strokes (`SVG_STROKE_NOT_EXPORTED`); text and vector strokes are drawn.
 
@@ -513,3 +513,35 @@ override and in components. Names in other spellings and Figma's own (`Plus dark
   with all below it 8.0 and 8.9, of which 3 ms are the GPU's, as the screen is one layer; with a badge that blends with a card 6.7 and 7.5.
 - **Bytes.** Engine WASM (brotli q11) 1,470,162 → 1,495,211 B, + 25.0 KB; raw 6,584,222 → 6,714,270 B. Scene module 749,920 → 756,132 B.
   `effects.md` 3,950 → 4,386 B of 6,000, `props.md` 8,544 → 8,655 of 9,000, `tools/list` 32,225 of 32,768.
+
+### P5 What vectors and dashes lack (row 15, paints and shadows of vectors; 2026-12-29)
+
+`"stroke":{"color":{"type":"linear","stops":[…]},"width":2,"join":"miter","miterLimit":10,"dash":[4,2,1,2],"dashOffset":3}` and
+`"shadow":[{"y":2,"blur":4,"color":"#0006","blendMode":"multiply"}]` on a vector, `"stroke":{"color":"#111","dash":[12,8,0.01,8],"dashOffset":5,"cap":"round"}`
+on a box; as value, state, override and in components.
+
+- **One shadow for glyphs and paths** (`paint-vello/src/shadow/cast.rs`): whatever implements `Cast` (fill it in one color; may its parts
+  overlap; its outlines) gets the filter, the rows for blurs that are too wide (`shadow/rows.rs`, before in `text/wide.rs`), the area and
+  the layers. `SceneNode::cast_shadows` are the shadows of either kind; culling, plans, bands, blend modes and pictures ask only that.
+- **One pattern** (`fagent_vector::Dashes`) for rings and paths: it knows the offset, the share that is covered when there is no work left for
+  single dashes, and which lines share an outline. A box draws caps as discs and squares, cut by its ring.
+- **Scenes**: a box has the first pair in `dash`, all lengths in `dashes`, `dashOffset`, `cap`, the last three only with a longer pattern, an
+  offset or a cap; a vector, which Canvas2D does not draw, all in `dash`. `vector.stroke.color` may be a paint, `vector.shadow` never is the `shadow` of a box.
+- **Left the design.** A `cap` needs a `dash` to do anything; no length may be 0, so dots are `[0.01, 6]`. `miterLimit` is 1..100. A
+  square cap on a bent ring is cut along the ring, so it is a little wider outside than inside. The preview draws every such ring as a
+  path, none as `dotted`. One pair of lengths is still a solid line on Canvas2D without a diagnostic, as before, so that the scenes of
+  designs keep their bytes. SVG files that are read in still take two lengths and no offset ([Task 61](61-vector-node.md)).
+- **Found in P4**: a box or vector whose fills blend only with one another, with a shadow that blends with what is behind it, did not have that
+  drawn exactly by `direct` (`direct/exact.rs`).
+- **Accuracy.** Shadows of the icons of Task 61 against a Gaussian of their alpha: within 1.0/255 at a deviation of 2 px and 1.3 at 4. Dashes against
+  a walk along the line that does not use the code: every pixel that is further than an edge from a dash or a gap is right. `vello_cpu` and
+  `vello_gpu` within 3/255. 4,000 random designs with all of it and 4,000 with blend modes, a third of
+  them with all of it, `direct` against layered: at most 5/255.
+- **Pictures** (`web/tests/stroke-looks-smoke.mjs`, 42 cells): the SVG file and the preview have at most 1.0 % of a vector's pixels
+  further than 16/255 from the PNG, boxes in the preview 1.7 %. Chromium cuts a strip of a px or so off some strokes with an image, by where on
+  the page they are; the same path alone elsewhere is whole.
+- **Without the new keys** 2,870 random designs of the other packages have the same scene bytes, counts and pixels as before.
+- **Speed**: `paint_bench` and `--sheets` in 8 turns each at a load of 6: the same pixels, the best times within 1.1 % of the base, but for
+  preparing sheets of 1,980 nodes, 0.01 to 0.03 ms more. 200 equal icons have one outline, with dashes, offsets and shadows as well.
+- **Bytes.** Engine WASM (brotli q11) 1,494,286 → 1,505,468 B, + 11.2 KB; raw 6,714,078 → 6,783,139 B. Scene module 756,013 → 759,447 B.
+  `effects.md` 4,386 → 4,771 B of 6,000, `props.md` 8,655 → 8,710 of 9,000, `capabilities` 5,336 of 7,000.

@@ -15,7 +15,7 @@ pub(super) fn render() -> String {
         "# Paints and effects\n\n\
          ## Paints\n\n\
          A `fill` that is no solid color is an object with a `type`, and so is the `color` of a \
-         `stroke` on a box or a text; it runs over the node's box, on text too:\n\n\
+         `stroke`; it runs over the node's box:\n\n\
          | Type | Keys |\n| --- | --- |\n",
     );
     for spec in PAINTS {
@@ -47,7 +47,12 @@ Chromium exports (`CANVAS_NOT_DRAWN`). SVG files draw a `conic` in 64 steps \
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a solid hex, color token or solid fill style. `showBehind: true`: also seen \
-through a translucent box. On text: type.md.\n\n\
+through a translucent box. On text: type.md. On a vector they follow \
+its paths: 0..4 without `spread` and `inset`, seen under them; CSS `drop-shadow(x y b)`, b half of `blur`.\n\n\
+## Dashes\n\n\
+`dash`: 2, 4, 6 or 8 lengths, on and off in turn. `dashOffset`: where in them it begins, on a box at \
+the top left, clockwise. `cap` on a box: `butt` (default), `round`, `square`; `[0.01,6]` `round` is \
+dots. `miterLimit` 1..100 (4): vectors. CSS: SVG `stroke-dasharray`.\n\n\
 ## Effects\n\n";
 
 /// What a group is: `paint-vello/src/blend.rs`.

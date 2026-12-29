@@ -8,6 +8,7 @@ const ICON: StrokeStyle = StrokeStyle {
     width: 2.0,
     cap: Cap::Round,
     join: Join::Round,
+    miter_limit: 4.0,
     dash: None,
 };
 
@@ -98,6 +99,7 @@ fn a_stroke_without_work_is_coarser_but_right() {
                     width: side / 12.0,
                     cap,
                     join,
+                    miter_limit: 4.0,
                     dash: None,
                 };
                 let (fine, _) = stroke(&d, &style, side, MAX_SCENE_WORK);

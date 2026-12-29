@@ -493,4 +493,12 @@ fn a_node_names_the_images_of_all_its_paints() {
     let text = text_node(json!({"fill":image("a"),"stroke":{"color":image("b")}}));
     let text: SceneNode = serde_json::from_value(text).unwrap();
     assert!(text.paint_assets().eq(["a", "b"]));
+    let icon = json!({"viewBox":[0,0,24,24],"parts":[],"fill":image("c"),
+        "stroke":{"color":image("d")}});
+    let mut icon = json!({"vector":icon});
+    icon.as_object_mut()
+        .unwrap()
+        .extend(text_node(json!({})).as_object().unwrap().clone());
+    let icon: SceneNode = serde_json::from_value(icon).unwrap();
+    assert!(icon.paint_assets().eq(["c", "d"]));
 }

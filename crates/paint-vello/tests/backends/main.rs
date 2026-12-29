@@ -14,3 +14,4 @@ mod soft;
 mod support;
 mod text;
 mod typeset;
+mod vectors;

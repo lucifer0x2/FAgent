@@ -11,6 +11,7 @@ mod geometry;
 mod image_meta;
 mod markup;
 mod paint;
+mod shadow;
 mod stops;
 #[cfg(test)]
 mod tests;
@@ -213,8 +214,8 @@ impl Writer<'_> {
             return Ok(());
         }
         let children = self.children.get(node.id.as_str()).cloned();
-        // CSS group opacity, as the renderer composites it: a node with children or several fills, or
-        // text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
+        // CSS group opacity, as the renderer composites it: a node with children, several fills or
+        // what casts a shadow, or text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
         // its opacity on its own elements.
         let fills = usize::from(node.fill != "transparent") + node.extra_fills.len();
         let blur = node.blur();
@@ -223,6 +224,7 @@ impl Writer<'_> {
                 && (children.as_ref().is_some_and(|c| !c.is_empty())
                     || fills > 1
                     || self.blends.holds(node)
+                    || node.vector.as_ref().is_some_and(|v| !v.shadow.is_empty())
                     || text::self_overlaps(node));
         let opacity = if group { 1.0 } else { node.opacity };
         if self.id_attribute {

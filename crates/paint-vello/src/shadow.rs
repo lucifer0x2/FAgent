@@ -3,6 +3,9 @@
 //! Vello's analytic blurred rounded rect (one circular radius) and a Gaussian
 //! blur filter layer over the exact shape (any per-corner radii). A direct draw
 //! ([`crate::direct`]) also computes, with the filter's falloff, what the filter would blur.
+//! Shadows of glyphs and paths are in [`cast`].
+pub(crate) mod cast;
+mod rows;
 mod wide;
 
 use crate::color;
@@ -12,6 +15,7 @@ use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
+pub(crate) use rows::Filled;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Vec2};
 use vello_common::peniko::Fill;

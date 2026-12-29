@@ -12,6 +12,7 @@ use crate::missing::is_missing;
 use crate::paint::Parsed;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
+use crate::shadow::cast;
 use crate::vector::Vector;
 use crate::{color, decoration, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::SceneNode;
@@ -321,23 +322,26 @@ impl Walk<'_> {
         }));
     }
 
-    /// The shadows of text node `i`, which are cut as one, in a layer.
-    fn text_shadows(&self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
-        let n = &self.nodes[i];
-        let count = n.text_shadow.len();
+    /// The shadows that `ink` of node `i`, a text or a vector, casts. They are cut as one, in a layer.
+    fn cast_shadows(&self, i: usize, ink: Rect, alpha: f64, parts: &mut Vec<Part>) {
+        let shadows = self.nodes[i].cast_shadows();
+        let count = shadows.len();
         if count == 0 {
             return;
         }
         // Each may be faint in places, and so may the layer.
         parts.push(Part {
             steps: count as f64 + 0.5,
-            ..Part::solid(text::shadowed(n, room(n)), 0.999 * alpha)
+            ..Part::solid(cast::area(shadows, ink), 0.999 * alpha)
         });
     }
 
     fn own(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
+        if let Some(vector) = self.prepared.vectors.get(i) {
+            self.cast_shadows(i, vector.ink, alpha, parts);
+        }
         if self.prepared.blends.own(i) == Own::Within {
             let area = self.prepared.vectors.ink(i).unwrap_or(bounds);
             parts.push(Part::solid(area, 0.999 * alpha).uneven());
@@ -351,7 +355,7 @@ impl Walk<'_> {
                 parts.extend(label);
                 return;
             }
-            self.text_shadows(i, alpha, parts);
+            self.cast_shadows(i, room(n), alpha, parts);
             self.text(i, alpha, parts);
             return;
         }

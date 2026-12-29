@@ -23,6 +23,7 @@ import {
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
+import type { ShadowLayers } from "./shadowFilter.ts";
 import { ringDeclarations } from "./strokeRing.ts";
 import { shadowClass, textDeclarations, type TextLook } from "./textLook.ts";
 import type { StateName } from "./types.ts";
@@ -92,10 +93,11 @@ function vectorRules(
   state: SceneNode,
   servers?: FillServer[],
   extra?: number,
+  casts?: ShadowLayers,
 ) {
   if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers, extra);
-  const to = vectorDeclarations(state.vector, servers, extra);
+  const from = vectorDeclarations(base.vector, servers, extra, casts);
+  const to = vectorDeclarations(state.vector, servers, extra, casts);
   const svg = `${selector}>.oc-box>.oc-vector`;
   return [
     rule(svg, changed(from.svg, to.svg)),
@@ -106,6 +108,12 @@ function vectorRules(
       over.map((one, n) =>
         rule(`${svg}>.oc-part-${k}-${n}`, changed(one, to.over[k]?.[n] ?? {})),
       ),
+    ),
+    ...from.casts.map((cast, k) =>
+      rule(`${svg}>.oc-cast-${k}`, changed(cast, to.casts[k] ?? {})),
+    ),
+    ...from.copies.map((copy, k) =>
+      rule(`${svg}>.oc-cast>.oc-copy-${k}`, changed(copy, to.copies[k] ?? {})),
     ),
   ];
 }
@@ -186,7 +194,14 @@ function nodeRules(
     ...layerRules(selector, base, state, image, dressed),
     ...strokeRules(selector, base, state, overlays),
     ...ringRules(selector, base, state, dressed),
-    ...vectorRules(selector, base, state, servers, dressed.extraFills.get(base.id)),
+    ...vectorRules(
+      selector,
+      base,
+      state,
+      servers,
+      dressed.extraFills.get(base.id),
+      dressed.casts.get(base.id),
+    ),
     ...textRules(selector, base, state, dressed.texts.get(base.id), servers),
   ].filter(Boolean);
 }

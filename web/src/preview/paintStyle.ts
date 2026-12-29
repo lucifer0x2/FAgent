@@ -64,6 +64,9 @@ const shadowCSS = (n: SceneNode, inset: boolean) =>
 export function sceneStrokes(n: SceneNode): SceneStroke[] {
   return n.stroke ? [n.stroke, ...(n.extraStrokes ?? [])] : [];
 }
+/** Whether a stroke is more than a CSS border can be: a ring of its own (`strokeRing.ts`). */
+export const isRing = ({ paint, dashes, dashOffset, cap }: SceneStroke) =>
+  !!(paint || dashes || dashOffset || cap);
 /** Separate overlay keeps image inset shadows above the image and below descendants; it sits
  * inside the widest inside stroke on each side. */
 export function insetDeclarations(n: SceneNode): Declarations {
@@ -89,8 +92,7 @@ export function strokeDeclarations(
   bounds: SceneNode["bounds"],
   smoothing?: number,
 ): Declarations {
-  // One with a paint is a ring of its own (`strokeRing.ts`).
-  if (!stroke || stroke.paint) return { display: "none" };
+  if (!stroke || isRing(stroke)) return { display: "none" };
   const f = ALIGN[stroke.align] ?? 0;
   const [t, r, b, l] = stroke.width;
   // Inside, the overlay is the border box itself: CSS reduces the authored radii exactly.

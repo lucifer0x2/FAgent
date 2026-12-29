@@ -663,6 +663,72 @@ fn underline(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Long dash patterns with every cap for half of the strokes, and paints, patterns and shadows for most
+/// vectors (Task 65, P5).
+fn line(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(210_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    let dashes = |rng: &mut Rng, stroke: &mut Value, unit: f64| {
+        let count = 2 * (1 + rng.next() as usize % 4);
+        let lengths = (0..count).map(|_| unit * pick(rng, &[0.1, 1.0, 2.0, 4.0, 9.0]));
+        let lengths: Vec<f64> = lengths.collect();
+        stroke["dashOffset"] = json!(unit * pick(rng, &[0.0, 0.0, 2.5, -40.0]));
+        stroke["cap"] = json!(["butt", "round", "square"][rng.next() as usize % 3]);
+        lengths
+    };
+    for node in nodes {
+        if node["stroke"].is_object() && rng.chance(0.6) {
+            let stroke = &mut node["stroke"];
+            let (color, width) = (stroke["color"][3].clone(), stroke["width"][2].clone());
+            stroke["color"] = json!([color, color, color, color]);
+            stroke["width"] = json!([width, width, width, width]);
+            let lengths = dashes(&mut rng, stroke, 2.0);
+            stroke["dash"] = json!(lengths[..2]);
+            if lengths.len() > 2 {
+                stroke["dashes"] = json!(lengths);
+            }
+        }
+        if node["radius"] != 0 && rng.chance(0.5) {
+            node["cornerSmoothing"] = json!(0.6);
+        }
+        if node["kind"] != "vector" {
+            continue;
+        }
+        let vector = &mut node["vector"];
+        let unit = vector["viewBox"][2].as_f64().unwrap() / 24.0;
+        if rng.chance(0.4) {
+            vector["stroke"] = json!({"color":"#17324d","width":2.0 * unit,"join":"miter",
+                "miterLimit":pick(&mut rng, &[1.0, 4.0, 20.0])});
+        }
+        if vector["stroke"].is_object() {
+            if rng.chance(0.6) {
+                let first = FILLS[rng.next() as usize % FILLS.len()];
+                let alpha = ["", "", "80", "00"][rng.next() as usize % 4];
+                let stops = json!([[0, format!("{first}{alpha}")], [1, "#d62456"]]);
+                vector["stroke"]["color"] = match rng.next() % 4 {
+                    0 => json!({"type":"diamond","stops":stops}),
+                    1 => json!({"type":"image","assetId":"half","fit":"contain"}),
+                    _ => json!({"type":"linear","angle":40,"stops":stops}),
+                };
+            }
+            if rng.chance(0.4) {
+                let lengths = dashes(&mut rng, &mut vector["stroke"], unit);
+                vector["stroke"]["dash"] = json!(lengths);
+            }
+        }
+        if rng.chance(0.6) {
+            let shadow = |rng: &mut Rng| {
+                let color = ["#000000", "#d6245680", "#17324d33"][rng.next() as usize % 3];
+                json!({"x":pick(rng, &[0.0, 2.0, -5.0]),"y":pick(rng, &[0.0, 3.0, 40.0]),
+                    "blur":pick(rng, &[0.0, 0.0, 2.0, 8.0, 60.0]),"color":color})
+            };
+            let count = 1 + rng.next() % 4;
+            let shadows: Vec<_> = (0..count).map(|_| shadow(&mut rng)).collect();
+            vector["shadow"] = json!(shadows);
+        }
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -739,12 +805,13 @@ pub(crate) fn mix(nodes: &mut [Value], seed: u64) {
                 node["extraFills"] = extra;
             }
         }
-        let own = if node["kind"] == "text" {
-            "textShadow"
-        } else {
-            "shadow"
+        let (own, of) = match node["kind"].as_str() {
+            Some("text") => ("textShadow", Some(node)),
+            Some("vector") => ("vector", node.get_mut("vector")),
+            _ => ("shadow", Some(node)),
         };
-        let shadows = node.get_mut(own).and_then(Value::as_array_mut);
+        let key = if own == "vector" { "shadow" } else { own };
+        let shadows = of.and_then(|of| of.get_mut(key)?.as_array_mut());
         for shadow in shadows.into_iter().flatten() {
             if rng.chance(often) {
                 shadow["blendMode"] = json!(mode(&mut rng));
@@ -762,9 +829,17 @@ fn random_designs_with_blend_modes_look_the_same_whole_and_in_parts() {
         if seed.is_multiple_of(2) {
             dress(nodes, seed);
         }
+        if seed.is_multiple_of(3) {
+            line(nodes, seed);
+        }
         mix(nodes, seed);
     };
     look_the_same(&seeds(), change, false);
+}
+
+#[test]
+fn random_designs_with_dashes_and_shadowed_vectors_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), line, true);
 }
 
 /// `gentle`: nothing in the designs makes more of a difference below it, as some blend modes do.

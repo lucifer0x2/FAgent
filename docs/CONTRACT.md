@@ -69,7 +69,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `fontFeatures`, `fontVariations`, the `style` and `color` of a `decoration` and the `gaps` of a line (Task 65: see [Setting and underlines of text](#setting-and-underlines-of-text)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners and report `CANVAS_NOT_DRAWN`), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; Task 65, only with a `dash`: `dashes`, all 4, 6 or 8 lengths of a longer pattern, `dashOffset` when not 0 and `cap` `round` or `square`, which Canvas2D reports as `CANVAS_NOT_DRAWN`; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `fontFeatures`, `fontVariations`, the `style` and `color` of a `decoration` and the `gaps` of a line (Task 65: see [Setting and underlines of text](#setting-and-underlines-of-text)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners and report `CANVAS_NOT_DRAWN`), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -254,7 +254,8 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
 | `fill` | As on boxes (gradients and images are placed in the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
-| `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
+| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}`, centered on the path, lengths in view box units; `color` a solid or a paint over the node's box; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
+| `shadow` | 0..4 layers `{x?, y?, blur?, color, blendMode?}` in px, no `spread`, `inset` or `showBehind` (Task 65) | none |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
 `path`, `viewBox` and `fillRule`. It is converted before the batch is stored, so no read, history or
@@ -263,11 +264,15 @@ and `height`, and an opacity around all of it `opacity`, unless the operation gi
 result lists the icons by the key that recolors them, `svg:{stroke:[…],fill:[…],count?}`
 ([rules, limits and codes](SERVER.md#svg-markup-and-files-as-vectors)).
 
-An entry takes the node's paint where it leaves its own out, a stroke key by key; its `fill` is
-solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is refused. Entries
+An entry takes the node's paint where it leaves its own out, a stroke key by key; its `fill` and
+its stroke are solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is refused. Entries
 are objects: a list in the place of one is refused, although layout would read it by position.
-`radius`, `cornerSmoothing`, `clip`, `shadow`, `layout`, `theme`, text and image keys fail with
-`allowedKeys`.
+`radius`, `cornerSmoothing`, `clip`, `layout`, `theme`, text and image keys fail with `allowedKeys`.
+
+A `shadow` is cast by all that the vector paints, fills and strokes as one shape, and is as strong as its
+color, however much they let through; it shows under them too. In a scene it is `vector.shadow`, never the
+`shadow` of a box, and `vector.stroke` has the paint in `color`. SVG files draw both, a shadow as a
+`<filter>` over a black copy of the paths.
 
 The view box is drawn whole and centered in the node's box. An unset or `hug` side is that of the
 view box, or keeps its ratio beside the other side; a parent does not stretch it.
@@ -292,9 +297,9 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
 ### Paints
 
 The `fill` of a box, a text or a `vector`, a fill style, the `fill` of a text style, the `color` of a
-stroke on a box or a text, and their states and overrides take a solid (hex, `{"tokenId"}`,
-`{"styleId"}`) or an object with a `type` (Task 65). Shadows, one side of a stroke, the stroke of a
-vector and entries of its `path` take solids.
+stroke, and their states and overrides take a solid (hex, `{"tokenId"}`,
+`{"styleId"}`) or an object with a `type` (Task 65). Shadows, one side of a stroke and entries of a
+vector's `path` take solids.
 
 | `type` | Keys |
 | --- | --- |
@@ -323,6 +328,17 @@ vector and entries of its `path` take solids.
 - A painted stroke is one for all sides, placed in the node's box also where the stroke lies outside of
   it. Its scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
 
+### Dashes
+
+`stroke.dash` is 2, 4, 6 or 8 literal lengths, dashes and gaps in turn, each above 0 and at most 10,000;
+`[]` is solid. `dashOffset` (-100,000..100,000, 0) is how far into them the stroke begins. On a box they are
+px, clockwise from the end of the top left corner, and `cap` `butt` (default), `round` or `square` ends each
+dash within the stroke; that needs one width and one color or paint. On a `vector` they are view box units,
+from the start of each subpath, and `cap` is that of the whole stroke. `[0.01, 6]` with round caps is dots.
+Glyphs have no dashes. Canvas2D and Chromium exports draw any dash as a solid line, and say so
+(`CANVAS_NOT_DRAWN`) where it is more than one pair, or has a cap or an offset. SVG files leave out the
+strokes of boxes and draw those of vectors.
+
 ### Blend modes and `showBehind`
 
 `blendMode` (Task 65) of any node but a page, of a paint in a list and of a shadow: the names of CSS
@@ -335,9 +351,9 @@ refused with the name that is meant.
 - A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
   that through.
 - An outer shadow is cut under its box, as in CSS. `showBehind: true` leaves that out, so that it shows through
-  a translucent fill. It is refused with `inset` and on text, whose shadows are never cut.
+  a translucent fill. It is refused with `inset` and on text and vectors, whose shadows are never cut.
 - Scenes have `blendMode` and `showBehind` only where they do something, and never a `blendMode` on the root.
-  SVG files have the modes of nodes and fills. Canvas2D draws everything as `normal`, the bottom fill alone, and
+  SVG files have the modes of nodes, of fills and of the shadows of vectors. Canvas2D draws everything as `normal`, the bottom fill alone, and
   says `CANVAS_NOT_DRAWN`.
 
 ### Outlines and shadows of text

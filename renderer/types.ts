@@ -124,7 +124,7 @@ export interface SceneNode {
   hidden?: boolean;
   /**
    * Present on nodes of kind `vector`, whose own `fill` is "transparent" and which have no
-   * stroke, shadow or radius. Drawn by the Vello engine, SVG export and the HTML preview;
+   * stroke, shadow or radius of a box. Drawn by the Vello engine, SVG export and the HTML preview;
    * Canvas2D draws nothing.
    */
   vector?: SceneVector;
@@ -175,6 +175,13 @@ export interface SceneStroke {
   align: "inside" | "center" | "outside";
   /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
   dash?: [number, number];
+  /** The whole pattern, 4, 6 or 8 lengths, where `dash` is only the beginning of it. This and the next
+   * two are only there with a `dash`, and drawn where that is. */
+  dashes?: number[];
+  /** How far into the pattern the stroke begins, at the end of the top left corner. */
+  dashOffset?: number;
+  /** How a dash ends, within the ring; "butt" when absent. */
+  cap?: "round" | "square";
   /** What every side is painted with, over the node's bounds, by the Vello engine and the HTML
    * preview. `color` then is its mean, which Canvas2D draws. */
   paint?: Exclude<ScenePaint, string>;
@@ -193,6 +200,8 @@ export interface SceneVector {
   /** Painted over `fill` in the same parts, in order. */
   extraFills?: SceneFill[];
   stroke?: VectorStroke;
+  /** Of all it paints, as one shape and in px, first on top (`spread` 0, `inset` false). */
+  shadow?: SceneShadow[];
   /** Bottom first. Without any fill or stroke a part is filled like text (`#182230`). */
   parts: VectorPart[];
 }
@@ -202,19 +211,24 @@ export interface VectorPart {
   fillRule?: "nonzero" | "evenodd";
   /** A solid color, or "none". */
   fill?: string;
-  /** Merged key by key over the vector's stroke, or "none". */
-  stroke?: "none" | Partial<VectorStroke>;
+  /** Merged key by key over the vector's stroke, or "none". Its color is solid. */
+  stroke?: "none" | (Partial<VectorStroke> & { color?: string });
   /** Multiplies the alpha of this part's paints; not a group. */
   opacity?: number;
 }
-/** Centered on the path; the miter limit is 4. `width` and `dash` count in view box units. */
+/** Centered on the path. Lengths count in view box units. */
 export interface VectorStroke {
-  color: string;
+  /** Placed in the bounds of the node, as the fill is. */
+  color: ScenePaint;
   width: number;
   cap: "butt" | "round" | "square";
   join: "miter" | "round" | "bevel";
-  /** [on, off] */
-  dash?: [number, number];
+  /** 4 when absent. */
+  miterLimit?: number;
+  /** 2, 4, 6 or 8 lengths of dashes and gaps in turn. */
+  dash?: number[];
+  /** How far into them each subpath begins. */
+  dashOffset?: number;
 }
 export interface Provenance {
   projectId: string;

@@ -1,12 +1,10 @@
-//! Shadows of glyphs that are too soft for the filter: far zoomed in, or softer than the screen is
+//! Shadows of outlines that are too soft for the filter: far zoomed in, or softer than the screen is
 //! large. They have nothing finer than their blur, so few values say what they look like: those are
-//! computed from how much of each cell of a grid the glyphs cover, and painted as rows of pixels,
+//! computed from how much of each cell of a grid the outlines cover, and painted as rows of pixels,
 //! each a gradient from value to value.
-use super::Glyphs;
 use crate::color;
-use crate::decoration::Mark;
 use crate::painter::Painter;
-use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect, Vec2};
+use vello_common::kurbo::{flatten, Affine, PathEl, Point, Rect};
 use vello_common::peniko::{Color, Gradient};
 
 /// Cells of the grid for one standard deviation. Between two of them the blur is straight to within
@@ -17,19 +15,16 @@ const ROWS: f64 = 32.0;
 /// Beyond this many standard deviations nothing is left of it.
 const REACH: f64 = 3.0;
 
-/// Paints the shadow in `color` of `glyphs` and `marks`, moved by `moved` and blurred by `sigma`, as
-/// far as it is in `view`. `glyphs.camera` moves and scales.
+/// Paints the shadow in `color` of `shapes`, blurred by `sigma`, as far as it is in `view`. `camera`
+/// moves and scales.
 pub(super) fn paint<P: Painter>(
     p: &mut P,
-    glyphs: &Glyphs,
-    marks: &[Mark],
-    moved: Vec2,
+    shapes: &[Filled],
     sigma: f64,
     color: Color,
+    camera: Affine,
     view: Option<Rect>,
 ) {
-    let camera = glyphs.camera;
-    let shapes = shapes(glyphs, marks, moved);
     let around = |all: Rect| all.inflate(REACH * sigma, REACH * sigma);
     let Some(all) = shapes.iter().map(|s| s.area).reduce(|a, b| a.union(b)) else {
         return;
@@ -39,7 +34,7 @@ pub(super) fn paint<P: Painter>(
         return;
     }
     let grid = Grid::new(shown, sigma);
-    let values = grid.blurred(&shapes, sigma);
+    let values = grid.blurred(shapes, sigma);
 
     // Rows of whole device pixels: their edges must not show.
     let device = camera.transform_rect_bbox(shown);
@@ -71,19 +66,24 @@ pub(super) fn paint<P: Painter>(
 }
 
 /// Something that is filled, as lines, and the box around it.
-struct Filled {
+#[derive(Debug)]
+pub(crate) struct Filled {
     lines: Vec<(Point, Point)>,
     area: Rect,
+    even_odd: bool,
 }
 
-fn shapes(glyphs: &Glyphs, marks: &[Mark], moved: Vec2) -> Vec<Filled> {
-    let filled = |path: &mut dyn Iterator<Item = PathEl>| {
-        let (mut lines, mut area) = (Vec::new(), None::<Rect>);
+impl Filled {
+    /// Of `path`, in scene px; `None` when it covers nothing.
+    pub fn new(path: impl Iterator<Item = PathEl>, even_odd: bool) -> Option<Self> {
+        let mut lines = Vec::new();
         let (mut start, mut last) = (Point::ZERO, Point::ZERO);
-        // In scene px: far finer than the blur.
+        // Far finer than the blur.
         flatten(path, 0.05, |el| {
             let to = match el {
                 PathEl::MoveTo(p) => {
+                    // A fill closes what is open.
+                    lines.push((last, start));
                     (start, last) = (p, p);
                     return;
                 }
@@ -91,30 +91,18 @@ fn shapes(glyphs: &Glyphs, marks: &[Mark], moved: Vec2) -> Vec<Filled> {
                 PathEl::LineTo(p) | PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => p,
             };
             lines.push((last, to));
-            let around = Rect::from_points(last, to);
-            area = Some(area.map_or(around, |area| area.union(around)));
             last = to;
         });
-        area.map(|area| Filled { lines, area })
-    };
-    let scale = glyphs.scale;
-    let all = glyphs.fills.iter().chain(&glyphs.lines);
-    let outlines = all.flat_map(|(outlines, origin)| {
-        outlines.iter().filter_map(|outline| {
-            let at = Vec2::from(*origin) + Vec2::new(outline.x.into(), outline.y.into()) + moved;
-            let place = Affine::translate(at) * Affine::scale_non_uniform(scale, -scale);
-            filled(&mut outline.path.iter().map(|el| place * el))
+        lines.push((last, start));
+        lines.retain(|(from, to)| from != to);
+        let around = lines.iter().map(|(from, to)| Rect::from_points(*from, *to));
+        let area = around.reduce(|a, b| a.union(b));
+        Some(Self {
+            lines,
+            area: area?,
+            even_odd,
         })
-    });
-    let marks = marks.iter().filter_map(|mark| {
-        filled(
-            &mut mark
-                .outline()
-                .iter()
-                .map(|el| Affine::translate(moved) * el),
-        )
-    });
-    outlines.chain(marks).collect()
+    }
 }
 
 /// Values at the crossings of lines `step` apart, which are the same whatever is in view.
@@ -192,7 +180,7 @@ fn coverage(
     sigma: f64,
 ) -> Vec<f64> {
     let (x0, y0) = ((first.0 as f64 - 0.5) * step, (first.1 as f64 - 0.5) * step);
-    // Lines close enough for the thin parts of letters.
+    // Lines close enough for the thin parts of letters and icons.
     let height = shapes.iter().map(|s| s.area.height()).fold(sigma, f64::min);
     let per_cell = (step / (height / 24.0)).ceil().clamp(4.0, 64.0);
     let apart = step / per_cell;
@@ -214,7 +202,11 @@ fn coverage(
         let mut winding = 0;
         for pair in crossings.windows(2) {
             winding += pair[0].2;
-            if winding != 0 && pair[0].0 == pair[1].0 {
+            let is_in = match shape.even_odd {
+                true => winding % 2 != 0,
+                false => winding != 0,
+            };
+            if is_in && pair[0].0 == pair[1].0 {
                 spans[pair[0].0].push((pair[0].1, pair[1].1));
             }
         }

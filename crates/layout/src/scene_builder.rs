@@ -83,9 +83,10 @@ pub(crate) fn build(
         };
         let text_stroke = p.stroke.as_ref().filter(|_| text);
         let shadow = p.shadow.clone().unwrap_or_default();
-        let (shadow, text_shadow) = match text {
-            true => (Vec::new(), shadow),
-            false => (shadow, Vec::new()),
+        let (shadow, text_shadow) = match (text, boxed) {
+            (true, _) => (Vec::new(), shadow),
+            (_, true) => (shadow, Vec::new()),
+            _ => Default::default(),
         };
         let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
             // Glyphs have one fill, whatever its kind.

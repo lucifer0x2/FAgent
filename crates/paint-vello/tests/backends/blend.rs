@@ -677,32 +677,92 @@ fn a_bar_in_a_blended_layer_sees_only_that() {
     put_by("multiply", &ground, &alone, &drawn, 4.0);
 }
 
-/// The shadow meets what is behind the text; without a fill nothing else is there.
-#[test]
-fn a_shadow_of_a_text_blends() {
-    let nodes = |mode: &str| {
-        let mut nodes = vec![frame(json!({}))];
-        nodes.extend(photo("frame"));
-        let mut text = crate::blur::text("text", "frame", [20.0, 30.0], "Glow", 40.0);
-        text["fill"] = json!("transparent");
-        text["textShadow"] = json!([{"x":3,"y":4,"blur":2,"spread":0,"inset":false,"color":"#38c5b0",
+/// The shadow meets what is behind the text, which has no fill to be seen.
+fn shadowed_text(mode: &str) -> Value {
+    let mut text = crate::blur::text("text", "frame", [20.0, 30.0], "Glow", 40.0);
+    text["fill"] = json!("transparent");
+    text["textShadow"] = json!([{"x":3,"y":4,"blur":2,"spread":0,"inset":false,"color":"#38c5b0",
             "blendMode":mode}]);
-        nodes.push(text);
-        nodes
-    };
-    let mut ground = nodes("normal");
-    ground.pop();
-    let mut only = nodes("normal");
-    only.drain(1..only.len() - 1);
-    let [ground, only] = [ground, only].map(|nodes| cpu(&at(&nodes, 1.0, false), SIZE));
-    for direct in [false, true] {
-        let name = format!("text-shadow-{direct}");
-        let drawn = both(&name, &at(&nodes("multiply"), 1.0, direct), SIZE, PARITY);
-        put_by("multiply", &ground, &only, &drawn, 4.0);
+    text
+}
+
+/// That of a vector as well, which lies beside the picture, or it would be in the way.
+fn shadowed_vector(mode: &str) -> Value {
+    let shadow = json!([{"x":90,"y":4,"blur":3,"color":"#38c5b0","blendMode":mode}]);
+    let own = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 12h16"}],"shadow":shadow,
+        "stroke":{"color":"#00000040","width":6,"dash":[3,7],"cap":"round","join":"round"}});
+    let place = [-70.0, 20.0, 60.0, 60.0];
+    node(
+        "icon",
+        Some("frame"),
+        "vector",
+        place,
+        json!({"vector":own}),
+    )
+}
+
+/// A box whose shadows show behind it, and a path with its shape, are one thing, whatever cuts them.
+#[test]
+fn shadows_of_a_vector_blend_as_those_of_a_box() {
+    let shadow = json!([
+        {"x":6,"y":8,"blur":6,"spread":0,"inset":false,"color":"#38c5b0","blendMode":"multiply"},
+        {"x":-14,"y":5,"blur":3,"spread":0,"inset":false,"color":"#ff2d5580"},
+        {"x":2,"y":-9,"blur":0,"spread":0,"inset":false,"color":"#ffd36b","blendMode":"difference"}]);
+    let place = [50.0, 40.0, 50.0, 40.0];
+    let mut boxed = json!({"fill":"#f0a030a0","shadow":shadow});
+    for layer in boxed["shadow"].as_array_mut().unwrap() {
+        layer["showBehind"] = json!(true);
     }
-    let plain = cpu(&at(&nodes("normal"), 1.0, false), SIZE);
-    let blended = cpu(&at(&nodes("multiply"), 1.0, false), SIZE);
-    assert!(plain.apart(&blended).beyond > 200);
+    let own = json!({"viewBox":[0,0,50,40],"parts":[{"d":"M0 0h50v40H0z"}],"fill":"#f0a030a0",
+        "shadow":shadow});
+    let own = json!({ "vector": own });
+    let within = json!({"clip":true,"radius":14});
+    let faint = json!({"clip":true,"radius":14,"opacity":0.7,"fill":"#ffffff60"});
+    for (name, around) in [("open", within), ("group", faint)] {
+        let nodes = |kind: &str, look: &Value| {
+            let mut nodes = vec![frame(json!({}))];
+            nodes.extend(photo("frame"));
+            let bounds = [34.0, 24.0, 90.0, 66.0];
+            nodes.push(node("clip", Some("frame"), "frame", bounds, around.clone()));
+            nodes.push(node("it", Some("clip"), kind, place, look.clone()));
+            nodes
+        };
+        let expected = cpu(&at(&nodes("rectangle", &boxed), 1.0, false), SIZE);
+        for direct in [false, true] {
+            let picture = at(&nodes("vector", &own), 1.0, direct);
+            let drawn = both(&format!("vector-{name}-{direct}"), &picture, SIZE, PARITY);
+            let apart = drawn.apart(&expected);
+            assert!(apart.most <= 6, "{name} {direct}: {apart:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shadow_of_a_text_or_a_vector_blends() {
+    for (kind, of) in [
+        ("text", shadowed_text as fn(&str) -> Value),
+        ("vector", shadowed_vector),
+    ] {
+        let nodes = |mode: &str| {
+            let mut nodes = vec![frame(json!({}))];
+            nodes.extend(photo("frame"));
+            nodes.push(of(mode));
+            nodes
+        };
+        let mut ground = nodes("normal");
+        ground.pop();
+        let mut only = nodes("normal");
+        only.drain(1..only.len() - 1);
+        let [ground, only] = [ground, only].map(|nodes| cpu(&at(&nodes, 1.0, false), SIZE));
+        for direct in [false, true] {
+            let name = format!("{kind}-shadow-{direct}");
+            let drawn = both(&name, &at(&nodes("multiply"), 1.0, direct), SIZE, PARITY);
+            put_by("multiply", &ground, &only, &drawn, 4.0);
+        }
+        let plain = cpu(&at(&nodes("normal"), 1.0, false), SIZE);
+        let blended = cpu(&at(&nodes("multiply"), 1.0, false), SIZE);
+        assert!(plain.apart(&blended).beyond > 200);
+    }
 }
 
 /// Every mode over colors and over white, lists of fills, shadows and frames that clip, to look at.

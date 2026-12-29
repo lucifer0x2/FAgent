@@ -73,7 +73,10 @@ they are drawn, by one helper (`SceneVector::paints`), because an interaction st
 node's after layout. `paint-vello` prepares each distinct path and stroke once per scene as an outline
 in view box units, and draws it as straight lines within 0.08 px of its curves, made anew at each step
 of 19 % in scale (`crates/paint-vello/src/lines.rs`): Vello's own curves are too coarse for icons.
-Text and boxes go to Vello as before. What a commit takes is judged by the same
+Text and boxes go to Vello as before. Its shadows go through the same code as those of a text
+(`crates/paint-vello/src/shadow/cast.rs`): the filter over all that casts them in one color or, too
+soft for a filter, rows of pixels computed from its outlines. Dash patterns of boxes and paths are one
+type, `Dashes` in `crates/vector`. What a commit takes is judged by the same
 parser (`crates/scene-input/src/validate/vector.rs`), and tree reads leave path data out
 (`crates/server/src/reads/path_data.rs`). `crates/server/src/vector` turns SVG markup into these props
 before a batch reaches storage: `input` takes `svg` out of the operations, `markup` reads the elements

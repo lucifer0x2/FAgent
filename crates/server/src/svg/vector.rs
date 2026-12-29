@@ -9,7 +9,10 @@ use fagent_layout::{
     BlendMode, FillRule, Paint, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill,
     VectorStroke,
 };
-use fagent_vector::kurbo::{Affine, Point, Rect};
+use fagent_vector::{
+    kurbo::{Affine, Point, Rect},
+    MITER_LIMIT,
+};
 use std::fmt::Write;
 
 /// The `viewBox` attribute of a file that is only this vector.
@@ -81,33 +84,42 @@ impl Writer<'_> {
         let mut servers = String::new();
         let mut server =
             |all: &Paint| self.fill(&mut servers, all, node.bounds, around, Some(&units));
-        let shared = vector.paints().find_map(|part| match part.fill {
+        let parts: Vec<_> = vector.paints().collect();
+        let filled = parts.iter().find_map(|part| match part.fill {
             Some(VectorFill::Paint(all)) => Some(all),
             _ => None,
         });
-        let shared = match shared {
-            Some(all) => server(all)?,
-            None => None,
-        };
-        let mut extra = Vec::new();
+        let strokes = parts.iter().filter_map(|part| part.stroke.as_ref());
+        let mut strokes = strokes.map(|stroke| &stroke.color);
+        let stroked = strokes.find(|color| !matches!(color, Paint::Solid(_)));
+        let mut shared = Shared::default();
+        if let Some(all) = filled {
+            shared.fill = server(all)?;
+        }
         for fill in &vector.extra_fills {
-            extra.push((fill.blend_mode, server(&fill.paint)?));
+            shared.extra.push((fill.blend_mode, server(&fill.paint)?));
+        }
+        if let Some(all) = stroked {
+            shared.stroke = server(all)?;
         }
         let mut paths = Vec::new();
-        for part in vector.paints() {
-            path(&mut paths, &part, shared.as_deref(), &extra);
-        }
+        parts
+            .iter()
+            .for_each(|part| path(&mut paths, part, &shared));
         // All parts fade as one.
         let group = !alone || opacity < 1.0;
         let mut out = vec![(BlendMode::Normal, servers)];
+        let place = match alone {
+            true => String::new(),
+            false => format!(" transform=\"{}\"", matrix(at)),
+        };
+        self.cast(&mut out, vector, &parts, &shared, &place);
         // Those that only lie on one another are in one group.
         for run in paths.chunk_by(|a, b| a.0.is_normal() && b.0.is_normal()) {
             let mut content = String::new();
             if group {
                 content.push_str("<g");
-                if !alone {
-                    let _ = write!(content, " transform=\"{}\"", matrix(at));
-                }
+                content.push_str(&place);
                 if opacity < 1.0 {
                     let _ = write!(content, " opacity=\"{}\"", exact(opacity));
                 }
@@ -121,42 +133,115 @@ impl Writer<'_> {
         }
         Ok(out)
     }
+
+    /// Writes the shadows of `vector`: one filter for all, or one for each where some of them blend.
+    /// `place` is the attribute that puts the paths where they are.
+    fn cast(
+        &mut self,
+        out: &mut Vec<(BlendMode, String)>,
+        vector: &SceneVector,
+        parts: &[PaintedPart<'_>],
+        shared: &Shared,
+        place: &str,
+    ) {
+        let all = &vector.shadow;
+        let plain = all.iter().all(|s| s.blend_mode.is_normal());
+        let each = match plain {
+            true => all.len().max(1),
+            false => 1,
+        };
+        for shadows in all.chunks(each).rev() {
+            let mut content = String::new();
+            let filter = self.shadow_filter(&mut content, shadows);
+            let _ = write!(content, "<g filter=\"url(#{filter})\">");
+            if !place.is_empty() {
+                let _ = write!(content, "<g{place}>");
+            }
+            content.extend(parts.iter().filter_map(|part| black(part, shared)));
+            if !place.is_empty() {
+                content.push_str("</g>");
+            }
+            content.push_str("</g>");
+            out.push((shadows[0].blend_mode, content));
+        }
+    }
 }
 
-/// `shared` is the `fill` for the parts that take the vector's, and `extra` are those over it.
-fn path(
-    out: &mut Vec<(BlendMode, String)>,
-    part: &PaintedPart<'_>,
-    shared: Option<&str>,
-    extra: &[(BlendMode, Option<String>)],
-) {
+/// What the parts have that take the vector's paints: the values of `fill` and `stroke`, and `extra` for
+/// the fills over that.
+#[derive(Default)]
+struct Shared {
+    fill: Option<String>,
+    extra: Vec<(BlendMode, Option<String>)>,
+    stroke: Option<String>,
+}
+
+impl Shared {
+    fn fill_of<'a>(&'a self, part: &PaintedPart<'a>) -> Option<&'a str> {
+        match part.fill? {
+            VectorFill::Solid(color) => Some(color),
+            VectorFill::Paint(_) => self.fill.as_deref(),
+        }
+    }
+
+    /// Those over the fill of `part`.
+    fn extra_of(&self, part: &PaintedPart<'_>) -> &[(BlendMode, Option<String>)] {
+        match part.extra_fills.is_empty() {
+            true => &[],
+            false => &self.extra,
+        }
+    }
+
+    fn stroke_of<'a>(&'a self, stroke: &'a VectorStroke) -> Option<&'a str> {
+        match &stroke.color {
+            Paint::Solid(color) => Some(color),
+            _ => self.stroke.as_deref(),
+        }
+    }
+}
+
+/// What casts the shadow of `part`: all that is painted of it in black, however much it lets through.
+fn black(part: &PaintedPart<'_>, shared: &Shared) -> Option<String> {
     let opacity = short(part.opacity);
-    let fill = match part.fill {
-        Some(VectorFill::Solid(color)) => paint("fill", color, opacity),
-        Some(VectorFill::Paint(_)) => shared.and_then(|shared| paint("fill", shared, opacity)),
-        None => None,
-    };
+    let seen = |value: Option<&str>| value.is_some_and(|v| paint("fill", v, opacity).is_some());
+    let mut extra = shared.extra_of(part).iter();
+    let filled = seen(shared.fill_of(part)) || extra.any(|(_, fill)| seen(fill.as_deref()));
     let stroke = part.stroke.as_ref();
-    let mut stroke = stroke.and_then(|stroke| lines(stroke, opacity));
+    let stroke = stroke.filter(|stroke| seen(shared.stroke_of(stroke)));
+    let fill = paint("fill", "#000", 1.0).filter(|_| filled);
+    let stroke = stroke.and_then(|stroke| Some(paint("stroke", "#000", 1.0)? + &line(stroke)));
+    element(part, fill, stroke)
+}
+
+/// `None` when it paints nothing.
+fn element(part: &PaintedPart<'_>, fill: Option<String>, stroke: Option<String>) -> Option<String> {
+    if fill.is_none() && stroke.is_none() {
+        return None;
+    }
+    let mut path = format!("<path d=\"{}\"", attr(part.d));
+    if fill.is_some() && part.fill_rule == FillRule::Evenodd {
+        path.push_str(" fill-rule=\"evenodd\"");
+    }
+    path.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
+    path.push_str(&stroke.unwrap_or_default());
+    path.push_str("/>");
+    Some(path)
+}
+
+fn path(out: &mut Vec<(BlendMode, String)>, part: &PaintedPart<'_>, shared: &Shared) {
+    let opacity = short(part.opacity);
+    let fill = shared.fill_of(part);
+    let fill = fill.and_then(|fill| paint("fill", fill, opacity));
+    let stroke = part.stroke.as_ref();
+    let mut stroke = stroke.and_then(|stroke| {
+        let color = paint("stroke", shared.stroke_of(stroke)?, opacity)?;
+        Some(color + &line(stroke))
+    });
     let mut add = |mode: BlendMode, fill: Option<String>, stroke: Option<String>| {
-        if fill.is_none() && stroke.is_none() {
-            return;
-        }
-        let mut path = format!("<path d=\"{}\"", attr(part.d));
-        if fill.is_some() && part.fill_rule == FillRule::Evenodd {
-            path.push_str(" fill-rule=\"evenodd\"");
-        }
-        path.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
-        path.push_str(&stroke.unwrap_or_default());
-        path.push_str("/>");
-        out.push((mode, path));
+        out.extend(element(part, fill, stroke).map(|path| (mode, path)));
     };
     // The stroke goes over all fills.
-    let extra = if part.extra_fills.is_empty() {
-        &[]
-    } else {
-        extra
-    };
+    let extra = shared.extra_of(part);
     let lowest = if extra.is_empty() {
         stroke.take()
     } else {
@@ -172,10 +257,9 @@ fn path(
     add(BlendMode::Normal, None, stroke);
 }
 
-/// The attributes of a stroke that differ from what SVG has without them. Its miter limit is the
-/// same.
-fn lines(stroke: &VectorStroke, opacity: f64) -> Option<String> {
-    let mut out = paint("stroke", &stroke.color, opacity)?;
+/// The attributes of a stroke, without its paint, that differ from what SVG has without them.
+fn line(stroke: &VectorStroke) -> String {
+    let mut out = String::new();
     let _ = write!(out, " stroke-width=\"{}\"", exact(short(stroke.width)));
     match stroke.cap {
         StrokeCap::Butt => {}
@@ -183,13 +267,22 @@ fn lines(stroke: &VectorStroke, opacity: f64) -> Option<String> {
         StrokeCap::Square => out.push_str(" stroke-linecap=\"square\""),
     }
     match stroke.join {
-        StrokeJoin::Miter => {}
+        StrokeJoin::Miter if stroke.miter_limit == MITER_LIMIT as f32 => {}
+        StrokeJoin::Miter => {
+            let limit = exact(short(stroke.miter_limit));
+            let _ = write!(out, " stroke-miterlimit=\"{limit}\"");
+        }
         StrokeJoin::Round => out.push_str(" stroke-linejoin=\"round\""),
         StrokeJoin::Bevel => out.push_str(" stroke-linejoin=\"bevel\""),
     }
     if let Some(dash) = stroke.dash {
-        let dash = dash.map(|length| exact(short(length))).join(" ");
-        let _ = write!(out, " stroke-dasharray=\"{dash}\"");
+        let lengths = dash.lengths().iter().map(|length| exact(short(*length)));
+        let lengths = lengths.collect::<Vec<_>>().join(" ");
+        let _ = write!(out, " stroke-dasharray=\"{lengths}\"");
+        if stroke.dash_offset != 0.0 {
+            let offset = exact(short(stroke.dash_offset));
+            let _ = write!(out, " stroke-dashoffset=\"{offset}\"");
+        }
     }
-    Some(out)
+    out
 }

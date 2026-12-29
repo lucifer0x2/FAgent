@@ -231,6 +231,15 @@ fn strict_contract_codes_readiness_and_diagnostics() {
     // What only a text has, within its limits; a stroke's paint is one like a fill.
     let line = |paint: Value| json!({"paint":paint,"width":2,"align":"outside"});
     let shadow = |spread: f32| json!({"x":0,"y":2,"blur":4,"spread":spread,"color":"#000"});
+    let dashed = |more: Value| {
+        let mut stroke =
+            json!({"color":["#000","#000","#000","#000"],"width":[1,1,1,1],"align":"inside"});
+        stroke
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        stroke
+    };
     for (node, field, value) in [
         (text.unwrap(), "textStroke", line(falling.clone())),
         (
@@ -253,6 +262,20 @@ fn strict_contract_codes_readiness_and_diagnostics() {
             json!({"color":["#000","#000","#000","#000"],"width":[1,1,1,1],
             "align":"inside","paint":falling}),
         ),
+        // A pattern begins with its `dash`, and goes with one.
+        (
+            0,
+            "stroke",
+            dashed(json!({"dash":[4,2],"dashes":[4,3,1,2]})),
+        ),
+        (
+            0,
+            "stroke",
+            dashed(json!({"dash":[4,2],"dashes":[4,2,0,2]})),
+        ),
+        (0, "stroke", dashed(json!({"dashes":[4,2,1,2]}))),
+        (0, "stroke", dashed(json!({"cap":"round"}))),
+        (0, "stroke", dashed(json!({"dash":[4,2],"dashOffset":1e6}))),
     ] {
         let mut s = scene();
         s["nodes"][node][field] = value;

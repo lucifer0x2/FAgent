@@ -238,15 +238,10 @@ fn a_merge_write_replaces_a_paint_as_a_whole() {
 
 #[test]
 fn a_page_takes_neither() {
-    for (key, says) in [
-        ("stroke", "on a node inside a frame"),
-        (
-            "shadow",
-            "requires a frame, group, rectangle, text or image",
-        ),
-    ] {
+    for key in ["stroke", "shadow"] {
         let error = after(&[update("page0", json!({key:[]}))]).unwrap_err();
         assert_eq!(error.field, Some(format!("props.{key}")));
+        let says = "on a node inside a frame";
         assert!(error.message.contains(says), "{}", error.message);
     }
 }

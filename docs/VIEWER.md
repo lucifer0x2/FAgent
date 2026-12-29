@@ -339,7 +339,9 @@ See `docs/URL-NAVIGATION.md` for verification and the navigation contract.
 Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-RESEARCH.md](VELLO-GPU-RENDERER-RESEARCH.md)).
 Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
-the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
+the HTML preview uses CSS `border-style: dashed` for one pair of lengths, and a path for
+longer patterns, caps and offsets, which Canvas2D reports as `CANVAS_NOT_DRAWN` (Task 65). A stroke
+list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials) come as `extraFills` over a
@@ -1524,14 +1526,17 @@ up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
-an image is placed in the node's box (`vectorServer.ts`). The fills of a box are CSS backgrounds
+an image is placed in the node's box (`vectorServer.ts`). A `shadow` is an SVG filter (`shadowFilter.ts`,
+as for texts) over black copies of the paths, `.oc-cast` under them, which are there only when some
+state has one. The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
 (`gradientPicture.ts`). Fills with blend modes over an
 opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
 an `opacity` are elements of their own (`.oc-layer-<k>` in the box, `boxLayers.ts`), and so are shadows with a
 mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolation: isolate`. Unlike on the board, a
-`backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. A stroke with a paint is a path in an SVG over the box, one per stroke that some
-state has (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
+`backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. A stroke with a paint, or with more than one pair of
+dashes, a cap or an offset, is a path in an SVG over the box, one per stroke that some state has
+(`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
 the shadows (`textLook.ts`). A text in one color has none of it. Features and axes are CSS of the `<svg>`; underlines are rects and paths
 as the engine draws them (`decoration.ts`), because `text-decoration` takes the color of an SVG text and skips
@@ -1597,8 +1602,8 @@ Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint u
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
 hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
-`npm --prefix web run test:paints` (every kind of fill on a box and an icon, at rest and hovered: a
-temporary server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and
+`npm --prefix web run test:paints` (fills of boxes and icons, looks of texts, strokes and
+shadows of vectors, at rest and hovered: a temporary server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and
 `web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`

@@ -54,7 +54,9 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
             "frame" | "group" | "rectangle" | "image" => {
                 s.len() > 8 || s.iter().any(|s| !s.valid())
             }
-            "text" => s.len() > MAX_TEXT_SHADOWS || s.iter().any(|s| !s.valid_on_text()),
+            "text" | "vector" => {
+                s.len() > MAX_TEXT_SHADOWS || s.iter().any(|s| !s.valid_on_outline())
+            }
             _ => true,
         }) {
             return Err(err("Invalid shadow"));

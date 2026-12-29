@@ -3,6 +3,7 @@
 //! so off-screen subtrees are skipped before any path reaches strip generation.
 use crate::geometry;
 use crate::prepared::Prepared;
+use crate::shadow;
 use crate::vector::Vectors;
 use fagent_layout::SceneNode;
 use vello_common::kurbo::{Affine, Rect, Vec2};
@@ -44,9 +45,14 @@ fn own(n: &SceneNode, ink: Option<Rect>) -> Rect {
         r = crate::decoration::area(n).map_or(r, |area| r.union(area));
         let reach = crate::text::reach(n);
         r = r.inflate(reach, reach);
-        r = r.union(crate::text::shadowed(n, r));
     }
-    r
+    let casts = match n.vector {
+        // Its box, which may be larger, casts none.
+        Some(_) => ink,
+        None => Some(r),
+    };
+    let shadowed = casts.map(|casts| shadow::cast::area(n.cast_shadows(), casts));
+    shadowed.map_or(r, |area| r.union(area))
 }
 
 /// Subtree extents in scene px, indexed like `nodes`; children clipped by `clip` parents.

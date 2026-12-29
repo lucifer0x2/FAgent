@@ -26,6 +26,7 @@ fn paints(node: &Value) -> impl Iterator<Item = &Value> {
     let own = [
         &node["fill"],
         &node["vector"]["fill"],
+        &node["vector"]["stroke"]["color"],
         &node["textStroke"]["paint"],
     ];
     own.into_iter().chain(extra)
@@ -63,6 +64,10 @@ mod tests {
         assert_eq!(by_svg(&filled("diamond")).count(), 0);
         assert!(by_svg(&filled("conic")).eq(["SVG_PAINT_APPROXIMATED"]));
         let icon = json!({"nodes":[{"fill":"transparent","vector":{"fill":{"type":"conic"}}}]});
+        assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
+        // Its stroke is drawn as its fill is, and its shadow by a filter.
+        let vector = json!({"stroke":{"color":{"type":"conic"}},"shadow":[{"y":4}]});
+        let icon = json!({"nodes":[{"fill":"transparent","vector":vector}]});
         assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
         let effects = |kind: &str| {
             let scene = json!({"nodes":[{"effects":[{"type":kind,"radius":4}]}]});

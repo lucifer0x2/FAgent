@@ -267,7 +267,10 @@ fn named(value: &Value) -> Option<Shown> {
 }
 
 fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
-    only(stroke, &["color", "width", "align", "dash"])?;
+    only(
+        stroke,
+        &["color", "width", "align", "dash", "dashOffset", "cap"],
+    )?;
     let color = stroke.get("color")?;
     let paint = match color.as_array() {
         // One color per side.
@@ -296,6 +299,12 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
         .filter(|dash| *dash != &Value::Array(Vec::new()));
     if let Some(dash) = dash {
         rows.push(Row::value("Dash", values.pixels(dash)?));
+    }
+    if let Some(offset) = stroke.get("dashOffset") {
+        rows.push(Row::value("Dash offset", values.number(offset, " px")?));
+    }
+    if let Some(cap) = stroke.get("cap") {
+        rows.push(Row::value("Cap", words(cap.as_str()?)));
     }
     Some(rows)
 }
