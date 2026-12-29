@@ -259,7 +259,7 @@ fn screen(image: &str) -> Vec<Value> {
             "bar",
             "rectangle",
             "panel",
-            json!({"x":12,"y":-4.25,"width":"50%","height":2,"isMask":"luminance","fill":[{"tokenId":"brand"},{"type":"solid","color":{"tokenId":"ink"},"opacity":0.5,"blendMode":"overlay"}],"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
+            json!({"x":12,"y":-4.25,"width":"50%","height":2,"isMask":"luminance","rotate":-12.5,"flip":"xy","fill":[{"tokenId":"brand"},{"type":"solid","color":{"tokenId":"ink"},"opacity":0.5,"blendMode":"overlay"}],"radius":{"tokenId":"tight"},"stroke":{"color":{"tokenId":"brand"},"width":2,"align":"outside"},"states":{"focus":{"stroke":{"color":"#fff","width":2},"shadow":[{"blur":4,"color":{"tokenId":"brand"}}]}}}),
         ),
         node(
             "ring",
@@ -287,7 +287,7 @@ fn screen(image: &str) -> Vec<Value> {
             "ghost",
             "group",
             "panel",
-            json!({"visible":false,"opacity":0.75,"width":10,"height":10}),
+            json!({"visible":false,"opacity":0.75,"width":10,"height":10,"repeat":{"type":"linear","count":3,"offset":[{"tokenId":"space"},-2.5]}}),
         ),
         node(
             "ghost-text",

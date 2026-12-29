@@ -177,3 +177,34 @@ fn an_ancestor_responsive_entry_reaches_descendants() {
     ];
     judge(&mut state, &repaired, ACCEPT);
 }
+
+/// What the repeats of a root frame paint is known when a batch ends, wherever in it, in its instances or in
+/// their master something was added.
+#[test]
+fn copies_are_counted_where_a_batch_adds_to_them() {
+    let row = json!({"type": "linear", "count": 100, "offset": [1, 0]});
+    let mut state = base(&[
+        create("many", NodeKind::Group, "f1", json!({"repeat": row})),
+        update("m1", json!({"width": 10, "height": 10}), true),
+        create(
+            "use",
+            NodeKind::Instance,
+            "many",
+            json!({"componentId": "m1"}),
+        ),
+    ]);
+    let boxes = |count: usize, parent: &str| -> Vec<_> {
+        let own = |i| {
+            let size = json!({"width": 1, "height": 1});
+            create(&format!("{parent}-b{i}"), NodeKind::Rectangle, parent, size)
+        };
+        (0..count).map(own).collect()
+    };
+    judge(&mut state, &boxes(21, "many"), fails("repeat"));
+    judge(&mut state, &boxes(10, "many"), ACCEPT);
+    // Its master is on another page.
+    judge(&mut state, &boxes(12, "m1"), fails("repeat"));
+    judge(&mut state, &boxes(3, "m1"), ACCEPT);
+    let glass = json!({"effects": [{"type": "backdrop-blur", "radius": 2}]});
+    judge(&mut state, &[update("m1", glass, true)], fails("repeat"));
+}

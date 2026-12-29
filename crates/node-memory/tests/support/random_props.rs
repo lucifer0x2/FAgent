@@ -27,6 +27,10 @@ fn rect_props(choice: usize) -> Value {
         13 => json!({"fill": {"tokenId": "nope"}}),
         14 => json!({"styleId": "nostyle"}),
         15 => json!({"name": 5}),
+        // On a frame in another one; how many nodes it may be put around is known at the end of a batch.
+        16 => json!({"rotate": 30, "repeat": {"type": "linear", "count": 100, "offset": [1, 2]}}),
+        17 => json!({"repeat": "none", "flip": "x"}),
+        18 => json!({"effects": [{"type": "backdrop-blur", "radius": 4}]}),
         _ => json!({"width": "fill"}),
     }
 }
@@ -39,7 +43,7 @@ impl Gen<'_> {
                 let id = self.pick_kind(pool, &[NodeKind::Rectangle, NodeKind::Frame]);
                 Operation::UpdateNode {
                     id,
-                    props: rect_props(self.rng.below(17)),
+                    props: rect_props(self.rng.below(20)),
                     merge: self.rng.chance(50),
                 }
             }
