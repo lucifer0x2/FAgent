@@ -478,3 +478,28 @@ fn a_new_gpu_gets_the_images_again_and_nothing_is_computed() {
     assert!(tab.model.has_image("logo"));
     assert_eq!((shown(&tab), tab.computes), (3, 3));
 }
+
+#[test]
+fn a_frame_past_the_limits_says_so_beside_the_others() {
+    let mut nodes = page(2, "#ff0000").as_array().unwrap().clone();
+    let look = || json!({"width":10,"height":10});
+    nodes.push(node("deep", Some("home"), "frame", look()));
+    nodes.push(node("wide", Some("home"), "frame", look()));
+    let mut above = "deep".to_owned();
+    for level in 0..20_000 {
+        let id = format!("deep-{level}");
+        nodes.push(node(&id, Some(&above), "frame", look()));
+        above = id;
+    }
+    for part in 0..2048 {
+        let id = format!("wide-{part}");
+        nodes.push(node(&id, Some("wide"), "rectangle", look()));
+    }
+    let mut tab = fixture::tab(json!(nodes));
+    load(&mut tab);
+    assert_eq!(shown(&tab), 2);
+    assert_eq!(tab.frame_error("f0"), None);
+    let error = |frame| tab.frame_error(frame);
+    assert_eq!(error("deep"), Some("Tree exceeds maximum depth 128"));
+    assert_eq!(error("wide"), Some("Frame exceeds 2048 render nodes"));
+}

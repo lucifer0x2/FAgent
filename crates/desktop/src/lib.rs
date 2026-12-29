@@ -16,6 +16,8 @@ pub mod core;
 pub mod covers;
 mod files;
 pub mod guard;
+#[cfg(test)]
+mod hunt_tests;
 pub mod instance;
 pub mod layers;
 pub mod lod;
