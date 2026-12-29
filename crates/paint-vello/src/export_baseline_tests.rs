@@ -1,0 +1,245 @@
+//! Task 65: above scale 1, texts of an export are on the device pixels where Chrome puts them on
+//! such a screen. Up to scale 1, and in the viewers, they are where the scene has them.
+use super::bands::Bands;
+use super::{render, render_png_with};
+use crate::tests::node;
+use crate::{encode, EncodeOptions, Resources as Loaded};
+use fagent_paint_core::{PaintScene, Raster, RenderOptions, ResourceBytes, Resources};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::ops::Range;
+use vello_common::kurbo::Affine;
+use vello_common::peniko::ImageAlphaType;
+use vello_cpu::{Pixmap, RenderContext};
+
+const FONT: &[u8] = include_bytes!("../../../renderer/fonts/NotoSans.ttf");
+const WIDTH: usize = 100;
+const HEIGHT: usize = 60;
+
+fn hash() -> String {
+    format!("{:x}", Sha256::digest(FONT))
+}
+
+fn scene(nodes: Vec<Value>) -> Value {
+    json!({"schemaVersion":1,"coordinateSpace":"frame-local",
+        "provenance":{"projectId":"p","revision":1,"frameId":"f",
+            "viewport":{"width":WIDTH,"height":HEIGHT},
+            "theme":"default","state":"default","sceneVersion":"scene-3","rendererVersion":"web-4",
+            "sourceSceneKey":"key","fontManifestHash":"fonts","assetManifestHash":"assets"},
+        "nodes":nodes,
+        "fonts":[{"id":"noto","family":"Noto","weight":400,"style":"normal","hash":hash(),"url":"unused"}],
+        "assets":[],"diagnostics":[]})
+}
+
+/// Two lines of 15/18 with their top at `top`. Layout has their baselines 15 and 33 px below it.
+fn text(top: f32, extra: Value) -> Value {
+    let mut look = json!({"fontId":"noto","fill":"#000000","fontSize":15,"lineHeight":18,
+        "lines":[{"text":"H","x":0,"y":15,"width":60},{"text":"H","x":0,"y":33,"width":60}]});
+    let extra = extra.as_object().unwrap().clone();
+    look.as_object_mut().unwrap().extend(extra);
+    node("text", None, "text", [10.0, top, 60.0, 36.0], look)
+}
+
+fn with_font<T>(f: impl FnOnce(&Resources<'_>) -> T) -> T {
+    let hash = hash();
+    let mut resources = Resources::default();
+    let bytes = ResourceBytes {
+        hash: &hash,
+        bytes: FONT,
+    };
+    resources.fonts.insert("noto".into(), bytes);
+    f(&resources)
+}
+
+fn scaled(scale: f64) -> RenderOptions<'static> {
+    RenderOptions {
+        scale,
+        ..Default::default()
+    }
+}
+
+fn export(nodes: Vec<Value>, scale: f64) -> Raster {
+    let scene: PaintScene = serde_json::from_value(scene(nodes)).unwrap();
+    with_font(|fonts| render(&scene, fonts, &scaled(scale)).unwrap())
+}
+
+/// The scene as a viewer without level of detail draws it: premultiplied RGBA8.
+fn viewed(nodes: Vec<Value>, scale: f64) -> Raster {
+    let scene: crate::PaintScene = serde_json::from_value(scene(nodes)).unwrap();
+    let mut fonts = Loaded::new();
+    fonts.add_font(&scene.fonts[0], FONT).unwrap();
+    let (width, height) = scene.device_size(scale).unwrap();
+    let mut context = RenderContext::new(width as u16, height as u16);
+    let camera = Affine::scale(scale);
+    let options = EncodeOptions::default();
+    encode(&mut context, &scene, &mut fonts, camera, options);
+    context.flush();
+    let mut pixmap = Pixmap::new(width as u16, height as u16);
+    context.render(&mut pixmap, &mut vello_cpu::Resources::new());
+    Raster {
+        width,
+        height,
+        rgba: pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied),
+        draw: Default::default(),
+        source_scene_key: String::new(),
+        diagnostics: Vec::new(),
+        readiness: Vec::new(),
+    }
+}
+
+/// The rows with ink between CSS px `x` of a picture, one range for each part. The last row of a
+/// part has to be as dark as the one above it: a baseline between two rows leaves a pale one.
+fn rows(raster: &Raster, scale: f64, x: Range<f64>) -> Vec<Range<usize>> {
+    let width = raster.width as usize;
+    let columns = (x.start * scale) as usize..(x.end * scale) as usize;
+    let alpha = |y: usize| {
+        let row = columns
+            .clone()
+            .map(|x| raster.rgba[(y * width + x) * 4 + 3]);
+        row.max().unwrap()
+    };
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    for y in 0..raster.height as usize {
+        match parts.last_mut() {
+            _ if alpha(y) == 0 => {}
+            Some(part) if part.end == y => part.end = y + 1,
+            _ => parts.push(y..y + 1),
+        }
+    }
+    for part in &parts {
+        let [above, last] = [part.end - 2, part.end - 1].map(alpha);
+        assert_eq!(last, above, "{part:?} ends between rows");
+    }
+    parts
+}
+
+fn baselines(raster: &Raster, scale: f64) -> Vec<usize> {
+    let letters = rows(raster, scale, 10.0..25.0);
+    letters.iter().map(|rows| rows.end).collect()
+}
+
+/// Chrome 156 on macOS has the baseline of 15/18 at 22 device px below the top at 1.5x, 29 at 2x and
+/// 44 at 3x. One between two rows goes to the nearer row, from the middle to the lower one.
+#[test]
+fn baselines_are_on_the_rows_where_chrome_has_them() {
+    for (scale, top, expected) in [
+        (2.0, 4.0, [37, 73]),
+        (2.0, 4.125, [37, 73]),
+        (2.0, 4.25, [38, 74]),
+        (2.0, 4.5, [38, 74]),
+        (3.0, 4.0, [56, 110]),
+        (3.0, 4.125, [56, 110]),
+        (3.0, 4.25, [57, 111]),
+        (3.0, 4.5, [58, 112]),
+        (1.5, 4.0, [28, 55]),
+        (1.5, 4.25, [28, 55]),
+        (1.5, 4.5, [29, 56]),
+    ] {
+        let raster = export(vec![text(top, json!({}))], scale);
+        assert_eq!(baselines(&raster, scale), expected, "{scale}x at {top}");
+        // Two parts of a group that share its opacity are drawn in a layer.
+        let mut faded = text(top, json!({}));
+        faded["parentId"] = json!("group");
+        let group = node(
+            "group",
+            None,
+            "frame",
+            [0.0, 0.0, 100.0, 60.0],
+            json!({"opacity":0.5}),
+        );
+        let beside = node(
+            "beside",
+            Some("group"),
+            "rectangle",
+            [80.0, 0.0, 10.0, 60.0],
+            json!({"fill":"#ff0000"}),
+        );
+        let raster = export(vec![group, faded, beside], scale);
+        assert_eq!(raster.draw.opacity_layers, 1);
+        assert_eq!(baselines(&raster, scale), expected, "{scale}x in a group");
+    }
+}
+
+/// The lines under and through a text keep their distance to its baseline and their thickness.
+#[test]
+fn decorations_move_with_the_glyphs() {
+    for (line, offset, expected) in [
+        ("underline", 1.0, [39..41, 75..77]),
+        ("line-through", -6.083_333, [25..27, 61..63]),
+    ] {
+        let decoration = json!({"line":line,"offset":offset,"thickness":1});
+        let nodes = vec![text(4.0, json!({"decoration":decoration}))];
+        let raster = export(nodes, 2.0);
+        // Right of the letters.
+        assert_eq!(rows(&raster, 2.0, 40.0..60.0), expected, "{line}");
+    }
+}
+
+/// Whole and fractional positions, with everything that is drawn with a text.
+#[test]
+fn up_to_scale_1_and_in_a_viewer_texts_are_where_the_scene_has_them() {
+    let decoration = json!({"line":"underline","offset":1,"thickness":1});
+    for top in [4.0, 4.25, 4.5, 4.7] {
+        let nodes = || {
+            vec![text(
+                top,
+                json!({"decoration":decoration.clone(),"opacity":0.7}),
+            )]
+        };
+        for scale in [1.0, 0.75, 0.5, 0.31] {
+            let same = export(nodes(), scale).rgba == viewed(nodes(), scale).rgba;
+            assert!(same, "{scale}x at {top}");
+        }
+    }
+    let plain = || vec![text(4.0, json!({}))];
+    assert_eq!(baselines(&export(plain(), 1.0), 1.0), [19, 37]);
+    assert_eq!(baselines(&viewed(plain(), 2.0), 2.0), [38, 74]);
+}
+
+/// A band draws what its rows need by the extents of the scene, and a line may move out of its
+/// own. The letters are the tallest, and the smaller they are, the farther they move for their size.
+#[test]
+fn a_text_does_not_split_where_two_bands_meet() {
+    let mut nodes = Vec::new();
+    for (column, size) in [1.0_f32, 2.0, 3.0, 5.0, 7.0, 10.0].into_iter().enumerate() {
+        for step in 0..12_u8 {
+            // A quarter px lower each, around the seams at 20 and 40 px.
+            let top = f32::from(step) * (4.0 + 0.25) + 2.0;
+            let bounds = [column as f32 * 16.0, top, 16.0, size];
+            let baseline = (size * 0.9).round();
+            let look = json!({"fontId":"noto","fill":"#000000","fontSize":size,"lineHeight":size.max(1.0),
+                "lines":[{"text":"Ẫ","x":0,"y":baseline,"width":size}]});
+            nodes.push(node(
+                &format!("{column}-{step}"),
+                None,
+                "text",
+                bounds,
+                look,
+            ));
+        }
+    }
+    let scene: PaintScene = serde_json::from_value(scene(nodes)).unwrap();
+    with_font(|fonts| {
+        for scale in [1.25, 2.0, 3.0] {
+            let options = scaled(scale);
+            let single = render(&scene, fonts, &options).unwrap();
+            // Bands of 40 rows: 8 of the 48 are for the reach of shadows.
+            let bands = Bands {
+                single_pass: 0,
+                pixels: u64::from(single.width) * 48,
+                span: u64::MAX,
+                redraw: u64::MAX,
+            };
+            let banded = render_png_with(&scene, fonts, &options, usize::MAX, bands).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(banded.png))
+                .read_info()
+                .unwrap();
+            let mut straight = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut straight).unwrap();
+            // Black text: its alpha says it all.
+            let pairs = single.rgba.chunks(4).zip(straight.chunks(4));
+            let worst = pairs.map(|(a, b)| a[3].abs_diff(b[3])).max().unwrap();
+            assert!(worst <= 2, "{scale}x: {worst}");
+        }
+    });
+}
