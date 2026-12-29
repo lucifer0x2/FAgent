@@ -386,26 +386,36 @@ impl Tab {
     /// Computed geometry of the selected node, frame-local, once its frame is shown.
     pub fn selected_bounds(&self) -> Option<NodeBounds> {
         let selected = self.selection.clone()?;
-        self.model.bounds("", None, &[selected]).pop()
+        let frame = self.holder(&selected)?;
+        self.model.bounds(frame, None, &[selected]).pop()
+    }
+
+    /// The placed frame to read `node` from. Two can have it after it moved from one to the other,
+    /// while the old one still shows an earlier revision.
+    fn holder(&self, node: &str) -> Option<&str> {
+        let holds = self.model.placed().filter(|at| at.node(node).is_some());
+        let holders: Vec<&str> = holds.map(|at| at.id()).collect();
+        let place = self.document().and_then(|document| document.locate(node));
+        let newest = place.filter(|(_, frame)| holders.contains(&frame.id.as_str()));
+        newest.map_or(holders.first().copied(), |(_, frame)| Some(&frame.id))
     }
 
     /// Where a node of the page is drawn; `None` when its frame is not computed or draws
     /// nothing for it. `node` may be a virtual instance child.
     pub fn shape(&self, node: &str) -> Option<Shape> {
-        self.model.placed().find_map(|frame| {
-            let node = frame.node(node).filter(|node| !node.hidden)?;
-            let (bounds, at) = (&node.bounds, &frame.placement);
-            let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
-            let most = width.min(height) / 2.0;
-            Some(Shape {
-                rect: [
-                    at.x + f64::from(bounds.x),
-                    at.y + f64::from(bounds.y),
-                    width,
-                    height,
-                ],
-                radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
-            })
+        let frame = self.model.frame(self.holder(node)?)?;
+        let node = frame.node(node).filter(|node| !node.hidden)?;
+        let (bounds, at) = (&node.bounds, &frame.placement);
+        let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
+        let most = width.min(height) / 2.0;
+        Some(Shape {
+            rect: [
+                at.x + f64::from(bounds.x),
+                at.y + f64::from(bounds.y),
+                width,
+                height,
+            ],
+            radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
         })
     }
 

@@ -75,8 +75,9 @@ fn bounds(flow: &mut Flow<'_>, tab: &Tab) {
 
 /// The scene the numbers above come from: the web inspector's names for the same values.
 fn scene(flow: &mut Flow<'_>, tab: &Tab) {
-    let frame = tab.selected_frame();
-    let Some(frame) = frame.and_then(|frame| tab.model.frame(&frame.id)) else {
+    let shown = tab.selected_bounds().map(|bounds| bounds.frame_id);
+    let frame = shown.or_else(|| Some(tab.selected_frame()?.id.clone()));
+    let Some(frame) = frame.and_then(|frame| tab.model.frame(&frame)) else {
         return;
     };
     flow.section("Scene source");
