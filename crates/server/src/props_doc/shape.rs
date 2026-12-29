@@ -7,10 +7,11 @@ pub(super) const NAME: &str = "FAgent corners and dashes";
 pub(super) const KEYS: &[&str] = &["cornerSmoothing"];
 
 pub(super) fn render() -> String {
-    let mut out = String::from("# Corners and dashes\n\n");
+    let mut out = String::from("# Corners, dashes and joined shapes\n\n");
     key_table(&mut out, |key| KEYS.contains(&key));
     out.push_str(CORNERS);
     out.push_str(DASHES);
+    out.push_str(VECTORS);
     out
 }
 
@@ -31,6 +32,20 @@ Of a `stroke`. `dash`: 2, 4, 6 or 8 lengths, on and off in turn. `dashOffset`: w
 the top left, clockwise. `cap` on a box: `butt` (default), `round`, `square`; `[0.01,6]` `round` is \
 dots. `miterLimit` 1..100 (4): vectors. In CSS a border has no such dash: SVG `stroke-dasharray`.\n";
 
+/// What is refused is in `validate/vector.rs`.
+const VECTORS: &str = "\n\
+## Joined shapes\n\n\
+`op` on an entry of a vector's `path`: `union`, `subtract`, `intersect` or `exclude`, with what the \
+entries before it cover; none on the first. It makes all entries one shape: the vector's `fill` \
+paints it, `shadow` follows it, entries take no paint. A ring: `{\"path\":[{\"d\":\"M12 2a10 10 0 1 0 0 20 \
+10 10 0 1 0 0-20z\"},{\"d\":\"M8 8h8v8H8z\",\"op\":\"subtract\"}],\"fill\":\"#111\"}`. It takes no `stroke`: \
+draw its outline as one path without `op` and stroke that. In code: the exported SVG file, one path \
+where a fill rule does the same, else a `<mask>`.\n\n\
+## Tapered strokes\n\n\
+`taper: [start, end]` of a vector's `stroke`: the shares of `width`, 0..1, where each subpath begins \
+and ends; `[1,0]` runs out to a point, `[1,1]` is even. Not with `dash`. CSS and SVG have none: \
+export the vector as SVG, which has the outline as a path.\n";
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -39,5 +54,35 @@ mod tests {
         let most = fagent_layout::MAX_MITER_LIMIT;
         assert!(text.contains(&format!("`miterLimit` 1..{most}")));
         assert!(text.contains("2, 4, 6 or 8 lengths"));
+    }
+
+    /// The example of a ring is one that a commit takes, and a hole.
+    #[test]
+    fn the_ring_is_a_disc_with_a_hole() {
+        let text = super::render();
+        let start = text.find("{\"path\"").unwrap();
+        let end = start + text[start..].find('`').unwrap();
+        let ring: serde_json::Value = serde_json::from_str(&text[start..end]).unwrap();
+        let ring: fagent_layout::Props = serde_json::from_value(ring).unwrap();
+        let Some(fagent_layout::PathProp::Many(parts)) = ring.path else {
+            panic!("a list");
+        };
+        let paths: Vec<_> = parts
+            .iter()
+            .map(|part| fagent_vector::scan(&part.d).unwrap().outline)
+            .collect();
+        let shapes = parts
+            .iter()
+            .zip(&paths)
+            .map(|(part, path)| fagent_vector::Joined {
+                path,
+                even_odd: false,
+                op: part.op.unwrap_or_default().into(),
+            });
+        let (area, _) = fagent_vector::join::covered(&shapes.collect::<Vec<_>>());
+        assert!(
+            (area - (std::f64::consts::PI * 100.0 - 64.0)).abs() < 5.0,
+            "{area}"
+        );
     }
 }

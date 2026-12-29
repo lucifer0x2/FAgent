@@ -206,6 +206,8 @@ impl<'a> Reader<'a> {
         self.row("textAlign", "Alignment", named);
         let decoration = self.take("textDecoration", |v| setting::decoration(values, v));
         self.rows.extend(decoration.into_iter().flatten());
+        let along = self.take("textPath", |v| super::vector::text_path(values, v));
+        self.rows.extend(along.into_iter().flatten());
         self.row("textTransform", "Case", named);
         self.row("textWrap", "Wrap", named);
         self.row("maxLines", "Max lines", |v| values.number(v, ""));
