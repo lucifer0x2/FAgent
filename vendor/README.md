@@ -45,13 +45,14 @@ texture.
 
 **License.** The MIT notice has to be in every copy of a program that contains the crate.
 `scripts/package-engine-wasm.mjs` puts it beside the web viewer's module, and so into Docker images
-and native releases. Nothing packages the desktop app yet; what does has to add it.
+and native releases. `scripts/release/third-party.mjs` puts it into the `THIRD-PARTY-LICENSES.txt` of
+the packaged desktop app and server.
 
 **Update.** Replace the directory with the new version in one commit, without its example and lock
 file. Apply the difference above in the next one, set the versions in the crates that use it, and run
-the tests. `vello_common`, `vello_cpu` and `glifo` have to be of the release that goes with it. That changes
-exported pixels, so it is a decision of its own: 0.5.0 flattens curves and clips filter layers in
-another way than 0.4.0.
+the tests. `vello_common`, `vello_cpu` and `glifo` have to be of the release that goes with it. That can
+change exported pixels, so it is a decision of its own: 0.5.0 clips filter layers, as those of blurred
+shadows are, to what can reach the view (linebender/vello#2094), and 0.4.0 does not.
 
 **Drop.** When upstream generates strips on several threads: remove the directory and the patch,
 call upstream's API in `crates/desktop/src/render/vello_target.rs`, and let `GpuPainter` in
@@ -66,8 +67,8 @@ and `glifo` all use this copy, so it is also what exports and the web viewer dra
 **Why.** A path with a nearly straight cubic could vanish as a whole, at some sizes and not at
 others: its flattening divided by zero, and a path with a point that is not a number is left out.
 Icons and OpenType fonts have such curves. Upstream fixed it in linebender/vello#2104, which is in
-0.5.0. That version also flattens other curves and clips filter layers in another way, and so changes
-exports.
+0.5.0. That version flattens curves as this copy does, but clips filter layers in another way than
+0.4.0, which can change exports.
 
 **What is different.** The two lines of that fix, in `estimate_subdiv_simd` of `src/flatten_simd.rs`.
 Ordinary shapes stay as they are: 1.2 million random boxes, ellipses and curves gave the same lines

@@ -31,7 +31,7 @@ fagent-desktop ───────► egui + engine-wasm (native) → fagent-p
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
 | `crates/scene-wasm` | Snapshot → resolved scene in the browser |
 | `crates/engine-wasm` | Viewer engine Worker: scene-wasm compute + paint-vello + `vello_gpu`/`vello_cpu` |
-| `vendor/vello_gpu` | Fork of `vello_gpu` 0.4.0 that generates strips on several threads, for the desktop app ([vendor/README.md](../vendor/README.md)) |
+| `vendor/vello_gpu` | Fork of `vello_gpu` 0.4.0 that generates strips on several threads, for the desktop app, and draws boxes and computed blurs mostly without strips, in the web viewer as well ([vendor/README.md](../vendor/README.md)) |
 | `vendor/vello_common` | `vello_common` 0.4.0 with one fix, for everything that draws with Vello: exports, the web engine and the desktop app ([vendor/README.md](../vendor/README.md)) |
 | `crates/desktop` (`fagent-desktop`) | Native viewer app: tabs, settings, tray, local or external data source ([DESKTOP.md](DESKTOP.md)) |
 

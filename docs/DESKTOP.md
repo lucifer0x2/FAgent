@@ -340,8 +340,9 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
   instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
   Solid boxes keep every pixel. Gradients and blurs may differ by 1/255 in a few, because the shader
-  looks them up from the corners of larger parts. Turned boxes and those in a clip of another shape
-  keep their strips. In the prototype a pinch frame took 4.2 ms instead of 5.0 at fit, and 4.9
+  looks them up from the corners of larger parts. Turned boxes keep their strips, and so do those
+  that a clip cuts without a layer: the encoder pushes each such clip as a path, even that of a frame
+  without round corners. In the prototype a pinch frame took 4.2 ms instead of 5.0 at fit, and 4.9
   instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
 - **Nearly straight curves** made a whole path vanish at some sizes, in exports as well. A copy of
   `vello_common` in `vendor/` has upstream's fix until Vello 0.5.0 is used.
