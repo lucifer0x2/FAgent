@@ -10,6 +10,7 @@ use crate::{
     lod::Preset,
     memory::Usage,
     recent::Opened,
+    scroll,
     service::{ApplyError, Status},
     settings::{Draft, Settings},
     source::{ProjectRef, SourceError},
@@ -186,10 +187,12 @@ fn pass(ui: &mut egui::Ui, mut shell: Shell<'_>, actions: &mut Vec<Action>) -> O
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 0.0, theme::BOARD);
         if shell.state.settings.is_some() {
+            scroll::mark(ui, rect, egui::Id::unique("settings page"));
             settings_page::show(ui, rect, &mut shell, actions);
             return None;
         }
         let Some(index) = shell.active.filter(|index| *index < shell.tabs.len()) else {
+            scroll::mark(ui, rect, egui::Id::unique("library page"));
             library::show(ui, rect, &mut shell, actions);
             return None;
         };
