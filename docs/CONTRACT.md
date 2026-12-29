@@ -301,20 +301,44 @@ vector and entries of its `path` take solids.
 | `linear` | `angle?` (180), or `from` and `to`; `stops` |
 | `radial`, `diamond` | `center?` ([0.5, 0.5]), `radius?` px or [rx, ry] (to the farthest corner), `angle?` (0, turns it), `stops` |
 | `conic` | `angle?` (0, up), `center?`, `stops` |
+| `solid` | `color`; only needed for an `opacity` or a `blendMode` |
 | `image` | `assetId`; `fit?` `cover` (default), `contain`, `fit` or `tile`; `crop?` (not for tiles); `scale?` 0.01..100 (tiles, px per image pixel) |
 
 - `from`, `to` and `center` are parts of the box, -10..10; angles are degrees clockwise. `stops` are
   2..16 `[position, color]`, blended premultiplied as in CSS. Colors take color tokens, `scale` a number
   token, both in the node's theme.
+- Each takes `opacity?` 0..1. In a scene it is in the alpha of the colors, and only an `image` has the field.
 - An `assetId` in a paint counts as a reference like an image node's: a missing one is refused, the
   asset is in the scene's `assets`, in the page's guards and in the scope of an export, and a file that
   cannot be read fails strict exports. Boards show `#ffe4e6` in the shape until it is there.
 - In a scene, a box has the paints that Canvas2D knows (solids, `linear` by angle, `radial` without a
   turn) in `fill` and the others in `extraFills`; a vector has its own in `vector.fill`.
+- `fill` of a box or a vector is also a list of 0..8 paints and colors, bottom first (`[]` is transparent), in
+  which each may have a `blendMode`. A fill style, a state and an override may be a list as well and replace
+  the whole `fill`; no list is in another. A text has one paint, and a `fill` animation needs one color. A scene
+  has the first in `fill` if Canvas2D knows it and it has no mode, and the others in `extraFills` (up to 8);
+  a color with a mode is `{type:"solid",color,blendMode}` there. A vector has them in `vector.extraFills`.
 - SVG files have no conic gradient and draw it in 64 steps (`SVG_PAINT_APPROXIMATED`). A PNG of a
   `chromium` server leaves out what is in `extraFills`; its file says `CANVAS_NOT_DRAWN node=…`.
 - A painted stroke is one for all sides, placed in the node's box also where the stroke lies outside of
   it. Its scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
+
+### Blend modes and `showBehind`
+
+`blendMode` (Task 65) of any node but a page, of a paint in a list and of a shadow: the names of CSS
+`mix-blend-mode`, `normal` to `luminosity`, and `plus-lighter`. Other spellings, and what only Figma has, are
+refused with the name that is meant.
+
+- A node is put as one picture on what its **group** painted before it. Groups are the root frame, on which a
+  mode has no effect, and nodes with a mode of their own, `opacity` below 1 or a layer `blur`. A frame that only
+  clips is none, whatever its fill. `normal` is the same as no mode.
+- A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
+  that through.
+- An outer shadow is cut under its box, as in CSS. `showBehind: true` leaves that out, so that it shows through
+  a translucent fill. It is refused with `inset` and on text, whose shadows are never cut.
+- Scenes have `blendMode` and `showBehind` only where they do something, and never a `blendMode` on the root.
+  SVG files have the modes of nodes and fills. Canvas2D draws everything as `normal`, the bottom fill alone, and
+  says `CANVAS_NOT_DRAWN`.
 
 ### Outlines and shadows of text
 
@@ -325,7 +349,7 @@ boxes.
   `outside` (default, under the glyphs), `center` or `inside` (over them). No `dash`, no list of several,
   no color or width per side. It takes no layout space and runs around what the glyphs of a line cover
   together, corners mitered to 4 times its width. An underline has none.
-- `shadow`: 0..4 layers of `{x?, y?, blur?, color}`, no `spread` or `inset`. They follow the glyphs, the
+- `shadow`: 0..4 layers of `{x?, y?, blur?, color, blendMode?}`, no `spread`, `inset` or `showBehind`. They follow the glyphs, the
   outline and the underline, whatever the alpha of the fill. Under a fill that is seen through they show,
   an outside outline does not.
 - A scene has them as `textStroke {paint, width, align}` and `textShadow`, never as `stroke` and `shadow`,

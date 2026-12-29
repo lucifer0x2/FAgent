@@ -348,6 +348,7 @@ for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it 
 with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
 a solid line in the color of the text. The scene module built for it finds no `gaps` (`skipInk`): that needs
 outlines, 78 KB of WASM (brotli) that only the engine has.
+Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -1525,7 +1526,11 @@ its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` ca
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
 an image is placed in the node's box (`vectorServer.ts`). The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
-(`gradientPicture.ts`). A stroke with a paint is a path in an SVG over the box, one per stroke that some
+(`gradientPicture.ts`). Fills with blend modes over an
+opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
+an `opacity` are elements of their own (`.oc-layer-<k>` in the box, `boxLayers.ts`), and so are shadows with a
+mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolation: isolate`. Unlike on the board, a
+`backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. A stroke with a paint is a path in an SVG over the box, one per stroke that some
 state has (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
 the shadows (`textLook.ts`). A text in one color has none of it. Features and axes are CSS of the `<svg>`; underlines are rects and paths

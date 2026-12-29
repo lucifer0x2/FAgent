@@ -244,7 +244,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   that is off by counts too. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
-  another plan once those have arrived.
+  another plan once those have arrived. A blend mode can make any difference larger, so what lies below
+  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
   view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
   which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and

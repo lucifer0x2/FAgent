@@ -57,6 +57,16 @@ fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone,
 halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
 of its mean.
 
+**Blend modes** work on what a node's group has painted before it (`paint-vello/src/blend.rs`; the web preview and
+SVG files follow the same rules). A layer starts empty, so between what blends and its group there may be none. A
+frame that clips and has something like that in it is *open*: it has no layer, its shape cuts the blended node inside
+of that node's own layer, and what does not blend is cut together from one such node to the next. A box that clips and
+has a fill that hides what is behind it *seals* instead: its layer has its fills in it, and nothing around it has to
+know. So most frames need no layer as large as themselves. A root frame that neither seals nor is free of blending is
+one layer: a board's sheet never shows in it. `Prepared` finds this once; a scene where nothing blends takes the calls
+it took before. The plans of `direct` drawing leave everything below and in a blended node exactly as the layered
+drawing has it (`direct/exact.rs`): a blend mode can make any difference larger.
+
 A scene node of kind `vector` keeps its paint in a field of its own (`vector`), and its `fill` is
 transparent: Canvas2D and other code that fills boxes draws nothing for it. Paints are inherited when
 they are drawn, by one helper (`SceneVector::paints`), because an interaction state may replace the
@@ -157,8 +167,9 @@ Choosing:
   draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
   only the first (the scene's `stroke`; `extraStrokes` are ignored). Blurs (`effects`, Task 65)
   are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`. So it does with a
-  painted stroke, which it draws in its mean color, and with the paint, outline and shadows of a text,
-  which it leaves out. It draws text without features and axes, and every underline solid.
+  painted stroke, which it draws in its mean color, with the paint, outline and shadows of a text, which it leaves
+  out, and with blend modes and all fills over the first, which it draws as if they were not
+  there. It draws text without features and axes, and every underline solid.
 - `chromium` exports what a Chromium browser draws, so it is the closer reference when an agent's
   implemented HTML/CSS is scored against the design by raw pixel diff (for example "> 90%
   match"), where a 1–2% difference (text up to ~6.6%) can count. It needs the Node worker,

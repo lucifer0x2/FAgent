@@ -480,3 +480,36 @@ them keeps its measure keys, scene bytes and `sourceSceneKey`.
   has 664 bytes, 8 less than before.
 - **Bytes.** Engine WASM (brotli q11) 1,442,116 → 1,470,162 B, + 28.0 KB; raw 6,416,508 → 6,584,222 B. Scene module 737,781 → 749,920 B. `effects.md`
   4,487 → 5,640 B of 6,000: the next package has to make room. A context leaves out the `axes` of its fonts, `list_fonts` has them.
+
+### P4 Blend and lists (rows 6, 10, 16; 2026-12-29)
+
+`"blendMode":"multiply"` on every layer; `"fill":["#ffffff",{"type":"linear","stops":[…],"opacity":0.4,"blendMode":"screen"}]` on boxes
+and vectors; `{"y":6,"blur":12,"color":"#0008","blendMode":"multiply","showBehind":true}` in `shadow`. As value, style (lists), state,
+override and in components. Names in other spellings and Figma's own (`Plus darker`, `Pass through`) are refused with what to write.
+
+- **Groups.** `paint-vello/src/blend.rs::isolates` is the one answer to "is this node a group": a mode, an opacity below 1, a layer blur. The
+  root is always one, a frame that only clips never. The pictures of backdrops ask it too. An effect, mask or turn that makes a node one
+  picture belongs in there.
+- **More than the design asked.** A box that clips and has a fill which hides everything keeps its one layer, with its fills in it: what
+  blends in it meets those and nothing around has to know. So a white frame needs no layer of its own size for a card that blends. In a frame
+  that has to stay open, what does not blend is cut together, from one blending node to the next, for clean edges.
+- **`direct`.** A mode can turn a difference of 2/255 into any other, so the plan draws what is below, or in, something that blends exactly
+  as the layers do (`direct/exact.rs`), and saves layers in the rest of the scene.
+- **Left the contract.** A text keeps **one** paint: its glyphs would be filled once per paint, its outside outline is cut by one alpha, and
+  greeked text, preview and SVG each need the same; a list is refused with that reason. A list is refused in a list, in a stroke and in a
+  `fill` animation. `showBehind` is refused on inset shadows and on text. In the preview it is an element of its own with `filter: blur()`,
+  because `drop-shadow` has no spread and follows the content.
+- **Accuracy.** Every mode against the CSS formulas on colors with alpha: at most 3.2/255, `vello_cpu` and `vello_gpu` within 3/255 there and
+  8/255 on a sheet of everything. 14,000 random designs with modes, `direct` against layered: at most 7/255. Export bands: 2/255 in up to 16 pixels. PNG, SVG file and preview in
+  Chromium, 34 cells with every mode, lists, shadows and states: at most 0.32 % of a cell's pixels differ by more than 16/255, 3.5 and
+  6.8 % for two texts, at their edges (`web/tests/blend-smoke.mjs`).
+- **Without the new keys** 600 random designs, four ways each, give the same calls to Vello, the same counts and the same pixels as before,
+  and 400 layouts the same scene bytes and `sourceSceneKey`.
+- **Differs in the HTML preview:** what blends in a bar with `backdrop-blur` meets that bar alone, on the board also the blurred picture
+  behind it, since a `backdrop-filter` makes a group in CSS. SVG files have no shadows of boxes, so none that blend.
+- **Speed** (M3 Pro). `paint_bench` without blend modes: the same pixels, no time more than 1.1 % above the base, but for preparing
+  1,980 vectors or texts, 0.07 and 0.01 ms more, once. `pan_bench --screens 200 --bars plain|blend|badge`, 4K, best of three rounds at a load of 5: panning takes 3 ms per
+  frame with 200 blended nodes or with none. A whole redraw takes 6.8 ms at fit and 5.0 at 100 %; with a bar in every screen that blends
+  with all below it 8.0 and 8.9, of which 3 ms are the GPU's, as the screen is one layer; with a badge that blends with a card 6.7 and 7.5.
+- **Bytes.** Engine WASM (brotli q11) 1,470,162 → 1,495,211 B, + 25.0 KB; raw 6,584,222 → 6,714,270 B. Scene module 749,920 → 756,132 B.
+  `effects.md` 3,950 → 4,386 B of 6,000, `props.md` 8,544 → 8,655 of 9,000, `tools/list` 32,225 of 32,768.
