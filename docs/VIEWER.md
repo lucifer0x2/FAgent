@@ -362,6 +362,10 @@ pin it with `web/tests/canvas2d.mjs`. `?glyphAtlas=1` switches GPU text from out
 to the experimental `vello_gpu` glyph atlas (outlines stay the default and the fallback). The status
 bar shows the backend (`Vello · WebGPU`, `Vello · WebGL2`, `Vello · vello_cpu`).
 
+**Text beside a 2x export** (Task 65). The engine draws baselines where the layout has them, at every
+zoom. PNGs above scale 1 have them where Chrome puts them on such a screen, for half of all texts
+about half a CSS px away ([ARCHITECTURE.md](ARCHITECTURE.md#export-backends-chromium-vs-vello)).
+
 **Architecture.** One dedicated Worker (`web/src/engine/engine.worker.ts`) owns one module,
 `crates/engine-wasm` (scene-wasm compute + paint-vello encoder + `vello_gpu`/`vello_cpu`):
 

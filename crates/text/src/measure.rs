@@ -34,7 +34,8 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     {
         return Err(TextError::InvalidRequest);
     }
-    let metrics = font.metrics(r.font_size)?;
+    let extents = font.line_extents(r.font_size)?;
+    let metrics = extents.metrics();
     let spacing = r.letter_spacing.unwrap_or(0.0);
     // Validate tracking even for empty text.
     font.positioned_run("", r.font_size, spacing)?;
@@ -87,8 +88,8 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     if let Some(err) = error {
         return Err(err);
     }
-    let baseline = metrics.ascent as f64
-        + ((r.line_height as f64 - metrics.ascent as f64 - metrics.descent as f64) / 2.0).floor();
+    // Layout is that of a 1x screen. A picture of another scale moves the lines when it is drawn.
+    let baseline = extents.baseline(r.line_height, 1.0);
     let mut measurement = Measurement {
         height: round64(texts.len() as f64 * r.line_height as f64),
         ascent: metrics.ascent,

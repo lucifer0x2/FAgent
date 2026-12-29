@@ -149,6 +149,34 @@ Agents can read the authoring guides as MCP resources (`skill://fagent/author-fr
 `skill://fagent/ocd.md`, `skill://fagent/props.md` and more). The full workflow is in
 [Connect an agent](docs/GETTING-STARTED.md#connect-an-agent).
 
+## Compared with other design tools
+
+Three tools got the same brief: design three mobile banking screens through the tool's own MCP server,
+then write them as HTML from that design. One Claude Code session per tool, with Claude Opus 5.6, the
+same instructions and nearly the same context at the start.
+
+| Design and HTML together | FAgent | [OpenPencil](https://github.com/open-pencil/open-pencil) 0.19.0 | [FigCraft](https://github.com/storytold/figcraft) 0.21.0 |
+| --- | ---: | ---: | ---: |
+| Model calls | **22** | 27 | 23 |
+| All tokens, cache reads included | **3.06 M** | 3.89 M | 3.49 M |
+| New tokens: input, cache writes, output | **179 K** | 198 K | 231 K |
+| Output tokens | **35.1 K** | 42.7 K | 53.3 K |
+| Cost at API prices | **$2.43** | $2.83 | $3.14 |
+| Cost of the design alone | $1.47 | **$1.46** | $1.66 |
+| Cost of the HTML alone | **$0.96** | $1.38 | $1.48 |
+| HTML against the tool's own export, SSIM (1 = identical) | **0.9979** | 0.9916 | 0.9857 |
+| Pixels clearly off in that comparison | **0.24%** | 0.84% | 1.40% |
+
+Read the table with these limits in mind:
+
+- It is **one run per tool**, made by the authors of FAgent, so small gaps can be chance.
+- FAgent was improved between runs of this same brief and the other two were not. OpenPencil and
+  FigCraft ran on 2026-12-24, FAgent (`82d6d48`) on 2026-12-29.
+- The last two rows say how closely the HTML repeats the design, not how good the design is. They are
+  averages of the three screens at 2x; a pixel is clearly off when a channel differs by more than 25 of 255.
+- About 72,000 tokens of every call are the client's own context, so all tokens together mostly count
+  calls. Prices are USD per million tokens: input 4, cache write 8, cache read 0.20, output 20.
+
 ## Performance at a glance
 
 With **node-memory**, hot projects stay in RAM with indexes updated per operation, while the

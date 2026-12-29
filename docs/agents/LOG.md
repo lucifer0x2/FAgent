@@ -34,8 +34,15 @@ Append-only. Rules for entries:
 - Whole frames of the two backends differ in 8.34 % of the pixels, nearly all of it text and images scaled down a lot: [the comparison](../PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
 - Open, not run yet: `docker build` with either value, `docker/smoke.mjs` against the images, the probes in a cluster. `scripts/native/prepare-runtime.sh`, which now refuses a `vello` image, was tried with stand-ins for `docker` and `cargo` only.
 
+### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29
+
+- Parts A (guides), B (up to 200 generated IDs in a batch result) and D (baselines of PNGs above scale 1 where Chrome has them) are on `feat/agent-efficiency`; part C (`export_nodes` leaves its files on disk) is on `feat/export-files`, on top of it. Decisions: [Task 65](../../tasks/65-benchmark-followups.md) and the revised section of [Task 60](../../tasks/60-mcp-session-tokens.md).
+- D follows a real screen of that scale and `--force-device-scale-factor`. A screenshot with an emulated `deviceScaleFactor` is laid out for 1x and now differs by up to a pixel. The viewers keep the baselines of scale 1, so text does not jump while zooming.
+- Open: the user runs the benchmark. The whole server suite, PostgreSQL and containers were not run for this change.
+
 ### Plans waiting for the user — 2026-12-29
 
 - [Task 62](../../tasks/62-desktop-dev-mode.md) (desktop Dev Mode): phases 1–3 are ready; phase 4 waits for three answers.
 - [Task 63](../../tasks/63-load-without-full-validation.md) (load without the full validation): starts when the user says so; two decisions of phase 3 are open.
 - [Task 64](../../tasks/64-overlay-frames.md) (overlay frames): phase 1 is done on `docs/overlay-frames`, not merged. Phases 2–4 wait for five decisions and for the drawing times, which are not measured yet.
+- [Task 66](../../tasks/66-benchmark-third-run.md) (calls the third benchmark run still spent): written from the transcript of the run Task 65 waited for; nothing is built. The user chooses the parts; A2 (no `calt` with letter spacing), C (exported files) and F (icons by name) need a decision.
