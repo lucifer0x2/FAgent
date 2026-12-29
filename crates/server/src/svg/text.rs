@@ -183,10 +183,10 @@ impl Writer<'_> {
             }
             "inside" => {
                 glyphs(out, node, font, own);
-                let id = self.id("clip");
-                let _ = write!(out, "<clipPath id=\"{id}\">");
-                glyphs(out, node, font, "");
-                let _ = write!(out, "</clipPath><g clip-path=\"url(#{id})\">");
+                let mut shape = String::from(">");
+                glyphs(&mut shape, node, font, "");
+                let id = self.define(out, "clip", "clipPath", &shape);
+                let _ = write!(out, "<g clip-path=\"url(#{id})\">");
                 lines(out);
                 out.push_str("</g>");
             }
@@ -201,19 +201,18 @@ impl Writer<'_> {
             _ => {
                 // What is seen through the glyphs is not the line under them, and the two parts of
                 // a pixel at the edge add up.
-                let id = self.id("mask");
                 let [x, y, w, h] = {
                     let area = area(node);
                     [area.x, area.y, area.width, area.height].map(num)
                 };
-                let _ = write!(
-                    out,
-                    "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>"
+                let mut around = format!(
+                    " maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>"
                 );
-                glyphs(out, node, font, " fill=\"#000\"");
+                glyphs(&mut around, node, font, " fill=\"#000\"");
+                let id = self.define(out, "mask", "mask", &around);
                 let _ = write!(
                     out,
-                    "</mask><g style=\"isolation:isolate\"><g mask=\"url(#{id})\">"
+                    "<g style=\"isolation:isolate\"><g mask=\"url(#{id})\">"
                 );
                 lines(out);
                 out.push_str("</g><g style=\"mix-blend-mode:plus-lighter\">");

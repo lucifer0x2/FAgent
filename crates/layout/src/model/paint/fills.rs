@@ -141,7 +141,7 @@ impl Fills {
 
 impl Paint {
     /// Whether the painters that only know scene-3's first paints draw it as it is.
-    fn is_plain(&self) -> bool {
+    pub fn is_plain(&self) -> bool {
         match self {
             Self::Solid(_) => true,
             Self::Gradient(g) => g.is_plain(),

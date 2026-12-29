@@ -72,11 +72,6 @@ impl Writer<'_> {
             }))
     }
 
-    pub(super) fn id(&mut self, kind: &str) -> String {
-        self.clips += 1;
-        format!("oc-{kind}-{}", self.clips)
-    }
-
     fn gradient(
         &mut self,
         out: &mut String,
@@ -84,13 +79,11 @@ impl Writer<'_> {
         place: &str,
         stops: &[(f64, &str)],
     ) -> String {
-        let id = self.id("gradient");
-        let _ = write!(
-            out,
-            "<defs><{kind} id=\"{id}\" gradientUnits=\"userSpaceOnUse\" {place} color-interpolation=\"sRGB\">{}</{kind}></defs>",
+        let rest = format!(
+            " gradientUnits=\"userSpaceOnUse\" {place} color-interpolation=\"sRGB\">{}",
             stops::markup(stops)
         );
-        format!("url(#{id})")
+        self.define_paint(out, "gradient", kind, &rest)
     }
 
     /// `content`, in frame-local px, over the cell `cell` and again beside it.
@@ -101,15 +94,13 @@ impl Writer<'_> {
         units: Option<&str>,
         content: &str,
     ) -> String {
-        let id = self.id("pattern");
         let placed = transform("pattern", units);
         let [x, y, width, height] = [cell.x, cell.y, cell.width, cell.height].map(num);
         // Without the view box the content would start at the corner of the cell.
-        let _ = write!(
-            out,
-            "<defs><pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\"{placed} x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" viewBox=\"{x} {y} {width} {height}\">{content}</pattern></defs>"
+        let rest = format!(
+            " patternUnits=\"userSpaceOnUse\"{placed} x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" viewBox=\"{x} {y} {width} {height}\">{content}"
         );
-        format!("url(#{id})")
+        self.define_paint(out, "pattern", "pattern", &rest)
     }
 
     fn image_fill(

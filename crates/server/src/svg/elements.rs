@@ -39,20 +39,18 @@ impl Writer<'_> {
         let Some(curves) = adjust.map(Adjust::curves) else {
             return String::new();
         };
-        let id = self.id("adjust");
         // Browsers cut off what a table gives after 8 bits, the painters round it.
         const HALF: f64 = 0.5 / 255.0;
         let list = |values: &[f32], more: f64| {
             let values = values.iter().map(|v| fine(f64::from(*v) + more));
             values.collect::<Vec<_>>().join(" ")
         };
-        let _ = write!(
-            out,
-            "<filter id=\"{id}\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" color-interpolation-filters=\"sRGB\"><feComponentTransfer>"
+        let mut rest = String::from(
+            " x=\"0\" y=\"0\" width=\"1\" height=\"1\" color-interpolation-filters=\"sRGB\"><feComponentTransfer>",
         );
         for (channel, curve) in ["R", "G", "B"].iter().zip(&curves.channels) {
             let _ = write!(
-                out,
+                rest,
                 "<feFunc{channel} type=\"table\" tableValues=\"{}\"/>",
                 list(curve, HALF)
             );
@@ -61,10 +59,11 @@ impl Writer<'_> {
             .matrix
             .map(|[r, g, b]| list(&[r, g, b, 0.0, 0.0], 0.0));
         let _ = write!(
-            out,
-            "</feComponentTransfer><feColorMatrix type=\"matrix\" values=\"{} 0 0 0 1 0\"/></filter>",
+            rest,
+            "</feComponentTransfer><feColorMatrix type=\"matrix\" values=\"{} 0 0 0 1 0\"/>",
             rows.join(" ")
         );
+        let id = self.define(out, "adjust", "filter", &rest);
         format!(" filter=\"url(#{id})\"")
     }
 }

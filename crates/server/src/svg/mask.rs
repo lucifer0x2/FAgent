@@ -67,7 +67,6 @@ impl<'a> Writer<'a> {
     }
 
     fn mask(&mut self, out: &mut String, kind: MaskKind, content: &str) -> String {
-        let id = self.id("mask");
         let kind = match kind {
             MaskKind::Alpha => "alpha",
             MaskKind::Luminance => "luminance",
@@ -84,10 +83,9 @@ impl<'a> Writer<'a> {
         ) = (self.picture, self.reach);
         let [x, y] = [x, y].map(|v| num(v - reach));
         let [width, height] = [width, height].map(|v| num(v + 2.0 * reach));
-        let _ = write!(
-            out,
-            "<mask id=\"{id}\" style=\"mask-type:{kind}\" maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\">{content}</mask>"
+        let rest = format!(
+            " style=\"mask-type:{kind}\" maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\">{content}"
         );
-        id
+        self.define(out, "mask", "mask", &rest)
     }
 }

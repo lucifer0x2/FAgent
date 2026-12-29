@@ -226,7 +226,9 @@ fn every_fill_is_a_shape_and_opacity_takes_them_as_one() {
         .iter()
         .map(|rect| rect.attribute("fill").unwrap().to_owned())
         .collect();
-    assert_eq!(fills, ["#ffffff", "url(#oc-gradient-1)", "#000000"]);
+    let gradient = named(&doc, "linearGradient")[0].attribute("id").unwrap();
+    let gradient = format!("url(#{gradient})");
+    assert_eq!(fills, ["#ffffff", gradient.as_str(), "#000000"]);
     let group = named(&doc, "rect")[0].parent().unwrap();
     assert_eq!(group.attribute("opacity"), Some("0.5"));
     assert!(named(&doc, "rect")
@@ -420,6 +422,22 @@ fn an_adjusted_image_has_a_filter_wherever_it_is() {
     assert!(!painted(json!({"type":"image","assetId":"a1"}), json!({})).contains("filter"));
 }
 
+/// As in the renderer: what an image covers does not show through it when both fade.
+#[test]
+fn a_faded_image_is_one_with_the_fills_under_it() {
+    let sweep = json!({"type":"conic","stops":two()});
+    let look = json!({"assetId":"a1","fit":"cover","extraFills":[sweep],"opacity":0.5});
+    let scene = json!({"provenance":{"viewport":{"width":60,"height":30}},"fonts":[],"assets":[],
+        "nodes":[node("a", None, "image", [0.0, 0.0, 9.0, 9.0], look)]});
+    let markup = scene_to_svg(&scene, &images(), false).unwrap().markup;
+    let doc = roxmltree::Document::parse(&markup).unwrap();
+    let faded = doc.descendants().filter(|n| n.has_attribute("opacity"));
+    let faded: Vec<_> = faded.collect();
+    assert_eq!(faded.len(), 1, "{markup}");
+    let inside = |tag: &str| faded[0].descendants().any(|n| n.has_tag_name(tag));
+    assert!(inside("image") && inside("pattern"), "{markup}");
+}
+
 /// A color has its opacity in its alpha; the pixels of an image need a group.
 #[test]
 fn an_image_paint_fades_in_its_pattern() {
@@ -455,7 +473,8 @@ fn a_blurred_layer_is_a_group_with_a_filter() {
     let markup = blurred(2.5, 0.5);
     let doc = roxmltree::Document::parse(&markup).unwrap();
     let filters = named(&doc, "filter");
-    assert_eq!(filters.len(), 2);
+    // Both nodes have the same one.
+    assert_eq!(filters.len(), 1);
     let area = ["x", "y", "width", "height"].map(|side| filters[0].attribute(side).unwrap());
     assert_eq!(
         area,
@@ -469,15 +488,12 @@ fn a_blurred_layer_is_a_group_with_a_filter() {
             .find(|n| n.attribute("id") == Some(id))
             .unwrap()
     };
-    for (id, filter, opacity, shapes) in [
-        ("card", filters[0], Some("0.5"), 2),
-        ("icon", filters[1], None, 1),
-    ] {
+    let named = format!("url(#{})", filters[0].attribute("id").unwrap());
+    for (id, opacity, shapes) in [("card", Some("0.5"), 2), ("icon", None, 1)] {
         let group = find(id)
             .children()
             .find(|n| n.has_attribute("filter"))
             .unwrap();
-        let named = format!("url(#{})", filter.attribute("id").unwrap());
         assert_eq!(group.attribute("filter"), Some(&*named), "{id}");
         assert_eq!(
             group.attribute("opacity"),

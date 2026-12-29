@@ -102,6 +102,11 @@ fn a_pattern_has_the_elements_of_its_node() {
             "translate(-12 44) scale(2) translate(-300 -40)"
         ]
     );
+    // What it repeats is beside it, for every pattern of that node.
+    let mut uses = pattern.descendants().filter_map(|n| n.attribute("href"));
+    let tile = uses.next().unwrap().strip_prefix('#');
+    let mut all_of_it = doc.descendants();
+    let tile = all_of_it.find(|n| n.attribute("id") == tile).unwrap();
     let fills = |of: roxmltree::Node| -> Vec<String> {
         let shapes = of.descendants().filter_map(|n| n.attribute("fill"));
         shapes
@@ -109,7 +114,7 @@ fn a_pattern_has_the_elements_of_its_node() {
             .map(str::to_owned)
             .collect()
     };
-    assert_eq!(fills(pattern), ["#e0e7ff", "#4338ca"], "each written once");
+    assert_eq!(fills(tile), ["#e0e7ff", "#4338ca"], "each written once");
     let faded: Vec<_> = pattern
         .descendants()
         .filter_map(|n| n.attribute("opacity"))
@@ -123,7 +128,7 @@ fn a_pattern_has_the_elements_of_its_node() {
             == 1
     );
     // Its filter has the tile in it, which is not in the picture of the file.
-    let [filter] = pattern
+    let [filter] = tile
         .descendants()
         .filter(|n| n.tag_name().name() == "filter")
         .collect::<Vec<_>>()[..]

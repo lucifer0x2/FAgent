@@ -1,7 +1,7 @@
 //! Paints and effects that are pictures to Vello. A pattern is the elements of the node it repeats; noise
 //! and a mesh embed the picture that Vello draws; a texture is a filter with the same noise. Effects on
 //! whole pixels have no element: `jobs/undrawn.rs` says so.
-use super::{elements::placed, markup::num, Bounds, Image, Node, Writer};
+use super::{elements::placed, geometry::Radius, markup::num, Bounds, Image, Node, Writer};
 use crate::error::{ApiError, Result};
 use fagent_layout::{Effect, MadePaint, PatternOffset};
 use fagent_paint_vello::export::{frequency, picture, OCTAVES};
@@ -40,7 +40,7 @@ impl<'a> Writer<'a> {
                 offset: *offset,
                 opacity: (*opacity).into(),
             };
-            return self.tiles(out, node_id, place, b, units);
+            return self.tiles(node_id, place, b, units);
         }
         let failed = || ApiError::new("WORKER_FAILED", "A paint has no picture");
         let made = picture(paint).ok_or_else(failed)?;
@@ -59,7 +59,6 @@ impl<'a> Writer<'a> {
 
     fn tiles(
         &mut self,
-        out: &mut String,
         id: &str,
         place: Tiles,
         b: Bounds,
@@ -73,19 +72,10 @@ impl<'a> Writer<'a> {
         if empty || self.repeated.iter().any(|open| *open == node.id) {
             return Ok(None);
         }
-        // What its filters may show is its box, wherever that is.
-        let (picture, unit) = (self.picture, self.unit);
-        (self.picture, self.unit) = (of, 1.0);
-        let ids = std::mem::replace(&mut self.id_attribute, false);
-        let open = std::mem::take(&mut self.open);
-        self.repeated.push(&node.id);
-        let mut content = String::new();
-        // Not at 0, where a vector would have the units of the file.
-        let written = self.node(&mut content, node, 1);
-        self.repeated.pop();
-        (self.id_attribute, self.open) = (ids, open);
-        (self.picture, self.unit) = (picture, unit);
-        written?;
+        let tile = match self.tiles.get(id) {
+            Some(tile) => tile.clone(),
+            None => self.tile(node)?,
+        };
 
         let Tiles {
             scale,
@@ -99,11 +89,7 @@ impl<'a> Writer<'a> {
             Some(PatternOffset::Row) => (1.0, 2.0, &[[0.0, 0.0], [0.5, 1.0], [-0.5, 1.0]]),
             Some(PatternOffset::Column) => (2.0, 1.0, &[[0.0, 0.0], [1.0, 0.5], [1.0, -0.5]]),
         };
-        let (tile, clip) = (self.id("tile"), self.id("box"));
-        let [x, y, w, h] = [of.x, of.y, of.width, of.height].map(num);
-        let mut cell = format!(
-            "<defs><clipPath id=\"{clip}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/></clipPath><g id=\"{tile}\" clip-path=\"url(#{clip})\">{content}</g></defs>"
-        );
+        let mut cell = String::new();
         if opacity < 1.0 {
             let _ = write!(cell, "<g opacity=\"{}\">", num(opacity));
         }
@@ -126,7 +112,40 @@ impl<'a> Writer<'a> {
             height: height * rows,
             ..b
         };
-        Ok(Some(self.pattern(out, bounds, units, &cell)))
+        // Not where it is used: a `<use>` of a tile would have a copy of every pattern in it, and those of
+        // the ones in them.
+        let mut defs = std::mem::take(&mut self.defs);
+        let fill = self.pattern(&mut defs, bounds, units, &cell);
+        self.defs = defs;
+        Ok(Some(fill))
+    }
+
+    /// Writes `node` for the patterns that repeat it, once for all of them, and returns the ID.
+    fn tile(&mut self, node: &'a Node) -> Result<String> {
+        let of = node.bounds;
+        // What its filters may show is its box, wherever that is.
+        let (picture, unit) = (self.picture, self.unit);
+        (self.picture, self.unit) = (of, 1.0);
+        let ids = std::mem::replace(&mut self.id_attribute, false);
+        let open = std::mem::take(&mut self.open);
+        self.repeated.push(&node.id);
+        let mut content = String::new();
+        // Not at 0, where a vector would have the units of the file.
+        let written = self.node(&mut content, node, 1);
+        self.repeated.pop();
+        (self.id_attribute, self.open) = (ids, open);
+        (self.picture, self.unit) = (picture, unit);
+        written?;
+
+        let mut defs = std::mem::take(&mut self.defs);
+        defs.push_str("<defs>");
+        let clip = self.clip_path(&mut defs, of, Radius::default());
+        let rest = format!(" clip-path=\"url(#{clip})\">{content}");
+        let id = self.define(&mut defs, "tile", "g", &rest);
+        defs.push_str("</defs>");
+        self.defs = defs;
+        self.tiles.insert(&node.id, id.clone());
+        Ok(id)
     }
 
     /// Writes the `<filter>` of the layer effects of `node` that SVG has, one after the other. It holds
@@ -173,16 +192,15 @@ impl<'a> Writer<'a> {
         if steps.is_empty() {
             return None;
         }
-        let (id, picture) = (self.id("blur"), self.picture);
+        let picture = self.picture;
         let [x, y] = corner.unwrap_or_default();
-        let _ = write!(
-            out,
-            "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\">{steps}</filter>",
+        let rest = format!(
+            " filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\">{steps}",
             num(picture.x - x - reach),
             num(picture.y - y - reach),
             num(picture.width + 2.0 * reach),
             num(picture.height + 2.0 * reach)
         );
-        Some((id, corner))
+        Some((self.define(out, "blur", "filter", &rest), corner))
     }
 }

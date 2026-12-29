@@ -114,10 +114,15 @@ impl<'a> Writer<'a> {
         };
         let picture = self.picture;
         self.picture = before(picture, repeat.places(&bounds).into_iter());
-        let id = self.id("copy");
-        let _ = write!(out, "<g id=\"{id}\">");
-        write(self, out)?;
-        out.push_str("</g>");
+        let mut content = String::new();
+        write(self, &mut content)?;
+        let (id, is_new) = self.name("copy", &content);
+        // The same may be painted twice, here it is no definition.
+        let named = match is_new {
+            true => format!(" id=\"{id}\""),
+            false => String::new(),
+        };
+        let _ = write!(out, "<g{named}>{content}</g>");
         self.picture = picture;
         for k in 1..repeat.count() {
             let k = f64::from(k);

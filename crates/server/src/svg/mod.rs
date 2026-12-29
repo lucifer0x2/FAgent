@@ -15,6 +15,9 @@ mod markup;
 mod mask;
 #[cfg(test)]
 mod mask_tests;
+mod names;
+#[cfg(test)]
+mod names_tests;
 mod paint;
 mod shadow;
 mod stops;
@@ -29,7 +32,10 @@ mod turn_tests;
 mod vector;
 #[cfg(test)]
 mod vector_tests;
-use crate::error::{ApiError, Result};
+use crate::{
+    error::{ApiError, Result},
+    jobs::check_export_bytes as check_budget,
+};
 use blend::Blends;
 use fagent_layout::{
     Adjust, BlendMode, Effect, Fill, Flip, MaskKind, Paint, Repeat, SceneVector, TextStroke,
@@ -39,7 +45,10 @@ pub use image_meta::Image;
 use markup::{attr, num};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,6 +213,10 @@ pub fn scene_to_svg(
         images,
         id_attribute,
         clips: 0,
+        numbered: nodes.iter().all(Node::has_numbers),
+        names: HashSet::new(),
+        tiles: HashMap::new(),
+        defs: String::new(),
         blends,
         open: Vec::new(),
         by_id: nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
@@ -214,7 +227,9 @@ pub fn scene_to_svg(
         has_text: false,
         depth: nodes.len(),
     };
+    let start = out.len();
     writer.node(&mut out, root, 0)?;
+    out.insert_str(start, &writer.defs);
     out.push_str("</svg>");
     Ok(Svg {
         markup: out,
@@ -229,6 +244,14 @@ struct Writer<'a> {
     images: &'a HashMap<String, Image>,
     id_attribute: bool,
     clips: usize,
+    /// Whether its elements have numbers for IDs, see [`names`].
+    numbered: bool,
+    /// The other IDs that the file has.
+    names: HashSet<String>,
+    /// The IDs of the tiles that `defs` has, by the node that is repeated.
+    tiles: HashMap<&'a str, String>,
+    /// What the file begins with: tiles and the patterns made of them, each after those that are in it.
+    defs: String,
     blends: Blends<'a>,
     /// The IDs of the clips around what is written that have to be in each part of it.
     open: Vec<String>,
@@ -258,7 +281,9 @@ impl<'a> Writer<'a> {
         // CSS group opacity, as the renderer composites it: a node with children, several fills or
         // what casts a shadow, or text whose own elements overlap, wraps them in one `<g opacity>`; any other leaf carries
         // its opacity on its own elements.
-        let fills = usize::from(node.fill != "transparent") + node.extra_fills.len();
+        // An image is over its fills, and with the lowest one it counts as one, as in the renderer.
+        let lowest = node.kind == "image" || node.fill != "transparent";
+        let fills = usize::from(lowest) + node.extra_fills.len();
         let tile = self.repeated.last() == Some(&node.id.as_str());
         let own = if tile { 1.0 } else { node.opacity };
         // Alone in the file a vector has its own units.
@@ -301,7 +326,8 @@ impl<'a> Writer<'a> {
         if self.id_attribute {
             out.push_str("</g>");
         }
-        Ok(())
+        // As soon as it is too large, however much is still to come.
+        check_budget(out.len() + self.defs.len())
     }
 
     /// `node` with its `children` as one `<g>` with its filter, its mask and its `opacity`. `at` is its box in the
@@ -422,13 +448,11 @@ impl<'a> Writer<'a> {
 
     /// Writes a rounded-rect `<clipPath>` and returns its ID, prefixed apart from node IDs.
     fn clip_path(&mut self, out: &mut String, bounds: Bounds, radius: Radius) -> String {
-        self.clips += 1;
-        let id = format!("oc-clip-{}", self.clips);
-        let _ = write!(
+        self.define(
             out,
-            "<clipPath id=\"{id}\">{}</clipPath>",
-            shape(bounds, radius, None)
-        );
-        id
+            "clip",
+            "clipPath",
+            &format!(">{}", shape(bounds, radius, None)),
+        )
     }
 }

@@ -90,8 +90,15 @@ fn a_paint_fills_glyphs_and_decoration_alike() {
     let under = json!({"line":"underline","offset":4,"thickness":2});
     let markup = text(json!({"opacity":1,"fill":sweep,"decoration":under}));
     let own = body(&markup);
-    assert!(own.starts_with("<defs><linearGradient id=\"oc-gradient-1\" gradientUnits=\"userSpaceOnUse\" x1=\"10\" y1=\"60\" x2=\"210\" y2=\"60\""), "{own}");
-    assert_eq!(own.matches("fill=\"url(#oc-gradient-1)\"").count(), 2);
+    assert!(
+        own.starts_with("<defs><linearGradient id=\"oc-gradient-"),
+        "{own}"
+    );
+    assert!(
+        own.contains(" gradientUnits=\"userSpaceOnUse\" x1=\"10\" y1=\"60\" x2=\"210\" y2=\"60\""),
+        "{own}"
+    );
+    assert_eq!(own.matches("fill=\"url(#oc-gradient-").count(), 2);
     // Every other kind is a pattern, whose cell has to hold what is outside of the box too.
     for kind in ["conic", "diamond"] {
         let fill = json!({"type":kind,"stops":[[0.0,"#f00"],[1.0,"#00f"]]});
@@ -129,14 +136,14 @@ fn an_outline_is_a_stroke_where_svg_can_say_it() {
     );
     let inside = own("#ffffff", "inside");
     assert!(
-        inside.contains("<clipPath id=\"oc-clip-1\"><text"),
+        inside.contains("<clipPath id=\"oc-clip-") && inside.contains("\"><text"),
         "{inside}"
     );
-    assert!(inside.contains("<g clip-path=\"url(#oc-clip-1)\"><text"));
+    assert!(inside.contains("<g clip-path=\"url(#oc-clip-"));
     assert!(inside.contains(&format!("fill=\"none\" {stroke} stroke-width=\"6\"")));
     // Nothing of it under a fill that lets something through.
     let seen = own("#ffffff40", "outside");
-    assert!(seen.contains("<mask id=\"oc-mask-1\"") && !seen.contains("paint-order"));
+    assert!(seen.contains("<mask id=\"oc-mask-") && !seen.contains("paint-order"));
     assert!(
         seen.contains("mix-blend-mode:plus-lighter\"><text"),
         "{seen}"

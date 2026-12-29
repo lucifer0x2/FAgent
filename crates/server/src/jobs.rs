@@ -31,6 +31,7 @@ use crate::{
 };
 use admission::Reuse;
 use axum::body::Bytes;
+pub(crate) use export::check_budget as check_export_bytes;
 pub use export::{ExportSetting, ExportSpec};
 pub use export_store::ExportRetention;
 use fagent_storage::Storage;
