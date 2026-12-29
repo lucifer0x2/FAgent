@@ -82,6 +82,22 @@ function screen(blurs) {
     node("tiles", "rectangle", "frame", 47, {
       x: 30, y: 420, width: 90, height: 60, radius: 12, fill: { type: "image", assetId: "photo", fit: "tile", scale: 0.2 },
     }),
+    // Shapes in layers of their own, one of them with a shadow, a line that tapers, and a curved text.
+    node("cut", "vector", "frame", 48, {
+      x: 135, y: 420, width: 60, height: 60, fill: { ...sky, opacity: 0.8 }, shadow: [{ y: 3, blur: 6, color: "#0008" }],
+      path: [{ d: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z" }, { d: "M10 9h13v14h-13z", op: "exclude" }, { d: "M0 11h24v3h-24z", op: "subtract" }],
+    }),
+    node("met", "vector", "frame", 48, {
+      x: 200, y: 420, width: 60, height: 60, fill: "#ff2d55b0",
+      path: [{ d: "M12 1L18.5 21L1.5 8.5h21L5.5 21z" }, { d: "M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16z", op: "intersect" }],
+    }),
+    node("sweep", "vector", "frame", 48, {
+      x: 265, y: 420, width: 60, height: 60, path: "M2 14C6 2 10 2 12 12S18 22 22 10", stroke: { color: "#13182a", width: 4, taper: [1, 0] },
+    }),
+    node("arc", "text", "frame", 49, {
+      x: 230, y: 425, width: 150, height: 80, text: "Lanes open at noon", fontId: "font_bundled", fontSize: 15, lineHeight: 20, fill: "#13182a",
+      textAlign: "center", textPath: { path: "M5 75A70 70 0 0 1 145 75" }, stroke: { color: "#ffffff", width: 1 },
+    }),
     node("bar", "frame", "frame", 50, {
       x: 0, y: 510, width: 390, height: 90, fill: "#ffffff80", ...blur("backdrop-blur", 20),
     }),
