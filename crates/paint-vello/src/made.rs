@@ -29,6 +29,8 @@ mod last;
 #[cfg(feature = "cpu")]
 mod make;
 #[cfg(feature = "cpu")]
+mod room;
+#[cfg(feature = "cpu")]
 mod sampled;
 #[cfg(feature = "cpu")]
 mod screen;
@@ -120,6 +122,8 @@ pub(crate) struct Picture {
     levels: Vec<Level>,
     /// What it covers, scene px; for the tile of a paint, from the corner where the tiles begin.
     area: Rect,
+    /// How a tile goes on across and down.
+    extend: [Extend; 2],
 }
 
 impl std::fmt::Debug for Picture {
@@ -148,21 +152,27 @@ const FINE: f64 = 0.7;
 impl Picture {
     /// To paint its area with, under the transform that maps scene px.
     pub fn paint(&self, alpha: f32, screen: Screen) -> (PaintType, Affine) {
-        self.brush(self.area, Extend::Pad, alpha, screen)
+        self.brush(self.area, [Extend::Pad; 2], alpha, screen)
     }
 
     /// To repeat it from `origin` on.
     pub fn tiles(&self, origin: Point, alpha: f32, screen: Screen) -> (PaintType, Affine) {
         let area = self.area + origin.to_vec2();
-        self.brush(area, Extend::Repeat, alpha, screen)
+        self.brush(area, self.extend, alpha, screen)
     }
 
     /// To stretch it over `area`.
     pub fn over(&self, area: Rect, alpha: f32, screen: Screen) -> (PaintType, Affine) {
-        self.brush(area, Extend::Pad, alpha, screen)
+        self.brush(area, [Extend::Pad; 2], alpha, screen)
     }
 
-    fn brush(&self, area: Rect, extend: Extend, alpha: f32, screen: Screen) -> (PaintType, Affine) {
+    fn brush(
+        &self,
+        area: Rect,
+        extend: [Extend; 2],
+        alpha: f32,
+        screen: Screen,
+    ) -> (PaintType, Affine) {
         let is_fine =
             |level: &&Level| area.width() * screen.scale >= FINE * f64::from(level.image.width);
         let level = self.levels.iter().find(is_fine);
@@ -193,13 +203,13 @@ impl Picture {
     }
 }
 
-/// `image` over `area`.
-fn brush(image: &Image, area: Rect, extend: Extend, alpha: f32) -> (PaintType, Affine) {
+/// `image` over `area`, which goes on as `extend` says, across and down.
+fn brush(image: &Image, area: Rect, extend: [Extend; 2], alpha: f32) -> (PaintType, Affine) {
     let paint = paint::Image {
         image: image.source.clone(),
         sampler: ImageSampler {
-            x_extend: extend,
-            y_extend: extend,
+            x_extend: extend[0],
+            y_extend: extend[1],
             quality: ImageQuality::Medium,
             alpha,
         },

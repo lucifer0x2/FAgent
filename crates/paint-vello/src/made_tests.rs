@@ -861,6 +861,128 @@ fn large_textures_stay_within_the_limits() {
     assert_eq!(tile(1.0).last(), Some(&(1, 1)), "down to its mean color");
 }
 
+/// Whatever they are of, all pictures of a scene together have no more pixels than it may have, and small ones
+/// keep theirs.
+#[test]
+fn many_large_pictures_share_what_there_is() {
+    let look = |kind: usize, i: usize| match kind {
+        0 => json!({"effects": [{"type": "blur", "radius": 1}]}),
+        1 => json!({"effects": [{"type": "texture", "size": 5, "radius": 5}]}),
+        2 => json!({"extraFills": [{"type": "noise", "size": 8, "seed": i}]}),
+        _ => json!({"extraFills": [{"type": "mesh", "points": [[0, 0, "#f00"],
+            [1, 0.001 * i as f64, "#0f0"], [0, 1, "#00f"]]}]}),
+    };
+    // The sizes of the first pictures, and of all with `usize::MAX`.
+    let puts = |kinds: &[usize], count: usize, side: f32, first: usize| {
+        let mut nodes = vec![node(
+            "first",
+            None,
+            "frame",
+            [0.0, 0.0, side, side],
+            look(kinds[0], 0),
+        )];
+        for i in 1..count {
+            let look = look(kinds[i % kinds.len()], i);
+            nodes.push(node(
+                &format!("n{i}"),
+                None,
+                "frame",
+                [0.0, 0.0, 700.0, 700.0],
+                look,
+            ));
+        }
+        let mut host = Host::new(scene(nodes, 100.0, 100.0));
+        host.make(None, first);
+        host.gpu.puts
+    };
+    // Those with edges have a third more in smaller ones of themselves.
+    for (kinds, count, most) in [
+        (&[0][..], 60, 33_000_000),
+        (&[0, 1, 2, 3], 100, 45_000_000),
+        (&[3], 700, 33_000_000),
+    ] {
+        let puts = puts(kinds, count, 700.0, usize::MAX);
+        let all: u32 = puts.iter().map(|(width, height)| width * height).sum();
+        assert!(
+            (10_000_000..most).contains(&all),
+            "{kinds:?} × {count}: {all}"
+        );
+    }
+    // As many as there is room for have what they have alone, and so has a small one among many.
+    let first = |count: usize, side: f32| puts(&[0], count, side, 1)[0];
+    let alone = first(1, 700.0);
+    assert_eq!(first(32, 700.0), alone);
+    assert!(first(40, 700.0).0 < alone.0);
+    assert_eq!(first(2000, 50.0), first(1, 50.0));
+}
+
+/// A tile much larger than the box that shows its corner is as sharp there as any other.
+#[test]
+fn of_a_large_tile_only_what_shows_is_made() {
+    // Stripes 3 px wide, from the first column on, 24 px in the pattern.
+    let stripes = (0..50).map(|i| {
+        let bounds = [300.0 + 6.0 * i as f32, 0.0, 3.0, 300.0];
+        node(
+            &format!("s{i}"),
+            None,
+            "rectangle",
+            bounds,
+            json!({"fill": "#000000"}),
+        )
+    });
+    let with = |scale: f32, offset: Option<&str>, change: &dyn Fn(&mut Value)| {
+        let mut paint = pattern();
+        (paint["scale"], paint["offset"]) = (json!(scale), json!(offset));
+        let mut scene = tiled(json!({"fill": "#ffffff"}), stripes.clone().collect(), paint);
+        (scene.nodes[1].bounds.width, scene.nodes[1].bounds.height) = (300.0, 300.0);
+        let mut user = serde_json::to_value(scene.nodes.last().unwrap()).unwrap();
+        change(&mut user);
+        *scene.nodes.last_mut().unwrap() = serde_json::from_value(user).unwrap();
+        Host::new(scene)
+    };
+    for offset in [None, Some("row"), Some("column")] {
+        let mut host = with(8.0, offset, &|_| {});
+        host.make(None, 9);
+        let (width, height) = host.gpu.puts[0];
+        assert!(
+            (200..=208).contains(&width) && (200..=208).contains(&height),
+            "{width} × {height}"
+        );
+        let drawn = picture(&host);
+        for x in 11..109 {
+            let expected = if (x - 10) / 24 % 2 == 0 { 0 } else { 255 };
+            let is_edge = (x - 10) % 24 == 0 || (x - 10) % 24 == 23;
+            let red = at(&drawn, x, 60)[0];
+            assert!(
+                is_edge || red == expected,
+                "{offset:?}, {x}: {red}, not {expected}"
+            );
+        }
+    }
+    // One that fits is made whole, as are those that something else than a box shows, and those for a preview.
+    let whole = |host: &mut Host| {
+        host.make(None, 9);
+        host.gpu.puts[0]
+    };
+    assert_eq!(whole(&mut with(1.0, None, &|_| {})), (600, 600));
+    let line = |user: &mut Value| {
+        let paint = user["extraFills"][0].clone();
+        user["stroke"] = json!({"color": ["#000", "#000", "#000", "#000"], "width": [4, 4, 4, 4],
+            "align": "outside", "paint": paint});
+    };
+    assert_eq!(whole(&mut with(8.0, None, &line)), (1000, 1000));
+    let mut preview = with(8.0, None, &|_| {});
+    preview.prepared.effects.whole_tiles = true;
+    assert_eq!(whole(&mut preview), (1000, 1000));
+    // Of a wide box all that repeats across, and what shows down.
+    let wide = |user: &mut Value| user["bounds"]["width"] = json!(5000);
+    let (width, height) = whole(&mut with(8.0, None, &wide));
+    assert!(
+        width > 3000 && (120..260).contains(&height),
+        "{width} × {height}"
+    );
+}
+
 /// Too small to be drawn itself, a node has the mean color of what it is painted with, a pattern that
 /// of the node it repeats, which may have a pattern too.
 #[test]

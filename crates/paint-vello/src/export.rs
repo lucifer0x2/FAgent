@@ -110,7 +110,7 @@ fn render_png_with(
     let w = u16::try_from(width).map_err(|_| RenderError::budget())?;
     options.check()?;
     let plan = Plan::new(scene, options.scale, (width, height), bands)?;
-    let mut setup = Setup::new(scene, resources, options)?;
+    let mut setup = Setup::new(scene, resources, options, false)?;
     let stride = width as usize * 4;
     let mut layers = 0;
     let png = encode_png_bands(width, height, max_bytes, |y| {
@@ -145,7 +145,7 @@ fn render_validated(
 ) -> Result<Raster, RenderError> {
     let size = target(width, height)?;
     options.check()?;
-    let mut setup = Setup::new(scene, resources, options)?;
+    let mut setup = Setup::new(scene, resources, options, false)?;
     let (rgba, layers) = setup.draw(size, Affine::scale(options.scale), None, options)?;
     Ok(Raster {
         width,
@@ -176,10 +176,12 @@ struct Setup<'s> {
 }
 
 impl<'s> Setup<'s> {
+    /// `whole_tiles`: the pictures of patterns are for boxes of any size, not just those in `scene`.
     fn new(
         scene: &'s PaintScene,
         resources: &Bytes<'_>,
         options: &RenderOptions<'_>,
+        whole_tiles: bool,
     ) -> Result<Self, RenderError> {
         let prepared = resources.prepare(scene, options)?;
         SceneIndex::new(&scene.nodes)?;
@@ -208,7 +210,8 @@ impl<'s> Setup<'s> {
             }
         }
         check_text(scene, &mut paint, options)?;
-        let pictures = Prepared::from_nodes(&scene.nodes);
+        let mut pictures = Prepared::from_nodes(&scene.nodes);
+        pictures.effects.whole_tiles = whole_tiles;
         make_pictures(&pictures, scene, &mut paint, options)?;
         Ok(Self {
             nodes: &scene.nodes,

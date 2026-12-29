@@ -38,7 +38,7 @@ const PIXELS: Screen = Screen {
 
 /// The picture of a paint that shows nothing of a scene; `None` for a pattern.
 pub fn picture(paint: &MadePaint) -> Option<Embedded> {
-    let (rgba, (width, height), area) = paint_picture(paint)?;
+    let (rgba, (width, height), area) = paint_picture(paint, f64::INFINITY)?;
     embedded(rgba, width, height, area).ok()
 }
 
@@ -50,7 +50,8 @@ pub fn pictures(
     options: &RenderOptions<'_>,
 ) -> Result<Pictures, RenderError> {
     fagent_paint_core::validate(scene, resources, options)?;
-    let setup = Setup::new(scene, resources, options)?;
+    // A preview shows those of one scene in the boxes of others too.
+    let setup = Setup::new(scene, resources, options, true)?;
     let effects = &setup.prepared.effects;
     let mut found = Pictures::default();
     let paints = scene.nodes.iter().flat_map(crate::effects::made_paints);

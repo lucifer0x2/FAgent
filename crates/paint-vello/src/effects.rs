@@ -30,6 +30,8 @@ use fagent_layout::{
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
+#[cfg(feature = "cpu")]
+use std::sync::OnceLock;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Color;
 
@@ -217,18 +219,6 @@ impl Recipe {
         matches!(self, Self::Tile(_) | Self::Drawn(_))
     }
 
-    /// Whether it may have edges as fine as a pixel.
-    fn is_sharp(&self) -> bool {
-        matches!(
-            self,
-            Self::Steps(_)
-                | Self::GrowingBackdropBlur(_)
-                | Self::Glass(_)
-                | Self::Tile(_)
-                | Self::Luminance
-        )
-    }
-
     /// How far what a point shows may come from, px.
     pub fn reach(&self) -> f64 {
         match self {
@@ -318,6 +308,12 @@ pub(crate) struct Effects {
     paints: HashMap<u64, usize>,
     /// Those of [`Recipe::Luminance`], by node and [`Item::tile`].
     masks: HashMap<(usize, Option<usize>), usize>,
+    /// Pixels that each picture may have, once it is known ([`crate::made`]).
+    #[cfg(feature = "cpu")]
+    pub most: OnceLock<f64>,
+    /// Pictures of patterns are wanted for other boxes than those of the scene.
+    #[cfg(feature = "cpu")]
+    pub whole_tiles: bool,
     pub made: Pictures,
 }
 
@@ -329,6 +325,10 @@ impl Clone for Effects {
             at: self.at.clone(),
             paints: self.paints.clone(),
             masks: self.masks.clone(),
+            #[cfg(feature = "cpu")]
+            most: OnceLock::new(),
+            #[cfg(feature = "cpu")]
+            whole_tiles: self.whole_tiles,
             made: Pictures::default(),
         }
     }
@@ -375,7 +375,7 @@ impl Effects {
             masks: masks.collect(),
             items,
             paints,
-            made: Pictures::default(),
+            ..Self::default()
         }
     }
 
@@ -399,12 +399,6 @@ impl Effects {
     pub fn has_fills(&self, i: usize) -> bool {
         self.item(i, true, None)
             .is_some_and(|k| self.items[k].filled)
-    }
-
-    /// Of the pictures that are as fine as pixels: together they take no more memory than a few
-    /// large ones do.
-    pub fn sharp(&self) -> usize {
-        self.items.iter().filter(|i| i.recipe.is_sharp()).count()
     }
 
     /// The images that are in pictures, so that their pixels are needed on the CPU as well.
