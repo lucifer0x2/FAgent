@@ -250,6 +250,40 @@ fn the_link_of_an_icon_leads_into_the_frame_that_holds_it() {
 }
 
 #[test]
+fn the_scene_source_is_the_frame_the_numbers_are_from() {
+    let frame = |id: &str| node(id, Some("home"), "frame", json!({"width":300,"height":200}));
+    let photo = |id: &str, parent: &str| {
+        let look = json!({"assetId":"photo","width":30,"height":20});
+        node(id, Some(parent), "image", look)
+    };
+    let leaf = |parent: &str, x: u32| {
+        let look = json!({"x":x,"y":8,"width":80,"height":40,"fill":"#112233"});
+        node("leaf", Some(parent), "rectangle", look)
+    };
+    let home = node("home", None, "page", json!({}));
+    let mut tab = fixture::tab(json!([home, frame("old"), leaf("old", 24)]));
+    fixture::load(&mut tab);
+    tab.select(Some("leaf".into()));
+    // It goes to a frame that is not computed yet, and the one it leaves is not either.
+    let nodes = json!([
+        home,
+        frame("old"),
+        photo("a", "old"),
+        frame("new"),
+        photo("b", "new"),
+        leaf("new", 100)
+    ]);
+    fixture::receive(&mut tab, 2, nodes);
+    while tab.has_work() {
+        fixture::step(&mut tab);
+    }
+    assert!(tab.model.frame("new").is_none());
+    let card = Window::around(tab);
+    assert!(card.shows("Computed bounds") && card.shows("24"));
+    assert!(card.shows("Scene source") && card.shows("Revision") && card.shows("1"));
+}
+
+#[test]
 fn a_path_is_copied_whole_and_never_laid_out_whole() {
     let mut card = Window::open("search");
     assert!(card.shows("16384 characters"));

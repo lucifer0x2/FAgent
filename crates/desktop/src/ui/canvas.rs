@@ -2,7 +2,7 @@
 //! over it (frame names, the selection outline, and the states in `states`).
 use super::{backdrop, controls, icons::Icon, layout::Cards, theme, widgets, Action, Shell};
 use crate::{
-    board::{Area, Camera},
+    board::{Area, Camera, FrameSpec},
     render::board_picture,
     scroll,
     tab::{Shape, Tab},
@@ -11,7 +11,11 @@ use egui::{
     emath::GuiRounding, pos2, vec2, Align, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke,
     StrokeKind, Ui,
 };
+use fagent_engine_wasm::Placement;
 
+mod measure;
+mod overlay;
+mod room;
 mod states;
 #[cfg(test)]
 mod tests;
@@ -79,6 +83,7 @@ pub(super) fn show(
     ui.painter().add(board_picture(rect));
     frames(ui, rect, tab, hand);
     selection(ui, rect, tab);
+    overlay::show(ui, rect, cards, tab);
     states::notice(ui, free(cards), tab, index, actions);
 }
 
@@ -140,18 +145,12 @@ fn on_screen(camera: &Camera, canvas: Rect, [x, y, width, height]: [f64; 4]) -> 
 
 /// Every frame's name, and a placeholder where its picture is missing.
 fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
-    let gap = label_gap((tab.board().headroom() * tab.camera.zoom) as f32);
     let mut picked = None;
     let list = tab.page().map_or(&[][..], |page| &page.frames);
     for (frame, at) in list.iter().zip(&tab.board().frames) {
         let rect = on_screen(&tab.camera, canvas, [at.x, at.y, at.width, at.height]);
-        let label = gap.map(|gap| {
-            Rect::from_min_size(
-                pos2(rect.left(), rect.top() - gap - LABEL_HEIGHT),
-                vec2(rect.width(), LABEL_HEIGHT),
-            )
-        });
-        if !label.unwrap_or(rect).union(rect).intersects(canvas) {
+        let name = name_rect(ui, canvas, tab, frame, at);
+        if name.is_none() && !rect.intersects(canvas) {
             continue;
         }
         let error = tab.frame_error(&frame.id);
@@ -159,12 +158,12 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
             let radii = scaled(&tab.empty_shape(at), tab.camera.zoom);
             states::placeholder(&ui.painter_at(canvas), rect, rounded(rect, radii), error);
         }
-        let Some(label) = label.filter(|rect| rect.width() >= LABEL_TEXT + LABEL_MIN_TEXT) else {
+        let Some(rect) = name else {
             continue;
         };
         let selected = tab.selection() == Some(&frame.id);
         let label = Label {
-            rect: label,
+            rect,
             name: &frame.name,
             selected,
             error,
@@ -184,6 +183,23 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
     }
 }
 
+/// Where the name of a frame is on the window, its icon included, cut at the frame's right edge.
+/// `None` when it is not written: the frame is too narrow or too near to the one above it, or
+/// neither is on the canvas.
+fn name_rect(ui: &Ui, canvas: Rect, tab: &Tab, frame: &FrameSpec, at: &Placement) -> Option<Rect> {
+    let gap = label_gap((tab.board().headroom() * tab.camera.zoom) as f32)?;
+    let rect = on_screen(&tab.camera, canvas, [at.x, at.y, at.width, at.height]);
+    let corner = pos2(rect.left(), rect.top() - gap - LABEL_HEIGHT);
+    let row = Rect::from_min_size(corner, vec2(rect.width(), LABEL_HEIGHT));
+    if row.width() < LABEL_TEXT + LABEL_MIN_TEXT || !row.union(rect).intersects(canvas) {
+        return None;
+    }
+    let style = widgets::bold(theme::TEXT, theme::MUTED);
+    // With a point to spare: a text that has the least bit less than its width is cut.
+    let text = widgets::width(ui.painter(), &frame.name, &style).ceil() + 1.0;
+    Some(row.with_max_x(row.right().min(row.left() + LABEL_TEXT + text)))
+}
+
 /// The gap under a name with `room` points between a frame and the one above it; `None` when
 /// a name would run into that one.
 fn label_gap(room: f32) -> Option<f32> {
@@ -192,6 +208,7 @@ fn label_gap(room: f32) -> Option<f32> {
 }
 
 struct Label<'a> {
+    /// From [`name_rect`].
     rect: Rect,
     name: &'a str,
     selected: bool,
@@ -205,10 +222,8 @@ impl Label<'_> {
         let rect = self.rect;
         let style = |color| widgets::bold(theme::TEXT, color);
         let text = rect.with_min_x(rect.left() + LABEL_TEXT);
-        let width = widgets::width(ui.painter(), self.name, &style(theme::MUTED));
-        let used = rect.with_max_x(rect.right().min(text.left() + width));
         let response =
-            (!hand).then(|| widgets::hit(ui, used, ("frame-label", id), Role::Button, self.name));
+            (!hand).then(|| widgets::hit(ui, rect, ("frame-label", id), Role::Button, self.name));
         let color = if self.selected {
             theme::ACCENT
         } else if self.error.is_some() {

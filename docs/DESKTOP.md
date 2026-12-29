@@ -118,6 +118,20 @@ title bar.
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
 - **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
+- **Size and place of the selected node** are written on the board (`src/ui/canvas/overlay.rs`; the
+  geometry is in `measure.rs`, the free places in `room.rs`): a badge `W × H`, and dashed lines to
+  the top and left edges of its root frame with the distances. The numbers are X, Y, W and H of the
+  inspector's "Computed bounds", measured from the root frame. "Position" under "Layout" is what was
+  authored: it counts from the parent, and a parent that stacks its children ignores it. A line
+  under 0.5 px is left out, a node that sticks out has a negative number, and a root frame has only
+  the badge. All labels stay between the cards and off each other and the frame names. A distance
+  is on its line, or beside a short one; when that place is taken or on the node's edge, it moves to
+  the nearest free one, first along the line away from the node, and into a node that has room for
+  it. The badge is under the node, else above, inside or beside it, and is left out when all of that
+  is taken. Nothing is written before the frame is computed.
+- **A node that moved to another frame** can be in two for a moment, while the old one waits for a
+  font or an image. Its numbers, outline, "Scene source" and the camera's aim then all come from the
+  frame that the newest revision names, or from the old one until that is computed (`Tab::holder`).
 - **Pages** show all their frames, in rows in the authored order. The web viewer's packing into
   free space is off, and there is no All pages view (owner's decisions, for now).
 - **Text** is in the font browsers show for the web viewer's CSS: on macOS the system's San
@@ -220,7 +234,7 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
   of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
   detail or content draws the whole view. The camera keeps to whole pixels while it only moves, so
-  frame names and the selection outline stay exactly on the board. An egui callback
+  frame names, the selection outline and its measures stay exactly on the board. An egui callback
   (`render/picture`) paints the texture, because its place is known only after the pass has moved
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
