@@ -243,6 +243,7 @@ statistics as before.
 | `effects.md` (new, not part of the workflow) | – | 740 | 6,000, new |
 
 Engine WASM (brotli q11): 1,306,351 → 1,313,114 B, + 6.8 KB for several fills per node; a package reports what it adds.
+These numbers are from before `main` with the vector node was merged in. On the new base the engine WASM has 1,376,264 B (6,160,017 raw): compare with that.
 
 Rules for packages: a new property has its row and details in `effects.md`; `props.md` only names it; `implement-frame.md` stays as it is. P1–P3 fit in
 `capabilities` with one new key (`effects`). Before wave 2 the coordinator publishes the keys once per scope instead of once per kind (-640 B) and the
