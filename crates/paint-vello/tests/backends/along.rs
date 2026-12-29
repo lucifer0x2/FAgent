@@ -109,7 +109,8 @@ fn an_upright_path_turns_the_text() {
     assert!(ink > 1000, "{ink}");
 }
 
-/// A letter on a circle is turned about the middle of its baseline, and stands on the circle.
+/// A letter on a circle is turned about the middle of its baseline, with the mark on it and without
+/// the space after it, and stands on the circle.
 #[test]
 fn letters_stand_on_a_circle_with_their_middle() {
     let arc = |offset: f64| {
@@ -119,27 +120,62 @@ fn letters_stand_on_a_circle_with_their_middle() {
             [50.0, 50.0, 160.0, 80.0],
         )
     };
-    let (level, whole) = middle(&shown("along-o", "o", json!({})));
-    // From the origin of the line, which is at 20, 80.
-    let from = level - Point::new(20.0, 80.0);
-    let wide = 19.4;
-    for step in 0..12 {
-        let offset = 10.0 + 18.0 * f64::from(step);
-        let (place, ink) = middle(&shown("along-circle", "o", json!({"textPath":arc(offset)})));
-        // The font's `o` is this wide, within a tenth of a px.
-        let angle = (offset + wide / 2.0) / 80.0;
-        let foot = Point::new(150.0 - 80.0 * angle.cos(), 150.0 - 80.0 * angle.sin());
-        let way = Vec2::new(angle.sin(), -angle.cos());
-        let expected = foot + way * (from.x - wide / 2.0) + way.turn_90() * from.y;
-        assert!(
-            (place - expected).hypot() < 0.15,
-            "{offset}: {place:?} {expected:?}"
-        );
-        assert!(
-            (ink - whole).abs() < 0.01 * whole,
-            "{offset}: {ink} {whole}"
-        );
+    // The last one is an x with a circumflex, which the font has no glyph of its own for.
+    let letters = [
+        ("o", json!({})),
+        ("o", json!({"letterSpacing":12})),
+        ("x\u{302}", json!({})),
+    ];
+    for (letter, look) in letters {
+        let (level, whole) = middle(&shown("along-letter", letter, look.clone()));
+        // From the origin of the line, which is at 20, 80.
+        let from = level - Point::new(20.0, 80.0);
+        let wide = width(letter);
+        for step in 0..12 {
+            let offset = 10.0 + 18.0 * f64::from(step);
+            let mut look = look.clone();
+            look["textPath"] = arc(offset);
+            let (place, ink) = middle(&shown("along-circle", letter, look));
+            let angle = (offset + wide / 2.0) / 80.0;
+            let foot = Point::new(150.0 - 80.0 * angle.cos(), 150.0 - 80.0 * angle.sin());
+            let way = Vec2::new(angle.sin(), -angle.cos());
+            let expected = foot + way * (from.x - wide / 2.0) + way.turn_90() * from.y;
+            assert!(
+                (place - expected).hypot() < 0.15,
+                "{letter} {offset}: {place:?} {expected:?}"
+            );
+            assert!(
+                (ink - whole).abs() < 0.01 * whole,
+                "{letter} {offset}: {ink} {whole}"
+            );
+        }
     }
+}
+
+/// CSS px of `letter` in the font and the size of [`text`].
+fn width(letter: &str) -> f64 {
+    let font = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
+    let hash = "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d";
+    let font = fagent_text::Font::from_bytes(font, hash).unwrap();
+    let font = font.with_face("FAgent Noto Sans", 700, "normal").unwrap();
+    font.positioned_run(letter, 32.0, 0.0).unwrap().advance
+}
+
+/// Letters that meet where a path turns are one picture, which its opacity makes faint as a whole.
+#[test]
+fn letters_that_meet_are_as_faint_as_all_others() {
+    // They stand inside of the circle.
+    let path = along("M100 60A30 30 0 0 0 160 60", 0.0, [100.0, 60.0, 60.0, 30.0]);
+    let look = |opacity: f64| json!({"fill":"#000000","opacity":opacity,"textPath":path});
+    let solid = shown("along-meet", "MMMM", look(1.0));
+    let faint = shown("along-meet-faint", "MMMM", look(0.5));
+    let mut inked = 0;
+    for ((x, y), p) in pixels(&solid) {
+        let expected = 255 - (255 - p[0]) / 2;
+        assert!(faint.at(x, y)[0].abs_diff(expected) <= 2, "{x}, {y}");
+        inked += usize::from(p[0] == 0);
+    }
+    assert!(inked > 300, "{inked}");
 }
 
 /// A letter whose middle is before or after the path is not there, and all others are whole.
@@ -270,9 +306,14 @@ fn the_same_words_go_along_many_paths() {
         json!({"textPath":along("M10 30h200", 80.0, [10.0, 30.0, 200.0, 0.0])}),
         json!({"textPath":along("M10 100l200 40", 0.0, [10.0, 100.0, 200.0, 40.0])}),
         json!({"textPath":along("M0 8h20", 80.0, [0.0, 128.0, 260.0, 0.0])}),
+        json!({"textPath":along("M0 8h20", 80.0, [0.0, 80.0, 200.0, 0.0])}),
     ];
     let mut looks = looks.to_vec();
-    looks[3]["textPath"]["viewBox"] = json!([0, 0, 20, 10]);
+    for look in &mut looks[3..] {
+        look["textPath"]["viewBox"] = json!([0, 0, 20, 10]);
+    }
+    // The same path, smaller in a smaller box.
+    looks[4]["bounds"] = json!({"x":80,"y":20,"width":200,"height":100});
     let texts: Vec<Value> = looks
         .into_iter()
         .map(|look| text("abc", 60.0, look))
