@@ -1,6 +1,7 @@
 # Task 63 — Load without the full validation, and survive a broken project
 
-**Status:** Phase 1 done on 2026-12-29 (results below). Phase 3 waits for two decisions of the user.
+**Status:** Phases 1 and 2 done on 2026-12-29, on `feat/load-without-validation` (results below each).
+Phase 3 waits for two decisions of the user.
 **Depends on:** the native app ([Task 47](47-native-desktop-app.md), PR #27) with one shared copy of a project (`Storage::latest_view`, `Model::load_view`).
 **Order:** 1 → 2 → 3, one commit series each. Phase 1 is independent and brings the memory and the time. Phase 3 has to be done before the node kind `vector` ([Task 61](61-vector-node.md) on its own branch) is released.
 **Owned scope:** `crates/node-memory/src/{engine,state}`, `crates/storage/src/{memory,backend,migration,postgres}`, `crates/scene-input/src/scoped`, `crates/engine-wasm/src/model`, `crates/desktop`, the flags of `fagent-server`. Not owned: `renderer/`, `worker/`, `vendor/`, the rules of validation themselves.
@@ -140,6 +141,42 @@ not get all its memory back at once.
 4. An app killed while it opens a project starts again without that tab and says so. A normal quit
    leaves no `opening.json`.
 5. The damaged projects give no panic, also with the inspector open on random nodes.
+
+**Results (2026-12-29).** All five met.
+
+- AC 1: `resolve_frame` refuses the frame of 20,000 levels in 0.06 ms and the one of over two million nodes
+  in 2.3 ms, in a debug build (`scoped/frame_tests.rs`); `tab/loading_tests.rs` has both beside
+  frames that are drawn. `frame_input` does count hidden nodes, so the limit is 2,048 and the
+  ancestors. A frame *inside* an instance has 20,000, because that instance is expanded whole.
+- AC 2: 1,442 content digests and one refusal of page, nested and virtual frames (`paint_bench`,
+  `pan_bench` and its sheets, three generated projects of 5,000 and 20,000 nodes) and the pixel
+  hashes of `paint_bench` are the same as before.
+- AC 3: `core/broken_tests.rs` drives two tabs through the shell and the GPU; `panic_check` does it
+  with one tab in the real window, where egui and the GPU half are made anew.
+- AC 4: `core/opening_tests.rs`, and `panic_check`, which kills the app 0.24 s after it was started.
+- AC 5: `hunt_tests.rs`, 300 seeds in a normal run (about 30 s on four threads of a busy machine, the
+  slowest test of the crate). 10,000 seeds in a release build and 1,200 more in a debug build, where
+  an overflow panics too, found nothing.
+
+Decided on the way:
+
+- A project leaves `opening.json` when the *whole* page was on screen, not its first frames: a frame
+  further down can end the app as well. A tab behind the front leaves it once it is read, and is in
+  it again when it comes to the front for the first time.
+- An app that gives up because the GPU cannot be set up again leaves the file, too.
+- A new revision is tried by itself in a broken tab; its selection is dropped, as the inspector may
+  be what panicked.
+- A panic in the library, on the settings page or in a tab that is broken already ends the app, as
+  before.
+- What a panic in egui leaves is not tried with a screen reader.
+
+**What phase 3 meets here.** The check after a migration can use `Candidate::validate` directly; the one
+of phase 1 is given up when a batch commits, so it is no gate. A project of a newer version should
+be refused where the project is read (`Storage::latest_view` and the loads of `memory/{reads,writes}.rs`),
+before node memory has it: `Message::Unreadable` and `Live::Lost` both take it out of
+`opening.json`. The notices have a place for a button now (`ui::Offer`), as the question before a
+migration needs one. A server still expands a frame in full before it refuses it
+(`prepare_input_with_scale`): only the viewers have the limits of phase 2.
 
 ## Phase 3 — The version of the data (M)
 
