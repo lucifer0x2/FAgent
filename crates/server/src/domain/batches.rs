@@ -1,9 +1,37 @@
 //! File and inline mutation requests converge before candidate validation/commit.
 //! A staged `.ocd` file becomes inline `source`; any other staged file is JSON operations.
+//! Once all operations are together, the `svg` of new vectors becomes their `path` and paint.
 use super::changed::Summary;
 use super::*;
 use crate::failures;
+use crate::vector::input::{self, Taken};
 use fagent_storage::{BatchFile, BatchFileRequest, BatchRequest};
+use std::cell::OnceCell;
+
+/// Replaces the `svg` of new vectors in `args["operations"]`, off the async reactor since it
+/// reads files and markup. The values' own errors are in `Taken`.
+async fn take_svg(state: &AppState, args: &mut Value) -> Result<Taken> {
+    let project = args["projectId"].as_str().unwrap_or_default().to_owned();
+    let operations = args["operations"].as_array_mut();
+    let Some(operations) = operations.filter(|operations| input::any(operations)) else {
+        return Ok(Taken::default());
+    };
+    let mut taking = std::mem::take(operations);
+    let (done, taken) = state
+        .project(project, move |p| {
+            // Inline markup needs no inbox: it is looked up for the first file.
+            let files = OnceCell::new();
+            let read = |name: &str| match files.get_or_init(|| p.svg_files()) {
+                Ok(read) => read(name),
+                Err(error) => Err(error.clone()),
+            };
+            let taken = input::take(&mut taking, read);
+            Ok((taking, taken))
+        })
+        .await?;
+    *operations = done;
+    Ok(taken)
+}
 
 /// The error of a source that did not compile. The lines that did are previewed, never
 /// written, to find references to what neither the project nor any line has.
@@ -21,16 +49,24 @@ async fn explain(
         // Of a batch that is too long only a part could be previewed, or was compiled: what
         // that part refers to may be created by the rest.
         let whole = operations.len() <= fagent_storage::MAX_BATCH_OPS;
-        let request = json!({"projectId":args["projectId"],
+        let mut request = json!({"projectId":args["projectId"],
             "idempotencyKey":args["idempotencyKey"],"operations":operations});
-        let request = serde_json::from_value::<BatchRequest>(request);
-        if let Some(request) = request.ok().filter(|_| whole) {
-            let project = request.project_id.clone();
-            let preview = move |p: &fagent_storage::ProjectHandle| p.dry_run_batch(request);
-            found = state.project(project, preview).await.err();
+        if whole {
+            if let Ok(taken) = take_svg(state, &mut request).await {
+                rejected.also(taken.errors);
+                found = preview(state, request).await;
+            }
         }
     }
     rejected.report(found)
+}
+
+/// What storage says against `request`.
+async fn preview(state: &AppState, request: Value) -> Option<ApiError> {
+    let request = serde_json::from_value::<BatchRequest>(request).ok()?;
+    let project = request.project_id.clone();
+    let preview = move |p: &fagent_storage::ProjectHandle| p.dry_run_batch(request);
+    state.project(project, preview).await.err()
 }
 
 /// A batch as storage answered it, with what else its caller needs of the request.
@@ -84,16 +120,20 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
             Err(rejected) => return Err(explain(state, args, rejected).await),
         };
     }
-    let locate = |error| {
-        failures::of_storage(error, |error| match &positions {
-            Some(positions) => positions.locate(error),
-            None => error,
-        })
+    let place = |error| match &positions {
+        Some(positions) => positions.locate(error),
+        None => error,
     };
+    // Ahead of all that looks at the operations: the hash of the request, the keys a strict
+    // batch names and what is stored are those of the converted props.
+    let taken = take_svg(state, &mut args).await?.checked();
+    let icons = taken.map_err(|error| failures::of_storage(error.into(), place))?;
+    let locate = |error| failures::of_storage(error, |error| place(icons.blame(error)));
     let report = |result: &mut Value| {
         if let Some(positions) = &positions {
             positions.report(result);
         }
+        icons.report(result);
     };
     let notes_only = fagent_storage::is_note_batch(&args["operations"]);
     // Only a strict batch is rejected for later commits; its operations name the conflict keys.
@@ -161,3 +201,7 @@ pub(super) async fn run(state: &AppState, name: &str, mut args: Value) -> Result
         notes_only,
     })
 }
+
+#[cfg(test)]
+#[path = "batches_tests.rs"]
+mod tests;

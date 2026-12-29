@@ -6,6 +6,9 @@ use serde_json::Value;
 pub const STATES: [&str; 4] = ["hover", "pressed", "focus", "disabled"];
 
 fn keys(kind: &NodeKind) -> Vec<&'static str> {
+    if *kind == NodeKind::Vector {
+        return vec!["fill", "opacity", "stroke"];
+    }
     let mut keys = vec!["fill", "opacity", "radius"];
     if PropScope::Box.allows(kind) {
         keys.extend(["stroke", "shadow"]);
@@ -21,15 +24,13 @@ fn unknown(field: &str, allowed: &[&str]) -> StorageError {
 }
 
 /// A state key outside this kind's list; a shadow on a non-box kind says how to get one.
-fn unknown_key(prefix: &str, key: &str, allowed: &[&str]) -> StorageError {
+fn unknown_key(prefix: &str, key: &str, kind: &NodeKind, allowed: &[&str]) -> StorageError {
     let field = format!("{prefix}.{key}");
     if key != "shadow" {
         return unknown(&field, allowed);
     }
-    with_allowed(
-        StorageError::validation(&field, "Shadow in an interaction state requires a frame, group, rectangle or image node; wrap text in a frame to give it a box shadow"),
-        allowed,
-    )
+    let message = super::shadow::needs_box("Shadow in an interaction state", kind);
+    with_allowed(StorageError::validation(&field, &message), allowed)
 }
 
 fn with_allowed(mut e: StorageError, allowed: &[&str]) -> StorageError {
@@ -70,7 +71,7 @@ impl Resolver<'_> {
             })?;
             for (key, value) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, &allowed));
+                    return Err(unknown_key(&prefix, key, kind, &allowed));
                 }
                 // Refs are checked by resolve_states; literals (gradients included) share the
                 // base prop checks.
@@ -80,10 +81,13 @@ impl Resolver<'_> {
                 {
                     continue;
                 }
+                let vector = *kind == NodeKind::Vector;
                 let result = match key.as_str() {
+                    "fill" if vector => super::vector::fill(value),
                     "fill" => super::paint::paint(value, kind),
                     "opacity" => number(value, 0., 1., key),
                     "radius" => super::quad::radius(value),
+                    "stroke" if vector => super::vector::stroke(value, "stroke"),
                     "stroke" => validate_stroke(value),
                     "shadow" => super::shadow::shadow(value),
                     _ => unreachable!(),
@@ -110,9 +114,12 @@ impl Resolver<'_> {
             })?;
             for (key, v) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, &allowed));
+                    return Err(unknown_key(&prefix, key, kind, &allowed));
                 }
+                let vector = *kind == NodeKind::Vector;
                 let result = match key.as_str() {
+                    "fill" if vector && super::vector::is_none(v) => Ok(()),
+                    "stroke" if vector => self.resolve_vector_stroke(v, "stroke"),
                     "stroke" => self.resolve_stroke(v),
                     "shadow" => self.resolve_shadow(v),
                     "fill" => self.resolve_paint(v).map(|resolved| *v = resolved),

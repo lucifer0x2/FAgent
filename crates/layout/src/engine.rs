@@ -5,6 +5,7 @@ use crate::model::*;
 use crate::tree::build;
 use crate::util::*;
 use crate::validation::validate;
+use crate::vector::{Natural, Vectors, settle};
 use std::collections::{BTreeMap, HashMap};
 use taffy::prelude::*;
 
@@ -38,6 +39,7 @@ fn compute_with_source(
     stop_after_callback_error: bool,
 ) -> Result<LayoutStep, LayoutError> {
     validate(input)?;
+    let vectors = Vectors::check(&input.nodes)?;
     let mut tree: TaffyTree<usize> = TaffyTree::new();
     tree.disable_rounding();
     let by_id: HashMap<&str, usize> = input
@@ -62,68 +64,77 @@ fn compute_with_source(
     )?;
     let mut misses = BTreeMap::new();
     let mut callback_error = None;
-    tree.compute_layout_with_measure(
-        root,
-        Size {
-            width: AvailableSpace::Definite(input.viewport.width as f32),
-            height: if root_hugs_height(&input.nodes[root_idx].props, input.viewport.width) {
-                AvailableSpace::MaxContent
-            } else {
-                AvailableSpace::Definite(input.viewport.height as f32)
+    let mut lay_out = |tree: &mut TaffyTree<usize>| {
+        tree.compute_layout_with_measure(
+            root,
+            Size {
+                width: AvailableSpace::Definite(input.viewport.width as f32),
+                height: if root_hugs_height(&input.nodes[root_idx].props, input.viewport.width) {
+                    AvailableSpace::MaxContent
+                } else {
+                    AvailableSpace::Definite(input.viewport.height as f32)
+                },
             },
-        },
-        |inputs, _, context, style| {
-            taffy::compute_leaf_layout(
-                inputs,
-                style,
-                |_, _| 0.0,
-                |known, available| {
-                    // Preserve cache-path error selection; synchronous providers must
-                    // never be queried again after the first callback failure.
-                    if stop_after_callback_error && callback_error.is_some() {
-                        return Size::ZERO;
-                    }
-                    let Some(idx) = context else {
-                        return Size::ZERO;
-                    };
-                    let width = known.width.or(match available.width {
-                        AvailableSpace::Definite(w) => Some(w),
-                        AvailableSpace::MinContent => Some(0.0),
-                        _ => None,
-                    });
-                    let req = match request(&input.nodes[*idx], &input.fonts, width) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            callback_error = Some(e);
+            |inputs, _, context, style| {
+                taffy::compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.0,
+                    |known, available| {
+                        // Preserve cache-path error selection; synchronous providers must
+                        // never be queried again after the first callback failure.
+                        if stop_after_callback_error && callback_error.is_some() {
                             return Size::ZERO;
                         }
-                    };
-                    match source.get(&req) {
-                        Ok(Some(measure)) => {
-                            let props = &input.nodes[*idx].props;
-                            let (width, height) = crate::text_lines::size(measure, props);
-                            Size {
-                                width: known.width.unwrap_or(width),
-                                height: known.height.unwrap_or(height),
+                        let Some(idx) = context else {
+                            return Size::ZERO;
+                        };
+                        let node = &input.nodes[*idx];
+                        if node.kind == "vector" {
+                            return Natural::of(&node.props).measure(known);
+                        }
+                        let width = known.width.or(match available.width {
+                            AvailableSpace::Definite(w) => Some(w),
+                            AvailableSpace::MinContent => Some(0.0),
+                            _ => None,
+                        });
+                        let req = match request(node, &input.fonts, width) {
+                            Ok(r) => r,
+                            Err(e) => {
+                                callback_error = Some(e);
+                                return Size::ZERO;
+                            }
+                        };
+                        match source.get(&req) {
+                            Ok(Some(measure)) => {
+                                let (width, height) = crate::text_lines::size(measure, &node.props);
+                                Size {
+                                    width: known.width.unwrap_or(width),
+                                    height: known.height.unwrap_or(height),
+                                }
+                            }
+                            Ok(None) => {
+                                misses.insert(req.key.clone(), req);
+                                Size {
+                                    width: known.width.unwrap_or(0.0),
+                                    height: known.height.unwrap_or(0.0),
+                                }
+                            }
+                            Err(error) => {
+                                callback_error = Some(error);
+                                Size::ZERO
                             }
                         }
-                        Ok(None) => {
-                            misses.insert(req.key.clone(), req);
-                            Size {
-                                width: known.width.unwrap_or(0.0),
-                                height: known.height.unwrap_or(0.0),
-                            }
-                        }
-                        Err(error) => {
-                            callback_error = Some(error);
-                            Size::ZERO
-                        }
-                    }
-                },
-            )
-        },
-    )
-    .map_err(|e| err(e.to_string()))?;
+                    },
+                )
+            },
+        )
+        .map_err(|e| err(e.to_string()))
+    };
+    lay_out(&mut tree)?;
+    if settle(&mut tree, &input.nodes, &ids).map_err(|e| err(e.to_string()))? {
+        lay_out(&mut tree)?;
+    }
     if let Some(e) = callback_error {
         return Err(e);
     }
@@ -132,5 +143,7 @@ fn compute_with_source(
             requests: misses.into_values().collect(),
         });
     }
-    crate::scene_builder::build(input, &tree, &ids, order, root_idx, &by_id, source)
+    crate::scene_builder::build(
+        input, &tree, &ids, order, root_idx, &by_id, &vectors, source,
+    )
 }

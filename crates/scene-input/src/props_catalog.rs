@@ -13,13 +13,20 @@ pub enum PropScope {
     Layer,
     /// Frames only.
     Frame,
+    /// Nodes that can be a component master (`is_component_master`).
+    Component,
     Themed,
     Container,
     Text,
     Image,
     Instance,
+    Vector,
+    /// Every kind except vector, which has no corners and nothing to clip.
+    NotVector,
     /// Nodes with a painted box: frame, group, rectangle, image.
     Box,
+    /// Nodes with a stroke: a painted box, or a path.
+    Stroked,
 }
 
 impl PropScope {
@@ -30,25 +37,32 @@ impl PropScope {
             Self::Rendered => *kind != NodeKind::Page,
             Self::Layer => *kind != NodeKind::Page,
             Self::Frame => *kind == NodeKind::Frame,
+            Self::Component => matches!(kind, NodeKind::Frame | NodeKind::Vector),
             Self::Themed => matches!(kind, NodeKind::Frame | NodeKind::Instance),
             Self::Container => kind.container(),
             Self::Text => *kind == NodeKind::Text,
             Self::Image => *kind == NodeKind::Image,
-            Self::Box => !matches!(kind, NodeKind::Page | NodeKind::Text),
+            Self::Vector => *kind == NodeKind::Vector,
+            Self::NotVector => *kind != NodeKind::Vector,
+            Self::Box => !matches!(kind, NodeKind::Page | NodeKind::Text | NodeKind::Vector),
+            Self::Stroked => !matches!(kind, NodeKind::Page | NodeKind::Text),
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::Any => "all",
             Self::Instance => "instance",
-            Self::Rendered => "frame, group, rectangle, text, image",
-            Self::Layer => "frame, group, rectangle, text, image",
+            Self::Rendered | Self::Layer => "all but page",
             Self::Frame => "frame",
+            Self::Component => "frame, vector",
             Self::Themed => "frame, instance",
             Self::Container => "page, frame, group",
             Self::Text => "text",
             Self::Image => "image",
+            Self::Vector => "vector",
+            Self::NotVector => "all but vector",
             Self::Box => "frame, group, rectangle, image",
+            Self::Stroked => "frame, group, rectangle, image, vector",
         }
     }
     /// The validation message when a key is authored on a kind outside this scope.
@@ -60,12 +74,16 @@ impl PropScope {
                 "Pages cannot be exported or animated; put exportSettings and animations on a node inside a frame"
             }
             Self::Layer => "Pages cannot carry links, states or responsive; put them on a node inside a frame",
-            Self::Frame => "Only frames support flowStart, component and slot",
+            Self::Frame => "Only frames support flowStart and slot",
+            Self::Component => "Only a frame or a vector can be a component",
             Self::Themed => "Only frames and instances support a scoped theme",
             Self::Container => "Only containers support layout",
             Self::Text => "Text properties require a text node",
             Self::Image => "Image properties require an image node",
-            Self::Box => "Stroke requires a frame, group, rectangle or image node; wrap text in a frame to give it a border",
+            Self::Vector => "Path properties require a vector node",
+            Self::NotVector => "A vector has no corners and clips nothing; put it in a frame for that",
+            Self::Box => "Shadow requires a frame, group, rectangle or image node",
+            Self::Stroked => "Stroke requires a frame, group, rectangle, image or vector node; wrap text in a frame to give it a border",
         }
     }
 }
@@ -98,11 +116,11 @@ const fn prop(
     }
 }
 
-use PropScope::{Any, Container, Frame, Image, Layer, Rendered, Text};
+use PropScope::{Any, Container, Frame, Image, Layer, NotVector, Rendered, Text, Vector};
 
 pub const PROPS: &[PropSpec] = &[
-    prop("component", Frame, false, "object {name: string}; reusable master", &[]),
-    prop("componentId", PropScope::Instance, true, "ID of a component frame", &[]),
+    prop("component", PropScope::Component, false, "object {name: string}; reusable master", &[]),
+    prop("componentId", PropScope::Instance, true, "ID of a component", &[]),
     prop("slot", Frame, false, "true marks an empty master frame as a slot", &[]),
     prop("slotId", Layer, false, "slot of the parent instance's master; required on its children", &[]),
     prop("overrides", PropScope::Instance, false, "object keyed by master descendant ID or <nestedInstanceId>/<descendantId>. Keys: see Components and instances", &[]),
@@ -134,12 +152,15 @@ pub const PROPS: &[PropSpec] = &[
     prop("textTransform", Text, false, "none (default), uppercase, lowercase or capitalize; preserves authored source text", &["textCase", "case", "text-transform", "uppercase", "capitalize"]),
     prop("maxLines", Text, false, "integer 1..10000; hug height = lines × lineHeight", &["lineClamp", "numberOfLines"]),
     prop("textOverflow", Text, false, "clip (default) or ellipsis; needs maxLines", &["truncate", "ellipsis"]),
-    prop("fill", Any, false, "solid hex color, color token {\"tokenId\"} or fill style {\"styleId\"}; boxes also accept {type:\"linear\",angle?:180,stops:[[position,color],...]}, or {type:\"radial\",center?:[0.5,0.5],radius?:number|[rx,ry],stops}; 2..16 ordered stops 0..1, angle -360..360, center -10..10, radius >0..100000 px (omitted: farthest-corner ellipse). Text fill is solid; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient"]),
+    prop("fill", Any, false, "solid hex color, color token {\"tokenId\"} or fill style {\"styleId\"}; boxes and vectors also accept {type:\"linear\",angle?:180,stops:[[position,color],...]}, or {type:\"radial\",center?:[0.5,0.5],radius?:number|[rx,ry],stops}; 2..16 ordered stops 0..1, angle -360..360, center -10..10, radius >0..100000 px (omitted: farthest-corner ellipse). Text fill is solid; a vector with no paint is #182230; fill animation requires a solid resting fill", &["color", "textColor", "background", "backgroundColor", "fillColor", "bg", "gradient", "backgroundImage", "fills", "linearGradient", "radialGradient"]),
     prop("opacity", Any, false, "number 0..1 or number token; on a container, fades the subtree as one group (CSS opacity)", &["alpha"]),
-    prop("clip", Any, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
-    prop("radius", Any, false, "number 0..100000 or dimension token, or 1–4 values with CSS shorthand [top-left,top-right,bottom-right,bottom-left]; each value can be a dimension token; overlapping radii scale together like CSS", &["cornerRadius", "borderRadius", "corner_radius", "rx"]),
-    prop("stroke", PropScope::Box, false, "{color, width?, align?, dash?} or a list (≤4, bottom first; [] none): color a solid hex, color token or solid fill style, or 1–4 in CSS shorthand [top,right,bottom,left]; width (default 1) 0..100000 or dimension token, or 1–4 values; align \"inside\" (default; layout space like a CSS border, widest in a list), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color. Painted above children", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline"]),
+    prop("clip", NotVector, false, "boolean; clips children to the node bounds; default true on frames/instances; false shows a child's outside stroke or shadow", &["overflow", "clipsContent", "clipContent"]),
+    prop("radius", NotVector, false, "number 0..100000 or dimension token, or 1–4 values with CSS shorthand [top-left,top-right,bottom-right,bottom-left]; each value can be a dimension token; overlapping radii scale together like CSS", &["cornerRadius", "borderRadius", "corner_radius", "rx"]),
+    prop("stroke", PropScope::Stroked, false, "{color, width?, align?, dash?} or a list (≤4, bottom first; [] none): color a solid hex, color token or solid fill style, or 1–4 in CSS shorthand [top,right,bottom,left]; width (default 1) 0..100000 or dimension token, or 1–4 values; align \"inside\" (default; layout space like a CSS border, widest in a list), \"center\" or \"outside\" (painted only); dash [on, off] px ([] solid), one width/color. Painted above children. On a vector one {color, width?, cap?, join?, dash?} in viewBox units; cap round (default), butt, square; join round (default), miter, bevel", &["border", "borderStyle", "strokeDasharray", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft", "strokes", "strokeWidth", "strokeWeight", "strokeColor", "strokeAlign", "outline"]),
     prop("shadow", PropScope::Box, false, "array of 0..8 CSS box-shadow layers {x?:0,y?:0,blur?:0,spread?:0,color,inset?:false}; first layer on top. x/y -10000..10000 and spread -1000..1000 accept number tokens; blur 0..1000 accepts dimension tokens; color accepts solid hex/color token/solid fill style. Wrap text in a frame for a box shadow; states replace all layers", &["boxShadow", "box-shadow", "shadows", "dropShadow", "innerShadow", "effects", "elevation"]),
+    prop("path", Vector, true, "SVG path data, or a list of 1..64 {d, fill?, stroke?, fillRule?, opacity?}, bottom first; a paint left out is the node's, \"none\" draws nothing", &["d", "paths", "pathData", "svg", "svgPath"]),
+    prop("viewBox", Vector, false, "[width, height] or [x, y, width, height]; default [24, 24]; shown whole and centered; unset width/height follow it", &["view_box", "view-box"]),
+    prop("fillRule", Vector, false, "nonzero (default) or evenodd", &["fill-rule", "fill_rule", "clipRule", "windingRule"]),
     prop("assetId", Image, true, "ID of an imported image asset (import_asset, list_assets)", &["asset", "src", "image", "imageId", "url"]),
     prop("fit", Image, false, "\"fit\" (stretch to bounds, CSS object-fit: fill), \"contain\" (default, whole image inside) or \"cover\" (fill bounds, crop); the same names appear in resolvedProps and scenes", &["objectFit", "scaleMode", "resize"]),
     prop("crop", Image, false, "object {x, y, width, height} normalized 0..1, staying inside the source image", &["cropRect", "sourceRect"]),
@@ -147,7 +168,7 @@ pub const PROPS: &[PropSpec] = &[
     prop("links", Layer, false, "array of {to?, on?: \"click\" (default) | \"hover\", action?: \"navigate\" (default) | \"overlay\" | \"back\" | \"close\"}; to = a root frame ID, required for navigate/overlay, absent for back/close; one link per on; hover needs overlay; [] = none", &["reactions", "interactions", "prototype", "onClick", "href", "link", "navigation"]),
     prop("flowStart", Frame, false, "flow name 1–64 bytes, unique in the project; marks this root frame as the first screen of that flow", &["startingPoint", "flowStartingPoint", "start", "entry", "initialRoute"]),
     prop("animations", Rendered, false, "array of at most 8 {name, on?, triggerNodeId?, duration, delay?, easing?, iterations?, direction?, fillMode?, keyframes}; keyframes animate opacity, translateX/Y, scale, rotate and fill from the authored (resting) props; see Animations below; [] = none", &["animation", "motion", "transitions", "transition", "keyframes"]),
-    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, radius, stroke and shadow (box kinds only); refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
+    prop("states", Layer, false, "object of hover|pressed|focus|disabled flat visual overrides: fill, opacity, radius, stroke and shadow (box kinds only; vector: fill, opacity, stroke); refs resolve per theme; {} clears variants; no inheritance or layout changes", &[]),
 ];
 
 pub fn prop_spec(key: &str) -> Option<&'static PropSpec> {
@@ -174,7 +195,7 @@ pub fn required_props(kind: &NodeKind) -> impl Iterator<Item = &'static str> + '
         .map(|spec| spec.key)
 }
 
-pub const NODE_KINDS: [NodeKind; 7] = [
+pub const NODE_KINDS: [NodeKind; 8] = [
     NodeKind::Page,
     NodeKind::Frame,
     NodeKind::Group,
@@ -182,6 +203,7 @@ pub const NODE_KINDS: [NodeKind; 7] = [
     NodeKind::Text,
     NodeKind::Image,
     NodeKind::Instance,
+    NodeKind::Vector,
 ];
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
-//! Asset imports and batch files may name a file in the project's inbox instead of carrying
-//! their bytes. The inbox is a local directory for every engine: SQLite uses its data root,
-//! and any other backend uses the root given to `with_inbox_root`. Only `create_inbox` creates
-//! a path; reads never do.
+//! Asset imports, batch files and the `svg` of a vector may name a file in the project's inbox
+//! instead of carrying their bytes. The inbox is a local directory for every engine: SQLite uses
+//! its data root, and any other backend uses the root given to `with_inbox_root`. Only
+//! `create_inbox` creates a path; reads never do.
 use super::{ProjectHandle, Storage};
 use crate::{
     batch_file,
@@ -58,16 +58,38 @@ impl ProjectHandle {
     /// Bytes of one asset file in this project's inbox, at most `MAX_ASSET_BYTES`, under
     /// the same containment rules as staged batches: no traversal, symlinks or special files.
     pub fn read_inbox_asset(&self, path: &str) -> Result<Vec<u8>> {
-        let (root, project) = self.inbox(Purpose::Asset)?.ok_or_else(|| {
+        let (root, project) = self.configured_inbox(Purpose::Asset, "send base64")?;
+        inbox::read(&root, &project, path, Purpose::Asset)
+    }
+
+    /// A reader of SVG files in this project's inbox, each UTF-8 text of at most
+    /// [`crate::MAX_SVG_BYTES`], under the containment rules of batch files. The project is
+    /// looked up once, for any number of files.
+    pub fn svg_files(&self) -> Result<impl Fn(&str) -> Result<String>> {
+        let (root, project) = self.configured_inbox(Purpose::Svg, "send the markup itself")?;
+        Ok(move |path: &str| {
+            let bytes = inbox::read(&root, &project, path, Purpose::Svg)?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| StorageError::validation("path", "SVG file must be UTF-8 text"))?;
+            Ok(match text.strip_prefix('\u{feff}') {
+                Some(rest) => rest.to_owned(),
+                None => text,
+            })
+        })
+    }
+
+    /// [`Self::inbox`], or the error of a server without one: `instead` is what a caller can do
+    /// without an inbox.
+    fn configured_inbox(&self, purpose: Purpose, instead: &str) -> Result<(PathBuf, PathBuf)> {
+        self.inbox(purpose)?.ok_or_else(|| {
             StorageError::new(
                 "STAGING_UNSUPPORTED",
                 &format!(
-                    "This server has no filesystem inbox; send base64, or {}",
+                    "This server has no filesystem inbox; {instead}, or {}",
                     inbox::NEEDS_DATA_ROOT
                 ),
             )
-        })?;
-        inbox::read(&root, &project, path, Purpose::Asset)
+        })
     }
 
     /// A batch file from the configured inbox root, read exactly as SQLite reads its own

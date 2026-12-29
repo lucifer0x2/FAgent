@@ -90,7 +90,7 @@ pub(crate) fn parent(
                 .ok_or_else(|| structural::missing_parent(id, p))?;
             let parent_kind = &store.node(key).kind;
             match parent_kind.accepts_children() {
-                true => Ok(Some(key)),
+                true => structural::placed(id, kind, parent_kind).map(|()| Some(key)),
                 false => Err(structural::not_container(id, p, parent_kind.as_str())),
             }
         }

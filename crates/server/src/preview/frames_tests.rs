@@ -147,6 +147,21 @@ fn masters_styles_and_tokens_lead_to_the_screens_that_show_them() {
     assert_eq!(d.frames(mixed), ["c", "a"]);
 }
 
+/// An icon is a component without a frame of its own: the frame that holds it comes first, then the
+/// screens with an instance of it.
+#[test]
+fn an_icon_leads_to_the_screens_that_show_it() {
+    let d = Design::new();
+    d.apply(json!([
+        {"op":"create_node","id":"icons","kind":"frame","parentId":"p2","props":{"width":50,"height":50}},
+        {"op":"create_node","id":"search","kind":"vector","parentId":"icons","props":{"component":{"name":"Search"},"path":"M0 0h9"}},
+        {"op":"create_node","id":"a-search","kind":"instance","parentId":"a","props":{"componentId":"search"}},
+        {"op":"create_node","id":"chip-search","kind":"instance","parentId":"chip","props":{"componentId":"search"}},
+    ]));
+    let path = json!([{"op":"update_node","id":"search","props":{"path":"M0 0v9"}}]);
+    assert_eq!(d.frames(path), ["icons", "a", "b", "chip", "card"]);
+}
+
 /// A token and a style may have the ID of a node.
 #[test]
 fn a_node_with_the_id_of_a_changed_token_or_style_is_not_a_changed_node() {

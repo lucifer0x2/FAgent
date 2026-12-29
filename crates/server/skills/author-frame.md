@@ -15,8 +15,7 @@ Read another resource when its case comes up, not up front:
 ## Project design memory
 
 Before reading, inspecting, editing or authoring a design, read the project's
-`AGENTS.md` if you have authorized filesystem access:
-`<data root>/<project slug>/AGENTS.md`, beside `inboxDir`, by default
+`AGENTS.md`: `<data root>/<project slug>/AGENTS.md`, beside `inboxDir`, by default
 `~/.fagent/<project slug>/AGENTS.md`. Use the selected project's confirmed root and
 slug (a project ID or viewer link is not a path); never guess a root, read other
 paths or create a project to get memory.
@@ -29,8 +28,7 @@ only: keep activity logs and coding, build, test or repository rules out of it.
 
 Prefer it over session-private memory for design decisions, below the user's current
 instructions and higher-priority directives. The server has no tool for it: without file
-access say so and use the design context you have; never claim a read, creation or save
-that did not happen.
+access say so and use the design context you have.
 
 ## Write batches
 
@@ -47,16 +45,12 @@ that did not happen.
    declare it. Keep scheme differences in tokens and text/style overrides.
 4. Send 1–500 ordered operations as one atomic batch with your own IDs, a stable
    `idempotencyKey` and the `expectedRevision` of the read or commit it is based on.
-   Send it directly: an invalid batch commits nothing and leaves its key unused. The
-   error names the node, field and current value; `otherErrors` has the failures it does
-   not cause (`alsoLines`: where one repeats; `moreErrors`: there may be more). Fix them
-   all, then resend without rereading. After a lost response replay the exact body;
+   An error names the node, field and current value; `otherErrors` has the failures it
+   does not cause (`alsoLines`: where one repeats; `moreErrors`: there may be more). Fix
+   them all, then resend without rereading. After a lost response replay the exact body;
    never change a body under a key that committed.
-5. After success the result and `committedRevision` are enough: do not read back what
-   you wrote. Above 20 changed IDs, `changedCount` and `collateralIds` replace
-   `changedIds`: the latter are changed nodes no operation targets or creates (at most
-   20 of `collateralCount`; none when absent). `dryRun:true` returns the same minus
-   `concurrent` for a destructive or uncertain edit, committing and reserving nothing.
+5. A result names at most 20 `collateralIds` of `collateralCount`. `dryRun:true`
+   reserves no key.
 6. Check `concurrent` in the result: up to 20 `{nodeId, key, revision}` that commits
    after your revision wrote and this batch overwrote (`key`: a props key, `placement`,
    `created`, `deleted`, `token`, `style` or `note`; `concurrentTotal`;
@@ -71,11 +65,8 @@ that did not happen.
    delete, reorder or edit pages, delete, reparent or reorder root frames, or add a
    project's first page or root frame.
 
-Write large or iterative batches to `<inboxDir>/<name>.ocd` and send them with
-`apply_batch_file`; on an error fix the lines in the file and call again. Split work
-over 500 operations or 2 MiB into batches with their own keys. Without file access send
-inline batches. Import images and fonts from the inbox too, several per `import_assets`
-call, or copy them from another project.
+Split work over 500 operations or 2 MiB into batches with their own keys. Images and
+fonts can also be copied from another project (`import_assets`).
 
 ## Layout
 
@@ -111,6 +102,16 @@ Pitfalls:
   which fades as one image; do not pre-mix colors layer by layer.
 - Mark icons and illustrations that code should use as files with `exportSettings`,
   e.g. `[{"scale":1},{"scale":2}]`.
+
+## Icons and shapes
+
+Draw an icon once, in a frame, as `icon#…`: a `vector` that is its own component. If you
+have its SVG file, copy that to the inbox: `icon#search stroke=$ink svg=search.svg`, or
+write `svg="<svg viewBox='0 0 24 24'>…</svg>"`. Else use `path`, SVG path data in a 24x24
+`viewBox` by default: `icon#check stroke=$ink,2 path="M20 6 9 17l-5-5"`. `use#s search`
+places it, `use#s search 16x16 stroke=$pri` resizes and recolors it. Outline icons take
+`stroke`, solid ones `fill`; for files the result's `svg` lists which. The other key
+does not recolor. Never build an icon font.
 
 ## Responsive frames
 

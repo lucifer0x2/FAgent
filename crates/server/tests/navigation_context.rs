@@ -123,10 +123,7 @@ async fn props_reference_and_instructions_publish_links() {
         .rpc("resources/read", json!({"uri":"skill://fagent/props.md"}))
         .await;
     let doc = read["contents"][0]["text"].as_str().unwrap();
-    assert!(
-        doc.contains("| `links` | frame, group, rectangle, text, image |"),
-        "{doc}"
-    );
+    assert!(doc.contains("| `links` | all but page |"), "{doc}");
     assert!(doc.contains("| `flowStart` | frame |"));
     let p = fixture(&s).await;
     for (i, key) in ["reactions", "onClick"].into_iter().enumerate() {

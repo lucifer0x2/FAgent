@@ -179,6 +179,7 @@ impl<'u> Flow<'u> {
         }
         Copying {
             done: just_copied(self.ui, id),
+            tip: "Click to copy",
             response,
         }
     }
@@ -192,7 +193,7 @@ impl<'u> Flow<'u> {
         }
         if response.hovered() {
             let more = more.map_or(String::new(), |more| more + "\n");
-            response.on_hover_text(more + "Click to copy");
+            response.on_hover_text(more + area.tip);
         }
     }
 
@@ -264,4 +265,6 @@ pub(super) struct Copying {
     pub response: Response,
     /// It says so in place of its value.
     pub done: bool,
+    /// The last line of its tooltip.
+    pub tip: &'static str,
 }

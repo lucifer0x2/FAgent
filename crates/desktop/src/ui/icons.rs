@@ -1,24 +1,30 @@
 //! The icons the shell draws: Material Symbols, by their code point in the bundled subset (the
-//! Rounded style, filled), and the hand.
+//! Rounded style, filled), and those that are drawn from an outline.
+use super::outlines::{self, Outline};
+
+/// What an icon is drawn from.
+pub enum Source {
+    /// The symbol font has it.
+    Glyph(char),
+    Outline(&'static Outline),
+}
 
 macro_rules! icons {
-    ($($name:ident = $code:literal,)*) => {
+    ($($glyph:ident = $code:literal,)*; $($drawn:ident = $outline:path,)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Icon {
-            $($name,)*
-            /// Drawn by `hand`.
-            Hand,
+            $($glyph,)*
+            $($drawn,)*
         }
 
         impl Icon {
             #[cfg(test)]
-            pub const ALL: &'static [Icon] = &[$(Icon::$name,)* Icon::Hand];
+            pub const ALL: &'static [Icon] = &[$(Icon::$glyph,)* $(Icon::$drawn,)*];
 
-            /// `None` when the font does not have it.
-            pub fn glyph(self) -> Option<char> {
+            pub fn source(self) -> Source {
                 match self {
-                    $(Icon::$name => Some($code),)*
-                    Icon::Hand => None,
+                    $(Icon::$glyph => Source::Glyph($code),)*
+                    $(Icon::$drawn => Source::Outline(&$outline),)*
                 }
             }
         }
@@ -56,6 +62,9 @@ icons! {
     Tag = '\u{e9ef}',
     Title = '\u{e264}',
     Visibility = '\u{e8f4}',
+    ;
+    Hand = outlines::HAND,
+    Shapes = outlines::SHAPES,
 }
 
 impl Icon {
@@ -65,6 +74,8 @@ impl Icon {
             Self::Rectangle => 0.84,
             // Its outline has no room around it, as glyphs do.
             Self::Hand => 0.8,
+            // It reaches further out than the symbols of the other layers.
+            Self::Shapes => 0.9,
             _ => 1.0,
         }
     }
@@ -77,7 +88,20 @@ impl Icon {
             // Four parts of one shape, as design tools mark a component.
             "instance" => Self::GridView,
             "image" => Self::Image,
+            "vector" => Self::Shapes,
             _ => Self::Rectangle,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icon;
+
+    #[test]
+    fn a_vector_has_a_symbol_of_its_own() {
+        let kinds = ["frame", "text", "instance", "image", "rectangle"];
+        assert_eq!(Icon::of_kind("vector"), Icon::Shapes);
+        assert!(kinds.iter().all(|kind| Icon::of_kind(kind) != Icon::Shapes));
     }
 }

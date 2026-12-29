@@ -19,12 +19,23 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if ids.insert(&n.id, n).is_some() {
             return Err(err("Duplicate node ID"));
         }
-        if !["page", "frame", "group", "rectangle", "text", "image"].contains(&n.kind.as_str()) {
+        if ![
+            "page",
+            "frame",
+            "group",
+            "rectangle",
+            "text",
+            "image",
+            "vector",
+        ]
+        .contains(&n.kind.as_str())
+        {
             return Err(err("Unsupported node kind"));
         }
         let p = &n.props;
         crate::text_lines::validate(p)?;
-        if let Some(fill) = &p.fill {
+        // Those of a vector are its own: `crate::vector`.
+        if let Some(fill) = p.fill.as_ref().filter(|_| n.kind != "vector") {
             fill.check(n.kind == "text")?;
         }
         if p.radius.as_ref().is_some_and(|r| {

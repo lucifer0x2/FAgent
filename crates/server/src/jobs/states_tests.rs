@@ -116,3 +116,59 @@ fn a_state_stroke_list_replaces_every_resting_stroke() {
         "{none}"
     );
 }
+
+fn state_vector(state: Value, vector: Value) -> Value {
+    let mut scene = json!({"nodes":[{"id":"v","kind":"vector","fill":"transparent","opacity":1,
+        "vector":vector}],"diagnostics":[]});
+    let input = json!({"state":"hover","nodes":[{"id":"v","props":{"states":{"hover":state}}}]});
+    apply(&mut scene, &input);
+    scene["nodes"][0].take()
+}
+
+/// A stroke that is given as a color alone keeps its width: on a box it would become 1 px wide.
+#[test]
+fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
+    let resting = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}],"stroke":
+        {"color":"#111111","width":2.5,"cap":"butt","join":"round","dash":[4.,2.]}});
+    let hover = json!({"stroke":{"color":"#ff0000"},"opacity":0.5});
+    let node = state_vector(hover, resting.clone());
+    let mut stroke = resting["stroke"].clone();
+    stroke["color"] = json!("#ff0000");
+    assert_eq!(node["vector"]["stroke"], stroke);
+    assert_eq!(node["vector"]["parts"], resting["parts"]);
+    assert_eq!(
+        (&node["opacity"], &node["fill"]),
+        (&json!(0.5), &json!("transparent"))
+    );
+    assert!(node.get("stroke").is_none() && node["vector"].get("fill").is_none());
+    // The whole stroke, as resolved states will have it, says the same.
+    let whole = state_vector(json!({"stroke":stroke}), resting.clone());
+    assert_eq!(whole["vector"]["stroke"], stroke);
+    let solid = state_vector(json!({"stroke":{"dash":[],"width":3}}), resting.clone());
+    assert!(solid["vector"]["stroke"].get("dash").is_none());
+    assert_eq!(solid["vector"]["stroke"]["width"], json!(3.0));
+
+    let filled = state_vector(json!({"fill":"#00ff00"}), resting.clone());
+    assert_eq!(filled["vector"]["fill"], "#00ff00");
+    assert_eq!(filled["fill"], "transparent", "its box is not filled");
+    let stops = json!([[0, "#fff"], [1, "#000"]]);
+    let faded = state_vector(json!({"fill":{"type":"linear","stops":stops}}), resting);
+    assert_eq!(faded["vector"]["fill"]["angle"], 180);
+
+    // Without a resting stroke it needs a color, and gets the defaults of a vector.
+    let bare = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}]});
+    let first = state_vector(json!({"stroke":{"color":"#ff0000"}}), bare.clone());
+    assert_eq!(
+        first["vector"]["stroke"],
+        json!({"color":"#ff0000","width":1.0,"cap":"round","join":"round"})
+    );
+    for none in [
+        json!({"stroke":{"width":3}}),
+        json!({"stroke":["#f00"]}),
+        json!({"radius":4,"shadow":[]}),
+    ] {
+        let node = state_vector(none, bare.clone());
+        assert_eq!(node["vector"], bare);
+        assert!(node.get("radius").is_none() && node.get("shadow").is_none());
+    }
+}

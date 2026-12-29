@@ -3,7 +3,8 @@
 Every non-page drawing node may author `props.states`, an object keyed by `hover`,
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
 Only `fill`, `opacity` and `radius`, plus `stroke` and `shadow` on box kinds
-(frame/group/rectangle/image), are accepted. Text color uses `fill`. Base property
+(frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity` and
+`stroke` ([below](#vectors)). Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
 `{color,width?,align?,dash?}`, including four-side arrays; `strokeColor` and
 `strokeWidth` are aliases rejected by the base catalog. A state `shadow` uses the
@@ -43,6 +44,18 @@ Unknown names/keys fail `VALIDATION_FAILED`, with full paths such as
 operation index. Invalid refs and ranges fail at the state property path.
 Validation covers every theme and dependent token/style update. Failure leaves
 revision, authored data and idempotency state unchanged.
+
+### Vectors
+
+On a `vector` (Task 61) a state's `stroke` patches the resting one key by key: with
+`{"color":"#2563EB"}` an icon keeps its width, cap, join and dash, and `{"dash":[]}` makes it
+solid. The width 1 of a replaced stroke would thin every hovered icon. The merge happens
+once, when properties are resolved, so `resolvedProps.states`, `resolvedStates`, the preview and
+`render_frame` show the whole stroke; authored `props` keep what was written. On an instance of an
+[icon](COMPONENTS.md#icons) it follows the merge of the instance's props, so a state keeps the width
+that the instance shows at rest. A state's stroke needs
+a color, its own or the resting one. A `fill` replaces the node's; entries of `path` with a paint
+of their own keep it.
 
 ## Reading implementation context
 

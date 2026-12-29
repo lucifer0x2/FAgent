@@ -25,6 +25,7 @@ fagent-desktop ───────► egui + engine-wasm (native) → fagent-p
 | `crates/node-memory` | `NodeMemory`: in-memory engine for hot projects, no database knowledge; every latest-revision read (scoped and full snapshots) and every batch goes through it. Full validation once per load (admission); each batch is validated on its delta (per-op checks, then the end-of-batch rules of `scene-input` `validate::delta`). Storage keeps identity and freshness, persists the rows a batch returns and reads past revisions from the database; there is no storage snapshot cache |
 | `crates/scene-input` | Authored models, validation and scene input preparation |
 | `crates/layout` | Taffy layout with text measurement (also the chromium worker's `layout-step`) |
+| `crates/vector` | Path data of `vector` nodes, apart from scenes and painters (`kurbo` only): strict parser with the place of a mistake, limits, view box placement, strokes as outlines, curves as lines. Layout, `paint-core`, `paint-vello` and the SVG export read paths through it |
 | `crates/text` | Font loading, HarfRust shaping and glyph outlines shared by measure and paint |
 | `crates/paint-core` | Backend-neutral paint contract: wire scene, validation, strict resources, image decode/ICC, PNG encode |
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
@@ -37,6 +38,20 @@ The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` 
 `fagent-paint-vello`; the former tiny-skia painter (`crates/render`) was removed. Details:
 [docs/VIEWER.md](VIEWER.md), [docs/SERVER.md](SERVER.md#render-backends-render_backend),
 [Task 34](../tasks/34-vello-cpu-export-unify.md).
+
+A scene node of kind `vector` keeps its paint in a field of its own (`vector`), and its `fill` is
+transparent: Canvas2D and other code that fills boxes draws nothing for it. Paints are inherited when
+they are drawn, by one helper (`SceneVector::paints`), because an interaction state may replace the
+node's after layout. `paint-vello` prepares each distinct path and stroke once per scene as an outline
+in view box units, and draws it as straight lines within 0.08 px of its curves, made anew at each step
+of 19 % in scale (`crates/paint-vello/src/lines.rs`): Vello's own curves are too coarse for icons, and it
+loses shapes with an almost straight cubic. Text and boxes go to Vello as before. What a commit takes is judged by the same
+parser (`crates/scene-input/src/validate/vector.rs`), and tree reads leave path data out
+(`crates/server/src/reads/path_data.rs`). `crates/server/src/vector` turns SVG markup into these props
+before a batch reaches storage: `input` takes `svg` out of the operations, `markup` reads the elements
+(`roxmltree`, behind limits of its own), `shapes` writes path data, and `paint` and `merge` decide on
+colors and entries. See [the contract](CONTRACT.md#vectors) and
+[Task 61](../tasks/61-vector-node.md).
 
 ## Viewer and render backends
 
@@ -80,6 +95,7 @@ compare the two backends rather than set a baseline.
 | Server start | ~102 ms | ~303 ms |
 | Board, cold (p50) | ~1 972 ms | ~2 501 ms |
 | Frame, warm (p50 / p95) | ~125 / 162 ms | ~132 / 151 ms |
+| Vectors (icons and shapes) | Drawn | Left out; the PNG says so with `VECTOR_NOT_DRAWN` |
 | Pixels match | What the FAgent viewer draws: the same layout → text → `paint-vello` path | What a Chromium browser draws (Canvas2D in headless Chromium) |
 
 **Two renderers, one design.** The backends differ the way two browser engines do (Firefox's

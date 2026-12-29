@@ -7,17 +7,20 @@
  * - `fillMode` defaults to `both`; `easing` applies per segment (the effect itself is linear).
  * - translateX/Y, scale and rotate map to the CSS `translate`, `scale` and `rotate`
  *   properties (one per validator channel), so two animations on one node never clobber.
- * - `fill` targets the paint element: `backgroundColor` on shapes, `color` on text; over a
- *   gradient resting fill it is skipped with a warning (the gradient image would hide it).
+ * - `fill` targets the paint element: `backgroundColor` on shapes, `color` on text, `fill` on
+ *   vectors (parts with their own fill keep it); over a gradient resting fill it is skipped
+ *   with a warning (the gradient image would hide it).
  */
 import { resolveColor, resolveNumber, type TokenTable } from "./tokens.ts";
 import type { AnimationDef, KeyframeDef, Trigger } from "./types.ts";
+import { hexColor } from "./vectorPaint.ts";
 
 /** Resting (scene, default state) values of the animated node. */
 export interface Rest {
   opacity: number;
   fill: string;
   text: boolean;
+  vector?: boolean;
   /** The resting fill is a gradient: it would paint over an animated solid fill. */
   gradient?: boolean;
 }
@@ -27,7 +30,7 @@ export interface BuiltAnimation {
   trigger: Trigger;
   /** Keyframes for the node element: opacity, translate, scale, rotate. */
   motion: Keyframe[];
-  /** Keyframes for the paint element: backgroundColor (shapes) or color (text). */
+  /** Keyframes for the paint element: backgroundColor (shapes), color (text) or fill (vectors). */
   paint: Keyframe[];
   timing: KeyframeEffectOptions;
 }
@@ -62,6 +65,9 @@ export function computeOffsets(authored: (number | undefined)[]): number[] {
 
 type Props = Record<string, string | number>;
 
+const fillProperty = (rest: Rest) =>
+  rest.text ? "color" : rest.vector ? "fill" : "backgroundColor";
+
 function restProps(rest: Rest): { motion: Props; paint: Props } {
   return {
     motion: {
@@ -70,7 +76,7 @@ function restProps(rest: Rest): { motion: Props; paint: Props } {
       scale: "1",
       rotate: "0deg",
     },
-    paint: { [rest.text ? "color" : "backgroundColor"]: rest.fill },
+    paint: { [fillProperty(rest)]: rest.fill },
   };
 }
 
@@ -106,7 +112,10 @@ function keyframeProps(
   if (frame.fill !== undefined) {
     const fill = resolveColor(table, frame.fill);
     if ("warning" in fill) warnings.push(`${at}.fill skipped: ${fill.warning}`);
-    else paint[rest.text ? "color" : "backgroundColor"] = fill.value;
+    // Unlike the other two properties, `fill` would take a `url()`.
+    else if (rest.vector && !hexColor(fill.value))
+      warnings.push(`${at}.fill skipped: unsupported color`);
+    else paint[fillProperty(rest)] = fill.value;
   }
   return { motion, paint };
 }

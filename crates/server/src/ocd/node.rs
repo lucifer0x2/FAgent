@@ -1,7 +1,7 @@
 //! One node line into `create_node`: its ID (written, or from `auto_id`), parent, props and
 //! the defaults written for it. Every `comp` above it in the source records it as a master
 //! descendant, so a later `use` of that comp can check its override targets; `@in` a node of
-//! this source goes on with the masters that node is in.
+//! this source goes on with the masters that node is in. An `icon` is a master without any.
 use super::auto_id::Siblings;
 use super::defaults::{self, Parent};
 use super::error::{Class, Result};
@@ -27,7 +27,7 @@ pub struct Open {
     pub parent: Option<Parent>,
     /// The `@in` line: its children name their own IDs, and it must have at least one.
     pub within: Option<super::lexer::Token>,
-    /// The masters this line adds a descendant to for each line under it: a `comp` itself, or
+    /// The masters this line adds a descendant to for each line under it: a master itself, or
     /// all those around the node an `@in` line names.
     pub masters: Vec<String>,
     /// A page line: frames directly under it are root frames.
@@ -35,7 +35,7 @@ pub struct Open {
 }
 
 /// What the compiler knows across lines: used IDs (with their line), descendants of each
-/// `comp`, and the IDs it generated (with their line).
+/// `comp` and `icon`, and the IDs it generated (with their line).
 #[derive(Default)]
 pub struct Batch {
     pub ids: HashMap<String, usize>,
@@ -89,7 +89,7 @@ impl Open {
 impl Batch {
     /// Registers `id`, created on `line` under `stack`; without one, the masters above miss a
     /// descendant this source does not name.
-    fn created(&mut self, id: Option<&str>, comp: bool, line: usize, stack: &[Open]) {
+    fn created(&mut self, id: Option<&str>, kind: Option<Kind>, line: usize, stack: &[Open]) {
         if self.forgotten {
             if let Some(id) = id {
                 self.ids.entry(id.to_owned()).or_insert(line);
@@ -109,7 +109,13 @@ impl Batch {
         }
         let Some(id) = id else { return };
         self.ids.entry(id.to_owned()).or_insert(line);
-        around.extend(comp.then(|| id.to_owned()));
+        if kind.is_some_and(Kind::master) {
+            around.push(id.to_owned());
+        }
+        if kind == Some(Kind::Icon) {
+            // No node goes into a vector, so all its descendants are known: none.
+            self.masters.entry(id.to_owned()).or_default();
+        }
         if !around.is_empty() {
             self.around.insert(id.to_owned(), around);
         }
@@ -265,8 +271,8 @@ pub fn create(
         }
         None => (None, None),
     };
-    let comp = node.kind == Kind::Comp;
-    batch.created(Some(&id), comp, head.line, stack);
+    let master = node.kind.master();
+    batch.created(Some(&id), Some(node.kind), head.line, stack);
     match node.kind {
         Kind::Text => {
             let (width, height) = text_size;
@@ -282,7 +288,7 @@ pub fn create(
                 }
             }
         }
-        Kind::Comp => {
+        Kind::Comp | Kind::Icon => {
             let name = written.component_name.unwrap_or_else(|| id.clone());
             props.entry("component").or_insert(json!({ "name": name }));
         }
@@ -302,7 +308,7 @@ pub fn create(
         // so no size defaults are written (as under `@in`).
         parent: (node.kind != Kind::Use).then(|| Parent::of(&props)),
         within: None,
-        masters: comp.then(|| id.clone()).into_iter().collect(),
+        masters: master.then(|| id.clone()).into_iter().collect(),
         page: node.kind == Kind::Page,
     });
     let mut op = json!({"op":"create_node","id":id,"kind":kind(node.kind),
@@ -334,8 +340,8 @@ pub fn without_text_sizes(node: &NodeStmt) -> impl Iterator<Item = &Part> {
 /// kind when its head could be read, else as a container nothing is known about.
 pub fn recover(node: Option<&NodeStmt>, line: usize, stack: &mut Vec<Open>, batch: &mut Batch) {
     let id = node.and_then(|node| value::id(node.id.as_ref()?).ok());
-    let comp = node.is_some_and(|node| node.kind == Kind::Comp) && id.is_some();
-    batch.created(id.as_deref(), comp, line, stack);
+    let kind = node.map(|node| node.kind);
+    batch.created(id.as_deref(), kind, line, stack);
     if let Some(parent) = stack.last_mut() {
         parent.children += 1;
     }
@@ -344,7 +350,8 @@ pub fn recover(node: Option<&NodeStmt>, line: usize, stack: &mut Vec<Open>, batc
         open.page = node.kind == Kind::Page;
     }
     if let Some(id) = id {
-        open.masters.extend(comp.then(|| id.clone()));
+        let master = kind.is_some_and(Kind::master);
+        open.masters.extend(master.then(|| id.clone()));
         open.anchor = id.clone();
         open.id = id;
     }
@@ -357,7 +364,7 @@ fn take_special(node: &NodeStmt) -> Result<(Option<Value>, Option<String>, Vec<P
     for part in &node.parts {
         match part {
             Part::Attr(key, raw) if key.text == "index" => index = Some(value::index(raw)?),
-            Part::Attr(key, raw) if key.text == "name" && node.kind == Kind::Comp => {
+            Part::Attr(key, raw) if key.text == "name" && node.kind.master() => {
                 match value::literal(raw)? {
                     Value::String(text) => name = Some(text),
                     _ => {
@@ -382,5 +389,6 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Text => "text",
         Kind::Image => "image",
         Kind::Use => "instance",
+        Kind::Vector | Kind::Icon => "vector",
     }
 }

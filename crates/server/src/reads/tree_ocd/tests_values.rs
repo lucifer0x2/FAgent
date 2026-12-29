@@ -161,6 +161,41 @@ impl Random {
         props
     }
 
+    /// A vector: path data or a list of entries, with paint on either and in a state.
+    pub fn vector_props(&mut self) -> Value {
+        const LENS: &str = "m21 21-4-4M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0";
+        let mut props = json!({ "path": LENS });
+        if self.one_in(2) {
+            let own = self.pick(&[json!("none"), json!({"width":3})]);
+            props["path"] = json!([{"d":"M4 4h16","fill":self.color(),"fillRule":"evenodd"},
+                {"d":LENS,"stroke":own,"opacity":{"tokenId":"half"}}]);
+            props["stroke"] = json!({ "color": self.color() });
+        }
+        for _ in 0..self.below(5) {
+            match self.below(8) {
+                0 => props["name"] = json!(self.text()),
+                1 => props["fill"] = self.color(),
+                2 => props["styleId"] = json!(self.pick(&["f1", "5x1"])),
+                3 => {
+                    props["stroke"] = self.pick(&[
+                        json!({"color":{"tokenId":"ink"},"width":2}),
+                        json!({"color":"#000","width":{"tokenId":"gap"},"cap":"butt","dash":[4,2]}),
+                    ])
+                }
+                4 => {
+                    props["states"] = self.pick(&[
+                        json!({"hover":{"stroke":{"color":{"tokenId":"a-ink"}}}}),
+                        json!({"hover":{"fill":"none","opacity":0.5},"focus":{"stroke":{"color":"#111","dash":[]}}}),
+                    ])
+                }
+                5 => props["viewBox"] = self.pick(&[json!([0, -960, 960, 960]), json!([120, 24])]),
+                6 => props["visible"] = json!(false),
+                _ => props["width"] = self.size(),
+            }
+        }
+        props
+    }
+
     /// `links` holds the frames a node may link to.
     pub fn box_props(&mut self, kind: &str, links: Option<&[String]>) -> Value {
         let mut props = json!({});

@@ -96,7 +96,7 @@ impl Encoder<'_> {
             "text" => self.extent(i).union(direct::room(n)),
             _ => self.extent(i),
         };
-        self.cut_near(p, near, layered, |e| e.own_extent(n))
+        self.cut_near(p, near, layered, |e| e.own_extent(i, n))
     }
 
     pub(super) fn cut_strokes<P: Painter>(&mut self, p: &mut P, i: usize) -> Held {
@@ -183,7 +183,7 @@ impl Encoder<'_> {
         reach.map_or(Rect::ZERO, |reach| reach.intersect(bounds))
     }
 
-    fn own_extent(&mut self, n: &SceneNode) -> Rect {
+    fn own_extent(&mut self, i: usize, n: &SceneNode) -> Rect {
         let bounds = geometry::rect(&n.bounds);
         let placeholder = image::placeholder_box(n).map_or(bounds, |p| bounds.union(p));
         let font = n.font_id.as_ref();
@@ -194,6 +194,7 @@ impl Encoder<'_> {
                 None => placeholder,
             },
             "image" => placeholder,
+            "vector" => self.prepared.vectors.ink(i).unwrap_or(Rect::ZERO),
             _ => bounds,
         }
     }

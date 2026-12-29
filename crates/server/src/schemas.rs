@@ -183,12 +183,13 @@ fn build() -> Vec<Tool> {
         }
         add(name, description, object(properties, &required));
     }
-    let kinds = json!({"enum":["page","frame","group","rectangle","text","image","instance"]});
+    let kinds =
+        json!({"enum":["page","frame","group","rectangle","text","image","instance","vector"]});
     add(
         "find_nodes",
         format!("Find nodes in one call by name, visible text, kind or ID; use get_outline for structure. Criteria are ANDed (kinds is OR within the list) and at least one is required. Matching is a case-insensitive substring, without accent folding or Unicode normalization; textContains only matches text nodes' props.text; parentId matches the direct children of that node, so parentId:<pageId> with kinds:[\"frame\"] lists a page's root frames. Scope is the project, or one nodeId or frameId subtree. Returns preorder matches with id, kind, name, parentId, depth and the ancestor path (up to 8 nearest, pathTruncated when cut; paths:shared: one ancestors map per page instead, linked by parentId), plus textPreview and the requested authored properties. instances:reference (default) skips virtual nodes inside instances (IDs with /) unless nodeId is on or inside the instance or ids/parentId names them; expand searches them. totalMatches and scannedNodes cover the whole scope in that mode, before paging: totalMatches 0 means nothing matched, not an error; skippedInstanceMatches (only when >0) counts what reference skipped: repeat with instances:expand to list it. Position (left/right) is not searchable: read bounds with get_design_context viewports or inspect_layout nodeIds. One revision, up to 200 matches and 64 KiB per page, nextCursor for more. {TEXT_ESCAPED}"),
         object(
-            json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"kinds":{"type":"array","minItems":1,"maxItems":7,"items":kinds},"nameContains":text(128),"textContains":text(256),"ids":{"type":"array","minItems":1,"maxItems":200,"items":node_id()},"parentId":node_id(),"paths":{"enum":["shared"]},"properties":{"type":"array","maxItems":20,"items":text(64)},"instances":{"enum":["reference","expand"]},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"revision":{"type":"integer","minimum":0}}),
+            json!({"projectId":id(),"nodeId":node_id(),"frameId":id(),"kinds":{"type":"array","minItems":1,"maxItems":8,"items":kinds},"nameContains":text(128),"textContains":text(256),"ids":{"type":"array","minItems":1,"maxItems":200,"items":node_id()},"parentId":node_id(),"paths":{"enum":["shared"]},"properties":{"type":"array","maxItems":20,"items":text(64)},"instances":{"enum":["reference","expand"]},"limit":count(200),"budget":{"type":"integer","minimum":1024,"maximum":65536},"cursor":text(1024),"revision":{"type":"integer","minimum":0}}),
             &["projectId"],
         ),
     );

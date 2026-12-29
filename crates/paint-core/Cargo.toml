@@ -8,6 +8,7 @@ description = "Backend-neutral scene-3 paint contract: wire scene, validation, s
 [dependencies]
 fagent-layout = { path = "../layout" }
 fagent-text = { path = "../text" }
+fagent-vector = { path = "../vector" }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # Only the original-CMYK ICC path: no rayon/OS codecs; deterministic scalar decode.
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }

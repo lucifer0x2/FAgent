@@ -10,6 +10,7 @@ import type { NodeMotion } from "./model";
 import type { SceneDom, NodeElements } from "./sceneDom";
 import type { TokenTable } from "./tokens";
 import type { LinkDef } from "./types";
+import { restingFill } from "./vectorPaint.ts";
 
 export interface MotionOptions {
   reducedMotion: boolean;
@@ -29,6 +30,8 @@ class Track {
     private built: BuiltAnimation,
     private elements: NodeElements,
     private reduced: boolean,
+    /** The keyframes of `elements.unfilled`. */
+    private unfilled: Keyframe[] = [],
   ) {}
 
   private ensure() {
@@ -40,8 +43,13 @@ class Track {
       );
     if (paint.length)
       this.animations.push(
-        this.elements.box.animate(paint, { ...timing, id: `${this.id}:fill` }),
+        this.elements.paint.animate(paint, { ...timing, id: `${this.id}:fill` }),
       );
+    if (this.unfilled.length)
+      for (const [k, path] of (this.elements.unfilled ?? []).entries())
+        this.animations.push(
+          path.animate(this.unfilled, { ...timing, id: `${this.id}:fill-${k}` }),
+        );
   }
 
   private settle() {
@@ -117,24 +125,26 @@ export function wireMotion(
     const declared = motion.get(node.id);
     const elements = dom.elements.get(node.id);
     if (!declared || !elements) continue;
+    const { fill } = node.vector ?? node;
     const rest = {
       opacity: node.opacity ?? 1,
-      fill: typeof node.fill === "string" ? node.fill : "transparent",
+      fill: node.vector
+        ? restingFill(node.vector)
+        : typeof fill === "string"
+          ? fill
+          : "transparent",
       text: node.kind === "text",
-      gradient: typeof node.fill === "object" && node.fill !== null,
+      vector: !!node.vector,
+      gradient: typeof fill === "object" && fill !== null,
+    };
+    const themed = {
+      ...table,
+      theme: node.effectiveTheme ?? scene.provenance.theme,
     };
     const clicks: Track[] = [];
     for (const def of declared.animations) {
       const id = `${node.id}:${def.name}`;
-      const result = buildAnimation(
-        def,
-        rest,
-        {
-          ...table,
-          theme: node.effectiveTheme ?? scene.provenance.theme,
-        },
-        id,
-      );
+      const result = buildAnimation(def, rest, themed, id);
       warnings.push(...result.warnings);
       if (!result.animation) continue;
       const trigger = result.animation.trigger;
@@ -160,6 +170,10 @@ export function wireMotion(
         result.animation,
         elements,
         options.reducedMotion,
+        elements.unfilled?.length
+          ? buildAnimation(def, { ...rest, fill: "transparent" }, themed, id)
+              .animation?.paint
+          : [],
       );
       tracks.push(track);
       if (trigger === "load") loads.push(track);

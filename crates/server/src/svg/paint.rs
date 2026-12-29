@@ -2,7 +2,7 @@
 use super::{
     geometry::shape,
     markup::{attr, num},
-    Node, Writer,
+    Bounds, Node, Writer,
 };
 use serde_json::Value;
 use std::fmt::Write;
@@ -12,17 +12,35 @@ impl Writer<'_> {
             out.push_str(&shape(node.bounds, node.radius, Some((solid, opacity))));
             return;
         }
-        let p = &node.fill;
+        let id = self.gradient(out, &node.fill, node.bounds, None);
+        out.push_str(&shape(
+            node.bounds,
+            node.radius,
+            Some((&format!("url(#{})", attr(&id)), opacity)),
+        ));
+    }
+
+    /// Writes gradient `p` over the box `b` and returns its ID. `units` is the transform from scene
+    /// px to the coordinates of what it fills, when they are others.
+    pub(super) fn gradient(
+        &mut self,
+        out: &mut String,
+        p: &Value,
+        b: Bounds,
+        units: Option<&str>,
+    ) -> String {
         self.clips += 1;
         let id = format!("oc-gradient-{}", self.clips);
-        let b = node.bounds;
         let linear = p["type"] == "linear";
         if linear {
             let angle = p["angle"].as_f64().unwrap_or(180.0).to_radians();
             let (dx, dy) = (angle.sin(), -angle.cos());
             let len = (b.width * dx).abs() + (b.height * dy).abs();
             let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
-            let _=write!(out,"<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" color-interpolation=\"sRGB\">",num(x-dx*len/2.0),num(y-dy*len/2.0),num(x+dx*len/2.0),num(y+dy*len/2.0));
+            let placed = units.map_or(String::new(), |units| {
+                format!(" gradientTransform=\"{units}\"")
+            });
+            let _=write!(out,"<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\"{placed} x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" color-interpolation=\"sRGB\">",num(x-dx*len/2.0),num(y-dy*len/2.0),num(x+dx*len/2.0),num(y+dy*len/2.0));
         } else {
             let cx = p["center"][0].as_f64().unwrap_or(0.5);
             let cy = p["center"][1].as_f64().unwrap_or(0.5);
@@ -36,7 +54,8 @@ impl Writer<'_> {
                     2.0_f64.sqrt() * (cy * b.height).abs().max((b.height - cy * b.height).abs()),
                 )
             };
-            let _=write!(out,"<defs><radialGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" cx=\"0\" cy=\"0\" r=\"{}\" gradientTransform=\"translate({} {}) scale({} 1)\" color-interpolation=\"sRGB\">",num(ry),num(b.x+cx*b.width),num(b.y+cy*b.height),num(rx/ry));
+            let placed = units.map_or(String::new(), |units| format!("{units} "));
+            let _=write!(out,"<defs><radialGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" cx=\"0\" cy=\"0\" r=\"{}\" gradientTransform=\"{placed}translate({} {}) scale({} 1)\" color-interpolation=\"sRGB\">",num(ry),num(b.x+cx*b.width),num(b.y+cy*b.height),num(rx/ry));
         }
         let stops: Vec<(f64, &str)> = p["stops"]
             .as_array()
@@ -50,11 +69,7 @@ impl Writer<'_> {
         } else {
             "</radialGradient></defs>"
         });
-        out.push_str(&shape(
-            node.bounds,
-            node.radius,
-            Some((&format!("url(#{})", attr(&id)), opacity)),
-        ));
+        id
     }
 }
 fn number(v: &Value) -> f64 {

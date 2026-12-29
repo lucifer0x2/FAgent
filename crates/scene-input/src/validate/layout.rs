@@ -178,7 +178,9 @@ impl Resolver<'_> {
                         number(v, 0., 100_000., key)?;
                     }
                 }
-                if v == "fill" && n.props.get("component").is_none() {
+                // A master frame may stand on a page, where nothing hugs it; an icon never does.
+                let master = n.kind == NodeKind::Frame && n.is_component_master();
+                if v == "fill" && !master {
                     if let Some(props) = self.ancestor(chain, 0, width)? {
                         let hugs =
                             props.get(key).is_none() || props.get(key).is_some_and(|v| v == "hug");

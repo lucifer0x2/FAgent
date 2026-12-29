@@ -87,6 +87,8 @@ async fn run(
             .call(json!({"op":"compute","input":work.input,"strict":false}))
             .await?;
         prepare(&mut computed, work);
+        let exported = work.export.as_ref().map(|spec| spec.node_id.as_str());
+        crate::vector_diagnostics::append(&mut computed["scene"], exported);
         let rendered = async {
             let mut painter = Painter::Chromium(worker_mut(config, worker)?);
             if let Some(spec) = &work.export {

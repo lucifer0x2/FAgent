@@ -1,0 +1,298 @@
+//! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
+//! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
+//! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
+use super::fill::solid;
+use super::stroke::{dash_or_solid, valid_dash};
+use super::{Gradient, Paint};
+use fagent_vector::{ViewBox, kurbo, limits};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A vector that nobody gave a paint is filled like text.
+const DEFAULT_FILL: &str = "#182230";
+/// A paint that is stated and draws nothing.
+const NONE: &str = "none";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FillRule {
+    #[default]
+    Nonzero,
+    Evenodd,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeCap {
+    Butt,
+    #[default]
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeJoin {
+    Miter,
+    #[default]
+    Round,
+    Bevel,
+}
+
+/// Centered on the path; `width` and `dash` are in view box units, the miter limit is 4.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorStroke {
+    pub color: String,
+    #[serde(default = "one")]
+    pub width: f32,
+    #[serde(default)]
+    pub cap: StrokeCap,
+    #[serde(default)]
+    pub join: StrokeJoin,
+    #[serde(
+        default,
+        deserialize_with = "dash_or_solid",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dash: Option<[f32; 2]>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// Some keys of a [`VectorStroke`], for merging over another one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VectorStrokePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cap: Option<StrokeCap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join: Option<StrokeJoin>,
+    /// `Some(None)`, which is `[]` or `null` in JSON, makes a dashed stroke solid.
+    #[serde(
+        deserialize_with = "stated_dash",
+        serialize_with = "dash_or_empty",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dash: Option<Option<[f32; 2]>>,
+}
+
+fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<[f32; 2]>>, D::Error> {
+    dash_or_solid(d).map(Some)
+}
+
+fn dash_or_empty<S: Serializer>(dash: &Option<Option<[f32; 2]>>, s: S) -> Result<S::Ok, S::Error> {
+    let dash = dash.as_ref().and_then(Option::as_ref);
+    dash.map_or(&[] as &[f32], <[f32; 2]>::as_slice)
+        .serialize(s)
+}
+
+impl VectorStrokePatch {
+    /// `under` with these keys, or a stroke of its own when it has a color. `None` paints nothing.
+    pub fn over(&self, under: Option<&VectorStroke>) -> Option<VectorStroke> {
+        let color = self.color.as_ref().or(under.map(|s| &s.color))?;
+        Some(VectorStroke {
+            color: color.clone(),
+            width: self.width.or(under.map(|s| s.width)).unwrap_or(1.0),
+            cap: self.cap.or(under.map(|s| s.cap)).unwrap_or_default(),
+            join: self.join.or(under.map(|s| s.join)).unwrap_or_default(),
+            dash: self.dash.unwrap_or(under.and_then(|s| s.dash)),
+        })
+    }
+}
+
+/// The `stroke` of an entry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PartStroke {
+    None(NoStroke),
+    Patch(VectorStrokePatch),
+}
+
+/// `"none"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoStroke {
+    None,
+}
+
+/// One entry of a path.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorPart {
+    /// SVG path data, as written.
+    pub d: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_rule: Option<FillRule>,
+    /// A solid color or `"none"`; the node's when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// Over the node's, key by key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<PartStroke>,
+    /// Multiplies the alpha of both paints. It makes no group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+}
+
+/// The authored `path`: path data, or entries painted in order, bottom first.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PathProp {
+    One(String),
+    Many(Vec<VectorPart>),
+}
+
+/// On scene nodes of kind `vector` and no others. The node's own `fill` is transparent and it has
+/// no stroke, shadow or radius: what fills boxes, as Canvas2D does, draws nothing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneVector {
+    /// `[x, y, width, height]`, shown whole and centered in the bounds.
+    pub view_box: [f32; 4],
+    /// Of all parts without their own. A gradient spans the bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Paint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VectorStroke>,
+    /// Bottom first.
+    pub parts: Vec<VectorPart>,
+}
+
+/// What fills a part.
+#[derive(Clone, Copy, Debug)]
+pub enum VectorFill<'a> {
+    Solid(&'a str),
+    /// Over the node's bounds.
+    Gradient(&'a Gradient),
+}
+
+/// A part with the paint it gets from its vector: the fill, then the stroke over it.
+#[derive(Clone, Debug)]
+pub struct PaintedPart<'a> {
+    pub d: &'a str,
+    pub fill_rule: FillRule,
+    pub fill: Option<VectorFill<'a>>,
+    pub stroke: Option<VectorStroke>,
+    /// Of both paints.
+    pub opacity: f32,
+}
+
+impl SceneVector {
+    /// The parts as they are painted, bottom first. A paint that a part leaves out is the
+    /// vector's, a stroke key by key. Where neither states any there is a fill like that of text;
+    /// `"none"` is a statement.
+    pub fn paints(&self) -> impl Iterator<Item = PaintedPart<'_>> {
+        self.parts.iter().map(|part| PaintedPart {
+            d: &part.d,
+            fill_rule: part.fill_rule.unwrap_or_default(),
+            fill: self.fill_of(part),
+            stroke: match &part.stroke {
+                None => self.stroke.clone(),
+                Some(PartStroke::None(_)) => None,
+                Some(PartStroke::Patch(patch)) => patch.over(self.stroke.as_ref()),
+            }
+            .filter(|stroke| stroke.width > 0.0),
+            opacity: part.opacity.unwrap_or(1.0),
+        })
+    }
+
+    fn fill_of<'a>(&'a self, part: &'a VectorPart) -> Option<VectorFill<'a>> {
+        let color = |color: &'a str| (color != NONE).then_some(VectorFill::Solid(color));
+        match (&part.fill, &self.fill) {
+            (Some(own), _) => color(own),
+            (None, Some(Paint::Solid(all))) => color(all),
+            (None, Some(Paint::Gradient(all))) => Some(VectorFill::Gradient(all)),
+            (None, None) if self.stroke.is_none() && part.stroke.is_none() => {
+                Some(VectorFill::Solid(DEFAULT_FILL))
+            }
+            (None, None) => None,
+        }
+    }
+
+    pub fn view(&self) -> Option<ViewBox> {
+        ViewBox::new(&self.view_box.map(f64::from))
+    }
+
+    /// What is wrong with it apart from the path data, whose limits are those of
+    /// [`fagent_vector::scan_node`].
+    pub fn check(&self) -> Result<(), &'static str> {
+        const FILL: &str = "Invalid vector fill";
+        const STROKE: &str = "Invalid vector stroke";
+        if self.view().is_none() {
+            return Err(ViewBox::RULE);
+        }
+        let named = |color: &str| solid(color) || color == "transparent" || color == NONE;
+        let good = match &self.fill {
+            None => true,
+            Some(Paint::Solid(color)) => named(color),
+            Some(gradient) => gradient.check(false).is_ok(),
+        };
+        if !good {
+            return Err(FILL);
+        }
+        let stroke = |color: Option<&String>, width: Option<f32>, dash: Option<[f32; 2]>| {
+            color.is_none_or(|color| solid(color))
+                && width.is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
+                && dash.is_none_or(valid_dash)
+        };
+        if let Some(all) = &self.stroke
+            && !stroke(Some(&all.color), Some(all.width), all.dash)
+        {
+            return Err(STROKE);
+        }
+        for part in &self.parts {
+            if part.fill.as_deref().is_some_and(|color| !named(color)) {
+                return Err(FILL);
+            }
+            if let Some(PartStroke::Patch(patch)) = &part.stroke
+                && !stroke(patch.color.as_ref(), patch.width, patch.dash.flatten())
+            {
+                return Err(STROKE);
+            }
+            if part.opacity.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+                return Err("Invalid opacity of a vector's part");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// View box units, as far as coordinates may be.
+const MAX_WIDTH: f32 = limits::MAX_COORDINATE as f32;
+
+impl From<StrokeCap> for kurbo::Cap {
+    fn from(cap: StrokeCap) -> Self {
+        match cap {
+            StrokeCap::Butt => Self::Butt,
+            StrokeCap::Round => Self::Round,
+            StrokeCap::Square => Self::Square,
+        }
+    }
+}
+
+impl From<StrokeJoin> for kurbo::Join {
+    fn from(join: StrokeJoin) -> Self {
+        match join {
+            StrokeJoin::Miter => Self::Miter,
+            StrokeJoin::Round => Self::Round,
+            StrokeJoin::Bevel => Self::Bevel,
+        }
+    }
+}
+
+impl From<&VectorStroke> for fagent_vector::StrokeStyle {
+    fn from(stroke: &VectorStroke) -> Self {
+        Self {
+            width: stroke.width.into(),
+            cap: stroke.cap.into(),
+            join: stroke.join.into(),
+            dash: stroke.dash.map(|dash| dash.map(f64::from)),
+        }
+    }
+}

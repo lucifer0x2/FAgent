@@ -281,3 +281,37 @@ test("Canvas2D ignores extraStrokes: the same calls as with stroke alone", () =>
   assert.ok(plain.length > 0);
   assert.deepEqual(draw(extra), plain);
 });
+
+// Task 61: Canvas2D leaves vectors out. Its box painters read `fill`, which stays transparent.
+test("a vector issues no drawing call, alone or inside a translucent group", () => {
+  const vector = (id, extra) => node(id, 10, {
+    kind: "vector", fill: "transparent",
+    vector: {
+      viewBox: [0, 0, 24, 24], fill: "#f00",
+      stroke: { color: "#00f", width: 2, cap: "round", join: "round" },
+      parts: [{ d: "M4 4h16v16H4z" }, { d: "M8 8h8", stroke: { width: 4 } }],
+    },
+    ...extra,
+  });
+  const calls = (nodes) => {
+    const log = [];
+    const ctx = new Proxy(context(), {
+      get(target, key) {
+        const value = target[key] ?? (() => {});
+        return typeof value === "function"
+          ? (...args) => { log.push([key, args]); return value.apply(target, args); }
+          : value;
+      },
+      set(target, key, value) { log.push([key, value]); target[key] = value; return true; },
+    });
+    const stats = paintScene(ctx, { nodes }, resources());
+    return { log, stats };
+  };
+  assert.deepEqual(calls([vector("icon"), vector("faded", { opacity: 0.5 })]), calls([]));
+  // One box and two vectors in a group at 50 %: still a single paint, so no layer either.
+  const group = [node("group", 10, { opacity: 0.5 })];
+  const icons = [vector("a", { parentId: "group" }), vector("b", { parentId: "group" })];
+  assert.deepEqual(calls([...group, ...icons]), calls([...group, node("empty", 10, {
+    parentId: "group", fill: "transparent",
+  })]));
+});

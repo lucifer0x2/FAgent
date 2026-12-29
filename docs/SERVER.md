@@ -408,6 +408,94 @@ imported before JPEG and WebP sizes were recorded keep `null` in storage and rea
 from their binary in `list_assets`, snapshots and asset reads (no migration); old bundles with
 those `null` sizes still import.
 
+### SVG markup and files as vectors
+
+`create_node` of kind `vector` takes `svg` among its `props` (`svg=` in OCD, on `icon` too; Task 61).
+A value that begins with `<`, after white space, is SVG markup; anything else names a file in the
+project's inbox:
+
+```ocd
+icon#search stroke=$ink svg=search.svg
+icon#play svg="<svg viewBox='0 0 24 24'><path d='M8 5v14l11-7z'/></svg>"
+```
+
+Once the OCD and JSON operations of a batch are together, the server replaces `svg` with the props it
+converts to: `path`, `viewBox`, `fillRule`, paint, size and opacity. This holds for a commit, a
+`dryRun`, a batch with `pageIds` and a batch file alike. Storage, history, reads and errors have
+neither `svg` nor the markup.
+
+- **Files** follow the rules of batch files, with the same codes: a regular file, inbox-relative or
+  absolute inside the inbox, else `PATH_REJECTED` (traversal, symlinks) or `FILE_NOT_FOUND`;
+  `STAGING_UNSUPPORTED` without an inbox root. They are UTF-8 (a leading BOM is ignored), and one that
+  several nodes name is read once.
+- **Limits:** 64 KiB, 1,024 elements, 32 levels, 64 attributes per element and 32 namespace
+  declarations for each SVG; 2 MiB of markup for each batch, every use of a file counted. The result
+  has the limits of [any vector](CONTRACT.md#vectors).
+- **Errors** have the field `props.svg`, `nodeId`, `opIndex` and, in OCD, `line` and `column` of the
+  statement. The message names the element and its line in the SVG. Several wrong icons are told
+  together (`otherErrors`). `svg` on another kind fails, and so does `update_node` (`@set x svg=`):
+  set `path`, or delete the node and create it again.
+- **Beside `svg`** the props of a vector stay as written, `component` included, but for the paint (see
+  "Color"). `path`, `viewBox` and `fillRule` come from the SVG and are refused.
+- **Size:** `width` and `height` of the `<svg>`, as plain numbers or `px`, become those of the node when
+  they differ from its view box and the line gives neither. So a file of Material Symbols, which draws
+  on 960×960, comes in at 24×24.
+- **Color:** when all visible paint is one color, or none is given, the icon takes the color of the
+  line, whether that says `fill` or `stroke`; a stroke keeps the width, cap and join of the file. Without
+  one on the line it keeps the literal of the file, else it is stored as `#182230`. A picture in several
+  colors keeps them, and what the file gives no color is black in it. A `fill` in `animations` is refused
+  for a file that only strokes, unless the line gives a fill and a stroke color: a stroke color cannot be
+  animated, so give a state a `stroke` or animate `opacity`.
+- **Opacity:** one `opacity` around everything becomes the node's, unless the line has its own. On a
+  part of the picture it becomes a factor of the paint there; it is refused where shapes inside meet,
+  judged by their boxes, or have a fill and a stroke, because they would show through each other.
+
+**Result.** The batch result has `svg:{"stroke":[…],"fill":[…]}`: the IDs of the created icons by the
+key that recolors them, on the node and on instances. An icon that fills and strokes is in both lists,
+one with several colors in neither. The first 20 icons are listed; when there are more, `count` has
+their number. Without any, `svg` is absent. The other key does not recolor: `fill` on an outline icon
+fills what its lines enclose, and `stroke` on a solid one adds an outline one view box unit wide.
+
+**Replay.** The idempotency hash covers the converted operations. The same key with the same file, or
+with one that converts to the same props, replays; with another drawing it is
+`IDEMPOTENCY_KEY_REUSED`. `svg` in the result is made from the request, as `autoIds` is, so a replay
+lists the same. When the file is gone, a replay fails with `FILE_NOT_FOUND`.
+
+**Refused,** with the element and its line, because the vector would be another picture:
+
+- every element but `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`,
+  `title`, `desc`, `metadata`, `clipPath` and a `defs` with nothing else in it: `use`, `style`, `image`,
+  `text`, gradients, `mask`, `filter`, a nested `svg`, HTML;
+- `style`, `script` and animations also inside what is left out, because they act on the whole file;
+- a `clip-path` that cuts something off, is no plain rectangle or is on the `<svg>` (see below);
+- any other `url(…)`, `mask`, `filter`, `marker-*`, `mix-blend-mode`, a background of the `<svg>`; in
+  `style` also with `-webkit-` before the name;
+- lengths in `%` or with a unit other than `px` (those of the `<svg>` itself are left out instead), a
+  `transform` on the `<svg>`, a `transform-origin` other than `0 0`, a `transform-box` other than
+  `view-box` where something is transformed;
+- a `preserveAspectRatio` other than `xMidYMid meet` when `width` and `height` have another ratio than
+  the `viewBox`: a vector is drawn whole and centered;
+- `requiredExtensions` and `systemLanguage`, which show an element only to some;
+- on a stroke: an uneven scale, more than two dash lengths or one over 10,000 units of the view box, and
+  `stroke-dashoffset`, `pathLength`, `vector-effect`, `paint-order` or a miter limit other than 4 where it
+  would show;
+- a `<!DOCTYPE>` with declarations of its own (`[…]`), for something else than `svg`, or a second one; an
+  XML stylesheet.
+
+Comments, classes, event attributes and shapes that paint nothing are left out without an error. So is
+what drawing programs add around a picture without changing it:
+
+- **A clip that cuts nothing off,** as Figma puts one around everything. All ink inside the element,
+  strokes with their width included, has to lie in the clip, give or take a thousandth of the longest
+  side of the view box. A clip the size of the view box is not enough by itself: a vector also paints
+  what lies outside of that. The `clipPath` has one child, a `rect` without radii or a `path` or
+  `polygon` that is a rectangle; transforms are followed, turned ones too. A `clipPath` that nothing names
+  can hold anything.
+- **Elements and attributes of other namespaces,** with everything inside, as Inkscape, Sketch and
+  Illustrator write them.
+- **A plain `<!DOCTYPE svg …>`** before the `<svg>`, with or without `PUBLIC` or `SYSTEM`. What it names is
+  never loaded.
+
 ### Asset sources, sizes and URL import
 
 `import_asset` takes exactly one source: an inbox `path` (preferred), inline `base64`, a
@@ -586,9 +674,10 @@ A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
 
 - Settings come from the call's `settings` (applied to every node), else the node's `exportSettings` prop, else one PNG at 1x. A PNG setting is `{format?:"png", scale?:0.01–4 | width?:1–16384 | height?:1–16384, suffix?}`, at most one of the three sizes. A target width/height derives the scale from the node bounds; outside 0.01–4 the item fails with `EXPORT_SCALE_RANGE`. The file name is the node `name` (else its ID, with `/ \ : * ? " < > |` and control characters replaced by `_`, cut to 100 bytes) + suffix + `.png`; the suffix defaults to `@<scale>x` when scale is not 1, else empty. An invalid `settings` argument fails the whole call with `VALIDATION_FAILED` and `field` such as `settings[1].scale`, by the same rules as the prop (`skill://fagent/props.md`).
 - `exportSettings` is a node prop (every kind except page): an array of 0–8 settings. `[]` clears it (or `update_node` `merge:true` with `null` removes the key). Two settings yielding the same file name, unknown keys (`constraint` → use scale/width/height, `type` → `format`) and formats other than `png` and `svg` are rejected with `field` `exportSettings[i]…`.
-- SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
+- SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. Box `shadow` layers are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). A `vector` keeps its path data, placed by a `<g transform>`; exported alone it is one `<svg>` with the icon's own `viewBox`. Its strokes are drawn. `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
 - The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
 - `preview` (256–2048, MCP only; the HTTP route rejects it) also returns one PNG as image content in the same result: the ready nodes come back as one image in the same call, so download files only when you need them. It shows the nodes that are ready when the call returns, side by side in request order with their tops aligned and a gap of `preview`/64 pixels; its longest edge is at most `preview`. The structured result gains `preview: {width, height, scale, nodeIds, warnings}` (see "Warnings of a preview"): `scale` is preview pixels per design pixel, one for all nodes, and `nodeIds` names them left to right. The scale never passes the largest PNG of any shown node, so nothing is upscaled: with 1x exports a preview is at most 1x. Each node is drawn from its smallest PNG that is large enough, area-averaged with alpha-weighted color. The gaps and everything transparent, such as a frame without a fill or the outside of a rounded corner, are mid gray (`#808080`): some clients show transparency as white, where the edge of a white screen disappears. The gray is no part of the design, and the exported files keep their transparency. Pending and failed nodes are left out, as are nodes with only SVG files and nodes whose files were already evicted; with none left there is no image and no `preview` field. The PNG is at most 2 MiB (about 2.8 MB as base64): a larger one is reduced to 3/4 of its size, again until it fits, and `width`, `height` and `scale` describe what was sent. The image is drawn from the export files on every call, so a repeated call previews the same without a new job, and never appears in `structuredContent`. If drawing it fails, or its turn does not come within 10 seconds of the exports being done (`PREVIEW_UNAVAILABLE`), the exports are returned as usual with `preview: {error}` and no image. One preview is drawn at a time, from one file at a time read row by row, and a call that waits for its turn holds no image, so memory grows neither with the exports nor with the callers: a 2048×2048 preview of a 64,000,000-pixel PNG adds 17 MiB of heap at its peak, 29 MiB when the size limit reduces it, four such calls at once 35 MiB, and 16 replays at once of a batch that changed eight noisy screens (about 70 MiB of PNG) 10 MiB (`cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture`).
+- A PNG of the `chromium` backend has no vectors. Its file then carries `diagnostics:["VECTOR_NOT_DRAWN node=<first id> 12 vector nodes are missing from this PNG: …"]`, and so do the `diagnostics` of `render_frame`: start the server with `RENDER_BACKEND=vello`, or export SVG.
 - Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head; exports serve the latest revision only), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a `render_frame` PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up); so does an `export_nodes` PNG on `chromium`, while one on `vello` holds up to 64,000,000 (below). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - Exports above 16 Mpx ([Task 57](../tasks/57-large-frame-renders.md)): on `vello`, an `export_nodes` PNG may hold 64,000,000 device pixels (any frame that lays out exports at 2x), width at most 65,535. Up to 16,000,000 pixels it is one pass with unchanged bytes; above, it is drawn in full-width row bands of about 4 Mpx (a band grows, up to 16 Mpx, to hold every blurred shadow reaching its rows whole) and streamed into one PNG, so memory stays near one band instead of the whole image. The encoder stops at the bytes left in the job's 48 MiB and fails with the same `PIXEL_BUDGET` message; a band, overlaps included, never passes 16,000,000 px and all bands together draw at most 4× the image, so a very wide target with a very large shadow blur fails `PIXEL_BUDGET` ("A shadow blur this wide…") instead. `render_frame`, `get_design_context` viewports, the layout's CSS-pixel budget and `chromium` keep 16,000,000 in one pass with both sides at most 65,535 device px. A side over its limit (65,535; for a `vello` export only the width) fails at paint with `PIXEL_BUDGET`, `maxSide` and a `maxScale` within it. Render a larger frame with `export_nodes` on its root frame.
@@ -652,8 +741,10 @@ is unchanged. The picture never touches the commit, which is done before it is s
   {"code":"MISSING_GLYPH","severity":"warning","nodeId":"icon","message":"font=body: cmap has no mapping for U+E40D; …"}]}
 ```
 
-- Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, and a
-  glyph or ellipsis the font or measurer lacks. Info items (small ink overhang, an authored
+- Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, a
+  glyph or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
+  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), and the vectors that a `chromium` server
+  leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them). Info items (small ink overhang, an authored
   `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
 - Only nodes in the picture count: the shown nodes and their descendants, without
   `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
@@ -663,9 +754,9 @@ is unchanged. The picture never touches the commit, which is done before it is s
   a warning, and it is cut at its own edges, so text that sticks out of it is one, clip or not.
   `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
   picture of a batch, about which `inspect_layout` has nothing to say.
-- `items` holds at most 5, taking turns between the shown nodes; `total` counts all of them.
-  `atLeast: true` is added when the scene had already cut its list of 20 glyph items, so there
-  may be more.
+- `items` holds at most 5, taking turns between the shown nodes, with a `VECTOR_NOT_DRAWN` always
+  among them; `total` counts all of them. `atLeast: true` is added when the scene had already cut
+  its list of 20 glyph items, so there may be more.
 - `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
   first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
 - `total: 0` means checked and none found. `notChecked` names shown nodes whose job record was
@@ -1036,7 +1127,7 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 
 | Fact | In the OCD form |
 | --- | --- |
-| `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
+| `id`, `kind`, `parentId` | `kind#id` on every node, `comp` for a component frame, `icon` for a component vector, `use#id <componentId>` for an instance; the parent by indentation or `@in <parentId>`. |
 | `sortKey` | The order of siblings, except that a master comes before what uses it: a line that is not last among the siblings above it has `index=<its place among them>`, which the compiler takes too. The order of the pages is not said; `get_outline` has it, and the raw key, which is no input of any tool. |
 | `props` | Shorthands of `skill://fagent/ocd.md` where they say the whole value, else `key={json}`, else one `props={json}`. Numbers print as integers when they are whole. |
 | Unset text size | `w=null`, `h=null` where the compiler would write a default (such a line compiles to no size). |
@@ -1045,11 +1136,12 @@ result with the node. Where each fact of the object form (`compact:true`) goes:
 | Token `resolvedValue` | The literal on the line. When that is not the value (an alias, or a read under another theme): `// =<value>`, plus `<theme>=<value>` for each other theme in force in the read where it differs. |
 | Style `resolvedValue` | The style's line with its tokens' values. |
 | `effectiveTheme` | The nearest `theme=` above, else the read's `theme`; `// theme=<name>` where that rule gives another one (a parent outside the page or scope, a slot's master). |
-| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. `null` there means unset. Two are left to the reader: a node with `visible=false` and no `responsive=` on its line resolves to opacity 0, and `family=` with weight (400) and style (normal) names an item of `fonts`. Where a `properties` filter hides what decides them, the comment has the value. |
+| `resolvedProps` | The line with its style under it and references replaced. `// resolved={json}` holds every key where storage's resolver says anything else, such as the face a `weight=` selects over a style's `font=`. `null` there means unset. Three are left to the reader: a state's `stroke` on a vector changes the resting one key by key, a node with `visible=false` and no `responsive=` on its line resolves to opacity 0, and `family=` with weight (400) and style (normal) names an item of `fonts`. Where a `properties` filter hides what decides them, the comment has the value. |
+| `pathBytes`, `pathParts` of a vector | `// path=<bytes>B`, with `/<entries>` for a list. The line has no `path=`, so it cannot create a node by mistake: the error says how to copy it. With `path` in `properties` the line has it whole and the comment is gone. |
 | `resolvedStates` | `// resolvedStates={json}` with `statesMode: "resolved"`. |
 | `computedBounds` | `// bounds=x,y,width,height[,hidden]` per viewport, joined with `;`, once when all are equal, `null` for a viewport that is not ready; absent while none is. `computed.boundsFormat` says so. |
 | Virtual children of an instance (`computed.children`) | Comment lines under the instance: `// <virtual ID> bounds=… lines=[per viewport]`, by the same rule. |
-| `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp`; the instance's line. |
+| `childCount`, `componentId`, `overrides` of an instance | The nodes of its `comp` or `icon`; the instance's line. |
 | `omittedChildren` | `// omittedChildren=<n>`. |
 | `components` | Each needed master once, complete whatever `depth` and `properties` ask, before what uses it, else in project order. One that the read lists in the frame, or that is inside another master, is defined there. |
 | `textEscaped` | Private-use, format and unassigned characters are always written as `\uXXXX`. |
@@ -1073,15 +1165,16 @@ the pages are joined.
 
 `get_outline` takes `nodeFormat: "ocd"` too: `source` instead of `nodes`, with only the name,
 the keys of `properties`, and an instance's component and overrides on each line. Its comments
-are `childCount` and `omittedChildren`; `sortKey` is the order of the lines, and a component
-frame is a `frame` unless `properties` has `component`. Pages work as above.
+are `childCount`, `omittedChildren` and the size of path data; `sortKey` is the order of the
+lines, and a component is a `frame` or `vector` unless `properties` has `component`. Pages work as above.
 
 The source is data, not a script to run, but the pages joined as they are, `@in` lines
 included, compile: in an empty project with the same fonts and assets they create the same
 nodes, tokens and styles in the same order, when the read has no `depth`, `properties` or
-expanded instances and nothing in the arrays instead of a line, the frame and its masters sit
-on pages, no `use` has to stand before its master (a master placed after its use in the frame,
-or one that needs a master inside the frame or inside another one), and its links stay inside.
+expanded instances and nothing in the arrays instead of a line, it has no vector (its path data is
+left out; `path` in `properties` gives it), the frame and its masters sit on pages, no `use` has
+to stand before its master (a master placed after its use in the frame, or one that needs a
+master inside the frame or inside another one), and its links stay inside.
 Notes are not part of it. A page compiles alone too, but it goes on where the one before
 ended: it names tokens, parents and masters of earlier pages. A batch takes 500 operations,
 while without `limit` only the bytes end a page: to write a frame of more than about 450
@@ -1178,7 +1271,7 @@ reads: outline, subtree and context keep their schemas and responses.
 | --- | --- |
 | `projectId` | Required. |
 | `nodeId` / `frameId` | Optional, mutually exclusive scope root (default: whole project). `frameId` must be a frame. |
-| `kinds` | 1–7 of `page`, `frame`, `group`, `rectangle`, `text`, `image`, `instance`; OR within the list. |
+| `kinds` | 1–8 of `page`, `frame`, `group`, `rectangle`, `text`, `image`, `instance`, `vector`; OR within the list. |
 | `nameContains` | 1–128 characters, against `props.name`; nodes without a string name never match. |
 | `textContains` | 1–256 characters, against `props.text` of text nodes only. |
 | `ids` | 1–200 exact node IDs, for batch reads by ID. |

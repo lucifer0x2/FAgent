@@ -165,6 +165,14 @@ pub fn read(pages: &[Value]) -> Read {
                     value[count] = scalar(text);
                 }
             }
+            if let Some(size) = facts.get("path") {
+                assert!(kind == "vector" && value["props"].get("path").is_none());
+                let (bytes, parts) = size.split_once('B').unwrap();
+                value["pathBytes"] = scalar(bytes);
+                if let Some(parts) = parts.strip_prefix('/') {
+                    value["pathParts"] = scalar(parts);
+                }
+            }
             if let Some(states) = facts.get("resolvedStates") {
                 value["resolvedStates"] = scalar(states);
             }
@@ -175,8 +183,9 @@ pub fn read(pages: &[Value]) -> Read {
                 };
             }
             let known: &[&str] = match outline {
-                true => &["omittedChildren", "childCount"],
+                true => &["omittedChildren", "childCount", "path"],
                 false => &[
+                    "path",
                     "theme",
                     "omittedChildren",
                     "resolvedStates",
@@ -229,9 +238,12 @@ pub fn all(pages: &[Value], field: &str) -> Vec<Value> {
 fn node(statement: &str) -> (String, String, Value, Option<usize>) {
     let (head, rest) = statement.split_once(' ').unwrap_or((statement, ""));
     let (word, id) = head.split_once('#').unwrap();
+    // A component takes its name from its ID. The path of a virtual node, which is none, may be
+    // longer than any ID.
+    let own = if id.contains('/') { "x" } else { id };
     let source = match word {
-        "page" => format!("page#x {rest}"),
-        _ => format!("@in x\n  {word}#x {rest}"),
+        "page" => format!("page#{own} {rest}"),
+        _ => format!("@in -above-\n  {word}#{own} {rest}"),
     };
     let op = compile(&source)
         .unwrap_or_else(|e| panic!("{statement}\n{e:?}"))
@@ -343,6 +355,20 @@ impl Read {
         props.remove("styleId");
         for value in props.values_mut() {
             *value = self.literal(value, theme);
+        }
+        // On a vector a state's stroke changes the resting one key by key.
+        if let (true, Some(Value::Object(resting))) =
+            (node["kind"] == "vector", props.get("stroke"))
+        {
+            let resting = resting.clone();
+            let states = props.get_mut("states").and_then(Value::as_object_mut);
+            for state in states.into_iter().flat_map(|s| s.values_mut()) {
+                if let Some(Value::Object(own)) = state.get("stroke") {
+                    let mut whole = resting.clone();
+                    whole.extend(own.clone());
+                    state["stroke"] = Value::Object(whole);
+                }
+            }
         }
         if props.get("visible") == Some(&json!(false)) && !props.contains_key("responsive") {
             props.insert("opacity".into(), json!(0));

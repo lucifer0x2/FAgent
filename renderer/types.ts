@@ -83,6 +83,12 @@ export interface SceneNode {
   extraStrokes?: SceneStroke[];
   /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
   hidden?: boolean;
+  /**
+   * Present on nodes of kind `vector`, whose own `fill` is "transparent" and which have no
+   * stroke, shadow or radius. Drawn by the Vello engine, SVG export and the HTML preview;
+   * Canvas2D draws nothing.
+   */
+  vector?: SceneVector;
 }
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }
@@ -94,6 +100,35 @@ export interface SceneStroke {
   width: [number, number, number, number];
   align: "inside" | "center" | "outside";
   /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
+  dash?: [number, number];
+}
+/** Outlines in the units of `viewBox`, drawn whole and centered in the node's bounds. */
+export interface SceneVector {
+  viewBox: Quad;
+  /** Of every part without its own; "none" paints nothing, a gradient spans the bounds. */
+  fill?: Paint;
+  stroke?: VectorStroke;
+  /** Bottom first. Without any fill or stroke a part is filled like text (`#182230`). */
+  parts: VectorPart[];
+}
+export interface VectorPart {
+  /** SVG path data. */
+  d: string;
+  fillRule?: "nonzero" | "evenodd";
+  /** A solid color, or "none". */
+  fill?: string;
+  /** Merged key by key over the vector's stroke, or "none". */
+  stroke?: "none" | Partial<VectorStroke>;
+  /** Multiplies the alpha of this part's paints; not a group. */
+  opacity?: number;
+}
+/** Centered on the path; the miter limit is 4. `width` and `dash` count in view box units. */
+export interface VectorStroke {
+  color: string;
+  width: number;
+  cap: "butt" | "round" | "square";
+  join: "miter" | "round" | "bevel";
+  /** [on, off] */
   dash?: [number, number];
 }
 export interface Provenance {

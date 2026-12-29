@@ -24,6 +24,10 @@ struct Mix {
     /// Overrides, animations with triggers, deep chains, dimension tokens with themes,
     /// theme-scoped instances and master edits (`random_cases`).
     cases: bool,
+    /// Vectors and what they refer to (`random_vectors`).
+    vectors: bool,
+    /// Vectors that are components, and their instances (`random_icons`).
+    icons: bool,
 }
 
 fn gen<'a>(rng: &'a mut Rng, mix: Mix) -> Gen<'a> {
@@ -33,6 +37,8 @@ fn gen<'a>(rng: &'a mut Rng, mix: Mix) -> Gen<'a> {
         extended: mix.extended,
         invalid: mix.invalid,
         cases: mix.cases,
+        vectors: mix.vectors,
+        icons: mix.icons,
     }
 }
 
@@ -119,6 +125,58 @@ fn random_case_batches_match_candidate() {
         tally.slotted
     );
     eprintln!("rounds ending with slot content: {}", tally.slotted);
+}
+
+/// Vectors (Task 61) among the other operations: both engines take and refuse the same ones.
+#[test]
+fn random_vector_batches_match_candidate() {
+    let mix = Mix {
+        extended: true,
+        cases: true,
+        vectors: true,
+        ..Mix::default()
+    };
+    let tally = state_run(301..=312, mix);
+    assert!(tally.accepted > 600);
+    let kinds: Vec<&String> = tally.rejected.keys().collect();
+    for field in [
+        "props.path",
+        "props.stroke",
+        "props.states",
+        "props.viewBox",
+    ] {
+        assert!(kinds.iter().any(|k| k.contains(field)), "none on {field}");
+    }
+}
+
+/// Icons that are components of their own (Task 61, AC 5 of phase 3): both engines agree on where
+/// their instances stand, what they take, and what still uses a deleted icon.
+#[test]
+fn random_icon_batches_match_candidate() {
+    let mix = Mix {
+        extended: true,
+        cases: true,
+        vectors: true,
+        icons: true,
+        ..Mix::default()
+    };
+    let tally = state_run(401..=412, mix);
+    assert!(tally.accepted > 600);
+    let kinds: Vec<&String> = tally.rejected.keys().collect();
+    for kind in [
+        "op VALIDATION_FAILED Some(\"props.layout\")",
+        "op VALIDATION_FAILED Some(\"props.shadow\")",
+        "op VALIDATION_FAILED Some(\"parentId\")",
+        "end VALIDATION_FAILED Some(\"parentId\")",
+        "end VALIDATION_FAILED Some(\"props.componentId\")",
+        "op COMPONENT_IN_USE None",
+        "end INSTANCE_CYCLE None",
+    ] {
+        assert!(
+            kinds.contains(&&kind.to_owned()),
+            "none of {kind}: {kinds:?}"
+        );
+    }
 }
 
 /// `HotProject::begin` against the reference for `seeds`.
@@ -219,9 +277,36 @@ fn begin_property_errors_match_candidate() {
 fn begin_cases_match_candidate() {
     let mix = Mix {
         extended: true,
-        invalid: false,
         cases: true,
+        ..Mix::default()
     };
     let (totals, _) = begin_run(201..=224, mix);
     assert!(totals.accepted > 1500 && totals.rejected.len() >= 50);
+}
+
+/// The same with vectors, whose entries, states and overrides name tokens and styles.
+#[test]
+fn begin_vectors_match_candidate() {
+    let mix = Mix {
+        extended: true,
+        cases: true,
+        vectors: true,
+        ..Mix::default()
+    };
+    let (totals, _) = begin_run(301..=316, mix);
+    assert!(totals.accepted > 800 && totals.rejected.len() >= 50);
+}
+
+/// The same with icons that are components.
+#[test]
+fn begin_icons_match_candidate() {
+    let mix = Mix {
+        extended: true,
+        cases: true,
+        vectors: true,
+        icons: true,
+        ..Mix::default()
+    };
+    let (totals, _) = begin_run(401..=416, mix);
+    assert!(totals.accepted > 800 && totals.rejected.len() >= 50);
 }

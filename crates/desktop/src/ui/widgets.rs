@@ -1,6 +1,10 @@
 //! The controls the design repeats, painted at exact rectangles. Every control that reacts goes
 //! through [`hit`], which gives it an accessible name, keyboard focus and a hand cursor.
-use super::{fonts, hand, icons::Icon, theme};
+use super::{
+    fonts,
+    icons::{Icon, Source},
+    outlines, theme,
+};
 use crate::platform;
 use egui::{
     epaint::{text::VariationCoords, RectShape},
@@ -96,8 +100,9 @@ pub fn width(painter: &Painter, text: &str, style: &Type) -> f32 {
 pub fn icon(painter: &Painter, center: Pos2, icon: Icon, size: f32, color: Color32) {
     // Whole sizes keep the glyph in the middle of its line.
     let size = (size * icon.share()).round();
-    let Some(glyph) = icon.glyph() else {
-        return hand::show(painter, center, size, color);
+    let glyph = match icon.source() {
+        Source::Glyph(glyph) => glyph,
+        Source::Outline(outline) => return outlines::show(painter, outline, center, size, color),
     };
     let galley = painter.layout_no_wrap(glyph.into(), fonts::icons(size), color);
     painter.galley(center - galley.size() / 2.0, galley, color);

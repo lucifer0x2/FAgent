@@ -120,7 +120,7 @@ fn validate_entry(v: &Value) -> Result<()> {
 }
 
 /// `null` or `[]`: no dash.
-fn solid_dash(dash: &Value) -> bool {
+pub(super) fn solid_dash(dash: &Value) -> bool {
     dash.is_null() || dash.as_array().is_some_and(Vec::is_empty)
 }
 

@@ -13,7 +13,18 @@ pub struct Token {
     pub col: usize,
 }
 
+/// The most characters of a token that an error repeats: a path that lost its quotes is one
+/// token, or very many.
+const QUOTED: usize = 40;
+
 impl Token {
+    /// The start of the text, for a message.
+    pub fn quoted(&self) -> String {
+        match self.text.char_indices().nth(QUOTED) {
+            Some((end, _)) => format!("{}…", &self.text[..end]),
+            None => self.text.clone(),
+        }
+    }
     pub fn error(&self, message: impl Into<String>) -> OcdError {
         OcdError::new(self.line, self.col, message)
     }

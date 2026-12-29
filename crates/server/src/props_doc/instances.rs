@@ -13,7 +13,8 @@ pub(super) fn render() -> String {
     out.push_str(&format!(
         "\nAn `instance` accepts only {}.\n\nA reusable master is a `frame` with `component: {{name: \"TableRow\"}}`; it may use \
          fill/hug sizing (a rendered root frame still needs a numeric width). An `instance` with \
-         its `componentId` inherits layout and paint.\n\n\
+         its `componentId` inherits layout and paint. Instances of an icon (a `vector` \
+         with `component`) take no `layout`, `theme`, `clip`, `radius`, `shadow` or children.\n\n\
          ## Root and overrides\n\n\
          The other `instance` keys patch the master root: to change its fill, size or padding, \
          write the key on the instance itself, next to `componentId`: \

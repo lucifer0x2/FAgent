@@ -7,6 +7,7 @@ use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::missing::Missing;
 use crate::resources::Resources;
+use crate::vector::Vectors;
 use crate::{color, cull, geometry};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::HashMap;
@@ -50,6 +51,7 @@ pub struct Prepared {
     /// For [`crate::EncodeOptions::direct`].
     pub(crate) plans: Plans,
     pub(crate) missing: Missing,
+    pub(crate) vectors: Vectors,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -207,7 +209,8 @@ impl Prepared {
                 _ => roots.push(i),
             }
         }
-        let extents = cull::extents(nodes, &children, &roots);
+        let vectors = Vectors::new(nodes);
+        let extents = cull::extents(nodes, &children, &roots, &vectors);
         let mut colors = Vec::new();
         let paints = nodes
             .iter()
@@ -238,6 +241,7 @@ impl Prepared {
             groups: Groups::default(),
             plans: Plans::default(),
             missing: Missing::default(),
+            vectors,
         }
     }
 
@@ -329,6 +333,7 @@ impl Prepared {
             + self.lod_heap_bytes()
             + self.plans.heap_bytes()
             + self.missing.heap_bytes()
+            + self.vectors.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

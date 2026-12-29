@@ -130,14 +130,18 @@ fn screen(index: usize) -> Vec<Value> {
     screen.operations
 }
 
-/// A project with `screens` root frames on its page `home`; returns its ID and node count.
-pub fn seed(storage: &Storage, screens: usize) -> (String, usize) {
+/// The operations that make `screens` root frames on the page `home`.
+pub fn operations(screens: usize) -> Vec<Value> {
+    (0..screens).flat_map(screen).collect()
+}
+
+/// A project with these `frames` on its page `home`; returns its ID.
+pub fn seed(storage: &Storage, frames: &[Value]) -> String {
     let project = storage.create_project("large", "Large").unwrap();
     let home = json!({"op":"create_node","id":"home","kind":"page","parentId":null,
         "props":{"name":"Home"}});
     let mut operations = vec![home];
-    operations.extend((0..screens).flat_map(screen));
-    let nodes = operations.len();
+    operations.extend_from_slice(frames);
     for (index, operations) in operations.chunks(500).enumerate() {
         let request: BatchRequest = serde_json::from_value(json!({
             "projectId":project.id(),"idempotencyKey":format!("seed-{index}"),
@@ -146,5 +150,5 @@ pub fn seed(storage: &Storage, screens: usize) -> (String, usize) {
         .unwrap();
         project.apply_batch(request).unwrap();
     }
-    (project.id().to_owned(), nodes)
+    project.id().to_owned()
 }

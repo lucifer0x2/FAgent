@@ -4,6 +4,7 @@
  * and the shared renderer helpers. Element per node:
  *   .oc-node[data-oc-id]  position, size, opacity; animated translate/scale/rotate/opacity
  *     .oc-box             fill (background, or text colour), radius, clip; content + children
+ *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
  */
@@ -16,22 +17,23 @@ import {
   sceneStrokes,
   strokeDeclarations,
   insetDeclarations,
-  type Declarations,
+  applyDeclarations as apply,
 } from "./paintStyle";
+import { appendVector } from "./vectorContent";
+import { fillServers } from "./vectorPaint";
 
 export interface NodeElements {
   node: HTMLElement;
   box: HTMLElement;
+  /** What a `fill` animation plays on: the `<svg>` of a vector, else `box`. */
+  paint: HTMLElement | SVGElement;
+  /** Paths of a vector that it also plays on, from no fill (`vectorContent.ts`). */
+  unfilled?: SVGElement[];
 }
 
 export interface SceneDom {
   root: HTMLElement;
   elements: Map<string, NodeElements>;
-}
-
-function apply(element: HTMLElement | SVGElement, declarations: Declarations) {
-  for (const [key, value] of Object.entries(declarations))
-    element.style.setProperty(key, value);
 }
 
 function placeholder(box: HTMLElement, label: string, background?: string) {
@@ -78,6 +80,7 @@ export function buildSceneDom(
   resources: Resources,
   strokeCounts: Map<string, number>,
   insetIds: Set<string>,
+  servers = fillServers(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -109,6 +112,7 @@ export function buildSceneDom(
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
     if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
     if (node.kind === "image") imageContent(box, node, scene, resources);
+    const vector = appendVector(box, node, servers.get(node.id));
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);
@@ -122,7 +126,7 @@ export function buildSceneDom(
       element.append(stroke);
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);
-    elements.set(node.id, { node: element, box });
+    elements.set(node.id, { node: element, box, paint: box, ...vector });
   }
   return { root, elements };
 }

@@ -11,6 +11,14 @@ pub fn num(value: f64) -> String {
     }
 }
 
+/// A number with nine digits, for what is multiplied by large ones: scales and what they turn into
+/// view box units. Never with an exponent.
+pub fn exact(value: f64) -> String {
+    let short = format!("{value:.8e}").parse().unwrap_or(value);
+    // Not "-0".
+    format!("{}", short + 0.0)
+}
+
 /// Escapes text content and attribute values alike. Characters XML 1.0 forbids even as
 /// references (C0 controls other than tab/newline/CR, U+FFFE, U+FFFF) are dropped; Rust
 /// strings hold no surrogates.
@@ -46,6 +54,25 @@ pub fn color(fill: &str, opacity: f64) -> String {
         out.push_str(&format!(" opacity=\"{}\"", num(opacity)));
     }
     out
+}
+
+/// ` name="#RRGGBB"` with a ` name-opacity` for its alpha times `opacity`, for `fill` or `stroke`;
+/// `None` when it cannot be seen. `value` may also be a `url(#id)` of this file.
+pub fn paint(name: &str, value: &str, opacity: f64) -> Option<String> {
+    let (value, alpha) = match split_hex(value) {
+        Some((rgb, alpha)) => (format!("#{rgb}"), f64::from(alpha) / 255.0),
+        None if value.starts_with("url(#") => (attr(value), 1.0),
+        None => return None,
+    };
+    let alpha = alpha * opacity;
+    if alpha <= 0.0 {
+        return None;
+    }
+    let mut out = format!(" {name}=\"{value}\"");
+    if alpha < 1.0 {
+        out.push_str(&format!(" {name}-opacity=\"{}\"", exact(alpha)));
+    }
+    Some(out)
 }
 
 /// `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA` as six lowercase hex digits and an alpha byte.

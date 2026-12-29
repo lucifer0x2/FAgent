@@ -9,6 +9,7 @@ use crate::encode::overlaps;
 use crate::missing::is_missing;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
+use crate::vector::Vector;
 use crate::{color, geometry, image, lod, shadow, stroke, text};
 use fagent_layout::{Paint, SceneNode};
 use std::collections::BTreeSet;
@@ -26,7 +27,7 @@ pub(crate) struct Plan {
     layers: Vec<bool>,
     /// Nodes whose shadows are computed.
     computed: Vec<bool>,
-    /// Texts that a clip cuts in a layer of their own.
+    /// Texts and vectors that a clip cuts in a layer of their own.
     apart: Vec<bool>,
 }
 
@@ -221,6 +222,28 @@ impl Walk<'_> {
         parts.extend(std::iter::repeat_n(Part::solid(area, alpha), lines));
     }
 
+    /// What vector `i` draws: each fill and stroke for itself, or all of them as one part in a layer
+    /// of their own where a clip's edge crosses them, as with the lines of a text.
+    fn vector(&mut self, i: usize, vector: &Vector, alpha: f64, parts: &mut Vec<Part>) {
+        let near = vector.ink.inflate(self.pixel, self.pixel);
+        let cut = !self.around.iter().all(|clip| clip.holds(near));
+        self.apart[i] = cut && vector.count() > 1;
+        if self.apart[i] {
+            parts.push(Part::solid(vector.ink, 0.999 * alpha));
+            return;
+        }
+        parts.extend(vector.parts().map(|(area, own, even)| {
+            let own = f64::from(own);
+            let even = even || own >= 1.0;
+            let part = Part::solid(area, alpha * if even { own } else { 0.999 });
+            if even {
+                part
+            } else {
+                part.uneven()
+            }
+        }));
+    }
+
     fn own(&mut self, i: usize, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let bounds = geometry::rect(&n.bounds);
@@ -233,6 +256,10 @@ impl Walk<'_> {
                 return;
             }
             self.text(i, alpha, parts);
+            return;
+        }
+        if let Some(vector) = self.prepared.vectors.get(i) {
+            self.vector(i, vector, alpha, parts);
             return;
         }
         let lookup = self.prepared.cached(i, n);

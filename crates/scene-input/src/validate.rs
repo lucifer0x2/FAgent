@@ -44,6 +44,7 @@ mod token_write;
 mod tokens;
 mod topology;
 mod values;
+mod vector;
 pub use candidate::Candidate;
 pub use duplicate::{
     plan_duplicate, DuplicateCopy, DuplicatePlan, MAX_DUPLICATE_NODES, MAX_DUPLICATE_PREFIX,
@@ -63,3 +64,4 @@ pub use token_write::check_token_write;
 pub use tokens::{alias_targets, theme_names, token_value, validate_tokens};
 pub use topology::NodeTopology;
 pub use values::{valid_id, validate_slug};
+pub use vector::merge_state_strokes;

@@ -58,6 +58,8 @@ If the spike fails, stop expanding layout and record a concrete replacement deci
 The read-only viewer and the data contract do not depend on whether the layout engine has been locked.
 
 The MVP supports page, frame, group, rectangle, text and image; a group uses layout or free coordinates.
+Approved on 2026-12-28 ([Task 61](tasks/61-vector-node.md)): `vector`, a leaf that draws SVG path data in a view box with a fill and a stroke, for icons and shapes.
+It is a drawing primitive that agents write; there is no path editing in the viewer.
 Layout includes row/column, padding (one number or 1–4 CSS-style sides), gap, `align`/`justify` (P08a), fixed/fill/hug, min/max and opt-in row wrap approved on 2026-10-28.
 A root frame has a numeric width; height is numeric or `hug` to content (only with row/column layout); percentage cycles or fill on an ambiguous hug axis are not supported.
 Text uses one font/style per node, plain text, explicit line height and wrapping by width.
@@ -124,7 +126,7 @@ sidebar/body minima, fixed chart/progress and fixed text heights still need sepa
 
 Out of scope: user editing, drag/drop node editing, undo UI, chat, terminal and AI provider API.
 Out of scope: multi-user collaboration, cloud hosting, Figma plugin and a full Figma clone.
-Out of scope: full CSS/Grid, rich text, vector path editor, interactive prototypes (except declarative navigation links `links`/`flowStart`: click/hover → navigate/overlay/back/close) and animation (except declarative `animations` on a node: opacity/translate/scale/rotate/fill; load/hover/click; no layout, no scene transitions).
+Out of scope: full CSS/Grid, rich text, vector path editor (the `vector` node only displays path data), interactive prototypes (except declarative navigation links `links`/`flowStart`: click/hover → navigate/overlay/back/close) and animation (except declarative `animations` on a node: opacity/translate/scale/rotate/fill; load/hover/click; no layout, no scene transitions).
 Hover can use `triggerNodeId` on each animation to take the hover region from an
 ancestor group/frame in the same root frame. Each node keeps its own keyframes and timing.
 Preview shares the hover region across all tracks from the same source, reversing from the

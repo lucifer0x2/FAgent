@@ -2,27 +2,31 @@
 //! the pages of a self-contained frame make the same nodes in an empty project.
 //! `OCD_SEEDS=<first>..<end>` runs other seeds than the committed ones.
 use super::tests_compare::{pages, same_as_objects, same_outline, source};
-use super::tests_copy::{operations, same_nodes};
+use super::tests_copy::{operations, same_nodes, with_paths};
 use super::tests_decode::all;
 use super::tests_fixture::Project;
-use super::tests_generate::project;
+use super::tests_generate::{project, Kinds};
 use super::tests_values::Random;
 use crate::ocd::print::UNSAYABLE;
-use fagent_storage::Snapshot;
+use fagent_storage::{NodeKind, Snapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 
 /// Seeds that each found a fault: masters printed twice, filtered or out of order, one split
 /// over pages, and one inside another left without its values.
 const FOUND: [u64; 7] = [3, 14, 17, 20, 23, 32, 39];
+/// Seeds for projects with vectors.
+const VECTORS: [u64; 6] = [1, 2, 3, 4, 5, 6];
+/// Seeds for projects whose vectors are components too.
+const ICONS: [u64; 6] = [1, 2, 3, 4, 5, 6];
 
-/// The same with what `project` calls extras: the tokens of a page, long IDs and nodes without
-/// a line.
+/// Seeds that each test runs too, with what `project` calls extras: the tokens of a page, long
+/// IDs and nodes without a line.
 const EXTRAS: [u64; 3] = [100, 101, 102];
 
-fn seeds() -> Vec<u64> {
+fn seeds(committed: &[u64]) -> Vec<u64> {
     let Ok(range) = std::env::var("OCD_SEEDS") else {
-        return [&FOUND[..], &EXTRAS].concat();
+        return [committed, &EXTRAS].concat();
     };
     let (first, end) = range.split_once("..").unwrap();
     (first.parse().unwrap()..end.parse().unwrap()).collect()
@@ -60,8 +64,15 @@ fn options(r: &mut Random, s: &Snapshot, frame: &str) -> Value {
             "component",
             "layout",
             "slotId",
+            "path",
+            "stroke",
         ];
-        let some: BTreeSet<_> = (0..1 + r.below(5)).map(|_| r.pick(&keys)).collect();
+        // The last two came with vectors; the seeds above keep their draws.
+        let keys = match s.nodes.iter().any(|n| n.kind == NodeKind::Vector) {
+            true => &keys[..],
+            false => &keys[..keys.len() - 2],
+        };
+        let some: BTreeSet<_> = (0..1 + r.below(5)).map(|_| r.pick(keys)).collect();
         args["properties"] = json!(some);
     }
     if r.one_in(4) {
@@ -139,7 +150,7 @@ fn copies(s: &Snapshot, frame: &str, limit: usize) -> bool {
     if pages.iter().any(|page| page.get("nodes").is_some()) {
         panic!("{frame}: a node has no line");
     }
-    let mut operations = operations(&source(&pages));
+    let mut operations = with_paths(operations(&source(&pages)), s);
     if !self_contained(&operations) {
         return false;
     }
@@ -171,11 +182,25 @@ fn copies(s: &Snapshot, frame: &str, limit: usize) -> bool {
 
 #[test]
 fn random_projects_read_the_same_in_both_forms_and_copy() {
+    read_and_copy(&FOUND, Kinds::WithoutVectors);
+}
+
+#[test]
+fn random_projects_with_vectors_read_the_same_in_both_forms_and_copy() {
+    read_and_copy(&VECTORS, Kinds::Vectors);
+}
+
+#[test]
+fn random_projects_with_icon_components_read_the_same_in_both_forms_and_copy() {
+    read_and_copy(&ICONS, Kinds::Icons);
+}
+
+fn read_and_copy(committed: &[u64], kinds: Kinds) {
     let (mut reads, mut made, mut nodes) = (0, 0, 0);
-    for seed in seeds() {
+    for seed in seeds(committed) {
         let r = &mut Random::new(seed);
-        let extras = !FOUND.contains(&seed);
-        let (project, frames) = project(r, extras);
+        let extras = !committed.contains(&seed);
+        let (project, frames) = project(r, kinds, extras);
         let s = project.snapshot();
         nodes += s.nodes.len();
         println!("seed {seed}: {} nodes", s.nodes.len());

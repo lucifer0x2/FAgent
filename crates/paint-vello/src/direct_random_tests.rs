@@ -42,6 +42,8 @@ struct Design<'a> {
     tight: bool,
     /// Also with nodes that are faint by their opacity, and in frames with [`Design::add_case`].
     wide: bool,
+    /// Icons in place of some boxes.
+    icons: Vec<Value>,
 }
 
 impl Design<'_> {
@@ -109,6 +111,45 @@ impl Design<'_> {
         stroke
     }
 
+    /// One of the icons, or a shape that covers its box and more, in one paint or several.
+    fn vector(&mut self) -> Value {
+        const SHAPES: [&str; 4] = [
+            "M0 0h24v24H0z",
+            "M-6-6h36v36H-6zM6 6h12v12H6z",
+            "M12 0a12 12 0 1 0 0 24 12 12 0 1 0 0-24",
+            "M0 12h24M12 0v24",
+        ];
+        let mut own = json!({"viewBox": [0, 0, 24, 24], "parts": [{"d": self.pick(&SHAPES)}]});
+        if self.rng.chance(0.6) {
+            let at = self.rng.next() as usize % self.icons.len();
+            own = self.icons[at].clone();
+        }
+        let width = own["viewBox"][2].as_f64().unwrap() / self.pick(&[24.0, 12.0, 4.0]);
+        let stroke = json!({"color": self.color(), "width": width,
+            "cap": self.pick(&["round", "butt", "square"]), "join": self.pick(&["round", "miter"])});
+        match self.rng.next() % 6 {
+            0 => own["fill"] = json!(self.color()),
+            1 => own["stroke"] = stroke,
+            2 => (own["fill"], own["stroke"]) = (json!(self.color()), stroke),
+            3 => {
+                let stops = json!([[0, self.color()], [1, self.color()]]);
+                own["fill"] = json!({"type": "linear", "angle": 30, "stops": stops});
+            }
+            4 => {
+                let mut over = own["parts"][0].clone();
+                over["fill"] = json!(self.color());
+                over["opacity"] = json!(self.pick(&[0.1, 0.5, 1.0]));
+                own["parts"].as_array_mut().unwrap().push(over);
+            }
+            _ => {}
+        }
+        if self.rng.chance(0.3) {
+            own["parts"][0]["fillRule"] = json!("evenodd");
+        }
+        let opacity = self.pick(&[1.0, 1.0, 1.0, 0.5]);
+        json!({"vector": own, "opacity": opacity})
+    }
+
     fn add(&mut self, parent: Option<(usize, [f64; 4])>, depth: usize) {
         let (x, y, w, h) = match parent {
             None => (
@@ -128,7 +169,7 @@ impl Design<'_> {
                 (px + x + off, py + y + off, w, h)
             }
         };
-        let kind = match self.rng.next() % 10 {
+        let mut kind = match self.rng.next() % 10 {
             _ if depth == 0 => "frame",
             0 | 1 => "text",
             2 => "image",
@@ -180,6 +221,10 @@ impl Design<'_> {
             look["letterSpacing"] = json!(size * self.pick(&[0.0, 0.0, -0.03, -0.1, -0.4]));
             let line = size * self.pick(&[1.3, 1.3, 1.0, 0.6, 0.1]);
             look["lines"][1]["y"] = json!(size + line);
+        }
+        if !self.icons.is_empty() && matches!(kind, "rectangle" | "text" | "image") {
+            kind = "vector";
+            look = self.vector();
         }
         if self.wide && self.rng.chance(0.2) {
             look["opacity"] = json!(self.pick(&[0.01, 0.02, 0.05, 0.12, 0.3]));
@@ -236,13 +281,20 @@ impl Design<'_> {
         match self.rng.next() % 3 {
             0 => {
                 let opacity = 0.01 * (1 + self.rng.next() % 12) as f64;
-                let look = json!({"fill": any(self.rng), "opacity": opacity});
+                let mut look = json!({"fill": any(self.rng), "opacity": opacity});
+                let mut kind = "rectangle";
+                if !self.icons.is_empty() {
+                    kind = "vector";
+                    let parts = json!([{"d": "M0 0h24v24H0z"}]);
+                    look = json!({"opacity": opacity, "vector": {"viewBox": [0, 0, 24, 24],
+                        "fill": look["fill"], "parts": parts}});
+                }
                 let count = [14, 20, 30][self.rng.next() as usize % 3];
                 for part in 0..count {
                     let less = 0.01 * part as f64;
                     let (left, top) = (x + (at + less) * w, y + (at + less) * h);
                     let bounds = [left, top, (0.9 - at - 2.0 * less) * w, (0.4 - less) * h];
-                    add(part, "rectangle", bounds, look.clone());
+                    add(part, kind, bounds, look.clone());
                 }
             }
             1 => {
@@ -306,9 +358,9 @@ impl Design<'_> {
     }
 }
 
-/// `tight` and `wide` ones have cases that were added later. The others are still what they were, for
-/// the seeds that found something.
-fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool) -> Vec<Value> {
+/// `tight` and `wide` ones have cases that were added later, and so have those with `icons`. The
+/// others are still what they were, for the seeds that found something.
+fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool, icons: Vec<Value>) -> Vec<Value> {
     let mut design = Design {
         rng,
         nodes: Vec::new(),
@@ -316,6 +368,7 @@ fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool) -> Vec<Value> {
         faint: Vec::new(),
         tight,
         wide,
+        icons,
     };
     design.add(None, 0);
     design.nodes.extend(design.faint);
@@ -404,6 +457,13 @@ const TIGHT: u64 = 1_000_000;
 /// From here on they are tight and wide.
 const WIDE: u64 = 2_000_000;
 
+/// From here on they are tight and have vectors, but are not wide. The random numbers are those of
+/// the seeds from [`WIDE`] on.
+const ICONS: u64 = 3_000_000;
+
+/// From here on they are all of it.
+const WIDE_ICONS: u64 = 4_000_000;
+
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
         // Those named were off once.
@@ -413,6 +473,10 @@ fn seeds() -> Vec<u64> {
             .chain([498, 2004, 2549, 5841, 6131, 7114, 7744].map(|seed| TIGHT + seed))
             .chain(WIDE..WIDE + 60)
             .chain([307, 381, 480, 542].map(|seed| WIDE + seed))
+            .chain(ICONS..ICONS + 80)
+            // These are off when the pieces of an icon are cut one by one.
+            .chain([332, 466, 529, 537, 693, 761, 865].map(|seed| ICONS + seed))
+            .chain(WIDE_ICONS..WIDE_ICONS + 40)
             .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
@@ -428,9 +492,18 @@ fn random_designs_look_the_same_whole_and_in_parts() {
     let (mut before, mut after) = (0, 0);
     let seeds = seeds();
     for &seed in &seeds {
-        let mut rng = Rng::new(50_000 + seed);
+        let number = match seed >= ICONS {
+            true => seed - (ICONS - WIDE),
+            false => seed,
+        };
+        let mut rng = Rng::new(50_000 + number);
         let scale = 0.06 * (16.0_f64 / 0.06).powf(rng.range(0.0, 1.0));
-        let nodes = design(&mut rng, scale, seed >= TIGHT, seed >= WIDE);
+        let icons = match seed >= ICONS {
+            true => crate::vector::tests::icons(),
+            false => Vec::new(),
+        };
+        let wide = (WIDE..ICONS).contains(&seed) || seed >= WIDE_ICONS;
+        let nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",

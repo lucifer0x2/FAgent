@@ -17,6 +17,8 @@ pub struct App {
     pub core: Core,
     context: egui::Context,
     pub messages: mpsc::Receiver<Message>,
+    /// What the last pass painted as text.
+    pub texts: Vec<String>,
 }
 
 impl App {
@@ -45,6 +47,7 @@ impl App {
             core: Core::new(backend, config.into(), settings),
             context,
             messages,
+            texts: Vec::new(),
         }
     }
 
@@ -80,7 +83,8 @@ impl App {
         passes.collect::<Vec<_>>().into_iter().flatten().collect()
     }
 
-    fn pass(&mut self, events: Vec<egui::Event>) -> Vec<Action> {
+    /// One pass over the shell; returns what it asks for.
+    pub fn pass(&mut self, events: Vec<egui::Event>) -> Vec<Action> {
         let size = egui::vec2(1440.0, 900.0);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -91,6 +95,12 @@ impl App {
         let output = self.context.run_ui(input, |ui| {
             self.core.build(ui, &mut actions);
         });
+        let shapes = output.shapes.iter();
+        let texts = shapes.filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        self.texts = texts.collect();
         // Nothing is drawn here.
         output.drop_without_applying_deltas();
         actions

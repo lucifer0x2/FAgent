@@ -1,13 +1,17 @@
 //! On `use`, a key that is not an instance prop names a master descendant (`ph="x"`,
 //! `ph.r=8`). A mistyped key would otherwise become an override target, so it is checked
-//! here: a node prop that instances do not take fails, and when the master is a `comp` of
-//! this source, a target that is not one of its descendants fails with the closest
+//! here: a node prop that instances do not take fails, and when the master is a `comp` or an
+//! `icon` of this source, a target that is not one of its descendants fails with the closest
 //! descendant ID or instance key as the suggestion. Storage checks stored masters the same
 //! way (`props.overrides.<target>`).
 use super::error::Result;
 use super::keys::effective_key;
 use super::parser::Part;
-use fagent_storage::{instances::INSTANCE_KEYS, suggest_among};
+use crate::vector::input::ONLY_VECTORS;
+use fagent_storage::{
+    instances::{INSTANCE_KEYS, OVERRIDE_KEYS},
+    suggest_among,
+};
 
 /// Checks the descendant targets of a `use` node's parts. `descendants` lists the master's
 /// descendant IDs when the master is created earlier in the same source.
@@ -36,10 +40,18 @@ pub fn check(parts: &[Part], descendants: Option<&[String]>) -> Result<()> {
                 ))
                 .suggest(near));
         }
-        if !dotted && effective_key(target).is_some() {
-            return Err(at.error(format!(
-                "`{target}` is not an instance property; override a master descendant with <descendantId>.{target}=…"
-            )));
+        if !dotted && target == "svg" {
+            return Err(at.error(ONLY_VECTORS));
+        }
+        if let Some(prop) = effective_key(target).filter(|_| !dotted) {
+            let way = match OVERRIDE_KEYS.contains(&prop) {
+                true => format!("; override a master descendant with <descendantId>.{target}=…"),
+                // A path, for example: another icon is another component.
+                false => format!(
+                    " and cannot be overridden; for a descendant with this ID write {target}.text=…"
+                ),
+            };
+            return Err(at.error(format!("`{target}` is not an instance property{way}")));
         }
         if let Some(ids) = descendants {
             let candidates = ids.iter().map(String::as_str);

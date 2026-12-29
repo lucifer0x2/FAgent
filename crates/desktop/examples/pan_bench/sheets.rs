@@ -1,0 +1,69 @@
+//! `--sheet vector|text|rect` (Task 61): a page of six frames of 1920 × 1080 with 1,980 nodes of
+//! 24 px each, so that at 100 % about one sheet of them is in view. The vectors are the 14 icons
+//! of `crates/vector/fixtures` in turn; as many glyphs and rounded boxes show what they cost more.
+//! `sheet_bench` draws the same sheets from scenes; here storage, layout and the app take part.
+use serde_json::{json, Value};
+
+const SIZE: (usize, usize) = (1920, 1080);
+const COLUMNS: usize = 60;
+const NODES: usize = COLUMNS * 33;
+const SHEETS: usize = 6;
+const INK: &str = "#17324d";
+const GLYPHS: [&str; 14] = [
+    "&", "@", "%", "8", "$", "#", "Q", "R", "g", "S", "B", "?", "a", "W",
+];
+
+/// The properties of each icon but its place.
+fn icons() -> Vec<Value> {
+    let icons = include_str!("../../../vector/fixtures/icons.json");
+    let icons: Vec<Value> = serde_json::from_str(icons).expect("icons");
+    let vector = |icon: &Value| {
+        let parts = Some(&icon["parts"]).filter(|parts| parts.is_array());
+        let mut own = json!({"viewBox":icon["viewBox"],"path":parts.unwrap_or(&icon["d"])});
+        if icon["fillRule"].is_string() {
+            own["fillRule"] = icon["fillRule"].clone();
+        }
+        match icon["strokeWidth"].as_f64() {
+            None => own["fill"] = json!(INK),
+            Some(width) => own["stroke"] = json!({"color":INK,"width":width}),
+        }
+        own
+    };
+    icons.iter().map(vector).collect()
+}
+
+/// The operations that make the frames of `kind` on the page `home`.
+pub fn operations(kind: &str) -> Vec<Value> {
+    let icons = icons();
+    let mut operations = Vec::new();
+    for sheet in 0..SHEETS {
+        let frame = format!("screen-{sheet}");
+        operations.push(
+            json!({"op":"create_node","id":frame,"kind":"frame","parentId":"home",
+            "props":{"name":format!("Sheet {}", sheet + 1),"width":SIZE.0,"height":SIZE.1,
+                "fill":"#ffffff","layout":{"mode":"free"}}}),
+        );
+        for i in 0..NODES {
+            // Neighbours differ.
+            let turn = i * 5 % icons.len();
+            let (kind, mut props) = match kind {
+                "vector" => ("vector", icons[turn].clone()),
+                "text" => (
+                    "text",
+                    json!({"text":GLYPHS[turn],"fontId":"font_bundled","fontSize":24,
+                        "lineHeight":24,"fill":INK}),
+                ),
+                "rect" => ("rectangle", json!({"fill":INK,"radius":6})),
+                _ => panic!("--sheet takes vector, text or rect"),
+            };
+            (props["x"], props["y"]) =
+                (json!(4 + 32 * (i % COLUMNS)), json!(4 + 32 * (i / COLUMNS)));
+            (props["width"], props["height"]) = (json!(24), json!(24));
+            operations.push(
+                json!({"op":"create_node","id":format!("{frame}-{i}"),"kind":kind,
+                "parentId":frame,"props":props}),
+            );
+        }
+    }
+    operations
+}

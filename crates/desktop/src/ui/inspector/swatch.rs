@@ -2,6 +2,8 @@
 use super::value::{Rgba, Swatch};
 use egui::{pos2, Color32, Painter, Rect, Stroke, StrokeKind};
 
+/// The width of a stroke around a fill.
+const STROKE: f32 = 4.0;
 const BORDER: Color32 = Color32::from_rgb(0xd7, 0xdb, 0xdf);
 
 /// A small square with the paint in it, on `frame`.
@@ -13,6 +15,15 @@ pub(super) fn swatch(painter: &Painter, frame: Rect, swatch: &Swatch) {
     match swatch {
         Swatch::Solid(rgba) => {
             painter.rect_filled(rect, RADIUS, color(*rgba));
+        }
+        Swatch::Shape { fill, stroke } => {
+            if let Some(fill) = fill {
+                painter.rect_filled(rect, RADIUS, color(*fill));
+            }
+            if let Some(stroke) = stroke {
+                let ring = Stroke::new(STROKE, color(*stroke));
+                painter.rect_stroke(rect, RADIUS, ring, StrokeKind::Inside);
+            }
         }
         Swatch::Gradient(stops) => {
             // Bands of half a point, shorter where the corners are round.

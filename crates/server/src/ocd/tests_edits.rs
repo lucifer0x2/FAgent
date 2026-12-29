@@ -125,6 +125,17 @@ fn use_keys_must_be_instance_props_or_master_descendants() {
             e.message
         );
     }
+    // The way it names is one that storage takes.
+    let advice = |key: &str| error(&format!("page#p\n  use#a input {key}=x\n")).message;
+    assert!(advice("text").ends_with("with <descendantId>.text=…"));
+    for key in ["path", "viewBox", "font"] {
+        let message = advice(key);
+        assert!(message.contains("cannot be overridden"), "{message}");
+        assert!(
+            message.ends_with(&format!("write {key}.text=…")),
+            "{message}"
+        );
+    }
     // A stored master is checked by storage: any other key compiles as a target.
     assert_eq!(
         ops("page#p\n  use#a stored titel=\"y\"\n")[1]["props"]["overrides"],
@@ -149,6 +160,32 @@ fn nodes_added_to_a_master_under_in_are_its_descendants() {
     // Only the first part of the master is here, so storage checks the target.
     let page = "@in head\n  text#b \"x\"\n@in p\n  use#v head a=\"1\"\n";
     assert_eq!(ops(page)[1]["props"]["overrides"]["a"]["text"], "1");
+}
+
+/// Nothing goes into an icon, so any target in it is a mistake the compiler can place.
+#[test]
+fn an_icon_has_no_descendants_to_name() {
+    let icon = "page#p\n  frame#f 9x9 row\n    icon#search path=M0,0h9 stroke=#000\n";
+    let ok = format!("{icon}    use#s search 16x16 stroke=#fff\n");
+    let own = json!({"componentId":"search","width":16,"height":16,"stroke":{"color":"#fff"}});
+    assert_eq!(ops(&ok)[3]["props"], own);
+    for (line, suggestion) in [
+        ("    use#s search lens.stroke=#fff\n", None),
+        ("    use#s search strok.width=3\n", Some("stroke")),
+    ] {
+        let e = error(&format!("{icon}{line}"));
+        assert_eq!((e.line, e.column), (4, 18), "{}", e.message);
+        assert!(e.message.contains("nor a descendant"), "{}", e.message);
+        assert_eq!(e.suggestion.as_deref(), suggestion, "{line}");
+    }
+    let e = error(&format!("{icon}    use#s search a/b.stroke=#fff\n"));
+    assert!(e.message.contains("not a descendant"), "{}", e.message);
+    // The line of the icon has an error of its own: its instances are still checked.
+    let broken = icon.replace("stroke=#000", "colr=1");
+    let failed = super::compile(&format!("{broken}    use#s search lens.stroke=#fff\n"));
+    let errors = failed.unwrap_err().issues.errors;
+    let lines: Vec<_> = errors.iter().map(|e| e.line).collect();
+    assert_eq!(lines, [3, 4], "{errors:?}");
 }
 
 /// What a move or a copy brings to a master of the source is not known here, so storage checks

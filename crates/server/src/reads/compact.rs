@@ -67,7 +67,8 @@ impl Referenced {
         for node in &nodes {
             refs.walk(&node.props);
         }
-        // A scope may use a theme declared only by an otherwise unused token.
+        // A scope, or a component from inside a themed frame, may use a theme declared only by an
+        // otherwise unused token.
         // Retain one declaration so the compact resource set remains resolvable.
         for theme in themes
             .into_iter()
