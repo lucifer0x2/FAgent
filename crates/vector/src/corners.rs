@@ -104,6 +104,17 @@ impl Corners {
         }
     }
 
+    /// The same corners, with a plain arc where `is` says so of one.
+    pub fn round_where(&self, is: impl Fn([f64; 2]) -> bool) -> Self {
+        let mut smooth = self.smooth;
+        for (smooth, radii) in smooth.iter_mut().zip(self.radii) {
+            if is(radii) {
+                *smooth = Smooth::default();
+            }
+        }
+        Self { smooth, ..*self }
+    }
+
     /// Whether any corner is more than round or square.
     #[inline]
     pub fn is_smooth(&self) -> bool {

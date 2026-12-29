@@ -347,6 +347,8 @@ impl Known {
 /// radius below `h` would invert the inner offset inside the ring: that corner stays sharp
 /// (mitred) and the clip restores the outer curve. A radius of at least `h` can only invert
 /// the overshoot beyond the ring's inner edge, which the clip removes.
+/// A smoothed corner bends tighter than its radius says, up to 1.6 times: one that would do that stays
+/// an arc, which the clip gives the outer curve as well.
 pub(crate) fn centreline(mid: Rect, e: &Edges, h: f64) -> BezPath {
     let mid_r = e.outer_r.radii().map(|r| {
         let r = [r[0] - h, r[1] - h];
@@ -357,6 +359,7 @@ pub(crate) fn centreline(mid: Rect, e: &Edges, h: f64) -> BezPath {
         }
     });
     let mid_r = geometry::reduced(mid, e.outer_r.with_radii(mid_r));
+    let mid_r = mid_r.round_where(|[x, y]| x.min(y) < 2.0 * h);
     without_empty(&geometry::rounded(mid, mid_r))
 }
 

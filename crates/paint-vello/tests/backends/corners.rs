@@ -307,6 +307,36 @@ fn strokes_and_shadows_leave_no_gap_to_the_box() {
     }
 }
 
+/// Dashes that lie over the gaps of others leave nothing of the ring out, also where its inner edge bends
+/// tighter than an arc.
+#[test]
+fn dashes_and_their_gaps_are_all_of_the_ring() {
+    let c = "#ffffff";
+    let drawn = |radius: f64, smoothing: f64, more: Value| {
+        let mut stroke =
+            json!({"color": [c, c, c, c], "width": [16, 16, 16, 16], "align": "inside"});
+        let more = more.as_object().unwrap().clone();
+        stroke.as_object_mut().unwrap().extend(more);
+        let look = json!({"radius": radius, "cornerSmoothing": smoothing, "stroke": stroke});
+        let bounds = [0.0, 0.0, 200.0, 160.0];
+        let nodes = vec![node("a", None, "rectangle", bounds, look)];
+        cpu(&shown(nodes, SCALE), (800, 640))
+    };
+    for radius in [12.0, 16.0, 17.0, 20.0, 24.0, 30.0] {
+        for smoothing in [0.0, 0.6, 1.0] {
+            let ring = drawn(radius, smoothing, json!({}));
+            let dash = |offset: f64| json!({"dash": [26, 14], "dashOffset": offset});
+            let parts = [3.7, 23.7].map(|offset| drawn(radius, smoothing, dash(offset)));
+            let [one, two] = [&parts[0], &parts[1]].map(alpha);
+            let both = one.zip(two).map(|(one, two)| one.max(two));
+            let left_out = alpha(&ring)
+                .zip(both)
+                .filter(|(ring, both)| *ring == 255 && *both < 250);
+            assert_eq!(left_out.count(), 0, "{radius} {smoothing}");
+        }
+    }
+}
+
 #[test]
 fn a_smoothed_corner_is_the_one_of_figma_and_not_the_circle() {
     // Where the outline is on rows below the top edge, for a radius of 24 at 60 % and at 100 %: from
