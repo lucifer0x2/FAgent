@@ -22,7 +22,7 @@ does, but for the bounds of paths.
 | `src/path_run.rs` | New. `PathRun`: paths that are drawn together (a line of text), placed by whichever thread generates them. |
 | `src/scene.rs` | Hands commands to `parallel` if there are threads. New: `set_strip_threads`, `strip_threads`, `strip_batches`, `flush`, `fill_path_run`, `coverage_bytes`, `recorded` (for tests). The paths of a run share one paint of any kind, encoded once. A recorded path knows its bounds, with and without threads. Upstream computes them later, and only for paths in layers, so for all others this is one more pass over their strips. |
 | `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. Remembers the layer size a scene needed. |
-| `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). |
+| `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). A blend pass whose clips have no strips is left out (`passes/blend.rs`): wgpu panics for it, also upstream. |
 | `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
 
 Everything that is upstream's keeps upstream's formatting and lints; `cargo fmt` and `cargo clippy` of

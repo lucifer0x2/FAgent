@@ -822,3 +822,33 @@ fn copies_of_copies_share_their_pictures() {
     let shows = |x: u32, y: u32| drawn.at(x, y)[1] < 128;
     assert!(shows(32, 32) && shows(2 * 176, 2 * 130) && !shows(70, 32));
 }
+
+/// The layer of a part that blends ends along a slanted line in a turned node. Where the frames around it leave of
+/// that only the corner of its box, the renderer has nothing to blend.
+#[test]
+fn a_layer_that_blends_nothing_of_a_turned_node_is_drawn() {
+    let clip = json!({"clip":true});
+    let turned = json!({"fill":"#4a9d6e","rotate":-85,
+        "extraFills":[{"type":"solid","color":"#d2a13f80","blendMode":"screen"}]});
+    for step in 0..24 {
+        let (x, y) = (130.0 + f64::from(step % 6), -5.0 + f64::from(step / 6));
+        let nodes = vec![
+            node(
+                "frame",
+                None,
+                "frame",
+                [x + 36.0, y + 21.0, 14.0, 22.0],
+                clip.clone(),
+            ),
+            boxed(
+                "card",
+                "frame",
+                [x + 3.5, y + 28.0, 48.0, 106.0],
+                clip.clone(),
+            ),
+            boxed("bar", "card", [x, y, 14.0, 106.0], turned.clone()),
+        ];
+        let name = format!("turned-blend-{step}");
+        both(&name, &shown(nodes, 1.0), SIZE, PARITY);
+    }
+}

@@ -183,6 +183,11 @@ impl RendererContext<'_> {
             }
         }
 
+        // A clip can have a box where it has no strips, and wgpu has no slices of empty buffers.
+        if self.scratch_buffers.blend_instances.is_empty() {
+            return;
+        }
+
         let instance_count = u32::try_from(self.scratch_buffers.blend_instances.len()).unwrap();
         let instance_buffer = self
             .device
