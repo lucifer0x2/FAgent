@@ -643,7 +643,7 @@ glass on a box; as value, token (lengths and plain numbers), state, override and
 - **Without the new keys** 1,200 random designs with every older look have the same scene, counts and pixels as before, layered and `direct`.
 - **HTML preview** (`preview/backdrop.ts`): a growing backdrop is a stack of `backdrop-filter`s with masks, a growing layer one SVG filter; at most 6 % of a cell's pixels over 16/255, of
   which 3.6 are the glyphs of Chromium. Glass is a blur with inset shadows for the light, and what is at its edge is not bent: up to 20 % of the pixels of a cell with text. An SVG
-  filter in `backdrop-filter` could bend it in Chromium, but other browsers accept that and draw no blur at all, so neither the preview nor the document proposes it.
+  filter in `backdrop-filter` could bend it in Chromium, but is documented as working there alone (not tried elsewhere), so neither the preview nor the document proposes it.
 - **Time of a picture**, once, natively and in WASM (M3 Pro, load 4 to 9), 390 × 90 px: glass 4.5 and 8.7 ms, a backdrop that grows from 0 to 20 4.2 and 7.5, a layer that does 8.1 and 13, as
   it is 512 × 212 px with what is around it. The largest, 1 Mpx: glass 25 and 50, growing 29 and 41: the desktop app holds up one frame for that long, where a texture takes up to 53.
   Memory 0.75 MB for a bar, 5.2 for the largest. `pan_bench --screens 32 --bars plain|blur|glass`: panning takes as long with either.
