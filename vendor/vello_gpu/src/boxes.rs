@@ -14,14 +14,24 @@ use vello_common::tile::Tile;
 /// Rows of strips that a rectangle has to take the place of.
 const WORTH: f64 = 2.0;
 
-/// `path` if it is a rectangle along the axes.
-pub(crate) fn as_rect(path: &BezPath) -> Option<Rect> {
+/// `path` under `transform`, in device px, if it is a rectangle along the axes there that strips
+/// draw. Turned by ever so little it is none: over the length of its sides that shows.
+pub(crate) fn as_rect(path: &BezPath, transform: Affine) -> Option<Rect> {
     let [MoveTo(a), LineTo(b), LineTo(c), LineTo(d), ClosePath] = *path.elements() else {
         return None;
     };
+    let [a, b, c, d] = [a, b, c, d].map(|point| transform * point);
     let across_first = (b.x, b.y, d.x, d.y) == (c.x, a.y, a.x, c.y);
     let down_first = (b.x, b.y, d.x, d.y) == (a.x, c.y, c.x, a.y);
-    (across_first || down_first).then(|| Rect::from_points(a, c))
+    let is_rect = (across_first || down_first) && is_within_strips(a) && is_within_strips(c);
+    let rect = Rect::from_points(a, c);
+    (is_rect && !rect.is_zero_area()).then_some(rect)
+}
+
+/// Whether strips have numbers for `point`: their coordinates are `f32`s.
+#[expect(clippy::cast_possible_truncation, reason = "it is what strips do")]
+fn is_within_strips(point: Point) -> bool {
+    (point.x as f32).is_finite() && (point.y as f32).is_finite()
 }
 
 /// `rect` as strips have it: its coordinates are `f32`s, and what a side covers of its pixels is
@@ -79,8 +89,7 @@ impl RoundedBox {
             p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,
         ]
         .map(|point| transform * point);
-        // A path with such points is not drawn.
-        if end != p0 || !points.iter().all(|point| point.is_finite()) {
+        if end != p0 || !points.iter().all(|point| is_within_strips(*point)) {
             return None;
         }
 

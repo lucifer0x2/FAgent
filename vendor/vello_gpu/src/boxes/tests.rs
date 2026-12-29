@@ -355,9 +355,9 @@ fn a_path_that_only_looks_like_a_box_is_none() {
 fn a_rectangle_is_told_from_other_paths() {
     let rect = Rect::new(3.0, 4.0, 50.0, 60.0);
     let path = rect.to_path(0.1);
-    assert_eq!(as_rect(&path), Some(rect));
+    assert_eq!(as_rect(&path, Affine::IDENTITY), Some(rect));
     assert_eq!(
-        as_rect(&path.reverse_subpaths()),
+        as_rect(&path.reverse_subpaths(), Affine::IDENTITY),
         Some(rect),
         "the other way"
     );
@@ -366,7 +366,7 @@ fn a_rectangle_is_told_from_other_paths() {
         path.move_to(points[0]);
         points[1..].iter().for_each(|point| path.line_to(*point));
         path.close_path();
-        as_rect(&path)
+        as_rect(&path, Affine::IDENTITY)
     };
     assert_eq!(
         of([(3.0, 4.0), (3.0, 60.0), (50.0, 60.0), (50.0, 4.0)]),
@@ -382,7 +382,9 @@ fn a_rectangle_is_told_from_other_paths() {
         None
     );
     let open = BezPath::from_vec(path.elements()[..4].to_vec());
-    assert_eq!(as_rect(&open), None);
+    assert_eq!(as_rect(&open, Affine::IDENTITY), None);
+    let empty = Rect::new(20.5, 10.0, 20.5, 90.0).to_path(0.1);
+    assert_eq!(as_rect(&empty, Affine::IDENTITY), None);
 }
 
 /// A computed blur over `area`.
@@ -428,6 +430,47 @@ fn a_blur_over_a_rectangle_needs_no_strips() {
         let scene = blurred(&path, turned, invert);
         assert_eq!(rects(&scene), 0, "turned, inverted: {invert}");
         assert!(strips(&scene) > 0);
+    }
+}
+
+/// By how little it is turned does not count: over its length, it is a slope in the pixels.
+#[test]
+fn a_blur_over_an_area_that_is_turned_a_little_keeps_its_strips() {
+    for (angle, scale) in [(0.013_f64, 1.0), (0.13, 0.1), (1.3, 0.01)] {
+        // 400 px wide on the screen.
+        let area = Rect::new(-120.0 / scale, 20.0 / scale, 280.0 / scale, 90.0 / scale);
+        let transform = Affine::rotate(angle.to_radians()) * Affine::scale(scale);
+        let bare = blurred(&area.to_path(0.1), transform, true);
+        let whole = blurred(&with_a_point_more(area), transform, true);
+        let apart = apart(&bare, &whole);
+        let most = apart.iter().max();
+        assert!(apart.is_empty(), "{angle}\u{b0}: {}, {most:?}", apart.len());
+    }
+}
+
+/// A path with such a point is not drawn, and strips have no larger numbers than an `f32`.
+#[test]
+fn what_is_infinitely_large_is_not_drawn_as_a_rectangle() {
+    for far in [f64::INFINITY, 1e39] {
+        let areas = [
+            Rect::new(-far, 10.0, far, 90.0),
+            Rect::new(20.0, 10.0, far, 90.0),
+            Rect::new(20.0, -far, 100.0, 90.0),
+            Rect::new(-far, -far, far, far),
+        ];
+        for area in areas {
+            let bare = blurred(&area.to_path(0.1), Affine::IDENTITY, true);
+            let whole = blurred(&with_a_point_more(area), Affine::IDENTITY, true);
+            assert_eq!(rects(&bare), 0, "a blur: {area:?}");
+            assert!(coverage(&bare) == coverage(&whole), "a blur: {area:?}");
+            let [parts, whole] = [false, true].map(|whole| {
+                let mut scene = scene();
+                scene.fill_path(&rounded(area, [(5.0, 5.0); 4], whole));
+                scene
+            });
+            assert_eq!(rects(&parts), 0, "a box: {area:?}");
+            assert!(coverage(&parts) == coverage(&whole), "a box: {area:?}");
+        }
     }
 }
 

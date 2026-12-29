@@ -840,9 +840,10 @@ impl Scene {
     /// What is in view of `path`, in device px, if it is a rectangle that covers the same pixels
     /// without strips.
     fn rect_without_strips(&self, path: &BezPath) -> Option<Rect> {
-        let transform = self.effective_path_transform();
-        let rect = boxes::as_rect(path)?;
-        let rect = into_fast_path_rect(rect, &transform, self.aliasing_threshold)?;
+        if self.aliasing_threshold.is_some() {
+            return None;
+        }
+        let rect = boxes::as_rect(path, self.effective_path_transform())?;
         boxes::within(boxes::as_strips_have_it(rect), self.clip_rect()?)
     }
 
