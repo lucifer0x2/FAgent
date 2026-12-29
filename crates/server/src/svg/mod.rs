@@ -16,6 +16,9 @@ mod markup;
 mod mask;
 #[cfg(test)]
 mod mask_tests;
+mod outline;
+#[cfg(test)]
+mod outline_tests;
 mod paint;
 mod shadow;
 mod stops;
@@ -30,7 +33,7 @@ mod vector_tests;
 use crate::error::{ApiError, Result};
 use blend::Blends;
 use fagent_layout::{
-    Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags,
+    Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags, TextPath,
     TextStroke,
 };
 use geometry::{shape, Radius};
@@ -84,6 +87,7 @@ struct Node {
     hidden: bool,
     vector: Option<SceneVector>,
     text_stroke: Option<TextStroke>,
+    text_path: Option<TextPath>,
 }
 
 impl Node {

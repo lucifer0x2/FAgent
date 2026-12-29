@@ -2,7 +2,7 @@
 //! alone, the file is an icon with the view box it was drawn for.
 use super::{
     markup::{attr, exact, paint},
-    Bounds, Node, Writer,
+    outline, Bounds, Node, Writer,
 };
 use crate::error::Result;
 use fagent_layout::{
@@ -11,7 +11,7 @@ use fagent_layout::{
 };
 use fagent_vector::{
     kurbo::{Affine, Point, Rect},
-    MITER_LIMIT,
+    ViewBox, MITER_LIMIT,
 };
 use std::fmt::Write;
 
@@ -86,6 +86,12 @@ impl Writer<'_> {
         let Some(at) = vector.view().and_then(|view| view.place(bounds)) else {
             return Ok(Vec::new());
         };
+        let mut servers = String::new();
+        let joined = match vector.is_joined() {
+            true => self.joined(&mut servers, vector),
+            false => None,
+        };
+        let vector = joined.as_ref().map_or(vector, |shape| &shape.vector);
         // A paint of the vector is placed in the box of the node, in the units of the paths, which
         // may reach out of that box.
         let around = Bounds {
@@ -95,7 +101,6 @@ impl Writer<'_> {
             height: 3.0 * height,
         };
         let units = matrix(at.inverse());
-        let mut servers = String::new();
         let mut server =
             |all: &Paint| self.fill(&mut servers, all, node.bounds, around, Some(&units));
         let parts: Vec<_> = vector.paints().collect();
@@ -106,7 +111,11 @@ impl Writer<'_> {
         let strokes = parts.iter().filter_map(|part| part.stroke.as_ref());
         let mut strokes = strokes.map(|stroke| &stroke.color);
         let stroked = strokes.find(|color| !matches!(color, Paint::Solid(_)));
-        let mut shared = Shared::default();
+        let mut shared = Shared {
+            view: vector.view(),
+            mask: joined.as_ref().and_then(|shape| shape.mask.clone()),
+            ..Shared::default()
+        };
         if let Some(all) = filled {
             shared.fill = server(all)?;
         }
@@ -188,6 +197,9 @@ struct Shared {
     fill: Option<String>,
     extra: Vec<(BlendMode, Option<String>)>,
     stroke: Option<String>,
+    view: Option<ViewBox>,
+    /// What every part is seen through.
+    mask: Option<String>,
 }
 
 impl Shared {
@@ -212,6 +224,18 @@ impl Shared {
             _ => self.stroke.as_deref(),
         }
     }
+
+    /// The outline of the stroke of `part`, when that is one to fill.
+    fn outline_of(&self, part: &PaintedPart<'_>) -> Option<String> {
+        outline::tapered(part.d, part.stroke.as_ref()?, self.view.as_ref()?)
+    }
+
+    /// `d` with the attributes of its `paint`.
+    fn path(&self, d: &str, paint: &str) -> String {
+        let mask = self.mask.as_ref();
+        let mask = mask.map_or(String::new(), |id| format!(" mask=\"url(#{id})\""));
+        format!("<path d=\"{}\"{paint}{mask}/>", attr(d))
+    }
 }
 
 /// What casts the shadow of `part`: all that is painted of it in black, however much it lets through.
@@ -223,23 +247,31 @@ fn black(part: &PaintedPart<'_>, shared: &Shared) -> Option<String> {
     let stroke = part.stroke.as_ref();
     let stroke = stroke.filter(|stroke| seen(shared.stroke_of(stroke)));
     let fill = paint("fill", "#000", 1.0).filter(|_| filled);
+    if let Some(d) = stroke.and_then(|_| shared.outline_of(part)) {
+        let fill = element(part, shared, fill, None);
+        return Some(fill.unwrap_or_default() + &shared.path(&d, " fill=\"#000\""));
+    }
     let stroke = stroke.and_then(|stroke| Some(paint("stroke", "#000", 1.0)? + &line(stroke)));
-    element(part, fill, stroke)
+    element(part, shared, fill, stroke)
 }
 
 /// `None` when it paints nothing.
-fn element(part: &PaintedPart<'_>, fill: Option<String>, stroke: Option<String>) -> Option<String> {
+fn element(
+    part: &PaintedPart<'_>,
+    shared: &Shared,
+    fill: Option<String>,
+    stroke: Option<String>,
+) -> Option<String> {
     if fill.is_none() && stroke.is_none() {
         return None;
     }
-    let mut path = format!("<path d=\"{}\"", attr(part.d));
+    let mut look = String::new();
     if fill.is_some() && part.fill_rule == FillRule::Evenodd {
-        path.push_str(" fill-rule=\"evenodd\"");
+        look.push_str(" fill-rule=\"evenodd\"");
     }
-    path.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
-    path.push_str(&stroke.unwrap_or_default());
-    path.push_str("/>");
-    Some(path)
+    look.push_str(fill.as_deref().unwrap_or(" fill=\"none\""));
+    look.push_str(&stroke.unwrap_or_default());
+    Some(shared.path(part.d, &look))
 }
 
 fn path(out: &mut Vec<(BlendMode, String)>, part: &PaintedPart<'_>, shared: &Shared) {
@@ -247,12 +279,19 @@ fn path(out: &mut Vec<(BlendMode, String)>, part: &PaintedPart<'_>, shared: &Sha
     let fill = shared.fill_of(part);
     let fill = fill.and_then(|fill| paint("fill", fill, opacity));
     let stroke = part.stroke.as_ref();
+    let outline = stroke.and_then(|stroke| {
+        let d = shared.outline_of(part)?;
+        let color = paint("fill", shared.stroke_of(stroke)?, opacity)?;
+        Some(shared.path(&d, &color))
+    });
+    // One that tapers to nothing seen has none either.
+    let stroke = stroke.filter(|stroke| stroke.taper.is_none());
     let mut stroke = stroke.and_then(|stroke| {
         let color = paint("stroke", shared.stroke_of(stroke)?, opacity)?;
         Some(color + &line(stroke))
     });
     let mut add = |mode: BlendMode, fill: Option<String>, stroke: Option<String>| {
-        out.extend(element(part, fill, stroke).map(|path| (mode, path)));
+        out.extend(element(part, shared, fill, stroke).map(|path| (mode, path)));
     };
     // The stroke goes over all fills.
     let extra = shared.extra_of(part);
@@ -269,6 +308,7 @@ fn path(out: &mut Vec<(BlendMode, String)>, part: &PaintedPart<'_>, shared: &Sha
         add(*mode, fill, None);
     }
     add(BlendMode::Normal, None, stroke);
+    out.extend(outline.map(|path| (BlendMode::Normal, path)));
 }
 
 /// The attributes of a stroke, without its paint, that differ from what SVG has without them.
