@@ -108,17 +108,18 @@ in a list, `blendMode?`. A fill style may be any of them.
 | `type` | Keys | Row | Vello | Preview | SVG |
 | --- | --- | --- | --- | --- | --- |
 | `solid` | `color` (only needed for `opacity` or `blendMode`) | 10 | fill | color | fill |
-| `linear` | `angle?` or `from`,`to` `[x,y]` in parts of the box; `stops` | 19 | as today | `linear-gradient`; with handles an SVG background | gradient |
+| `linear` | `angle?` or `from`,`to` `[x,y]` in parts of the box; `stops` | 19 | as today | `linear-gradient`; with handles its stops are moved along the line | gradient |
 | `radial` | `center?`, `radius?`, `angle?` turns the ellipse; `stops` | 19 | paint transform | as today; turned: SVG background | `gradientTransform` |
 | `conic` | `angle?`:0 is up, `center?`, `stops` | 5 | sweep gradient | `conic-gradient(from …)` | `SVG_PAINT_APPROXIMATED`: 64 wedges |
-| `diamond` | `center?`, `radius?`, `angle?`, `stops` | 19 | 4 linear quarters added up | SVG background | 4 clipped gradients |
-| `image` | `assetId`, `fit?`: `cover` (default), `contain`, `fit`, `tile`; `crop?`; `scale?` 0.01..100 for tiles; `adjust?` | 2 | image paint, `Extend::Repeat` for tiles, `Medium` | `background-image/-size/-repeat` | `<pattern>` with the `<image>` |
+| `diamond` | `center?`, `radius?`, `angle?`, `stops` | 19 | 2 mirrored linear gradients, each in two opposite quarters, added up | SVG background | `<pattern>` with the same 2 |
+| `image` | `assetId`, `fit?`: `cover` (default), `contain`, `fit`, `tile`; `crop?`, not for tiles; `scale?` 0.01..100 for tiles; `adjust?` | 2 | image paint, `Extend::Repeat` for tiles, `Medium` | `background-image/-size/-repeat` | `<pattern>` with the `<image>` |
 | `noise` | `size?` 0.5..100 px:1, `density?` 0..1:0.5, `colors?` 1..3, `seed?` | 18 | a 128 px tile from a fixed generator; below half a device pixel per grain its mean color | tile as data URI | `<pattern>` |
 | `pattern` | `nodeId`, `scale?`, `gap?`, `offset?`: `row`, `column` | 24 | a tile made of that node | tile as data URI | `<pattern>` |
 | `mesh` | `points`: 3..16 `[x, y, color]` | 27 | a made 256 px picture, stretched | data URI | `<image>` |
 
 - **`fill`** (10): a paint or a list of 0..8. Scene: `fill` is the bottom one, `extraFills` the others (built, drawn by Vello
-  and SVG). `[]` is transparent. A state fill replaces all. Canvas draws the bottom one.
+  and SVG). `[]` is transparent. A state fill replaces all. Canvas draws the bottom one. A bottom one it does not know stands in
+  `extraFills` over a transparent `fill`, because Canvas would fail on it or draw it as a radial gradient; a list of 8 then has 9.
 - **Text** (1): the same `fill`, over the node's box (CSS `background-clip: text`). Scene and preview unchanged in shape; SVG
   text takes the same `url(#…)`. A text fill that is a gradient or an image is not one color, so greeked bars use its mean.
 - **`assetId`** inside a paint is found by the reference walkers of storage and the server; these look at the node only
@@ -197,7 +198,7 @@ the same as `feComponentTransfer` and `feColorMatrix`.
 
 The node kind, its paths, solid and gradient fills, one stroke with `cap`, `join` and `dash`, components and SVG files are built ([Task 61](61-vector-node.md)). It lacks:
 
-- **Paints**: `fill` takes every paint of a box (P1), `stroke.color` one paint over the node's box (P5). Entries of `path` stay solid.
+- **Paints**: `fill` takes every paint of a box (built in P1), `stroke.color` one paint over the node's box (P5). Entries of `path` stay solid.
 - **`shadow`** without `spread` and `inset`, and **`effects`**, which follow the outline (P5, P2).
 - **`stroke.dash`** with more than one pair and **`stroke.miterLimit`** (P5), in view box units.
 - Its diagnostic is `VECTOR_NOT_DRAWN`; a vector's paint is never also a `CANVAS_NOT_DRAWN`.
@@ -339,3 +340,24 @@ random turned trees: drawn = drawn without culling, hit = pixel under the pointe
 
 **P10 Made textures** (rows 18, 24, 29, 27 as presets). Needs P2, P4. **P11 Glass and growing blur** (rows 20, 21). Needs P2, P7. Owns: `effects/{glass,steps}.rs`. AC: flat glass (all 0) = the
 backdrop; steps without visible bands at 5 pictures. **P12**: rows 22, 25, 26, 28 as the owner decides.
+
+## 9. Results
+
+### P1 Paint kinds (rows 2, 5, 19)
+
+Built as in part 5 for boxes and for the `fill` of vectors: `conic`, `diamond` and `image` paints, `from` and `to` of `linear`, `angle` of `radial`; as value,
+style, state and override. `Gradient::run` in `layout` has the geometry for Vello and SVG.
+
+- **For paints elsewhere** (top of `paint-vello/src/paint.rs`): `Parsed::brushes(box, alpha, images)` and `Brushes::paint(painter, fill)`, which calls
+  `fill` once per brush, in place of `Parsed::brush`. SVG: `Writer::fill`. Preview: `backgroundDeclarations`, `serverMarkup`.
+- **Left the contract:** the scene field of a box's paint (part 5, `fill`), a diamond in 2 parts and 2 layers instead of 4 and 5, handles in CSS without a picture, no
+  `crop` with `tile`. A PNG of a Chromium server says `CANVAS_NOT_DRAWN` in the file and in the warnings of a preview, as for vectors.
+- **Measured.** An image fill is an image node of the same `fit` within 1/255, but for a line of 1 px at box edges that lie between pixels, where a node cuts twice.
+  `vello_cpu` and `vello_gpu` within 1 ‰; in Chromium WebGL2 draws what WebGPU does, to the bit. Tiles have no seam at scales 0.31 to 3.3 and across export bands.
+  8,000 random designs with and without `direct`: no pixel over 8/255. `npm --prefix web run test:paints` holds a server's PNG against its SVG file and the preview: at
+  most 0.8 % of a node's pixels over 16/255, tiles up to 9 %, because Vello blends the first and last pixels of neighboring tiles and a browser ends each one.
+- **Limits.** Past a hard stop at exactly 1 the color before it goes on (both backends, also before); an image larger than a texture can be has smaller tiles on the desktop
+  than in an export; `contain` with `crop` shows the rest of the image beside it in the preview of boxes, as for image nodes.
+- **Bytes.** Engine WASM (brotli q11) 1,376,264 → 1,383,422 B, + 7.2 KB; raw 6,160,017 → 6,157,818 B. A derived reader of the enum of paints cost another 8 KB, so
+  `model/paint/written.rs` reads all kinds as one record; a new kind adds its keys there. `effects.md` 740 → 1,706 B,
+  `props.md` + 36 B; `capabilities` only points to `effects.md` for paints now and is 25 B smaller, 6,868 of 7,000.

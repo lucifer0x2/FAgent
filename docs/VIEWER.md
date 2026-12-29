@@ -341,7 +341,9 @@ Canvas2D/Konva remains selectable and is the fallback; this path never removes i
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
 the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
-entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
+entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
+know (Task 65: images, conic and diamond gradients, handles, turned radials) come as `extraFills` over a
+`transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -593,8 +595,8 @@ visited. The stand-in is built once per frame in `Prepared` and does not depend 
   paint (a clipping ancestor bounds it and may still collapse). A node with no rect that
   paints nothing has longest side 0 and collapses to nothing.
 - Color: a coverage-weighted (area, premultiplied) average over that rect, in paint order:
-  the own fill (a gradient as the mean of its stops), text as its greek bars (0.55 × font size
-  per line at 40% alpha), an image as a neutral gray (`#c8ccd2`), then the children's
+  the own fills (a gradient as the mean of its stops, an image as a neutral gray, `#c8ccd2`), text as
+  its greek bars (0.55 × font size per line at 40% alpha), an image node as that gray, then the children's
   stand-ins as one layer source-over (each child taken to overlap the ones before it as
   little as the areas allow: side by side they add up by area, as child groups do, and a
   child over a full-size one composites over it), then the stroke ring by its area; node
@@ -1497,8 +1499,10 @@ layers, then `.oc-stroke`, a border overlay outside the node's own clip,
 sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
-fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
-spans the node's box. Elements are created with `createElementNS`, never parsed, and only literal
+fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
+an image is placed in the node's box (`vectorServer.ts`). The fills of a box are CSS backgrounds
+(`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
+(`gradientPicture.ts`). Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
@@ -1559,7 +1563,10 @@ focus); the preview loads one snapshot and does not follow live SSE commits (use
 Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint units),
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
-hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area) and
+hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
+`npm --prefix web run test:paints` (every kind of fill on a box and an icon, at rest and hovered: a
+temporary server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and
+`web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`
 and `renderer/dist`) with a temporary data root,

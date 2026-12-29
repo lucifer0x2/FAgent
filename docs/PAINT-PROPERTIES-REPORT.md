@@ -148,7 +148,7 @@ max 86 at scale 2, ≤ 7 px / max 8 at scale 1.
 ## Published limits and open risks
 
 - SVG: shadow/stroke are not drawn, with a per-file diagnostic; export PNG if needed.
-- Not supported: blur, conic gradient, gradient/shadow on text. (Shadow in a state: supported on box kinds since Task 45 item 3
+- Not supported: blur, gradient/shadow on text (conic gradients and image fills: Task 65). (Shadow in a state: supported on box kinds since Task 45 item 3
   (FB-44), 2026-11-30.)
 - Preview: a center stroke with odd width places the overlay at half a CSS px, and Chromium
   snaps (1140 px / max 208 at scale 1, width `[3,9,5,13]`) — a pre-existing fractional-DOM

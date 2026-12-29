@@ -96,6 +96,7 @@ compare the two backends rather than set a baseline.
 | Board, cold (p50) | ~1 972 ms | ~2 501 ms |
 | Frame, warm (p50 / p95) | ~125 / 162 ms | ~132 / 151 ms |
 | Vectors (icons and shapes) | Drawn | Left out; the PNG says so with `VECTOR_NOT_DRAWN` |
+| Image, conic and diamond fills, gradient handles, turned radials | Drawn | Left out; the PNG says so with `CANVAS_NOT_DRAWN` |
 | Pixels match | What the FAgent viewer draws: the same layout → text → `paint-vello` path | What a Chromium browser draws (Canvas2D in headless Chromium) |
 
 **Two renderers, one design.** The backends differ the way two browser engines do (Firefox's

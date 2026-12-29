@@ -92,7 +92,8 @@ title bar.
 - **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
   stop and the arrow keys walk them. Every tab keeps its own scroll position and whether the card
   is put away. A token or style shows its name and copies its value: colors
-  as `#RRGGBB` or `#RRGGBBAA`, gradients as text. A number with more than two decimals is
+  as `#RRGGBB` or `#RRGGBBAA`, gradients and images as text (`Image, tile at 50%: <asset>`), a paint of
+  a kind it does not know as its JSON. A number with more than two decimals is
   shown rounded and copied whole. The name of an instance's component is a link that opens the
   component's page and selects it. What an instance changes is told in the words of the other
   sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its JSON.

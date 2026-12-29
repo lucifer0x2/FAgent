@@ -69,7 +69,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; no authored value gives any yet; drawn by the Vello engine, the `vello` export and SVG, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -253,7 +253,7 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 | `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?}`, bottom first | |
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
-| `fill` | As on boxes (a gradient spans the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
+| `fill` | As on boxes (gradients and images are placed in the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
 | `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
@@ -287,6 +287,30 @@ apply to a vector ([Icons](COMPONENTS.md#icons)). It may not stand directly unde
 
 What draws it: every Vello backend, SVG export and the HTML preview. A PNG of a `chromium` server
 and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
+
+### Paints
+
+The `fill` of a box or a `vector`, a fill style, and their states and overrides take a solid (hex,
+`{"tokenId"}`, `{"styleId"}`) or an object with a `type` (Task 65). Text, strokes, shadows and entries
+of a vector's `path` take solids.
+
+| `type` | Keys |
+| --- | --- |
+| `linear` | `angle?` (180), or `from` and `to`; `stops` |
+| `radial`, `diamond` | `center?` ([0.5, 0.5]), `radius?` px or [rx, ry] (to the farthest corner), `angle?` (0, turns it), `stops` |
+| `conic` | `angle?` (0, up), `center?`, `stops` |
+| `image` | `assetId`; `fit?` `cover` (default), `contain`, `fit` or `tile`; `crop?` (not for tiles); `scale?` 0.01..100 (tiles, px per image pixel) |
+
+- `from`, `to` and `center` are parts of the box, -10..10; angles are degrees clockwise. `stops` are
+  2..16 `[position, color]`, blended premultiplied as in CSS. Colors take color tokens, `scale` a number
+  token, both in the node's theme.
+- An `assetId` in a paint counts as a reference like an image node's: a missing one is refused, the
+  asset is in the scene's `assets`, in the page's guards and in the scope of an export, and a file that
+  cannot be read fails strict exports. Boards show `#ffe4e6` in the shape until it is there.
+- In a scene, a box has the paints that Canvas2D knows (solids, `linear` by angle, `radial` without a
+  turn) in `fill` and the others in `extraFills`; a vector has its own in `vector.fill`.
+- SVG files have no conic gradient and draw it in 64 steps (`SVG_PAINT_APPROXIMATED`). A PNG of a
+  `chromium` server leaves out what is in `extraFills`; its file says `CANVAS_NOT_DRAWN node=…`.
 
 ### Hover animation sources
 
