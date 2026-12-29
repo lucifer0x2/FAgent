@@ -15,7 +15,8 @@ fn document() -> Document {
                 "width":"fill","height":"hug","opacity":0.5,"visible":false,
                 "layout":{"mode":"row","gap":{"tokenId":"gap"},"padding":[8,16],"justify":"space-between",
                     "breakpoints":[{"maxWidth":400,"layout":{"mode":"column"}}]},
-                "stroke":[{"color":"#000","width":2,"align":"outside","dash":[4,2]},{"color":"#fff"}],
+                "stroke":[{"color":"#000","width":2,"align":"outside","dash":[4,2,1,2],
+                    "dashOffset":3,"cap":"round"},{"color":"#fff"}],
                 "shadow":[{"y":4,"blur":16,"color":"#1d243322"}],
                 "states":{"hover":{"opacity":1}},"links":[]})),
             node("title", Some("screen"), "text", json!({"text":"Hello","styleId":"heading",
@@ -117,7 +118,9 @@ fn every_authored_property_has_a_place() {
             "Stroke 1=#000000 100%",
             "Width=2 px",
             "Align=Outside",
-            "Dash=4, 2 px",
+            "Dash=4, 2, 1, 2 px",
+            "Dash offset=3 px",
+            "Cap=Round",
             "Stroke 2=#FFFFFF 100%",
             "Shadow=#1D2433 13%",
             "Offset=0, 4 px",
@@ -544,7 +547,7 @@ fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
         value
     };
     for (key, value) in [
-        ("stroke", with(known.clone(), "cap", json!("round"))),
+        ("stroke", with(known.clone(), "taper", json!([0, 1]))),
         ("stroke", with(known.clone(), "width", json!("thin"))),
         ("stroke", with(known.clone(), "align", json!(1))),
         ("stroke", with(known.clone(), "dash", json!("dotted"))),
@@ -703,6 +706,7 @@ fn authored(key: &str) -> Value {
         "blendMode" => json!("multiply"),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
+        "shadow" => json!([{"y":2,"blur":4,"color":"#000"}]),
         "path" => json!([{"d":"M0 0h5"}, {"d":"M0 5h5","fill":"#f00","opacity":0.4}]),
         "viewBox" => json!([0, -960, 960, 960]),
         "fillRule" => json!("evenodd"),
@@ -763,7 +767,13 @@ fn every_key_of_a_vector_stands_in_one_place() {
         let lines = all.iter().filter(|line| line.0 == part);
         lines.map(|(_, line)| &**line).collect()
     };
-    assert!(part("Layout").ends_with(&["Fill=None -", "Layer blur=6 px"]));
+    let layout = part("Layout");
+    let shadow = ["Shadow=#000000 100%", "Offset=0, 2 px", "Blur=4 px"];
+    assert!(layout.contains(&"Fill=None -") && layout.contains(&"Layer blur=6 px"));
+    assert!(
+        shadow.iter().all(|line| layout.contains(line)),
+        "{layout:?}"
+    );
     assert_eq!(
         part("Vector"),
         [
