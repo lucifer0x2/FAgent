@@ -3,7 +3,7 @@
 //! not drawn.
 //!
 //! What comes out are outlines like those of a straight line, so fills and clips need nothing of their
-//! own. They are kept with the shaped line: the same badge in many places is turned once. Baselines are
+//! own. They are kept like shaped lines: the same badge in many places is turned once. Baselines are
 //! never moved to whole pixels, as [`crate::text::Placement`] does with others.
 use crate::outlines::{Outline, Outlines};
 use crate::resources::Font;
@@ -31,10 +31,10 @@ fn track(n: &SceneNode, path: &TextPath) -> Option<Track> {
     Track::new(&(at * scan(&path.path).ok()?.outline))
 }
 
-/// What decides about a line along `path`, besides how it is shaped.
-fn key(n: &SceneNode, path: &TextPath) -> u64 {
+/// What decides about the line `text` along `path`, besides how it is set.
+fn key(n: &SceneNode, path: &TextPath, text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    path.path.hash(&mut hasher);
+    (text, &path.path).hash(&mut hasher);
     path.view_box.map(|v| v.map(f32::to_bits)).hash(&mut hasher);
     let size = path.view_box.map(|_| (n.bounds.width, n.bounds.height));
     let size = size.map(|(w, h)| (w.to_bits(), h.to_bits()));
@@ -52,25 +52,29 @@ pub(crate) fn bent(
     set: Setting,
 ) -> Option<Bent> {
     let path = n.text_path.as_deref()?;
-    Some(run.bent(key(n, path), || {
-        let outlines = turned(n, path, text, run, font, set);
-        let scale = font.size(set).map_or(0.0, |size| size.scale);
-        let boxes = outlines.iter().flatten().map(|outline| {
-            let b = outline.path.bounding_box();
-            let (x, y) = (f64::from(outline.x), f64::from(outline.y));
-            Rect::new(
-                x + b.x0 * scale,
-                y - b.y1 * scale,
-                x + b.x1 * scale,
-                y - b.y0 * scale,
-            )
-        });
-        let ink = boxes.reduce(|a, b| a.union(b));
-        Bent {
-            outlines: Arc::new(Outlines::new(outlines.unwrap_or_default())),
-            ink,
-        }
-    }))
+    let key = (set, key(n, path, text));
+    if let Some(known) = font.known_bent(&key) {
+        return Some(known);
+    }
+    let outlines = turned(n, path, text, run, font, set);
+    let scale = font.size(set).map_or(0.0, |size| size.scale);
+    let boxes = outlines.iter().flatten().map(|outline| {
+        let b = outline.path.bounding_box();
+        let (x, y) = (f64::from(outline.x), f64::from(outline.y));
+        Rect::new(
+            x + b.x0 * scale,
+            y - b.y1 * scale,
+            x + b.x1 * scale,
+            y - b.y0 * scale,
+        )
+    });
+    let ink = boxes.reduce(|a, b| a.union(b));
+    let bent = Bent {
+        outlines: Arc::new(Outlines::new(outlines.unwrap_or_default())),
+        ink,
+    };
+    font.keep_bent(key, bent.clone());
+    Some(bent)
 }
 
 fn turned(

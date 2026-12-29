@@ -2,7 +2,7 @@
 //! that is kept of a shaped line or an outline is kept for one of these.
 use fagent_layout::{SceneNode, Tags};
 
-/// Faces one font keeps ready. Most fonts are set in one or two ways.
+/// Faces one font keeps ready, and as many as one picture has. Most fonts are set in one or two ways.
 const MOST: usize = 64;
 
 /// The setting of a text, as a key. The numbers of the last two are never used again for others.
@@ -38,6 +38,8 @@ impl Setting {
 
 struct Face {
     number: u32,
+    /// The picture that had it last.
+    picture: u64,
     axes: u32,
     features: Tags<u16>,
     variations: Tags<f32>,
@@ -50,6 +52,7 @@ pub(crate) struct Faces {
     plain: fagent_text::Font,
     set: Vec<Face>,
     last: u32,
+    picture: u64,
 }
 
 impl Faces {
@@ -58,7 +61,16 @@ impl Faces {
             plain,
             set: Vec::new(),
             last: 0,
+            picture: 0,
         }
+    }
+
+    /// Beyond [`MOST`], those that the last two pictures did not have are forgotten.
+    pub fn start_picture(&mut self) {
+        if self.set.len() > MOST {
+            self.set.retain(|face| face.picture + 1 >= self.picture);
+        }
+        self.picture += 1;
     }
 
     pub fn font(&self, setting: Setting) -> &fagent_text::Font {
@@ -83,12 +95,10 @@ impl Faces {
     }
 
     fn numbers(&mut self, features: &Tags<u16>, variations: &Tags<f32>) -> (u32, u32) {
-        let same = |face: &&Face| face.features == *features && face.variations == *variations;
-        if let Some(known) = self.set.iter().find(same) {
+        let same = |face: &&mut Face| face.features == *features && face.variations == *variations;
+        if let Some(known) = self.set.iter_mut().find(same) {
+            known.picture = self.picture;
             return (known.number, known.axes);
-        }
-        if self.set.len() == MOST {
-            self.set.remove(0);
         }
         self.last += 1;
         let number = self.last;
@@ -99,6 +109,7 @@ impl Faces {
         };
         self.set.push(Face {
             number,
+            picture: self.picture,
             axes,
             features: features.clone(),
             variations: variations.clone(),

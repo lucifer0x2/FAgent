@@ -1,10 +1,12 @@
 //! What stays of the text a board had.
+use crate::outlines::Outlines;
 use crate::resources::{Font, Resources};
 use crate::shaped::Run;
+use crate::text_path::{self, Bent};
 use fagent_layout::SceneNode;
 use serde_json::{json, Value};
-use std::sync::Arc;
-use vello_common::kurbo::BezPath;
+use std::sync::{Arc, Weak};
+use vello_common::kurbo::{BezPath, PathEl};
 
 const SIZE: f32 = 16.0;
 
@@ -141,19 +143,110 @@ fn each_setting_has_lines_of_its_own_and_outlines_where_they_differ() {
 #[test]
 fn a_setting_that_was_dropped_is_not_mixed_up_with_a_new_one() {
     let mut resources = resources();
-    let font = font(&mut resources);
     let narrow = |step: i32| {
         text(
             SIZE,
             json!({"fontVariations":{"wdth":62.5 + step as f32 / 8.0}}),
         )
     };
-    let width = |font: &mut Font, step| {
+    let mut width = |step| {
+        resources.forget_beyond(usize::MAX);
+        let font = self::font(&mut resources);
         let set = font.setting(&narrow(step));
         font.run("mm", set).unwrap().glyphs[1].x
     };
-    let first: Vec<f32> = (0..300).map(|step| width(font, step)).collect();
+    let first: Vec<f32> = (0..300).map(&mut width).collect();
     assert!(first.is_sorted() && first[0] < first[299]);
-    let again: Vec<f32> = (0..300).rev().map(|step| width(font, step)).collect();
+    let again: Vec<f32> = (0..300).rev().map(&mut width).collect();
     assert!(first.iter().eq(again.iter().rev()));
+}
+
+/// A label along a path that begins `offset` px along it.
+fn curved(offset: f64) -> SceneNode {
+    let bounds = json!({"x":0,"y":0,"width":400,"height":0});
+    text(
+        SIZE,
+        json!({"textPath":{"path":"M0 0h400","offset":offset,"bounds":bounds}}),
+    )
+}
+
+/// Draws a line along its path, as far as the caches are concerned.
+fn bend(font: &mut Font, label: &str, offset: f64) -> Bent {
+    let node = curved(offset);
+    let set = font.setting(&node);
+    let run = font.run(label, set).unwrap();
+    text_path::bent(&node, label, &run, font, set).unwrap()
+}
+
+/// Every glyph on a path has an outline of its own, which is most of what is kept.
+#[test]
+fn curved_labels_that_are_gone_are_forgotten() {
+    const LIMIT: usize = 2_000_000;
+    let mut resources = resources();
+    let mut all = Vec::new();
+    for edit in 0..300 {
+        resources.forget_beyond(LIMIT);
+        let label = format!("The label after edit {edit} of this long session");
+        let bent = bend(font(&mut resources), &label, 0.0);
+        all.push(Arc::downgrade(&bent.outlines));
+    }
+    let bytes = |line: Arc<Outlines>| {
+        let elements = line.iter().map(|o| o.path.elements().len());
+        elements.sum::<usize>() * size_of::<PathEl>()
+    };
+    let kept: usize = all.iter().filter_map(Weak::upgrade).map(bytes).sum();
+    let counted = font(&mut resources).shaped_bytes();
+    assert!((LIMIT / 2..=counted).contains(&kept), "{kept} of {counted}");
+    assert!(counted < 2 * LIMIT + 100_000, "{counted}");
+}
+
+/// However many there are of the same words, or of settings of a font.
+#[test]
+fn what_a_picture_has_is_there_for_the_next_one() {
+    let mut resources = resources();
+    let picture = |resources: &mut Resources| -> Vec<Arc<Outlines>> {
+        // As if the one before had too much.
+        resources.forget_beyond(1);
+        let font = font(resources);
+        let lines = (0..40).map(|i| bend(font, "Round and round", f64::from(i)).outlines);
+        let lines: Vec<_> = lines.collect();
+        let narrow = |i| {
+            text(
+                SIZE,
+                json!({"fontVariations":{"wdth":70.0 + f64::from(i) / 10.0}}),
+            )
+        };
+        let narrow = (0..100).map(|i| {
+            let set = font.setting(&narrow(i));
+            let run = font.run("Agency", set).unwrap();
+            font.outlines(&run, set).clone()
+        });
+        lines
+            .into_iter()
+            .chain(narrow.collect::<Vec<_>>())
+            .collect()
+    };
+    let first = picture(&mut resources);
+    for _ in 0..3 {
+        let next = picture(&mut resources);
+        let same = first.iter().zip(&next).filter(|(a, b)| Arc::ptr_eq(a, b));
+        assert_eq!(same.count(), 140);
+    }
+}
+
+/// As when someone drags an axis for long.
+#[test]
+fn settings_that_are_gone_are_forgotten() {
+    let mut resources = resources();
+    let number = |resources: &mut Resources, wdth: f64| {
+        resources.forget_beyond(usize::MAX);
+        let node = text(SIZE, json!({"fontVariations":{"wdth":wdth}}));
+        font(resources).setting(&node)
+    };
+    let first = number(&mut resources, 63.0);
+    assert_eq!(number(&mut resources, 63.0), first);
+    for step in 0..500 {
+        number(&mut resources, 64.0 + f64::from(step) / 20.0);
+    }
+    assert_ne!(number(&mut resources, 63.0), first, "it was made anew");
 }

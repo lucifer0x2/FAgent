@@ -2,7 +2,8 @@
 //! encodes: shaped lines and glyph outlines (shaping is the costly part of text).
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
-use crate::shaped::{Run, Shaped};
+use crate::shaped::{BentKey, Run, Shaped};
+use crate::text_path::Bent;
 use crate::typeface::{Faces, Setting, Shape as Drawn};
 use fagent_layout::SceneNode;
 use fagent_text::{DrawMemory, LineExtents, PathSink, ScalerFont};
@@ -80,6 +81,9 @@ impl Resources {
     }
 
     pub(crate) fn forget_beyond(&mut self, bytes: usize) {
+        for font in self.fonts.values_mut() {
+            font.faces.start_picture();
+        }
         let recent = self.fonts.values().map(|font| font.shaped.recent_bytes());
         if recent.sum::<usize>() > bytes {
             for font in self.fonts.values_mut() {
@@ -136,6 +140,14 @@ impl Font {
             Some(Run::new(glyphs.collect()))
         };
         self.shaped.run(text, set, shape)
+    }
+
+    pub(crate) fn known_bent(&mut self, key: &BentKey) -> Option<Bent> {
+        self.shaped.bent(key)
+    }
+
+    pub(crate) fn keep_bent(&mut self, key: BentKey, bent: Bent) {
+        self.shaped.keep_bent(key, bent);
     }
 
     /// The middle of each glyph of the line `text`, CSS px along it: that of a letter for the marks on it.
