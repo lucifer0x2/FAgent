@@ -273,6 +273,36 @@ fn an_outline_at_a_distance_keeps_that_distance() {
     }
 }
 
+/// The inner outline of a border that is wider than the radius on one side only.
+#[test]
+fn a_corner_with_a_radius_on_one_side_only_is_square() {
+    let base = corners(BOX, [16.0; 4], 0.6);
+    let inner = Rect::new(4.0, 4.0, 180.0, 156.0);
+    let flat = |r: [f64; 2]| r.map(|r| (r - 4.0).max(0.0));
+    for [x, y] in [[20.0, 4.0], [4.0, 20.0]] {
+        for narrow in 1..16_u32 {
+            // `narrow` says which corners have the wide side.
+            let radii = std::array::from_fn(|i| match narrow >> i & 1 {
+                1 => flat([20.0 - x, 20.0 - y]),
+                _ => flat([16.0; 2]),
+            });
+            let path = base.with_radii(radii).path(inner);
+            for segment in path.segments() {
+                if let PathSeg::Line(line) = segment {
+                    let along = line.p1 - line.p0;
+                    let straight = along.x.abs().min(along.y.abs()) < 1e-9;
+                    assert!(straight, "{radii:?}: {line:?}");
+                }
+            }
+            // Nothing is cut off a square corner, and little of the others.
+            let missing = inner.area() - kurbo::Shape::area(&path);
+            let square = f64::from(narrow.count_ones());
+            let most = (4.0 - square) * 12.0 * 12.0 * 0.25;
+            assert!((-1e-6..=most).contains(&missing), "{radii:?}: {missing}");
+        }
+    }
+}
+
 #[test]
 fn an_outline_without_room_for_it_gives_way_too() {
     // The inner edge of a wide ring: the square corner beside it does not get smaller.

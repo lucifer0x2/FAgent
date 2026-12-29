@@ -276,11 +276,17 @@ impl Corners {
             (Point::new(b.x1, b.y1), [-1.0, -1.0]),
             (Point::new(b.x0, b.y1), [1.0, -1.0]),
         ];
+        // A border that is wider than the radius on one side leaves the other one, and nothing to
+        // draw between them.
+        let is_square = |i: usize| self.radii[i].iter().any(|r| *r <= 0.0);
         let points = |i: usize| {
             let (corner, inward) = places[i];
             let place =
                 |[u, v]: [f64; 2]| Point::new(corner.x + inward[0] * u, corner.y + inward[1] * v);
-            self.curve(i).map(place)
+            match is_square(i) {
+                true => [corner; 10],
+                false => self.curve(i).map(place),
+            }
         };
         let mut at = points(0)[0];
         p.move_to(at);
@@ -294,7 +300,7 @@ impl Corners {
             }
             at = points[9];
             // A square corner is one point, a round one only has the arc.
-            let parts = if self.radii[i][0] <= 0.0 {
+            let parts = if is_square(i) {
                 0..0
             } else if self.smooth[i].amount > 0.0 {
                 0..3
