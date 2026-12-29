@@ -139,51 +139,63 @@ pub(super) fn stroke(value: &Value, field: &str) -> Result<()> {
     Ok(())
 }
 
+/// The two shares of a `taper` as the `f32` that a scene has.
+fn shares(value: &Value) -> Option<[f32; 2]> {
+    let [start, end] = &value.as_array()?[..] else {
+        return None;
+    };
+    Some([start.as_f64()? as f32, end.as_f64()? as f32])
+}
+
 fn taper(value: &Value, field: &str) -> Result<()> {
-    let shares = value.as_array().filter(|shares| shares.len() == 2);
-    let shares: Option<Vec<f64>> = shares.and_then(|v| v.iter().map(Value::as_f64).collect());
-    let shares = shares.filter(|v| v.iter().all(|share| (0.0..=1.0).contains(share)));
-    match shares.is_some_and(|shares| shares.iter().any(|share| *share > 0.0)) {
+    let is_share = |share: &f32| (0.0..=1.0).contains(share);
+    let shares = shares(value).filter(|shares| shares.iter().all(is_share));
+    match shares.is_some_and(|shares| shares != [0.0; 2]) {
         true => Ok(()),
         false => Err(invalid(field, "Stroke taper is [start, end]: the shares of the width, 0 to 1, where the path begins and where it ends, not both 0")),
     }
 }
 
-/// Every stroke of the resolved `props` as it is drawn, with the field that says the most about it.
-fn strokes(props: &Map<String, Value>) -> Vec<(String, Map<String, Value>)> {
-    let own = props.get("stroke").and_then(Value::as_object);
-    let mut all = vec![("props.stroke".to_owned(), own.cloned().unwrap_or_default())];
+/// Fails where a taper meets a dash. One of them may be the vector's and the other that of an entry or a
+/// state; an entry changes the stroke of a state as it does the one at rest.
+pub(super) fn tapered(props: &Map<String, Value>) -> Result<()> {
+    type Stroke<'a> = Option<&'a Map<String, Value>>;
+    let tapers = |v: &Value| shares(v).is_some_and(|shares| shares != [1.0; 2]);
+    let dashed = |v: &Value| v.as_array().is_some_and(|v| !v.is_empty());
+    let meet = |under: Stroke<'_>, over: Stroke<'_>| {
+        let of = |key: &str| over.and_then(|s| s.get(key)).or_else(|| under?.get(key));
+        of("taper").is_some_and(tapers) && of("dash").is_some_and(dashed)
+    };
+    let refused = |stroke: String, entry: &str| {
+        invalid(
+            format!("{stroke}.taper"),
+            format!("A tapered stroke has no dash: leave one of them out{entry} ([1,1] is no taper, [] no dash)"),
+        )
+    };
     let entries = props.get("path").and_then(Value::as_array);
-    for (i, entry) in entries.into_iter().flatten().enumerate() {
-        if let Some(stroke) = entry.get("stroke").and_then(Value::as_object) {
-            let mut whole = own.cloned().unwrap_or_default();
-            whole.extend(stroke.clone());
-            all.push((format!("props.path[{i}].stroke"), whole));
+    let entries = entries.into_iter().flatten().enumerate();
+    let entries = entries.filter_map(|(i, entry)| Some((i, entry.get("stroke")?.as_object()?)));
+    let resting = props.get("stroke").and_then(Value::as_object);
+    if meet(resting, None) {
+        return Err(refused("props.stroke".into(), ""));
+    }
+    for (i, entry) in entries.clone() {
+        if meet(resting, Some(entry)) {
+            return Err(refused(format!("props.path[{i}].stroke"), ""));
         }
     }
     let states = props.get("states").and_then(Value::as_object);
     for (name, state) in states.into_iter().flatten() {
-        if let Some(stroke) = state.get("stroke").and_then(Value::as_object) {
-            all.push((format!("props.states.{name}.stroke"), stroke.clone()));
-        }
-    }
-    all
-}
-
-/// Fails for a stroke with a taper and a dash, one of which may be the vector's and the other that of an
-/// entry.
-pub(super) fn tapered(props: &Map<String, Value>) -> Result<()> {
-    for (field, stroke) in strokes(props) {
-        let tapers = |v: &Value| {
-            v.as_array()
-                .is_some_and(|v| v.iter().any(|v| v.as_f64() != Some(1.0)))
+        let Some(stroke) = state.get("stroke").and_then(Value::as_object) else {
+            continue;
         };
-        let dashed = |v: &Value| v.as_array().is_some_and(|v| !v.is_empty());
-        if stroke.get("taper").is_some_and(tapers) && stroke.get("dash").is_some_and(dashed) {
-            return Err(invalid(
-                format!("{field}.taper"),
-                "A tapered stroke has no dash: leave one of them out ([1,1] is no taper, [] no dash)",
-            ));
+        let field = format!("props.states.{name}.stroke");
+        if meet(Some(stroke), None) {
+            return Err(refused(field, ""));
+        }
+        let mut entries = entries.clone();
+        if let Some((i, _)) = entries.find(|(_, entry)| meet(Some(stroke), Some(entry))) {
+            return Err(refused(field, &format!(" of this and path[{i}]")));
         }
     }
     Ok(())

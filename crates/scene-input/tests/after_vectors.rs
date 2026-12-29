@@ -2,7 +2,13 @@
 //! excludes, and what instances and states make of it.
 #[allow(dead_code)]
 mod fixture_support;
-use fagent_scene_input::{validate::Candidate, *};
+use fagent_scene_input::{
+    validate::{
+        delta::{facts, validate_batch, Batch},
+        Candidate,
+    },
+    *,
+};
 use fixture_support::*;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -221,4 +227,111 @@ fn a_taper_has_two_shares_and_no_dash() {
     // A box has a width for each side instead.
     let boxed = json!({"stroke":{"color":"#111","taper":[1, 0]}});
     assert!(after(create(NodeKind::Rectangle, boxed)).is_err());
+}
+
+/// An entry changes the stroke of a state as it does the one at rest.
+#[test]
+fn a_state_and_an_entry_may_not_make_a_tapered_dash_together() {
+    let line = |entry: Value, resting: Value, state: Value| {
+        let mut props = json!({"path":[{"d":"M2 4h20"},{"d":"M2 12h20","stroke":entry}],
+            "states":{"focus":{"opacity":1},"hover":{"stroke":state}}});
+        if resting != Value::Null {
+            props["stroke"] = resting;
+        }
+        vector(props)
+    };
+    let (ink, dash, taper) = (
+        json!({"color":"#111"}),
+        json!({"dash":[2, 2]}),
+        json!({"taper":[1, 0]}),
+    );
+    let inked = |stroke: &Value| with(ink.clone(), stroke.clone());
+    for (entry, resting, state) in [
+        (dash.clone(), ink.clone(), taper.clone()),
+        (taper.clone(), ink.clone(), dash.clone()),
+        // Without one at rest that of the state is what the entry changes.
+        (inked(&dash), Value::Null, inked(&taper)),
+    ] {
+        let (own, message) = refused(line(entry, resting, state));
+        assert_eq!(own, "props.states.hover.stroke.taper", "{message}");
+        assert!(message.contains("leave one of them out"), "{message}");
+        assert!(message.contains("path[1]"), "{message}");
+    }
+    // One that has neither, or takes back the other, may be in both.
+    let even = json!({"dash":[2, 2],"taper":[1, 1]});
+    let solid = json!({"dash":[],"taper":[1, 0]});
+    for (entry, state) in [
+        (json!("none"), &taper),
+        (json!({"width":3}), &dash),
+        (even, &taper),
+        (solid, &dash),
+    ] {
+        after(line(entry, ink.clone(), state.clone())).unwrap();
+    }
+}
+
+/// A scene has them as `f32`.
+#[test]
+fn a_taper_that_a_scene_cannot_tell_from_0_is_none() {
+    let line = |taper: Value| {
+        let stroke = json!({"color":"#111","taper":taper});
+        vector(json!({"path":"M2 12h20","stroke":stroke}))
+    };
+    for taper in [json!([1e-50, 0]), json!([0, 1e-50]), json!([1e-50, 1e-50])] {
+        assert_refused(line(taper), "props.stroke.taper", "not both 0");
+    }
+    after(line(json!([1e-40, 0]))).unwrap();
+    // Nor one that it cannot tell from 1.
+    let stroke = json!({"color":"#111","taper":[1, 0.999999999999],"dash":[2, 2]});
+    after(vector(json!({"path":"M2 12h20","stroke":stroke}))).unwrap();
+}
+
+/// What a component gets may be too much for its instances, for a batch as for the whole project.
+#[test]
+fn a_component_does_not_break_its_instances() {
+    let used = |id: &str, props: Value| Operation::CreateNode {
+        id: "it".into(),
+        kind: NodeKind::Instance,
+        parent_id: Some("bar".into()),
+        props: with(json!({ "componentId": id }), props),
+        index: None,
+    };
+    let dashed = json!({"stroke":{"dash":[2, 2],"taper":[1, 1]}});
+    let tapered = json!({"path":[{"d":"M2 12h20","stroke":{"taper":[1, 0]}}]});
+    let stroked = json!({"path":DISC,"component":{"name":"ring"},"stroke":{"color":"#111"}});
+    let hovered = json!({"states":{"hover":{"stroke":{"color":"#111","width":3}}}});
+    let joined = json!({"path":[{"d":DISC},{"d":DOT,"op":"exclude"}],"stroke":null});
+    for (icon, first, instance, change) in [
+        ("edge", json!({}), dashed, tapered),
+        ("ring", stroked, hovered, joined),
+    ] {
+        let mut before = Candidate::from_snapshot(&project());
+        let mut changed = BTreeSet::new();
+        let update = |props: Value, merge: bool| Operation::UpdateNode {
+            id: icon.into(),
+            props,
+            merge,
+        };
+        if first != json!({}) {
+            before.apply(&update(first, false), &mut changed).unwrap();
+        }
+        before.apply(&used(icon, instance), &mut changed).unwrap();
+        before.validate().unwrap();
+        let mut after = before.clone();
+        after.apply(&update(change, true), &mut changed).unwrap();
+        let whole = after.validate().unwrap_err();
+        let batch = Batch {
+            nodes: &[icon.into()],
+            deleted: &[],
+            notes: &[],
+            tokens: &[],
+            styles: &[],
+            max_nodes: MAX_NODES,
+        };
+        let known = facts(&before, ["it", "nested"].into_iter());
+        let part = validate_batch(&before, &after, &batch, &known);
+        let part = part.map(drop).unwrap_err();
+        assert_eq!((&part.field, &part.message), (&whole.field, &whole.message));
+        assert!(whole.field.unwrap().contains("stroke"), "{}", whole.message);
+    }
 }
