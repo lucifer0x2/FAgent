@@ -173,6 +173,21 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
     }
 }
 
+/// Key by key, as its color.
+#[test]
+fn a_state_changes_the_pattern_and_the_miters_of_a_vector() {
+    let resting = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}],
+        "stroke":{"color":"#111111","width":2.0,"cap":"butt","join":"round","dash":[4.,2.,1.,2.],
+            "dashOffset":1.0}});
+    let hover = json!({"stroke":{"color":"#ff0000","miterLimit":8,"dash":[3,3]}});
+    let node = state_vector(hover, resting);
+    assert_eq!(
+        node["vector"]["stroke"],
+        json!({"color":"#ff0000","width":2.0,"cap":"butt","join":"round","miterLimit":8.0,
+            "dash":[3.,3.],"dashOffset":1.0})
+    );
+}
+
 #[test]
 fn a_state_smooths_corners_where_it_leaves_any() {
     let after = |props: Value, state: Value| {

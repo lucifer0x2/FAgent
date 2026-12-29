@@ -212,6 +212,24 @@ fn strict_contract_codes_readiness_and_diagnostics() {
         s["nodes"][0]["extraStrokes"] = extras;
         cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
     }
+    // A pattern begins with its `dash`, and goes with one.
+    for more in [
+        json!({"dash":[4,2],"dashes":[4,3,1,2]}),
+        json!({"dash":[4,2],"dashes":[4,2,0,2]}),
+        json!({"dashes":[4,2,1,2]}),
+        json!({"cap":"round"}),
+        json!({"dash":[4,2],"dashOffset":1e6}),
+    ] {
+        let mut stroke =
+            json!({"color":["#000","#000","#000","#000"],"width":[1,1,1,1],"align":"inside"});
+        stroke
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let mut s = scene();
+        s["nodes"][0]["stroke"] = stroke;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");

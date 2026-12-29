@@ -1,18 +1,20 @@
 use serde::{Deserialize, Serialize};
+mod dash;
 mod fill;
 mod layout;
 mod shadow;
 mod stroke;
 mod text;
 mod vector;
+pub use dash::{Dash, MAX_DASH_OFFSET, valid_dash_offset};
 pub use fill::{Gradient, Paint, Radius};
 pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
 pub use shadow::Shadow;
-pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp, valid_dash};
+pub use stroke::{MAX_STROKES, SceneStroke, Sides, StrokeInput, StrokeProp};
 pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
 pub use vector::{
-    FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
-    VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
+    FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap,
+    StrokeJoin, VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

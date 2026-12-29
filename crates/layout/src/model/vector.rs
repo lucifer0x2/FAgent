@@ -1,10 +1,10 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
+use super::dash::{Dash, dash_or_solid, valid_dash_offset};
 use super::fill::solid;
-use super::stroke::{dash_or_solid, valid_dash};
 use super::{Gradient, Paint};
-use fagent_vector::{ViewBox, kurbo, limits};
+use fagent_vector::{MITER_LIMIT, ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A vector that nobody gave a paint is filled like text.
@@ -38,7 +38,7 @@ pub enum StrokeJoin {
     Bevel,
 }
 
-/// Centered on the path; `width` and `dash` are in view box units, the miter limit is 4.
+/// Centered on the path. Lengths are in view box units.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorStroke {
@@ -49,16 +49,46 @@ pub struct VectorStroke {
     pub cap: StrokeCap,
     #[serde(default)]
     pub join: StrokeJoin,
+    /// The most widths that a miter is long, from the inner corner to its tip. Beyond that it is
+    /// cut off.
+    #[serde(default = "four", skip_serializing_if = "is_four")]
+    pub miter_limit: f32,
     #[serde(
         default,
         deserialize_with = "dash_or_solid",
         skip_serializing_if = "Option::is_none"
     )]
-    pub dash: Option<[f32; 2]>,
+    pub dash: Option<Dash>,
+    /// How far into the pattern each subpath begins.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub dash_offset: f32,
 }
 
 fn one() -> f32 {
     1.0
+}
+
+/// SVG's miter limit.
+fn four() -> f32 {
+    MITER_LIMIT as f32
+}
+
+fn is_four(limit: &f32) -> bool {
+    *limit == four()
+}
+
+impl VectorStroke {
+    fn whole(&self) -> VectorStrokePatch {
+        VectorStrokePatch {
+            color: Some(self.color.clone()),
+            width: Some(self.width),
+            cap: Some(self.cap),
+            join: Some(self.join),
+            miter_limit: Some(self.miter_limit),
+            dash: Some(self.dash),
+            dash_offset: Some(self.dash_offset),
+        }
+    }
 }
 
 /// Some keys of a [`VectorStroke`], for merging over another one.
@@ -73,38 +103,56 @@ pub struct VectorStrokePatch {
     pub cap: Option<StrokeCap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join: Option<StrokeJoin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miter_limit: Option<f32>,
     /// `Some(None)`, which is `[]` or `null` in JSON, makes a dashed stroke solid.
     #[serde(
         deserialize_with = "stated_dash",
         serialize_with = "dash_or_empty",
         skip_serializing_if = "Option::is_none"
     )]
-    pub dash: Option<Option<[f32; 2]>>,
+    pub dash: Option<Option<Dash>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_offset: Option<f32>,
 }
 
-fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<[f32; 2]>>, D::Error> {
+fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Dash>>, D::Error> {
     dash_or_solid(d).map(Some)
 }
 
-fn dash_or_empty<S: Serializer>(dash: &Option<Option<[f32; 2]>>, s: S) -> Result<S::Ok, S::Error> {
+fn dash_or_empty<S: Serializer>(dash: &Option<Option<Dash>>, s: S) -> Result<S::Ok, S::Error> {
     let dash = dash.as_ref().and_then(Option::as_ref);
-    dash.map_or(&[] as &[f32], <[f32; 2]>::as_slice)
-        .serialize(s)
+    dash.map_or(&[] as &[f32], Dash::lengths).serialize(s)
 }
 
 impl VectorStrokePatch {
     /// `under` with these keys, or a stroke of its own when it has a color. `None` paints nothing.
     pub fn over(&self, under: Option<&VectorStroke>) -> Option<VectorStroke> {
         let color = self.color.as_ref().or(under.map(|s| &s.color))?;
+        let miter_limit = self.miter_limit.or(under.map(|s| s.miter_limit));
+        let dash_offset = self.dash_offset.or(under.map(|s| s.dash_offset));
         Some(VectorStroke {
             color: color.clone(),
             width: self.width.or(under.map(|s| s.width)).unwrap_or(1.0),
             cap: self.cap.or(under.map(|s| s.cap)).unwrap_or_default(),
             join: self.join.or(under.map(|s| s.join)).unwrap_or_default(),
+            miter_limit: miter_limit.unwrap_or_else(four),
             dash: self.dash.unwrap_or(under.and_then(|s| s.dash)),
+            dash_offset: dash_offset.unwrap_or(0.0),
         })
     }
+
+    fn is_valid(&self) -> bool {
+        self.color.as_ref().is_none_or(|color| solid(color))
+            && (self.width).is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
+            && (self.miter_limit).is_none_or(|v| (1.0..=MAX_MITER_LIMIT).contains(&v))
+            && self.dash.flatten().is_none_or(|dash| dash.valid())
+            && self.dash_offset.is_none_or(valid_dash_offset)
+    }
 }
+
+/// `miterLimit` is 1 up to this: beyond it corners are needles.
+pub const MAX_MITER_LIMIT: f32 = 100.0;
 
 /// The `stroke` of an entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -236,14 +284,8 @@ impl SceneVector {
         if !good {
             return Err(FILL);
         }
-        let stroke = |color: Option<&String>, width: Option<f32>, dash: Option<[f32; 2]>| {
-            color.is_none_or(|color| solid(color))
-                && width.is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
-                && dash.is_none_or(valid_dash)
-        };
-        if let Some(all) = &self.stroke
-            && !stroke(Some(&all.color), Some(all.width), all.dash)
-        {
+        let resting = self.stroke.as_ref().map(VectorStroke::whole);
+        if !resting.is_none_or(|stroke| stroke.is_valid()) {
             return Err(STROKE);
         }
         for part in &self.parts {
@@ -251,7 +293,7 @@ impl SceneVector {
                 return Err(FILL);
             }
             if let Some(PartStroke::Patch(patch)) = &part.stroke
-                && !stroke(patch.color.as_ref(), patch.width, patch.dash.flatten())
+                && !patch.is_valid()
             {
                 return Err(STROKE);
             }
@@ -292,7 +334,8 @@ impl From<&VectorStroke> for fagent_vector::StrokeStyle {
             width: stroke.width.into(),
             cap: stroke.cap.into(),
             join: stroke.join.into(),
-            dash: stroke.dash.map(|dash| dash.map(f64::from)),
+            miter_limit: stroke.miter_limit.into(),
+            dash: stroke.dash.and_then(|dash| dash.at(stroke.dash_offset)),
         }
     }
 }

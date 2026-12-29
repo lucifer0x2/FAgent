@@ -9,7 +9,7 @@ mod style;
 
 use super::{shapes, Drawing, Ink, Shape, Stroke};
 use clip::Clip;
-use fagent_layout::valid_dash;
+use fagent_layout::Dash;
 use fagent_vector::kurbo::{Affine, PathEl};
 use fagent_vector::{limits::MAX_COORDINATE, scan, PathError, ViewBox};
 use limits::{check, line, malformed};
@@ -364,7 +364,11 @@ fn outlined(ink: Ink, element: &Element, style: &Style, decimals: i32) -> Result
         let how = format!("a vector takes up to {MAX_COORDINATE} units of the viewBox");
         return Err(element.unfit("stroke-width", &how));
     }
-    if !dash.is_none_or(|dash| valid_dash(dash.map(|length| length as f32))) {
+    let is_drawn = |dash: [f64; 2]| {
+        let dash = Dash::new(&dash.map(|length| length as f32));
+        dash.is_some_and(|dash| dash.valid())
+    };
+    if !dash.is_none_or(is_drawn) {
         let how = "a vector takes dashes of up to 10000 units of the viewBox";
         return Err(element.unfit("stroke-dasharray", how));
     }

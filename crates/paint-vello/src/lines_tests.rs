@@ -198,6 +198,7 @@ fn random_shapes_with_a_gentle_curve_are_never_lost() {
             width: 1.0,
             cap: Cap::Round,
             join: Join::Round,
+            miter_limit: 4.0,
             dash: None,
         };
         let stroke = Outline::stroke(&path, &style, &ViewBox::DEFAULT, &mut 0);

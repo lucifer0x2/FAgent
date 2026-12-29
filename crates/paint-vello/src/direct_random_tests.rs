@@ -492,6 +492,50 @@ fn smooth(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Long dash patterns with every cap for half of the strokes, and miters and patterns for most
+/// vectors.
+fn line(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(210_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    let dashes = |rng: &mut Rng, stroke: &mut Value, unit: f64| {
+        let count = 2 * (1 + rng.next() as usize % 4);
+        let lengths = (0..count).map(|_| unit * pick(rng, &[0.1, 1.0, 2.0, 4.0, 9.0]));
+        let lengths: Vec<f64> = lengths.collect();
+        stroke["dashOffset"] = json!(unit * pick(rng, &[0.0, 0.0, 2.5, -40.0]));
+        stroke["cap"] = json!(["butt", "round", "square"][rng.next() as usize % 3]);
+        lengths
+    };
+    for node in nodes {
+        if node["stroke"].is_object() && rng.chance(0.6) {
+            let stroke = &mut node["stroke"];
+            let (color, width) = (stroke["color"][3].clone(), stroke["width"][2].clone());
+            stroke["color"] = json!([color, color, color, color]);
+            stroke["width"] = json!([width, width, width, width]);
+            let lengths = dashes(&mut rng, stroke, 2.0);
+            stroke["dash"] = json!(lengths[..2]);
+            if lengths.len() > 2 {
+                stroke["dashes"] = json!(lengths);
+            }
+        }
+        if node["radius"] != 0 && rng.chance(0.5) {
+            node["cornerSmoothing"] = json!(0.6);
+        }
+        if node["kind"] != "vector" {
+            continue;
+        }
+        let vector = &mut node["vector"];
+        let unit = vector["viewBox"][2].as_f64().unwrap() / 24.0;
+        if rng.chance(0.4) {
+            vector["stroke"] = json!({"color":"#17324d","width":2.0 * unit,"join":"miter",
+                "miterLimit":pick(&mut rng, &[1.0, 4.0, 20.0])});
+        }
+        if vector["stroke"].is_object() && rng.chance(0.4) {
+            let lengths = dashes(&mut rng, &mut vector["stroke"], unit);
+            vector["stroke"]["dash"] = json!(lengths);
+        }
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
@@ -501,6 +545,11 @@ fn random_designs_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), smooth);
+}
+
+#[test]
+fn random_designs_with_dashes_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), line);
 }
 
 fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {

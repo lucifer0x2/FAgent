@@ -15,7 +15,8 @@ fn document() -> Document {
                 "width":"fill","height":"hug","opacity":0.5,"visible":false,
                 "layout":{"mode":"row","gap":{"tokenId":"gap"},"padding":[8,16],"justify":"space-between",
                     "breakpoints":[{"maxWidth":400,"layout":{"mode":"column"}}]},
-                "stroke":[{"color":"#000","width":2,"align":"outside","dash":[4,2]},{"color":"#fff"}],
+                "stroke":[{"color":"#000","width":2,"align":"outside","dash":[4,2,1,2],
+                    "dashOffset":3,"cap":"round"},{"color":"#fff"}],
                 "shadow":[{"y":4,"blur":16,"color":"#1d243322"}],
                 "states":{"hover":{"opacity":1}},"links":[]})),
             node("title", Some("screen"), "text", json!({"text":"Hello","styleId":"heading",
@@ -117,7 +118,9 @@ fn every_authored_property_has_a_place() {
             "Stroke 1=#000000 100%",
             "Width=2 px",
             "Align=Outside",
-            "Dash=4, 2 px",
+            "Dash=4, 2, 1, 2 px",
+            "Dash offset=3 px",
+            "Cap=Round",
             "Stroke 2=#FFFFFF 100%",
             "Shadow=#1D2433 13%",
             "Offset=0, 4 px",
@@ -434,7 +437,7 @@ fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
         value
     };
     for (key, value) in [
-        ("stroke", with(known.clone(), "cap", json!("round"))),
+        ("stroke", with(known.clone(), "taper", json!([0, 1]))),
         ("stroke", with(known.clone(), "width", json!("thin"))),
         ("stroke", with(known.clone(), "align", json!(1))),
         ("stroke", with(known.clone(), "dash", json!("dotted"))),

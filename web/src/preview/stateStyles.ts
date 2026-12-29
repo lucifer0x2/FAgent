@@ -19,6 +19,7 @@ import {
   vectorDeclarations,
   type FillServer,
 } from "./vectorPaint.ts";
+import { ringDeclarations, strokeRings, type Ring } from "./strokeRing.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -37,6 +38,8 @@ export interface StateStyles {
   insetIds: Set<string>;
   /** Gradient fills of each vector, in the default scene or in some state. */
   servers: Map<string, FillServer[]>;
+  /** Per node and stroke, what a CSS border cannot be, in the default scene or in some state. */
+  rings: Map<string, Ring[][]>;
   /** Nodes that differ in at least one state, per state. */
   changedIds: Map<StateName, string[]>;
 }
@@ -78,6 +81,15 @@ function strokeRules(
   return rules;
 }
 
+const ringRules = (selector: string, base: SceneNode, state: SceneNode, all: Ring[][] = []) =>
+  all.flatMap((rings, k) => {
+    const from = ringDeclarations(base, k, rings);
+    const to = ringDeclarations(state, k, rings);
+    return to.map((ring, n) =>
+      rule(`${selector}>.oc-rings-${k}>.oc-ring-${n}`, changed(from[n], ring)),
+    );
+  });
+
 /** Only what a state changes: its stroke is already merged over the resting one. */
 function vectorRules(
   selector: string,
@@ -103,6 +115,7 @@ function nodeRules(
   state: SceneNode,
   overlays: number,
   servers?: FillServer[],
+  rings?: Ring[][],
 ) {
   // A scene leaves out what does not show: the rules have to say that corners are round again.
   if (base.cornerSmoothing !== undefined) state = { cornerSmoothing: 0, ...state };
@@ -114,6 +127,7 @@ function nodeRules(
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
     ...strokeRules(selector, base, state, overlays),
+    ...ringRules(selector, base, state, rings),
     ...vectorRules(selector, base, state, servers),
   ].filter(Boolean);
 }
@@ -134,10 +148,9 @@ export function stateStyles(
   // including those only another state shows.
   for (const [name] of STATE_SELECTORS)
     for (const node of states[name]?.nodes ?? []) if (byId.has(node.id)) count(node);
-  const servers = fillServers(
-    base,
-    STATE_SELECTORS.flatMap(([name]) => states[name] ?? []),
-  );
+  const others = STATE_SELECTORS.flatMap(([name]) => states[name] ?? []);
+  const servers = fillServers(base, others);
+  const rings = strokeRings(base, others);
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
   for (const [name, condition] of STATE_SELECTORS) {
@@ -154,6 +167,7 @@ export function stateStyles(
         node,
         strokeCounts.get(node.id) ?? 0,
         servers.get(node.id),
+        rings.get(node.id),
       );
       if (rules.length) {
         ids.push(node.id);
@@ -162,5 +176,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeCounts, insetIds, servers, changedIds };
+  return { css: css.join("\n"), strokeCounts, insetIds, servers, rings, changedIds };
 }

@@ -1,8 +1,7 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, Gradient, Paint, Radius, SceneNode, SceneVector, MAX_STROKES, RENDERER_VERSION,
-    SCENE_VERSION,
+    Gradient, Paint, Radius, SceneNode, SceneVector, MAX_STROKES, RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -214,8 +213,7 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     for s in n.strokes() {
         if !s.width.into_iter().all(positive)
             || !["inside", "center", "outside"].contains(&s.align.as_str())
-            || s.dash
-                .is_some_and(|d| !valid_dash(d) || s.uniform_dash().is_none())
+            || !s.valid_dash()
         {
             return Err(invalid());
         }

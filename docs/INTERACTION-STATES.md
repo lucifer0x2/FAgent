@@ -6,7 +6,7 @@ Only `fill`, `opacity` and `radius`, plus `stroke`, `shadow` and `cornerSmoothin
 kinds (frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity` and
 `stroke` ([below](#vectors)). Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
-`{color,width?,align?,dash?}`, including four-side arrays; `strokeColor` and
+`{color,width?,align?,dash?,dashOffset?,cap?}`, including four-side arrays; `strokeColor` and
 `strokeWidth` are aliases rejected by the base catalog. A state `shadow` uses the
 base shadow schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?}`.
 Font weight has no base property and is unsupported in states.

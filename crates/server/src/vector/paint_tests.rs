@@ -6,7 +6,7 @@ use fagent_layout::{compute, FillRule, LayoutInput, LayoutStep, MeasureCache, Ve
 use fagent_scene_input::validate::resolved_nodes;
 use fagent_scene_input::Snapshot;
 use fagent_vector::kurbo::{flatten, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _};
-use fagent_vector::{limits::MAX_SCENE_DASHES, scan, Outline, StrokeStyle};
+use fagent_vector::{limits::MAX_SCENE_DASHES, scan, Dashes, Outline, StrokeStyle, MITER_LIMIT};
 
 const CHECK: &str = "M20 6 9 17l-5-5";
 const HOUSE: &str = "M3 10 12 3l9 7v11H3z";
@@ -209,7 +209,8 @@ fn of_file(drawing: &Drawing, current: &str) -> Vec<Paint> {
                     "bevel" => Join::Bevel,
                     _ => Join::Round,
                 },
-                dash: stroke.dash,
+                miter_limit: MITER_LIMIT,
+                dash: stroke.dash.and_then(|dash| Dashes::new(&dash, 0.0)),
             };
             let opacity = stroke.ink.opacity * shape.opacity;
             paints.push(stroke_paint(

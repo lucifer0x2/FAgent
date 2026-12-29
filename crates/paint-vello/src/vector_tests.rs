@@ -295,6 +295,63 @@ fn a_path_far_larger_than_its_box_stays_until_it_is_small_itself() {
     assert!((stand_in / small - 1.0).abs() < 0.1, "{stand_in} {small}");
 }
 
+/// Whatever their colors. What a stroke says of miters or dashes it does not have makes no other
+/// outline.
+#[test]
+fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
+    let strokes = [
+        json!({"color":INK,"width":2}),
+        json!({"color":"#7a2ad0","width":2,"miterLimit":9}),
+        json!({"color":"#ff0000","width":2,"dashOffset":3}),
+    ];
+    let icon = |i: usize| {
+        let v = json!({"stroke":strokes[i % 3],"parts":[{"d":"M20 6 9 17l-5-5"}]});
+        vector(
+            &format!("v{i}"),
+            [(i % 20 * 30) as f32, (i / 20 * 30) as f32, 24.0, 24.0],
+            v,
+        )
+    };
+    let sheet = scene((0..200).map(icon).collect(), 600.0, 300.0);
+    let prepared = Prepared::new(&sheet);
+    let piece = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    assert!((1..200).all(|i| Arc::ptr_eq(piece(0), piece(i))));
+    let bytes = prepared.vectors.heap_bytes();
+    let mut context = RenderContext::new(600, 300);
+    let resources = &mut Resources::new();
+    let options = EncodeOptions::default();
+    encode_prepared(
+        &mut context,
+        &sheet,
+        &prepared,
+        resources,
+        Affine::IDENTITY,
+        options,
+    );
+    let lines = size_of_val(piece(0).lines(1.0).path().elements());
+    let grown = prepared.vectors.heap_bytes() - bytes;
+    assert!(grown < 2 * lines + 500, "{grown} for {lines}");
+    // Another pattern, or another start in it, is another outline.
+    let dashed = |offset: f64, lengths: &[f64]| {
+        let stroke = json!({"color":INK,"width":2,"dash":lengths,"dashOffset":offset});
+        json!({"stroke":stroke,"parts":[{"d":"M20 6 9 17l-5-5"}]})
+    };
+    let all = [
+        dashed(0.0, &[2.0, 1.0]),
+        dashed(1.0, &[2.0, 1.0]),
+        dashed(0.0, &[2.0, 1.0, 1.0, 1.0]),
+    ];
+    let nodes = all
+        .into_iter()
+        .chain([dashed(0.0, &[2.0, 1.0])])
+        .enumerate();
+    let nodes = nodes.map(|(i, v)| vector(&i.to_string(), [0.0, 0.0, 24.0, 24.0], v));
+    let prepared = Prepared::new(&scene(nodes.collect(), 24.0, 24.0));
+    let piece = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    assert!(Arc::ptr_eq(piece(0), piece(3)));
+    assert!(!Arc::ptr_eq(piece(0), piece(1)) && !Arc::ptr_eq(piece(0), piece(2)));
+}
+
 #[test]
 fn equal_paths_with_equal_strokes_share_an_outline() {
     let thin = json!({"color": INK, "width": 2});

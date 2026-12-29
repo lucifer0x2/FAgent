@@ -232,6 +232,53 @@ fn bands_match_the_single_pass(s: &PaintScene) {
     });
 }
 
+/// `nodes` on a white sheet are the same picture in bands of 60 rows as in one pass, to 2 of 255.
+fn same_in_bands(nodes: Vec<Value>) {
+    let mut s = scene(120.0, 300.0);
+    let page = json!({"fill":"#fff","radius":0});
+    let page = node("back", None, "frame", [0.0, 0.0, 120.0, 300.0], page);
+    s["nodes"] = json!([vec![page], nodes].concat());
+    let s = parse(s);
+    for scale in [1.0, 1.3, 2.0] {
+        let o = scaled(scale);
+        with_resources(|r| {
+            let single = decode(&encode_png(&render(&s, r, &o).unwrap()).unwrap());
+            let bands = Bands {
+                single_pass: 0,
+                pixels: u64::from(single.0) * 60,
+                span: u64::MAX,
+                redraw: u64::MAX,
+            };
+            let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+            let (most, count) = diff(&decode(&banded.png).2, &single.2);
+            assert!(most <= 2, "{scale}: {most}, {count} pixels");
+        });
+    }
+}
+
+/// Icons that reach out of their boxes, and boxes, with long dash patterns.
+#[test]
+fn dashes_go_on_across_the_seams_of_bands() {
+    // Its ink goes on for three times the height of its box.
+    let icon = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],
+        "stroke":{"color":"#7a2ad0","width":3,"dash":[6,2,1,2],"cap":"butt"},
+        "parts":[{"d":"M4 2h16v60l-16-9z"},{"d":"M8 8h8v8H8z","fill":"#1d4ed880"}]}});
+    let ring = json!({"radius":14,"cornerSmoothing":0.6,"stroke":{
+        "color":["#888","#888","#888","#888"],"width":[6,6,6,6],"align":"inside",
+        "dash":[9,8],"dashes":[9,8,1,8],"cap":"round","dashOffset":-4}});
+    let bounds = [3.3, 5.1, 113.0, 281.0];
+    same_in_bands(vec![
+        node("ring", Some("back"), "rectangle", bounds, ring),
+        node(
+            "icon",
+            Some("back"),
+            "vector",
+            [15.0, 20.5, 90.0, 90.0],
+            icon,
+        ),
+    ]);
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

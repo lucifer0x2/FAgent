@@ -63,6 +63,10 @@ export function insetDeclarations(n: SceneNode): Declarations {
     "box-shadow":shadowCSS(n,true) };
 }
 
+/** Whether a stroke is more than a CSS border can be: a ring of its own (`strokeRing.ts`). */
+export const isRing = ({ dashes, dashOffset, cap }: SceneStroke) =>
+  dashes !== undefined || !!dashOffset || cap !== undefined;
+
 /**
  * A stroke as a CSS border on an overlay box grown by width·f per side (inside 0, center ½,
  * outside 1), with per-axis corner radii like renderer/stroke.ts `strokeEdges`. The overlay is
@@ -75,7 +79,7 @@ export function strokeDeclarations(
   bounds: SceneNode["bounds"],
   smoothing?: number,
 ): Declarations {
-  if (!stroke) return { display: "none" };
+  if (!stroke || isRing(stroke)) return { display: "none" };
   const f = ALIGN[stroke.align] ?? 0;
   const [t, r, b, l] = stroke.width;
   // Inside, the overlay is the border box itself: CSS reduces the authored radii exactly.

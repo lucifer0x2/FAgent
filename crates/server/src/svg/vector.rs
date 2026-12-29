@@ -7,7 +7,10 @@ use super::{
 use fagent_layout::{
     FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
 };
-use fagent_vector::kurbo::{Affine, Rect};
+use fagent_vector::{
+    kurbo::{Affine, Rect},
+    MITER_LIMIT,
+};
 use std::fmt::Write;
 
 /// The `viewBox` attribute of a file that is only this vector.
@@ -89,8 +92,7 @@ fn path(out: &mut String, part: &PaintedPart<'_>, gradient: Option<&str>) {
     out.push_str("/>");
 }
 
-/// The attributes of a stroke that differ from what SVG has without them. Its miter limit is the
-/// same.
+/// The attributes of a stroke that differ from what SVG has without them.
 fn lines(stroke: &VectorStroke, opacity: f64) -> Option<String> {
     let mut out = paint("stroke", &stroke.color, opacity)?;
     let _ = write!(out, " stroke-width=\"{}\"", exact(short(stroke.width)));
@@ -100,13 +102,22 @@ fn lines(stroke: &VectorStroke, opacity: f64) -> Option<String> {
         StrokeCap::Square => out.push_str(" stroke-linecap=\"square\""),
     }
     match stroke.join {
-        StrokeJoin::Miter => {}
+        StrokeJoin::Miter if stroke.miter_limit == MITER_LIMIT as f32 => {}
+        StrokeJoin::Miter => {
+            let limit = exact(short(stroke.miter_limit));
+            let _ = write!(out, " stroke-miterlimit=\"{limit}\"");
+        }
         StrokeJoin::Round => out.push_str(" stroke-linejoin=\"round\""),
         StrokeJoin::Bevel => out.push_str(" stroke-linejoin=\"bevel\""),
     }
     if let Some(dash) = stroke.dash {
-        let dash = dash.map(|length| exact(short(length))).join(" ");
-        let _ = write!(out, " stroke-dasharray=\"{dash}\"");
+        let lengths = dash.lengths().iter().map(|length| exact(short(*length)));
+        let lengths = lengths.collect::<Vec<_>>().join(" ");
+        let _ = write!(out, " stroke-dasharray=\"{lengths}\"");
+        if stroke.dash_offset != 0.0 {
+            let offset = exact(short(stroke.dash_offset));
+            let _ = write!(out, " stroke-dashoffset=\"{offset}\"");
+        }
     }
     Some(out)
 }

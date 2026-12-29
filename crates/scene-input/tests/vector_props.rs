@@ -263,7 +263,8 @@ fn a_vector_takes_one_centered_stroke() {
         "props.stroke.align",
         "A vector's stroke is centered on its path; use color, width, cap, join and dash",
     );
-    let shape = "A vector takes one stroke {color, width?, cap?, join?, dash?}";
+    let shape =
+        "A vector takes one stroke {color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}";
     check(
         with(json!([{"color":"#000"}])),
         "props.stroke",
@@ -295,22 +296,42 @@ fn a_vector_takes_one_centered_stroke() {
         "props.stroke.join",
         "Stroke join must be round, miter, bevel",
     );
-    for dash in [json!([1]), json!([0, 1]), json!([1, 20_000]), json!("4 2")] {
+    for dash in [
+        json!([1]),
+        json!([0, 1]),
+        json!([1, 20_000]),
+        json!("4 2"),
+        json!([4, 2, 1]),
+        json!([4, 2, "1", 2]),
+        json!(vec![1; 10]),
+    ] {
         check(
             with(json!({"color":"#000","dash":dash})),
             "props.stroke.dash",
-            "Stroke dash must be [on, off]: two lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid",
+            "Stroke dash must be [on, off] or up to 4 such pairs: lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid",
         );
     }
     check(
         with(json!({"color":"#000","linecap":"round"})),
         "props.stroke.linecap",
-        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join and dash",
+        "Unsupported stroke key 'linecap'; a vector's stroke takes color, width, cap, join, miterLimit, dash and dashOffset",
     );
-    // The keys of a vector's stroke stay unknown on a box.
-    let boxed = json!({"stroke":{"color":"#000","cap":"round"}});
+    for limit in [json!(0.5), json!(101), json!("4")] {
+        check(
+            with(json!({"color":"#000","miterLimit":limit})),
+            "props.stroke.miterLimit",
+            "Stroke miterLimit must be a number 1..100: the longest miter in stroke widths",
+        );
+    }
+    check(
+        with(json!({"color":"#000","dashOffset":100_001})),
+        "props.stroke.dashOffset",
+        "Stroke dashOffset must be a number -100000..100000: how far into the dash the stroke begins, in viewBox units",
+    );
+    // `join` stays unknown on a box.
+    let boxed = json!({"stroke":{"color":"#000","join":"round"}});
     let error = commit(&[update("bar", boxed)]);
-    assert_eq!(error.err().unwrap().field.as_deref(), Some("stroke.cap"));
+    assert_eq!(error.err().unwrap().field.as_deref(), Some("stroke.join"));
 }
 
 #[test]

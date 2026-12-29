@@ -56,12 +56,14 @@ impl Stroke {
                 "width" => ("width", units(values.exact(value)?)),
                 "cap" => ("cap", value.as_str()?.into()),
                 "join" => ("join", value.as_str()?.into()),
+                "miterLimit" => ("miter limit", values.exact(value)?),
                 "dash" => ("dash", dash(values, value)?),
+                "dashOffset" => ("dash offset", units(values.exact(value)?)),
                 _ => return None,
             };
             read.details.push((key, shown));
         }
-        let order = ["width", "cap", "join", "dash"];
+        let order = ["width", "cap", "join", "miter limit", "dash", "dash offset"];
         read.details
             .sort_by_key(|(key, _)| order.iter().position(|at| at == key));
         Some(read)
@@ -91,8 +93,8 @@ pub fn stroke(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
             false => format!("Stroke {key}"),
         };
         let value = match key {
-            // It may be the name of a token.
-            "width" => value,
+            // They may be the name of a token, and less than 0.
+            "width" | "dash offset" => value,
             _ => Shown {
                 text: words(&value.text),
                 ..value
@@ -295,8 +297,8 @@ mod tests {
 
     #[test]
     fn a_stroke_is_told_whole_and_a_part_of_one_says_what_it_is_about() {
-        let whole = json!({"color":{"tokenId":"ink"},"dash":[4, 0.005],"join":"miter",
-            "cap":"butt","width":{"tokenId":"thin"}});
+        let whole = json!({"color":{"tokenId":"ink"},"dash":[4, 0.005, 1, 2],"join":"miter",
+            "cap":"butt","width":{"tokenId":"thin"},"dashOffset":-1.5,"miterLimit":8});
         assert_eq!(
             stroked(whole).unwrap(),
             [
@@ -304,12 +306,18 @@ mod tests {
                 "Width=line/thin",
                 "Cap=Butt",
                 "Join=Miter",
-                "Dash=4, 0.005"
+                "Miter limit=8",
+                "Dash=4, 0.005, 1, 2",
+                "Dash offset=-1.5"
             ]
         );
         assert_eq!(
             stroked(json!({"width":1.5,"dash":[]})).unwrap(),
             ["Stroke width=1.5", "Stroke dash=Solid"]
+        );
+        assert_eq!(
+            stroked(json!({"dashOffset":3,"miterLimit":2})).unwrap(),
+            ["Stroke miter limit=2", "Stroke dash offset=3"]
         );
         // Whatever else is in it stays with the properties that no section shows.
         for odd in [

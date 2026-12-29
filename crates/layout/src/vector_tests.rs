@@ -518,3 +518,58 @@ fn a_hidden_vector_keeps_its_field_and_takes_no_space() {
     assert!(hidden.hidden && hidden.vector.is_some());
     assert_eq!((hidden.bounds.width, scene.nodes[2].bounds.x), (0., 0.));
 }
+
+/// A stroke is the vector's; a part takes it, or has a color of its own.
+#[test]
+fn a_stroke_takes_longer_patterns_an_offset_and_a_miter_limit() {
+    let own = vector(json!({
+        "path": [{"d": "M0 0h5"}, {"d": "M0 0h5", "stroke": {"color": "#ff0000"}},
+            {"d": "M0 0h5", "stroke": {"width": 3}}],
+        "stroke": {"color": "#000", "join": "miter", "miterLimit": 9, "dash": [4, 2, 1, 2], "dashOffset": 1}
+    }));
+    let wire = serde_json::to_value(&own).unwrap();
+    assert_eq!(
+        wire["stroke"],
+        json!({"color": "#000", "width": 1.0, "cap": "round", "join": "miter", "miterLimit": 9.0,
+            "dash": [4.0, 2.0, 1.0, 2.0], "dashOffset": 1.0})
+    );
+    let strokes: Vec<VectorStroke> = own.paints().filter_map(|part| part.stroke).collect();
+    let own = |i: usize| strokes[i].color == "#ff0000";
+    assert_eq!((own(0), own(1), own(2)), (false, true, false));
+    assert!(strokes.iter().all(|stroke| stroke.miter_limit == 9.0));
+    // Nothing of the kind, nothing in the scene.
+    let plain = serde_json::to_value(vector(json!({
+        "stroke": {"color": "#000", "miterLimit": 4, "dashOffset": 0}
+    })));
+    let plain = plain.unwrap();
+    for key in ["miterLimit", "dash", "dashOffset"] {
+        assert!(plain["stroke"].get(key).is_none(), "{key}");
+    }
+    for bad in [
+        json!({"stroke": {"color": "#000", "miterLimit": 0.5}}),
+        json!({"stroke": {"color": "#000", "dashOffset": 1e6}}),
+        json!({"stroke": {"color": "#000", "dash": [1, 0]}}),
+        json!({"path": [{"d": "M0 0", "stroke": {"miterLimit": 101}}]}),
+    ] {
+        error(bad);
+    }
+    // A scene from elsewhere is held to the same.
+    for bad in [
+        json!({"stroke": {"color": "#000", "miterLimit": 101}}),
+        json!({"stroke": {"color": "#000", "dash": [1, 0]}}),
+        json!({"parts": [{"d": "M0 0", "stroke": {"dashOffset": 1e6}}]}),
+    ] {
+        let mut wire = json!({"viewBox": [0, 0, 24, 24], "parts": []});
+        assert!(
+            serde_json::from_value::<SceneVector>(wire.clone())
+                .unwrap()
+                .check()
+                .is_ok()
+        );
+        wire.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let own: SceneVector = serde_json::from_value(wire).unwrap();
+        assert!(own.check().is_err(), "{bad}");
+    }
+}

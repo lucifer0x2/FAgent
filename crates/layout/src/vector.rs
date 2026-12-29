@@ -2,7 +2,7 @@
 //! limits of a node and a frame, and the size a view box gives a node.
 use crate::model::*;
 use crate::util::{err, is_hug};
-use fagent_vector::{ViewBox, ink, kurbo::Rect, limits, scan_node};
+use fagent_vector::{MITER_LIMIT, ViewBox, ink, kurbo::Rect, limits, scan_node};
 use std::collections::HashMap;
 use taffy::prelude::{NodeId, Size, TaffyTree, length};
 
@@ -123,7 +123,9 @@ fn stroke(prop: &StrokeProp) -> Result<VectorStroke, &'static str> {
         width,
         cap: s.cap.unwrap_or_default(),
         join: s.join.unwrap_or_default(),
+        miter_limit: s.miter_limit.unwrap_or(MITER_LIMIT as f32),
         dash: s.dash,
+        dash_offset: s.dash_offset.unwrap_or(0.0),
     })
 }
 

@@ -9,7 +9,9 @@ use fagent_layout::{
     VectorStroke,
 };
 use fagent_vector::limits::MAX_PARTS;
-use fagent_vector::{scan, Budget, Outline, StrokeStyle, ViewBox};
+use fagent_vector::{
+    scan, Budget, Dashes, Outline, StrokeStyle, ViewBox, MAX_LENGTHS, MITER_LIMIT,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect};
@@ -268,17 +270,33 @@ enum Shape {
         width: u32,
         cap: StrokeCap,
         join: StrokeJoin,
-        dash: Option<[u32; 2]>,
+        miter_limit: u32,
+        /// Lengths, 0 where there are fewer, and the offset.
+        dash: Option<([u32; MAX_LENGTHS], u32)>,
     },
 }
 
 impl Shape {
     fn stroke(stroke: &VectorStroke) -> Self {
+        let dash = stroke.dash.map(|dash| {
+            let mut lengths = [0; MAX_LENGTHS];
+            let own = dash.lengths().iter().map(|length| length.to_bits());
+            lengths
+                .iter_mut()
+                .zip(own)
+                .for_each(|(to, bits)| *to = bits);
+            (lengths, stroke.dash_offset.to_bits())
+        });
         Self::Stroke {
             width: stroke.width.to_bits(),
             cap: stroke.cap,
             join: stroke.join,
-            dash: stroke.dash.map(|dash| dash.map(f32::to_bits)),
+            // Those that it says nothing about share an outline.
+            miter_limit: match stroke.join {
+                StrokeJoin::Miter => stroke.miter_limit.to_bits(),
+                _ => (MITER_LIMIT as f32).to_bits(),
+            },
+            dash,
         }
     }
 
@@ -287,6 +305,7 @@ impl Shape {
             width,
             cap,
             join,
+            miter_limit,
             dash,
         } = self
         else {
@@ -297,7 +316,11 @@ impl Shape {
             width: length(width),
             cap: cap.into(),
             join: join.into(),
-            dash: dash.map(|dash| dash.map(length)),
+            miter_limit: length(miter_limit),
+            dash: dash.and_then(|(lengths, offset)| {
+                let count = lengths.iter().take_while(|bits| **bits != 0).count();
+                Dashes::new(&lengths.map(length)[..count], length(offset))
+            }),
         })
     }
 }

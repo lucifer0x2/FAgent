@@ -23,6 +23,13 @@ const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const CAPS = ["butt", "round", "square"];
 const JOINS = ["miter", "round", "bevel"];
 
+/** An SVG element with what is in it. */
+export interface Markup {
+  tag: "svg" | "path";
+  attributes: Record<string, string | number>;
+  children?: Markup[];
+}
+
 export type Gradient = Exclude<Paint, string>;
 
 /** A gradient some fill of a vector refers to, at rest or in a state. */
@@ -101,14 +108,15 @@ function partStroke(vector: SceneVector, part: VectorPart): Declarations {
   const stroke = { ...vector.stroke, ...part.stroke };
   const color = hexColor(stroke.color);
   if (!color) return { stroke: "none" };
-  const dash = stroke.dash?.map((length) => finite(length, 0));
+  const dash = stroke.dash?.map((length) => `${finite(length, 0)}px`);
   return {
     stroke: color,
     "stroke-width": `${finite(stroke.width, 1)}px`,
     "stroke-linecap": oneOf(CAPS, stroke.cap),
     "stroke-linejoin": oneOf(JOINS, stroke.join),
-    "stroke-miterlimit": "4",
-    "stroke-dasharray": dash?.map((length) => `${length}px`).join(" ") ?? "none",
+    "stroke-miterlimit": String(finite(stroke.miterLimit, 4)),
+    "stroke-dasharray": dash?.length ? dash.join(" ") : "none",
+    "stroke-dashoffset": `${finite(stroke.dashOffset, 0)}px`,
   };
 }
 

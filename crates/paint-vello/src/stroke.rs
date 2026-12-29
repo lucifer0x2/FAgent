@@ -8,7 +8,7 @@ use crate::geometry::{self, Corners};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use fagent_layout::{SceneNode, SceneStroke};
-use vello_common::kurbo::{BezPath, Rect};
+use vello_common::kurbo::{BezPath, Cap, Rect};
 use vello_common::peniko::Color;
 
 pub(crate) struct Edges {
@@ -163,9 +163,10 @@ fn paint_one<P: Painter>(
     let Some(e) = edges(n, s) else {
         return 0;
     };
-    if let Some(dash) = s.uniform_dash() {
+    if let Some(dashes) = s.uniform_dash() {
         let w = f64::from(s.width[0]);
-        return crate::dash::paint(p, &e, colors[0], w, dash, alpha, device_scale);
+        let dashes = (dashes, s.cap.map_or(Cap::Butt, Cap::from));
+        return crate::dash::paint(p, &e, colors[0], w, dashes, alpha, device_scale);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
     let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);

@@ -1,19 +1,21 @@
-//! Dashed box strokes: the dashed centreline of the ring, stroked to a fill with butt
-//! ends and drawn through a clip to the solid ring, so the ring's edges and radii stay
-//! exact and dash ends run across the ring (radially on rounded corners).
+//! Dashed box strokes: the dashed centreline of the ring, stroked to a fill and drawn through a clip
+//! to the solid ring, so the ring's edges and radii stay exact and dash ends run across the ring
+//! (radially on rounded corners).
 //! The pattern starts where the top-left corner ends and runs clockwise (SVG `<rect>`).
 use crate::geometry;
 use crate::painter::Painter;
 use crate::stroke::{self, Edges};
+use fagent_vector::{directions, Dashes};
 use vello_common::kurbo::{
-    self, BezPath, Cap, Join, PathEl, Point, Rect, Shape, Stroke, StrokeOpts,
+    self, BezPath, Cap, Circle, Join, ParamCurve, PathEl, PathSeg, Point, Rect, Shape, Stroke,
+    StrokeOpts, Vec2,
 };
 use vello_common::peniko::Color;
 
-/// Patterns finer than this many device px per period, or with more periods than
-/// [`MAX_PERIODS`], draw as a solid ring at the dash's mean coverage.
+/// Patterns finer than this many device px per period, or with more dashes than
+/// [`MAX_DASHES`], draw as a solid ring at their mean coverage.
 const MIN_PERIOD_PX: f64 = 2.0;
-const MAX_PERIODS: f64 = 4096.0;
+const MAX_DASHES: f64 = 4096.0;
 
 /// `e` comes from a stroke with one width `w` and one color `c` (parsed, before
 /// `alpha`) on every side. Returns the number of layers pushed.
@@ -22,12 +24,10 @@ pub(crate) fn paint<P: Painter>(
     e: &Edges,
     c: Option<Color>,
     w: f64,
-    dash: [f32; 2],
+    (dashes, cap): (Dashes, Cap),
     alpha: f32,
     device_scale: f64,
 ) -> usize {
-    let [on, off] = dash.map(f64::from);
-    let period = on + off;
     let h = w / 2.0;
     let mid = Rect::new(
         e.outer.x0 + h,
@@ -45,14 +45,14 @@ pub(crate) fn paint<P: Painter>(
         stroke::ring(p, e, c, alpha);
         return 0;
     }
-    if period * device_scale < MIN_PERIOD_PX
-        || 2.0 * (mid.width() + mid.height()) / period > MAX_PERIODS
+    if dashes.period() * device_scale < MIN_PERIOD_PX
+        || dashes.along(2.0 * (mid.width() + mid.height())) > MAX_DASHES
     {
-        stroke::ring(p, e, c, alpha * (on / period) as f32);
+        stroke::ring(p, e, c, alpha * dashes.share(cap, w) as f32);
         return 0;
     }
     let centreline = centreline(mid, e, h);
-    if on >= centreline.perimeter(1e-3) {
+    if dashes.first() >= centreline.perimeter(1e-3) {
         // One dash covers the whole loop: kurbo would stroke it as a closed path, which
         // leaves a hole at a rounded start corner.
         stroke::ring(p, e, c, alpha);
@@ -60,20 +60,65 @@ pub(crate) fn paint<P: Painter>(
     }
     // Overshoot the ring by 2 device px per side; the clip draws the antialiased edges.
     // Only the dash width depends on the device scale, never where the dashes fall.
-    let style = Stroke::new(w + 4.0 / device_scale)
+    let over = 2.0 / device_scale;
+    let style = Stroke::new(w + 2.0 * over)
         .with_caps(Cap::Butt)
         .with_join(Join::Miter)
-        .with_dashes(0.0, [on, off]);
+        .with_dashes(dashes.offset(), dashes.lengths().iter().copied());
     let tolerance = (0.1 / device_scale).clamp(1e-3, 0.5);
-    let dashes = kurbo::stroke(centreline, &style, &StrokeOpts::default(), tolerance);
     let Some(color) = crate::color::solid_color(c, alpha) else {
         return 0;
     };
+    let caps = match cap {
+        Cap::Butt => BezPath::new(),
+        _ => caps(&centreline, dashes, cap, h, over, tolerance),
+    };
+    let mut drawn = kurbo::stroke(centreline, &style, &StrokeOpts::default(), tolerance);
+    drawn.extend(caps);
     p.push_clip_layer(&stroke::ring_path(e));
     p.set_paint(color.into());
-    p.fill_path(&dashes);
+    p.fill_path(&drawn);
     p.pop_layer();
     1
+}
+
+/// The round or square ends of the `dashes` along `line`, which is `h` away from both edges of the
+/// ring. A round one has to be as wide as the ring and no more, unlike the dash it ends.
+fn caps(line: &BezPath, dashes: Dashes, cap: Cap, h: f64, over: f64, tolerance: f64) -> BezPath {
+    let mut out = BezPath::new();
+    let mut end = |at: Point, along: Vec2| {
+        if cap == Cap::Round {
+            out.extend(Circle::new(at, h).path_elements(tolerance));
+            return;
+        }
+        // It turns as the outline of a stroke does: they are filled as one.
+        let (forward, side) = (along * h, along.turn_90() * (h + over));
+        out.move_to(at - side);
+        out.line_to(at - side + forward);
+        out.line_to(at + side + forward);
+        out.line_to(at + side);
+        out.close_path();
+    };
+    let ends = kurbo::dash(line.iter(), dashes.offset(), dashes.lengths());
+    let ends: BezPath = ends.collect();
+    // The last segment, and the direction in which it ends.
+    let mut last: Option<(PathSeg, Vec2)> = None;
+    for segment in ends.segments() {
+        let Some([begins, ends]) = directions(&segment) else {
+            continue;
+        };
+        if last.is_none_or(|(last, _)| last.end() != segment.start()) {
+            if let Some((last, along)) = last {
+                end(last.end(), along);
+            }
+            end(segment.start(), -begins);
+        }
+        last = Some((segment, ends));
+    }
+    if let Some((last, along)) = last {
+        end(last.end(), along);
+    }
+    out
 }
 
 /// The ring's centreline `mid` with the outer radii less half the width `h`. A centreline

@@ -1,9 +1,9 @@
-//! The `stroke` property: `{color, width?, align?, dash?}` where color and width take one
-//! value or 1–4 in CSS order [top, right, bottom, left], and `dash` is `[on, off]` in px
-//! (`[]` for solid). A list of up to 4 such objects paints them in order, bottom first.
+//! The `stroke` property: `{color, width?, align?, dash?, dashOffset?, cap?}` where color and width
+//! take one value or 1–4 in CSS order [top, right, bottom, left], and `dash` is one to four pairs of
+//! lengths in px (`[]` for solid). A list of up to 4 such objects paints them in order, bottom first.
 use super::{scope::Resolver, values::*};
 use crate::error::*;
-use fagent_layout::MAX_STROKES;
+use fagent_layout::{Dash, MAX_DASH_OFFSET, MAX_STROKES};
 use serde_json::Value;
 
 const SIDES: &str = "1–4 of them in CSS shorthand [top, right, bottom, left]";
@@ -61,7 +61,7 @@ pub(super) fn validate_stroke(v: &Value) -> Result<()> {
 fn shape_error() -> StorageError {
     StorageError::validation(
         "stroke",
-        "Stroke must be an object {color, width?, align?, dash?} or a list of up to 4, bottom first",
+        "Stroke must be an object {color, width?, align?, dash?, dashOffset?, cap?} or a list of up to 4, bottom first",
     )
 }
 
@@ -69,20 +69,20 @@ fn shape_error() -> StorageError {
 /// which is reserved for the key-level check.
 fn validate_entry(v: &Value) -> Result<()> {
     let stroke = v.as_object().ok_or_else(shape_error)?;
-    if let Some(key) = stroke
-        .keys()
-        .find(|k| !matches!(k.as_str(), "color" | "width" | "align" | "dash"))
-    {
+    const KEYS: [&str; 6] = ["color", "width", "align", "dash", "dashOffset", "cap"];
+    if let Some(key) = stroke.keys().find(|key| !KEYS.contains(&key.as_str())) {
         let lower = key.to_ascii_lowercase();
         let hint = if lower == "style" || lower.contains("dash") {
             "; for a dashed stroke use dash:[on, off]"
+        } else if matches!(lower.as_str(), "join" | "miterlimit") {
+            "; the corners of a box are those of its radius"
         } else {
             ""
         };
         return Err(StorageError::validation(
             &format!("stroke.{key}"),
             &format!(
-                "Unsupported stroke key '{key}'; stroke takes color, width, align and dash{hint}"
+                "Unsupported stroke key '{key}'; stroke takes color, width, align, dash, dashOffset and cap{hint}"
             ),
         ));
     }
@@ -110,6 +110,12 @@ fn validate_entry(v: &Value) -> Result<()> {
             ));
         }
     }
+    if let Some(offset) = stroke.get("dashOffset") {
+        dash_offset(offset, "stroke.dashOffset", "px")?;
+    }
+    if let Some(cap) = stroke.get("cap") {
+        one_of(cap, "stroke.cap", "cap", &["butt", "round", "square"])?;
+    }
     // `dash: []` (and a stored `dash: null`) is a solid stroke. An instance override merges
     // stroke keys as given, so `{"stroke":{"dash":[]}}` removes a master's dash; the array
     // survives merge writes, which delete a `null`.
@@ -120,24 +126,44 @@ fn validate_entry(v: &Value) -> Result<()> {
 }
 
 /// `null` or `[]`: no dash.
-pub(super) fn solid_dash(dash: &Value) -> bool {
+fn solid_dash(dash: &Value) -> bool {
     dash.is_null() || dash.as_array().is_some_and(Vec::is_empty)
 }
 
-/// `[on, off]`: two literal lengths in px. A dash runs around the whole box, so it needs
-/// one width and one color on every side (checked after their own validation). Lengths are
+/// Checks a `dash` at `field`: one to four pairs of literal lengths in `units`, or solid. Lengths are
 /// checked as the `f32` the scene carries, like layout and the painters do.
-fn validate_dash(dash: &Value, color: &Value, width: Option<&Value>) -> Result<()> {
-    let pair = dash.as_array().and_then(|d| match d.as_slice() {
-        [on, off] => Some([on.as_f64()? as f32, off.as_f64()? as f32]),
-        _ => None,
-    });
-    if !pair.is_some_and(fagent_layout::valid_dash) {
-        return Err(StorageError::validation(
-            "stroke.dash",
-            "Stroke dash must be [on, off]: two lengths in px, each greater than 0 and at most 10000, or [] for solid",
-        ));
+pub(super) fn dash_pattern(dash: &Value, field: &str, units: &str) -> Result<()> {
+    let lengths = dash.as_array().map(Vec::as_slice).unwrap_or_default();
+    let lengths: Option<Vec<f32>> = lengths.iter().map(|v| Some(v.as_f64()? as f32)).collect();
+    let pattern = lengths.and_then(|lengths| Dash::new(&lengths));
+    if solid_dash(dash) || pattern.is_some_and(|dash| dash.valid()) {
+        return Ok(());
     }
+    let message = format!("Stroke dash must be [on, off] or up to 4 such pairs: lengths in {units}, each greater than 0 and at most 10000, or [] for solid");
+    Err(StorageError::validation(field, &message))
+}
+
+pub(super) fn dash_offset(offset: &Value, field: &str, units: &str) -> Result<()> {
+    let most = f64::from(MAX_DASH_OFFSET);
+    number(offset, -most, most, field).map_err(|_| {
+        let message = format!("Stroke dashOffset must be a number -{most}..{most}: how far into the dash the stroke begins, in {units}");
+        StorageError::validation(field, &message)
+    })
+}
+
+/// Checks that `value`, a stroke's `key` at `field`, is one of `names`.
+pub(super) fn one_of(value: &Value, field: &str, key: &str, names: &[&str]) -> Result<()> {
+    if value.as_str().is_some_and(|name| names.contains(&name)) {
+        return Ok(());
+    }
+    let message = format!("Stroke {key} must be {}", names.join(", "));
+    Err(StorageError::validation(field, &message))
+}
+
+/// A dash runs around the whole box, so it needs one width and one color on every side (checked after
+/// their own validation).
+fn validate_dash(dash: &Value, color: &Value, width: Option<&Value>) -> Result<()> {
+    dash_pattern(dash, "stroke.dash", "px")?;
     if width.is_some_and(|w| !uniform(w, |a, b| a.as_f64() == b.as_f64())) {
         return Err(StorageError::validation(
             "stroke.dash",

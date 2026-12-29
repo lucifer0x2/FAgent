@@ -11,6 +11,7 @@ import {
   vectorDeclarations,
   type FillServer,
   type GradientMarkup,
+  type Markup,
 } from "./vectorPaint.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -22,6 +23,12 @@ function element<K extends keyof SVGElementTagNameMap>(
   const created = document.createElementNS(SVG, tag);
   for (const [name, value] of Object.entries(attributes))
     created.setAttribute(name, String(value));
+  return created;
+}
+
+export function draw({ tag, attributes, children = [] }: Markup): SVGElement {
+  const created = element(tag, attributes);
+  created.append(...children.map(draw));
   return created;
 }
 

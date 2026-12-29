@@ -114,6 +114,13 @@
   font-kerning: normal;
   pointer-events: none;
 }
+.oc-rings {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
 /* Transparent to the pointer: a vector is hit by its box, like text. */
 .oc-vector {
   position: absolute;

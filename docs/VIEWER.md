@@ -339,7 +339,8 @@ See `docs/URL-NAVIGATION.md` for verification and the navigation contract.
 Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-RESEARCH.md](VELLO-GPU-RENDERER-RESEARCH.md)).
 Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
-the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
+the HTML preview uses CSS `border-style: dashed` for one pair of lengths, and a path for
+longer patterns, caps and offsets (Task 65). A stroke list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`.
 
@@ -1507,7 +1508,8 @@ up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
-spans the node's box. Elements are created with `createElementNS`, never parsed, and only literal
+spans the node's box. A stroke of a box with more than one pair of dashes, a cap or an offset is a path
+in an SVG over the box, one per stroke that some state has (`strokeRing.ts`). Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled

@@ -151,6 +151,29 @@ fn parts_get_their_paints_and_defaults_of_svg_are_left_out() {
 }
 
 #[test]
+fn a_stroke_has_its_pattern_and_miters() {
+    let stroke = json!({"color":"#ff0000","width":2,"cap":"butt","join":"miter","miterLimit":9.5,
+        "dash":[4,2,0.3,2],"dashOffset":-1.5});
+    let parts = json!([{"d":D},{"d":D,"stroke":{"color":"#00ff00","join":"round"}},
+        {"d":D,"stroke":{"dash":[]}}]);
+    let own = paths(&alone(json!({"stroke":stroke,"parts":parts})));
+    let first = [
+        ("stroke", "#ff0000"),
+        ("stroke-width", "2"),
+        ("stroke-miterlimit", "9.5"),
+        ("stroke-dasharray", "4 2 0.3 2"),
+        ("stroke-dashoffset", "-1.5"),
+    ];
+    for (name, value) in first {
+        assert_eq!(own[0].get(name).map(String::as_str), Some(value), "{name}");
+    }
+    assert_eq!(own[1]["stroke"], "#00ff00");
+    // Round joins have no miters.
+    assert!(!own[1].contains_key("stroke-miterlimit"));
+    assert!(!own[2].contains_key("stroke-dasharray") && !own[2].contains_key("stroke-dashoffset"));
+}
+
+#[test]
 fn a_gradient_spans_the_box_in_the_units_of_the_path() {
     let stops = json!([[0, "#ff0000"], [1, "#0000ff"]]);
     let linear = json!({"type": "linear", "angle": 90, "stops": stops});

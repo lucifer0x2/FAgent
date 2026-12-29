@@ -1,7 +1,10 @@
 //! Box stroke: authored input (one value or 4 sides, one stroke or a list) and the
 //! normalized scene form.
+use super::StrokeCap;
+use super::dash::{Dash, dash_or_solid, pair_or_solid, valid_dash_offset, whole_or_none};
 use crate::util::{err, finite};
-use serde::{Deserialize, Deserializer, Serialize};
+use fagent_vector::Dashes;
+use serde::{Deserialize, Serialize};
 
 /// One value for every side, or exactly 4 in CSS order [top, right, bottom, left].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -43,19 +46,25 @@ pub struct StrokeInput {
     pub width: Option<Sides<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
-    /// `[on, off]` in px; requires one width and one color on every side. `null` or `[]`
-    /// is solid.
+    /// Lengths of dashes and gaps in turn, px; requires one width and one color on every side.
+    /// `null` or `[]` is solid.
     #[serde(
         default,
         deserialize_with = "dash_or_solid",
         skip_serializing_if = "Option::is_none"
     )]
-    pub dash: Option<[f32; 2]>,
-    /// This and `join` are for vectors: boxes have no ends, and corners of their own.
+    pub dash: Option<Dash>,
+    /// How far into the pattern the stroke begins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cap: Option<super::StrokeCap>,
+    pub dash_offset: Option<f32>,
+    /// Of the dashes of a box, and of every end of a vector's path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<StrokeCap>,
+    /// This and `miter_limit` are for vectors: boxes have corners of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<super::StrokeJoin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub miter_limit: Option<f32>,
 }
 
 /// Scene stroke, normalized to 4 sides [top, right, bottom, left].
@@ -65,42 +74,52 @@ pub struct SceneStroke {
     pub color: [String; 4],
     pub width: [f32; 4],
     pub align: String,
-    /// `[on, off]` in px, clockwise from the end of the top-left corner. Absent (and not
-    /// serialized) for a solid stroke, so solid scenes keep their bytes; `[]` reads as solid.
+    /// The first dash and the gap after it in px, clockwise from the end of the top-left corner.
+    /// Absent (and not serialized) for a solid stroke, so solid scenes keep their bytes; `[]` reads
+    /// as solid.
     #[serde(
         default,
-        deserialize_with = "dash_or_solid",
+        deserialize_with = "pair_or_solid",
         skip_serializing_if = "Option::is_none"
     )]
     pub dash: Option<[f32; 2]>,
-}
-
-/// `[on, off]`, or `null`/`[]` for a solid stroke. `[]` is how an instance override clears
-/// a master's dash: a JSON merge patch deletes a `null` but keeps an array.
-pub(super) fn dash_or_solid<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f32; 2]>, D::Error> {
-    match Option::<Vec<f32>>::deserialize(d)?.as_deref() {
-        None | Some([]) => Ok(None),
-        Some(&[on, off]) => Ok(Some([on, off])),
-        Some(v) => Err(serde::de::Error::invalid_length(
-            v.len(),
-            &"[on, off] or [] for solid",
-        )),
-    }
-}
-
-/// A dash the renderers accept: two finite lengths in 0 < v <= 10000 px.
-pub fn valid_dash(dash: [f32; 2]) -> bool {
-    dash.iter()
-        .all(|v| v.is_finite() && *v > 0.0 && *v <= 10_000.0)
+    /// The whole pattern where `dash` is only the beginning of it.
+    #[serde(
+        default,
+        deserialize_with = "whole_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dashes: Option<Box<Dash>>,
+    /// How far into the pattern the stroke begins. This and `cap` are only there with a `dash`.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub dash_offset: f32,
+    /// How a dash ends, within the ring; `butt` (not serialized) when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<StrokeCap>,
 }
 
 impl SceneStroke {
-    /// The dash, when every side has the same width and color (the only form drawn dashed).
-    pub fn uniform_dash(&self) -> Option<[f32; 2]> {
-        let d = self.dash?;
+    /// The pattern, when every side has the same width and color (the only form drawn dashed).
+    pub fn uniform_dash(&self) -> Option<Dashes> {
+        let first = self.dash?;
         (self.width.iter().all(|w| *w == self.width[0])
             && self.color.iter().all(|c| *c == self.color[0]))
-        .then_some(d)
+        .then(|| match self.dashes.as_deref() {
+            Some(all) => all.at(self.dash_offset),
+            None => Dash::new(&first)?.at(self.dash_offset),
+        })?
+    }
+    /// Whether what it says of dashes holds together: `dash` begins `dashes`, and nothing is there
+    /// without it.
+    pub fn valid_dash(&self) -> bool {
+        let Some(first) = self.dash else {
+            return self.dashes.is_none() && self.cap.is_none() && self.dash_offset == 0.0;
+        };
+        let whole = self.dashes.as_deref();
+        whole.is_none_or(|all| all.valid() && all.first() == first)
+            && Dash::new(&first).is_some_and(|dash| dash.valid())
+            && valid_dash_offset(self.dash_offset)
+            && self.uniform_dash().is_some()
     }
 }
 
@@ -122,8 +141,9 @@ impl StrokeInput {
             || !matches!(self.align(), "inside" | "center" | "outside")
             || self.dash.is_some_and(|d| {
                 let (w, c) = (self.widths(), self.color.each());
-                !valid_dash(d) || w.iter().any(|v| *v != w[0]) || c.iter().any(|v| *v != c[0])
+                !d.valid() || w.iter().any(|v| *v != w[0]) || c.iter().any(|v| *v != c[0])
             })
+            || !self.dash_offset.is_none_or(valid_dash_offset)
         {
             return Err(err("Invalid stroke"));
         }
@@ -136,7 +156,16 @@ impl StrokeInput {
             color: self.color.each(),
             width,
             align: self.align().into(),
-            dash: self.dash,
+            dash: self.dash.map(|dash| dash.first()),
+            dashes: self
+                .dash
+                .filter(|dash| dash.lengths().len() > 2)
+                .map(Box::new),
+            dash_offset: self.dash.and(self.dash_offset).unwrap_or(0.0),
+            cap: self
+                .dash
+                .and(self.cap)
+                .filter(|cap| *cap != StrokeCap::Butt),
         })
     }
     /// Space an inside stroke takes from the content box, like a CSS border [t, r, b, l].

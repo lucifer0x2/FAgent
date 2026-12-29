@@ -4,3 +4,4 @@
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
 mod corners;
 mod support;
+mod vectors;

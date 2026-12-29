@@ -262,3 +262,65 @@ fn rejects_more_than_four_strokes_or_a_bad_entry() {
         );
     }
 }
+
+/// `dash` stays the first pair, which is all that a renderer without the other fields knows.
+#[test]
+fn a_scene_has_the_rest_of_a_pattern_beside_its_first_pair() {
+    let stroke = |more: Value| {
+        let mut stroke = json!({"color": "#000", "width": 2});
+        let more = more.as_object().unwrap().clone();
+        stroke.as_object_mut().unwrap().extend(more);
+        let s = scene(column(stroke, json!(50)));
+        let node = node(&s, "box").stroke.clone().unwrap();
+        assert!(node.valid_dash());
+        let mut wire = serde_json::to_value(&node).unwrap();
+        for known in ["color", "width", "align"] {
+            wire.as_object_mut().unwrap().remove(known);
+        }
+        (wire, node)
+    };
+    let (wire, long) = stroke(
+        json!({"dash": [6, 2, 1, 2], "dashOffset": -2.5, "cap": "round", "align": "center"}),
+    );
+    assert_eq!(
+        wire,
+        json!({"dash": [6.0, 2.0], "dashes": [6.0, 2.0, 1.0, 2.0], "dashOffset": -2.5, "cap": "round"})
+    );
+    let dashes = long.uniform_dash().unwrap();
+    assert_eq!(
+        (dashes.lengths(), dashes.offset()),
+        (&[6.0, 2.0, 1.0, 2.0][..], 8.5)
+    );
+    // What says nothing new is not there.
+    let (wire, _) = stroke(json!({"dash": [6, 2], "dashOffset": 0, "cap": "butt"}));
+    assert_eq!(wire, json!({"dash": [6.0, 2.0]}));
+    let (wire, solid) = stroke(json!({"dash": [], "dashOffset": 4, "cap": "square"}));
+    assert_eq!(wire, json!({}));
+    assert!(solid.uniform_dash().is_none());
+}
+
+#[test]
+fn a_pattern_has_up_to_four_pairs_and_an_offset_within_limits() {
+    let read = |more: Value| -> Result<(), LayoutError> {
+        let mut stroke = json!({"color": "#000"});
+        let more = more.as_object().unwrap().clone();
+        stroke.as_object_mut().unwrap().extend(more);
+        let stroke: StrokeInput = serde_json::from_value(stroke).map_err(|e| LayoutError {
+            code: "shape".into(),
+            message: e.to_string(),
+        })?;
+        stroke.check()
+    };
+    assert!(read(json!({"dash": [1, 1, 1, 1, 1, 1, 1, 1], "dashOffset": 100_000})).is_ok());
+    for (bad, code) in [
+        (json!({"dash": [1, 2, 3]}), "shape"),
+        (json!({"dash": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}), "shape"),
+        (json!({"dash": [1, 2, 0, 1]}), "LAYOUT_INVALID"),
+        (
+            json!({"dash": [1, 2], "dashOffset": 100_001}),
+            "LAYOUT_INVALID",
+        ),
+    ] {
+        assert_eq!(read(bad.clone()).unwrap_err().code, code, "{bad}");
+    }
+}

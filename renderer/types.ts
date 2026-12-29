@@ -104,6 +104,13 @@ export interface SceneStroke {
   align: "inside" | "center" | "outside";
   /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
   dash?: [number, number];
+  /** The whole pattern, 4, 6 or 8 lengths, where `dash` is only the beginning of it. This and the next
+   * two are only there with a `dash`, and drawn where that is. */
+  dashes?: number[];
+  /** How far into the pattern the stroke begins, at the end of the top left corner. */
+  dashOffset?: number;
+  /** How a dash ends, within the ring; "butt" when absent. */
+  cap?: "round" | "square";
 }
 /** Outlines in the units of `viewBox`, drawn whole and centered in the node's bounds. */
 export interface SceneVector {
@@ -125,14 +132,18 @@ export interface VectorPart {
   /** Multiplies the alpha of this part's paints; not a group. */
   opacity?: number;
 }
-/** Centered on the path; the miter limit is 4. `width` and `dash` count in view box units. */
+/** Centered on the path. Lengths count in view box units. */
 export interface VectorStroke {
   color: string;
   width: number;
   cap: "butt" | "round" | "square";
   join: "miter" | "round" | "bevel";
-  /** [on, off] */
-  dash?: [number, number];
+  /** 4 when absent. */
+  miterLimit?: number;
+  /** 2, 4, 6 or 8 lengths of dashes and gaps in turn. */
+  dash?: number[];
+  /** How far into them each subpath begins. */
+  dashOffset?: number;
 }
 export interface Provenance {
   projectId: string;

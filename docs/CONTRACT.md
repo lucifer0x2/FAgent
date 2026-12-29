@@ -69,7 +69,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; Task 65, only with a `dash`: `dashes`, all 4, 6 or 8 lengths of a longer pattern, `dashOffset` when not 0 and `cap` `round` or `square`), `cornerSmoothing` (Task 65: 0..1 on boxes, only when above 0 and with a `radius`; drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw round corners), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -254,7 +254,7 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
 | `fill` | As on boxes (a gradient spans the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
-| `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
+| `stroke` | One `{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?}`, centered on the path, lengths in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel`; `miterLimit` 1..100; `dash` [as on boxes](#dashes) | none; width 1, round, miter limit 4 |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
 `path`, `viewBox` and `fillRule`. It is converted before the batch is stored, so no read, history or
@@ -288,6 +288,16 @@ apply to a vector ([Icons](COMPONENTS.md#icons)). It may not stand directly unde
 
 What draws it: every Vello backend, SVG export and the HTML preview. A PNG of a `chromium` server
 and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
+
+### Dashes
+
+`stroke.dash` is 2, 4, 6 or 8 literal lengths, dashes and gaps in turn, each above 0 and at most 10,000;
+`[]` is solid. `dashOffset` (-100,000..100,000, 0) is how far into them the stroke begins. On a box they are
+px, clockwise from the end of the top left corner, and `cap` `butt` (default), `round` or `square` ends each
+dash within the stroke; that needs one width and one color. On a `vector` they are view box units,
+from the start of each subpath, and `cap` is that of the whole stroke. `[0.01, 6]` with round caps is dots.
+Canvas2D and Chromium exports draw any dash as a solid line. SVG files leave out the strokes of boxes and
+draw those of vectors.
 
 ### Hover animation sources
 

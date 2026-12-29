@@ -64,6 +64,7 @@ export function PreviewStage(props: StageProps) {
       styles.strokeCounts,
       styles.insetIds,
       styles.servers,
+      styles.rings,
     );
     for (const id of styles.changedIds.get("focus") ?? [])
       dom.elements.get(id)?.node.setAttribute("tabindex", "0");

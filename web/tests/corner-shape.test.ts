@@ -41,7 +41,6 @@ const stroke = (width: number, align: SceneStroke["align"]): SceneStroke => ({
   align,
 });
 /** No fill here is an image. */
-const noImage = () => undefined;
 const near = (found: number[], expected: number[], by = 1e-9) =>
   found.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= by, `${found} ${expected}`));
 
@@ -117,7 +116,7 @@ test("the superellipse stays within 0.15 px of the painters' corner at a radius 
 test("boxes, strokes and inset shadows have radii and shapes of one outline", () => {
   browser(true, () => {
     const smooth = node({ cornerSmoothing: 0.6, stroke: stroke(4, "outside") });
-    const box = boxDeclarations(smooth, noImage);
+    const box = boxDeclarations(smooth);
     assert.equal(box["border-radius"], "27.626px 27.626px 27.626px 27.626px / 27.626px 27.626px 27.626px 27.626px");
     assert.equal(box["corner-shape"], "superellipse(1.239)");
     // The outer edge is 4 px further out: 4 px more, and flatter for it.
@@ -135,10 +134,10 @@ test("boxes, strokes and inset shadows have radii and shapes of one outline", ()
     const wide = node({ cornerSmoothing: 0.6, stroke: stroke(24, "inside") });
     assert.match(insetDeclarations(wide)["border-radius"], /^0px 0px 0px 0px \//);
     // Each corner for itself; a square one and a pill are as they were.
-    const mixed = boxDeclarations(node({ cornerSmoothing: 1, radius: [40, 10, 0, 40] }), noImage);
+    const mixed = boxDeclarations(node({ cornerSmoothing: 1, radius: [40, 10, 0, 40] }));
     assert.equal(mixed["corner-shape"].split(" ").length, 4);
     assert.match(mixed["corner-shape"], /^superellipse\(\S+\) superellipse\(2\.13\) round superellipse\(\S+\)$/);
-    const pill = boxDeclarations(node({ cornerSmoothing: 1, radius: 50 }), noImage);
+    const pill = boxDeclarations(node({ cornerSmoothing: 1, radius: 50 }));
     assert.equal(pill["corner-shape"], "round");
     assert.match(pill["border-radius"], /^50px 50px 50px 50px \//);
   });
@@ -147,7 +146,7 @@ test("boxes, strokes and inset shadows have radii and shapes of one outline", ()
 test("without the property, or in a browser without it, corners are plain round ones", () => {
   const look = { stroke: stroke(4, "outside") };
   const all = (n: SceneNode) => [
-    boxDeclarations(n, noImage),
+    boxDeclarations(n),
     insetDeclarations(n),
     strokeDeclarations(n.stroke, n.radius, n.bounds, n.cornerSmoothing),
   ];
@@ -166,7 +165,7 @@ test("a state changes the smoothing, and takes it back", () => {
     ({ nodes: [node({ stroke: stroke(2, "outside"), ...patch })] }) as unknown as Scene;
   browser(true, () => {
     const rules = (from: Partial<SceneNode>, to: Partial<SceneNode>) =>
-      stateStyles(scene(from), { hover: scene(to) }, noImage).css.split("\n");
+      stateStyles(scene(from), { hover: scene(to) }).css.split("\n");
     const [box, inset, ring, ...none] = rules({}, { cornerSmoothing: 0.6 });
     assert.match(box, /:hover>\.oc-box\{border-radius:27\.626px .*;corner-shape:superellipse\(1\.239\) !important\}$/);
     assert.match(ring, />\.oc-stroke-0\{.*corner-shape:superellipse\(1\.222\) !important/);

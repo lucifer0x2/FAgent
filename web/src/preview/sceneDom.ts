@@ -7,6 +7,8 @@
  *       .oc-vector        a vector's <svg> with the node's fill; one .oc-part-<k> per path
  *     .oc-stroke-<k>      border overlay per stroke after the subtree, outside the node's
  *                         own clip, bottom first (`stroke`, then `extraStrokes`)
+ *     .oc-rings-<k>       after it, one path per look beyond a CSS border that the stroke has in
+ *                         some scene (`strokeRing.ts`)
  */
 import { placeImage } from "../../../renderer/image-fit";
 import { appendText } from "./textContent";
@@ -19,7 +21,8 @@ import {
   insetDeclarations,
   applyDeclarations as apply,
 } from "./paintStyle";
-import { appendVector } from "./vectorContent";
+import { ringDeclarations, ringMarkup, strokeRings, type Ring } from "./strokeRing";
+import { appendVector, draw } from "./vectorContent";
 import { fillServers } from "./vectorPaint";
 
 export interface NodeElements {
@@ -75,12 +78,27 @@ function imageContent(
   box.append(image);
 }
 
+/** The rings of stroke `k`. */
+function ringsElement(node: SceneNode, k: number, painted: Ring[]) {
+  const { width, height } = node.bounds;
+  const svg = draw({ tag: "svg", attributes: { class: `oc-rings oc-rings-${k}`, width, height } });
+  const shown = ringDeclarations(node, k, painted);
+  painted.forEach((ring, n) => {
+    const path = draw(ringMarkup(ring));
+    path.setAttribute("class", `oc-ring-${n}`);
+    apply(path, shown[n]);
+    svg.append(path);
+  });
+  return svg;
+}
+
 export function buildSceneDom(
   scene: Scene,
   resources: Resources,
   strokeCounts: Map<string, number>,
   insetIds: Set<string>,
   servers = fillServers(scene),
+  rings = strokeRings(scene),
 ): SceneDom {
   const root = document.createElement("div");
   root.className = "oc-scene";
@@ -124,6 +142,8 @@ export function buildSceneDom(
       stroke.className = `oc-stroke oc-stroke-${k}`;
       apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds, node.cornerSmoothing));
       element.append(stroke);
+      const painted = rings.get(node.id)?.[k];
+      if (painted) element.append(ringsElement(node, k, painted));
     }
     (parent ? elements.get(parent.id)!.box : root).append(element);
     elements.set(node.id, { node: element, box, paint: box, ...vector });
