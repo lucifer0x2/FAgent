@@ -392,6 +392,9 @@ export function engineRuntime(deps: RuntimeDeps) {
       // A load whose own last draw failed completes after the image showing its frames.
       if (completion) deps.post(completion);
       completion = undefined;
+      // Pictures that effects need are made a few milliseconds per draw. The one that made the
+      // last of them asks for no other, so a board at rest draws nothing.
+      if (engine.unfinished()) progress();
       // Recent draw times (encode + submit, worker thread) for diagnostics and benchmarks.
       timings.push([Math.round(start * 10) / 10, Math.round(ms * 10) / 10]);
       if (timings.length > 600) timings.splice(0, timings.length - 600);

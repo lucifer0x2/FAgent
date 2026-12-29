@@ -1,16 +1,25 @@
 import { useEffect, useState } from "react";
 import { loadResources } from "../../../renderer/index";
 import type { Resources, Scene } from "../../../renderer/types";
+import { read } from "../api";
 import { fetchSceneJob } from "../sceneJob";
+import {
+  madePictures,
+  needsPictures,
+  type MadePictures,
+  type ScenePictures,
+} from "./made";
 import { declaredStates, frameSize, rootFrames } from "./model";
 import type { PreviewSnapshot, StateName } from "./types";
-import { pageDiagnostics } from "../diagnostics";
+import { previewDiagnostics } from "../diagnostics";
 
 export interface PreviewScenes {
   status: "loading" | "ready" | "failed";
   scene?: Scene;
   states: Partial<Record<StateName, Scene>>;
   resources?: Resources;
+  /** Of what a browser cannot paint; none for most designs. */
+  made?: MadePictures;
   diagnostics: string[];
   error?: string;
 }
@@ -29,7 +38,7 @@ const LOADING: PreviewScenes = {
 
 /**
  * The default scene of the frame plus one scene per interaction state declared in it, and the
- * default scene's fonts and images (fonts register in `document.fonts`).
+ * default scene's fonts and the images of all of them (fonts register in `document.fonts`).
  */
 export function usePreviewScenes(
   snapshot: PreviewSnapshot | null,
@@ -71,9 +80,22 @@ export function usePreviewScenes(
         ...names.map((name) => fetchSceneJob(request, controller.signal, name)),
       ]);
       const scene = base.scene!;
-      const resources = await loadResources(scene.fonts, scene.assets, {
+      // A state may fill with an image that nothing shows at rest.
+      const all = [base, ...variants].flatMap((job) => job.scene?.assets ?? []);
+      const assets = [...new Map(all.map((asset) => [asset.id, asset])).values()];
+      const resources = await loadResources(scene.fonts, assets, {
         strict: false,
       });
+      const drawn = [base, ...variants].filter((job) => job.scene && needsPictures(job.scene));
+      const pictures = await Promise.all(
+        drawn.map(async (job) => ({
+          scene: job.scene!,
+          pictures: await read<ScenePictures>(
+            `/api/v1/jobs/${encodeURIComponent(job.jobId)}/pictures`,
+            controller.signal,
+          ),
+        })),
+      );
       if (controller.signal.aborted) return;
       const states: PreviewScenes["states"] = {};
       names.forEach((name, i) => (states[name] = variants[i].scene));
@@ -82,9 +104,13 @@ export function usePreviewScenes(
         scene,
         states,
         resources,
+        made: pictures.length ? madePictures(pictures) : undefined,
         diagnostics: [
           ...new Set(
-            pageDiagnostics([...scene.diagnostics, ...resources.diagnostics]),
+            previewDiagnostics([
+              ...scene.diagnostics,
+              ...resources.diagnostics,
+            ]),
           ),
         ],
       });

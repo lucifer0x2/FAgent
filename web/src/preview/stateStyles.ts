@@ -5,10 +5,12 @@
  * styles and over animation fills of the same property. Pure.
  */
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
+import { LAYERS } from "./boxLayers.ts";
 import {
   boxDeclarations,
   insetDeclarations,
   changed,
+  layersOf,
   nodeDeclarations,
   sceneStrokes,
   strokeDeclarations,
@@ -19,6 +21,12 @@ import {
   vectorDeclarations,
   type FillServer,
 } from "./vectorPaint.ts";
+import type { FindImage } from "./fillStyle.ts";
+import { layerFilter, pictureDeclarations } from "./made.ts";
+import { dressedNodes, type Dressed } from "./dressed.ts";
+import type { ShadowLayers } from "./shadowFilter.ts";
+import { ringDeclarations } from "./strokeRing.ts";
+import { shadowClass, textDeclarations, type TextLook } from "./textLook.ts";
 import type { StateName } from "./types.ts";
 
 /** The CSS condition of each state (INTERACTION-STATES.md); later entries win ties. */
@@ -35,8 +43,9 @@ export interface StateStyles {
   strokeCounts: Map<string, number>;
   /** Nodes whose inset-shadow overlay is needed by the default scene or by some state. */
   insetIds: Set<string>;
-  /** Gradient fills of each vector, in the default scene or in some state. */
+  /** Paints of each node that CSS lacks, in the default scene or in some state. */
   servers: Map<string, FillServer[]>;
+  dressed: Dressed;
   /** Nodes that differ in at least one state, per state. */
   changedIds: Map<StateName, string[]>;
 }
@@ -84,17 +93,100 @@ function vectorRules(
   base: SceneNode,
   state: SceneNode,
   servers?: FillServer[],
+  extra?: number,
+  casts?: ShadowLayers,
 ) {
   if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers);
-  const to = vectorDeclarations(state.vector, servers);
+  const from = vectorDeclarations(base.vector, servers, extra, casts);
+  const to = vectorDeclarations(state.vector, servers, extra, casts);
   const svg = `${selector}>.oc-box>.oc-vector`;
   return [
     rule(svg, changed(from.svg, to.svg)),
     ...from.parts.map((part, k) =>
       rule(`${svg}>.oc-part-${k}`, changed(part, to.parts[k] ?? {})),
     ),
+    ...from.over.flatMap((over, k) =>
+      over.map((one, n) =>
+        rule(`${svg}>.oc-part-${k}-${n}`, changed(one, to.over[k]?.[n] ?? {})),
+      ),
+    ),
+    ...from.casts.map((cast, k) =>
+      rule(`${svg}>.oc-cast-${k}`, changed(cast, to.casts[k] ?? {})),
+    ),
+    ...from.copies.map((copy, k) =>
+      rule(`${svg}>.oc-cast>.oc-copy-${k}`, changed(copy, to.copies[k] ?? {})),
+    ),
   ];
+}
+
+/** The parts of a text with more than one color, at rest or in some state. */
+function textRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  look?: TextLook,
+  servers?: FillServer[],
+) {
+  if (!look) return [];
+  const from = textDeclarations(base, look, servers);
+  const to = textDeclarations(state, look, servers);
+  const svg = `${selector}>.oc-box>.oc-text`;
+  return [
+    rule(svg, changed(from.svg, to.svg)),
+    ...from.shadows.map((shadow, k) =>
+      rule(`${svg}>.${shadowClass(k)}`, changed(shadow, to.shadows[k])),
+    ),
+    rule(`${svg}>.oc-face`, changed(from.face, to.face)),
+    ...(["under", "fill", "over"] as const).map((part) =>
+      rule(`${svg}>.oc-face>.oc-${part}`, changed(from[part], to[part])),
+    ),
+  ];
+}
+
+const ringRules = (selector: string, base: SceneNode, state: SceneNode, dressed: Dressed) =>
+  (dressed.rings.get(base.id) ?? []).flatMap((rings, k) => {
+    const from = ringDeclarations(base, k, rings);
+    const to = ringDeclarations(state, k, rings);
+    return to.map((ring, n) =>
+      rule(`${selector}>.oc-rings-${k}>.oc-ring-${n}`, changed(from[n], ring)),
+    );
+  });
+
+/** The elements beside a box, over the resting scene and all states. As those of strokes, each has all
+ * of its declarations or none. */
+function layerRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  image: FindImage,
+  { layers }: Dressed,
+) {
+  const counts = layers.get(base.id);
+  if (!counts) return [];
+  const [from, to] = [layersOf(base, image), layersOf(state, image)];
+  const none = { display: "none" };
+  return LAYERS.flatMap(([place, path]) =>
+    counts[place].map((_, k) => {
+      const next = to[place][k] ?? none;
+      const differs = Object.keys(changed(from[place][k] ?? none, next)).length;
+      return rule(`${selector}${path}${k}`, differs ? next : {});
+    }),
+  );
+}
+
+/** Its picture, and whether that is seen or all that it stands for. */
+function pictureRules(
+  selector: string,
+  base: SceneNode,
+  state: SceneNode,
+  image: FindImage,
+  { pictured }: Dressed,
+) {
+  if (!pictured.has(base.id)) return [];
+  const [from, to] = [base, state].map((node) => pictureDeclarations(node, image.made));
+  if (!Object.keys(changed(from, to)).length) return [];
+  const opacity = to.display === "none" ? "1" : "0";
+  return [rule(`${selector}>.oc-picture`, to), rule(`${selector}>:not(.oc-picture)`, { opacity })];
 }
 
 function nodeRules(
@@ -102,23 +194,45 @@ function nodeRules(
   base: SceneNode,
   state: SceneNode,
   overlays: number,
+  image: FindImage,
+  dressed: Dressed,
   servers?: FillServer[],
 ) {
+  // Pictures are found by the node of the scene itself.
+  const own = state;
+  // What it paints it paints in every place it is in.
+  const node = selector;
+  if (base.repeat) selector = `:is(${selector},${selector}>.oc-copy)`;
   return [
-    rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
+    rule(node, changed(nodeDeclarations(base, image), {
+      ...nodeDeclarations(state, image),
+      filter: layerFilter(own, image.made),
+    })),
     rule(
       `${selector}>.oc-box`,
-      changed(boxDeclarations(base), boxDeclarations(state)),
+      changed(boxDeclarations(base, image), boxDeclarations(state, image)),
     ),
     rule(`${selector}>.oc-box>.oc-inset`,changed(insetDeclarations(base),insetDeclarations(state))),
+    ...layerRules(selector, base, state, image, dressed),
+    ...pictureRules(node, base, own, image, dressed),
     ...strokeRules(selector, base, state, overlays),
-    ...vectorRules(selector, base, state, servers),
+    ...ringRules(selector, base, state, dressed),
+    ...vectorRules(
+      selector,
+      base,
+      state,
+      servers,
+      dressed.extraFills.get(base.id),
+      dressed.casts.get(base.id),
+    ),
+    ...textRules(selector, base, state, dressed.texts.get(base.id), servers),
   ].filter(Boolean);
 }
 
 export function stateStyles(
   base: Scene,
   states: Partial<Record<StateName, Scene>>,
+  image: FindImage,
 ): StateStyles {
   const strokeCounts = new Map<string, number>();
   const count = (node: SceneNode) => {
@@ -132,10 +246,9 @@ export function stateStyles(
   // including those only another state shows.
   for (const [name] of STATE_SELECTORS)
     for (const node of states[name]?.nodes ?? []) if (byId.has(node.id)) count(node);
-  const servers = fillServers(
-    base,
-    STATE_SELECTORS.flatMap(([name]) => states[name] ?? []),
-  );
+  const others = STATE_SELECTORS.flatMap(([name]) => states[name] ?? []);
+  const servers = fillServers(base, others);
+  const dressed = dressedNodes(base, others);
   const css: string[] = [];
   const changedIds = new Map<StateName, string[]>();
   for (const [name, condition] of STATE_SELECTORS) {
@@ -151,6 +264,8 @@ export function stateStyles(
         resting,
         node,
         strokeCounts.get(node.id) ?? 0,
+        image,
+        dressed,
         servers.get(node.id),
       );
       if (rules.length) {
@@ -160,5 +275,5 @@ export function stateStyles(
     }
     if (ids.length) changedIds.set(name, ids);
   }
-  return { css: css.join("\n"), strokeCounts, insetIds, servers, changedIds };
+  return { css: css.join("\n"), strokeCounts, insetIds, servers, dressed, changedIds };
 }

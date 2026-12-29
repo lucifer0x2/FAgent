@@ -1,0 +1,190 @@
+/**
+ * Paints and effects that are pictures to the renderer. Noise, patterns and meshes come from the
+ * server as data URIs (`/jobs/:id/pictures`), and so do nodes with a halftone or a dither, whose
+ * effect works on whole pixels. A texture is an SVG filter with the noise that the renderer uses, and
+ * so is a blur that grows, with a few even ones.
+ */
+import type { Effect, MadePaint, Scene, SceneFill, SceneNode } from "../../../renderer/types.ts";
+import { blursOf, isGrowing } from "./backdrop.ts";
+import type { Declarations } from "./paintStyle.ts";
+import type { Markup } from "./vectorServer.ts";
+
+/** x, y, width and height, px. */
+type Area = [number, number, number, number];
+interface Picture {
+  uri: string;
+  /** Of a tile from the corner of the box; of a mesh 1 × 1; of a node in the scene. */
+  area: Area;
+}
+
+/** What `/jobs/:id/pictures` answers. */
+export interface ScenePictures {
+  paints: (Picture & { paint: MadePaint })[];
+  nodes: (Picture & { nodeId: string })[];
+}
+
+/** The pictures of all scenes that a preview shows. */
+export interface MadePictures {
+  paint(paint: MadePaint): Picture | undefined;
+  node(node: SceneNode): Picture | undefined;
+}
+
+export const isMade = (paint: unknown): paint is MadePaint =>
+  ["noise", "pattern", "mesh"].includes((paint as MadePaint | undefined)?.type ?? "");
+
+/** How it is put on others is not up to its picture. */
+const key = (paint: MadePaint) => JSON.stringify({ ...paint, blendMode: undefined });
+
+const onPixels = ({ type }: Effect) => type === "halftone" || type === "dither";
+export const isPictured = (node: SceneNode) => !!node.effects?.some(onPixels);
+
+/** Whether `scene` has anything that needs a picture. */
+export function needsPictures(scene: Scene) {
+  const paints = (node: SceneNode): (SceneFill | undefined)[] => [
+    node.fill,
+    ...(node.extraFills ?? []),
+    node.vector?.fill,
+    node.vector?.stroke?.color,
+    ...(node.vector?.extraFills ?? []),
+    node.textStroke?.paint,
+    ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),
+  ];
+  return scene.nodes.some((node) => isPictured(node) || paints(node).some(isMade));
+}
+
+export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): MadePictures {
+  const paints = new Map<string, Picture>();
+  const nodes = new Map<SceneNode, Picture>();
+  for (const { scene, pictures } of all) {
+    for (const one of pictures.paints) paints.set(key(one.paint), one);
+    const byId = new Map(scene.nodes.map((node) => [node.id, node]));
+    for (const one of pictures.nodes) nodes.set(byId.get(one.nodeId)!, one);
+  }
+  return { paint: (paint) => paints.get(key(paint)), node: (node) => nodes.get(node) };
+}
+
+const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
+const NONE = { display: "none" };
+
+/** The element that shows node `node` in place of all others in it. */
+export function pictureDeclarations(node: SceneNode, made?: MadePictures): Declarations {
+  const found = isPictured(node) ? made?.node(node) : undefined;
+  if (!found) return NONE;
+  const [x, y, width, height] = found.area;
+  return {
+    display: "block",
+    left: px(x - node.bounds.x),
+    top: px(y - node.bounds.y),
+    width: px(width),
+    height: px(height),
+    "background-image": `url("${found.uri}")`,
+  };
+}
+
+/** Bumps are half a wave of the noise (`texture.rs`). */
+const OCTAVES = 3;
+/** Px around a node that what is in it may reach. */
+const AROUND = 2000;
+
+type Texture = Extract<Effect, { type: "texture" }>;
+type Growing = Extract<Effect, { angle: number }>;
+const needsFilter = (effect: Effect): effect is Texture | Growing =>
+  effect.type === "texture" || (effect.type === "blur" && isGrowing(effect));
+const filterId = (effect: Texture | Growing, { bounds }: SceneNode) => {
+  const own = effect.type === "texture" ? [effect.size, effect.radius] : [...effect.radius, effect.angle];
+  const name = [...own, bounds.width, bounds.height].join("-").replaceAll(".", "_");
+  return `oc-${effect.type === "texture" ? "texture" : "growing"}-${name}`;
+};
+
+/** The CSS `filter` of the effects of `node` on itself, in the order of the list. */
+export function layerFilter(node: SceneNode, made?: MadePictures) {
+  // Its picture has them all.
+  if (isPictured(node) && made?.node(node)) return "none";
+  const steps = (node.effects ?? []).flatMap((effect) => {
+    if (needsFilter(effect)) return [`url("#${filterId(effect, node)}")`];
+    return effect.type === "blur" && effect.radius ? [`blur(${px(effect.radius as number)})`] : [];
+  });
+  return steps.join(" ") || "none";
+}
+
+const noise = (effect: Texture): Markup[] => [
+  {
+    tag: "feTurbulence",
+    attributes: {
+      type: "fractalNoise",
+      baseFrequency: 0.5 / effect.size,
+      numOctaves: OCTAVES,
+      result: "noise",
+    },
+  },
+  {
+    tag: "feDisplacementMap",
+    attributes: {
+      in: "SourceGraphic",
+      in2: "noise",
+      scale: 2 * effect.radius,
+      xChannelSelector: "R",
+      yChannelSelector: "G",
+    },
+  },
+];
+
+/** The sum of a few even blurs, each through a gradient: all there is where its radius is the one there,
+ * nothing where that of the next one is. */
+function mixed(effect: Growing, { bounds: { width, height } }: SceneNode): Markup[] {
+  const blurs = blursOf(effect);
+  const turn = (effect.angle * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+  const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+  const end = (way: number) =>
+    [width / 2 + way * dx * half, height / 2 + way * dy * half].map((v) => Math.round(v * 1000) / 1000 + 0);
+  const [[x1, y1], [x2, y2]] = [end(-1), end(1)];
+  const view = [-AROUND, -AROUND, width + 2 * AROUND, height + 2 * AROUND];
+  const place = { x: view[0], y: view[1], width: view[2], height: view[3] };
+  const share = (k: number) => {
+    const stops = blurs.map(({ at }, i) => `<stop offset="${at}" stop-opacity="${i === k ? 1 : 0}"/>`);
+    if (effect.radius[0] > effect.radius[1]) stops.reverse();
+    return `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${view[2]}" height="${view[3]}" viewBox="${view.join(" ")}">` +
+      `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">` +
+      `${stops.join("")}</linearGradient>` +
+      `<rect x="${view[0]}" y="${view[1]}" width="100%" height="100%" fill="url(#g)"/></svg>`,
+    )}`;
+  };
+  return blurs.flatMap(({ radius }, k): Markup[] => {
+    const part = { in: `blur${k}`, in2: `share${k}`, operator: "in", result: k ? `part${k}` : "sum0" };
+    const steps: Markup[] = [
+      { tag: "feGaussianBlur", attributes: { in: "SourceGraphic", stdDeviation: radius, result: `blur${k}` } },
+      { tag: "feImage", attributes: { href: share(k), ...place, preserveAspectRatio: "none", result: `share${k}` } },
+      { tag: "feComposite", attributes: part },
+    ];
+    const sum = { in: `part${k}`, in2: `sum${k - 1}`, operator: "arithmetic", k1: 0, k2: 1, k3: 1, k4: 0 };
+    if (k) steps.push({ tag: "feComposite", attributes: { ...sum, result: `sum${k}` } });
+    return steps;
+  });
+}
+
+/** The filters that `layerFilter` names, for all `scenes`. */
+export function textureFilters(scenes: Scene[]): Markup[] {
+  const filters = new Map<string, Markup>();
+  for (const node of scenes.flatMap((scene) => scene.nodes))
+    for (const effect of node.effects ?? []) {
+      if (!needsFilter(effect)) continue;
+      const { width, height } = node.bounds;
+      const id = filterId(effect, node);
+      filters.set(id, {
+        tag: "filter",
+        attributes: {
+          id,
+          filterUnits: "userSpaceOnUse",
+          x: -AROUND,
+          y: -AROUND,
+          width: width + 2 * AROUND,
+          height: height + 2 * AROUND,
+          "color-interpolation-filters": "sRGB",
+        },
+        children: effect.type === "texture" ? noise(effect) : mixed(effect, node),
+      });
+    }
+  return [...filters.values()];
+}
