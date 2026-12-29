@@ -3,6 +3,7 @@ use super::undrawn::LISTED;
 use crate::repeated_ids;
 use fagent_layout::MAX_BACKDROPS;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 /// The effect types about what is behind a node.
 const BACKDROPS: &[&str] = &["backdrop-blur", "glass"];
@@ -20,16 +21,23 @@ pub fn report_effects(scene: &mut Value) {
 /// A `PATTERN_EMPTY` diagnostic for the nodes with a pattern whose node takes no space in this scene:
 /// it is `visible:false`, or outside of a nested frame that is drawn alone.
 fn patterns(scene: &Value) -> Option<Value> {
-    let nodes = || scene["nodes"].as_array().into_iter().flatten();
-    let shown = || nodes().filter(|n| n["hidden"] != true);
+    let nodes = scene["nodes"].as_array().into_iter().flatten();
+    let shown = nodes.filter(|n| n["hidden"] != true);
     let mut empty = Vec::new();
-    for node in shown() {
-        let has_box = |id: &&str| {
-            let found = shown().find(|n| n["id"] == *id);
+    // The nodes with a box, once some pattern asks for one.
+    let mut boxes: Option<HashSet<&str>> = None;
+    for node in shown.clone() {
+        let repeated = repeated_ids(node);
+        if repeated.is_empty() {
+            continue;
+        }
+        let boxes = boxes.get_or_insert_with(|| {
             let side = |n: &Value, side: &str| n["bounds"][side].as_f64().unwrap_or_default();
-            found.is_some_and(|n| side(n, "width") > 0.0 && side(n, "height") > 0.0)
-        };
-        if !repeated_ids(node).iter().all(has_box) {
+            let has_box = |n: &&Value| side(n, "width") > 0.0 && side(n, "height") > 0.0;
+            let with = shown.clone().filter(has_box);
+            with.filter_map(|n| n["id"].as_str()).collect()
+        });
+        if !repeated.iter().all(|id| boxes.contains(id)) {
             empty.push(node["id"].clone());
         }
     }
