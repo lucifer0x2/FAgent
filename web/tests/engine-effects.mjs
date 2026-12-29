@@ -1,5 +1,5 @@
-// Blurs in the engine (Task 65), in the pinned Chromium: their pictures are made a few milliseconds
-// per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are made
+// Blurs and blend modes in the engine (Task 65), in the pinned Chromium. The pictures of blurs are
+// made a few milliseconds per draw, look alike on WebGPU, WebGL2 and vello_cpu, stay when the board moves, and are made
 // anew after a lost WebGPU device; a board that has them all draws nothing more.
 import assert from "node:assert/strict";
 import { decodePNG } from "../../spikes/native-paint-parity/png.mjs";
@@ -7,7 +7,10 @@ import { launch, withFixture } from "./engine-support.mjs";
 
 const node = (id, kind, parentId, sortKey, props) => ({ id, kind, parentId, sortKey, props });
 
-/** A phone screen with cards, text, an icon and glass over them; without `blurs` all is sharp. */
+/**
+ * A phone screen with cards, text, an icon, things that blend with them, and glass over it all;
+ * without `blurs` all is sharp.
+ */
 function screen(blurs) {
   const blur = (type, radius) => (blurs ? { effects: [{ type, radius }] } : {});
   const sky = { type: "linear", angle: 160, stops: [[0, "#fff1c4"], [1, "#3d6bd9"]] };
@@ -39,6 +42,20 @@ function screen(blurs) {
     ),
     node("icon", "vector", "frame", 40, {
       ...icon, stroke: { color: "#13182a", width: 3 }, ...blur("blur", 2),
+    }),
+    // Over cards and sky: in two frames that clip, with fills, and with a shadow of its own mode.
+    node("outer", "frame", "frame", 41, { x: 30, y: 60, width: 150, height: 120, radius: 40 }),
+    node("inner", "frame", "outer", 0, { x: 10, y: 10, width: 160, height: 70, radius: 24 }),
+    node("stripe", "rectangle", "inner", 0, {
+      x: 0, y: 20, width: 160, height: 50, fill: "#ffcc00", blendMode: "multiply",
+    }),
+    node("sheen", "rectangle", "frame", 42, {
+      x: 200, y: 200, width: 130, height: 90, radius: 20,
+      fill: ["#ff2d5580", { ...sky, opacity: 0.8, blendMode: "difference" }],
+      shadow: [{ x: 8, y: 10, blur: 12, color: "#608070a0", blendMode: "color-burn", showBehind: true }],
+    }),
+    node("tint", "rectangle", "frame", 43, {
+      x: 60, y: 480, width: 200, height: 70, fill: "#34c759", opacity: 0.7, blendMode: "luminosity",
     }),
     node("bar", "frame", "frame", 50, {
       x: 0, y: 510, width: 390, height: 90, fill: "#ffffff80", ...blur("backdrop-blur", 20),
