@@ -641,9 +641,14 @@ later siblings, `"adjust":{"exposure":0.25,"saturation":-1}` on image nodes and 
 - **Left the contract.** The preview gets the outlines of tapers from the server (`outlines` of `/jobs/:id/pictures`) instead of a second implementation. `exclude` is
   `mix-blend-mode: difference` in the `<mask>`: masks alone would be drawn twice for each one before.
 - **Accuracy.** Every operation against the coverage of its shapes, found by looking at 144 places of every pixel: at most 17/255, on few pixels over 10, which is how far Vello's outlines of
-  curves are off anyway. `vello_cpu` and `vello_gpu` within 5/255 there. On a straight path a text is the same as without one within 2/255. 6,000 random designs with all of it,
+  curves are off anyway. `vello_cpu` and `vello_gpu` within 1 ‰, WebGPU and WebGL2 in Chromium alike to the bit. On a straight path a text is the same as without one within 2/255. 6,000 random designs with all of it,
   half of them with every other look, `direct` against layered: at most 5/255. PNG, SVG file and preview (`web/tests/after-vectors-smoke.mjs`, 43 cells): at most 1.0 % of
   a vector's pixels over 16/255, texts up to 4.0, as on a line.
+- **Speed** (M3 Pro). `pan_bench --sheet hole|joined|taper|curve|cards --zoom 1`, 200 nodes of 88 px on every sheet, 4K, the better of two rounds in turns, others at work on the machine
+  (load 9 to 20): a whole redraw while pinching at 100 % takes 3.1 ms (p95 4.9) for shapes that a fill rule makes, 4.3 (7.4) for those in layers, 3.5 (5.3) for tapers, 3.1 (4.8) for words on an arc;
+  200 cards 4.0 (6.0). 200 equal ones share one outline.
+- **Bytes.** Engine WASM (brotli q11) 1,559,219 → 1,588,774 B, + 29.6 KB; raw 7,067,171 → 7,219,036 B. Scene module 773,939 → 778,742 B. `shape.md` 1,268 → 2,149 B of 4,000,
+  `type.md` 1,949 → 2,616 of 3,000, `props.md` 8,785 → 8,809 of 9,000, `capabilities` 5,458 of 7,000, workflow 86,204 of 87,048.
 - **Limits.** An image as the fill of a text ends at the box in SVG files and in the preview, while on the board its edge goes on, which shows more often along a path. SVG files have no
   shadows of texts, as before. Where two edges lie on one another, layers leave a faint line.
 - **Without the new keys** 2,870 random designs of the other packages have the same scene bytes, counts and pixels as before.

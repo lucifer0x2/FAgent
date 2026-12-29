@@ -11,7 +11,7 @@ use fagent_layout::{
 };
 use fagent_vector::{
     kurbo::{Affine, Point, Rect},
-    ViewBox, MITER_LIMIT,
+    MITER_LIMIT,
 };
 use std::fmt::Write;
 
@@ -101,6 +101,7 @@ impl Writer<'_> {
             height: 3.0 * height,
         };
         let units = matrix(at.inverse());
+        let outlines = outline::tapers(vector, &mut self.budget).unwrap_or_default();
         let mut server =
             |all: &Paint| self.fill(&mut servers, all, node.bounds, around, Some(&units));
         let parts: Vec<_> = vector.paints().collect();
@@ -112,7 +113,7 @@ impl Writer<'_> {
         let mut strokes = strokes.map(|stroke| &stroke.color);
         let stroked = strokes.find(|color| !matches!(color, Paint::Solid(_)));
         let mut shared = Shared {
-            view: vector.view(),
+            outlines,
             mask: joined.as_ref().and_then(|shape| shape.mask.clone()),
             ..Shared::default()
         };
@@ -126,9 +127,8 @@ impl Writer<'_> {
             shared.stroke = server(all)?;
         }
         let mut paths = Vec::new();
-        parts
-            .iter()
-            .for_each(|part| path(&mut paths, part, &shared));
+        let each = parts.iter().enumerate();
+        each.for_each(|(k, part)| path(&mut paths, part, shared.outline(k), &shared));
         // All parts fade as one.
         let group = !alone || opacity < 1.0;
         let mut out = vec![(BlendMode::Normal, servers)];
@@ -180,7 +180,8 @@ impl Writer<'_> {
             if !place.is_empty() {
                 let _ = write!(content, "<g{place}>");
             }
-            content.extend(parts.iter().filter_map(|part| black(part, shared)));
+            let parts = parts.iter().enumerate();
+            content.extend(parts.filter_map(|(k, part)| black(part, shared.outline(k), shared)));
             if !place.is_empty() {
                 content.push_str("</g>");
             }
@@ -197,7 +198,8 @@ struct Shared {
     fill: Option<String>,
     extra: Vec<(BlendMode, Option<String>)>,
     stroke: Option<String>,
-    view: Option<ViewBox>,
+    /// Of the strokes that taper, by part ([`outline::tapers`]).
+    outlines: Vec<Option<String>>,
     /// What every part is seen through.
     mask: Option<String>,
 }
@@ -225,9 +227,9 @@ impl Shared {
         }
     }
 
-    /// The outline of the stroke of `part`, when that is one to fill.
-    fn outline_of(&self, part: &PaintedPart<'_>) -> Option<String> {
-        outline::tapered(part.d, part.stroke.as_ref()?, self.view.as_ref()?)
+    /// That of the stroke of part `k`, when it is one to fill.
+    fn outline(&self, k: usize) -> Option<&str> {
+        self.outlines.get(k)?.as_deref()
     }
 
     /// `d` with the attributes of its `paint`.
@@ -239,7 +241,7 @@ impl Shared {
 }
 
 /// What casts the shadow of `part`: all that is painted of it in black, however much it lets through.
-fn black(part: &PaintedPart<'_>, shared: &Shared) -> Option<String> {
+fn black(part: &PaintedPart<'_>, outline: Option<&str>, shared: &Shared) -> Option<String> {
     let opacity = short(part.opacity);
     let seen = |value: Option<&str>| value.is_some_and(|v| paint("fill", v, opacity).is_some());
     let mut extra = shared.extra_of(part).iter();
@@ -247,10 +249,11 @@ fn black(part: &PaintedPart<'_>, shared: &Shared) -> Option<String> {
     let stroke = part.stroke.as_ref();
     let stroke = stroke.filter(|stroke| seen(shared.stroke_of(stroke)));
     let fill = paint("fill", "#000", 1.0).filter(|_| filled);
-    if let Some(d) = stroke.and_then(|_| shared.outline_of(part)) {
+    if let Some((d, _)) = outline.zip(stroke) {
         let fill = element(part, shared, fill, None);
-        return Some(fill.unwrap_or_default() + &shared.path(&d, " fill=\"#000\""));
+        return Some(fill.unwrap_or_default() + &shared.path(d, " fill=\"#000\""));
     }
+    let stroke = stroke.filter(|stroke| stroke.taper.is_none());
     let stroke = stroke.and_then(|stroke| Some(paint("stroke", "#000", 1.0)? + &line(stroke)));
     element(part, shared, fill, stroke)
 }
@@ -274,17 +277,21 @@ fn element(
     Some(shared.path(part.d, &look))
 }
 
-fn path(out: &mut Vec<(BlendMode, String)>, part: &PaintedPart<'_>, shared: &Shared) {
+fn path(
+    out: &mut Vec<(BlendMode, String)>,
+    part: &PaintedPart<'_>,
+    outline: Option<&str>,
+    shared: &Shared,
+) {
     let opacity = short(part.opacity);
     let fill = shared.fill_of(part);
     let fill = fill.and_then(|fill| paint("fill", fill, opacity));
     let stroke = part.stroke.as_ref();
-    let outline = stroke.and_then(|stroke| {
-        let d = shared.outline_of(part)?;
+    let outline = outline.zip(stroke).and_then(|(d, stroke)| {
         let color = paint("fill", shared.stroke_of(stroke)?, opacity)?;
-        Some(shared.path(&d, &color))
+        Some(shared.path(d, &color))
     });
-    // One that tapers to nothing seen has none either.
+    // One of which nothing is seen has no outline, and is no stroke either.
     let stroke = stroke.filter(|stroke| stroke.taper.is_none());
     let mut stroke = stroke.and_then(|stroke| {
         let color = paint("stroke", shared.stroke_of(stroke)?, opacity)?;

@@ -5,6 +5,9 @@
 //!
 //! `--sheet cards|fade|shape|soft` (Task 65): 200 cards on every sheet in place of these, as they are, each
 //! fading by its `mask`, or each seen through a sibling, an opaque shape or one that fades.
+//!
+//! `--sheet hole|joined|taper|curve` (Task 65): 200 shapes of 88 px on every sheet, joined by a fill rule or
+//! by layers, tapered lines, or as many words along an arc.
 use serde_json::{json, Value};
 
 const SIZE: (usize, usize) = (1920, 1080);
@@ -71,6 +74,26 @@ fn card(kind: &str, frame: &str, i: usize) -> Vec<Value> {
     operations
 }
 
+/// One of 200 shapes or words in `frame`, when `kind` is one of those.
+fn shape(kind: &str, frame: &str, i: usize) -> Option<Value> {
+    const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
+    let less = |d: &str| json!({"fill":INK,"path":[{"d":DISC},{"d":d,"op":"subtract"}]});
+    let mut props = match kind {
+        "hole" => less("M8 8h8v8h-8z"),
+        "joined" => less("M12 1L18.5 21L1.5 8.5h21L5.5 21z"),
+        "taper" => json!({"path":"M2 14C6 2 10 2 12 12S18 22 22 10",
+            "stroke":{"color":INK,"width":4,"taper":[1, 0]}}),
+        "curve" => json!({"text":"Swim lane","fontId":"font_bundled","fontSize":16,"lineHeight":20,
+            "fill":INK,"textAlign":"center","textPath":{"path":"M4 80A40 40 0 0 1 84 80"}}),
+        _ => return None,
+    };
+    (props["x"], props["y"]) = (json!(4 + 96 * (i % 20)), json!(4 + 107 * (i / 20)));
+    (props["width"], props["height"]) = (json!(88), json!(88));
+    let node = if kind == "curve" { "text" } else { "vector" };
+    let id = format!("{frame}-{i}");
+    Some(json!({"op":"create_node","id":id,"kind":node,"parentId":frame,"props":props}))
+}
+
 /// The operations that make the frames of `kind` on the page `home`.
 pub fn operations(kind: &str) -> Vec<Value> {
     let icons = icons();
@@ -84,6 +107,10 @@ pub fn operations(kind: &str) -> Vec<Value> {
         );
         if let "cards" | "fade" | "shape" | "soft" = kind {
             operations.extend((0..200).flat_map(|i| card(kind, &frame, i)));
+            continue;
+        }
+        if shape(kind, &frame, 0).is_some() {
+            operations.extend((0..200).filter_map(|i| shape(kind, &frame, i)));
             continue;
         }
         for i in 0..NODES {

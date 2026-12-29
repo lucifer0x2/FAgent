@@ -319,8 +319,12 @@ fn the_covered_area_is_known() {
                 .iter()
                 .map(|c| (fine(&c.path), false, c.op))
                 .collect();
-            let places = (0..120 * 120)
-                .map(|i| ((i % 120) as f64 / 5.0 + 0.0937, (i / 120) as f64 / 5.0 + 0.0937));
+            let places = (0..120 * 120).map(|i| {
+                (
+                    (i % 120) as f64 / 5.0 + 0.0937,
+                    (i / 120) as f64 / 5.0 + 0.0937,
+                )
+            });
             let real = places.filter(|&place| covers(&own, place.into())).count() as f64 / 25.0;
             near(&format!("{shapes:?}"), &shapes, real);
         }

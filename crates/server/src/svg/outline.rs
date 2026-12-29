@@ -41,20 +41,20 @@ pub(super) fn data(path: &BezPath, longest: f64) -> String {
 
 /// The outline of a `stroke` along `d` whose width changes; `None` for one that SVG knows and for one of
 /// which nothing is seen.
-pub(super) fn tapered(d: &str, stroke: &VectorStroke, view: &ViewBox) -> Option<String> {
+fn tapered(d: &str, stroke: &VectorStroke, view: &ViewBox, budget: &mut Budget) -> Option<String> {
     let shares = stroke.taper?.map(f64::from);
     let path = scan(d).ok()?.outline;
-    let budget = &mut Budget::default();
     let outline = Outline::tapered_within(&path, &stroke.into(), shares, view, budget);
     outline.ink?;
     Some(data(&outline.path, view.longest()))
 }
 
-/// By the parts of `vector`, the outlines of the strokes that taper; `None` when none does.
-pub(crate) fn tapers(vector: &SceneVector) -> Option<Vec<Option<String>>> {
+/// By the parts of `vector`, the outlines of the strokes that taper; `None` when none does. `budget` is
+/// that of a scene, as for its painter.
+pub(crate) fn tapers(vector: &SceneVector, budget: &mut Budget) -> Option<Vec<Option<String>>> {
     let view = vector.view()?;
     let parts = vector.paints();
-    let parts = parts.map(|part| tapered(part.d, part.stroke.as_ref()?, &view));
+    let parts = parts.map(|part| tapered(part.d, part.stroke.as_ref()?, &view, budget));
     let parts: Vec<_> = parts.collect();
     parts.iter().any(Option::is_some).then_some(parts)
 }

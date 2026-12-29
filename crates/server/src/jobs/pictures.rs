@@ -64,8 +64,9 @@ pub(crate) async fn of_job(state: &AppState, id: &str) -> Result<Value> {
         };
         let paints = made.paints.iter();
         let nodes = made.nodes.iter();
+        let mut budget = fagent_vector::Budget::default();
         let outlines = scene.nodes.iter().filter_map(|n| {
-            let parts = crate::svg::tapers(n.vector.as_deref()?)?;
+            let parts = crate::svg::tapers(n.vector.as_deref()?, &mut budget)?;
             Some(json!({"nodeId":n.id,"parts":parts}))
         });
         let outlines: Vec<_> = outlines.collect();

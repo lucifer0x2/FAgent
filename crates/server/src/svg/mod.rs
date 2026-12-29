@@ -36,6 +36,7 @@ use fagent_layout::{
     Adjust, BlendMode, Effect, Fill, MaskKind, Paint, SceneDecoration, SceneVector, Tags, TextPath,
     TextStroke,
 };
+use fagent_vector::Budget;
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
@@ -210,6 +211,7 @@ pub fn scene_to_svg(
         picture,
         unit,
         reach: reach * unit,
+        budget: Budget::default(),
         has_text: false,
         depth: nodes.len(),
     };
@@ -240,6 +242,8 @@ struct Writer<'a> {
     unit: f64,
     /// How far from what it shows something may be and still be seen, for its filters.
     reach: f64,
+    /// For the outlines of strokes.
+    budget: Budget,
     has_text: bool,
     depth: usize,
 }

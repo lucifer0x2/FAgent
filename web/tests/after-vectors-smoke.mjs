@@ -73,6 +73,12 @@ const texts = (assetId) => ({
   "text-features": words("Office 1/2", { fontFeatures: { liga: 0, frac: 1 }, textTransform: "uppercase" }),
 });
 
+const masks = {
+  "seen-shape": ["vector", shape(chain, { fill: glow })],
+  "seen-taper": ["vector", line(WAVE, { taper: [1, 0.2] })],
+  "seen-text": ["text", words("Seen through", { fontSize: 20 })],
+};
+
 function design(assetId) {
   const vector = (id, props) => ({ id, kind: "vector", props });
   const used = (id, props) => ({ id, kind: "instance", props: { componentId: "component", ...props } });
@@ -87,12 +93,20 @@ function design(assetId) {
     vector("hover-even", { ...line(CHECK, { taper: [1, 0] }, { shadow: soft }), states: { hover: { stroke: { taper: [1, 1] } } } }),
     vector("hover-shape", { ...shape(chain, { shadow: soft }), states: { hover: { fill: dusk, shadow: [] } } }),
     { id: "hover-text", kind: "text", props: { ...words("Point at me"), states: { hover: { fill: dusk } } } },
+    // What is seen through a shape, a taper and a curved text.
+    ...Object.keys(masks).map((id) => ({ id, kind: "frame", props: { fill: "#e2e8f0", layout: { mode: "free" } } })),
   ].map((node, i) => {
     const x = GAP + (i % COLUMNS) * (WIDTH + GAP);
     const y = GAP + Math.floor(i / COLUMNS) * (HEIGHT + GAP);
     return { ...node, props: { ...node.props, x, y, width: WIDTH, height: HEIGHT } };
   });
   const rows = Math.ceil(nodes.length / COLUMNS);
+  const all = { x: 0, y: 0, width: WIDTH, height: HEIGHT };
+  for (const [parent, [kind, props]] of Object.entries(masks))
+    nodes.push(
+      { id: `${parent}-by`, kind, parent, props: { ...props, ...all, isMask: true } },
+      { id: `${parent}-seen`, kind: "rectangle", parent, props: { ...all, fill: dusk } },
+    );
   return { nodes, size: [GAP + COLUMNS * (WIDTH + GAP), GAP + rows * (HEIGHT + GAP)] };
 }
 
