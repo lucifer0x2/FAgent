@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod tests;
 
 pub struct FontReferences<'a> {
-    /// The revision's tokens, styles and fonts; no nodes.
+    /// The revision's tokens, styles, fonts and images; no nodes.
     resources: Candidate,
     expanded: &'a BTreeMap<String, Node>,
     themes: BTreeSet<String>,
@@ -41,7 +41,13 @@ impl<'a> FontReferences<'a> {
                 .cloned()
                 .map(|v| (v.id.clone(), v))
                 .collect(),
-            assets: BTreeMap::new(),
+            // A text may be filled with an image.
+            assets: snapshot
+                .assets
+                .iter()
+                .cloned()
+                .map(|v| (v.id.clone(), v))
+                .collect(),
             notes: BTreeMap::new(),
             deleted: BTreeSet::new(),
             cascaded_notes: BTreeSet::new(),

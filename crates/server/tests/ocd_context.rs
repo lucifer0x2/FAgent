@@ -191,6 +191,32 @@ async fn the_cursor_binds_the_format_and_a_subtree_does_not_take_it() {
     assert_eq!(error["code"], "INVALID_REQUEST");
 }
 
+/// To name the fonts of a read its texts are resolved, whatever they are filled with.
+#[tokio::test]
+async fn a_text_filled_with_an_image_is_read_in_every_form() {
+    const PNG: &str =     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=";
+    let s = Server::start().await;
+    let p = project(&s, "photo", DESIGN).await;
+    let args = json!({"projectId":p,"expectedRevision":1,"idempotencyKey":"photo","mediaType":"image/png","base64":PNG});
+    let asset = s.call("import_asset", args).await["asset"]["id"].clone();
+    let fill = json!([{"op":"update_node","id":"title","merge":true,
+        "props":{"fill":{"type":"image","assetId":asset}}}]);
+    assert_eq!(s.batch(&p, 2, "fill", fill).await["committedRevision"], 3);
+    for more in [
+        json!({}),
+        json!({"compact":true}),
+        json!({"compact":false}),
+        json!({"nodeFormat":"ocd"}),
+    ] {
+        let mut args = json!({"projectId":p,"frameId":"card"});
+        let more = more.as_object().unwrap().clone();
+        args.as_object_mut().unwrap().extend(more);
+        let read = s.call("get_design_context", args.clone()).await;
+        assert!(read.get("error").is_none(), "{args}: {read}");
+        assert!(read.to_string().contains(asset.as_str().unwrap()), "{read}");
+    }
+}
+
 #[tokio::test]
 async fn an_outline_reads_as_lines_from_the_whole_project_down() {
     let s = Server::start().await;
