@@ -1,6 +1,7 @@
 # Task 63 — Load without the full validation, and survive a broken project
 
-**Status:** Phases 1 and 2 done on 2026-12-29, on `feat/load-without-validation` (results below each).
+**Status:** Phases 1 and 2 done on 2026-12-29, on `feat/load-without-validation` (results below each),
+and corrected after a code review ("After the review").
 Phase 3 waits for two decisions of the user.
 **Depends on:** the native app ([Task 47](47-native-desktop-app.md), PR #27) with one shared copy of a project (`Storage::latest_view`, `Model::load_view`).
 **Order:** 1 → 2 → 3, one commit series each. Phase 1 is independent and brings the memory and the time. Phase 3 has to be done before the node kind `vector` ([Task 61](61-vector-node.md) on its own branch) is released.
@@ -103,6 +104,8 @@ not get all its memory back at once.
   and the settings page's own tests (desktop); `tests/validate_on_load.rs` (storage).
 - Turning the switch on also checks the projects that are in memory: opening a tab again loads nothing.
 - One check runs at a time, because each needs several times the memory of its project.
+- A project that node memory refuses to load has nothing to check. Its refusal is the finding
+  (`Memory::refused`), once per try that is remembered as failed, by a read or a batch.
 - A check that ends because an agent wrote is not started again before the next load.
 - `Candidate::validate_while` was added so that a check can stop; the rules are as they were.
 - The settings page does not fit a window of 1440 × 900 any more and scrolls there, as it did with
@@ -160,20 +163,40 @@ not get all its memory back at once.
 
 Decided on the way:
 
-- A project leaves `opening.json` when the *whole* page was on screen, not its first frames: a frame
+- A project leaves the list of `opening.json` when the *whole* page was on screen, not its first frames: a frame
   further down can end the app as well. A tab behind the front leaves it once it is read, and is in
   it again when it comes to the front for the first time.
 - An app that gives up because the GPU cannot be set up again leaves the file, too.
-- A new revision is tried by itself in a broken tab; its selection is dropped, as the inspector may
-  be what panicked.
+- A new revision is tried by itself in a broken tab, up to three panics within a minute; its
+  selection is dropped, as the inspector may be what panicked.
 - A panic in the library, on the settings page or in a tab that is broken already ends the app, as
   before.
 - What a panic in egui leaves is not tried with a screen reader.
 
+**After the review (2026-12-29).** The first version held a project back for one launch only, and the
+library's cover loaded it all the same. Now:
+
+- What is held back stays in `opening.json` with its tab and its connection, through quits, kills and
+  other connections, until the user opens it. Dismissing the message drops the tab and the offer,
+  and the ID stays: the session of a run that was killed, or the next cover, would load it again.
+  Until it is opened, only a cover on disk is shown. A normal quit leaves the file as long as
+  something is held back, unlike AC 4 says.
+- Making the GPU half anew after a panic of a project does not count toward the eight tries of a lost
+  GPU. The project is what is given up, after three panics within a minute, until "Try again".
+- `app/revival.rs` says when the GPU half may not be used; it was read off a missing surface, which a
+  hidden window has as well.
+- Drawing includes the tessellation of what egui paints. "Show node" is guarded, and waits for a tab
+  that has nothing on its board yet.
+- A server that is away, and a page that is computed behind the settings page, do not take a project
+  out of `opening.json`.
+- A frame inside an instance of more than 20,000 nodes is refused with a message of its own.
+- Not covered: a cover that ends the app by itself, for a project that was never being opened, is
+  written down nowhere.
+
 **What phase 3 meets here.** The check after a migration can use `Candidate::validate` directly; the one
 of phase 1 is given up when a batch commits, so it is no gate. A project of a newer version should
 be refused where the project is read (`Storage::latest_view` and the loads of `memory/{reads,writes}.rs`),
-before node memory has it: `Message::Unreadable` and `Live::Lost` both take it out of
+before node memory has it: `Message::Unreadable` and `Live::Lost` both take it out of the list of
 `opening.json`. The notices have a place for a button now (`ui::Offer`), as the question before a
 migration needs one. A server still expands a frame in full before it refuses it
 (`prepare_input_with_scale`): only the viewers have the limits of phase 2.

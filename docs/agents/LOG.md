@@ -53,6 +53,7 @@ Append-only. Rules for entries:
 ### Task 63 (load without the full validation), phases 1 and 2 — 2026-12-29
 
 - On `feat/load-without-validation`, not merged. A load validates nothing by default; a switch in the settings and `--validate-on-load` bring the check back as a report. A project that panics or hangs stays in its tab, or out of the next launch. Results, measurements and decisions: [Task 63](../../tasks/63-load-without-full-validation.md).
+- Corrected after a code review of the same day: a project that ended the app is held back until the user opens it, and its panics no longer count as a lost GPU ("After the review" in the task).
 - Not tried: the app on the user's projects, a screen reader after a panic in the shell. The settings page scrolls in a window of 1440 × 900 now.
 - Open: phase 3 (the version of the data) waits for two decisions of the user. A server still expands an oversized frame before it refuses it.
 

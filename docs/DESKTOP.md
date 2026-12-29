@@ -161,15 +161,22 @@ title bar.
   already. It needs several times the memory of the project while it runs, so it ends early when the
   project changes or leaves memory: one an agent is working on may never be checked to the end.
   What it finds comes as a message with the rule, the code and "Show node"; the message goes with
-  the tab, and is there again when the tab is opened again. Nothing depends on the check: a frame
+  the tab, and is there again when the tab is opened again. A project so damaged that node memory
+  refuses to load it is a finding as well, once for each try. Nothing depends on the check: a frame
   that cannot be drawn says so on its own, and a batch is judged on what it changes. The log gets
   the code and the IDs, never the message, which can hold text of the project.
 - **A broken project stays in its tab.** A frame that is too deep (128 levels, as for a batch) or
   too large (2,048 nodes, hidden ones included) is refused before it is made, and says so in its
-  place. A project that makes the app panic leaves "This project cannot be shown" with "Try again"
-  where its board was; the other tabs go on, and a new revision is tried by itself. A project that
-  ended the whole app, or was being opened when it was killed, is not opened by the next launch,
-  which says so and offers it.
+  place. So is a frame inside an instance of more than 20,000 nodes, however small it is itself:
+  the instance is expanded whole. A project that makes the app panic leaves "This project cannot be
+  shown" with "Try again" where its board was; the other tabs go on. A new revision is tried by
+  itself, until the project has panicked three times within a minute: then only "Try again" does,
+  and it counts from the start.
+- **A project that ended the whole app**, or was being opened when it was killed, is held back: no
+  launch opens it by itself, and the library shows only the cover it has on disk, if any. A message
+  offers to open it as it was, page, camera and selection included. It comes with every launch on
+  the same connection until the project is opened or the message is dismissed; after that the
+  project still waits to be opened from the library.
 - **The library** shows up to three frames of a project's first page. Pictures are made one at a
   time in the background; projects over 48 MB, or whose frames take over 5 s, keep a drawn cover.
   One that took too long, or lacks a font or image that could not be read, is not kept on disk: the
@@ -195,7 +202,7 @@ shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 
 | Where | What |
 | --- | --- |
-| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `opening.json` (the projects that are being opened; gone once they are on screen and after a normal quit), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `opening.json` (the projects that are being opened, until they are on screen, and those that are held back, until they are opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
 | Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
@@ -226,13 +233,18 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
 - **Panics** (`guard`): what a tab does with its project runs in `Tab::guard`, the drawing in
   `Gpu::draw` and the shell in `Core::pass`. After one the tab drops model, loader and document
   (`tab/broken.rs`), and what was in the middle of its work is made anew: the GPU half through
-  `App::revive`, as for a lost GPU and with its limit, and egui with it when the shell panicked
-  (`app/recovery.rs`). The tab in front takes the blame once; without one, or when the next frame
-  panics all the same, the app ends as it always did. Every caught panic is in the log with its
-  place. The crate does not build with `panic = "abort"`.
+  `App::revive`, as for a lost GPU, and egui with it when the shell panicked (`app/recovery.rs`).
+  Until that is done `app/revival.rs` says that nothing of the old half may be used, whether the
+  window is hidden, shown or opened by a second launch meanwhile. It also keeps the second between
+  two tries; only those for a lost GPU count toward the limit after which the app closes. The tab
+  in front takes the blame once; without one, or when the next frame panics all the same, the app
+  ends as it always did. Every caught panic is in the log with its place. The crate does not build
+  with `panic = "abort"`.
 - **`opening.json`** (`opening`, `core/opening.rs`) names a tab while the backend reads its project,
-  and from the first work on its page until that page was complete on screen. The next launch
-  compares nothing else: what is still in it is not opened.
+  and from the first work on its page until that page was complete on screen, or an error in its
+  place; a server that is away is no such end. What the next launch still finds there moves to the
+  `held` part of the file, with its tab and its connection, and is taken out of the session. Only
+  opening the project removes it; a message that is dismissed leaves the ID, without the tab.
 - **After a load** node memory works on a thread of its own (`crates/storage/src/memory/checks.rs`):
   it computes the sizes of the components, which the first batch needs, and then runs the check of
   projects if that is on. A batch that comes before the sizes are there waits for them. What the
@@ -325,7 +337,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   picture has is always there for the next one.
 - **A lost GPU** (driver restart, unplugged) is replaced through the path that makes it at launch,
   at most once a second. Tabs, scenes and cameras stay; images, covers and egui's textures are sent
-  again. After eight tries within a minute the app saves its tabs, closes and says why.
+  again. After eight tries within a minute the app saves its tabs, closes and says why; a panic of
+  a project is no such try (see "Panics").
 
 On a synthetic board of 30k nodes at 3840 × 2160 (Apple M5, paced at 60 Hz, 2026-12-24) a pan frame
 takes 6–13 ms at p95 including the GPU, against 15–20 ms before, and under 1 % take over 16.7 ms,
