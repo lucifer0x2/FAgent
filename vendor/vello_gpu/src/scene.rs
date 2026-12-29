@@ -448,6 +448,11 @@ impl Scene {
 
     /// Fill a path with the current paint and fill rule.
     pub fn fill_path(&mut self, path: &BezPath) {
+        self.fill_path_or_box(path, true);
+    }
+
+    /// Fill a path, which is recorded in parts if it is a box and `in_parts`.
+    fn fill_path_or_box(&mut self, path: &BezPath, in_parts: bool) {
         if !self.paint_has_area() {
             return;
         }
@@ -456,7 +461,7 @@ impl Scene {
             let Some(paint) = ctx.encode_current_paint() else {
                 return;
             };
-            if ctx.fill_rounded_box(path, &paint) {
+            if in_parts && ctx.fill_rounded_box(path, &paint) {
                 return;
             }
             ctx.fill_path_with(
@@ -546,7 +551,8 @@ impl Scene {
         for index in 0..run.count() {
             let (path, offset) = run.path(index);
             self.set_transform(place_path(transform, origin + offset, scale));
-            self.fill_path(path);
+            // Other threads do not look for boxes.
+            self.fill_path_or_box(path, false);
         }
         self.set_transform(previous);
     }

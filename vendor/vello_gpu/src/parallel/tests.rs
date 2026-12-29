@@ -335,6 +335,23 @@ fn many_small_paths_are_recorded_as_without_threads() {
     }
 }
 
+/// Whoever fills them, the paths of a run are not cut into parts as a single box is.
+#[test]
+fn boxes_in_a_run_are_recorded_as_without_threads() {
+    let path = rounded(Rect::new(20.5, 10.0, 70.5, 200.0), [(8.0, 8.0); 4], false);
+    let line: Arc<dyn PathRun> = Arc::new(Line(vec![path; 3]));
+    let gradient = Gradient::new_linear((0.0, 0.0), (90.0, 90.0));
+    let gradient = gradient.with_stops([Color::BLACK, Color::WHITE].as_slice());
+    let mut scene = threaded(2);
+    for paint in [Color::BLACK.into(), PaintType::from(gradient)] {
+        scene.reset();
+        assert_same(&mut scene, |scene| {
+            scene.set_paint(paint.clone());
+            scene.fill_path_run(&line, Affine::IDENTITY, Vec2::ZERO, Vec2::new(1.0, 1.0));
+        });
+    }
+}
+
 /// Intersecting a path in a corner of the clip's bounds with the clip leaves a lone sentinel, unless
 /// there are no strips yet.
 #[test]
