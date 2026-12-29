@@ -84,9 +84,13 @@ export async function comparePictures({ name, design, codes, allowed, inspect, f
         projectId, expectedRevision: revision, idempotencyKey: `design-${from}`,
         operations: operations.slice(from, from + 500),
       }));
-    const { exports: [exported] } = await call("export_nodes", {
-      projectId, nodeIds: [FRAME], settings: [{ scale: SCALE }, { format: "svg" }],
-    });
+    // A busy machine may take longer than one call waits.
+    const exported = await waitFor(async () => {
+      const { exports: [item] } = await call("export_nodes", {
+        projectId, nodeIds: [FRAME], settings: [{ scale: SCALE }, { format: "svg" }],
+      });
+      return item.status !== "pending" && item;
+    }, "the export");
     assert.equal(exported.status, "ready", JSON.stringify(exported));
     assert.deepEqual(exported.files.map((file) => file.diagnostics), [undefined, codes]);
     const [png, svg] = await Promise.all(

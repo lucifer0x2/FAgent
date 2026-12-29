@@ -54,7 +54,7 @@ Append-only. Rules for entries:
 ### Task 65 (visual effects) — 2026-12-29
 
 - Assignment (user): build the effects of `docs/research/figma-effects-list.md` on `feat/effects`; corner smoothing first, asked for by name.
-- 21 of the 32 rows are merged into the branch: paint kinds and image fills, corner smoothing, blurs, looks and setting of text, strokes, blend modes and lists, paints and shadows of vectors, dashes, made textures, masks, image adjustments. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- 23 of the 32 rows are merged into the branch: paint kinds and image fills, corner smoothing, blurs, looks and setting of text, strokes, blend modes and lists, paints and shadows of vectors, dashes, made textures, masks, image adjustments, glass and growing blurs. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
 - Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
 - Open: nothing was tried in a real desktop window, in Safari or in Firefox; `npm --prefix web run test:preview` fails at its last step, also on `main`.
 
