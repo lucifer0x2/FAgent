@@ -148,10 +148,10 @@ await comparePictures({
   allowed: (picture, id) => {
     // A dashed border of CSS has its own dashes; SVG files have no strokes of boxes at all.
     if (id.startsWith("stroke-")) return { off: 0.055, mean: 9 };
-    // Nor have they shadows of boxes, halftones and backdrops.
+    // Nor have they shadows of boxes, halftones, backdrops and blurs that grow.
     if (picture === "svg" && /^(shadow|dots)-|^copies-fan/.test(id)) return { off: 0.11, mean: 11 };
     if (picture === "svg" && id === "copies-nested") return { off: 0.29, mean: 14 };
-    if (id.startsWith("bar-")) return { off: picture === "svg" ? 0.1 : 0.035, mean: picture === "svg" ? 7 : 4 };
+    if (id.startsWith("bar-")) return { off: picture === "svg" ? 0.12 : 0.035, mean: picture === "svg" ? 7 : 4 };
     // Many edges, of glyphs and of circles.
     if (id.startsWith("copies-")) return { off: 0.028, mean: 2.5 };
     return { off: 0.025, mean: 2 };

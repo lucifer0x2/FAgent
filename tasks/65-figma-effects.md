@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Merged: P1 to P7, P10, P11 and P13, 23 of the 32 rows. In progress: P8 turns, P9 after vectors. P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Merged: P1 to P8, P10, P11 and P13, 25 of the 32 rows. In progress: P9 after vectors. P12 waits for the owner. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
