@@ -81,6 +81,8 @@ export interface EngineApi {
    */
   set_lod(collapse_below_px: number): void;
   render(): string;
+  /** The last `render` left out effects it had no time for: another one shows more of them. */
+  unfinished(): boolean;
   gpu_idle(): boolean;
   hit_test(x: number, y: number, revision: number): string;
   bounds(frameId: string, revision: number, ids: string): string;

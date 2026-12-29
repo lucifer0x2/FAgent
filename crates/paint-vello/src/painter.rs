@@ -1,5 +1,6 @@
 //! The drawing surface the encoder writes to. Both Vello backends expose the same
 //! sparse-strips recording API, so one encoder serves `vello_cpu` and `vello_gpu`.
+use crate::encode::Encoder;
 use crate::lines::Lines;
 use crate::outlines::Outlines;
 use std::sync::Arc;
@@ -63,6 +64,15 @@ pub trait Painter {
     /// Contents until the matching `pop_layer` go through `filter` (shadows: Gaussian blur).
     fn push_filter_layer(&mut self, filter: Filter);
     fn pop_layer(&mut self);
+    /// Has `encoder` draw all of its nodes. A backend says so itself, though in the same words, so
+    /// that its encoder is compiled here and once, not in every crate that draws with it.
+    #[doc(hidden)]
+    fn encode(&mut self, encoder: &mut Encoder<'_>)
+    where
+        Self: Sized,
+    {
+        encoder.whole(self);
+    }
     /// Draws `run` with the current paint through the backend's glyph pipeline.
     /// `false` means unsupported: the caller fills glyph outlines itself.
     fn fill_glyphs(&mut self, _run: &GlyphRun<'_>) -> bool {
@@ -148,6 +158,9 @@ macro_rules! vello_painter {
             }
             fn pop_layer(&mut self) {
                 <$ty>::pop_layer(self);
+            }
+            fn encode(&mut self, encoder: &mut Encoder<'_>) {
+                encoder.whole(self);
             }
             $($more)*
         }

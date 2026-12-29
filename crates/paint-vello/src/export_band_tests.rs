@@ -269,6 +269,64 @@ fn every_paint_goes_on_across_the_seams_of_bands() {
     }
 }
 
+/// The pictures of effects are made once, before the first band, and every band draws those.
+#[test]
+fn effects_are_the_same_in_bands_and_in_one_pass() {
+    let blurred = |radius: f32| json!([{"type":"blur","radius":radius}]);
+    let glass = |id: &str, bounds: [f32; 4], radius: f32| {
+        let effects = json!([{"type":"backdrop-blur","radius":radius}]);
+        let look = json!({"fill":"#ffffff50","radius":0,"effects":effects});
+        node(id, Some("bg"), "frame", bounds, look)
+    };
+    let mut v = scene(120.0, 300.0);
+    let plain = parse(v.clone());
+    let nodes = v["nodes"].as_array_mut().unwrap();
+    nodes[4]["effects"] = blurred(3.0);
+    // Over the photo and every seam, and at the edge of the frame.
+    nodes.push(glass("tall", [30.0, 20.0, 50.0, 240.0], 7.0));
+    nodes.push(glass("bottom", [0.0, 262.0, 120.0, 38.0], 14.0));
+    let s = parse(v);
+    let o = scaled(2.0);
+    with_resources(|r| {
+        let pixels = |s: &PaintScene| encode_png(&render(s, r, &o).unwrap()).unwrap();
+        let single = decode(&pixels(&s));
+        assert!(diff(&single.2, &decode(&pixels(&plain)).2).1 > 40_000);
+        for rows in [80, 120, 200, 520] {
+            let bands = Bands {
+                single_pass: 0,
+                pixels: 240 * (rows + 2 * u64::from(shadow_pad(&s, 2.0))),
+                span: u64::MAX,
+                redraw: u64::MAX,
+            };
+            let banded = render_png_with(&s, r, &o, usize::MAX, bands).unwrap();
+            let (most, count) = diff(&decode(&banded.png).2, &single.2);
+            assert!(
+                most <= 2 && count <= 16,
+                "{rows} rows: {most}, {count} pixels"
+            );
+        }
+        // Making them can be stopped, before each one.
+        let checks = |s: &PaintScene, most: usize| {
+            let asked = Cell::new(0);
+            let cancelled = || {
+                asked.set(asked.get() + 1);
+                asked.get() > most
+            };
+            let options = RenderOptions {
+                cancelled: Some(&cancelled),
+                ..scaled(2.0)
+            };
+            (render(s, r, &options).is_ok(), asked.get())
+        };
+        let mut bare = s.clone();
+        bare.nodes.iter_mut().for_each(|n| n.effects.clear());
+        let (_, before) = checks(&bare, usize::MAX);
+        let (_, all) = checks(&s, usize::MAX);
+        assert_eq!(all, before + 3);
+        assert!((0..all).all(|most| checks(&s, most) == (false, most + 1)));
+    });
+}
+
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur
 /// overlap past its span.
 #[test]

@@ -164,7 +164,9 @@ impl Walk<'_> {
         let start = parts.len();
         let all = alpha * f64::from(n.opacity);
         let lookup = prepared.cached(i, n);
-        let layer = all < 1.0 && overlaps(nodes, prepared, i, lookup.get());
+        // Its effect is on one picture, or on one layer until that is made.
+        let effect = n.layer_effect().is_some();
+        let layer = effect || all < 1.0 && overlaps(nodes, prepared, i, lookup.get());
         let alpha = if layer { 1.0 } else { all };
         self.shadows(i, false, alpha, parts);
         self.own(i, alpha, parts);
@@ -173,6 +175,15 @@ impl Walk<'_> {
         self.strokes(i, alpha, parts);
         if layer {
             self.layer(parts, start, all);
+        }
+        if effect {
+            for layer in &mut parts[start..] {
+                *layer = Part {
+                    area: prepared.extents[i],
+                    core: prepared.extents[i],
+                    ..layer.uneven()
+                };
+            }
         }
     }
 
@@ -260,9 +271,15 @@ impl Walk<'_> {
             self.vector(i, vector, alpha, parts);
             return;
         }
+        if n.backdrop().is_some() {
+            // Like an image that may let something through.
+            parts.push(Part::solid(bounds, 0.999).uneven());
+        }
+        // Until that picture is made they are drawn in place of it, and are no stronger.
+        let filled = self.prepared.effects.has_fills(i);
         let lookup = self.prepared.cached(i, n);
         let c = lookup.get();
-        for fill in c.fills().filter(|fill| fill.is_visible()) {
+        for fill in c.fills().filter(|fill| fill.is_visible() && !filled) {
             // A gradient is as strong as its strongest stop where it matters, and lets something
             // through when one does.
             let (strength, even) = fill.strength();

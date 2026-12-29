@@ -16,6 +16,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
 
+mod backdrop;
 mod cuts;
 mod group;
 use cuts::Held;
@@ -164,8 +165,7 @@ pub fn encode_nodes<P: Painter>(
         prepared.len(),
         "Prepared built from another list"
     );
-    let [a, b, c, d, _, _] = camera.as_coeffs();
-    let device_scale = (a * d - b * c).abs().sqrt().max(1e-6);
+    let device_scale = device_scale(camera);
     let mut options = options;
     if options.lod_scale.is_nan() || options.lod_scale <= 0.0 {
         options.lod_scale = device_scale;
@@ -177,27 +177,20 @@ pub fn encode_nodes<P: Painter>(
     let labels = (options.direct || options.whole_labels)
         .then(|| prepared.missing.labels(nodes, prepared, resources))
         .flatten();
-    let mut e = Encoder {
-        nodes,
-        prepared,
-        resources,
-        camera,
-        options,
-        device_scale,
-        stats: EncodeStats::default(),
-        seen: Seen::new(options.viewport, camera, device_scale),
-        plan,
-        labels,
-        cut: Vec::new(),
-    };
-    p.set_transform(camera);
-    for &i in &prepared.roots {
-        e.draw(p, i, 1.0, 0);
-    }
+    let mut e = Encoder::new(nodes, prepared, resources, camera, options);
+    (e.plan, e.labels) = (plan, labels);
+    p.encode(&mut e);
     e.stats
 }
 
-struct Encoder<'a> {
+/// Device px per scene px.
+fn device_scale(camera: Affine) -> f64 {
+    let [a, b, c, d, _, _] = camera.as_coeffs();
+    (a * d - b * c).abs().sqrt().max(1e-6)
+}
+
+/// Only for [`Painter::encode`] outside this module.
+pub struct Encoder<'a> {
     nodes: &'a [SceneNode],
     prepared: &'a Prepared,
     resources: &'a mut Resources,
@@ -213,9 +206,50 @@ struct Encoder<'a> {
     /// The clipping nodes around the current one that have no layer, outermost first: their
     /// shapes cut each part on its own.
     cut: Vec<(usize, Shape)>,
+    /// The node that a picture is made of ([`crate::made`]): it is drawn without its layer effect.
+    pictured: Option<usize>,
+    /// What is drawn is a picture: others in it are taken from memory.
+    pub(crate) on_cpu: bool,
+}
+
+impl<'a> Encoder<'a> {
+    /// One that uses every layer a scene describes.
+    pub(crate) fn new(
+        nodes: &'a [SceneNode],
+        prepared: &'a Prepared,
+        resources: &'a mut Resources,
+        camera: Affine,
+        options: EncodeOptions,
+    ) -> Self {
+        let device_scale = device_scale(camera);
+        Self {
+            nodes,
+            prepared,
+            resources,
+            camera,
+            options,
+            device_scale,
+            stats: EncodeStats::default(),
+            seen: Seen::new(options.viewport, camera, device_scale),
+            plan: None,
+            labels: None,
+            cut: Vec::new(),
+            pictured: None,
+            on_cpu: false,
+        }
+    }
 }
 
 impl Encoder<'_> {
+    /// Draws all of its nodes.
+    pub(crate) fn whole<P: Painter>(&mut self, p: &mut P) {
+        p.set_transform(self.camera);
+        let prepared = self.prepared;
+        for &i in &prepared.roots {
+            self.draw(p, i, 1.0, 0);
+        }
+    }
+
     fn draw<P: Painter>(&mut self, p: &mut P, i: usize, alpha: f32, depth: usize) {
         self.stats.visited += 1;
         // A hidden node (`visible:false`) and its subtree are never painted.
@@ -333,20 +367,44 @@ impl Encoder<'_> {
         alpha: f32,
         depth: usize,
     ) {
+        if self.with_layer_effect(p, i, alpha) {
+            return;
+        }
+        self.under(p, i, c, alpha);
         let (nodes, prepared) = (self.nodes, self.prepared);
         let n = &nodes[i];
+        if !prepared.children[i].is_empty() {
+            if n.clip {
+                self.clipped_children(p, i, c, alpha, depth);
+            } else {
+                self.children(p, i, alpha, depth);
+            }
+        }
+        // Deliberately after descendants, outside this node's own clip.
+        if n.strokes().next().is_some() {
+            let held = self.cut_strokes(p, i);
+            self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
+            held.end(p);
+        }
+    }
+
+    /// What node `i` paints under its children.
+    fn under<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
+        let n = &self.nodes[i];
         if n.shadow.iter().any(|s| !s.inset) {
             self.outer_shadows(p, i, c, alpha);
         }
         // A container without a look of its own has nothing to cut here.
         let paints = matches!(n.kind.as_str(), "text" | "image" | "vector")
             || c.fills().any(|fill| fill.is_visible())
-            || n.shadow.iter().any(|s| s.inset);
+            || n.shadow.iter().any(|s| s.inset)
+            || n.backdrop().is_some();
         let held = match paints {
             true => self.cut_own(p, i, c),
             false => Held::default(),
         };
-        if n.kind != "text" {
+        let filled = self.backdrop(p, i, c, alpha);
+        if n.kind != "text" && !filled {
             let b = geometry::rect(&n.bounds);
             let images = &self.resources.images;
             for fill in c.fills() {
@@ -381,7 +439,7 @@ impl Encoder<'_> {
                 None => self.placeholder(p, n, c, alpha),
             },
             "vector" => {
-                if let Some(vector) = prepared.vectors.get(i) {
+                if let Some(vector) = self.prepared.vectors.get(i) {
                     let (b, images) = (geometry::rect(&n.bounds), &self.resources.images);
                     self.stats.placeholders += usize::from(vector.is_missing(images));
                     self.stats.layers += vector.paint(p, b, alpha, self.camera, images);
@@ -391,19 +449,6 @@ impl Encoder<'_> {
         }
         self.stats.layers += shadow::paint(p, n, c, alpha, true, self.shadows(i));
         held.end(p);
-        if !prepared.children[i].is_empty() {
-            if n.clip {
-                self.clipped_children(p, i, c, alpha, depth);
-            } else {
-                self.children(p, i, alpha, depth);
-            }
-        }
-        // Deliberately after descendants, outside this node's own clip.
-        if n.strokes().next().is_some() {
-            let held = self.cut_strokes(p, i);
-            self.stats.layers += stroke::paint(p, n, c, alpha, self.device_scale);
-            held.end(p);
-        }
     }
 
     fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: f32) {

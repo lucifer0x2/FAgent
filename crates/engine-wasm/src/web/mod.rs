@@ -8,7 +8,7 @@ use crate::draw::{Backdrop, View};
 use crate::frame::Placement;
 use crate::model::Model;
 use backend::{premultiply, Surface};
-use fagent_paint_vello::GpuText;
+use fagent_paint_vello::{small_copy, GpuText};
 use fagent_scene_wasm::StorageError;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -62,6 +62,8 @@ struct RenderReport {
     width: f64,
     height: f64,
     scale: f64,
+    /// [`Engine::unfinished`].
+    unfinished: bool,
 }
 
 #[wasm_bindgen]
@@ -73,6 +75,7 @@ pub struct Engine {
     text: GpuText,
     images: HashMap<String, RawImage>,
     last: Option<String>,
+    unfinished: bool,
 }
 
 impl Default for Engine {
@@ -97,6 +100,7 @@ impl Engine {
             text: GpuText::Outlines,
             images: HashMap::new(),
             last: None,
+            unfinished: false,
         }
     }
 
@@ -110,6 +114,7 @@ impl Engine {
             self.model.add_image(id, uploaded);
         }
         self.surface = Some(surface);
+        self.copy_images();
         Ok(())
     }
 
@@ -359,11 +364,14 @@ impl Engine {
                 height,
             },
         );
+        self.copy_images();
         Ok(())
     }
 
     pub fn commit(&mut self, frame_id: &str) -> bool {
-        self.model.commit(frame_id)
+        let shown = self.model.commit(frame_id);
+        self.copy_images();
+        shown
     }
 
     pub fn discard(&mut self, frame_id: &str) {
@@ -402,7 +410,7 @@ impl Engine {
             .surface
             .as_mut()
             .ok_or_else(|| JsError::new("no surface"))?;
-        let (stats, encode_ms, submit_ms) = surface
+        let (stats, encode_ms, submit_ms, unfinished) = surface
             .render(&mut self.model, &self.view, self.text, &mut self.scene)
             .map_err(|e| JsError::new(&e))?;
         let report = json(&RenderReport {
@@ -412,9 +420,16 @@ impl Engine {
             width: self.view.width,
             height: self.view.height,
             scale: self.view.scale,
+            unfinished,
         });
         self.last = Some(report.clone());
+        self.unfinished = unfinished;
         Ok(report)
+    }
+
+    /// The last `render` had no time for every effect: another one shows more.
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
     }
 
     pub fn gpu_idle(&self) -> bool {
@@ -456,5 +471,19 @@ impl Engine {
             "frames": frames,
             "lastRender": last,
         }))
+    }
+}
+
+impl Engine {
+    /// Gives the model the pixels of images that effects need.
+    fn copy_images(&mut self) {
+        let wanted: Vec<String> = self.model.copies_wanted().map(str::to_owned).collect();
+        for id in wanted {
+            let image = self.images.get(&id);
+            let copy = image.map(|image| small_copy(&image.rgba, image.width, image.height));
+            if let Some(Ok(copy)) = copy {
+                self.model.paint.add_copy(id, copy);
+            }
+        }
     }
 }

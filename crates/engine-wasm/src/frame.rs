@@ -84,6 +84,8 @@ pub struct Frame {
     /// Revision-free content digest; equal digests let a new revision reuse the frame.
     pub digest: String,
     pub source: Source,
+    /// Images inside pictures ([`Prepared::copied_images`]).
+    copied: Vec<String>,
 }
 
 impl Frame {
@@ -157,8 +159,11 @@ impl Frame {
             .enumerate()
             .map(|(i, n)| (n.id.clone(), i))
             .collect();
+        let prepared = Prepared::new(&paint);
+        let copied = prepared.copied_images(&paint.nodes);
         Self {
-            prepared: Prepared::new(&paint),
+            copied: copied.into_iter().map(str::to_owned).collect(),
+            prepared,
             placement: Placement {
                 id: summary.frame_id.clone(),
                 width: summary.width,
@@ -176,6 +181,11 @@ impl Frame {
 
     pub fn id(&self) -> &str {
         &self.summary.frame_id
+    }
+
+    /// The images whose pixels its effects need on the CPU.
+    pub fn copied_images(&self) -> &[String] {
+        &self.copied
     }
 
     /// A computed node by ID; virtual instance children have IDs such as `card/title`.

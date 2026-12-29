@@ -374,6 +374,14 @@ impl Model {
         })
     }
 
+    /// The images whose pixels the effects of a frame, shown or not yet, need on the CPU
+    /// ([`Resources::add_copy`]) and do not have.
+    pub fn copies_wanted(&self) -> impl Iterator<Item = &str> {
+        let frames = self.staged.values().chain(self.frames.values());
+        let images = frames.flat_map(Frame::copied_images).map(String::as_str);
+        images.filter(|id| !self.paint.has_copy(id))
+    }
+
     /// Records the decoded image (premultiplied RGBA8) the painter reads by asset id.
     pub fn add_image(&mut self, id: &str, image: Image) {
         self.paint.add_image(id, image);

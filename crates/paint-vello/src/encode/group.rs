@@ -1,7 +1,7 @@
 //! A node that is one picture, with everything in it, before it is put on what is there. Every
 //! property of a node that needs this belongs in [`Group`], so that a node gets one layer for all
 //! of them.
-use super::Encoder;
+use super::{backdrop::Layer, Encoder};
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
 use crate::stroke;
@@ -18,7 +18,12 @@ impl Group {
     /// `None` when node `i` looks the same drawn part by part, each at `alpha`: opacity needs a
     /// layer only when parts can overlap.
     pub fn of(e: &Encoder<'_>, i: usize, c: Cached<'_>, alpha: f32) -> Option<Self> {
-        let needed = alpha < 1.0 && overlaps(e.nodes, e.prepared, i, c);
+        let needed = match e.layer_effect(i) {
+            Layer::No => alpha < 1.0 && overlaps(e.nodes, e.prepared, i, c),
+            // What is around it is cut as if it were its picture already.
+            Layer::Unmade => true,
+            Layer::Made(..) => false,
+        };
         needed.then_some(Self { opacity: alpha })
     }
 }
@@ -56,7 +61,8 @@ pub(crate) fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Ca
         + usize::from(n.kind == "text" && n.lines.len() > 1)
         + usize::from(n.decoration.is_some())
         + stroke::painted(n)
-        + n.shadow.len();
+        + n.shadow.len()
+        + usize::from(n.backdrop().is_some());
     units >= 2
         || units
             + prepared.children[i]

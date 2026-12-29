@@ -2,7 +2,7 @@
 use crate::color;
 use crate::geometry;
 use crate::painter::Painter;
-use crate::resources::Image;
+use crate::resources::{Image, Stored};
 use fagent_layout::{Crop, SceneNode};
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::{self, PaintType};
@@ -62,10 +62,12 @@ pub(crate) fn place(
     Some((Rect::new(x, y, x + w, y + h), at))
 }
 
-/// `image` as a paint; beyond its edges it goes on as `extend` says.
-pub(crate) fn brush(image: &Image, extend: Extend, alpha: f32) -> PaintType {
-    PaintType::Image(paint::Image {
-        image: image.source.clone(),
+/// `image` as a paint where `at` puts its pixels, and the transform of that; beyond its edges it goes
+/// on as `extend` says.
+pub(crate) fn brush(image: &Stored, at: Affine, extend: Extend, alpha: f32) -> (PaintType, Affine) {
+    let (source, at) = image.source(at);
+    let paint = PaintType::Image(paint::Image {
+        image: source.clone(),
         sampler: ImageSampler {
             x_extend: extend,
             y_extend: extend,
@@ -73,7 +75,8 @@ pub(crate) fn brush(image: &Image, extend: Extend, alpha: f32) -> PaintType {
             quality: ImageQuality::Medium,
             alpha,
         },
-    })
+    });
+    (paint, at)
 }
 
 /// Clipped to the node's rounded box. Returns the number of layers pushed; none with `direct`.
@@ -81,12 +84,12 @@ pub(crate) fn draw<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     path: &BezPath,
-    image: &Image,
+    image: &Stored,
     alpha: f32,
     direct: bool,
 ) -> usize {
     let b = geometry::rect(&n.bounds);
-    let Some((shown, at)) = place(image, b, Fit::of(n), n.crop.as_ref()) else {
+    let Some((shown, at)) = place(&image.image, b, Fit::of(n), n.crop.as_ref()) else {
         return 0;
     };
     if direct {
@@ -94,7 +97,8 @@ pub(crate) fn draw<P: Painter>(
     } else {
         p.push_clip_layer(path);
     }
-    p.set_paint(brush(image, Extend::Pad, alpha));
+    let (paint, at) = brush(image, at, Extend::Pad, alpha);
+    p.set_paint(paint);
     p.set_paint_transform(at);
     p.fill_rect(&shown);
     p.reset_paint_transform();

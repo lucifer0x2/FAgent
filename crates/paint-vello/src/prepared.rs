@@ -3,6 +3,7 @@
 //! first use. Nothing here depends on the camera, device scale, group opacity,
 //! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
 use crate::direct::Plans;
+use crate::effects::Effects;
 use crate::groups::{self, Groups};
 use crate::lod::{self, StandIns};
 use crate::missing::Missing;
@@ -54,6 +55,8 @@ pub struct Prepared {
     pub(crate) plans: Plans,
     pub(crate) missing: Missing,
     pub(crate) vectors: Vectors,
+    /// Pictures that effects need ([`crate::made`]).
+    pub(crate) effects: Effects,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +162,11 @@ impl<'a> Cached<'a> {
         std::iter::once(self.fill()).chain(extra)
     }
 
+    /// The same paints in another shape.
+    pub fn shaped(self, path: &'a OnceLock<BezPath>) -> Self {
+        Cached { path, ..self }
+    }
+
     /// The node's rounded box in scene px.
     pub fn path(&self) -> &BezPath {
         self.path.get_or_init(|| fitted_path(self.node))
@@ -208,6 +216,7 @@ impl Prepared {
         let p = &prepared;
         let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
         prepared.groups = groups;
+        prepared.effects = Effects::new(nodes, &prepared);
         prepared
     }
 
@@ -262,6 +271,7 @@ impl Prepared {
             plans: Plans::default(),
             missing: Missing::default(),
             vectors,
+            effects: Effects::default(),
         }
     }
 
@@ -354,6 +364,7 @@ impl Prepared {
             + self.plans.heap_bytes()
             + self.missing.heap_bytes()
             + self.vectors.heap_bytes()
+            + self.effects.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

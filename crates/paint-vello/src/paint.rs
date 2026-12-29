@@ -29,7 +29,7 @@ use crate::color;
 use crate::image::PLACEHOLDER_BACKGROUND;
 use crate::lod::IMAGE_STAND_IN;
 use crate::painter::Painter;
-use crate::resources::Image;
+use crate::resources::Stored;
 use fagent_layout::{Gradient, Paint};
 use std::collections::BTreeMap;
 use vello_common::kurbo::{Affine, BezPath, Rect};
@@ -37,7 +37,7 @@ use vello_common::paint::PaintType;
 use vello_common::peniko::{Color, Compose};
 
 /// The images that are there, by asset.
-pub(crate) type Images = BTreeMap<String, Image>;
+pub(crate) type Images = BTreeMap<String, Stored>;
 
 /// A paint with its colors, parsed once by [`crate::prepared::Prepared`].
 #[derive(Clone, Copy)]

@@ -9,7 +9,9 @@ use fagent_paint_vello::vello_common::peniko::{Extend, ImageQuality, ImageSample
 use fagent_paint_vello::{Image, Painter};
 
 /// Pixels of the small picture for one standard deviation.
-const FINENESS: f64 = 4.0;
+const FINENESS: f64 = 3.0;
+/// Drawing it as an image blurs it by this much more, in pixels² of variance.
+const SPREAD: f64 = 0.25;
 const PANEL: Rect = Rect::new(40.0, 30.0, 200.0, 150.0);
 
 #[derive(Clone, Copy)]
@@ -52,7 +54,8 @@ impl Picture for Small {
         let area = self.0.area();
         let origin = Affine::translate((-area.x0, -area.y0));
         p.set_transform(Affine::scale(self.scale()) * origin);
-        p.push_filter_layer(blur(self.0.sigma));
+        let sharper = (1.0 - SPREAD / (FINENESS * FINENESS)).sqrt();
+        p.push_filter_layer(blur(self.0.sigma * sharper));
         self.0.sharp(p);
         p.pop_layer();
     }

@@ -6,6 +6,7 @@ mod color;
 mod cull;
 mod dash;
 mod direct;
+mod effects;
 mod encode;
 #[cfg(feature = "export")]
 pub mod export;
@@ -16,6 +17,7 @@ mod groups;
 mod image;
 mod lines;
 mod lod;
+mod made;
 mod missing;
 mod outlines;
 mod paint;
@@ -40,6 +42,9 @@ pub use encode::{
 pub use gpu::{GpuPainter, GpuText};
 pub use lines::Lines;
 pub use lod::StandIn;
+pub use made::{shelf_id, Bin, Keep, Making, Shelf};
+#[cfg(feature = "cpu")]
+pub use made::{shrunk, small_copy, CpuShelf};
 pub use outlines::{Outline, Outlines};
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
@@ -65,6 +70,8 @@ mod groups_tests;
 mod lod_edge_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod lod_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod made_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod nesting_tests;
 #[cfg(all(test, feature = "cpu"))]

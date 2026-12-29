@@ -61,7 +61,9 @@ async function shot({ scene, scale }) {
   engine.commit(frameId);
   engine.set_layout(JSON.stringify([{ id: frameId, x: 0, y: 0, width: viewport.width, height: viewport.height }]));
   engine.set_camera(scale, 0, 0, Math.ceil(viewport.width * scale), Math.ceil(viewport.height * scale));
-  engine.render();
+  // Pictures that effects need are made a few milliseconds per draw.
+  do engine.render();
+  while (engine.unfinished());
   // Same task as the render: the WebGPU canvas texture is still current.
   const blob = await canvas.convertToBlob({ type: "image/png" });
   while (!engine.gpu_idle()) await new Promise((r) => setTimeout(r, 0));

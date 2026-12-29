@@ -1,6 +1,7 @@
 //! `vello_gpu` painter with access to the renderer resources, so text can go
 //! through Vello's glyph pipeline (`Scene::glyph_run`, optionally its experimental
 //! glyph atlas) instead of one filled outline path per glyph.
+use crate::encode::Encoder;
 use crate::lines::Lines;
 use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
@@ -80,6 +81,9 @@ impl Painter for GpuPainter<'_> {
     }
     fn pop_layer(&mut self) {
         self.scene.pop_layer();
+    }
+    fn encode(&mut self, encoder: &mut Encoder<'_>) {
+        encoder.whole(self);
     }
     fn fill_glyphs(&mut self, run: &GlyphRun<'_>) -> bool {
         if self.text == GpuText::Outlines {

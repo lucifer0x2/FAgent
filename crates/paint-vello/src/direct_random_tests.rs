@@ -4,7 +4,7 @@ use crate::direct_tests::assert_close;
 use crate::lod_tests::Rng;
 use crate::nesting_tests::Nesting;
 use crate::tests::{node, scene};
-use crate::{encode_prepared, pixmap_source};
+use crate::{encode_prepared, pixmap_source, CpuShelf};
 use crate::{EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, Shadows};
 use serde_json::{json, Value};
 use vello_common::kurbo::{Affine, Rect};
@@ -464,6 +464,28 @@ const ICONS: u64 = 3_000_000;
 /// From here on they are all of it.
 const WIDE_ICONS: u64 = 4_000_000;
 
+/// From here on they have effects as well ([`soften`]).
+const SOFT: u64 = 5_000_000;
+
+/// Gives some of the nodes blurs of themselves and of what is behind them.
+fn soften(rng: &mut Rng, nodes: &mut [Value], scale: f64) {
+    for n in nodes.iter_mut() {
+        let radius = rng.range(1.0, 14.0) / scale.min(1.0);
+        let boxed = n["kind"] != "text" && n["kind"] != "vector";
+        let mut effects = Vec::new();
+        if boxed && rng.chance(0.3) {
+            effects.push(json!({"type": "backdrop-blur", "radius": radius}));
+            if rng.chance(0.7) {
+                n["fill"] = json!("#ffffff40");
+            }
+        }
+        if rng.chance(0.12) {
+            effects.push(json!({"type": "blur", "radius": radius / 2.0}));
+        }
+        n["effects"] = json!(effects);
+    }
+}
+
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
         // Those named were off once.
@@ -477,6 +499,7 @@ fn seeds() -> Vec<u64> {
             // These are off when the pieces of an icon are cut one by one.
             .chain([332, 466, 529, 537, 693, 761, 865].map(|seed| ICONS + seed))
             .chain(WIDE_ICONS..WIDE_ICONS + 40)
+            .chain(SOFT..SOFT + 120)
             .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
@@ -567,6 +590,9 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
         let wide = (WIDE..ICONS).contains(&seed) || seed >= WIDE_ICONS;
         let mut nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
         change(&mut nodes, seed);
+        if seed >= SOFT {
+            soften(&mut rng, &mut nodes, scale);
+        }
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",
@@ -578,6 +604,16 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64)) {
         all.extend(nodes);
         let scene = scene(all, 400.0, 300.0);
         let prepared = Prepared::new(&scene);
+        // Every third one is seen before there was time for its pictures.
+        if seed % 3 != 0 {
+            prepared.make(
+                &scene.nodes,
+                &mut resources,
+                &mut CpuShelf,
+                None,
+                &mut || true,
+            );
+        }
         // A corner of one of the nodes near the middle.
         let side = |rng: &mut Rng, at: &str, size: &str| {
             let end = if rng.chance(0.5) {

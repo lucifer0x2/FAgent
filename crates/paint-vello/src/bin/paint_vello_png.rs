@@ -7,7 +7,10 @@
 use fagent_paint_core::{decode_image, RenderOptions};
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect};
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
-use fagent_paint_vello::{encode, pixmap_source, EncodeOptions, PaintScene, Resources, Shadows};
+use fagent_paint_vello::{
+    encode_prepared, pixmap_source, CpuShelf, EncodeOptions, PaintScene, Prepared, Resources,
+    Shadows,
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -92,10 +95,13 @@ fn run() -> Result<Value, Box<dyn Error>> {
     let mut pixmap = Pixmap::new(w, h);
     let mut cpu = vello_cpu::Resources::new();
     let (mut stats, mut runs) = (Default::default(), Vec::new());
+    let nodes = &scene.nodes;
     for _ in 0..repeat {
         let start = Instant::now();
+        let prepared = Prepared::new(&scene);
         let mut ctx = RenderContext::new(w, h);
-        stats = encode(&mut ctx, &scene, &mut resources, camera, options);
+        prepared.make(nodes, &mut resources, &mut CpuShelf, None, &mut || true);
+        stats = encode_prepared(&mut ctx, &scene, &prepared, &mut resources, camera, options);
         let encoded = start.elapsed();
         ctx.flush();
         ctx.render(&mut pixmap, &mut cpu);

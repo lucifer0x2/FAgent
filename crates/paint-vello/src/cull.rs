@@ -101,7 +101,7 @@ fn subtree_extents(
                     r = r.union(child);
                 }
             }
-            out[i] = r;
+            out[i] = crate::effects::grown(n, r);
         } else if !seen[i] {
             seen[i] = true;
             stack.push((i, true));

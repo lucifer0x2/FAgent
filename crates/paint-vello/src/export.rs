@@ -7,7 +7,7 @@
 //! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
 //! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
-use crate::{pixmap_source, Resources, Shadows};
+use crate::{pixmap_source, CpuShelf, Resources, Shadows};
 use fagent_paint_core::{
     encode_png, encode_png_bands, validate, DrawStats, PaintScene, Raster, RenderError,
     RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex, PNG_BYTES_EXCEEDED,
@@ -189,9 +189,11 @@ impl<'s> Setup<'s> {
             }
         }
         check_text(scene, &mut paint, options)?;
+        let pictures = Prepared::from_nodes(&scene.nodes);
+        make_pictures(&pictures, scene, &mut paint, options)?;
         Ok(Self {
             nodes: &scene.nodes,
-            prepared: Prepared::from_nodes(&scene.nodes),
+            prepared: pictures,
             paint,
             diagnostics: prepared.diagnostics,
             readiness: prepared.readiness,
@@ -235,6 +237,26 @@ impl<'s> Setup<'s> {
             opacity_layers,
             opacity_layer_fallbacks: 0,
         }
+    }
+}
+
+/// Makes every picture that an effect needs, or the export fails. They are the same for every band.
+fn make_pictures(
+    prepared: &Prepared,
+    scene: &PaintScene,
+    paint: &mut Resources,
+    options: &RenderOptions<'_>,
+) -> Result<(), RenderError> {
+    let mut stopped = Ok(());
+    let mut more = || {
+        stopped = options.check();
+        stopped.is_ok()
+    };
+    let making = prepared.make(&scene.nodes, paint, &mut CpuShelf, None, &mut more);
+    stopped?;
+    match making.failed {
+        None => Ok(()),
+        Some(error) => Err(RenderError::new("RESOURCE_LIMIT", &error)),
     }
 }
 
