@@ -209,11 +209,11 @@ The node kind, its paths, solid and gradient fills, one stroke with `cap`, `join
 
 ### Text (rows 8, 14)
 
-- **`fontFeatures`** `{"tnum":1,"ss01":1,"liga":0}`, at most 16 tags; **`fontVariations`** `{"wdth":85}`, at most 8 axes of the face; not `wght`, `ital` (own keys) or `opsz`.
+- **`fontFeatures`** `{"tnum":1,"ss01":1,"liga":0}`, at most 16 tags with 0..255; **`fontVariations`** `{"wdth":85}`, at most 8 axes of the face; not `wght`, `ital` (own keys) or `opsz`.
   They change widths, so `MeasureRequest` and shaping carry them (absent by default: keys unchanged). The Chromium measurer cannot:
   `TEXT_FEATURES_UNAVAILABLE`, as for ellipses. An axis the face lacks: `FONT_AXIS_MISSING` on commit. CSS and SVG `font-feature-settings`, `font-variation-settings`.
 - **`textDecoration`** also `{line, style?, thickness?, offset?, color?, skipInk?}`, styles `solid`, `double`, `dotted`, `dashed`, `wavy`. Scene: optional fields
-  in `decoration`, whose offset and thickness exist. CSS alike; SVG draws rects and paths, as Vello does.
+  in `decoration`, whose offset and thickness exist, and `gaps` in the lines. Preview and SVG draw rects and paths, as Vello does.
 
 ## 6. Groundwork (built on this branch)
 
@@ -450,3 +450,32 @@ value, token, state, override and in components. A growing `[start, end]` radius
 - **Bytes.** Engine WASM (brotli q11) 1,384,467 → 1,409,332 B, + 24.9 KB; raw 6,166,191 → 6,270,542 B. The encoder is
   compiled once per backend now (`Painter::encode`) and effects are read as one record, which saved 11 KB. `effects.md` 3,756 B of 6,000,
   `capabilities` 5,124 → 5,160, workflow 85,225 → 85,311 of 87,048.
+
+### P6 Type (rows 8, 14)
+
+Built as in part 5: `fontFeatures`, `fontVariations` and `textDecoration` as an object, on text nodes, in text styles and as overrides. Text without
+them keeps its measure keys, scene bytes and `sourceSceneKey`.
+
+- **One font for everything**: `Font::typed` in `crates/text` is the face with features and axes set, for shaping, metrics, ink and outlines alike. The
+  caches of shaped lines and outlines are keyed by `Setting` (`paint-vello/src/typeface.rs`); features alone share outlines.
+- **Limits**: a feature takes 0..255, not 65535: a shaper keeps eight bits, so 256 would be 0. A value beyond an axis is refused with its range, not
+  clamped, so that the design says what is drawn. Imports record the axes of a font; fonts imported before get them when a project is read, as
+  sizes of images do. `FONT_AXIS_MISSING` is the refusal, and a diagnostic of the scene where the axes are not known.
+- **Overrides** take both keys, like `letterSpacing`. What chooses the font stays with the master.
+- **`skipInk`**: the measurer finds the ink in the way and lines carry it as `gaps`, so every painter draws the same without outlines of its own. They
+  cost 78 KB of WASM (brotli); the scene module that only Canvas2D uses is built without (feature `gaps` of `crates/text`).
+- **Left the contract**: the preview draws rects and paths instead of `text-decoration`, which on SVG text takes the color of the text and skips ink
+  unasked. `offset` and `skipInk: true` are refused on a strike-through, where CSS ignores them.
+- **Against Chromium's CSS** (`decoration.rs` has its numbers): with a set thickness solid, double and square dots are the same pixels, dashes,
+  round dots and waves within 4 to 13 % of their ink, which is antialiasing. A wave of 1 px has 36 % more ink, because Skia draws it as a hairline. Not
+  the same: a set thickness is not rounded to whole px; with the automatic one at 16 px (1.6 px) the second of a double line lies 1 px higher and dots
+  and dashes are 2 px thick; waves end across their line, not upright.
+- **Exports above scale 1**: `decoration::marks` gets the top of a line from the `Placement` of its glyphs, so every style moves with them.
+- **Pictures**: `npm --prefix web run test:type` holds a server's PNG against its SVG file and the preview for 37 texts, some with paints, outlines and
+  shadows: at most 6.6 % of a node's pixels over 16/255, plain text has 3.6 %. Lines are as wide in Chromium as measured, within 0.1 px, for each axis
+  and feature.
+- **Speed**: `paint_bench` in 10 turns at a load of 4 to 8: the same pixels, medians up to 1 % above the base (layout of 57 frames 264.5 → 267.1 ms), as
+  where nothing changed (rasterizing, 0.7 %), and reading and resolving a project 0.03 and 0.02 ms (3 %). The rare fields of a scene node are boxed: it
+  has 664 bytes, 8 less than before.
+- **Bytes.** Engine WASM (brotli q11) 1,442,116 → 1,470,162 B, + 28.0 KB; raw 6,416,508 → 6,584,222 B. Scene module 737,781 → 749,920 B. `effects.md`
+  4,487 → 5,640 B of 6,000: the next package has to make room. A context leaves out the `axes` of its fonts, `list_fonts` has them.

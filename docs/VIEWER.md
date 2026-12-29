@@ -344,7 +344,10 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials) come as `extraFills` over a
 `transparent` `fill`, so it draws nothing for them and the scene says `CANVAS_NOT_DRAWN`. The same goes
-for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color.
+for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color. A text
+with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
+a solid line in the color of the text. The scene module built for it finds no `gaps` (`skipInk`): that needs
+outlines, 78 KB of WASM (brotli) that only the engine has.
 
 **Vectors on Canvas2D** (Task 61). Nodes of kind `vector` are drawn by the engine and the HTML
 preview, never by Canvas2D: their own `fill` is `transparent`, so it paints nothing in their place.
@@ -1525,7 +1528,9 @@ an image is placed in the node's box (`vectorServer.ts`). The fills of a box are
 (`gradientPicture.ts`). A stroke with a paint is a path in an SVG over the box, one per stroke that some
 state has (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
-the shadows (`textLook.ts`). A text in one color has none of it. Elements are created with `createElementNS`, never parsed, and only literal
+the shadows (`textLook.ts`). A text in one color has none of it. Features and axes are CSS of the `<svg>`; underlines are rects and paths
+as the engine draws them (`decoration.ts`), because `text-decoration` takes the color of an SVG text and skips
+ink unasked. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
