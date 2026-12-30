@@ -2,7 +2,7 @@
 //! alone, the file is an icon with the view box it was drawn for.
 use super::{
     markup::{attr, exact, paint},
-    outline, Bounds, Node, Writer,
+    Bounds, Node, Writer,
 };
 use fagent_layout::{
     FillRule, PaintedPart, SceneVector, StrokeCap, StrokeJoin, VectorFill, VectorStroke,
@@ -11,7 +11,7 @@ use fagent_vector::{
     kurbo::{Affine, Rect},
     MITER_LIMIT,
 };
-use std::fmt::Write;
+use std::{fmt::Write, sync::Arc};
 
 /// The `viewBox` attribute of a file that is only this vector.
 pub(super) fn view_box(vector: &SceneVector) -> String {
@@ -46,7 +46,7 @@ impl Writer<'_> {
             false => None,
         };
         let vector = joined.as_ref().map_or(vector, |shape| &shape.vector);
-        let outlines = outline::tapers(vector, &mut self.budget).unwrap_or_default();
+        let outlines = self.tapers.of(vector).unwrap_or_default();
         let gradient = vector.paints().find_map(|part| match part.fill {
             Some(VectorFill::Gradient(all)) => serde_json::to_value(all).ok(),
             _ => None,
@@ -82,8 +82,8 @@ impl Writer<'_> {
 
 /// What the parts of a vector have in common.
 struct Shared {
-    /// Of the strokes that taper, by part ([`outline::tapers`]).
-    outlines: Vec<Option<String>>,
+    /// Of the strokes that taper, by part.
+    outlines: Vec<Option<Arc<str>>>,
     /// What every part is seen through.
     mask: Option<String>,
     /// The ID of the vector's gradient.

@@ -4,14 +4,16 @@ use super::{
     markup::{attr, exact, opaque},
     Writer,
 };
-use fagent_layout::{FillRule, Gradient, Paint, PathOp, SceneVector, VectorPart, VectorStroke};
+use fagent_layout::{
+    FillRule, Gradient, Paint, PathOp, SceneVector, StrokeCap, StrokeJoin, VectorPart, VectorStroke,
+};
 use fagent_vector::{
     join::{around, steps, Joined, Step},
     kurbo::{BezPath, PathEl, Point},
     scan, Budget, Op, Outline, ViewBox,
 };
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 /// Numbers have so many steps along the longest side of what they are in.
 const STEPS: f64 = 1e5;
@@ -43,24 +45,60 @@ fn data(path: &BezPath, longest: f64) -> String {
     out
 }
 
-/// The outline of a `stroke` along `d` whose width changes; `None` for one that SVG knows and for one of
-/// which nothing is seen.
-fn tapered(d: &str, stroke: &VectorStroke, view: &ViewBox, budget: &mut Budget) -> Option<String> {
-    let shares = stroke.taper?.map(f64::from);
-    let path = scan(d).ok()?.outline;
-    let outline = Outline::tapered_within(&path, &stroke.into(), shares, view, budget);
-    outline.ink?;
-    Some(data(&outline.path, view.longest()))
+/// The outlines of the strokes of a scene that taper, for its SVG file and for the HTML preview. As for the
+/// painter equal ones are one, which takes from the budget once: a copy is as fine as the first.
+#[derive(Default)]
+pub(crate) struct Tapers {
+    budget: Budget,
+    known: HashMap<TaperKey, Option<Arc<str>>>,
+    /// How much path data there is so far, that of copies too.
+    bytes: usize,
 }
 
-/// By the parts of `vector`, the outlines of the strokes that taper; `None` when none does. `budget` is
-/// that of a scene, as for its painter.
-pub(crate) fn tapers(vector: &SceneVector, budget: &mut Budget) -> Option<Vec<Option<String>>> {
-    let view = vector.view()?;
-    let parts = vector.paints();
-    let parts = parts.map(|part| tapered(part.d, part.stroke.as_ref()?, &view, budget));
-    let parts: Vec<_> = parts.collect();
-    parts.iter().any(Option::is_some).then_some(parts)
+/// Path data of a scene, in bytes, up to which copies are fine: a painter keeps one outline for them, but a
+/// file has each. That is 600 copies of a wave of 12 curves. A frame that is full of them takes 28 MB.
+const FINE_BYTES: usize = 12 << 20;
+
+/// The path, width, miter limit and shares of a stroke, how it ends and turns, the longest side of its view
+/// box, and whether it is fine.
+type TaperKey = (String, [u32; 4], StrokeCap, StrokeJoin, u64, bool);
+
+impl Tapers {
+    /// By the parts of `vector`, the outlines of the strokes that taper; `None` when none does.
+    pub fn of(&mut self, vector: &SceneVector) -> Option<Vec<Option<Arc<str>>>> {
+        let view = vector.view()?;
+        let parts = vector.paints();
+        let parts = parts.map(|part| self.outline(part.d, part.stroke.as_ref()?, &view));
+        let parts: Vec<_> = parts.collect();
+        parts.iter().any(Option::is_some).then_some(parts)
+    }
+
+    /// `None` for a stroke that SVG knows and for one of which nothing is seen.
+    fn outline(&mut self, d: &str, stroke: &VectorStroke, view: &ViewBox) -> Option<Arc<str>> {
+        let [start, end] = stroke.taper?;
+        let is_fine = self.bytes < FINE_BYTES;
+        let key = (
+            d.to_owned(),
+            [stroke.width, stroke.miter_limit, start, end].map(f32::to_bits),
+            stroke.cap,
+            stroke.join,
+            view.longest().to_bits(),
+            is_fine,
+        );
+        let budget = &mut self.budget;
+        let outline = self.known.entry(key).or_insert_with(|| {
+            let mut none = Budget { work: 0, ..*budget };
+            let budget = if is_fine { budget } else { &mut none };
+            let shares = [start, end].map(f64::from);
+            let path = scan(d).ok()?.outline;
+            let outline = Outline::tapered_within(&path, &stroke.into(), shares, view, budget);
+            outline.ink?;
+            Some(data(&outline.path, view.longest()).into())
+        });
+        let outline = outline.clone()?;
+        self.bytes += outline.len();
+        Some(outline)
+    }
 }
 
 /// A shape made of the entries of a vector, as entries that are painted one by one.

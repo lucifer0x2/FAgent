@@ -1,8 +1,8 @@
 //! Joined shapes and tapered strokes in SVG files: how each is written, and that a file stays one that
 //! an XML reader takes. How it looks is in `web/tests/pictures.mjs`.
-use super::scene_to_svg;
+use super::{scene_to_svg, Tapers};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
 
@@ -137,4 +137,53 @@ fn a_tapered_stroke_is_the_path_around_it() {
         written.contains(&format!("{fill}{outline} fill=\"#17324d\"")),
         "{written}"
     );
+}
+
+/// A wave of 12 curves.
+fn wave() -> String {
+    format!("M1.2 12{}", "c0.5-6 1.3-6 1.8 0".repeat(12))
+}
+
+/// The painter shares the outline of all of them.
+#[test]
+fn copies_of_a_tapered_icon_are_as_fine_as_the_first() {
+    let stroke = json!({"color":"#17324d","width":1.5,"taper":[1, 0.2]});
+    let icon = json!({"parts":[{"d":wave()}],"stroke":stroke});
+    let root = json!({"id":"f","parentId":null,"kind":"frame","fill":"transparent","opacity":1,
+        "bounds":{"x":0,"y":0,"width":48,"height":48}});
+    let copies = (0..500).map(|i| node(&format!("n{i}"), Some("f"), &icon));
+    let markup = file(std::iter::once(root).chain(copies).collect());
+    let mut paths = markup.split("<path ").skip(1);
+    let first = paths.next().unwrap();
+    assert_eq!(paths.clone().count(), 499);
+    assert!(paths.all(|path| path.split('"').nth(1) == first.split('"').nth(1)));
+    // What is another one: a color is not, a width is.
+    let mut tapers = Tapers::default();
+    let mut outline = |key: &str, value: Value| {
+        let mut own = icon.clone();
+        own["stroke"][key] = value;
+        own["viewBox"] = json!([0, 0, 24, 24]);
+        let vector = serde_json::from_value(own).unwrap();
+        tapers.of(&vector).unwrap()[0].clone().unwrap()
+    };
+    let one = outline("color", json!("#ff0000"));
+    assert!(Arc::ptr_eq(&one, &outline("color", json!("#00ff00"))));
+    assert!(!Arc::ptr_eq(&one, &outline("width", json!(1.6))));
+    assert!(!Arc::ptr_eq(&one, &outline("taper", json!([1, 0.3]))));
+}
+
+#[test]
+fn many_copies_do_not_make_a_file_any_size() {
+    // As long as all paths of a frame may be.
+    let copies = 2000;
+    let d = wave().repeat(2);
+    assert!(d.len() * copies < fagent_vector::limits::MAX_FRAME_PATH_BYTES);
+    let icon = json!({"viewBox":[0,0,24,24],"parts":[{"d":d}],"stroke":{"color":"#17324d","width":1.5,"taper":[1, 0.2]}});
+    let vector = serde_json::from_value(icon).unwrap();
+    let mut tapers = Tapers::default();
+    let sizes = (0..copies).map(|_| tapers.of(&vector).unwrap()[0].as_deref().unwrap().len());
+    let sizes: Vec<usize> = sizes.collect();
+    let all: usize = sizes.iter().sum();
+    assert!(all < 32 << 20, "{all}");
+    assert!(sizes[0] > 3 * sizes[copies - 1]);
 }

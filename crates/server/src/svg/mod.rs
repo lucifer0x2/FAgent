@@ -21,11 +21,10 @@ mod vector;
 mod vector_tests;
 use crate::error::{ApiError, Result};
 use fagent_layout::SceneVector;
-use fagent_vector::Budget;
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
-pub(crate) use outline::tapers;
+pub(crate) use outline::Tapers;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -143,7 +142,7 @@ pub fn scene_to_svg(
         id_attribute,
         clips: 0,
         masks: HashSet::new(),
-        budget: Budget::default(),
+        tapers: Tapers::default(),
         has_text: false,
         depth: nodes.len(),
     };
@@ -163,8 +162,7 @@ struct Writer<'a> {
     clips: usize,
     /// The IDs of the masks that the file has.
     masks: HashSet<String>,
-    /// For the outlines of all its strokes that taper.
-    budget: Budget,
+    tapers: Tapers,
     has_text: bool,
     depth: usize,
 }

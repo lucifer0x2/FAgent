@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{future::Future, sync::Arc, time::Instant};
 use tokio::sync::OnceCell;
 
-/// Bytes of the answers that all jobs keep together. Those for the largest frame take 20 MB.
+/// Bytes of the answers that all jobs keep together. Those for the largest frame take 28 MB.
 const KEPT: usize = 32 << 20;
 
 /// The answer of a job, once somebody has asked. Who asks while it is made waits for it.
@@ -24,9 +24,10 @@ pub(crate) async fn of_job(state: &AppState, id: &str) -> Result<Bytes> {
     let make = |scene| async move {
         native::blocking(deadline, move |_| {
             let scene: PaintScene = serde_json::from_value(scene)?;
-            let mut budget = fagent_vector::Budget::default();
-            let outlines = scene.nodes.iter().filter_map(|n| {
-                let parts = crate::svg::tapers(n.vector.as_deref()?, &mut budget)?;
+            let mut tapers = crate::svg::Tapers::default();
+            let outlines = scene.nodes.iter().filter(|n| !n.hidden).filter_map(|n| {
+                let parts = tapers.of(n.vector.as_deref()?)?;
+                let parts: Vec<Option<&str>> = parts.iter().map(Option::as_deref).collect();
                 Some(json!({"nodeId":n.id,"parts":parts}))
             });
             let answer = json!({"outlines":outlines.collect::<Vec<_>>()});
