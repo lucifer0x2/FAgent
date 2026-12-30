@@ -77,7 +77,7 @@ ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status,
 `sceneKey` equals `scene.provenance.sourceSceneKey`. Successful PNG metadata also
 includes MIME, dimensions, scale and runtime identity. Chromium jobs keep
 their actual `browserVersion`/`runtimeVersion`. Native (`vello`) jobs instead carry
-`engine: "native"`, `engineVersion: "fagent-paint-vello-0.1.0/vello_cpu-0.4.0"`
+`engine: "native"`, `engineVersion: "fagent-paint-vello-0.1.1/vello_cpu-0.4.0"`
 and `runtimeVersion: "rust-native"`, with no invented `browserVersion`.
 Native and Chromium pipeline fingerprints/cache identities are separate. Cache keys
 bind immutable input, revision, concrete design theme/state, scale and a startup

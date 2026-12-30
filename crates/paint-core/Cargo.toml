@@ -1,6 +1,6 @@
 [package]
 name = "fagent-paint-core"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Backend-neutral scene-3 paint contract: wire scene, validation, strict resources, image decode, PNG encode."

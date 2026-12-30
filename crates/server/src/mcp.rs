@@ -1,6 +1,7 @@
 use crate::{
     cache_hints::Cached,
     domain,
+    embed::{SERVER_NAME, SERVER_VERSION},
     error::{ApiError, Result},
     failures,
     jobs::SceneRequest,
@@ -21,7 +22,7 @@ impl ServerHandler for Mcp {
                 .enable_resources()
                 .build(),
         )
-        .with_server_info(Implementation::new("FAgent", "0.1.0"))
+        .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
         .with_instructions(crate::instructions::CONNECT)
     }
     async fn list_resources(

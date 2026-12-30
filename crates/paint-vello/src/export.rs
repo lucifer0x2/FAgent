@@ -31,7 +31,11 @@ pub use crate::made::{frequency, OCTAVES};
 pub use pictures::{picture, pictures, Embedded, Pictures};
 
 /// Provenance `engineVersion` of PNGs from [`render`].
-pub const ENGINE_VERSION: &str = "fagent-paint-vello-0.1.0/vello_cpu-0.4.0";
+pub const ENGINE_VERSION: &str = concat!(
+    "fagent-paint-vello-",
+    env!("CARGO_PKG_VERSION"),
+    "/vello_cpu-0.4.0"
+);
 
 /// Fixed for export: never the viewer's level-of-detail shortcuts.
 const OPTIONS: EncodeOptions = EncodeOptions {

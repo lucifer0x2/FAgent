@@ -1,6 +1,6 @@
 [package]
 name = "fagent-paint-vello"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "scene-3 encoded for Vello: vello_gpu viewer, vello_cpu export and parity reference."
