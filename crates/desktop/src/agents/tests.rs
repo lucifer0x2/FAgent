@@ -497,6 +497,40 @@ fn an_address_is_never_an_option_and_never_a_secret() {
     assert_eq!(add[6..], ["--", "fagent", "https://viewer.example.com/mcp"]);
 }
 
+/// The terminal it is pasted into can name another folder than the row it was copied from.
+#[test]
+fn a_copied_command_changes_the_folder_of_its_row() {
+    let desk = Desk::both();
+    let old = |port: u16| {
+        let entry = json!({"type":"http","url":format!("http://127.0.0.1:{port}/mcp")});
+        fake::claude_file(Some(&entry.to_string()))
+    };
+    for (folder, file, other) in [
+        (None, CLAUDE_FILE, "work/.claude.json"),
+        (Some("work"), "work/.claude.json", CLAUDE_FILE),
+    ] {
+        desk.write(CLAUDE_FILE, &old(1));
+        desk.write("work/.claude.json", &old(2));
+        let place = Place {
+            agent: Agent::Claude,
+            folder: folder.map(|folder| desk.home().join(folder)),
+        };
+        let before = desk.text(other);
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", &place.by_hand(&here(), true)])
+            .env("HOME", desk.home())
+            .env(
+                "PATH",
+                format!("{}/bin:/usr/bin:/bin", desk.home().display()),
+            )
+            .env("CLAUDE_CONFIG_DIR", desk.home().join("work"))
+            .status();
+        assert!(status.unwrap().success());
+        assert!(desk.text(file).contains(HERE), "{folder:?}");
+        assert_eq!(desk.text(other), before, "{folder:?}");
+    }
+}
+
 #[test]
 fn what_is_pasted_by_hand_survives_a_shell() {
     let place = |agent, folder: Option<&str>| Place {
@@ -505,7 +539,10 @@ fn what_is_pasted_by_hand_survives_a_shell() {
     };
     let add = format!("claude mcp add --transport http --scope user -- fagent {HERE}");
     let by_hand = |folder, has_entry| place(Agent::Claude, folder).by_hand(&here(), has_entry);
-    assert_eq!(by_hand(None, false), add);
+    assert_eq!(
+        by_hand(None, false),
+        format!("env -u CLAUDE_CONFIG_DIR {add}")
+    );
     let odd = r"CLAUDE_CONFIG_DIR='/srv/it'\''s $HOME' ";
     let expected = format!("{odd}claude mcp remove --scope user fagent && {odd}{add}");
     assert_eq!(by_hand(Some("/srv/it's $HOME"), true), expected);

@@ -173,14 +173,19 @@ impl Place {
         match self.agent {
             Agent::Codex => codex::text(address),
             Agent::Claude => {
-                let variable = self.folder.as_ref().map(|folder| {
-                    let folder = quoted(&folder.to_string_lossy());
-                    format!("{}={folder} ", self.agent.variable())
-                });
-                let variable = variable.unwrap_or_default();
+                let name = self.agent.variable();
+                let variable = match &self.folder {
+                    Some(folder) => format!("{name}={}", quoted(&folder.to_string_lossy())),
+                    // The terminal can have it set, and the command would go to that folder.
+                    None => format!("env -u {name}"),
+                };
                 let line = |arguments: &[&str]| {
                     let arguments: Vec<_> = arguments.iter().map(|part| quoted(part)).collect();
-                    format!("{variable}{} {}", self.agent.program(), arguments.join(" "))
+                    format!(
+                        "{variable} {} {}",
+                        self.agent.program(),
+                        arguments.join(" ")
+                    )
                 };
                 let add = line(&claude::add(address));
                 match has_entry {
