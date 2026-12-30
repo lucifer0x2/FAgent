@@ -1,6 +1,6 @@
 [package]
 name = "fagent-desktop"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Native desktop app: the FAgent viewer with an optional in-process server (Task 47)."

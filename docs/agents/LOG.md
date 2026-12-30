@@ -84,6 +84,13 @@ Append-only. Rules for entries:
 - Fixed after a review: numbers and outline of a node that is in two frames for a moment come from the same one; labels and the badge keep clear of each other at low zooms and at the ends of the board, and a thin node at the top of the zoom controls has its marks.
 - Open: the user has not seen it in the real app; `pan_bench -- --window` and `delay_check` (AC 5 of the phase) were not run. The other blocks of phase 1 are not started.
 
+### Release 0.1.1 — 2026-12-30
+
+- Asked by the user: raise the version and release `main` with Tasks 47 and 65. Packaged from `52c50e6c` with `scripts/release/package.sh`, ad hoc signature, Apple silicon only.
+- The MCP server said `0.1.0` from a literal, and so did `engineVersion` of a PNG. Both take the version of their crate now.
+- Tried with temporary data: `docker/smoke.mjs` against the packaged server, also on a project that 0.1.0 made; 12 frames with every look of Task 65 through MCP, in the web viewer and in the packaged app.
+- 0.1.0 lists a project with the new properties and cannot draw their frames. Open: phase 3 of Task 63, which would say so.
+
 ### Release 0.1.0 — 2026-12-29
 
 - Asked by the user: package `main` as `FAgent.app` and as a server-only `fagent` command. `scripts/release/package.sh` makes both from one commit; how, and what is not done (Developer ID, notarizing, Intel): [`docs/RELEASING.md`](../RELEASING.md).

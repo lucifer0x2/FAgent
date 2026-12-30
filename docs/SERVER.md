@@ -144,7 +144,7 @@ orientation and ICC→sRGB, readiness, `MISSING_GLYPH`/`.notdef`, color-font rej
 codes, draw counters, SVG readiness and PNG encoding live in `crates/paint-core`. `vello` paints
 with fixed export options: glyph outlines (never the viewer's glyph atlas), Gaussian filter
 shadows, no greeking/LOD, no culling. Its provenance `engineVersion` is
-`fagent-paint-vello-0.1.0/vello_cpu-0.4.0`; its cache identity (`fingerprint::vello_pipeline`)
+`fagent-paint-vello-0.1.1/vello_cpu-0.4.0`; its cache identity (`fingerprint::vello_pipeline`)
 differs from `chromium`'s, so cached PNGs never mix. `vello_cpu` runs single-threaded
 (`RenderSettings::default()` without the `multithreading` feature, SIMD level auto-detected)
 inside the native lane; the multi-threaded raster needs the `ordered-channel` crate, which is

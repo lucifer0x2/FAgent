@@ -143,7 +143,11 @@ async fn native_frame_integer_scale_preserves_provenance_and_download_dimensions
         assert_eq!(job["image"]["provenance"]["engine"], "native");
         assert_eq!(
             job["image"]["provenance"]["engineVersion"],
-            "fagent-paint-vello-0.1.0/vello_cpu-0.4.0"
+            concat!(
+                "fagent-paint-vello-",
+                env!("CARGO_PKG_VERSION"),
+                "/vello_cpu-0.4.0"
+            )
         );
         assert_eq!(job["image"]["provenance"]["runtimeVersion"], "rust-native");
         assert_eq!(
