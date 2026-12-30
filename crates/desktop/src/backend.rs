@@ -5,6 +5,7 @@ use crate::{
     covers::{Cover, Request},
     memory::{Usage, Watched},
     secrets::SecretStore,
+    selected::Selected,
     service::{Applied, ApplyError, DatabaseTarget, Prepared, Service, Status, Target},
     session::Session,
     settings::{Before, Draft, Settings},
@@ -173,6 +174,7 @@ struct Sent {
 pub struct Backend {
     commands: mpsc::UnboundedSender<Command>,
     sent: state::Sender<Sent>,
+    selected: Selected,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -190,6 +192,7 @@ impl Backend {
             .thread_name("fagent-backend")
             .enable_all()
             .build()?;
+        let selected = service.selected().clone();
         let worker = Worker::new(service, secrets, config_dir, notify, seen);
         let thread = thread::Builder::new()
             .name("fagent-backend-main".into())
@@ -201,6 +204,7 @@ impl Backend {
         Ok(Self {
             commands,
             sent,
+            selected,
             thread: Some(thread),
         })
     }
@@ -212,6 +216,7 @@ impl Backend {
         let backend = Self {
             commands,
             sent: state::Sender::new(Sent::default()),
+            selected: Selected::default(),
             thread: None,
         };
         (backend, receiver)
@@ -225,6 +230,11 @@ impl Backend {
         }
         // The thread ends only after `Quit`; commands after it have no meaning.
         let _ = self.commands.send(command);
+    }
+
+    /// Where the window writes down what is selected, for the agents of its server.
+    pub fn selected(&self) -> &Selected {
+        &self.selected
     }
 
     /// Waits for the thread after `Quit`.

@@ -26,6 +26,7 @@ mod render_response;
 mod resources;
 mod scenes;
 mod schemas;
+mod selection;
 mod settle;
 mod snapshot_http;
 mod state;

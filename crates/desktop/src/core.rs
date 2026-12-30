@@ -263,6 +263,7 @@ impl Core {
             Message::Stopped => {}
         }
         self.note_opening();
+        self.tell_selection();
     }
 
     pub fn act(&mut self, action: Action, painter: Option<&mut Painter>) {
@@ -311,6 +312,7 @@ impl Core {
             // The window's own: `App` answers them.
             Action::Pick(_) | Action::Window(_) => {}
         }
+        self.tell_selection();
     }
 
     /// The path chosen for [`Action::Pick`], or `None` when the dialog was cancelled.
@@ -414,7 +416,15 @@ impl Core {
             true => Watched::Projects,
             false => Watched::Total,
         });
+        self.tell_selection();
         canvas
+    }
+
+    /// Agents that ask hear what is selected in the tab in front, also while the window is hidden.
+    fn tell_selection(&self) {
+        let front = self.active.and_then(|index| self.tabs.get(index));
+        let told = front.map(Tab::told).unwrap_or_default();
+        self.backend.selected().tell(told);
     }
 
     /// The window is hidden: until it is drawn again nobody looks at the memory, and what was

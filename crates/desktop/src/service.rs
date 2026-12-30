@@ -5,6 +5,7 @@
 //! database, take the port, reach the server) beside what runs; [`Service::install`] then puts
 //! it in place and cannot fail. The caller saves the settings in between, so an error at any
 //! point leaves the previous configuration running and saved.
+use crate::selected::Selected;
 use crate::settings::DEFAULT_PORT;
 use crate::source::{
     is_same_listener, parse_origin, Findings, LocalSource, Reads, RemoteInfo, RemoteSource, Source,
@@ -281,6 +282,8 @@ pub struct Service {
     /// does not change, so later ones only take another `base_url`.
     config: Option<Config>,
     validate_on_load: bool,
+    /// What the window says is selected; every `AppState` tells it to agents.
+    selected: Selected,
     active: Active,
 }
 
@@ -331,6 +334,7 @@ impl Service {
             known_ports: vec![DEFAULT_PORT],
             config: None,
             validate_on_load: false,
+            selected: Selected::default(),
             active: Active::None,
         }
     }
@@ -350,6 +354,11 @@ impl Service {
 
     pub fn is_running(&self) -> bool {
         !matches!(self.active, Active::None)
+    }
+
+    /// Where the window writes down what is selected.
+    pub fn selected(&self) -> &Selected {
+        &self.selected
     }
 
     /// The source of the running configuration. A new one is needed after every
@@ -476,7 +485,8 @@ impl Service {
                 let findings = Findings::of(&storage);
                 // An agent may load a project as soon as the port answers.
                 storage.set_validate_on_load(self.validate_on_load);
-                let new = |config| AppState::new(storage.clone(), config);
+                let selected = self.selected.provider();
+                let new = |config| AppState::new(storage.clone(), config).with_selection(selected);
                 let (state, listener, socket) = self.serve(new, port);
                 let folder = match &database {
                     DatabaseTarget::Sqlite { root } => folder(root),

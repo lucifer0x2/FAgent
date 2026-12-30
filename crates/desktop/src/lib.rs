@@ -4,6 +4,7 @@
 //! - `source`, `service`, `backend`: where the data comes from and what runs behind the viewer;
 //! - `covers`, `recent`: what the project library shows besides the list;
 //! - `memory`: the projects in RAM, as the status bar shows them;
+//! - `selected`: what an agent hears of the selection;
 //! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
 //! - `guard`, `opening`: a panic that stays in the tab it happened in, and a project that ended
 //!   the last run;
@@ -33,6 +34,7 @@ pub mod recent;
 pub mod render;
 mod scroll;
 pub mod secrets;
+pub mod selected;
 pub mod service;
 pub mod session;
 pub mod settings;

@@ -5,7 +5,7 @@ use crate::{
     error::{ApiError, Result},
     failures,
     jobs::SceneRequest,
-    projects, reads, schemas,
+    projects, reads, schemas, selection,
     settle::settle_at,
     state::AppState,
 };
@@ -14,6 +14,14 @@ use serde_json::{json, Value};
 
 #[derive(Clone)]
 pub struct Mcp(pub AppState);
+impl Mcp {
+    /// The catalog, and what this host adds to it.
+    fn tools(&self) -> Vec<Tool> {
+        let mut tools = schemas::tools();
+        tools.extend(self.0.selection.as_ref().map(|_| selection::tool()));
+        tools
+    }
+}
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
@@ -51,10 +59,10 @@ impl ServerHandler for Mcp {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(schemas::tools()).cached())
+        Ok(ListToolsResult::with_all_items(self.tools()).cached())
     }
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        schemas::tools().into_iter().find(|t| t.name == name)
+        self.tools().into_iter().find(|t| t.name == name)
     }
     async fn call_tool(
         &self,
@@ -70,6 +78,9 @@ impl ServerHandler for Mcp {
 }
 /// Every tool answers one JSON value; the ones with a `preview` option may add an image to it.
 async fn answer(state: &AppState, name: &str, args: Value) -> Result<CallToolResult> {
+    if let Some(selection) = selection::call(state, name, &args) {
+        return selection.map(CallToolResult::structured);
+    }
     if let Err(error) = schemas::validate(name, &args) {
         return Err(match name {
             "apply_batch" | "apply_batch_file" => failures::of_arguments(name, &args, error),
