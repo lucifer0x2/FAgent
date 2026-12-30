@@ -54,6 +54,10 @@ function design() {
     used("use-dash", { stroke: { dash: [5, 3], cap: "butt", width: 4 } }),
     ...Object.entries(strokes).map(([id, stroke]) => box(id, { stroke })),
     box("box-smooth", { stroke: strokes["box-round"], radius: 30, cornerSmoothing: 1 }),
+    // Radii below, at and just above the width, for which the line of the dashes is square or an arc.
+    box("box-below", { stroke: { ...strokes["box-butt"], width: 30 }, radius: 28 }),
+    box("box-at", { stroke: { ...strokes["box-butt"], width: 4 }, radius: 4, cornerSmoothing: 0.6 }),
+    box("box-above", { stroke: { ...strokes["box-butt"], width: 6 }, radius: [8, 40, 8, 8], cornerSmoothing: 0.6 }),
     box("box-flat", { stroke: { ...strokes["box-round"], align: "outside" }, height: 0 }),
     // What the pointer brings is nowhere else in the frame.
     vector("hover-dash", { ...other, states: { hover: { stroke: { color: "#ff2d55", dash: [3, 4, 0.01, 4] } } } }),

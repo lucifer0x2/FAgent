@@ -14,11 +14,12 @@ const LEAST = 1e-3;
 /** How far a round corner of radius 1 is from both edges on its diagonal. */
 const DIAGONAL = 1 - Math.SQRT1_2;
 /** The corners at the ends of each edge; the first two edges are the width. */
-const EDGES = [[0, 1], [2, 3], [0, 3], [1, 2]];
+export const EDGES = [[0, 1], [2, 3], [0, 3], [1, 2]];
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 
-const supported = () =>
+/** Whether the browser can smooth the corners of a box. */
+export const hasCornerShape = () =>
   globalThis.CSS?.supports?.("corner-shape", "superellipse(2)") ?? false;
 
 /**
@@ -61,7 +62,7 @@ export function smoothCorners(
   outline: [number, number][] = radii.map((r) => [r, r]),
   fitted = outline,
 ): Record<string, string> | null {
-  if (smoothing === undefined || !supported()) return null;
+  if (smoothing === undefined || !hasCornerShape()) return null;
   const left = smoothingLeft(bounds, radii, smoothing);
   const css = outline.map(([h, v], i) => {
     if (h <= 0 || v <= 0) return { h: 0, v: 0, shape: "round" };

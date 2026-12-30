@@ -1511,7 +1511,8 @@ up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient
 spans the node's box. A stroke of a box with more than one pair of dashes, a cap or an offset is a path
-in an SVG over the box, one per stroke that some state has (`strokeRing.ts`).
+in an SVG over the box, one per stroke that some state has (`strokeRing.ts`): dashes along the middle of the
+ring, cut from its outline.
 Entries with an `op` are one box with the vector's fill, seen through a `<mask>` that they are drawn into
 (`joined.ts`). It is around the shape and no larger, for its size is what a repaint costs; the page measures the
 paths for that, all shapes of a frame in one go (`shapeAreas`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,

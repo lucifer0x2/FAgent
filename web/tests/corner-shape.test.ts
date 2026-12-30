@@ -10,6 +10,7 @@ import {
   strokeDeclarations,
 } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
+import { ringMarkup } from "../src/preview/strokeRing.ts";
 
 /** Runs `check` as in a browser with or without `corner-shape`. */
 function browser(knows: boolean, check: () => void) {
@@ -158,6 +159,44 @@ test("without the property, or in a browser without it, corners are plain round 
   browser(true, () => assert.deepEqual(all(node(look)), plain));
   assert.ok(!JSON.stringify(plain).includes("corner-shape"));
   assert.match(JSON.stringify(plain), /"border-radius":"24px 24px 24px 24px"/);
+});
+
+const dashed = (width: number): SceneStroke => ({ ...stroke(width, "inside"), dash: [12, 6], cap: "round" });
+/** The line that the dashes of a box run along, and the path that they are cut from. */
+const line = (radius: SceneNode["radius"], cornerSmoothing: number, width = 6) => {
+  const { attributes } = ringMarkup({ ...node({ radius, cornerSmoothing }), stroke: dashed(width) });
+  return [attributes.d, attributes["clip-path"]] as string[];
+};
+
+test("dashes run along a plain arc where the corner of that is not as wide as the stroke", () => {
+  browser(true, () => {
+    // The radius of the line is 3 less.
+    for (const radius of [6, 8, 8.9]) {
+      const [smooth, plain] = [line(radius, 0.6), line(radius, 0)];
+      assert.equal(smooth[0], plain[0]);
+      assert.notEqual(smooth[1], plain[1], "the edges are smoothed");
+    }
+    assert.match(line(8, 0.6)[0], /A5 5 0 0 1 /);
+    assert.doesNotMatch(line(9.1, 0.6)[0], /A/);
+    // Each corner for itself: smoothed, an arc, smoothed and square.
+    const each = line([30, 8, 30, 4], 0.6)[0].match(/[AC][^L]*/g)!;
+    assert.deepEqual(each.map((corner) => corner[0]), ["A", "C", "C"]);
+  });
+});
+
+test("a corner has no more of the line of the dashes than there is", () => {
+  browser(true, () => {
+    // Its neighbors are square there, and the line is 94 long where the box is 100.
+    assert.match(line([99, 0, 0, 0], 0)[0], /^M97 3L.*L3 97A94 94 0 0 1 97 3Z$/);
+    assert.match(line([80, 2, 2, 2], 1)[0], /^M97 3L.*L3 97C.* 97 3Z$/);
+    // So it is with the inner edge of the ring, 88 long.
+    assert.match(line([99, 0, 0, 0], 0)[1], /M94 6L.*L6 94A88 88 0 0 1 94 6Z/);
+  });
+});
+
+test("without the property dashes run along round corners, as the box is", () => {
+  browser(false, () => assert.deepEqual(line(40, 1, 2), line(40, 0, 2)));
+  browser(true, () => assert.notDeepEqual(line(40, 1, 2), line(40, 0, 2)));
 });
 
 test("a state changes the smoothing, and takes it back", () => {

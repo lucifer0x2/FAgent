@@ -39,6 +39,18 @@ test("a dash that CSS cannot have is a path along the middle of the ring", () =>
   }
 });
 
+test("dashes are cut from the ring, whose corners may be round where the line of the dashes is square", () => {
+  const ring = (width: number, radius: number) =>
+    ringMarkup({ ...node({ radius }), stroke: stroke({ width: [width, width, width, width], dash: [9, 5], cap: "square", align: "inside" }) }).attributes;
+  // A radius below the width leaves a square corner in the middle, and inside.
+  const { d, "clip-path": clip } = ring(12, 10);
+  assert.equal(d, "M6 6L94 6L94 44L6 44L6 6Z");
+  const outer = "M10 0L90 0A10 10 0 0 1 100 10L100 40A10 10 0 0 1 90 50L10 50A10 10 0 0 1 0 40L0 10A10 10 0 0 1 10 0Z";
+  assert.equal(clip, `path(evenodd, "${outer}M12 12L88 12L88 38L12 38L12 12Z") view-box`);
+  // Solid, where there is no hole to dash along, it is that path itself.
+  assert.deepEqual([ring(25, 10).d, ring(25, 10)["clip-path"]], [outer, undefined]);
+});
+
 test("a state shows its ring in place of a border", () => {
   const rest = node({ stroke: stroke() });
   const hover = node({ stroke: stroke({ dash: [4, 2], cap: "round" }) });
