@@ -74,6 +74,41 @@ pub fn rename(name: &str) -> Vec<Operation> {
     }]
 }
 
+/// A schema of the test's own, dropped even when an assertion fails.
+pub struct OwnSchema(pub String);
+
+impl OwnSchema {
+    pub fn new() -> Self {
+        url(); // without a database, panic here and not in `drop`
+        Self(format!("fagent_schema_{}", uuid::Uuid::new_v4().simple()))
+    }
+
+    pub fn config(&self) -> PostgresConfig {
+        let mut config = config();
+        config.schema = DatabaseSchema::parse(&self.0).unwrap();
+        config
+    }
+
+    pub fn storage(&self) -> Storage {
+        Storage::new(PostgresBackend::with_config(self.config()).unwrap())
+    }
+
+    /// A client whose unqualified names resolve in this schema.
+    pub fn sql(&self) -> postgres::Client {
+        let mut client = sql();
+        client
+            .batch_execute(&format!("SET search_path TO \"{}\",pg_catalog", self.0))
+            .unwrap();
+        client
+    }
+}
+
+impl Drop for OwnSchema {
+    fn drop(&mut self) {
+        let _ = sql().batch_execute(&format!("DROP SCHEMA IF EXISTS \"{}\" CASCADE", self.0));
+    }
+}
+
 pub fn normalized(snapshot: Snapshot) -> serde_json::Value {
     let mut value = serde_json::to_value(snapshot).unwrap();
     for key in ["projectId", "slug", "name"] {

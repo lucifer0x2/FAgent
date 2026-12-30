@@ -74,12 +74,18 @@ name is safe to quote into SQL; every session puts it first on `search_path`, ah
 no database CREATE privilege is needed); a missing one is created. An unsupported schema
 registry version fails before product table initialization.
 Construction creates no projects or demo data and touches no local data root.
-Task 39 adds the nullable `commits.before_rows` column (`ADD COLUMN IF NOT EXISTS` on
-startup; the registry version stays 1): the previous stored row of every entity a
+Task 39 adds the nullable `commits.before_rows` column (on startup, when it is missing;
+the registry version stays 1): the previous stored row of every entity a
 commit writes, written in the same statement as the commit. Commits of an earlier
 binary keep NULL, so past revisions before the upgrade cannot be rebuilt; an older
 binary ignores the column. `revision_snapshot` reads the before-image sizes and
 texts in one repeatable-read transaction, scoped by project.
+Task 62 adds `commits.created_at` (`TIMESTAMPTZ`) the same way: when the commit was
+written, filled by the column's default, so commits of an older binary on the same
+database get it too. Commits from before the column keep NULL: their time is unknown.
+Within a project the times follow the revisions, unless the server's clock is set back.
+Only the start that adds a column locks its table (at most `lock_timeout`, then the start
+fails and changes nothing); a start on a current database takes no such lock.
 
 Projects have monotonic identity generations. Mutations acquire the project row
 `FOR UPDATE`, then run a separate replay query before checking the expected

@@ -1,6 +1,36 @@
 use super::*;
 use ::postgres::Client;
 
+/// Columns the first tables did not have: table, column and the statements that add it, to a new
+/// database as well. They run only when the column is missing, because `ALTER TABLE` waits for
+/// every transaction on the table and holds up the ones after it even with nothing to do.
+const LATER_COLUMNS: [(&str, &str, &str); 3] = [
+    (
+        "projects",
+        "privacy_status",
+        "ALTER TABLE projects ADD COLUMN privacy_status TEXT NOT NULL DEFAULT 'private'
+            CHECK(privacy_status IN ('private','public'));",
+    ),
+    // Stored entity rows as they were (Task 39). Any future step that rewrites stored entity
+    // rows must also set `before_rows` to NULL, or a rewind would bring back rows in the old
+    // format.
+    (
+        "commits",
+        "before_rows",
+        "ALTER TABLE commits ADD COLUMN before_rows TEXT;",
+    ),
+    // When the commit was made; NULL means nobody knows (Task 62). Two statements: a default
+    // given with the column would stamp every commit of before. `clock_timestamp()` is the time
+    // of the insert, made under the project row lock, so times follow the revisions; `now()` is
+    // when the transaction began, before it had the lock.
+    (
+        "commits",
+        "created_at",
+        "ALTER TABLE commits ADD COLUMN created_at TIMESTAMPTZ;
+         ALTER TABLE commits ALTER COLUMN created_at SET DEFAULT clock_timestamp();",
+    ),
+];
+
 pub(super) fn initialize(client: &mut Client, schema: &DatabaseSchema) -> Result<String> {
     let mut tx = client.transaction().map_err(sql)?;
     // Serialize only schema initialization, independently from project writes.
@@ -45,9 +75,6 @@ pub(super) fn initialize(client: &mut Client, schema: &DatabaseSchema) -> Result
         ));
     }
     let namespace = row.get(1);
-    // `commits.before_rows` holds stored entity rows as they were (Task 39). Any future
-    // step that rewrites stored entity rows must also set `before_rows` to NULL, or a
-    // rewind would bring back rows in the old format.
     tx.batch_execute("CREATE TABLE IF NOT EXISTS projects (
             project_id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name BYTEA NOT NULL,
             schema_version INTEGER NOT NULL, revision BIGINT NOT NULL CHECK(revision>=0),
@@ -67,11 +94,21 @@ pub(super) fn initialize(client: &mut Client, schema: &DatabaseSchema) -> Result
         CREATE TABLE IF NOT EXISTS idempotency (
             project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
             key TEXT NOT NULL, request_hash TEXT NOT NULL, response TEXT NOT NULL,
-            import_asset TEXT, PRIMARY KEY(project_id,key));
-        ALTER TABLE projects ADD COLUMN IF NOT EXISTS privacy_status TEXT NOT NULL DEFAULT 'private'
-            CHECK(privacy_status IN ('private','public'));
-        ALTER TABLE commits ADD COLUMN IF NOT EXISTS before_rows TEXT;")
+            import_asset TEXT, PRIMARY KEY(project_id,key));")
         .map_err(sql)?;
+    for (table, column, statements) in LATER_COLUMNS {
+        let exists = tx
+            .query_opt(
+                "SELECT 1 FROM pg_catalog.pg_attribute
+                 WHERE attrelid=to_regclass($1) AND attname=$2 AND NOT attisdropped",
+                &[&table, &column],
+            )
+            .map_err(sql)?
+            .is_some();
+        if !exists {
+            tx.batch_execute(statements).map_err(sql)?;
+        }
+    }
     tx.batch_execute(viewer_auth::SCHEMA).map_err(sql)?;
     tx.commit().map_err(sql)?;
     Ok(namespace)
