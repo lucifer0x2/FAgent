@@ -105,7 +105,7 @@ impl App {
             Message::Rejected(message) => panic!("{message}"),
             Message::GivenUp => panic!("nothing was asked during the launch"),
             Message::Tested { id, test } => self.tested.push((id, test)),
-            Message::Memory(_) | Message::Stopped => {}
+            Message::Agents(_) | Message::Memory(_) | Message::Stopped => {}
         }
     }
 

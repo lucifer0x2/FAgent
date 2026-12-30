@@ -1,6 +1,7 @@
 //! `fagent-desktop`: see `docs/DESKTOP.md`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use fagent_desktop::{
+    agents::{Agents, Machine},
     app::{self, AppCommand, Launch, UserEvent},
     backend::{Backend, Notify},
     core::Core,
@@ -105,17 +106,25 @@ fn start(launch: Launch) -> Result<Option<Started>, Box<dyn Error>> {
     } else {
         Arc::new(Keychain)
     };
+    let isolated = format!("Not available with {}", paths::CONFIG_DIR_ENV);
     let login = if paths::is_isolated() {
-        Login::unavailable(format!("Not available with {}", paths::CONFIG_DIR_ENV))
+        Login::unavailable(isolated.clone())
     } else {
         Login::system()
+    };
+    let agents = if paths::is_isolated() {
+        Agents::unavailable(isolated)
+    } else {
+        Machine::system().map_or_else(Agents::unavailable, Agents::new)
     };
     let notify: Notify = Arc::new(move |message| {
         let _ = proxy.send_event(UserEvent::Backend(Box::new(message)));
     });
     let service = Service::new(config_dir.clone());
     let backend = Backend::spawn(service, secrets, config_dir.clone(), notify)?;
-    let core = Core::new(backend, config_dir, settings).with_login(login);
+    let core = Core::new(backend, config_dir, settings)
+        .with_login(login)
+        .with_agents(agents);
     Ok(Some((event_loop, core, instance)))
 }
 

@@ -140,6 +140,7 @@ impl Window {
                 running: true,
                 problem: None,
                 settings: &self.settings,
+                agents: &crate::agents::Agents::unavailable(""),
                 memory: self.usage.as_ref(),
                 state: &mut self.state,
             };

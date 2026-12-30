@@ -10,6 +10,7 @@ use std::{
 };
 
 pub mod app;
+pub mod fake_agents;
 
 pub fn local(root: &Path, mcp: Option<u16>) -> Target {
     Target::Local {

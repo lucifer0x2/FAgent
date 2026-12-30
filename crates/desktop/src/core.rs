@@ -2,6 +2,7 @@
 //! actions start. The window (`app.rs`) and the offscreen check (`examples/shell_snapshot`)
 //! drive the same code.
 use crate::{
+    agents::Agents,
     backend::{Backend, Command, Message},
     board::Camera,
     login::Login,
@@ -23,6 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod agents;
+#[cfg(test)]
+mod agents_tests;
 #[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
@@ -91,8 +95,9 @@ pub struct Core {
     asked: VecDeque<Asked>,
     /// The launch ended for an Apply. If that fails, it begins again.
     given_up: bool,
-    /// The level of detail is not in the settings file yet.
-    detail_unsaved: bool,
+    /// What the window changes by itself ([`agents::with_own`]) is not in the settings file yet.
+    own_unsaved: bool,
+    agents: Agents,
 }
 
 impl Core {
@@ -127,7 +132,8 @@ impl Core {
             login: Login::unavailable("Not available in this run"),
             asked: VecDeque::new(),
             given_up: false,
-            detail_unsaved: false,
+            own_unsaved: false,
+            agents: Agents::unavailable("Not available in this run"),
         };
         core.start();
         core
@@ -260,6 +266,7 @@ impl Core {
                 self.ui.notices.push(text.into());
             }
             Message::Memory(usage) => self.memory = Some(usage),
+            Message::Agents(answer) => self.agents_answered(answer),
             Message::Stopped => {}
         }
         self.note_opening();
@@ -290,7 +297,12 @@ impl Core {
             Action::Send(command) => self.backend.send(command),
             Action::Settings(section) => self.show_settings(section),
             Action::Apply { draft, login } => {
-                self.send_apply(draft, Applying { page: true, login });
+                let applying = Applying {
+                    page: true,
+                    login,
+                    install: None,
+                };
+                self.send_apply(draft, applying);
             }
             Action::CopyMcpUrl => self.clipboard = self.status.mcp_url(),
             Action::Copy(text) => self.clipboard = Some(text),
@@ -301,6 +313,7 @@ impl Core {
                 self.apply(settings);
             }
             Action::Detail(preset) => self.set_detail(preset),
+            Action::Agents(press) => self.press(press),
             Action::Retry => {
                 // The saved settings would undo an Apply that is still on its way.
                 if self.asked.is_empty() {
@@ -327,6 +340,8 @@ impl Core {
                 }
             }
             Pick::Export(export) => self.export(export, path),
+            Pick::AgentFolder(agent) => self.add_folder(agent, &path),
+            Pick::AgentProgram(agent) => self.choose_program(agent, &path),
         }
     }
 
@@ -402,6 +417,7 @@ impl Core {
             problem: self.problem.as_ref(),
             settings: &self.settings,
             memory: self.memory.as_ref().filter(|_| local),
+            agents: &self.agents,
             state: &mut self.ui,
         };
         let context = ui.ctx().clone();
@@ -528,6 +544,6 @@ impl Core {
         }
         self.backend.send(Command::Quit);
         self.backend.join();
-        self.save_last_detail();
+        self.save_last_own();
     }
 }

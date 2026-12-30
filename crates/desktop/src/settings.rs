@@ -2,6 +2,7 @@
 //! PostgreSQL URL is stored without its password and the full one goes to the [`SecretStore`],
 //! like a public viewer's password.
 use crate::{
+    agents::Choices,
     files, paths,
     secrets::{self, SecretStore},
     service::{DatabaseTarget, PostgresTarget, Target},
@@ -50,6 +51,8 @@ pub struct Settings {
     /// Local mode: check every rule of a project once it is loaded.
     pub validate_on_load: bool,
     pub detail: crate::lod::Preset,
+    /// Where the settings page finds Claude Code and Codex besides the usual places.
+    pub agents: Choices,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +87,7 @@ impl Default for Settings {
             restore_session: true,
             validate_on_load: false,
             detail: Default::default(),
+            agents: Choices::default(),
         }
     }
 }

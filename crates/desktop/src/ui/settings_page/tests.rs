@@ -2,6 +2,7 @@
 use super::super::{build, UiState};
 use super::*;
 use crate::{
+    agents::Agents,
     login,
     service::Status,
     settings::{Engine, Mode, Settings},
@@ -20,21 +21,23 @@ use std::time::Duration;
 const URL: &str = "postgresql://design:hunter2@db/fagent";
 
 /// The shell with one open project and the settings page in front.
-struct Window {
-    size: Vec2,
+pub(super) struct Window {
+    pub size: Vec2,
     context: egui::Context,
     tabs: Vec<Tab>,
-    settings: Settings,
+    pub settings: Settings,
+    pub status: Status,
+    pub agents: Agents,
     state: UiState,
-    actions: Vec<Action>,
-    named: Vec<(accesskit::Role, String, Rect)>,
+    pub actions: Vec<Action>,
+    pub named: Vec<(accesskit::Role, String, Rect)>,
     /// The name of what has the focus.
-    focus: Option<String>,
+    pub focus: Option<String>,
     time: f64,
 }
 
 impl Window {
-    fn open(settings: Settings) -> Self {
+    pub fn open(settings: Settings) -> Self {
         let context = egui::Context::default();
         crate::ui::install(&context);
         context.enable_accesskit();
@@ -49,6 +52,8 @@ impl Window {
             context,
             tabs: vec![tab],
             settings,
+            status: Status::default(),
+            agents: Agents::unavailable("Not in this test"),
             state: UiState::default(),
             actions: Vec::new(),
             named: Vec::new(),
@@ -78,12 +83,12 @@ impl Window {
         self.settle();
     }
 
-    fn form(&mut self) -> &mut SettingsForm {
+    pub fn form(&mut self) -> &mut SettingsForm {
         self.state.settings.as_mut().expect("the page is open")
     }
 
     /// One pass; returns when egui wants the next one.
-    fn pass(&mut self, events: Vec<Event>) -> Duration {
+    pub fn pass(&mut self, events: Vec<Event>) -> Duration {
         self.time += 1.0 / 60.0;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
@@ -97,10 +102,11 @@ impl Window {
                 active: Some(0),
                 projects: None,
                 opened: &Default::default(),
-                status: &Status::default(),
+                status: &self.status,
                 running: true,
                 problem: None,
                 settings: &self.settings,
+                agents: &self.agents,
                 memory: None,
                 state: &mut self.state,
             };
@@ -115,13 +121,14 @@ impl Window {
             let at = node.bounds()?;
             let [x0, y0, x1, y1] = [at.x0, at.y0, at.x1, at.y1].map(|side| side as f32);
             let rect = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
-            Some((node.role(), node.label()?.to_owned(), rect))
+            let name = node.label().or(node.value())?;
+            Some((node.role(), name.to_owned(), rect))
         });
         self.named = named.collect();
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
     }
 
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..300 {
             if self.pass(Vec::new()) > Duration::from_millis(100) {
                 return;
@@ -130,7 +137,7 @@ impl Window {
         panic!("the window never rests");
     }
 
-    fn at(&self, name: &str) -> Pos2 {
+    pub fn at(&self, name: &str) -> Pos2 {
         let is_control = |role| role != accesskit::Role::Label;
         let mut named = self.named.iter();
         let found = named.find(|(role, label, _)| is_control(*role) && label == name);
@@ -139,7 +146,7 @@ impl Window {
     }
 
     /// So many clicks, as fast as those of a double click: a few frames apart.
-    fn clicks(&mut self, name: &str, count: usize) {
+    pub fn clicks(&mut self, name: &str, count: usize) {
         // Not a double click with the one before.
         self.time += 1.0;
         let pos = self.at(name);
@@ -157,12 +164,37 @@ impl Window {
         }
     }
 
-    fn click(&mut self, name: &str) {
+    pub fn click(&mut self, name: &str) {
         self.clicks(name, 1);
     }
 
+    /// A click that can be the second one of a double click.
+    pub fn click_soon(&mut self, name: &str) {
+        self.time -= 1.0;
+        self.click(name);
+    }
+
+    /// So many passes, for a page with something that turns.
+    pub fn settle_for(&mut self, passes: usize) {
+        for _ in 0..passes {
+            self.pass(Vec::new());
+        }
+    }
+
+    pub fn press_quickly(&mut self, key: Key) {
+        for pressed in [true, false] {
+            self.pass(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
     /// A key that goes down so many times before it comes up: more than once while it is held.
-    fn press(&mut self, key: Key, modifiers: Modifiers, times: usize) {
+    pub fn press(&mut self, key: Key, modifiers: Modifiers, times: usize) {
         for step in 0..=times {
             self.pass(vec![Event::Key {
                 key,
@@ -175,7 +207,7 @@ impl Window {
         }
     }
 
-    fn tab_to(&mut self, name: &str) {
+    pub fn tab_to(&mut self, name: &str) {
         for _ in 0..100 {
             if self.focus.as_deref() == Some(name) {
                 return;
@@ -338,6 +370,9 @@ fn the_tab_key_stops_only_at_what_has_a_name() {
 fn the_check_of_projects_is_a_switch_of_local_mode_that_goes_with_apply() {
     let name = "Check a project when it opens";
     let mut window = Window::open(Settings::default());
+    // High enough for the last card.
+    window.size.y = 1200.0;
+    window.settle();
     window.click(name);
     assert!(window.form().settings.validate_on_load);
     window.click("Apply changes");
@@ -352,6 +387,8 @@ fn the_check_of_projects_is_a_switch_of_local_mode_that_goes_with_apply() {
         validate_on_load: true,
         ..Settings::default()
     });
+    window.size.y = 1200.0;
+    window.settle();
     assert!(!window.named.iter().any(|(_, label, _)| label == name));
     // Local mode has it as it was.
     window.form().settings.mode = Mode::Local;

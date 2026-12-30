@@ -169,6 +169,28 @@ tool list keeps every byte (Task 60).
 **Not now:** Claude Desktop (its connectors need an address on the internet; a local bridge would), a
 stdio bridge `fagent mcp`, project-scoped installs.
 
+**Result (2026-12-30, `feat/desktop-agents`): 3a and 3b are built.** Behavior: `docs/DESKTOP.md`
+("Agents") and `docs/SERVER.md` (`get_selection`).
+
+| AC | |
+| --- | --- |
+| 1 | Pass: `src/agents/tests.rs`, `src/core/agents_tests.rs`, `src/ui/settings_page/agents_tests.rs`, `tests/agents.rs`, with stand-ins for shell, `claude`, `codex` and `npm`. |
+| 2 | Pass with Claude Code 2.1.355 and Codex 0.179.0: `tests/real_agents.rs` (ignored). On macOS a sandbox keeps both programs from the user's folders and keychains. |
+| 3 | Not checked: it needs a logged-in session of each. Shown instead: a plain MCP client works at the installed address, `claude mcp list` says "Connected", and `codex mcp list` has the entry. |
+| 4 | Pass: `tools/list` of `fagent-server` is byte-identical to the one before the phase; `tests/selection_tool.rs`, and `crates/desktop/tests/selection.rs` for the changes of selection and tab. |
+| 5 | Pass: without a `Machine` nothing is looked for, tests make their own, and no program inherits a config folder. |
+
+What differs from the plan above:
+- The login shell is asked as an interactive one first, then as a plain one: `zsh -l -c` does not read
+  `.zshrc`, where most people export `CLAUDE_CONFIG_DIR` and extend `PATH`.
+- Claude Code loses the other keys of a replaced entry too, so it asks as Codex does.
+- An old entry goes back with `claude mcp add-json … -`, which reads standard input: its headers would be
+  visible to other programs on a command line. Keys that Claude Code does not know are dropped by it, and the row names them.
+- "Other folder…" can be used more than once. "Check again" and, without a command, "Choose program…" were added.
+- A public viewer in External mode has no `/mcp`: nothing can be installed there.
+- More files: `src/agents/{work,state}.rs`, `src/core/agents.rs`, `src/ui/settings_page/agents/offer.rs`,
+  `src/selected.rs`, and `crates/server/src/selection.rs`.
+
 ## Phase 4 — Compare versions (L)
 
 ### What the database has

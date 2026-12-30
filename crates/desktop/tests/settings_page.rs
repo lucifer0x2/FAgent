@@ -5,6 +5,7 @@ mod support;
 
 use egui::{accesskit::Role, pos2, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use fagent_desktop::{
+    agents::{Agents, Limits, Machine},
     backend::{Backend, Message, Notify},
     core::Core,
     lod::Preset,
@@ -18,7 +19,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
-use support::{free_port, service, started, Mcp};
+use support::{fake_agents, free_port, service, started, Mcp};
 
 struct App {
     core: Core,
@@ -55,7 +56,8 @@ impl App {
             messages,
             context,
             time: 0.0,
-            size: egui::vec2(1440.0, 900.0),
+            // High enough for every card.
+            size: egui::vec2(1440.0, 1200.0),
             picks: Vec::new(),
             focused: None,
         };
@@ -293,7 +295,14 @@ fn the_keyboard_reaches_every_control_in_the_smallest_window() {
     let (config, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut app = App::launch(config.path(), root.path());
     app.size = egui::vec2(980.0, 600.0);
+    let home = config.path().join("home");
+    let shell = fake_agents::home(&home, &["claude", "codex"]);
+    let machine = Machine::new(home, shell, Vec::new(), Limits::default());
+    app.core = app.core.with_agents(Agents::new(machine));
     app.core.show_settings(Section::Connection);
+    app.until("the agents are found", |core| {
+        core.agents().seen().is_some()
+    });
     let page = Rect::from_min_max(pos2(0.0, 58.0), pos2(980.0, 564.0));
     let mut stops: Vec<String> = Vec::new();
     // Once around: each of the window's stops, those outside the page as well.
@@ -324,6 +333,11 @@ fn the_keyboard_reaches_every_control_in_the_smallest_window() {
             "MCP server",
             "Port",
             "Test port",
+            "Check the agents again",
+            "Choose another config folder for Claude Code…",
+            "Turn on MCP and install: Claude Code",
+            "Choose another config folder for Codex…",
+            "Turn on MCP and install: Codex",
             "SQLite",
             "PostgreSQL",
             "Data folder",

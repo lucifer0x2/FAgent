@@ -1,6 +1,7 @@
 //! The app's background half: a thread with a tokio runtime that owns the [`Service`] and all
 //! I/O. The UI thread sends [`Command`]s and gets [`Message`]s; neither ever blocks the other.
 use crate::{
+    agents,
     board::{Document, Resource},
     covers::{Cover, Request},
     memory::{Usage, Watched},
@@ -83,6 +84,9 @@ pub enum Command {
         id: u64,
         draft: Box<Draft>,
     },
+    /// Looks for Claude Code and Codex, or changes one of them. It has nothing to do with what
+    /// runs, and goes on beside everything else.
+    Agents(agents::Task),
     Quit,
 }
 
@@ -148,6 +152,7 @@ pub enum Message {
     },
     /// The projects in RAM, when that looks different from the last time.
     Memory(Usage),
+    Agents(agents::Answer),
     /// The listener is closed and the storage released; the process may exit.
     Stopped,
 }
@@ -262,6 +267,8 @@ struct Worker {
     fetches: HashMap<String, JoinSet<()>>,
     slots: Arc<Semaphore>,
     exports: JoinSet<()>,
+    /// Changes to the settings of agents.
+    changes: JoinSet<()>,
     list: Option<JoinHandle<()>>,
     sent: state::Receiver<Sent>,
     /// How many `Start` and `Apply` have had their turn.
@@ -291,6 +298,7 @@ impl Worker {
             fetches: HashMap::new(),
             slots: Arc::new(Semaphore::new(FETCHES)),
             exports: JoinSet::new(),
+            changes: JoinSet::new(),
             list: None,
             sent,
             runs: 0,
@@ -299,7 +307,11 @@ impl Worker {
 
     async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         while let Some(command) = commands.recv().await {
-            for tasks in self.fetches.values_mut().chain([&mut self.exports]) {
+            for tasks in self
+                .fetches
+                .values_mut()
+                .chain([&mut self.exports, &mut self.changes])
+            {
                 while tasks.try_join_next().is_some() {}
             }
             match command {
@@ -335,15 +347,30 @@ impl Worker {
                 Command::TestPort { id, port } => self.test_port(id, port),
                 Command::TestDatabase { id, draft } => self.test_database(id, *draft),
                 Command::TestExternal { id, draft } => self.test_external(id, *draft),
+                Command::Agents(task) => self.agents(task),
                 Command::Quit => break,
             }
         }
         let exported = async { while self.exports.join_next().await.is_some() {} };
         // The user has already said where to save it.
         let _ = tokio::time::timeout(QUIT_GRACE, exported).await;
+        // One that is stopped between two steps would lose the entry the user had. Each of its
+        // programs has a time limit.
+        while self.changes.join_next().await.is_some() {}
         self.release();
         self.service.close().await;
         (self.notify)(Message::Stopped);
+    }
+
+    fn agents(&mut self, task: agents::Task) {
+        let notify = self.notify.clone();
+        let is_change = task.is_change();
+        let work = async move { notify(Message::Agents(task.run().await)) };
+        if is_change {
+            self.changes.spawn(work);
+        } else {
+            tokio::spawn(work);
+        }
     }
 
     async fn apply(&mut self, draft: Draft, save: bool) {

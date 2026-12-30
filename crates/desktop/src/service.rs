@@ -209,6 +209,8 @@ pub struct Status {
     pub listener: Option<String>,
     /// External mode, when the server sends no live updates.
     pub live_updates: bool,
+    /// External mode: the server is a public viewer, which has no MCP server.
+    pub is_read_only: bool,
 }
 
 impl Status {
@@ -389,12 +391,14 @@ impl Service {
                     .as_ref()
                     .map(|listener| format!("http://{}", listener.local_addr())),
                 live_updates: true,
+                is_read_only: false,
             },
             Active::Remote(remote) => Status {
                 mode: format!("External {}", host(&remote.url)),
                 database: None,
                 listener: None,
                 live_updates: remote.info.live_updates,
+                is_read_only: remote.info.read_only,
             },
         }
     }

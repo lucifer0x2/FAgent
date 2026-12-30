@@ -215,7 +215,8 @@ fn connect_label(port: u16, only: bool) -> String {
     }
 }
 
-fn connect_button_width(ui: &Ui, label: &str) -> f32 {
+/// The width of a button that is as wide as its text needs.
+pub fn button_width(ui: &Ui, label: &str) -> f32 {
     (widgets::width(ui.painter(), label, &bold(theme::TEXT, theme::INK)) + 32.0).ceil()
 }
 
@@ -223,7 +224,7 @@ fn connect_button_width(ui: &Ui, label: &str) -> f32 {
 pub fn connect_width(ui: &Ui, servers: &[u16]) -> f32 {
     servers
         .iter()
-        .map(|port| connect_button_width(ui, &connect_label(*port, servers.len() == 1)) + GAP)
+        .map(|port| button_width(ui, &connect_label(*port, servers.len() == 1)) + GAP)
         .sum()
 }
 
@@ -232,7 +233,7 @@ pub fn connect_buttons(ui: &mut Ui, row: &mut Rect, servers: &[u16]) -> Option<u
     let mut chosen = None;
     for port in servers {
         let label = connect_label(*port, servers.len() == 1);
-        let width = connect_button_width(ui, &label);
+        let width = button_width(ui, &label);
         let cut = take_right(row, width, GAP);
         let rect = Rect::from_center_size(cut.center(), vec2(width, CONTROL));
         let button = Button::new(&label, Look::Soft).show(ui, rect);

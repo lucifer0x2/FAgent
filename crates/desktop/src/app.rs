@@ -585,6 +585,14 @@ fn ask(window: &Window, proxy: &EventLoopProxy<UserEvent>, pick: Pick) {
             let answer = dialog.set_directory(from).pick_folder();
             std::thread::spawn(move || send(pick, pollster::block_on(answer)));
         }
+        Pick::AgentFolder(_) => {
+            let answer = dialog.pick_folder();
+            std::thread::spawn(move || send(pick, pollster::block_on(answer)));
+        }
+        Pick::AgentProgram(_) => {
+            let answer = dialog.pick_file();
+            std::thread::spawn(move || send(pick, pollster::block_on(answer)));
+        }
         Pick::Export(export) => {
             let format = export.format;
             let answer = dialog

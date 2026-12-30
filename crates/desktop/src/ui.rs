@@ -5,6 +5,7 @@
 //! The look follows one design: colors and type are in `theme`, repeated controls in `widgets`,
 //! and the cards' rectangles in `layout`.
 use crate::{
+    agents::{Agent, Agents, Press},
     backend::Command,
     covers::Covers,
     guard::Fault,
@@ -81,6 +82,8 @@ pub enum Action {
     CopyMcpUrl,
     /// Text for the system clipboard.
     Copy(String),
+    /// Add FAgent to an agent, or change or remove it there, now and without Apply.
+    Agents(Press),
     /// Switch to External mode with the FAgent server on this loopback port.
     ConnectTo(u16),
     /// How far the board simplifies small content; saved at once.
@@ -97,6 +100,10 @@ pub enum Action {
 pub enum Pick {
     /// The settings page's data folder, starting at the current one.
     DataFolder(PathBuf),
+    /// Another config folder of an agent.
+    AgentFolder(Agent),
+    /// The command of an agent.
+    AgentProgram(Agent),
     /// Where to save an exported node.
     Export(Export),
 }
@@ -163,6 +170,8 @@ pub struct Shell<'a> {
     /// The projects in this process's RAM; `None` while they are in another one, and before the
     /// first word of the backend.
     pub memory: Option<&'a Usage>,
+    /// What the settings page knows of Claude Code and Codex.
+    pub agents: &'a Agents,
     pub state: &'a mut UiState,
 }
 
