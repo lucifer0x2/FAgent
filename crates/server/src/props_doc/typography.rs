@@ -23,8 +23,8 @@ baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes r
 master's own decoration key by key; one from a text style is replaced whole, so give its `line`.\n\n\
 In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
 underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`, or `auto` \
-for `skipInk: true`. Chromium exports have only a solid line, no features and no axes \
-(`CANVAS_NOT_DRAWN`, `TEXT_FEATURES_UNAVAILABLE`).\n\n\
+for `skipInk: true`. On a Chromium server a PNG has only a solid line (`CANVAS_NOT_DRAWN`), and exports and \
+preview have no features and no axes (`TEXT_FEATURES_UNAVAILABLE`).\n\n\
 ## Text along a path\n\n\
 `{\"width\":200,\"height\":100,\"textAlign\":\"center\",\"textPath\":{\"path\":\"M20 100A80 80 0 0 1 180 100\"}}` \
 is one line, its baseline on the path; from left to right the letters stand above it. Leave them that room in the \
