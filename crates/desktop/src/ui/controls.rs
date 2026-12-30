@@ -5,12 +5,12 @@ use super::{
     icons::Icon,
     layout::{self, Cards},
     menu::{Row, PADDING, ROW},
-    theme, widgets, Action, Shell, Tool, UiState, WindowAction,
+    press, theme, widgets, Action, Shell, Tool, UiState, WindowAction,
 };
 use crate::{board::Area, lod::Preset, session::DevMode, tab::Tab};
 use egui::{
     lerp, pos2, vec2, Align, Event, Id, Key, Modifiers, Popup, PopupKind, Pos2, Rect, RectAlign,
-    Response, Role, Sense, Ui, Vec2, WidgetInfo,
+    Response, Role, Sense, SetOpenCommand, Ui, Vec2, WidgetInfo,
 };
 
 /// The zooms the menu offers.
@@ -139,7 +139,7 @@ pub(super) fn show(
     {
         tab.fit();
     }
-    if button(
+    let full = button(
         ui,
         places.full,
         Icon::Fullscreen,
@@ -147,9 +147,8 @@ pub(super) fn show(
         "Full screen",
         "",
         false,
-    )
-    .clicked()
-    {
+    );
+    if press::clicked(ui, &full) {
         actions.push(Action::Window(WindowAction::Fullscreen));
     }
     // The cards are drawn by now: whichever of them set the camera off, the next pass follows.
@@ -167,7 +166,7 @@ fn dev_mode(ui: &Ui, rect: Rect, dev_mode: &mut DevMode) {
         false => "Shift + D",
     };
     let response = button(ui, rect, Icon::Code, 22.0, name, key, on);
-    if response.clicked() {
+    if press::clicked(ui, &response) {
         dev_mode.0 = !on;
     }
     // A button that stays down.
@@ -223,7 +222,9 @@ fn zoom_menu(
 ) {
     let shown = percent(tab.camera.zoom);
     let response = widgets::hit(ui, rect, "zoom", Role::Button, &format!("Zoom, {shown}"));
-    let popup = Popup::from_toggle_button_response(&response)
+    let toggle = press::clicked(ui, &response).then_some(SetOpenCommand::Toggle);
+    let popup = Popup::from_response(&response)
+        .open_memory(toggle)
         .kind(PopupKind::Menu)
         .align(RectAlign::TOP)
         .gap(16.0)
@@ -323,9 +324,9 @@ pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, state: &mut UiState, aim: 
         return;
     }
     // First the one with more to it: without Shift is with it as well.
-    if pressed(Modifiers::SHIFT, Key::Enter) {
+    if is_pressed_once(ui, Modifiers::SHIFT, Key::Enter) {
         tab.select_parent();
-    } else if plain(Key::Enter) {
+    } else if is_pressed_once(ui, Modifiers::NONE, Key::Enter) {
         tab.select_child();
     }
 }

@@ -13,7 +13,7 @@ const NAME: &str = "Dev Mode";
 
 impl Window {
     /// The shell as a screen reader gets it.
-    fn read(size: egui::Vec2) -> Self {
+    pub(super) fn read(size: egui::Vec2) -> Self {
         let mut window = Self::open();
         window.size = size;
         window.context().enable_accesskit();
@@ -49,10 +49,45 @@ impl Window {
         on
     }
 
-    fn focused(&self) -> Option<&str> {
+    pub(super) fn focused(&self) -> Option<&str> {
         let tree = self.tree.as_ref()?;
         let mut nodes = tree.nodes.iter();
         nodes.find(|(id, _)| *id == tree.focus)?.1.label()
+    }
+
+    /// Goes on with the Tab key to a control whose name begins with this.
+    pub(super) fn tab_to(&mut self, name: &str) {
+        for _ in 0..80 {
+            self.key(Key::Tab, Modifiers::NONE);
+            self.settle();
+            if self
+                .focused()
+                .is_some_and(|focused| focused.starts_with(name))
+            {
+                return;
+            }
+        }
+        panic!("the Tab key never comes to {name}");
+    }
+
+    /// A key goes down, repeats itself three times and comes up.
+    pub(super) fn hold(&mut self, key: Key) {
+        for (pressed, repeat) in [
+            (true, false),
+            (true, true),
+            (true, true),
+            (true, true),
+            (false, false),
+        ] {
+            self.pass(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        self.settle();
     }
 
     fn switch(&mut self) {
@@ -122,12 +157,7 @@ fn the_tab_key_finds_it_after_the_hand_and_enter_switches_it() {
         window.key(Key::Tab, Modifiers::NONE);
         window.settle();
     };
-    for _ in 0..60 {
-        next(&mut window);
-        if window.focused() == Some("Hand tool") {
-            break;
-        }
-    }
+    window.tab_to("Hand tool");
     next(&mut window);
     assert_eq!(window.focused(), Some(NAME));
     window.key(Key::Enter, Modifiers::NONE);
@@ -186,5 +216,36 @@ fn everything_in_the_pill_has_its_place_in_the_smallest_window() {
         }
         window.switch();
         assert!(!window.is_on(), "{width}");
+    }
+}
+
+#[test]
+fn a_key_that_is_held_uses_a_button_of_the_pill_once() {
+    for key in [Key::Enter, Key::Space] {
+        let mut window = Window::read(vec2(1440.0, 900.0));
+        window.tab_to(NAME);
+        window.hold(key);
+        assert!(!window.is_on(), "{key:?}");
+        window.tab_to("Full screen");
+        window.hold(key);
+        assert_eq!(window.actions().len(), 1, "{key:?}");
+
+        // The zoom menu opens and stays; a row closes it, as a click on it does.
+        window.tab_to("Zoom, ");
+        window.hold(key);
+        assert!(egui::Popup::is_any_open(window.context()), "{key:?}");
+        window.tab_to("200%");
+        window.click(window.at(-20.0, 300.0));
+        assert!(!egui::Popup::is_any_open(window.context()));
+
+        let mut window = Window::read(vec2(1440.0, 900.0));
+        window.click(window.at(50.0, 100.0));
+        window.tab_to("Zoom, ");
+        window.hold(key);
+        window.tab_to("200%");
+        window.hold(key);
+        assert!((window.tab().camera.zoom - 2.0).abs() < 1e-9, "{key:?}");
+        assert!(!egui::Popup::is_any_open(window.context()), "{key:?}");
+        assert_eq!(window.tab().selection(), Some("left"), "{key:?}");
     }
 }

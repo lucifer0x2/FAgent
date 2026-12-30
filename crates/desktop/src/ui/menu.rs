@@ -1,5 +1,5 @@
 //! The rows of a menu, painted at exact places on a card of its own.
-use super::{icons::Icon, theme, widgets};
+use super::{icons::Icon, press, theme, widgets};
 use egui::{pos2, vec2, Align, Rect, Role, Ui, UiBuilder, WidgetInfo};
 
 /// Around the rows.
@@ -23,7 +23,7 @@ pub struct Row<'a> {
 }
 
 impl Row<'_> {
-    /// True when it was chosen.
+    /// True when it was chosen, which also closes the menu.
     pub fn show(self, ui: &mut Ui, rect: Rect) -> bool {
         let is_enabled = self.disabled.is_none();
         let salt = ("menu row", self.index, self.name);
@@ -43,7 +43,14 @@ impl Row<'_> {
                 response.on_disabled_hover_text(why);
                 false
             }
-            None => response.clicked(),
+            None => {
+                let is_chosen = press::clicked(&ui, &response);
+                // A click closes the menu by itself, a key does not.
+                if is_chosen {
+                    ui.close();
+                }
+                is_chosen
+            }
         }
     }
 

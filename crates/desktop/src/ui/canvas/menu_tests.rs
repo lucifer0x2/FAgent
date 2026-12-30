@@ -343,3 +343,33 @@ fn a_menu_does_not_outlast_the_board_it_is_on() {
         assert!(!window.is_open());
     }
 }
+
+#[test]
+fn a_row_chosen_by_a_key_closes_the_menu_and_is_chosen_once() {
+    for key in [Key::Enter, Key::Space] {
+        let mut window = Window::read(vec2(1440.0, 900.0));
+        window.ask(50.0, 100.0);
+        let press = |pressed: bool, repeat: bool| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: NONE,
+        };
+        // One that was down before the row had the focus is not meant for it.
+        window.pass(vec![press(true, false)]);
+        window.tab_to("Export PNG");
+        window.pass(vec![press(true, true)]);
+        assert!(window.actions().is_empty() && window.is_open(), "{key:?}");
+        window.pass(vec![press(false, false)]);
+        window.hold(key);
+        assert_eq!(
+            window.asked(),
+            [Asked::Export("left.png".into())],
+            "{key:?}"
+        );
+        assert!(!window.is_open(), "{key:?}");
+        // Held Enter does not go on to the first child.
+        assert_eq!(window.tab().selection(), Some("left"), "{key:?}");
+    }
+}
