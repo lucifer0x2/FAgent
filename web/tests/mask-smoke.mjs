@@ -44,6 +44,24 @@ const masks = (assetId) => ({
   dots: ["frame", { ...ink, clip: true, fill: across, opacity: 0.8, effects: [{ type: "halftone", size: 8 }] }, [
     ["rectangle", { x: 30, y: 10, width: 40, height: 40, radius: 20, fill: "#ff8040" }],
   ]],
+  // What blends meets its group: a turned node is one, a frame that clips is none.
+  "blend-turned": ["frame", { ...ink, fill: "#000000", clip: false }, [
+    ["rectangle", { x: 0, y: 0, width: 80, height: 62, fill: "#a0a0a0" }],
+    ["group", { x: 14, y: 12, width: 52, height: 38, rotate: 15 }, [["rectangle", { x: 0, y: 0, width: 52, height: 38, fill: "#808080", blendMode: "multiply" }]]],
+    ["rectangle", { x: 4, y: 40, width: 30, height: 18, rotate: 20, fill: ["#ffffffc0", { type: "solid", color: "#808080", blendMode: "multiply" }] }],
+  ]],
+  "blend-clipped": ["frame", { ...ink, fill: "#a0a0a0", radius: 20, stroke: { color: "#ffffff", width: 3 } }, [
+    ["rectangle", { x: -10, y: 8, width: 60, height: 40, fill: "#808080", blendMode: "multiply" }],
+    ["frame", { x: 30, y: 20, width: 70, height: 60, radius: 16, fill: "#ffffff40" }, [
+      ["rectangle", { x: 4, y: 4, width: 20, height: 20, fill: "#ffffff" }],
+      ["rectangle", { x: -8, y: 10, width: 60, height: 18, fill: "#606060", blendMode: "multiply", mask: across }],
+      ["rectangle", { x: 24, y: 0, width: 60, height: 60, fill: ["#40ffffff", { type: "solid", color: "#909090", blendMode: "screen" }] }],
+    ]],
+  ]],
+  "blend-faint": ["frame", { ...ink, fill: "#a0a0a0", opacity: 0.7, radius: 20 }, [
+    ["rectangle", { x: -10, y: 8, width: 60, height: 70, fill: "#808080", blendMode: "multiply" }],
+    ["rectangle", { x: 50, y: 30, width: 60, height: 70, fill: "#ffffff" }],
+  ]],
   nested: ["frame", { ...ink, fill: "#0000" }, [
     ["rectangle", { x: 0, y: 0, width: 56, height: 56, radius: 28, fill: "#fff", isMask: true }],
     ["rectangle", { x: 0, y: 0, width: 80, height: 62, fill: across }],
@@ -129,7 +147,7 @@ await comparePictures({
   codes: ["SVG_TEXT_NOT_OUTLINED", "SVG_STROKE_NOT_EXPORTED", "SVG_PAINT_APPROXIMATED", "SVG_EFFECT_NOT_EXPORTED"],
   allowed: (picture, id) => {
     // SVG files have no strokes of boxes and no backdrops.
-    if (picture === "svg" && (id.endsWith("-group") || id === "run-bar")) return { off: 0.13, mean: 8 };
+    if (picture === "svg" && (/-(group|clipped)$/.test(id) || id === "run-bar")) return { off: 0.13, mean: 8 };
     // Chromium's glyphs differ at their edges, and here everything is seen through some.
     if (/-(text|dressed|hidden)$/.test(id)) return { off: 0.055, mean: 4.5 };
     // No halftones in SVG files, and a texture takes the nearest pixel in Chromium.

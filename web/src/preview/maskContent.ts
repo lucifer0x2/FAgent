@@ -4,7 +4,8 @@
  * node is seen by but inset shadows, and strokes with a color for each side have the first of them.
  */
 import type { Bounds, ImagePaint, Resources, SceneNode, ScenePaint } from "../../../renderer/types";
-import { modeOf, paintOf } from "./blend";
+import { isGroup } from "./backdrop";
+import { blends, modeOf, paintOf } from "./blend";
 import type { Dressed } from "./dressed";
 import type { FindImage } from "./fillStyle";
 import { isPictured } from "./made";
@@ -12,7 +13,7 @@ import { runsOf } from "./masks";
 import { applyDeclarations as apply, nodeDeclarations, sceneStrokes } from "./paintStyle";
 import { outline, ringMarkup } from "./strokeRing";
 import { appendText } from "./textContent";
-import { copyTransforms, turnTransform } from "./turns";
+import { copyTransforms, isTurned, turnTransform } from "./turns";
 import { appendVector, draw } from "./vectorContent";
 import { hexColor, strokePaint, type FillServer } from "./vectorPaint";
 import { serverMarkup, type Markup } from "./vectorServer";
@@ -52,18 +53,54 @@ function maskOf(node: SceneNode, id: string, area: Bounds, origin: Point, source
   return mask;
 }
 
-/** `nodes`, siblings, from `origin` on. Those that a mask is for are a group behind that. */
-const siblings = (nodes: SceneNode[], origin: Point, source: MaskSource) =>
-  runsOf(nodes).flatMap(({ mask, nodes }) => {
-    const all = nodes.flatMap((node) => drawn(node, origin, source));
-    if (!mask) return all;
-    const id = `oc-mask-in-${source.index.get(mask.id)}`;
-    const far = { x: -1e4, y: -1e4, width: 2e4, height: 2e4 };
-    return [maskOf(mask, id, far, origin, source), group({ mask: `url("#${id}")` }, ...all)];
+/** Whether what blends in `node` only meets what is in it. */
+const isApart = (node: SceneNode) => isGroup(node) || isTurned(node) || !!node.repeat;
+
+/** Whether some of `nodes`, siblings, blend with what is behind them, or something in them does. Those that a mask
+ * is for are a group. */
+const reach = (nodes: SceneNode[], source: MaskSource): boolean =>
+  runsOf(nodes)[0].nodes.some((node) => {
+    if (node.hidden || isApart(node)) return !node.hidden && !!node.blendMode;
+    return !!node.extraFills?.some(blends) || reach(source.children.get(node.id) ?? [], source);
   });
 
-/** `alone`: it is the mask itself, whose blend mode has nothing to work on. */
-function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false): Element[] {
+/** `around` in place of `inner`, which it has in it and which is a group then: it gets the blend mode of that. */
+function lift(inner: SVGElement, around: SVGElement) {
+  const mode = inner.style.getPropertyValue("mix-blend-mode");
+  inner.style.removeProperty("mix-blend-mode");
+  if (mode) around.style.setProperty("mix-blend-mode", mode);
+  return around;
+}
+
+/**
+ * `part`, whose blend mode is that of `inner`, in the clips that are `open` around it, the outermost first. A frame
+ * that clips is no group, but every element of SVG with a clip is one: so what blends has the clips to itself.
+ */
+const cut = (part: SVGElement, inner: SVGElement, open: string[]) =>
+  open.length
+    ? lift(inner, open.reduceRight((all, clip) => group({ "clip-path": clip }, all), part))
+    : part;
+
+/** `nodes`, siblings, from `origin` on. Those that a mask is for are a group behind that. */
+const siblings = (nodes: SceneNode[], origin: Point, source: MaskSource, open: string[] = []) =>
+  runsOf(nodes).flatMap(({ mask, nodes }) => {
+    if (!mask) return nodes.flatMap((node) => drawn(node, origin, source, false, open));
+    const all = nodes.flatMap((node) => drawn(node, origin, source));
+    const id = `oc-mask-in-${source.index.get(mask.id)}`;
+    const far = { x: -1e4, y: -1e4, width: 2e4, height: 2e4 };
+    const seen = group({ mask: `url("#${id}")` }, ...all);
+    return [maskOf(mask, id, far, origin, source), cut(seen, seen, open)];
+  });
+
+/** `alone`: it is the mask itself, whose blend mode has nothing to work on. `open` are clips around it that are
+ * not yet there (`cut`). */
+function drawn(
+  node: SceneNode,
+  origin: Point,
+  source: MaskSource,
+  alone = false,
+  open: string[] = [],
+): Element[] {
   if (node.hidden) return [];
   const { bounds } = node;
   const key = source.index.get(node.id)!;
@@ -78,9 +115,9 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
     if (server) defs.append(draw(server));
     return server ? `url("#${id}")` : "none";
   };
-  const clip = (name: string, d: string) => {
+  const clip = (name: string, d: string, transform = "") => {
     const id = `oc-mask-${name}-${key}`;
-    const path: Markup = { tag: "path", attributes: { d, "clip-rule": "evenodd" } };
+    const path: Markup = { tag: "path", attributes: { d, "clip-rule": "evenodd", transform } };
     defs.append(draw({ tag: "clipPath", attributes: { id }, children: [path] }));
     return `url("#${id}")`;
   };
@@ -118,14 +155,23 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
     }
   }
   const kids = picture ? [] : (source.children.get(node.id) ?? []);
-  const children = siblings(kids, bounds, source);
-  if (children.length)
-    content.append(group(node.clip ? { "clip-path": clip("clip", outline(node)) } : {}, ...children));
-  if (node.kind !== "text" && !picture)
-    sceneStrokes(node).forEach((stroke, k) => {
-      const paint = url(strokePaint(stroke) ?? stroke.color[0], `stroke-${k}`);
-      content.append(draw(ringMarkup({ ...node, stroke }, [], paint)));
-    });
+  const met = reach(kids, source);
+  // Then its parts are by themselves in the group that it is in, for what blends to meet all of that.
+  const through = !isApart(node) && (met || !!node.extraFills?.some(blends));
+  const [from, around] = through ? [origin, open] : [bounds, []];
+  const ends = node.clip && kids.length ? [clip("clip", outline(node), through ? place : "")] : [];
+  const children = siblings(kids, from, source, met ? [...around, ...ends] : around);
+  const inside = met || !ends.length ? children : [group({ "clip-path": ends[0] }, ...children)];
+  const strokes = node.kind === "text" || picture ? [] : sceneStrokes(node).map((stroke, k) => {
+    const paint = url(strokePaint(stroke) ?? stroke.color[0], `stroke-${k}`);
+    return draw(ringMarkup({ ...node, stroke }, [], paint));
+  });
+  if (through) {
+    const part = (one: SVGElement) => cut(group({ transform: place }, one), one, open);
+    const under = [...content.children] as SVGElement[];
+    return [defs, ...under.map(part), ...inside, ...strokes.map(part)];
+  }
+  content.append(...inside, ...strokes);
 
   const places = picture ? [] : copyTransforms(node);
   if (places.length) {
@@ -138,10 +184,12 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
   const { mask, rotate, flip, ...look } = node;
   const blendMode = alone ? undefined : node.blendMode;
   apply(content, { ...nodeDeclarations({ ...look, blendMode }), ...(picture && { filter: "none" }) });
+  // A `transform` is no group in SVG.
+  if (isTurned(node)) content.style.isolation = "isolate";
   const placed = group({ transform: place }, defs);
   if (!mask) {
     placed.append(content);
-    return [placed];
+    return [cut(placed, content, open)];
   }
   // Its own, over its box and in its corners.
   const id = `oc-mask-own-${key}`;
@@ -149,8 +197,9 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
   const seen = draw({ tag: "mask", attributes: { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: bounds.width, height: bounds.height } });
   seen.style.setProperty("mask-type", "alpha");
   seen.append(alpha);
-  placed.append(seen, group({ mask: `url("#${id}")` }, content));
-  return [placed];
+  const whole = lift(content, group({ mask: `url("#${id}")` }, content));
+  placed.append(seen, whole);
+  return [cut(placed, whole, open)];
 }
 
 const imageOf = (node: SceneNode): ImagePaint => ({
