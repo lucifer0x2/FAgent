@@ -131,6 +131,8 @@ mod tests {
             if ["hidden", "under", "bar", "box"].contains(&id) {
                 node["kind"] = json!("rectangle");
                 node["cornerSmoothing"] = json!(0.6);
+                node["radius"] = json!(8);
+                node["bounds"] = json!({"x":0,"y":0,"width":90,"height":40});
             }
         }
         let start = "CANVAS_NOT_DRAWN node=";

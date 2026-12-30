@@ -2,12 +2,15 @@
 //! (`docs/REJECTED-APPROACHES.md`) and still used by the Chromium worker and the viewer's
 //! `?renderer=canvas2d`; whatever only Vello draws gets a row here, so it is never left out in
 //! silence.
+use fagent_vector::{kurbo::Size, Corners};
 use serde_json::{json, Value};
+
+const CORNERS: &str = "cornerSmoothing";
 
 /// Scene fields that painter does not know, with the authored property each comes from. A `/` goes
 /// into an object or the entries of a list; the rows of a property stand together.
 const CANVAS: &[(&str, &str)] = &[
-    ("cornerSmoothing", "cornerSmoothing"),
+    (CORNERS, CORNERS),
     // It draws any dash as a solid line.
     ("stroke/dashes", "stroke"),
     ("stroke/dashOffset", "stroke"),
@@ -27,6 +30,15 @@ fn has(node: &Value, field: &str) -> bool {
     !found.is_empty()
 }
 
+/// Whether the smoothing of `node` shows: the corners of a pill or a disc have no room for any.
+fn has_smooth_corners(node: &Value) -> bool {
+    let number = |v: &Value| v.as_f64().unwrap_or_default();
+    let (bounds, radius) = (&node["bounds"], &node["radius"]);
+    let size = Size::new(number(&bounds["width"]), number(&bounds["height"]));
+    let radii = std::array::from_fn(|i| number(radius.get(i).unwrap_or(radius)));
+    Corners::new(size, radii, number(&node[CORNERS])).is_smooth()
+}
+
 /// Nodes named per property; the diagnostic counts them all.
 const LISTED: usize = 20;
 
@@ -42,7 +54,7 @@ pub fn left_out_by_canvas(scene: &Value) -> impl Iterator<Item = (&'static str, 
         let fields = || CANVAS.iter().filter(|(_, of)| *of == property);
         let left_out = |n: &Value| fields().any(|(field, _)| has(n, field));
         let ids = nodes.filter(|n| n["hidden"] != true);
-        let ids = ids.filter(|n| left_out(n));
+        let ids = ids.filter(|n| left_out(n) && (property != CORNERS || has_smooth_corners(n)));
         let ids: Vec<&Value> = ids.map(|n| &n["id"]).collect();
         (!ids.is_empty()).then_some((property, ids))
     })
@@ -73,10 +85,18 @@ mod tests {
         report_canvas(&mut scene);
         assert_eq!(scene["diagnostics"], json!(["KEPT"]));
 
-        let more = |id: &str| json!({"id":id,"fill":"#fff","radius":8,"cornerSmoothing":0.6});
+        let more = |id: &str| {
+            json!({"id":id,"fill":"#fff","radius":8,"cornerSmoothing":0.6,
+            "bounds":{"x":0,"y":0,"width":120,"height":48}})
+        };
         let mut hidden = more("d");
         hidden["hidden"] = json!(true);
-        scene["nodes"] = json!([more("b"), more("c"), hidden]);
+        // A pill is round however smooth its corners are said to be. This one is on one side alone.
+        let mut pill = more("e");
+        pill["radius"] = json!(999);
+        let mut half = more("c");
+        half["radius"] = json!([24, 8, 8, 24]);
+        scene["nodes"] = json!([more("b"), half, hidden, pill]);
         report_canvas(&mut scene);
         let expected = json!({"code":"CANVAS_NOT_DRAWN","property":"cornerSmoothing","count":2,
             "nodeIds":["b","c"]});

@@ -211,11 +211,20 @@ fn missing_vectors_are_listed_past_other_warnings() {
     assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
 }
 
+/// A box with smoothed corners.
+fn smooth(id: &str, parent: &str) -> Value {
+    let mut boxed = frame(id, Some(parent));
+    let own =
+        json!({"radius":8,"cornerSmoothing":0.6,"bounds":{"x":0,"y":0,"width":90,"height":40}});
+    let own = own.as_object().unwrap().clone();
+    boxed.as_object_mut().unwrap().extend(own);
+    boxed
+}
+
 /// One node may lack several properties, in one picture and in the next.
 #[test]
 fn each_missing_property_of_a_node_is_told() {
-    let mut boxed = frame("a", Some("frame"));
-    boxed["cornerSmoothing"] = json!(0.6);
+    let mut boxed = smooth("a", "frame");
     boxed["stroke"] = json!({"dash":[0.01, 8],"cap":"round"});
     let mut scene = scene(vec![frame("frame", None), boxed], vec![]);
     fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
@@ -231,11 +240,6 @@ fn each_missing_property_of_a_node_is_told() {
 /// What Canvas2D leaves out of boxes is told like a missing vector, beside one.
 #[test]
 fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
-    let smooth = |id: &str, parent: &str| {
-        let mut boxed = frame(id, Some(parent));
-        boxed["cornerSmoothing"] = json!(0.6);
-        boxed
-    };
     let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
     nodes.extend([smooth("a", "frame"), smooth("b", "card")]);
     nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));

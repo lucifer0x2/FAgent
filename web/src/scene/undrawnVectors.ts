@@ -2,15 +2,22 @@
  * What people see when Canvas2D shows a scene with vectors, or with boxes that have corners or dashes it
  * does not know: it leaves that out.
  */
+import { clampedCorners } from "../../../renderer/corners.ts";
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
+import { smoothingLeft } from "../preview/cornerShape.ts";
 
 /** Starts the notice; the server's own note about a PNG has no colon here. */
 export const VECTOR_NOT_DRAWN = "VECTOR_NOT_DRAWN:";
 
+/** A pill or a disc has no room for any. */
+const hasSmoothCorners = ({ bounds, radius, cornerSmoothing }: SceneNode) =>
+  !!cornerSmoothing &&
+  smoothingLeft(bounds, clampedCorners(bounds, radius), cornerSmoothing).some((share) => share > 0);
+
 /** What a node has that Canvas2D does not draw, by property: the rows of
  * `crates/scene-input/src/scene_diagnostics/undrawn.rs`. */
 const PROPERTIES: [string, (node: SceneNode) => unknown][] = [
-  ["cornerSmoothing", (node) => node.cornerSmoothing],
+  ["cornerSmoothing", hasSmoothCorners],
   ["stroke", ({ stroke }) => stroke?.dashes || stroke?.dashOffset || stroke?.cap],
 ];
 

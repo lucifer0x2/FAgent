@@ -52,7 +52,8 @@ test("what is faded out is not missed, as in the server's note about its PNG", (
 });
 
 test("what boxes lack is counted by property over all scenes", () => {
-  const box = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, radius: 8, ...more });
+  const bounds = { x: 0, y: 0, width: 120, height: 48 };
+  const box = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, radius: 8, bounds, ...more });
   const plain = { width: [1, 1, 1, 1], align: "inside", dash: [4, 2] };
   const none = [undefined, scene("vector"), { nodes: [box("a", {}), box("b", { stroke: plain })] }];
   assert.deepEqual(undrawnProperties(none), []);
@@ -63,6 +64,8 @@ test("what boxes lack is counted by property over all scenes", () => {
       box("c", { stroke: { ...plain, dashes: [4, 2, 1, 2] } }),
       box("d", { cornerSmoothing: 1, hidden: true }),
       box("e", { cornerSmoothing: 1, opacity: 0 }),
+      // As round as with it.
+      box("pill", { cornerSmoothing: 1, radius: 999 }),
     ],
   };
   const other = { nodes: [box("f", { stroke: { ...plain, dashOffset: 3 } })] };
