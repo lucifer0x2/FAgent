@@ -19,8 +19,9 @@ An axis the font lacks fails (`FONT_AXIS_MISSING`), a feature it lacks changes n
 `textDecoration` as `{line, style?, thickness?, offset?, color?, skipInk?}`: `style` solid (default), \
 double, dotted, dashed, wavy; `thickness` 0..1000 px (default `fontSize` / 10); `offset` ±1000 px, \
 baseline to top of an underline; `color` as in a shadow; `skipInk: true` makes room for letters. \
-`thickness` takes a dimension token, `offset`, features and axes number tokens. An override changes the \
-master's own decoration key by key; one from a text style is replaced whole, so give its `line`.\n\n\
+`thickness` takes a dimension token, `offset`, features and axes number tokens. An override \
+or a merge patch with a `line` replaces the decoration that is there, one without changes it key by key (that \
+of a text style can only be replaced).\n\n\
 In CSS: `font-feature-settings: \"tnum\" 1`, `font-variation-settings: \"wdth\" 85`, `text-decoration: \
 underline wavy <color> <thickness>`, `text-underline-offset`, `text-decoration-skip-ink: none`, or `auto` \
 for `skipInk: true`. On a Chromium server a PNG has only a solid line (`CANVAS_NOT_DRAWN`), and exports and \

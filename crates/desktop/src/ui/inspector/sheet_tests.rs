@@ -453,6 +453,43 @@ fn nested_instances_change_a_node_together_as_expansion_does() {
     );
 }
 
+/// One with a line of its own has nothing of the component's look.
+#[test]
+fn nested_instances_change_the_look_of_a_line_as_expansion_does() {
+    let over = |look: Value| json!({"textDecoration":look});
+    let wavy = json!({"line":"underline","style":"wavy","thickness":4});
+    let shown = |inner: Value, outer: Value| {
+        let document = fixture::document(json!({"nodes":[
+            node("home", None, "page", json!({})),
+            node("m", Some("home"), "frame", json!({"component":{"name":"M"}})),
+            node("t", Some("m"), "text", json!({"text":"Go","textDecoration":wavy})),
+            node("o", Some("home"), "frame", json!({"component":{"name":"O"}})),
+            node("i", Some("o"), "instance",
+                json!({"componentId":"m","overrides":{"t":over(inner)}})),
+            node("u", Some("home"), "instance",
+                json!({"componentId":"o","overrides":{"i/t":over(outer)}})),
+        ]}));
+        let sheet = sheet(&document, "u/i/t", &default).unwrap();
+        let rows = section(&sheet, "Text").into_iter();
+        let of_line = ["Decoration", "Line ", "Thickness"];
+        rows.filter(|row| of_line.iter().any(|key| row.starts_with(key)))
+            .collect::<Vec<_>>()
+    };
+    let red = json!({"color":"#ff0000"});
+    let plain = ["Decoration=Underline", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!("underline"), red.clone()), plain);
+    let own = json!({"line":"line-through","color":"#ff0000"});
+    let through = ["Decoration=Line through", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!({"thickness":1}), own), through);
+    let thin = [
+        "Decoration=Underline",
+        "Line style=Wavy",
+        "Line color=#FF0000 100%",
+        "Thickness=1 px",
+    ];
+    assert_eq!(shown(json!({"thickness":1}), red), thin);
+}
+
 #[test]
 fn a_changed_text_names_the_one_its_component_shows() {
     let document = nested();

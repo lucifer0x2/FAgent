@@ -13,7 +13,7 @@ use super::lexer::Token;
 use super::parser::{DirectiveStmt, Part};
 use super::props::{self, Target};
 use super::value;
-use fagent_storage::{merge_props, merges};
+use fagent_storage::{line_as_look, merge_props, merges};
 use serde_json::{json, Map, Value};
 
 pub fn update(d: &DirectiveStmt) -> Result<Vec<Value>> {
@@ -66,6 +66,11 @@ fn op(id: &str, props: Map<String, Value>, merge: bool) -> Value {
 /// the later write wins, including a `null` (applying the patch removes that field).
 fn compose(into: &mut Map<String, Value>, patch: Map<String, Value>) {
     for (key, value) in patch {
+        if let ("textDecoration", true, Some(old)) =
+            (key.as_str(), value.is_object(), into.get_mut(&key))
+        {
+            line_as_look(old);
+        }
         let nested = merges(&value) && into.get(&key).is_some_and(merges);
         if nested {
             if let (Some(Value::Object(old)), Value::Object(new)) = (into.get_mut(&key), value) {

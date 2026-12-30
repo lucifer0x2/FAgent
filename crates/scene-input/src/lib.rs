@@ -37,7 +37,7 @@ pub use input::{
 pub use links::{
     flow_start, node_links, Link, LINK_ACTIONS, LINK_KEYS, LINK_TRIGGERS, MAX_FLOW_NAME,
 };
-pub use merge_patch::{merge_props, merges};
+pub use merge_patch::{line_as_look, merge_props, merges};
 pub use model::*;
 pub use props_catalog::{
     allowed_props, prop_spec, required_props, PropScope, PropSpec, NODE_KINDS, PROPS,

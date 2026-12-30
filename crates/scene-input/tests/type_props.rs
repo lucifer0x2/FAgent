@@ -418,19 +418,78 @@ fn an_override_replaces_tags_and_changes_a_decoration_by_key() {
     }
 }
 
+/// Whether its line is written alone or in an object: a second edit makes the one of the other.
 #[test]
-fn an_override_makes_a_strike_through_of_a_low_underline() {
-    let low = json!({"line":"underline","style":"dotted","offset":3,"skipInk":true});
-    let changed = resolved(
-        &[
-            merge("amount", json!({"textDecoration":low})),
-            instance(json!({"textDecoration":{"line":"line-through","color":"#ff0000"}})),
-        ],
-        "default",
-        "use/amount",
-    );
-    let through = json!({"line":"line-through","style":"dotted","color":"#ff0000"});
-    assert_eq!(changed["textDecoration"], through);
+fn an_override_with_a_line_is_a_look_of_its_own() {
+    let wavy = json!({"line":"underline","style":"wavy","thickness":4,"offset":3,"skipInk":true});
+    let master = || merge("amount", json!({"textDecoration":wavy}));
+    let after = |edits: &[Value]| {
+        let mut writes = vec![master(), instance(json!({}))];
+        let edit = |look: &Value| {
+            merge(
+                "use",
+                json!({"overrides":{"amount":{"textDecoration":look}}}),
+            )
+        };
+        writes.extend(edits.iter().map(edit));
+        resolved(&writes, "default", "use/amount")["textDecoration"].clone()
+    };
+    let red = json!({"color":"#ff0000"});
+    let line = |line: &str| json!({"line":line});
+    assert_eq!(after(&[json!("underline")]), "underline");
+    for first in [json!("underline"), line("underline")] {
+        let expected = json!({"line":"underline","color":"#ff0000"});
+        assert_eq!(after(&[first, red.clone()]), expected);
+    }
+    let through = json!({"line":"line-through","color":"#ff0000"});
+    assert_eq!(after(&[red.clone(), through.clone()]), through);
+    assert_eq!(after(&[json!("line-through"), red.clone()]), through);
+    // Without a line it stays a change of the master's look, also after a line of its own is gone.
+    let mut own = wavy.clone();
+    own["color"] = json!("#ff0000");
+    assert_eq!(after(&[red.clone()]), own);
+    let gone = json!({"line":null});
+    assert_eq!(after(&[json!("underline"), red.clone(), gone]), own);
+}
+
+#[test]
+fn the_outer_instance_colors_the_line_that_the_inner_one_has() {
+    let wavy = json!({"line":"underline","style":"wavy","thickness":4});
+    let drawn = |inner: Value, outer: Value| {
+        let create = |id: &str, kind: &str, parent: &str, props: Value| -> Operation {
+            serde_json::from_value(
+                json!({"op":"create_node","id":id,"kind":kind,"parentId":parent,"props":props}),
+            )
+            .unwrap()
+        };
+        let frame = json!({"component":{"name":"Shell"},"width":200,"height":40});
+        let writes = [
+            merge("amount", json!({"textDecoration":wavy})),
+            create("shell", "frame", "library", frame),
+            create(
+                "in",
+                "instance",
+                "shell",
+                json!({"componentId":"row",
+                "overrides":{"amount":{"textDecoration":inner}}}),
+            ),
+            create(
+                "out",
+                "instance",
+                "card",
+                json!({"componentId":"shell",
+                "overrides":{"in/amount":{"textDecoration":outer}}}),
+            ),
+        ];
+        resolved(&writes, "default", "out/in/amount")["textDecoration"].clone()
+    };
+    let red = json!({"color":"#ff0000"});
+    let plain = json!({"line":"underline","color":"#ff0000"});
+    assert_eq!(drawn(json!("underline"), red.clone()), plain);
+    assert_eq!(drawn(json!({"line":"underline"}), red.clone()), plain);
+    let thin = json!({"line":"underline","style":"wavy","thickness":1,"color":"#ff0000"});
+    assert_eq!(drawn(json!({"thickness":1}), red.clone()), thin);
+    assert_eq!(drawn(red, json!("underline")), "underline");
 }
 
 /// As a node's own value does, whichever key it is.
@@ -499,6 +558,16 @@ fn a_merge_write_changes_single_tags_and_keys() {
         props["textDecoration"],
         json!({"line":"underline","thickness":3})
     );
+    // A string is a look, too: one that is only a line.
+    let red = json!({"textDecoration":{"color":"#ff0000"}});
+    let line = json!({"textDecoration":"line-through"});
+    let props = resolved(
+        &[merge("price", line), merge("price", red)],
+        "default",
+        "price",
+    );
+    let through = json!({"line":"line-through","color":"#ff0000"});
+    assert_eq!(props["textDecoration"], through);
 }
 
 #[test]

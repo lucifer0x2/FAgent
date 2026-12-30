@@ -326,8 +326,8 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
   skipInk?}`. `style` is `solid`, `double`, `dotted`, `dashed` or `wavy`; `thickness` 0..1000 px or a dimension
   token; `offset` -1000..1000 px or a number token, from the baseline to the top of an underline; `color` a solid
   hex, color token or solid fill style. A strike-through takes neither `offset` nor `skipInk: true`. As an override
-  it merges key by key with the master node's own (one from a text style is replaced), without these two when it
-  makes a strike-through of an underline; a line alone replaces it.
+  and in a merge patch (`merge: true`, OCD `@set`), one with a `line`, or a line alone, replaces the look that is there,
+  and one without changes that look key by key. One from a text style can only be replaced.
 - Scene: `decoration {line, offset, thickness, style?, color?}`, without `style` when solid and without `color` when
   it is painted like the text. With `skipInk` each line has `gaps`, `[from, to]` px from its origin in order,
   which the measurer finds, and its answer says `gaps: true`; one that does not (Chromium, the Canvas2D scene module)

@@ -1,5 +1,6 @@
 //! Patch semantics shared by expansion and full merged-value validation: how an instance's
 //! own props and an `overrides.<id>` patch apply to the master node they change.
+use crate::merge_patch::under_look;
 use serde_json::{Map, Value};
 
 /// The props of an instance's expanded root: the master root's props without `component`
@@ -19,26 +20,18 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
     Some(root)
 }
 
-/// Applies `patch` to `base`: `stroke`, `layout` and `textDecoration` merge key by key (a `layout`
-/// patch's `breakpoints` replace the master's whole list, `"underline"` is a decoration with
-/// that `line`, and what only an underline has does not come along into a strike-through), `states`
-/// merge per state, the rest replace.
+/// Applies `patch` to `base`: `stroke` and `layout` merge key by key (a `layout` patch's
+/// `breakpoints` replace the master's whole list), and so does a `textDecoration` without a `line`,
+/// `states` merge per state, the rest replace.
 pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
             "stroke" | "layout" => merge_object(&mut base[key], value),
             "textDecoration" => {
-                if value.is_object() && base[key].is_string() {
-                    base[key] = serde_json::json!({"line": base[key]});
+                if let Some(look) = value.as_object() {
+                    under_look(&mut base[key], look);
                 }
                 merge_object(&mut base[key], value);
-                let look = base[key].as_object_mut();
-                if let Some(look) = look.filter(|_| value["line"] == "line-through") {
-                    look.retain(|key, _| {
-                        let inherited = value.get(key).is_none();
-                        !(inherited && ["offset", "skipInk"].contains(&key.as_str()))
-                    });
-                }
             }
             "states" => {
                 if let Some(states) = value.as_object() {
@@ -104,7 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn a_decoration_merges_per_key_and_a_line_alone_replaces_it() {
+    fn a_decoration_merges_per_key_and_one_with_a_line_replaces_it() {
         let over = |master: Value, patch: Value| {
             let mut base = json!({"textDecoration":master});
             merge_props(
@@ -119,21 +112,10 @@ mod tests {
         let line = json!({"line":"underline","color":"#f00"});
         assert_eq!(over(json!("underline"), json!({"color":"#f00"})), line);
         assert_eq!(over(wavy, json!("none")), json!("none"));
-        // What only an underline has goes with it, unless the patch itself has it.
         let low = json!({"line":"underline","offset":3,"skipInk":true,"thickness":2});
-        let through = |more: Value| {
-            let mut patch = json!({"line":"line-through"});
-            merge_object(&mut patch, &more);
-            over(low.clone(), patch)
-        };
-        assert_eq!(
-            through(json!({"color":"#f00"})),
-            json!({"line":"line-through","thickness":2,"color":"#f00"})
-        );
-        assert_eq!(
-            through(json!({"offset":4})),
-            json!({"line":"line-through","thickness":2,"offset":4})
-        );
+        let through = json!({"line":"line-through","color":"#f00"});
+        assert_eq!(over(low.clone(), through.clone()), through);
+        assert_eq!(over(low, line.clone()), line);
         assert_eq!(
             over(Value::Null, json!({"color":"#f00"})),
             json!({"color":"#f00"})

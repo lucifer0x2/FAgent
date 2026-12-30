@@ -15,8 +15,9 @@ keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
   `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`,
   `responsive`.
 
-`stroke`, `layout` and `textDecoration` merge key by key (a `layout` patch's `breakpoints` replace
-the master's whole list) and `states` merges per state; every other key replaces
+`stroke` and `layout` merge key by key (a `layout` patch's `breakpoints` replace
+the master's whole list), and so does a `textDecoration` without a `line`: one with a `line` is a look of its
+own. `states` merges per state; every other key replaces
 the master value. So `{"inner":{"width":164,"layout":{"justify":"center"}}}`
 keeps the inner row's padding and gap, and an instance's own `layout:{"padding":8}`
 moves the master's children. A patch changes the base rule only: at a width where a
