@@ -174,7 +174,7 @@ stdio bridge `fagent mcp`, project-scoped installs.
 
 | AC | |
 | --- | --- |
-| 1 | Pass: `src/agents/tests.rs`, `src/core/agents_tests.rs`, `src/ui/settings_page/agents_tests.rs`, `tests/agents.rs`, with stand-ins for shell, `claude`, `codex` and `npm`. |
+| 1 | Pass: `src/agents/tests.rs`, `src/agents/terminal_tests.rs` (a real zsh in a real terminal), `src/core/agents_tests.rs`, `src/ui/settings_page/agents_tests.rs`, `tests/agents.rs`, with stand-ins for shell, `claude`, `codex` and `npm`. |
 | 2 | Pass with Claude Code 2.1.355 and Codex 0.179.0: `tests/real_agents.rs` (ignored). On macOS a sandbox keeps both programs from the user's folders and keychains. |
 | 3 | Not checked: it needs a logged-in session of each. Shown instead: a plain MCP client works at the installed address, `claude mcp list` says "Connected", and `codex mcp list` has the entry. |
 | 4 | Pass: `tools/list` of `fagent-server` is byte-identical to the one before the phase; `tests/selection_tool.rs`, and `crates/desktop/tests/selection.rs` for the changes of selection and tab. |
@@ -188,7 +188,9 @@ What differs from the plan above:
 - An old entry goes back with `claude mcp add-json … -`, which reads standard input: its headers would be
   visible to other programs on a command line. Keys that Claude Code does not know are dropped by it, and the row names them.
 - "Other folder…" can be used more than once. "Check again" and, without a command, "Choose program…" were added.
-- A public viewer in External mode has no `/mcp`: nothing can be installed there.
+- A public viewer in External mode has no `/mcp`: nothing can be installed there, nor before the app is
+  connected to the server and knows.
+- A copied command for `~/.claude.json` begins with `env -u CLAUDE_CONFIG_DIR`: the terminal may have it set.
 - More files: `src/agents/{work,state}.rs`, `src/core/agents.rs`, `src/ui/settings_page/agents/offer.rs`,
   `src/selected.rs`, and `crates/server/src/selection.rs`.
 
