@@ -107,7 +107,9 @@ sliders behind it (`fagent_layout::image_key`), the frame's summary lists them u
 them once, before anything else is done with the pixels: exports, covers and boards have the same bytes. An image
 whose value no frame has any more is dropped, in WASM and on the GPU. All ways that an asset is shown in but the first are copies
 of it, and there is room for 64 Mpx of those: past that the largest have fewer pixels each (`copy_side`), in an export counted
-over the scene and on a board over all its frames. The formulas are in
+over the scene and on a board over all its frames. There frames come one after the other: what each copy may have goes in steps
+(`Room::fit_copies`), and copies that came before are made smaller at each (`Model::crowded`), in WASM from their pixels and on
+the desktop from the file, which it asks for again. The formulas are in
 `crates/layout/src/model/adjust.rs`; the preview has them again (`web/src/preview/adjust.ts`), and `fixtures/adjust.json`
 holds both to the same numbers.
 

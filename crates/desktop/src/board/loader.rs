@@ -84,6 +84,8 @@ pub struct Loader {
     images: Vec<(String, Image)>,
     /// Images the model has, by asset ID.
     held: HashMap<String, Image>,
+    /// Textures that others of the same images took the place of.
+    replaced: Vec<TextureId>,
     copies: Vec<(String, Image)>,
     /// Images the model has or is about to get, asked for again because of their pixels alone. One
     /// whose pixels did not come stays here for the next time.
@@ -131,14 +133,15 @@ impl Loader {
     /// Every image the model has is gone: [`Loader::begin`] asks for them again.
     pub fn forget_images(&mut self, model: &mut Model) {
         self.images.clear();
-        self.held.clear();
         self.copies.clear();
-        let repeated = std::mem::take(&mut self.repeated);
+        self.repeated.clear();
+        self.replaced.clear();
+        let held = std::mem::take(&mut self.held);
         model.paint.clear_images();
         let gone = |resource: &Resource, state: &State| match state {
             State::Ready => resource.kind == ResourceKind::Image,
-            // Only its pixels did.
-            State::Failed => repeated.contains(resource),
+            // It was there, and failed when it was asked for again.
+            State::Failed => held.contains_key(&resource.id),
             State::Requested => false,
         };
         self.resources
@@ -146,31 +149,33 @@ impl Loader {
     }
 
     /// Takes the images from the model that no frame on the board has and `is_used` denies.
-    /// Their textures can be freed.
+    /// Their textures can be freed, and those of images that were brought again.
     pub fn release(&mut self, model: &mut Model, is_used: impl Fn(&str) -> bool) -> Vec<TextureId> {
         // A frame that cannot be computed shows an older revision.
         let is_drawn = |id: &str| model.placed().any(|frame| names(&frame.summary.assets, id));
         let unused = |id: &&String| !is_used(id) && !is_drawn(id);
         let unused: Vec<String> = self.held.keys().filter(unused).cloned().collect();
+        let mut free = std::mem::take(&mut self.replaced);
         if unused.is_empty() {
-            return Vec::new();
+            return free;
         }
         self.resources.retain(|resource, _| {
             resource.kind != ResourceKind::Image || !unused.contains(&resource.id)
         });
         self.repeated.retain(|image| !unused.contains(&image.id));
         let released = unused.iter().filter_map(|id| self.held.remove(id));
-        let released = released.filter_map(|image| texture(&image)).collect();
+        free.extend(released.filter_map(|image| texture(&image)));
         for id in &unused {
             model.paint.remove_image(id);
         }
-        released
+        free
     }
 
     /// The textures of the images it brought, when neither it nor the model is used any more.
     pub fn into_images(self) -> Vec<TextureId> {
         let new = self.images.iter().map(|(_, image)| image);
-        new.chain(self.held.values()).filter_map(texture).collect()
+        let images = new.chain(self.held.values()).filter_map(texture);
+        images.chain(self.replaced.iter().copied()).collect()
     }
 
     /// Work that `run` can do now or soon (not only waiting for resources).
@@ -371,6 +376,18 @@ impl Loader {
         }
     }
 
+    /// Asks again for images that others have come to share their room with: the host makes them smaller. They
+    /// are shown as they are until then.
+    fn shrink(&mut self, model: &Model) {
+        let crowded = model.crowded();
+        for (resource, state) in &mut self.resources {
+            if *state == State::Ready && crowded.contains(&resource.id) {
+                *state = State::Requested;
+                self.requests.push(resource.clone());
+            }
+        }
+    }
+
     /// The resources among `wanted` that are still on their way; new ones are requested.
     fn need(&mut self, wanted: Vec<(ResourceKind, String, String)>) -> Vec<Resource> {
         let mut needs = Vec::new();
@@ -397,10 +414,15 @@ impl Loader {
             let mut placed = model.placed();
             placed.any(|frame| names(&frame.summary.assets, id))
         };
+        let came = !self.images.is_empty();
         for (id, image) in self.images.drain(..) {
             pass.images += usize::from(is_late(model, &id));
             model.add_image(&id, same(&image));
-            self.held.insert(id, image);
+            let last = self.held.insert(id, image);
+            self.replaced.extend(last.as_ref().and_then(texture));
+        }
+        if came {
+            self.shrink(model);
         }
         for (id, copy) in self.copies.drain(..) {
             pass.images += usize::from(is_late(model, &id));

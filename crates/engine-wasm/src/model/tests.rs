@@ -481,6 +481,76 @@ fn adjusted_images_share_what_there_is_for_copies() {
         let image = pixmap_source(vec![0; 4], 1, 1).unwrap();
         model.add_image(&asset.id, image.stretched(width, height));
     }
-    assert!((60e6..=64e6).contains(&pixels), "{pixels}");
+    assert!((32e6..=64e6).contains(&pixels), "{pixels}");
     assert_eq!(model.longest_side("elsewhere", 4000, 3000), 4000);
+}
+
+/// A board gets its frames one after the other: those that came first make room for the later ones, not each time
+/// one comes, and whatever comes first.
+#[test]
+fn adjusted_images_make_room_for_those_that_come_later() {
+    use fagent_paint_vello::pixmap_source;
+    let mut snapshot = snapshot(1, "Hello");
+    snapshot["assets"] = json!([{"id":"photo","contentHash":"abc","mediaType":"image/png",
+        "byteSize":1,"relativeKey":"k","status":"ready"}]);
+    const COUNT: usize = 41;
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["parentId"].is_null());
+    let page = nodes[0]["id"].clone();
+    for k in 0..COUNT {
+        let frame = format!("f{k}");
+        nodes.push(
+            json!({"id":frame,"parentId":page,"sortKey":k,"kind":"frame",
+            "props":{"width":200,"height":100}}),
+        );
+        // The keys of the later ones come before those of the first.
+        let adjust = json!({"tint": 0.9 - k as f64 / 64.0});
+        nodes.push(
+            json!({"id":format!("i{k}"),"parentId":frame,"sortKey":1,"kind":"image",
+            "props":{"width":50,"height":50,"assetId":"photo","adjust":adjust}}),
+        );
+    }
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    model.set_layout(
+        (0..COUNT)
+            .map(|k| place(&format!("f{k}"), 300.0 * k as f64))
+            .collect(),
+    );
+    let size = (4000, 3000);
+    let mut sides = std::collections::HashMap::new();
+    let mut again = 0;
+    for k in 0..COUNT {
+        let frame = format!("f{k}");
+        let summary = model.compute(1, &frame, 200.0, 100.0, "d").unwrap();
+        let id = summary.assets[0].id.clone();
+        let mut bring = |model: &mut Model, id: String| {
+            let side = model.longest_side(&id, size.0, size.1);
+            model.add_image(
+                &id,
+                pixmap_source(vec![0; 4], 1, 1)
+                    .unwrap()
+                    .stretched(size.0, size.1),
+            );
+            sides.insert(id, side);
+        };
+        bring(&mut model, id);
+        for id in model.crowded() {
+            bring(&mut model, id);
+            again += 1;
+        }
+        assert!(model.crowded().is_empty(), "each is brought again once");
+        model.commit(&frame);
+        // The first way is no copy.
+        let pixels: f64 = sides
+            .values()
+            .map(|side| f64::from(*side).powi(2) * 0.75)
+            .sum();
+        assert!(pixels <= 64e6 + 12e6, "{k}: {pixels}");
+    }
+    assert_eq!(sides.len(), COUNT);
+    // Of a slow board with one more frame each time all would be brought again 820 times.
+    assert!(again < 3 * COUNT, "{again}");
+    let smallest = sides.values().min().unwrap();
+    assert!(*smallest > 1000, "{smallest}");
 }

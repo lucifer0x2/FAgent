@@ -374,17 +374,8 @@ impl Engine {
             size,
         };
         adjust(id, &mut image.rgba);
-        if let Some(surface) = &mut self.surface {
-            let uploaded = surface
-                .upload(&image.rgba, width, height)
-                .map_err(|e| JsError::new(&e))?;
-            // One of another content under the same name.
-            if let Some(old) = self.model.paint.remove_image(id) {
-                surface.free(&old);
-            }
-            self.model.add_image(id, image.sized(uploaded));
-        }
-        self.images.insert(id.to_owned(), image);
+        self.put_image(id, image)?;
+        self.shrink_images()?;
         self.copy_images();
         Ok(())
     }
@@ -498,6 +489,36 @@ impl Engine {
 }
 
 impl Engine {
+    fn put_image(&mut self, id: &str, image: RawImage) -> Result<(), JsError> {
+        if let Some(surface) = &mut self.surface {
+            let uploaded = surface
+                .upload(&image.rgba, image.width, image.height)
+                .map_err(|e| JsError::new(&e))?;
+            // One of another content or size under the same name.
+            if let Some(old) = self.model.paint.remove_image(id) {
+                surface.free(&old);
+            }
+            self.model.add_image(id, image.sized(uploaded));
+        }
+        self.images.insert(id.to_owned(), image);
+        Ok(())
+    }
+
+    /// Averages down the adjusted images that others have come to share their room with.
+    fn shrink_images(&mut self) -> Result<(), JsError> {
+        for id in self.model.crowded() {
+            let Some(mut image) = self.images.remove(&id) else {
+                continue;
+            };
+            let most = self.model.longest_side(&id, image.size.0, image.size.1);
+            if let Some(smaller) = shrunk(&image.rgba, image.width, image.height, most) {
+                (image.rgba, image.width, image.height) = smaller;
+            }
+            self.put_image(&id, image)?;
+        }
+        Ok(())
+    }
+
     /// Forgets adjusted images that no frame draws any more: every new value of a slider is another one.
     fn release_images(&mut self) {
         let is_adjusted = |id: &&String| image_of(id).1.is_some();

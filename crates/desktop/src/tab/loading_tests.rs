@@ -647,3 +647,48 @@ fn an_image_that_was_let_go_while_its_pixels_were_fetched_is_brought_whole() {
     load(&mut tab);
     assert!(has_pixels(&tab));
 }
+
+/// One more frame with each revision, each with the photo in another look. The first ones make room.
+#[test]
+fn looks_of_a_photo_that_come_one_by_one_have_room_together() {
+    let album = |count: usize| {
+        let mut nodes = vec![node("home", None, "page", json!({}))];
+        for k in 0..count {
+            let (frame, image) = (format!("f{k}"), format!("i{k}"));
+            let look = json!({"width":100,"height":80});
+            nodes.push(node(&frame, Some("home"), "frame", look));
+            let look = json!({"assetId":"photo","width":100,"height":80,
+                "adjust":{"tint":k as f64 / 16.0}});
+            nodes.push(node(&image, Some(&frame), "image", look));
+        }
+        json!(nodes)
+    };
+    const COUNT: usize = 12;
+    let mut tab = fixture::tab(album(1));
+    // The textures there are, with their pixels.
+    let mut textures = std::collections::HashMap::new();
+    let mut brought = 0;
+    for count in 1..=COUNT {
+        fixture::receive(&mut tab, count as u64 + 1, album(count));
+        loop {
+            let requests = asked(&mut tab);
+            if requests.is_empty() {
+                break;
+            }
+            for photo in requests {
+                let side = tab.longest_side(&photo, 4000, 3000);
+                brought += 1;
+                textures.insert(ImageId(brought), f64::from(side).powi(2) * 0.75);
+                tab.image(photo, texture(brought));
+            }
+        }
+        load(&mut tab);
+        for texture in tab.take_released() {
+            assert!(textures.remove(&texture).is_some());
+        }
+        assert_eq!((shown(&tab), textures.len()), (count, count));
+        let pixels: f64 = textures.values().sum();
+        assert!(pixels <= 64e6 + 12e6, "{count}: {pixels}");
+    }
+    assert!(brought < 3 * COUNT as u64, "{brought}");
+}

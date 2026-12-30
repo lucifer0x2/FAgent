@@ -382,13 +382,13 @@ impl Tab {
         self.loader.has_image(image)
     }
 
-    /// Whether effects need the pixels of `image`.
+    /// Whether effects need the pixels of `image`. One that is brought again loses those it had.
     pub fn wants_copy(&self, image: &Resource) -> bool {
-        self.model.copies_wanted().any(|id| id == image.id)
+        self.model.copies_image(&image.id)
     }
 
     /// The longest side that `image` of `width` × `height` px may have on the GPU.
-    pub fn longest_side(&self, image: &Resource, width: u32, height: u32) -> u32 {
+    pub fn longest_side(&mut self, image: &Resource, width: u32, height: u32) -> u32 {
         self.model.longest_side(&image.id, width, height)
     }
 

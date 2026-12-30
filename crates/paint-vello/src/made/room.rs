@@ -59,8 +59,8 @@ pub(crate) fn share(mut wants: Vec<f64>, all: f64) -> f64 {
     f64::INFINITY
 }
 
-/// Pixels that a picture on a board may have. The scenes in view share what one alone may have, so many of them,
-/// which are then small, have coarser pictures. It goes in steps, down when it has to and up only when there would
+/// Pixels that a picture on a board may have, or a copy of an image. The scenes in view share what one alone may
+/// have, so many of them, which are then small, have coarser pictures. It goes in steps, down when it has to and up only when there would
 /// be room for twice as many: scenes that come into view and go do not have those of all others made anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room(f64);
@@ -77,7 +77,12 @@ impl Room {
         self.fit_in(wants, ALL);
     }
 
-    fn fit_in(&mut self, wants: Vec<f64>, all: f64) {
+    /// Pixels that each may have.
+    pub(crate) fn most(self) -> f64 {
+        self.0
+    }
+
+    pub(crate) fn fit_in(&mut self, wants: Vec<f64>, all: f64) {
         let step = |most: f64| match most.is_finite() {
             true => most.log2().floor().exp2(),
             false => most,
@@ -103,7 +108,7 @@ impl Prepared {
     /// Pixels that each picture may have, on its board as well.
     pub(super) fn most(&self, nodes: &[SceneNode]) -> f64 {
         let (_, most) = self.wants(nodes);
-        most.min(self.effects.made.with(|made| made.room.0))
+        most.min(self.effects.made.with(|made| made.room.most()))
     }
 
     /// Pixels of each picture if it were the only one, and [`Prepared::most`] without a board.

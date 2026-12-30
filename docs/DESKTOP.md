@@ -271,7 +271,8 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   content digest is unchanged. New frames and their images enter the model together, at most every
   100 ms while more are on their way, and the board is drawn whole when they do. In between the
   model is exactly what the board shows, so a pan can add strips to it. A reload, or a connection
-  that comes back, asks again for images that failed, without computing anything. Images that the
+  that comes back, asks again for images that failed, without computing anything. Adjusted ones are fetched again when others need
+some of their room, and shown as they are until then. Images that the
   latest revision uses on no page are freed on the GPU; those of pages that were left stay, but for adjusted
   ones, which go with the last frame on the board that has them. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of

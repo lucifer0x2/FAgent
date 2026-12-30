@@ -4,7 +4,7 @@
 //!
 //! [`image_key`]: fagent_layout::image_key
 #[cfg(feature = "cpu")]
-use crate::made::{longest_side, share};
+use crate::made::{longest_side, share, Room};
 use fagent_layout::{image_of, SceneNode, ADJUST_STEPS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,11 +31,31 @@ pub fn copy_side(
     (width, height): (u32, u32),
     assets: impl Iterator<Item = ((u32, u32), usize)>,
 ) -> u32 {
+    longest_side(width, height, share(wants(assets), COPIES))
+}
+
+/// Pixels of every copy of `assets`.
+#[cfg(feature = "cpu")]
+fn wants(assets: impl Iterator<Item = ((u32, u32), usize)>) -> Vec<f64> {
     let wants = assets.flat_map(|((width, height), ways)| {
         let pixels = f64::from(width) * f64::from(height);
         std::iter::repeat_n(pixels, ways.saturating_sub(1))
     });
-    longest_side(width, height, share(wants.collect(), COPIES))
+    wants.collect()
+}
+
+/// On a board images come one after the other, and what each copy may have goes in steps.
+#[cfg(feature = "cpu")]
+impl Room {
+    /// Makes room for the copies of `assets`, as [`copy_side`] counts them.
+    pub fn fit_copies(&mut self, assets: impl Iterator<Item = ((u32, u32), usize)>) {
+        self.fit_in(wants(assets), COPIES);
+    }
+
+    /// The longest side that a copy of an asset of `width` × `height` px may have.
+    pub fn side(self, (width, height): (u32, u32)) -> u32 {
+        longest_side(width, height, self.most())
+    }
 }
 
 /// The asset whose pixels an image is made of, by its [`fagent_layout::image_key`].

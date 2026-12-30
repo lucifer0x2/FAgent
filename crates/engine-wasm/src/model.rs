@@ -9,7 +9,7 @@
 use crate::frame::{Frame, NodeBounds, Placement, Summary};
 use crate::record::{self, Expected};
 use accepted::Accepted;
-use fagent_paint_vello::{asset_of, copy_side, Image, Resources, Room};
+use fagent_paint_vello::{asset_of, Image, Resources, Room};
 use fagent_scene_wasm::{check_viewport, SceneEngine, SceneOptions, Snapshot, StorageError};
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,6 +35,26 @@ pub struct Model {
     layout: Vec<Placement>,
     /// For the pictures of all frames in view ([`crate::make_pictures`]).
     pub(crate) room: Room,
+    /// For copies of images ([`Model::longest_side`]).
+    copies: Room,
+    /// Width and height of images, and the longest side that they were given.
+    sides: HashMap<String, ((u32, u32), u32)>,
+}
+
+/// The images that `frames` draw, by asset.
+fn ways<'a>(frames: impl Iterator<Item = &'a Frame>) -> HashMap<&'a str, BTreeSet<&'a str>> {
+    let mut ways = HashMap::<_, BTreeSet<_>>::new();
+    for image in frames.flat_map(|frame| &frame.summary.assets) {
+        let of = ways.entry(asset_of(&image.id)).or_default();
+        of.insert(&*image.id);
+    }
+    ways
+}
+
+/// Whether `id` is not the first of the `ways` that its asset is shown in.
+fn is_copy(ways: &HashMap<&str, BTreeSet<&str>>, id: &str) -> bool {
+    let ways = ways.get(asset_of(id));
+    ways.is_some_and(|ways| ways.contains(id) && ways.first() != Some(&id))
 }
 
 impl Model {
@@ -380,6 +400,12 @@ impl Model {
         })
     }
 
+    /// Whether the effects of a frame, shown or not yet, need the pixels of image `id` on the CPU.
+    pub fn copies_image(&self, id: &str) -> bool {
+        let mut frames = self.staged.values().chain(self.frames.values());
+        frames.any(|frame| frame.copied_images().iter().any(|image| image == id))
+    }
+
     /// The images whose pixels the effects of a frame, shown or not yet, need on the CPU
     /// ([`Resources::add_copy`]) and do not have.
     pub fn copies_wanted(&self) -> impl Iterator<Item = &str> {
@@ -388,27 +414,36 @@ impl Model {
         images.filter(|id| !self.paint.has_copy(id))
     }
 
-    /// The longest side that image `id` of `width` × `height` px may have on this board ([`copy_side`]).
-    pub fn longest_side(&self, id: &str, width: u32, height: u32) -> u32 {
-        let mut ways = HashMap::<&str, BTreeSet<&str>>::new();
-        for frame in self.staged.values().chain(self.frames.values()) {
-            for image in &frame.summary.assets {
-                ways.entry(asset_of(&image.id))
-                    .or_default()
-                    .insert(&image.id);
-            }
-        }
+    /// The longest side that image `id` of `width` × `height` px may have on this board. All ways but one that an
+    /// asset is shown in are copies, which share what there is for them.
+    pub fn longest_side(&mut self, id: &str, width: u32, height: u32) -> u32 {
+        let ways = ways(self.staged.values().chain(self.frames.values()));
         let own = asset_of(id);
-        if ways.get(own).is_none_or(|ways| ways.first() == Some(&id)) {
-            return width.max(height);
-        }
         let assets = ways.iter().filter_map(|(asset, ways)| {
             // One that is still loading counts when it is there.
             let mut there = ways.iter().filter_map(|id| self.paint.image_size(id));
             let size = (*asset == own).then_some((width, height));
             Some((size.or_else(|| there.next())?, ways.len()))
         });
-        copy_side((width, height), assets)
+        self.copies.fit_copies(assets);
+        let side = match is_copy(&ways, id) {
+            true => self.copies.side((width, height)),
+            false => width.max(height),
+        };
+        self.sides
+            .retain(|id, _| ways.get(asset_of(id)).is_some_and(|w| w.contains(&**id)));
+        self.sides.insert(id.to_owned(), ((width, height), side));
+        side
+    }
+
+    /// The images that have more pixels than there is room for since others came. They are to be brought again,
+    /// as large as [`Model::longest_side`] then says, and are shown as they are until then.
+    pub fn crowded(&self) -> Vec<String> {
+        let ways = ways(self.staged.values().chain(self.frames.values()));
+        let sides = self.sides.iter();
+        let large = sides.filter(|(_, (size, side))| self.copies.side(*size) < *side);
+        let large = large.filter(|(id, _)| is_copy(&ways, id));
+        large.map(|(id, _)| id.clone()).collect()
     }
 
     /// Whether a frame, shown or not yet, draws image `id`.
