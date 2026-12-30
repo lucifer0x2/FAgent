@@ -59,12 +59,7 @@ pub(crate) fn build(
         crate::vector::style(&mut style, p, parent);
     }
     if let Some(layout) = layout {
-        // An inside stroke takes space in a stack like a CSS border; free children keep x/y.
-        let insets = match (&p.stroke, mode) {
-            (Some(stroke), "row" | "column") => stroke.inside_insets(),
-            _ => [0.0; 4],
-        };
-        stack::apply(&mut style, layout, insets);
+        stack::apply(&mut style, layout, p.insets(mode));
     }
     // A hidden node takes no layout space (CSS `display:none`); the scene root keeps its
     // viewport box. Taffy lays the subtree out as zero boxes and never measures its text.

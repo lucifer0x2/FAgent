@@ -2,8 +2,10 @@
 //! the process, and what lets a frame's resolved nodes go once it is computed.
 use super::{Accepted, Design};
 use crate::model::{Model, Result, THEME};
+use fagent_layout::{Props, Stack};
 use fagent_scene_wasm::read_scope::{ReadView, ScopedSnapshot};
 use fagent_scene_wasm::{frame_keys_with, FrameKeyRequest, Snapshot};
+use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -83,6 +85,25 @@ impl Model {
         let mut digests = accepted.digests.borrow_mut();
         digests.insert(frame_id.to_owned(), (size, digest.clone()));
         Ok(digest)
+    }
+
+    /// The rule that the shown frame `frame_id` was computed with where node `id`, a virtual one
+    /// too, lays out its children: tokens, breakpoints and what instances change are in it, and
+    /// `responsive` has no say in it. `None` when they have places of their own, and as long as
+    /// the frame shows an earlier revision than the accepted one.
+    ///
+    /// Resolves the node with what is in it, so a caller asks once for each revision.
+    pub fn stack(&self, frame_id: &str, id: &str) -> Option<Stack> {
+        let frame = self.frames.get(frame_id)?;
+        let accepted = self.accepted(frame.revision).ok()?;
+        let resolved = accepted.scoped().resolve_frame(id, THEME).ok()?;
+        let node = resolved.node(id)?;
+        if matches!(node.kind.as_str(), "text" | "vector") {
+            return None;
+        }
+        let rule = json!({"layout":node.props["layout"],"stroke":node.props["stroke"]});
+        let props: Props = serde_json::from_value(rule).ok()?;
+        props.stack(frame.source.request[0])
     }
 
     /// Lets go of a frame's resolved nodes, which only its digest, fonts and compute read. They

@@ -377,6 +377,7 @@ mod lod;
 mod lod_bands;
 mod records;
 mod shared;
+mod stack;
 mod turns;
 
 #[test]

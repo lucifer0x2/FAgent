@@ -229,12 +229,17 @@ impl Frame {
         self.spaces.quad(i, &self.scene.nodes[i])
     }
 
-    /// Topmost node containing frame-local (`x`, `y`) whose clipping ancestors also
-    /// contain it, skipping hidden nodes; the same rule as `web/src/canvasHitTest.ts`
-    /// (edges inclusive), which knows no turns, as its painter does. Copies of a repeated node are not hit.
+    /// Topmost node at frame-local (`x`, `y`), the first of [`Frame::hits`].
     pub fn hit_test(&self, x: f64, y: f64) -> Option<&str> {
+        self.hits(x, y).next()
+    }
+
+    /// The nodes containing frame-local (`x`, `y`) whose clipping ancestors also contain it, from
+    /// the topmost down, without hidden ones; the same rule as `web/src/canvasHitTest.ts`
+    /// (edges inclusive), which knows no turns, as its painter does. Copies of a repeated node are not hit.
+    pub fn hits(&self, x: f64, y: f64) -> impl Iterator<Item = &str> {
         let nodes = &self.scene.nodes;
-        let inside = |i: usize| {
+        let inside = move |i: usize| {
             let b = &nodes[i].bounds;
             let (x, y) = self.spaces.back(i, (x, y));
             let (x0, y0) = (f64::from(b.x), f64::from(b.y));
@@ -242,8 +247,13 @@ impl Frame {
         };
         let limit = nodes.len();
         let above = |n: &SceneNode| self.index.get(n.parent_id.as_deref()?).copied();
-        (nodes.iter().enumerate().rev())
-            .find(|(i, n)| {
+        // A board has many frames, and a point is in one or two of them.
+        let near = match self.reaches(x, y) {
+            true => &nodes[..],
+            false => &[],
+        };
+        (near.iter().enumerate().rev())
+            .filter(move |(i, n)| {
                 // Hidden nodes carry `hidden` down their subtree and are never hit.
                 if n.hidden || !inside(*i) {
                     return false;
@@ -263,6 +273,18 @@ impl Frame {
                 true
             })
             .map(|(_, n)| n.id.as_str())
+    }
+
+    /// Whether anything can be hit there. With a pixel to spare: the area is rounded.
+    fn reaches(&self, x: f64, y: f64) -> bool {
+        let inside = |at: f64, from: f32, side: f32| {
+            let from = f64::from(from);
+            at >= from - 1.0 && at <= from + f64::from(side) + 1.0
+        };
+        let area = self.summary.hit_area;
+        area.is_some_and(|[left, top, width, height]| {
+            inside(x, left, width) && inside(y, top, height)
+        })
     }
 
     pub fn bounds(&self, ids: &[String]) -> Vec<NodeBounds> {
