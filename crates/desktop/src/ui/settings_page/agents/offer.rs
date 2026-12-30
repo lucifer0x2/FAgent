@@ -1,6 +1,6 @@
 //! What the "Agents" card says of a config folder, and what its buttons offer. No drawing.
 use crate::{
-    agents::{Address, Agent, Agents, Press, Reach, Row, Step},
+    agents::{Address, Agent, Agents, Entry, Press, Reach, Row, Step},
     ui::{theme, widgets::Look},
 };
 use egui::Color32;
@@ -104,6 +104,7 @@ pub fn buttons(offer: Offer, look: &View<'_>, row: &Row) -> Vec<Spec> {
         is_enabled: look.reach.address().is_some() && !look.is_moving,
         ..press(label, id, Look::Soft, Press::Install(place()))
     };
+    let is_here = |entry: &Entry| look.reach.address().is_some_and(|here| entry.is_at(here));
     match offer {
         Offer::Nothing => Vec::new(),
         Offer::Copy => {
@@ -128,7 +129,7 @@ pub fn buttons(offer: Offer, look: &View<'_>, row: &Row) -> Vec<Spec> {
         Offer::Update => {
             let label = match &row.entry {
                 _ if is_off => "Turn on MCP and update",
-                Ok(Some(entry)) if entry.is_off => "Turn on",
+                Ok(Some(entry)) if entry.is_off && is_here(entry) => "Turn on",
                 _ => "Update",
             };
             vec![

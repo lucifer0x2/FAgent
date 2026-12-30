@@ -91,8 +91,11 @@ impl Window {
 
 #[test]
 fn every_state_says_what_it_is_and_offers_what_helps() {
-    let mut off = Entry::new(Some(HERE), None);
-    off.is_off = true;
+    let turned_off = |url| {
+        let mut entry = Entry::new(Some(url), None);
+        entry.is_off = true;
+        Ok(Some(entry))
+    };
     let cases = [
         (entry(HERE), "Installed", vec!["Remove: Codex"]),
         (Ok(None), "Not installed", vec!["Install: Codex"]),
@@ -102,9 +105,15 @@ fn every_state_says_what_it_is_and_offers_what_helps() {
             vec!["Update: Codex", "Remove: Codex"],
         ),
         (
-            Ok(Some(off)),
+            turned_off(HERE),
             "Turned off",
             vec!["Turn on: Codex", "Remove: Codex"],
+        ),
+        // It would not turn on what is there.
+        (
+            turned_off(OTHER),
+            "Turned off",
+            vec!["Update: Codex", "Remove: Codex"],
         ),
         (Err("It is not valid".into()), "Config not readable", vec![]),
     ];

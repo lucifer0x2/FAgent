@@ -72,7 +72,7 @@ MCP server `fagent`. It has a row for each config folder with the state, the add
 | Not installed | no `fagent` entry | Install |
 | Installed | the entry has the address of this app (`localhost` is `127.0.0.1`, a last `/` does not count) | Remove |
 | Another address | it has another one, or starts a program; shown without password and query | Update, Remove |
-| Turned off | Codex, `enabled = false` | Turn on, Remove |
+| Turned off | Codex, `enabled = false` | Turn on, or Update if the address is another one; Remove |
 | No command found | `claude` or `codex` is missing | Copy command (Claude Code) or Copy config text (Codex), Choose program… |
 | Config not readable | the file, and why, with the line; never its text | none: it is left alone |
 
