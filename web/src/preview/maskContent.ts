@@ -25,6 +25,8 @@ export interface MaskSource {
   resources: Resources;
   servers: Map<string, FillServer[]>;
   dressed: Dressed;
+  /** What shapes are cut from (`shapeAreas`). */
+  areas: Map<string, Bounds>;
   image: FindImage;
 }
 
@@ -138,7 +140,9 @@ function drawn(
     appendText(content, node, source.resources, dress);
   } else if (node.vector) {
     const { extraFills, casts } = source.dressed;
-    const looks = { extra: extraFills.get(node.id), casts: casts.get(node.id) };
+    const looks = {
+      extra: extraFills.get(node.id), casts: casts.get(node.id), area: source.areas.get(node.id),
+    };
     appendVector(content, node, own, source.image, looks);
   } else {
     shadows(node, content, clip);

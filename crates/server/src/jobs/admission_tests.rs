@@ -1,5 +1,8 @@
 use super::*;
-use crate::{jobs::SceneRequest, state::Config};
+use crate::{
+    jobs::{retain::RECORD_CAP, SceneRequest},
+    state::Config,
+};
 use fagent_storage::Snapshot;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -162,6 +165,45 @@ async fn an_asked_for_prerender_needs_a_place_among_the_requested_renders() {
     let table = jobs.table.lock().await;
     assert!(!table.queue.is_background(id));
     assert!(table.entries.back().unwrap().requested);
+}
+
+/// The HTML preview asks for a frame at rest and in each state, and then for more by the IDs of those jobs.
+#[tokio::test]
+async fn a_record_that_is_asked_for_again_goes_after_all_others() {
+    let (jobs, snapshot) = fixture();
+    let ask = |width: f64| {
+        let shared = SharedSnapshot::past(snapshot.clone());
+        let request = requests(width).remove(0);
+        let jobs = &jobs;
+        async move {
+            let job = jobs.enqueue_shared(shared, request).await.unwrap();
+            // It is drawn at once.
+            let mut table = jobs.table.lock().await;
+            table.queue.pop();
+            for entry in &mut table.entries {
+                entry.value["status"] = json!("ready");
+            }
+            job["jobId"].as_str().unwrap().to_owned()
+        }
+    };
+    let mut ids = Vec::new();
+    for k in 0..RECORD_CAP {
+        ids.push(ask(200.0 + k as f64).await);
+    }
+    assert_eq!(ask(200.0).await, ids[0], "it is there already");
+    for state in [900.0, 901.0] {
+        ask(state).await;
+    }
+    assert!(jobs.get(&ids[0]).await.is_ok());
+    let gone = jobs.get(&ids[1]).await.unwrap_err();
+    assert_eq!(gone.0.code, "JOB_NOT_FOUND");
+    // A prerender of what is there is nobody's request.
+    let request = requests(203.0).remove(0);
+    let shared = SharedSnapshot::past(snapshot.clone());
+    let job = jobs.prerender_shared(&shared, request).await.unwrap();
+    assert_eq!(job["jobId"], *ids[3]);
+    let table = jobs.table.lock().await;
+    assert_eq!(table.entries[0].value["jobId"], *ids[3]);
 }
 
 /// The viewer accepts a job only for its requested revision. Job keys hash the layout input,

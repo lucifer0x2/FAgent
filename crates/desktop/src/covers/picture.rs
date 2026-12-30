@@ -14,7 +14,7 @@ use fagent_paint_vello::{
         kurbo::{Affine, Rect, RoundedRect, Shape, Stroke, Vec2},
         peniko::{Color, ImageAlphaType},
     },
-    CpuShelf, PaintScene, Prepared, Resources,
+    Corners, CpuShelf, PaintScene, Prepared, Resources,
 };
 use fagent_storage::StorageError;
 use serde::{de::IgnoredAny, Deserialize};
@@ -300,9 +300,14 @@ impl Canvas {
         // The frame's own corners, when they are rounder.
         let root = scene.nodes.iter().find(|node| node.parent_id.is_none());
         let own = root.map_or(0.0, |node| f64::from(node.radius.each()[0]));
+        let smoothing = root.map_or(0.0, |node| node.corner_smoothing.into());
         let radius = (own * place.scale).max(RADIUS);
         let points = Affine::scale(f64::from(SCALE));
-        let shape = RoundedRect::from_rect(place.at, radius).to_path(0.05);
+        let corners = Corners::new(place.at.size(), [radius; 4], smoothing);
+        let shape = match corners.is_smooth() {
+            true => corners.path(place.at),
+            false => RoundedRect::from_rect(place.at, radius).to_path(0.05),
+        };
         let context = &mut self.context;
         context.set_transform(points);
         context.set_paint(SHADOW);

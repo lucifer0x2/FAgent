@@ -341,7 +341,9 @@ See `docs/URL-NAVIGATION.md` for verification and the navigation contract.
 Default renderer since 2026-11-17 (built in Task 30, P1 of [VELLO-GPU-RENDERER-RESEARCH.md](VELLO-GPU-RENDERER-RESEARCH.md)).
 Canvas2D/Konva remains selectable and is the fallback; this path never removes it. Dashed strokes
 (`stroke.dash`) are drawn only by the engine: Canvas2D (and so `?scene=server`) draws them solid and
-the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reaches the scene as
+the HTML preview uses CSS `border-style: dashed` for one pair of lengths, and a path for
+longer patterns, caps and offsets, which Canvas2D reports as `CANVAS_NOT_DRAWN` (Task 65), like
+round corners in place of smoothed ones. A stroke list (Task 55) reaches the scene as
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials, noise, patterns, meshes) come as `extraFills` over a
@@ -365,7 +367,8 @@ by the Canvas2D fallback`. Like the notice of a renderer fallback, it shows in t
 when the bar is switched off (`web/src/app/viewerNotice.ts`): beside the fallback's notice when
 both apply, and in front of missing resources and other diagnostics when the bar is on. The note
 that a Chromium server adds about its own PNG (`VECTOR_NOT_DRAWN node=…`, and `CANVAS_NOT_DRAWN`) is not repeated here or
-in the preview.
+in the preview. Of what other nodes lack the viewer itself says, when the bar is on,
+`CANVAS_NOT_DRAWN: nodes are without fill (2), cornerSmoothing (1) in the Canvas2D fallback`.
 
 **Selecting it.** With no choice the viewer starts the engine at WebGPU (`?renderer=vello` is the
 same). `?renderer=canvas2d` (or `localStorage["fagent.renderer"] = "canvas2d"`) keeps Canvas2D,
@@ -649,7 +652,8 @@ band's scale); `vello_cpu` export and parity captures never set it and stay byte
 **Clip elision: on at every scale while LOD is on** (`View::options()`, user decision
 2026-11-30). A clipping node's layer is skipped when every visible child's culling extent
 (shadows to 3 sigma) lies inside its box and the child's 4 corners lie inside the box rounded
-by the largest corner radius (`cull::inside_clip`, precomputed per node). Image and text
+by the largest corner radius, or by all that a smoothed corner takes of an edge
+(`cull::inside_clip`, precomputed per node). Image and text
 descendants count with their "MISSING IMAGE/FONT" placeholder box too (resources are not
 known when this is precomputed, and the label runs past a small node). It is not
 guaranteed byte-identical (antialiasing at touching edges, layer compositing rounding), so it
@@ -1520,28 +1524,31 @@ frame picker. The default-state scene (`state=default`, default theme) gives bou
 opacity, radius, stroke, shadow, text lines, fonts and assets. For each state declared in the frame
 (including masters of its instances) the scene is also fetched with `state=<name>`; per-node
 differences against the default scene become the state visuals, so the server keeps owning
-theme/token resolution. Where several states match, as `:hover` while a node is pressed, the last one that changes a
-property has all of it, with every element that shows it (`stateStyles.ts`): corners and strokes count as one
-property there, and so do shadows and effects. What it leaves at rest stays that of the other state.
-Scenes do not say which keys a state sets, so one that sets just what the
-node has at rest leaves the look of `:hover`, unlike a PNG of that state. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
+theme/token resolution. Where several states match, the last one counts (**States** below). Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
 `useScene`. Width/height default to the authored frame size (800×600 fallback).
 
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
 radius, outer `box-shadow`, clip and children, with an `.oc-inset` overlay for inset shadow
 layers, then `.oc-stroke`, a border overlay outside the node's own clip,
-sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
+sized like `renderer/stroke.ts`). `cornerSmoothing` is `corner-shape: superellipse(k)` with a
+`border-radius` of its own where the browser has it, plain round corners elsewhere
+(`web/src/preview/cornerShape.ts`): at a radius of 24 px the outline is within 0.2 px of the board's.
+The inner edge of a 6 px border and a shadow with 8 px of spread, which the browser makes from it, are
+up to 0.5 px off at 0.6 and 1.7 px at 1 (`npm run test:corners`). A vector is an inline `<svg>` in its `.oc-box`
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
 an image is placed in the node's box, on a stroke in all of that (`vectorServer.ts`). A `shadow` is an SVG filter (`shadowFilter.ts`,
 as for texts) over black copies of the paths, `.oc-cast` under them, which are there only when some
-state has one. The fills of a box are CSS backgrounds
+state has one. Entries with an `op` are one box with the vector's fills, seen through a `<mask>` that they are drawn into
+(`joined.ts`). It is around the shape and no larger, for its size is what a repaint costs; the page measures the
+paths for that, all shapes of a frame in one go (`shapeAreas`). A stroke that tapers is its outline, which comes from the
+server with the pictures below: one path for each that some state has. The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond
 (`gradientPicture.ts`). Noise, patterns and
 meshes are pictures from the server (`GET /jobs/:jobId/pictures`, `made.ts`), which only a scene with one of them asks for;
 so are nodes with a `halftone` or a `dither`: an element `.oc-picture` is shown in place of all others in the node, which
-stay there for the pointer. When these pictures cannot be read the rest is shown, with a
+stay there for the pointer. When these pictures cannot be read the rest is shown, and tapers as even strokes, with a
 diagnostic. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
 pixel where Vello blends, so its edges are harder. Fills with blend modes over an
 opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
@@ -1550,8 +1557,9 @@ mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolati
 `backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. In a node with
 `opacity`, `mask`, `blendMode` or an effect of its own it is on the `.oc-node`, since nothing in a group sees what is
 behind that: a blur that grows is an even one then, and with a `blendMode` what is sharp behind the node does not show
-through the blur, as it does on the board. A stroke with a paint is a path in an SVG over the box, one per stroke that some state has
-(`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
+through the blur, as it does on the board. A stroke with a paint, or with more than one pair of
+dashes, a cap or an offset, is a path in an SVG over the box, one per stroke that some state has
+(`strokeRing.ts`): dashes along the middle of the ring, cut from its outline. A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
 the shadows (`textLook.ts`). A text in one color has none of it. A text along a path is a `<textPath>` (`textPath.ts`). Features and axes are CSS of the `<svg>`; underlines are rects and paths
 as the engine draws them (`decoration.ts`), because `text-decoration` takes the color of an SVG text and skips
@@ -1605,7 +1613,11 @@ inline styles. Animations own `translate`/`scale`/`rotate`; for `opacity` and `f
 state that declares the property wins over the animated value, and the animation shows again
 when the state ends. A state stroke replaces the whole stroke overlay; on a vector the server has
 merged it over the resting stroke, and only the declarations that differ are written, on the `<svg>`
-(fill) or on single paths. A state shadow
+(fill) or on single paths. Where several states match, as `:hover` while a node is pressed, the last one that
+changes a property has all of it, with every element that shows it (`stateStyles.ts`): corners and strokes count
+as one property there, and so do shadows and effects. What it leaves at rest stays that of the other state.
+Scenes do not say which keys a state sets, so one that sets just what the node has at rest leaves the look of
+`:hover`, unlike a PNG of that state. A state shadow
 replaces the `box-shadow` of `.oc-box` (outer layers) and of `.oc-inset` (inset layers); a
 node gets the inset overlay when its default scene or any state scene has an inset layer.
 
@@ -1627,8 +1639,8 @@ Tests: `npm --prefix web test` (keyframes, model, state-style and vector paint u
 `npm --prefix web run test:vector` (Playwright with hand-built scenes, no Rust server: 14 icons and
 the paint rules against plain SVG and CSS at 1x and 2x, hover, pressed, theme and `fill` animation,
 hostile input, and the viewer's vector notice on Canvas2D; `VERBOSE=1` prints every area),
-`npm --prefix web run test:paints` (fills of boxes and icons, looks of texts, strokes and
-shadows of vectors, at rest and hovered: a temporary server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and
+`npm --prefix web run test:paints` (fills of boxes and icons, looks of texts, strokes, shapes and
+shadows of vectors, at rest, hovered and pressed: a temporary server's PNG against its SVG file and the preview; needs `target/debug/fagent-server` and
 `web/dist`) and
 `npm --prefix web run test:preview`, a Playwright smoke against a temporary server
 (`target/debug/fagent-server` and `web/dist` must be built, for a `chromium` build also `layout-step`

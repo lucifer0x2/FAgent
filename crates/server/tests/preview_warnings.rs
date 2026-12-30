@@ -333,6 +333,88 @@ async fn a_file_says_what_it_lacks_of_a_text() {
     assert_eq!(files("frame").await, expected(&[path, &all], &[live, &all]));
 }
 
+/// So is each PNG of a box whose corners or dashes this backend knows nothing of. An SVG file has them.
+#[tokio::test]
+async fn a_file_says_what_it_lacks_of_a_box() {
+    let workspace = fake_worker::workspace();
+    let s = Server::configured(RenderBackend::Chromium, |config| {
+        config.workspace = workspace.path().into();
+    })
+    .await;
+    let p = s.project().await;
+    let boxed = |id: &str, y: u32, more: Value| {
+        let mut props = json!({"x":0,"y":y,"width":40,"height":30,"radius":8,"fill":"#2456d6"});
+        let more = more.as_object().unwrap().clone();
+        props.as_object_mut().unwrap().extend(more);
+        json!({"op":"create_node","id":id,"kind":"rectangle","parentId":"frame","props":props})
+    };
+    let dots = json!({"color":"#111111","width":2,"dash":[0.01,8],"cap":"round"});
+    let solid = json!({"color":"#111111","width":2});
+    let nodes = json!([
+        {"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}},
+        {"op":"create_node","id":"frame","kind":"frame","parentId":"page",
+            "props":{"width":300,"height":300}},
+        boxed("plain", 0, json!({"stroke":solid})),
+        boxed("smooth", 40, json!({"cornerSmoothing":0.6})),
+        boxed("both", 80, json!({"cornerSmoothing":1,"stroke":dots})),
+        boxed("ghost", 120, json!({"cornerSmoothing":1,"opacity":0})),
+    ]);
+    assert_eq!(s.batch(&p, 0, nodes).await["committedRevision"], 1);
+    let without = |id: &str, nodes: &str, property: &str| {
+        format!(
+            "CANVAS_NOT_DRAWN node={id} {nodes} {property} in this PNG: this server draws with \
+             Chromium. Start it with RENDER_BACKEND=vello, or export SVG"
+        )
+    };
+    let (one, two) = ("1 node is without its", "2 nodes are without their");
+    let corners = "cornerSmoothing";
+    for (node, told) in [
+        ("plain", vec![]),
+        ("smooth", vec![without("smooth", one, corners)]),
+        (
+            "both",
+            vec![
+                without("both", one, corners),
+                without("both", one, "stroke"),
+            ],
+        ),
+        (
+            "frame",
+            vec![
+                without("smooth", two, corners),
+                without("both", one, "stroke"),
+            ],
+        ),
+    ] {
+        let args =
+            json!({"projectId":p,"nodeIds":[node],"settings":[{},{"format":"svg"}],"preview":256});
+        let shown = s.call("export_nodes", args).await;
+        let files = &shown["exports"][0]["files"];
+        let png = files[0].get("diagnostics").cloned().unwrap_or(json!([]));
+        assert_eq!(png, json!(told), "{node}: {shown}");
+        let svg = files[1]["diagnostics"].as_array().into_iter().flatten();
+        let svg: Vec<_> = svg
+            .filter(|line| line.as_str().unwrap().contains("NOT_DRAWN"))
+            .collect();
+        assert!(svg.is_empty(), "{node}: {svg:?}");
+        let warnings = &shown["preview"]["warnings"];
+        assert_eq!(warnings["total"], told.len(), "{node}: {shown}");
+    }
+    let job = s.render(&p, 1, "default").await;
+    let found = job["diagnostics"].as_array().unwrap().iter();
+    let found: Vec<_> = found
+        .filter(|item| item["code"] == "CANVAS_NOT_DRAWN")
+        .map(|item| (&item["property"], &item["count"], &item["nodeIds"]))
+        .collect();
+    assert_eq!(
+        json!(found),
+        json!([
+            [corners, 3, ["smooth", "both", "ghost"]],
+            ["stroke", 1, ["both"]]
+        ])
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 async fn warnings_are_those_of_the_picture_on_postgres() {

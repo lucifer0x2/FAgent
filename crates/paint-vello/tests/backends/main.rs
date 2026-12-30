@@ -3,9 +3,11 @@
 //! [`means`] holds what the effects of Task 65 are built from, as calls to a backend. An effect
 //! itself belongs in a module of its own, as a scene ([`support::Drawn`]) that both draw.
 //! `FAGENT_PICTURES=<directory>` writes every picture there.
+mod after;
 mod along;
 mod blend;
 mod blur;
+mod corners;
 mod css_blending;
 mod fills;
 mod glass;

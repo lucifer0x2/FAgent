@@ -47,8 +47,8 @@ impl Table {
         Ok(())
     }
     /// Drops records until one more fits: finished prerenders nobody requested first, oldest
-    /// first, then the oldest finished record of any kind. Fails with `QUEUE_FULL` when every
-    /// retained record is still pending.
+    /// first, then the finished one of any kind that was asked for the longest ago. Fails with
+    /// `QUEUE_FULL` when every retained record is still pending.
     pub(super) fn make_room(&mut self) -> Result<()> {
         while self.entries.len() >= RECORD_CAP {
             let finished = |e: &Entry| e.value["status"] != "pending";

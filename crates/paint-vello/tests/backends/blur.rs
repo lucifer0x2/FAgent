@@ -457,6 +457,48 @@ fn round_corners_of_the_frame_do_not_thin_a_bar() {
     assert!(off <= 8.0, "{off}");
 }
 
+/// The backdrop ends where the fill does, along the curve of `cornerSmoothing`.
+#[test]
+fn a_bar_with_smoothed_corners_is_cut_along_them() {
+    let (zoom, radius) = (2.0, 6.0);
+    let place = [30.0, 90.0, 140.0, 110.0];
+    let smooth = |smoothing: f64, more: Value| {
+        let mut look = json!({"cornerSmoothing":smoothing});
+        let more = more.as_object().unwrap().clone();
+        look.as_object_mut().unwrap().extend(more);
+        // Twice the radius is what a corner takes of an edge.
+        bar("bar", "frame", place, 26.0, look)
+    };
+    // How much of each pixel the bar covers, of 255.
+    let covered = |smoothing: f64| {
+        let ground = json!({"fill":"transparent"});
+        let frame = node("frame", None, "frame", [0.0, 0.0, 200.0, 240.0], ground);
+        let solid = smooth(smoothing, json!({"fill":"#ff0000"}));
+        cpu(&shown(vec![frame, solid], zoom), size(zoom))
+    };
+    let bare = cpu(&shown(screen(clipped()), zoom), size(zoom));
+    let nodes = with(screen(clipped()), [smooth(1.0, backdrop(radius))]);
+    let drawn = both("bar-smooth", &shown(nodes, zoom), size(zoom), PARITY);
+    let expected = over_all(&gaussian(&bare, radius, zoom, true, place), GLASS);
+    let (shape, round) = (covered(1.0), covered(0.0));
+    let mut between = 0;
+    for (x, y) in (0..drawn.height).flat_map(|y| (0..drawn.width).map(move |x| (x, y))) {
+        let here = drawn.at(x, y);
+        let wanted = match shape.at(x, y)[3] {
+            0 => bare.at(x, y).map(f64::from),
+            255 => expected[(y * drawn.width + x) as usize],
+            _ => continue,
+        };
+        let off = (0..4).map(|k| (f64::from(here[k]) - wanted[k]).abs());
+        assert!(
+            off.fold(0.0, f64::max) <= 8.0,
+            "({x}, {y}): {here:?}, not {wanted:?}"
+        );
+        between += usize::from(shape.at(x, y)[3].abs_diff(round.at(x, y)[3]) > 128);
+    }
+    assert!(between > 40, "{between} pixels tell it from round corners");
+}
+
 #[test]
 fn a_bar_at_the_edge_does_not_fade_and_keeps_its_shape() {
     let root = json!({"clip":true,"radius":30,"fill":"#2255ff"});

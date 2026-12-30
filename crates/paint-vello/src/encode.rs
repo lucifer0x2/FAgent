@@ -444,10 +444,11 @@ impl Encoder<'_> {
         // Deliberately after descendants, outside this node's own clip.
         if n.strokes().next().is_some() {
             let held = self.cut_strokes(p, i, c);
+            let camera = (self.camera, self.device_scale);
             let images = &Images::new(&self.resources.images, self.prepared, self.target());
             let paints = c.stroke_paints().flatten();
             self.stats.placeholders += paints.filter(|p| p.is_missing(images)).count();
-            self.stats.layers += stroke::paint(p, n, c, images, alpha, self.device_scale);
+            self.stats.layers += stroke::paint(p, n, c, images, alpha, camera);
             held.end(p);
         }
     }
@@ -521,14 +522,14 @@ impl Encoder<'_> {
                     self.stats.glyphs += drawn.glyphs;
                     self.stats.layers += drawn.layers;
                 }
-                None => self.placeholder(p, n, alpha),
+                None => self.placeholder(p, n, c, alpha),
             },
             "image" => match n.image().and_then(|key| self.resources.images.get(&*key)) {
                 Some(image) => {
                     let direct = self.is_direct(i);
                     self.stats.layers += image::draw(p, n, c.path(), image, alpha, direct);
                 }
-                None => self.placeholder(p, n, alpha),
+                None => self.placeholder(p, n, c, alpha),
             },
             "vector" => {
                 if let Some(vector) = self.prepared.vectors.get(i) {
@@ -566,8 +567,8 @@ impl Encoder<'_> {
         }
     }
 
-    fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, alpha: f32) {
+    fn placeholder<P: Painter>(&mut self, p: &mut P, n: &SceneNode, c: Cached<'_>, alpha: f32) {
         self.stats.placeholders += 1;
-        image::placeholder(p, n, alpha);
+        image::placeholder(p, n, c.path(), alpha);
     }
 }

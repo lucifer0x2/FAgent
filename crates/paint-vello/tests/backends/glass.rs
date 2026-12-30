@@ -346,19 +346,25 @@ fn light_falls_on_the_edge_that_faces_it() {
     let wide = lit(json!({"lightIntensity":1,"lightAngle":0,"splay":1,"depth":30}));
     assert!(sides(&wide).iter().all(|v| *v > 180), "{:?}", sides(&wide));
     assert!(wide.at(300, 90)[0] > 140);
-    // It follows the corners: just inside there is light, further in none.
-    let pane = pane(
-        place,
-        40.0,
-        only(json!({"lightIntensity":1,"splay":1,"depth":0})),
-    );
-    let lit = draw(with(gray(), pane), 2.0);
-    // On the way in from the top left corner, 22 % of the way to the middle.
-    let on_diagonal = |by: u32| lit.at(100 + by, 80 + by)[0];
-    let first = (0..60).find(|by| on_diagonal(*by) > 150);
-    let line = (0..60).filter(|by| on_diagonal(*by) > 150).count();
-    assert!((22..=24).contains(&first.unwrap()), "{first:?}");
-    assert!((2..=3).contains(&line), "{line}");
+    // It follows the corners, round or smoothed: just inside there is light, further in none.
+    for smoothing in [0.0, 1.0] {
+        let mut pane = pane(
+            place,
+            40.0,
+            only(json!({"lightIntensity":1,"splay":1,"depth":0})),
+        );
+        pane["cornerSmoothing"] = json!(smoothing);
+        let lit = draw(with(gray(), pane), 2.0);
+        // On the way in from the top left corner, 22 % of the way to the middle.
+        let on_diagonal = |by: u32| lit.at(100 + by, 80 + by)[0];
+        let first = (0..60).find(|by| on_diagonal(*by) > 150);
+        let line = (0..60).filter(|by| on_diagonal(*by) > 150).count();
+        assert!(
+            (22..=24).contains(&first.unwrap()),
+            "{smoothing}: {first:?}"
+        );
+        assert!((2..=3).contains(&line), "{smoothing}: {line}");
+    }
 }
 
 /// At the edges of the frame, behind a translucent fill, in a group and over another one.
@@ -492,7 +498,8 @@ fn a_sheet_of_glass_and_growing_blurs() {
         (
             100.0,
             28,
-            json!({"effects":[glass(json!({"depth":40,"refraction":1,"dispersion":1,"splay":1}))]}),
+            json!({"cornerSmoothing":0.6,
+            "effects":[glass(json!({"depth":40,"refraction":1,"dispersion":1,"splay":1}))]}),
         ),
         (
             80.0,

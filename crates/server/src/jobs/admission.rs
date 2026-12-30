@@ -143,7 +143,13 @@ impl Table {
                 return Err(self.queue_full());
             }
             entry.requested |= direct;
-            return Ok(entry.value.clone());
+            let value = entry.value.clone();
+            // Whoever asks may come back for it by its ID, after others: it goes after those before it.
+            if direct {
+                let entry = self.entries.remove(index);
+                self.entries.extend(entry);
+            }
+            return Ok(value);
         }
         let id = format!("job_{}", uuid::Uuid::new_v4().simple());
         let mut value = json!({"jobId":id,"status":"pending","projectId":project,"revision":revision,"frameId":request.frame_id,"sceneKey":key});

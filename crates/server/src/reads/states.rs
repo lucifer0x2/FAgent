@@ -23,7 +23,7 @@ pub(super) fn differing(props: &Value, kind: &fagent_storage::NodeKind) -> Optio
                     .filter(|(key, value)| {
                         let default = match key.as_str() {
                             "opacity" => Value::from(1),
-                            "radius" => Value::from(0),
+                            "radius" | "cornerSmoothing" => Value::from(0),
                             "shadow" | "effects" => Value::Array(Vec::new()),
                             "blendMode" => Value::from("normal"),
                             "fill" if *kind == fagent_storage::NodeKind::Text => {

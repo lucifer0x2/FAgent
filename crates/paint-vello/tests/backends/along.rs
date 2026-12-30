@@ -1,24 +1,9 @@
 //! Text along a path (Task 65, P9), against the same text on a straight line.
-use crate::support::{both, cpu, node, Drawn, Pixels, PARITY};
-use crate::text::{halves, near, pixels};
+use crate::after::sheet;
+use crate::support::{both, cpu, node, Pixels, PARITY};
+use crate::text::{near, pixels};
 use fagent_paint_vello::vello_common::kurbo::{Point, Rect, Vec2};
 use serde_json::{json, Value};
-
-/// `nodes` on a white sheet, with the image `halves`.
-fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
-    let bounds = [0.0, 0.0, 4000.0, 4000.0];
-    let ground = node(
-        "ground",
-        None,
-        "rectangle",
-        bounds,
-        json!({"fill":"#ffffff"}),
-    );
-    let mut drawn = Drawn::new([vec![ground], nodes].concat());
-    drawn.scale = scale;
-    drawn.assets.push(halves());
-    drawn
-}
 
 const SIZE: (u16, u16) = (300, 200);
 const WHITE: [u8; 4] = [255; 4];

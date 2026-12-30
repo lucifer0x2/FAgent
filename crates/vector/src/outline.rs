@@ -3,8 +3,9 @@
 use crate::coarse::{has_curves, work, Coarse, COARSER, DASH, JOIN};
 use crate::dots::hole;
 use crate::joints::{end_at, strands};
-use crate::limits::{MAX_DASHES, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
-use crate::ViewBox;
+use crate::limits::{MAX_DASHES, MAX_SCENE_AREA, MAX_SCENE_DASHES, MAX_SCENE_WORK, MAX_WORK};
+use crate::taper::taper;
+use crate::{Dashes, ViewBox};
 use kurbo::{
     segments, BezPath, Cap, Circle, Join, ParamCurve, PathEl, PathSeg, Point, Rect, Shape, Stroke,
     StrokeCtx, StrokeOpts,
@@ -16,12 +17,13 @@ pub struct StrokeStyle {
     pub width: f64,
     pub cap: Cap,
     pub join: Join,
-    /// `[on, off]`, both greater than 0.
-    pub dash: Option<[f64; 2]>,
+    /// Miters reach out by up to half of this many widths; what would be longer is cut off.
+    pub miter_limit: f64,
+    pub dash: Option<Dashes>,
 }
 
-/// SVG's default, and the only one.
-const MITER_LIMIT: f64 = 4.0;
+/// SVG's default.
+pub const MITER_LIMIT: f64 = 4.0;
 
 /// Something to fill, in view box units.
 #[derive(Clone, Debug, Default)]
@@ -35,13 +37,15 @@ pub struct Outline {
     pub area: f64,
 }
 
-/// What the strokes of a scene may still take. The same scene in the same order gets the same.
+/// What the vectors of a scene may still take. The same scene in the same order gets the same.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     /// Dash periods ([`MAX_SCENE_DASHES`]).
     pub dashes: usize,
-    /// See [`MAX_SCENE_WORK`]. Without any left a stroke is as coarse as it gets.
+    /// Of strokes ([`MAX_SCENE_WORK`]). Without any left one is as coarse as it gets.
     pub work: usize,
+    /// See [`MAX_SCENE_AREA`].
+    pub area: usize,
 }
 
 impl Default for Budget {
@@ -49,6 +53,7 @@ impl Default for Budget {
         Self {
             dashes: MAX_SCENE_DASHES,
             work: MAX_SCENE_WORK,
+            area: MAX_SCENE_AREA,
         }
     }
 }
@@ -91,24 +96,21 @@ impl Outline {
         if !(width > 0.0 && width.is_finite()) {
             return Self::default();
         }
-        let extent = ink(path).map_or(0.0, |ink| ink.width().max(ink.height()));
-        // Fine enough for an icon as large as a screen. A path that is huge for its view box gets
-        // what is fine enough for its own size: curves would be cut into any number of pieces.
-        let tolerance = (view.longest() / 4096.0).max(extent.max(width) * 1e-4);
+        let tolerance = tolerance(path, width, view);
         let (lines, dots) = cleaned(path, tolerance * 1e-3);
         let mut stroke = Stroke::new(width)
             .with_caps(style.cap)
             .with_join(style.join)
-            .with_miter_limit(MITER_LIMIT);
+            .with_miter_limit(style.miter_limit);
         let length: f64 = subpaths(&lines).map(polygon_length).sum();
         let mut area = length * width;
         let mut alpha = 1.0;
-        if let Some([on, off]) = style.dash {
-            let periods = (length / (on + off)).ceil();
-            let share = share(style, on, off);
-            if periods <= MAX_DASHES.min(budget.dashes) as f64 {
-                budget.dashes -= periods as usize;
-                stroke = stroke.with_dashes(0.0, [on, off]);
+        if let Some(dashes) = style.dash {
+            let count = dashes.along(length);
+            let share = dashes.share(style.cap, width);
+            if count <= MAX_DASHES.min(budget.dashes) as f64 {
+                budget.dashes -= count as usize;
+                stroke = stroke.with_dashes(dashes.offset(), dashes.lengths().iter().copied());
                 area *= share;
             } else {
                 alpha = share;
@@ -147,6 +149,51 @@ impl Outline {
         }
     }
 
+    /// [`Outline::stroke_within`] with a width that goes from the first to the second of `shares` of
+    /// that of `style`, 0 to 1, along each subpath; a closed one has its caps where it begins. The dash
+    /// of `style` is left out.
+    pub fn tapered_within(
+        path: &BezPath,
+        style: &StrokeStyle,
+        shares: [f64; 2],
+        view: &ViewBox,
+        budget: &mut Budget,
+    ) -> Self {
+        let width = style.width;
+        let start = StrokeStyle {
+            width: width * shares[0],
+            dash: None,
+            ..*style
+        };
+        if shares[0] == shares[1] {
+            return Self::stroke_within(path, &start, view, budget);
+        }
+        if !(width > 0.0 && width.is_finite()) {
+            return Self::default();
+        }
+        let tolerance = tolerance(path, width, view);
+        let (lines, dots) = cleaned(path, tolerance * 1e-3);
+        let most = MAX_WORK.min(budget.work);
+        // A line has two sides, and joins of its own.
+        let coarse = Coarse::new(&lines, tolerance, most / 4);
+        let (mut out, mut area) = (BezPath::new(), 0.0);
+        for subpath in subpaths(&lines) {
+            area += taper(
+                subpath,
+                style,
+                shares,
+                &coarse,
+                tolerance,
+                (&mut out, most / 2),
+            );
+        }
+        budget.work -= out.elements().len().min(most);
+        for dot in dots {
+            area += self::dot(dot, &start, tolerance, &mut out);
+        }
+        Self::new(out, area)
+    }
+
     fn new(path: BezPath, area: f64) -> Self {
         let ink = ink(&path).filter(|ink| ink.width() > 0.0 && ink.height() > 0.0);
         // It is kept as long as its scene.
@@ -162,15 +209,12 @@ impl Outline {
     }
 }
 
-/// How much of the line a dash covers, with its caps.
-fn share(style: &StrokeStyle, on: f64, off: f64) -> f64 {
-    let caps = match style.cap {
-        Cap::Butt => 0.0,
-        Cap::Square => style.width,
-        // Two half circles, as long as they are wide on average.
-        Cap::Round => style.width * std::f64::consts::FRAC_PI_4,
-    };
-    ((on + caps) / (on + off)).min(1.0)
+/// How far a stroke of `path` may be from the exact one: fine enough for an icon as large as a screen.
+/// A path that is huge for its view box gets what is fine enough for its own size: curves would be cut
+/// into any number of pieces.
+fn tolerance(path: &BezPath, width: f64, view: &ViewBox) -> f64 {
+    let extent = ink(path).map_or(0.0, |ink| ink.width().max(ink.height()));
+    (view.longest() / 4096.0).max(extent.max(width) * 1e-4)
 }
 
 /// Every subpath, from its move on.
@@ -314,7 +358,10 @@ impl Pen {
     fn stroke(&mut self, subpath: &[PathEl], stroke: &Stroke) {
         let dash: f64 = stroke.dash_pattern.iter().sum();
         let dashes = match dash > 0.0 {
-            true => (polygon_length(subpath) / dash).ceil() as usize,
+            true => {
+                let pairs = stroke.dash_pattern.len() / 2;
+                (polygon_length(subpath) / dash).ceil() as usize * pairs
+            }
             false => 0,
         };
         let most = work(subpath, dashes);
@@ -331,7 +378,9 @@ impl Pen {
         self.left = self.left.saturating_sub(lines.elements().len());
         if stroke.join == Join::Miter && dashes == 0 {
             let half = stroke.width / 2.0;
-            let miters = corners.iter().filter_map(|c| c.miter(half, MITER_LIMIT));
+            let miters = corners
+                .iter()
+                .filter_map(|c| c.miter(half, stroke.miter_limit));
             self.out.extend(miters.flatten());
         }
     }
@@ -380,8 +429,9 @@ fn expand(
         Some(all.map_or(Rect::from_points(p, p), |all| all.union_pt(p)))
     });
     let Some(around) = around else { return };
-    // Miters reach out by two widths. The rest is for control points of curves.
-    let room = 4.0 * stroke.width + around.width().max(around.height());
+    // Miters reach out by half as many widths as their limit. The rest is for control points of curves.
+    let room = (2.0 + stroke.miter_limit.max(MITER_LIMIT) / 2.0) * stroke.width
+        + around.width().max(around.height());
     let around = around.inflate(room, room);
     let fits = |path: &BezPath| {
         let mut points = path.elements().iter().flat_map(points);

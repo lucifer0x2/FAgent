@@ -467,6 +467,41 @@ fn gradients_run_where_css_puts_them() {
     }
 }
 
+fn first_node(props: Value) -> (Value, String) {
+    let LayoutStep::Ready { scene } = compute(&input(props), &MeasureCache::new()).unwrap() else {
+        panic!()
+    };
+    let key = scene.provenance.source_scene_key.clone();
+    (
+        serde_json::to_value(scene).unwrap()["nodes"][0].clone(),
+        key,
+    )
+}
+
+#[test]
+fn corner_smoothing_is_in_a_scene_only_where_it_shows() {
+    let with = |smoothing: Value| json!({"radius":[4,0],"cornerSmoothing":smoothing});
+    let (plain, key) = first_node(json!({"radius":[4,0]}));
+    assert!(plain.get("cornerSmoothing").is_none());
+    // Absent, null and 0 are the same scene, byte for byte, under the same key.
+    for none in [json!(null), json!(0), json!(0.0)] {
+        assert_eq!(first_node(with(none)), (plain.clone(), key.clone()));
+    }
+    let (smooth, other) = first_node(with(json!(0.5)));
+    assert_eq!(smooth["cornerSmoothing"], 0.5);
+    assert_ne!(other, key);
+    let mut rest = smooth;
+    rest.as_object_mut().unwrap().remove("cornerSmoothing");
+    assert_eq!(rest, plain);
+    // Square corners have nothing to smooth.
+    let (square, _) = first_node(json!({"cornerSmoothing":1}));
+    assert_eq!(square, first_node(json!({})).0);
+    for bad in [json!(-0.1), json!(1.5)] {
+        let error = compute(&input(with(bad)), &MeasureCache::new()).unwrap_err();
+        assert_eq!(error.message, "Invalid corner smoothing");
+    }
+}
+
 fn text_node(look: Value) -> Value {
     let mut props = json!({"text":"x","fontId":"f","fontSize":12,"lineHeight":16,"visible":false});
     let look = look.as_object().unwrap().clone();

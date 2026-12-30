@@ -1,11 +1,14 @@
 //! Per-scene data the encoder reuses across frames: the node tree, culling extents,
 //! colors parsed once (before any group alpha) and scene-space node paths built on
 //! first use. Nothing here depends on the camera, device scale, group opacity,
-//! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame.
+//! shadow technique, greeking or fonts, so one [`Prepared`] serves every frame. The lines that
+//! vectors and dashes keep for the sizes they were drawn at last are made as they are asked for.
 use crate::blend::Blends;
+use crate::dash::{Dashed, NodeRings, Rings};
 use crate::direct::Plans;
 use crate::effects::{made_paints, Effects, MAX_CHAIN};
 use crate::groups::{self, Groups};
+use crate::lines::Kept;
 use crate::lod::{self, StandIns};
 use crate::mask::{self, Masks};
 use crate::missing::Missing;
@@ -17,7 +20,7 @@ use crate::vector::Vectors;
 use crate::{color, cull, geometry};
 use fagent_layout::{BlendMode, MadePaint, Paint, SceneNode};
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::peniko::Color;
 
@@ -61,6 +64,7 @@ pub struct Prepared {
     pub(crate) plans: Plans,
     pub(crate) missing: Missing,
     pub(crate) vectors: Vectors,
+    pub(crate) rings: Rings,
     /// Pictures that effects need ([`crate::made`]).
     pub(crate) effects: Effects,
     pub(crate) blends: Blends,
@@ -150,6 +154,8 @@ pub(crate) struct Cached<'a> {
     /// Those of [`more`].
     more: &'a [Option<Color>],
     path: &'a OnceLock<BezPath>,
+    /// Parallel to its strokes; empty when none has a dash.
+    pub rings: &'a [Option<Arc<Dashed>>],
 }
 
 impl<'a> Cached<'a> {
@@ -160,6 +166,7 @@ impl<'a> Cached<'a> {
         run: &'a [Option<Color>],
         (strokes, shadows): (usize, usize),
         path: &'a OnceLock<BezPath>,
+        rings: &'a [Option<Arc<Dashed>>],
     ) -> Self {
         let (strokes, rest) = run.split_at(4 * strokes);
         let (shadows, rest) = rest.split_at(shadows);
@@ -172,6 +179,7 @@ impl<'a> Cached<'a> {
             stops,
             more,
             path,
+            rings,
         }
     }
 
@@ -273,6 +281,7 @@ pub(crate) enum Lookup<'a> {
         fill: Option<Color>,
         colors: Vec<Option<Color>>,
         path: OnceLock<BezPath>,
+        rings: Option<NodeRings>,
     },
 }
 
@@ -285,9 +294,11 @@ impl Lookup<'_> {
                 fill,
                 colors,
                 path,
+                rings,
             } => {
                 let (strokes, shadows, _) = counts(node);
-                Cached::split(node, *fill, colors, (strokes, shadows), path)
+                let rings = rings.as_deref().unwrap_or_default();
+                Cached::split(node, *fill, colors, (strokes, shadows), path, rings)
             }
         }
     }
@@ -360,7 +371,8 @@ impl Prepared {
                 _ => roots.push(i),
             }
         }
-        let vectors = Vectors::new(nodes);
+        let kept = Kept::default();
+        let vectors = Vectors::new(nodes, kept.clone());
         let mut masks = Masks::new(nodes, &mut children);
         let turns = Turns::new(nodes);
         let tree = cull::Tree {
@@ -406,6 +418,7 @@ impl Prepared {
             plans: Plans::default(),
             missing: Missing::default(),
             vectors,
+            rings: Rings::new(nodes, kept),
             effects: Effects::default(),
             blends: Blends::default(),
             masks,
@@ -487,8 +500,10 @@ impl Prepared {
             .get(i + 1)
             .map_or(self.colors.len(), |q| q.at as usize);
         let run = &self.colors[at..end];
-        (run.len() == 4 * strokes + shadows + paints)
-            .then(|| Cached::split(n, p.fill, run, (strokes, shadows), &self.paths[i]))
+        (run.len() == 4 * strokes + shadows + paints).then(|| {
+            let rings = self.rings.get(i);
+            Cached::split(n, p.fill, run, (strokes, shadows), &self.paths[i], rings)
+        })
     }
 
     /// Paint data for `n`, which must be node `i` of the list this was built from
@@ -506,6 +521,7 @@ impl Prepared {
                     fill: color::parse(n.fill.as_solid()),
                     colors,
                     path: OnceLock::new(),
+                    rings: Rings::of(n),
                 }
             }
         }
@@ -538,6 +554,7 @@ impl Prepared {
             + self.plans.heap_bytes()
             + self.missing.heap_bytes()
             + self.vectors.heap_bytes()
+            + self.rings.heap_bytes()
             + self.effects.heap_bytes()
             + self.blends.heap_bytes()
             + self.masks.heap_bytes()

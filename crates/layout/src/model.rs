@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 mod adjust;
 mod blend;
+mod dash;
 mod decoration;
 mod effects;
 mod layout;
@@ -15,6 +16,7 @@ mod turn;
 mod vector;
 pub use adjust::{Adjust, Curves, STEPS as ADJUST_STEPS, image_key, image_of};
 pub use blend::BlendMode;
+pub use dash::{Dash, MAX_DASH_OFFSET, valid_dash_offset};
 pub use decoration::{
     DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
 };
@@ -30,7 +32,7 @@ pub use paint::{
 };
 pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
-    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
+    MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke,
 };
 pub use text::{
     MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
@@ -42,8 +44,8 @@ pub use turn::{
     is_whole_turn, turned,
 };
 pub use vector::{
-    FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
-    VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
+    FillRule, MAX_MITER_LIMIT, NoStroke, PaintedPart, PartStroke, PathOp, PathProp, SceneVector,
+    StrokeCap, StrokeJoin, Taper, VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
 
 /// Path data that a text runs along: a read shows it whole, unlike that of a vector.
@@ -151,6 +153,9 @@ pub struct Props {
     pub opacity: Option<f32>,
     pub clip: Option<bool>,
     pub radius: Option<Sides<f32>>,
+    /// 0..1, for boxes. 0 is as good as none, also for the scene's key.
+    #[serde(default, skip_serializing_if = "none_or_zero")]
+    pub corner_smoothing: Option<f32>,
     pub shadow: Option<Vec<Shadow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Vec<Effect>>,
@@ -263,6 +268,11 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_authored: bool,
     pub radius: Sides<f32>,
+    /// 0..1: how much of each corner's arc gives way to curves that ease into the edges (Vello, SVG
+    /// and the HTML preview only; the others draw round corners). Omitted when 0 and where
+    /// no corner has a radius.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub corner_smoothing: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadow: Vec<Shadow>,
     /// Effects on the node and on what is behind it, as authored (Vello and the HTML preview; SVG

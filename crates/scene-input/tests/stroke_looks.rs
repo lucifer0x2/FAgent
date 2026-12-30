@@ -1,5 +1,6 @@
-//! The paint of a vector's stroke and its shadows (Task 65, P5): what each takes, tokens per theme,
-//! states, instances and merge writes.
+//! Long dash patterns, their caps and where they begin, on boxes and vectors, and the paint and
+//! shadows of a vector (Task 65, P5): what each takes, tokens per theme, states, instances and merge
+//! writes.
 #[allow(dead_code)]
 mod fixture_support;
 use fagent_scene_input::{validate::Candidate, *};
@@ -36,7 +37,7 @@ fn project() -> Snapshot {
         style("plain", json!("#123456")),
     ]);
     let icon = json!({"component":{"name":"check"},"path":CHECK,
-        "stroke":{"color":"#111111","width":2,"dash":[4,2]}});
+        "stroke":{"color":"#111111","width":2,"dash":[4,2,1,2],"dashOffset":1}});
     let bar = json!({"width":390,"height":56,"theme":"night"});
     snapshot.nodes.extend([
         node(
@@ -73,6 +74,10 @@ fn icon(look: &Value) -> Operation {
     create(NodeKind::Vector, props)
 }
 
+fn boxed(look: &Value) -> Operation {
+    create(NodeKind::Rectangle, look.clone())
+}
+
 fn used(look: &Value) -> Operation {
     let mut props = look.clone();
     props["componentId"] = json!("check");
@@ -100,7 +105,19 @@ fn resolved(ops: &[Operation]) -> Value {
 #[test]
 fn strokes_and_shadows_are_taken_as_written() {
     for look in [
-        json!({"stroke":{"color":sweep(json!("#000")),"width":2,"join":"miter","dash":[4,2]}}),
+        json!({"stroke":{"color":"#000","dash":[4,2],"dashOffset":-1.5,"cap":"round"}}),
+        json!({"stroke":{"color":"#000","dash":[6,2,1,2,1,2,1,3],"cap":"square"}}),
+        // A state or an override may take the dash away and leave the rest.
+        json!({"stroke":{"color":"#000","dash":[],"dashOffset":3,"cap":"butt"}}),
+    ] {
+        for op in [boxed(&look), icon(&look)] {
+            assert_eq!(resolved(&[op])["stroke"], look["stroke"]);
+        }
+    }
+    let list = json!({"stroke":[{"color":"#000"},{"color":"#fff","dash":[4,2,1,2],"cap":"round"}]});
+    assert_eq!(resolved(&[boxed(&list)])["stroke"], list["stroke"]);
+    for look in [
+        json!({"stroke":{"color":sweep(json!("#000")),"width":2,"join":"miter","miterLimit":10}}),
         json!({"stroke":{"color":{"type":"conic","stops":[[0,"#000"],[1,"#fff"]]}},
             "path":[{"d":CHECK},{"d":CHECK,"stroke":{"color":"#f00"}},{"d":CHECK,"stroke":{"width":3}}]}),
         json!({"shadow":[{"y":2,"blur":4,"color":"#0008"},{"color":"#f00"},
@@ -128,6 +145,11 @@ fn mistakes_name_their_place() {
         json!({ "stroke": stroke })
     };
     let icons = [
+        (
+            stroke(json!({"dash":[4,2,1]})),
+            "stroke.dash",
+            "4 such pairs",
+        ),
         (
             stroke(json!({"color":hollow})),
             "stroke.color.stops",
@@ -189,6 +211,59 @@ fn mistakes_name_their_place() {
         assert_eq!(error.field.as_deref(), Some("props.path[0].stroke.color"));
         assert!(error.message.contains(says), "{}", error.message);
     }
+    for (look, field, says) in [
+        (
+            stroke(json!({"dash":[4,2,0,2]})),
+            "stroke.dash",
+            "greater than 0",
+        ),
+        (
+            stroke(json!({"dash":[1,1,1,1,1,1,1,1,1,1]})),
+            "stroke.dash",
+            "up to 4",
+        ),
+        (
+            stroke(json!({"cap":"flat"})),
+            "stroke.cap",
+            "butt, round, square",
+        ),
+        (
+            stroke(json!({"dashOffset":"2"})),
+            "stroke.dashOffset",
+            "in px",
+        ),
+        (
+            stroke(json!({"miterLimit":4})),
+            "stroke.miterLimit",
+            "its radius",
+        ),
+        (stroke(json!({"join":"round"})), "stroke.join", "its radius"),
+        (
+            json!({"stroke":[{"color":"#000"},{"color":"#000","cap":1}]}),
+            "stroke[1].cap",
+            "butt",
+        ),
+        (
+            json!({"stroke":{"color":"#000","width":[1,2],"dash":[4,2,1,2]}}),
+            "stroke.dash",
+            "one width",
+        ),
+    ] {
+        let error = after(&[boxed(&look)]).unwrap_err();
+        assert_eq!(error.field.as_deref(), Some(field), "{look}: {error:?}");
+        assert!(error.message.contains(says), "{look}: {}", error.message);
+    }
+    // Glyphs have no dashes, and so no ends of them.
+    for key in ["cap", "dashOffset"] {
+        let value = if key == "cap" {
+            json!("round")
+        } else {
+            json!(2)
+        };
+        let text = json!({"text":"a","styleId":"copy","stroke":{"color":"#000",(key):value}});
+        let error = after(&[create(NodeKind::Text, text)]).unwrap_err();
+        assert_eq!(error.field, Some(format!("stroke.{key}")));
+    }
 }
 
 #[test]
@@ -219,19 +294,19 @@ fn an_instance_changes_the_stroke_and_the_shadow_of_its_icon() {
     let own = json!({"stroke":{"color":paint},"shadow":shadow,
         "states":{"hover":{"stroke":{"color":"#ff0000"},"shadow":[]}}});
     let props = resolved(&[used(&own)]);
-    let of = |color: &Value| json!({"color":color,"width":2,"dash":[4,2]});
+    let of = |color: &Value| json!({"color":color,"width":2,"dash":[4,2,1,2],"dashOffset":1});
     assert_eq!(props["stroke"], of(&paint));
     assert_eq!(props["shadow"], shadow);
     assert_eq!(props["states"]["hover"]["stroke"], of(&json!("#ff0000")));
     assert_eq!(props["states"]["hover"]["shadow"], json!([]));
-    // A list replaces another one.
+    // A list replaces another one, whatever its length.
     let props = resolved(&[used(&json!({"stroke":{"dash":[3,1]}}))]);
     assert_eq!(props["stroke"]["dash"], json!([3, 1]));
 }
 
 #[test]
-fn a_merge_write_replaces_a_paint_as_a_whole() {
-    let first = icon(&json!({"stroke":{"color":sweep(json!("#000")),"dash":[4,2],"width":3}}));
+fn a_merge_write_replaces_a_paint_and_a_pattern_as_a_whole() {
+    let first = icon(&json!({"stroke":{"color":sweep(json!("#000")),"dash":[4,2,1,2],"width":3}}));
     let patch = |stroke: Value| Operation::UpdateNode {
         merge: true,
         id: "it".into(),

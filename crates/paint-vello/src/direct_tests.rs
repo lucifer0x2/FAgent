@@ -146,6 +146,51 @@ fn a_computed_shadow_looks_like_the_filter() {
     assert!(computed > all / 4, "{computed} of {all}");
 }
 
+/// They are computed for round corners where that does not show, and left to the filter elsewhere.
+#[test]
+fn a_computed_shadow_of_smoothed_corners_looks_like_the_filter() {
+    let (mut computed, mut all) = (0, 0);
+    for (radius, smoothing) in [(12.0, 0.6), (12.0, 1.0), (60.0, 0.6), (60.0, 1.0)] {
+        for blur in [6.0, 12.0, 20.0, 40.0, 80.0] {
+            for (alpha, inset) in [("22", false), ("4d", false), ("4d", true)] {
+                let look = json!({"fill": "#ffffff", "radius": radius, "cornerSmoothing": smoothing,
+                    "shadow": [{"x": 0, "y": 4, "blur": blur, "spread": 2, "inset": inset,
+                        "color": format!("#000000{alpha}")}]});
+                let bounds = [60.0, 30.0, 240.0, 240.0];
+                let nodes = vec![node("a", None, "rectangle", bounds, look)];
+                let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
+                let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+                let name = format!("{radius}, {smoothing}, blur {blur}, {alpha}, {inset}");
+                assert!(far <= 5, "{name}: {far}");
+                computed += usize::from(pair.direct.layers == 0);
+                all += 1;
+            }
+        }
+    }
+    println!("{computed} of {all} computed");
+    assert!(computed > all / 2 && computed < all, "{computed} of {all}");
+}
+
+/// What lies between a smoothed corner and the round one of the same radius.
+#[test]
+fn a_clip_with_smoothed_corners_cuts_what_only_a_round_one_holds() {
+    let bounds = [20.0, 20.0, 240.0, 240.0];
+    let look = json!({"fill": "#ffffff", "radius": 60, "cornerSmoothing": 1, "clip": true});
+    let card = node("card", None, "frame", bounds, look);
+    let mut cut = 0;
+    for step in 1..18 {
+        let angle = (f64::from(step) * 5.0).to_radians();
+        // From just inside of the circle around (80, 80) to the middle.
+        let corner = [angle.cos(), angle.sin()].map(|v| (80.0 - 58.3 * v) as f32);
+        let to = [corner[0], corner[1], 140.0 - corner[0], 140.0 - corner[1]];
+        let nodes = vec![card.clone(), child("in", to, json!({"fill": "#17324d"}))];
+        let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
+        assert_eq!(pair.over(8), 0, "{step}");
+        cut += pair.direct.cuts;
+    }
+    assert!(cut > 4, "{cut}");
+}
+
 #[test]
 fn a_strong_shadow_keeps_its_filter() {
     let shadow = json!([{"x": 0, "y": 6, "blur": 20, "spread": 0, "color": "#000000cc"}]);

@@ -14,7 +14,7 @@ pub(super) fn render() -> String {
     let mut out = String::from(
         "# Paints and effects\n\n\
          A server that exports with Chromium, and `?renderer=canvas2d`, draw a bottom fill that is a \
-         color, a `linear` with `angle` or a `radial` without, and nothing else here \
+         color, a `linear` with `angle` or a `radial` without, plain round corners, and nothing else here \
          (`CANVAS_NOT_DRAWN`).\n\n\
          ## Paints\n\n\
          A `fill`, or the `color` of a `stroke`, that is no solid color is an object with a `type`, over \

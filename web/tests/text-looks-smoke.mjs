@@ -33,7 +33,7 @@ const strokes = (assetId) => ({
   "ring-center": { color: diamond, width: 6, align: "center" },
   "ring-dash": { color: dusk, width: 4, align: "center", dash: [12, 7] },
   "ring-image": { color: { type: "image", assetId }, width: 8 },
-  "ring-wide": { color: dusk, width: 8 },
+  "ring-smooth": { color: dusk, width: 8 },
 });
 // A PNG at 2x has the baselines of a real 2x screen, and a browser that only emulates one keeps those
 // of 1x: line heights at which both are the same.
@@ -46,7 +46,8 @@ function design(assetId) {
   const { ring, "ring-dash": dash } = strokes(assetId);
   const nodes = [
     ...Object.entries(texts(assetId)).map(([id, props]) => text(id, props)),
-    ...Object.entries(strokes(assetId)).map(([id, stroke]) => box(id, { stroke })),
+    ...Object.entries(strokes(assetId)).map(([id, stroke]) =>
+      box(id, { stroke, ...(id === "ring-smooth" && { radius: 22, cornerSmoothing: 0.8 }) })),
     // At rest one color; what the pointer brings is nowhere else in the frame.
     text("hover-painted", { fill: "#1f2a44", states: { hover: painted } }),
     text("hover-inside", { ...painted, states: { hover: { fill: dusk, stroke: { color: "#13182a", align: "inside" } } } }),

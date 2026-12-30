@@ -1,9 +1,9 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    copied_nodes, valid_dash, valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine,
-    MAX_AXES, MAX_COPIED_NODES, MAX_FEATURES, MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES,
-    MAX_TEXT_SHADOWS, MAX_TURN, RENDERER_VERSION, SCENE_VERSION,
+    copied_nodes, valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine, MAX_AXES,
+    MAX_COPIED_NODES, MAX_FEATURES, MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES, MAX_TEXT_SHADOWS,
+    MAX_TURN, RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
@@ -138,7 +138,8 @@ fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
         || !n.extra_fills.is_empty()
         || n.stroke.is_some()
         || !n.shadow.is_empty()
-        || n.radius.each().iter().any(|r| *r != 0.0);
+        || n.radius.each().iter().any(|r| *r != 0.0)
+        || n.corner_smoothing != 0.0;
     let parts: Vec<&str> = v.parts.iter().map(|part| part.d.as_str()).collect();
     let many = v.extra_fills.len() > MAX_FILLS;
     if boxed || many || v.check().is_err() || scan_node(&parts).is_err() {
@@ -175,6 +176,7 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         || !(0.0..=1.0).contains(&n.opacity)
         || !n.radius.valid_shape()
         || n.radius.each().iter().any(|r| !positive(*r))
+        || !(0.0..=1.0).contains(&n.corner_smoothing)
         || ![
             "page",
             "frame",
@@ -247,8 +249,7 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
     for s in n.strokes() {
         if !s.width.into_iter().all(positive)
             || !["inside", "center", "outside"].contains(&s.align.as_str())
-            || s.dash
-                .is_some_and(|d| !valid_dash(d) || s.uniform_dash().is_none())
+            || !s.valid_dash()
         {
             return Err(invalid());
         }

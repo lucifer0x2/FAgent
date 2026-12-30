@@ -46,6 +46,10 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         }) {
             return Err(err("Invalid radius shorthand"));
         }
+        let smoothing = p.corner_smoothing.unwrap_or(0.0);
+        if !(0.0..=1.0).contains(&smoothing) {
+            return Err(err("Invalid corner smoothing"));
+        }
         if p.shadow.as_ref().is_some_and(|s| match n.kind.as_str() {
             "frame" | "group" | "rectangle" | "image" => {
                 s.len() > 8 || s.iter().any(|s| !s.valid())

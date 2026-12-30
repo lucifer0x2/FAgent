@@ -47,9 +47,9 @@ Append-only. Rules for entries:
 ### Task 65 (visual effects) — 2026-12-29
 
 - Assignment (user): build the effects of `docs/research/figma-effects-list.md`; on the same day, split them into pull requests that do not need each other.
-- This branch has paints, strokes and shadows, blend modes, blurs, glass, masks, made textures, image adjustments, turns and copies, the setting of text and text along a path. Corners, dashes, tapers and joined shapes are in a pull request of their own. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- 28 of the 32 rows are built: paints, strokes and shadows, blend modes, blurs, glass, masks, made textures, image adjustments, smoothed corners, dashes, tapers, joined shapes, turns and copies, the setting of text and text along a path. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
 - Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
-- Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. Nothing was tried in a real desktop window, in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
+- Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. The desktop window was only looked at from afar, nothing was tried in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
 
 ### Task 47 developing `vello_gpu` further — 2026-12-28
 

@@ -48,6 +48,7 @@ use fagent_layout::{
 use geometry::{shape, Radius};
 pub use image_meta::Image;
 use markup::{attr, num};
+pub(crate) use outline::Tapers;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -74,7 +75,6 @@ struct Node {
     font_features: Tags<u16>,
     #[serde(default)]
     font_variations: Tags<f32>,
-    text_path: Option<TextPath>,
     #[serde(default)]
     fill: Value,
     #[serde(default)]
@@ -98,13 +98,14 @@ struct Node {
     opacity: f64,
     #[serde(default)]
     clip: bool,
-    #[serde(default)]
+    #[serde(flatten)]
     radius: Radius,
     crop: Option<Bounds>,
     #[serde(default)]
     hidden: bool,
     vector: Option<SceneVector>,
     text_stroke: Option<TextStroke>,
+    text_path: Option<TextPath>,
 }
 
 impl Node {
@@ -230,6 +231,7 @@ pub fn scene_to_svg(
         picture,
         unit,
         reach: reach * unit,
+        tapers: Tapers::default(),
         has_text: false,
         depth: nodes.len(),
     };
@@ -270,6 +272,7 @@ struct Writer<'a> {
     unit: f64,
     /// How far from what it shows something may be and still be seen, for its filters.
     reach: f64,
+    tapers: Tapers,
     has_text: bool,
     depth: usize,
 }
@@ -452,7 +455,7 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Writes a rounded-rect `<clipPath>` and returns its ID, prefixed apart from node IDs.
+    /// Writes a `<clipPath>` with the outline of a box and returns its ID, prefixed apart from node IDs.
     fn clip_path(&mut self, out: &mut String, bounds: Bounds, radius: Radius) -> String {
         self.define(
             out,

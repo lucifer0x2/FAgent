@@ -11,7 +11,7 @@ keyed by master descendant ID. The lists below follow `INSTANCE_KEYS` and
   `shadow`, `radius`, `opacity`, `states`, `clip`, `layout`, `responsive`.
 - Override keys (per master descendant): `text`, `fill`, `visible`, `styleId`,
   `assetId`, `adjust`, `name`, `stroke`, `shadow`, `effects`, `blendMode`, `mask`, `isMask`, `rotate`, `flip`,
-  `repeat`, `states`, `opacity`, `radius`, `clip`,
+  `repeat`, `states`, `opacity`, `radius`, `cornerSmoothing`, `clip`,
   `textDecoration`, `textTransform`, `textAlign`, `letterSpacing`, `fontFeatures`, `fontVariations`, `textWrap`,
   `maxLines`, `textOverflow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `layout`,
   `responsive`.

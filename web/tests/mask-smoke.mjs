@@ -23,7 +23,7 @@ const icon = { viewBox: [24, 24], path: [
 /** The nodes that mask, each by its alpha and by its luminance. */
 const masks = (assetId) => ({
   box: ["rectangle", { ...ink, fill: "#c0e0ff", radius: [30, 4, 30, 4] }],
-  round: ["rectangle", { ...ink, fill: ["#4080c0", "#ffffff40"], radius: 24 }],
+  smooth: ["rectangle", { ...ink, fill: ["#4080c0", "#ffffff40"], radius: 24, cornerSmoothing: 0.8 }],
   gradient: ["rectangle", { ...ink, fill: across }],
   text: words({ x: 2, y: 16, width: 116, height: 54, text: "MASK", fontSize: 40, lineHeight: 54, fill: "#ffc864" }),
   dressed: words({ x: 2, y: 16, width: 116, height: 54, text: "MASK", fontSize: 38, lineHeight: 54, fill: across, stroke: { color: "#ff8040", width: 3 } }),

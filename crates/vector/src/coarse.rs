@@ -68,7 +68,7 @@ impl Coarse {
     }
 
     /// By Wang's formula, as in `lines`.
-    fn pieces(&self, segment: &PathSeg) -> f64 {
+    pub fn pieces(&self, segment: &PathSeg) -> f64 {
         let PathSeg::Line(_) = segment else {
             let c = segment.to_cubic();
             let bend = |a: Point, b: Point, c: Point| ((a - b) + (c - b)).hypot();
@@ -132,7 +132,8 @@ impl Corner {
     pub fn miter(&self, half: f64, limit: f64) -> Option<[PathEl; 5]> {
         let (one, two) = (self.before, self.after);
         let (cross, dot) = (one.cross(two), one.dot(two));
-        if 2.0 >= (1.0 + dot) * limit * limit || cross.abs() < 0.05 {
+        let is_nearly_straight = dot > 0.0 && cross.abs() < 0.05;
+        if 2.0 >= (1.0 + dot) * limit * limit || is_nearly_straight {
             return None;
         }
         // The outer side, and the order in which it turns as the outside of a stroke.

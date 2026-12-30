@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { loadResources } from "../../../renderer/index";
 import type { Resources, Scene } from "../../../renderer/types";
 import { read } from "../api";
-import { fetchSceneJob } from "../sceneJob";
+import { fetchSceneJob, type SceneState } from "../sceneJob";
 import { readPictures, type MadePictures } from "./made";
 import { declaredStates, frameSize, rootFrames } from "./model";
 import type { PreviewSnapshot, StateName } from "./types";
@@ -69,11 +69,10 @@ export function usePreviewScenes(
     };
     setView(LOADING);
     const names = declaredStates(snapshot.nodes, frame.id);
+    const looks: SceneState[] = ["default", ...names];
+    const fetchLook = (k: number) => fetchSceneJob(request, controller.signal, looks[k]);
     const load = async () => {
-      const [base, ...variants] = await Promise.all([
-        fetchSceneJob(request, controller.signal),
-        ...names.map((name) => fetchSceneJob(request, controller.signal, name)),
-      ]);
+      const [base, ...variants] = await Promise.all(looks.map((_, k) => fetchLook(k)));
       const scene = base.scene!;
       // A state may fill with an image that nothing shows at rest.
       const all = [base, ...variants].flatMap((job) => job.scene?.assets ?? []);
@@ -84,6 +83,7 @@ export function usePreviewScenes(
       const { made, diagnostics } = await readPictures(
         [base, ...variants],
         (path) => read(path, controller.signal),
+        fetchLook,
       );
       if (controller.signal.aborted) return;
       const states: PreviewScenes["states"] = {};

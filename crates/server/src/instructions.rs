@@ -8,7 +8,7 @@ the resource of your task with resources/read, or the read_guide tool if you lac
 that, and the others only when their case comes up:
 - skill://fagent/author-frame.md, skill://fagent/ocd.md (batch syntax): author or edit a design
 - skill://fagent/implement-frame.md: design to code; viewer links
-- skill://fagent/props.md, skill://fagent/effects.md, skill://fagent/shape.md, skill://fagent/type.md: every key; paints, effects, turns, type
+- skill://fagent/props.md, skill://fagent/effects.md, skill://fagent/shape.md, skill://fagent/type.md: every key; paints, effects, shapes, type
 - skill://fagent/instances.md: masters, instances, overrides, slots
 - skill://fagent/animations.md, skill://fagent/states.md: motion; hover, pressed, focus, disabled
 - skill://fagent/json-operations.md: JSON instead of OCD

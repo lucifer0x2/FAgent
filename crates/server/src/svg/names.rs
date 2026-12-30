@@ -26,7 +26,8 @@ impl Node {
                 let stroke = part.stroke.map(|stroke| stroke.color);
                 filled && stroke.is_none_or(|color| matches!(color, Paint::Solid(_)))
             };
-            vector.extra_fills.is_empty() && vector.shadow.is_empty() && vector.paints().all(part)
+            let looks = vector.extra_fills.is_empty() && vector.shadow.is_empty();
+            looks && !vector.is_joined() && vector.paints().all(part)
         });
         let looks = self.extra_fills.is_empty() && self.effects.is_empty() && self.mask.is_none();
         let place = self.is_mask.is_none() && !self.is_placed() && self.blend_mode.is_normal();

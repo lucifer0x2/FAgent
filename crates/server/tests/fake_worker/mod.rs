@@ -41,9 +41,12 @@ const node = (n, origin) => {
   }
   const lines = p.text === undefined ? []
     : [{ text: p.text, x: 0, y: p.fontSize, width: p.text.length * 10 }];
+  const four = (value) => [value, value, value, value];
   return { ...placed, bounds: { x, y, width: p.width, height: p.height }, lines,
     fontId: p.fontId, fontSize: p.fontSize,
-    ...(p.textPath && { textPath: { ...p.textPath, offset: 0, bounds: { x: 0, y: 0, width: 9, height: 9 } } }) };
+    ...(p.textPath && { textPath: { ...p.textPath, offset: 0, bounds: { x: 0, y: 0, width: 9, height: 9 } } }),
+    radius: p.radius ?? 0, ...(p.cornerSmoothing && { cornerSmoothing: p.cornerSmoothing }),
+    ...(p.stroke && { stroke: { ...p.stroke, color: four(p.stroke.color), width: four(p.stroke.width) } }) };
 };
 const compute = (input) => {
   const at = new Map();

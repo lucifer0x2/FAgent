@@ -5,16 +5,22 @@
 //!
 //! Errors name the whole field, down to `props.path[2].stroke.color`, and quote at most
 //! [`QUOTED`] characters of what was written: a path has up to 16 KiB.
-use super::{scope::Resolver, stroke::solid_dash, values::*};
+use super::{
+    scope::Resolver,
+    stroke::{dash_offset, dash_pattern, one_of},
+    values::*,
+};
 use crate::error::*;
+use fagent_layout::MAX_MITER_LIMIT;
 use fagent_vector::{limits::MAX_PARTS, scan_node, ViewBox};
 use serde_json::{Map, Value};
 
 /// Why a vector without `path` is refused. A read leaves it out, so this mostly answers a line
 /// that was copied from one.
 pub(super) const PATH_REQUIRED: &str = "A vector requires path. Tree reads leave it out: copy the node with duplicate_subtree, or read it with properties:[\"path\"]";
-const ENTRY_KEYS: &str = "{d, fill?, stroke?, fillRule?, opacity?}";
-const STROKE_KEYS: &str = "{color, width?, cap?, join?, dash?}";
+const ENTRY_KEYS: &str = "{d, fill?, stroke?, fillRule?, opacity?, op?}";
+const STROKE_KEYS: &str = "{color, width?, cap?, join?, miterLimit?, dash?, dashOffset?, taper?}";
+const OPS: [&str; 4] = ["union", "subtract", "intersect", "exclude"];
 /// The most characters of a value that an error repeats.
 const QUOTED: usize = 40;
 
@@ -110,13 +116,6 @@ pub(super) fn stroke(value: &Value, field: &str, entry: bool) -> Result<()> {
     })?;
     for (key, value) in stroke {
         let at = format!("{field}.{key}");
-        let one_of = |names: &[&str]| match value.as_str() {
-            Some(name) if names.contains(&name) => Ok(()),
-            _ => Err(invalid(
-                &at,
-                format!("Stroke {key} must be {}", names.join(", ")),
-            )),
-        };
         match key.as_str() {
             "color" if value.get("type").is_some() => match entry {
                 true => return Err(invalid(&at, "The stroke of an entry is solid; put any other paint on the vector's own stroke")),
@@ -131,28 +130,128 @@ pub(super) fn stroke(value: &Value, field: &str, entry: bool) -> Result<()> {
             "width" => number(value, 0., 100_000., &at).map_err(|_| {
                 invalid(&at, "Stroke width must be one number 0..100000 in viewBox units, or a dimension token")
             })?,
-            "cap" => one_of(&["round", "butt", "square"])?,
-            "join" => one_of(&["round", "miter", "bevel"])?,
-            "dash" if solid_dash(value) => {}
-            "dash" => {
-                let pair = value.as_array().and_then(|d| match d.as_slice() {
-                    [on, off] => Some([on.as_f64()? as f32, off.as_f64()? as f32]),
-                    _ => None,
-                });
-                if !pair.is_some_and(fagent_layout::valid_dash) {
-                    return Err(invalid(&at, "Stroke dash must be [on, off]: two lengths in viewBox units, each greater than 0 and at most 10000, or [] for solid"));
-                }
-            }
+            "cap" => one_of(value, &at, key, &["round", "butt", "square"])?,
+            "join" => one_of(value, &at, key, &["round", "miter", "bevel"])?,
+            "miterLimit" => number(value, 1., MAX_MITER_LIMIT.into(), &at).map_err(|_| {
+                invalid(&at, format!("Stroke miterLimit must be a number 1..{MAX_MITER_LIMIT}: the longest miter in stroke widths"))
+            })?,
+            "dash" => dash_pattern(value, &at, "viewBox units")?,
+            "dashOffset" => dash_offset(value, &at, "viewBox units")?,
+            "taper" => taper(value, &at)?,
             "align" => return Err(invalid(&at, "A vector's stroke is centered on its path; use color, width, cap, join and dash")),
             key => {
                 return Err(invalid(
                     &at,
-                    format!("Unsupported stroke key '{}'; a vector's stroke takes color, width, cap, join and dash", quoted(key)),
+                    format!("Unsupported stroke key '{}'; a vector's stroke takes color, width, cap, join, miterLimit, dash, dashOffset and taper", quoted(key)),
                 ))
             }
         }
     }
     Ok(())
+}
+
+/// The two shares of a `taper` as the `f32` that a scene has.
+fn shares(value: &Value) -> Option<[f32; 2]> {
+    let [start, end] = &value.as_array()?[..] else {
+        return None;
+    };
+    Some([start.as_f64()? as f32, end.as_f64()? as f32])
+}
+
+fn taper(value: &Value, field: &str) -> Result<()> {
+    let is_share = |share: &f32| (0.0..=1.0).contains(share);
+    let shares = shares(value).filter(|shares| shares.iter().all(is_share));
+    match shares.is_some_and(|shares| shares != [0.0; 2]) {
+        true => Ok(()),
+        false => Err(invalid(field, "Stroke taper is [start, end]: the shares of the width, 0 to 1, where the path begins and where it ends, not both 0")),
+    }
+}
+
+/// Fails where a taper meets a dash. One of them may be the vector's and the other that of an entry or a
+/// state; an entry changes the stroke of a state as it does the one at rest.
+pub(super) fn tapered(props: &Map<String, Value>) -> Result<()> {
+    type Stroke<'a> = Option<&'a Map<String, Value>>;
+    let tapers = |v: &Value| shares(v).is_some_and(|shares| shares != [1.0; 2]);
+    let dashed = |v: &Value| v.as_array().is_some_and(|v| !v.is_empty());
+    let meet = |under: Stroke<'_>, over: Stroke<'_>| {
+        let of = |key: &str| over.and_then(|s| s.get(key)).or_else(|| under?.get(key));
+        of("taper").is_some_and(tapers) && of("dash").is_some_and(dashed)
+    };
+    let refused = |stroke: String, entry: &str| {
+        invalid(
+            format!("{stroke}.taper"),
+            format!("A tapered stroke has no dash: leave one of them out{entry} ([1,1] is no taper, [] no dash)"),
+        )
+    };
+    let entries = props.get("path").and_then(Value::as_array);
+    let entries = entries.into_iter().flatten().enumerate();
+    let entries = entries.filter_map(|(i, entry)| Some((i, entry.get("stroke")?.as_object()?)));
+    let resting = props.get("stroke").and_then(Value::as_object);
+    if meet(resting, None) {
+        return Err(refused("props.stroke".into(), ""));
+    }
+    for (i, entry) in entries.clone() {
+        if meet(resting, Some(entry)) {
+            return Err(refused(format!("props.path[{i}].stroke"), ""));
+        }
+    }
+    let states = props.get("states").and_then(Value::as_object);
+    for (name, state) in states.into_iter().flatten() {
+        let Some(stroke) = state.get("stroke").and_then(Value::as_object) else {
+            continue;
+        };
+        let field = format!("props.states.{name}.stroke");
+        if meet(Some(stroke), None) {
+            return Err(refused(field, ""));
+        }
+        let mut entries = entries.clone();
+        if let Some((i, _)) = entries.find(|(_, entry)| meet(Some(stroke), Some(entry))) {
+            return Err(refused(field, &format!(" of this and path[{i}]")));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a vector whose entries are one shape, for which one `op` is enough: what is painted is the
+/// shape, so nothing but the vector's fill can paint it.
+pub(super) fn joined(props: &Map<String, Value>) -> Result<()> {
+    let entries = props.get("path").and_then(Value::as_array);
+    let entries = entries.filter(|entries| entries.iter().any(|entry| entry.get("op").is_some()));
+    let Some(entries) = entries else {
+        return Ok(());
+    };
+    let first = entries[0].get("op").and_then(Value::as_str);
+    if let Some(op) = first.filter(|op| *op != "union") {
+        return Err(invalid(
+            "props.path[0].op",
+            format!("There is nothing before the first entry to {op} it with: op goes on the entries after it"),
+        ));
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        let own = ["fill", "stroke", "opacity"]
+            .into_iter()
+            .find(|key| entry.get(key).is_some());
+        if let Some(own) = own {
+            return Err(invalid(
+                format!("props.path[{i}].{own}"),
+                "Entries with op are one shape, which the vector's own fill paints. Put what has another look into a second vector",
+            ));
+        }
+    }
+    let states = props.get("states").and_then(Value::as_object);
+    let states = states
+        .into_iter()
+        .flatten()
+        .filter(|(_, state)| state.get("stroke").is_some());
+    let states = states.map(|(name, _)| format!("props.states.{name}.stroke"));
+    let own = props.get("stroke").map(|_| "props.stroke".to_owned());
+    match own.into_iter().chain(states).next() {
+        Some(field) => Err(invalid(
+            field,
+            "A shape made by op has no outline to stroke. Write its outline as one path without op, and stroke that, in place of this vector or in a second one over it",
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Fails when nothing gives the stroke at `field` a color: it would not be drawn.
@@ -257,10 +356,12 @@ fn entry(value: &Value, index: usize) -> Result<&str> {
             "stroke" => stroke(value, &field, true)?,
             "fillRule" => fill_rule(value, &field)?,
             "opacity" => number(value, 0., 1., &field)?,
+            "op" if value.as_str().is_some_and(|op| OPS.contains(&op)) => {}
+            "op" => return Err(invalid(&field, format!("op must be {}: what the entry does with what those before it cover", OPS.join(", ")))),
             _ => {
                 return Err(invalid(
                     &field,
-                    format!("Unsupported key '{}'; an entry of path takes d, fill, stroke, fillRule and opacity", quoted(key)),
+                    format!("Unsupported key '{}'; an entry of path takes d, fill, stroke, fillRule, opacity and op", quoted(key)),
                 ))
             }
         }

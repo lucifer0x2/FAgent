@@ -17,6 +17,7 @@ import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { adjustOf, adjustUrl } from "./adjust.ts";
 import { behind, showsBehind } from "./backdrop.ts";
 import { blends, hides, modeOf, paintOf } from "./blend.ts";
+import { smoothCorners } from "./cornerShape.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
 import type { Declarations } from "./paintStyle.ts";
 
@@ -95,9 +96,17 @@ export const shadowText = (s: SceneShadow) =>
 
 /** The corners of the box, with `more` around it. */
 function outline(node: SceneNode, more = 0): Declarations {
-  if (!more) return { "border-radius": corners(node.radius).map(px).join(" ") };
-  const radii = clampedCorners(node.bounds, node.radius).map((r) => spreadRadius(r, more));
-  return { "border-radius": radii.map(px).join(" ") };
+  const own = clampedCorners(node.bounds, node.radius);
+  if (!more)
+    return {
+      "border-radius": corners(node.radius).map(px).join(" "),
+      ...smoothCorners(node.bounds, own, node.cornerSmoothing),
+    };
+  const radii = own.map((r) => spreadRadius(r, more));
+  return {
+    "border-radius": radii.map(px).join(" "),
+    ...smoothCorners(node.bounds, own, node.cornerSmoothing, radii.map((r) => [r, r])),
+  };
 }
 
 const shown = (mode: BlendMode): Declarations => ({ display: "block", "mix-blend-mode": mode });

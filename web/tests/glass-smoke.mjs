@@ -26,7 +26,7 @@ const cells = {
   "photo-clear": glass({ radius: 0 }),
   "photo-tinted": glass({ radius: 8, depth: 10 }, { fill: "#ffffff40" }),
   "dark-splayed": glass({ splay: 1, lightAngle: 90 }),
-  "photo-deep": glass({ depth: 30, dispersion: 1 }),
+  "photo-smooth": glass({ depth: 30, dispersion: 1 }, { cornerSmoothing: 0.6 }),
   "text-frost": glass({ ...flat, radius: 6 }),
   "photo-down": growing("backdrop-blur", [12, 0]),
   "text-across": growing("backdrop-blur", [0, 8], 90),
@@ -51,7 +51,7 @@ const cells = {
  * is off by more. */
 const panes = {
   "photo-glass": [0.07, 4.5], "text-glass": [0.155, 8.2], "dark-glass": [0.21, 10.5], "photo-clear": [0.06, 4.5],
-  "photo-tinted": [0.02, 2.5], "dark-splayed": [0.205, 10.7], "photo-deep": [0.155, 9],
+  "photo-tinted": [0.02, 2.5], "dark-splayed": [0.205, 10.7], "photo-deep": [0.155, 9], "photo-smooth": [0.22, 11],
 };
 
 function design(assetId) {

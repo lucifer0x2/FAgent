@@ -712,29 +712,31 @@ fn a_painted_stroke_runs_over_the_box_of_its_node() {
     assert!(row.iter().filter(|gap| **gap).count() > 60 && row.contains(&false));
 }
 
-/// In one color it is the ring that a color gives.
+/// In one color it is the ring that a color gives, also around smoothed corners.
 #[test]
 fn a_painted_stroke_has_the_shape_of_any_other() {
-    let ring = |align: &str, width: Value, paint: Option<Value>| {
+    let ring = |align: &str, width: Value, smoothing: f64, paint: Option<Value>| {
         let mut stroke =
             json!({"color":["#b02040","#b02040","#b02040","#b02040"],"width":width,"align":align});
         if let Some(paint) = paint {
             stroke["paint"] = paint;
         }
-        let look = json!({"stroke":stroke,"radius":[30, 8, 30, 0]});
+        let look = json!({"stroke":stroke,"radius":[30, 8, 30, 0],"cornerSmoothing":smoothing});
         let bounds = [40.0, 25.0, 200.0, 70.0];
         drawn(vec![node("b", None, "rectangle", bounds, look)], 1.5)
     };
     let size = (450, 180);
     for align in ["inside", "center", "outside"] {
         for width in [json!([8, 8, 8, 8]), json!([2, 9, 0, 5])] {
-            let paint = sweep(["#b02040", "#b02040"]);
-            let name = format!("stroke-{align}");
-            let painted = ring(align, width.clone(), Some(paint));
-            let painted = both(&name, &painted, size, PARITY);
-            let plain = cpu(&ring(align, width.clone(), None), size);
-            let apart = painted.apart(&plain);
-            assert!(apart.most <= 1, "{name}, {width}: {apart:?}");
+            for smoothing in [0.0, 0.6, 1.0] {
+                let paint = sweep(["#b02040", "#b02040"]);
+                let name = format!("stroke-{align}-{smoothing}");
+                let painted = ring(align, width.clone(), smoothing, Some(paint));
+                let painted = both(&name, &painted, size, PARITY);
+                let plain = cpu(&ring(align, width.clone(), smoothing, None), size);
+                let apart = painted.apart(&plain);
+                assert!(apart.most <= 1, "{name}, {width}: {apart:?}");
+            }
         }
     }
 }
@@ -831,11 +833,15 @@ fn sheet() {
         json!({"paint":dusk,"width":[10,4,2,4],"align":"outside"}),
         json!({"paint":dusk,"width":[4,4,4,4],"align":"center","dash":[14,8]}),
         json!({"paint":{"type":"conic","stops":palette},"width":[6,6,6,6],"align":"center"}),
+        json!({"paint":dusk,"width":[8,8,8,8],"align":"inside"}),
     ];
     for (i, mut stroke) in boxes.into_iter().enumerate() {
         stroke["color"] = json!(["#000", "#000", "#000", "#000"]);
         let bounds = [30.0 + 174.0 * i as f64, 510.0, 140.0, 70.0];
-        let look = json!({"stroke":stroke,"radius":18,"fill":"#ffffff80"});
+        let mut look = json!({"stroke":stroke,"radius":18,"fill":"#ffffff80"});
+        if i == 4 {
+            look["cornerSmoothing"] = json!(1);
+        }
         nodes.push(node(&format!("box{i}"), None, "rectangle", bounds, look));
     }
     both("text-sheet", &drawn(nodes, 2.0), (1800, 1240), PARITY);

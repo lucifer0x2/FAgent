@@ -19,6 +19,7 @@ import type {
   VectorPart,
 } from "../../../renderer/types.ts";
 import { modeOf, paintOf } from "./blend.ts";
+import { isTapered, paintedParts, type Tapers } from "./joined.ts";
 import type { Declarations } from "./paintStyle.ts";
 import { shadowDeclarations, type ShadowLayers } from "./shadowFilter.ts";
 
@@ -39,10 +40,12 @@ export interface FillServer {
 export interface VectorDeclarations {
   svg: Declarations;
   parts: Declarations[];
-  /** Per part, the paths for the fills over that one, and then for its stroke; none for most. */
+  /** Per part, the paths for the fills over that one, then for its stroke, and then for each outline of
+   * that where it tapers; none for most. */
   over: Declarations[][];
   /** The groups of black copies that shadows are made of, bottom first, and the copies in each. */
   casts: Declarations[];
+  /** Those of the parts, then those of all outlines of tapered strokes. */
   copies: Declarations[];
 }
 
@@ -147,24 +150,28 @@ function partFill(vector: SceneVector, part: VectorPart) {
   return strokesOnly(vector, part) ? "none" : "inherit";
 }
 
+const strokeOf = (vector: SceneVector, part: VectorPart) =>
+  part.stroke === "none" ? {} : { ...vector.stroke, ...part.stroke };
+
 function partStroke(
   vector: SceneVector,
   part: VectorPart,
   servers: FillServer[],
 ): Declarations {
   if (part.stroke === "none") return { stroke: "none" };
-  const stroke = { ...vector.stroke, ...part.stroke };
+  const stroke = strokeOf(vector, part);
   const paint = part.stroke?.color ?? vectorStrokePaint(vector);
   const color = typeof paint === "object" ? serverUrl(paint, servers) : hexColor(paint);
   if (!color) return { stroke: "none" };
-  const dash = stroke.dash?.map((length) => finite(length, 0));
+  const dash = stroke.dash?.map((length) => `${finite(length, 0)}px`);
   return {
     stroke: color,
     "stroke-width": `${finite(stroke.width, 1)}px`,
     "stroke-linecap": oneOf(CAPS, stroke.cap),
     "stroke-linejoin": oneOf(JOINS, stroke.join),
-    "stroke-miterlimit": "4",
-    "stroke-dasharray": dash?.map((length) => `${length}px`).join(" ") ?? "none",
+    "stroke-miterlimit": String(finite(stroke.miterLimit, 4)),
+    "stroke-dasharray": dash?.length ? dash.join(" ") : "none",
+    "stroke-dashoffset": `${finite(stroke.dashOffset, 0)}px`,
   };
 }
 
@@ -182,13 +189,25 @@ export function extraFillCounts(scenes: Scene[]): Map<string, number> {
 const shows = (paint: string) =>
   paint !== "none" && paint !== "transparent" && !/^#(?:.{3}0|.{6}00)$/.test(paint);
 
-/** `extra` is the vector's own of `extraFillCounts`, `casts` its shadows in all scenes. */
+/** `extra` is the vector's own of `extraFillCounts`, `casts` its shadows in all scenes, `tapers` the
+ * outlines of its strokes. */
 export function vectorDeclarations(
   vector: SceneVector,
   servers: FillServer[] = [],
   extra = 0,
   casts?: ShadowLayers,
+  tapers: Tapers = { all: [] },
 ): VectorDeclarations {
+  const painted = paintedParts(vector);
+  const outlinesOf = (k: number) => tapers.all[k] ?? [];
+  /** Its stroke is painted by paths of its own. */
+  const isApart = (k: number) => extra > 0 || outlinesOf(k).length > 0;
+  /** An outline stands for its stroke, or nothing of that is seen. */
+  const isMade = (part: VectorPart) => !!tapers.own && isTapered(strokeOf(vector, part));
+  const lineOf = (part: VectorPart): Declarations => {
+    const line = partStroke(vector, part, servers);
+    return isMade(part) ? { ...line, stroke: "none" } : line;
+  };
   const { fill, extraFills = [], shadow = [] } = vector;
   const paintUrl = (paint: ScenePaint) =>
     typeof paint === "object" ? serverUrl(paint, servers) : hexColor(paint);
@@ -199,14 +218,14 @@ export function vectorDeclarations(
   const ruleOf = (part: VectorPart) => (part.fillRule === "evenodd" ? "evenodd" : "nonzero");
   return {
     svg: { fill: own },
-    parts: vector.parts.map((part) => ({
+    parts: painted.map((part, k) => ({
       fill: partFill(vector, part),
       "fill-rule": ruleOf(part),
       "fill-opacity": alphaOf(part),
       "stroke-opacity": alphaOf(part),
-      ...(extra ? { stroke: "none" } : partStroke(vector, part, servers)),
+      ...(isApart(k) ? { stroke: "none" } : lineOf(part)),
     })),
-    over: vector.parts.map((part) => {
+    over: painted.map((part, k) => {
       const alpha = alphaOf(part);
       const fills = Array.from({ length: extra }, (_, n): Declarations => {
         const over = fillsOver(part)[n];
@@ -220,25 +239,37 @@ export function vectorDeclarations(
           "mix-blend-mode": modeOf(over),
         };
       });
-      const stroke = partStroke(vector, part, servers);
-      return extra ? [...fills, { fill: "none", "stroke-opacity": alpha, ...stroke }] : [];
+      if (!isApart(k)) return [];
+      const paint = partStroke(vector, part, servers).stroke;
+      const outlines = outlinesOf(k).map((d): Declarations =>
+        d === tapers.own?.[k]
+          ? { display: "inline", fill: paint, "fill-opacity": alpha }
+          : { display: "none" },
+      );
+      return [...fills, { fill: "none", "stroke-opacity": alpha, ...lineOf(part) }, ...outlines];
     }),
     casts: casts ? shadowDeclarations(casts, shadow) : [],
     // A shadow is as strong as its color, whatever the paints let through.
-    copies: (casts ? vector.parts : []).map((part) => {
+    copies: casts ? [...painted.map(copyOf), ...painted.flatMap(outlineCopies)] : [],
+  };
+  function outlineCopies(part: VectorPart, k: number): Declarations[] {
+    const paint = partStroke(vector, part, servers).stroke;
+    const seen = Number(alphaOf(part)) > 0 && shows(paint);
+    return outlinesOf(k).map((d) => ({ fill: seen && d === tapers.own?.[k] ? "#000" : "none" }));
+  }
+  function copyOf(part: VectorPart): Declarations {
       const seen = (paint = "none") => Number(alphaOf(part)) > 0 && shows(paint);
       const inside = partFill(vector, part);
       const over = fillsOver(part).map((fill) => paintUrl(paintOf(fill)));
       const fills = [inside === "inherit" ? own : inside, ...over];
-      const line = partStroke(vector, part, servers);
+      const line = lineOf(part);
       return {
         fill: fills.some(seen) ? "#000" : "none",
         "fill-rule": ruleOf(part),
         ...line,
         stroke: seen(line.stroke) ? "#000" : "none",
       };
-    }),
-  };
+  }
 }
 
 export interface GradientMarkup {

@@ -88,6 +88,7 @@ struct Entry {
 /// Job records and the queue share one lock, so a queued job always has its record.
 #[derive(Default)]
 struct Table {
+    /// The one that was last asked for is the last.
     entries: VecDeque<Entry>,
     queue: Queue,
     pace: pace::Pace,

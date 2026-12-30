@@ -188,7 +188,15 @@ fn diff(a: &[u8], b: &[u8]) -> (u8, usize) {
 /// only a few antialiased edge pixels differ (float rounding of translated outlines).
 #[test]
 fn banded_pixels_match_the_single_pass_across_seams() {
-    bands_match_the_single_pass(&parse(scene(120.0, 300.0)));
+    let mut smooth = scene(120.0, 300.0);
+    for node in smooth["nodes"].as_array_mut().unwrap() {
+        if node["radius"] != 0 {
+            node["cornerSmoothing"] = json!(1);
+        }
+    }
+    for scene in [scene(120.0, 300.0), smooth] {
+        bands_match_the_single_pass(&parse(scene));
+    }
 }
 
 fn bands_match_the_single_pass(s: &PaintScene) {
@@ -553,7 +561,8 @@ fn the_shadow_of_a_far_underline_lies_whole_in_a_band() {
     same_in_bands(vec![lined("wavy", 3.0, 150.0, soft)]);
 }
 
-/// Icons whose shadows reach further than their boxes, with painted strokes, and boxes with dashes.
+/// Icons whose shadows reach further than their boxes, with painted strokes, and boxes with long
+/// dash patterns.
 #[test]
 fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
     let stops = json!([[0, "#ff2d55"], [0.5, "#ffcc0080"], [1, "#1d4ed8"]]);
@@ -561,11 +570,11 @@ fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
         json!([{"x":2,"y":9,"blur":14,"color":"#13182acc"},{"x":-3,"y":2,"color":"#7a2ad080"}]);
     // Its ink goes on for three times the height of its box.
     let icon = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,
-        "stroke":{"color":{"type":"conic","stops":stops},"width":3,"dash":[6,2],"cap":"butt"},
+        "stroke":{"color":{"type":"conic","stops":stops},"width":3,"dash":[6,2,1,2],"cap":"butt"},
         "parts":[{"d":"M4 2h16v60l-16-9z"},{"d":"M8 8h8v8H8z","fill":"#1d4ed880"}]}});
-    let ring = json!({"radius":14,"stroke":{
+    let ring = json!({"radius":14,"cornerSmoothing":0.6,"stroke":{
         "color":["#888","#888","#888","#888"],"width":[6,6,6,6],"align":"inside",
-        "dash":[9,8]}});
+        "dash":[9,8],"dashes":[9,8,1,8],"cap":"round","dashOffset":-4}});
     let bounds = [3.3, 5.1, 113.0, 281.0];
     same_in_bands(vec![
         node("ring", Some("back"), "rectangle", bounds, ring),
@@ -579,16 +588,28 @@ fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
     ]);
 }
 
-/// Far beyond its box, as its shadow is.
+/// Shapes in layers of their own, a tapered line and a text on a path, all far beyond their boxes.
 #[test]
-fn a_text_on_a_path_goes_on_across_the_seams_of_bands() {
+fn joined_shapes_and_texts_on_a_path_go_on_across_the_seams_of_bands() {
     let shadow = json!([{"x":2,"y":9,"blur":14,"color":"#13182acc"}]);
+    let sweep = json!({"type":"linear","stops":[[0, "#ff2d55"], [1, "#1d4ed880"]]});
+    let shape = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,"fill":sweep,
+        "parts":[{"d":"M2 2h20v60l-18 9z"},{"d":"M12 0c30 20-30 40 0 60h20v-60z","op":"exclude"},
+            {"d":"M0 20h30v4h-30z","op":"subtract"}]}});
+    let line = json!({"radius":0,"fill":"transparent","vector":{"viewBox":[0,0,24,24],"shadow":shadow,
+        "stroke":{"color":"#0f766e","width":6,"taper":[0.1, 1]},"parts":[{"d":"M2 2C40 20-20 40 20 70"}]}});
     let words = json!([{"text":"Down and down and on","x":0,"y":30,"width":330}]);
     let path = json!({"path":"M10 0C120 60-40 160 90 280","offset":0,"bounds":{"x":10,"y":0,"width":80,"height":280}});
     let text = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456","lines":words,
         "textShadow":shadow,"textPath":path});
-    let bounds = [6.0, 10.5, 60.0, 60.0];
-    same_in_bands(vec![node("text", Some("back"), "text", bounds, text)]);
+    let place = |id: &str, kind: &str, x: f32, look: Value| {
+        node(id, Some("back"), kind, [x, 10.5, 60.0, 60.0], look)
+    };
+    same_in_bands(vec![
+        place("shape", "vector", 4.3, shape),
+        place("line", "vector", 40.0, line),
+        place("text", "text", 6.0, text),
+    ]);
 }
 
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur

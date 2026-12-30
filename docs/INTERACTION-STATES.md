@@ -2,10 +2,11 @@
 
 Every non-page drawing node may author `props.states`, an object keyed by `hover`,
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
-Only `fill`, `opacity`, `radius`, `effects`, `blendMode`, `stroke` and `shadow` are accepted; a `vector` takes
-no `radius` ([below](#vectors)). Text color uses `fill`. Base property
+Only `fill`, `opacity`, `radius`, `effects` and `blendMode`, plus `stroke`, `shadow` and `cornerSmoothing` on box
+kinds (frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity`, `effects`, `blendMode`,
+`stroke` and `shadow` ([below](#vectors)). Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
-`{color,width?,align?,dash?}`, including four-side arrays; `strokeColor` and
+`{color,width?,align?,dash?,dashOffset?,cap?}`, including four-side arrays; `strokeColor` and
 `strokeWidth` are aliases rejected by the base catalog. A state `shadow` uses the
 base shadow schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?,blendMode?,showBehind?}`. A list of fills replaces the
 whole resting `fill`.

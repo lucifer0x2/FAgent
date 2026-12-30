@@ -433,6 +433,41 @@ fn rounded_points_go_around_the_box_and_touch_every_side() {
 }
 
 #[test]
+fn smoothed_corners_are_drawn_along_their_curve() {
+    let rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(210.0, 180.0));
+    let shape = |radius: f64, smoothing: f64| Shape {
+        rect: [0.0, 0.0, 100.0, 80.0],
+        radii: [radius; 4],
+        smoothing,
+        quad: None,
+    };
+    // At twice its size: a corner of 48 px that starts at 48 × 1.6 px from the corner.
+    let points = outline(rect, &shape(24.0, 0.6), 2.0);
+    assert_eq!(points[0].round(), pos2(87.0, 20.0));
+    let middle = 48.0 * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+    let diagonal = rect.min + vec2(middle, middle);
+    let near = |points: &[Pos2]| points.iter().any(|at| at.distance(diagonal) < 3.0);
+    assert!(near(&points));
+    for (i, at) in points.iter().enumerate() {
+        assert!(rect.expand(0.01).contains(*at), "{at:?}");
+        assert!(at.distance(points[(i + 1) % points.len()]) > 0.05, "{at:?}");
+    }
+    // It is not the round one, which a pill and a shape without smoothing still are.
+    let round = outline(rect, &shape(24.0, 0.0), 2.0);
+    assert_eq!(round, rounded(rect, [48.0; 4]));
+    assert_ne!(points.len(), round.len());
+    let pill = outline(rect, &shape(40.0, 1.0), 2.0);
+    assert_eq!(pill, rounded(rect, [80.0; 4]));
+    // As large as anything can be.
+    let side = 4e6;
+    let huge = Rect::from_min_size(pos2(0.0, 0.0), vec2(side, side));
+    let points = outline(huge, &shape(f64::from(side) / 4.0, 1.0), 1.0);
+    assert!(points.len() < 20_000, "{}", points.len());
+    let endless = Rect::from_min_size(pos2(0.0, 0.0), vec2(f32::INFINITY, 9.0));
+    outline(endless, &shape(4.0, 1.0), 1.0);
+}
+
+#[test]
 fn a_pill_has_no_two_points_in_one_place() {
     // A side made of two arcs, their radii a little too long for it or just as long.
     for radius in [30.4, 30.0, 400.0] {

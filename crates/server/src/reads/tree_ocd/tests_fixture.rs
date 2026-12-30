@@ -159,7 +159,7 @@ fn library() -> Vec<Value> {
             "button",
             "frame",
             "library",
-            json!({"component":{"name":"Button \"primary\""},"name":"Button","width":"hug","height":44,"radius":[8,8,8,2],"fill":{"styleId":"accent"},
+            json!({"component":{"name":"Button \"primary\""},"name":"Button","width":"hug","height":44,"radius":[8,8,8,2],"cornerSmoothing":0.6,"fill":{"styleId":"accent"},
             "layout":{"mode":"row","padding":[0,16],"gap":8,"align":"center","justify":"center"},
             "states":{"hover":{"fill":{"tokenId":"ink"},"opacity":0.9},"disabled":{"opacity":{"tokenId":"half"}}}}),
         ),

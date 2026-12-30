@@ -74,29 +74,46 @@ test("what texts lack is counted by property over all scenes", () => {
 });
 
 test("what nodes lack is counted by property over all scenes", () => {
-  const node = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, fill: "#fff", ...more });
-  const plain = { width: [1, 1, 1, 1], align: "inside" };
+  const bounds = { x: 0, y: 0, width: 120, height: 48 };
+  const box = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, radius: 8, bounds, ...more });
+  const plain = { width: [1, 1, 1, 1], align: "inside", dash: [4, 2] };
   const linear = { type: "linear", angle: 0, stops: [] };
   const none = [undefined, scene("vector"), { nodes: [
-    node("a", { fill: linear, shadow: [{ y: 1 }] }), node("b", { stroke: plain }),
-    node("c", { kind: "vector", effects: [{ type: "blur" }], rotate: 4 }),
+    box("a", { fill: linear, shadow: [{ y: 1 }] }), box("b", { stroke: plain }),
+    // A vector is missing as a whole.
+    box("c", { kind: "vector", effects: [{ type: "blur" }], rotate: 4 }),
   ] }];
   assert.deepEqual(undrawnProperties(none), []);
   const one = {
     nodes: [
-      node("a", { extraFills: ["#0003"], rotate: 30, effects: [{ type: "blur", radius: 2 }] }),
-      node("b", { kind: "text", fill: linear, textStroke: {}, textShadow: [{}] }),
-      node("c", { stroke: { ...plain, paint: linear }, shadow: [{ y: 1 }, { blendMode: "multiply" }] }),
-      node("d", { rotate: 1, hidden: true }),
-      node("e", { rotate: 1, opacity: 0 }),
-      node("f", { kind: "vector", isMask: "alpha", mask: "#000" }),
-      node("h", { kind: "text", fontFeatures: { tnum: 1 }, fontVariations: { wdth: 85 }, textPath: {}, decoration: { line: "underline" } }),
-      node("i", { kind: "text", decoration: { line: "underline", style: "wavy" } }),
-      node("j", { kind: "text", lines: [{ text: "a" }, { text: "g", gaps: [[0, 4]] }] }),
+      box("a", { cornerSmoothing: 0.6, stroke: plain }),
+      box("b", { cornerSmoothing: 1, stroke: { ...plain, cap: "round" } }),
+      box("c", { stroke: { ...plain, dashes: [4, 2, 1, 2] } }),
+      box("d", { cornerSmoothing: 1, hidden: true }),
+      box("e", { cornerSmoothing: 1, opacity: 0 }),
+      // As round as with it.
+      box("pill", { cornerSmoothing: 1, radius: 999 }),
     ],
   };
-  const other = { nodes: [node("g", { repeat: { type: "radial", count: 3 }, flip: "x", mask: "#000", adjust: {}, blendMode: "hue" })] };
+  const other = { nodes: [box("f", { stroke: { ...plain, dashOffset: 3 } })] };
   assert.deepEqual(undrawnProperties([one, other]), [
+    "CANVAS_NOT_DRAWN: nodes are without cornerSmoothing (2), stroke (3) in the Canvas2D fallback",
+  ]);
+  assert.deepEqual(undrawnVectors([one, other]), []);
+  const text = (id, more) => box(id, { kind: "text", ...more });
+  const all = {
+    nodes: [
+      box("a", { extraFills: ["#0003"], rotate: 30, effects: [{ type: "blur", radius: 2 }] }),
+      box("b", { stroke: { ...plain, paint: linear }, shadow: [{ y: 1 }, { blendMode: "multiply" }] }),
+      box("c", { repeat: { type: "radial", count: 3 }, flip: "x", mask: "#000", adjust: {}, blendMode: "hue" }),
+      box("d", { kind: "vector", isMask: "alpha", mask: "#000" }),
+      text("e", { fill: linear, textStroke: {}, textShadow: [{}] }),
+      text("f", { fontFeatures: { tnum: 1 }, fontVariations: { wdth: 85 }, textPath: {}, decoration: { line: "underline" } }),
+      text("g", { decoration: { line: "underline", style: "wavy" } }),
+      text("h", { lines: [{ text: "a" }, { text: "g", gaps: [[0, 4]] }] }),
+    ],
+  };
+  assert.deepEqual(undrawnProperties([all]), [
     "CANVAS_NOT_DRAWN: nodes are without fill (2), effects (1), stroke (2), shadow (2), fontFeatures (1), " +
       "fontVariations (1), textDecoration (2), textPath (1), blendMode (1), adjust (1), mask (1), isMask (1), " +
       "rotate (1), flip (1), repeat (1) in the Canvas2D fallback",

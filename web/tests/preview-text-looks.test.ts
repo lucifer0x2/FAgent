@@ -144,6 +144,22 @@ test("a painted stroke is a ring in place of a border", () => {
   assert.ok(String(dashed.attributes.d).startsWith("M10 -2L90 -2A12 12 0 0 1 102 10"), String(dashed.attributes.d));
 });
 
+/** The points are those of `corners.rs`; both edges start as far beyond their radius. */
+test("a painted ring follows smoothed corners", (t) => {
+  // As in a browser that smooths those of the box.
+  Object.defineProperty(globalThis, "CSS", { value: { supports: () => true }, configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "CSS"));
+  const one = node("b", "rectangle", { stroke: stroke(), radius: 10, cornerSmoothing: 0.5 });
+  const [[ring]] = strokeRings(scene(one)).get("b")!;
+  const d = String(ringMarkup(ring, []).attributes.d);
+  assert.ok(d.startsWith("M15 0L85 0C89.6594 0 "), d);
+  assert.equal(d.match(/C/g)!.length, 8, d);
+  assert.ok(d.includes("ZM15 4L85 4C"), d);
+  // An arc of 45° is left in the middle of a corner: 10 × (1 - cos 22.5°) from the edge.
+  const arc = 10 * (1 - Math.cos(Math.PI / 8));
+  assert.ok(d.includes(` ${Math.round((100 - 10 * (1 - Math.sin(Math.PI / 8))) * 1e4) / 1e4} ${Math.round(arc * 1e4) / 1e4} `), d);
+});
+
 test("a state shows its own rings and hides the others", () => {
   const plain = { ...stroke({ paint: undefined }) };
   const base = scene(node("b", "rectangle", { stroke: plain, extraStrokes: [stroke()] }));

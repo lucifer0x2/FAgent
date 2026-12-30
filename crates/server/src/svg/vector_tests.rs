@@ -299,9 +299,10 @@ fn a_blurred_vector_alone_blurs_as_far_as_in_its_frame() {
 
 /// Entries have colors of their own, or the paint of the vector over the box of the node.
 #[test]
-fn a_stroke_has_its_paint() {
+fn a_stroke_has_its_paint_pattern_and_miters() {
     let paint = json!({"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff80"]]});
-    let stroke = json!({"color":paint,"width":2,"cap":"butt","join":"miter","dash":[4,0.3]});
+    let stroke = json!({"color":paint,"width":2,"cap":"butt","join":"miter","miterLimit":9.5,
+        "dash":[4,2,0.3,2],"dashOffset":-1.5});
     let parts = json!([{"d":D},{"d":D,"stroke":{"color":"#00ff00","join":"round"}},
         {"d":D,"opacity":0.5,"stroke":{"dash":[]}}]);
     let both =
@@ -324,7 +325,9 @@ fn a_stroke_has_its_paint() {
     let first = [
         ("stroke", &*used),
         ("stroke-width", "2"),
-        ("stroke-dasharray", "4 0.3"),
+        ("stroke-miterlimit", "9.5"),
+        ("stroke-dasharray", "4 2 0.3 2"),
+        ("stroke-dashoffset", "-1.5"),
     ];
     for (name, value) in first {
         assert_eq!(own[0].get(name).map(String::as_str), Some(value), "{name}");
@@ -332,11 +335,13 @@ fn a_stroke_has_its_paint() {
     assert!(!own[0].contains_key("stroke-opacity"));
     assert!(own[0]["fill"].starts_with("url(#oc-pattern"));
     assert_eq!(own[1]["stroke"], "#00ff00");
+    // Round joins have no miters.
+    assert!(!own[1].contains_key("stroke-miterlimit"));
     assert_eq!(
         (&*own[2]["stroke"], &*own[2]["stroke-opacity"]),
         (&*used, "0.5")
     );
-    assert!(!own[2].contains_key("stroke-dasharray"));
+    assert!(!own[2].contains_key("stroke-dasharray") && !own[2].contains_key("stroke-dashoffset"));
 }
 
 /// An image and a mesh are stretched over all of a stroke, the box of 48 px and 2 px around it.

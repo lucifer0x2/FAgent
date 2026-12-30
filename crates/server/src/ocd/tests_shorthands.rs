@@ -58,6 +58,14 @@ fn size_and_dimensions() {
 fn radius() {
     assert_eq!(props("rect r=8"), json!({"radius":8}));
     assert_eq!(props("rect r=8,8,0,0"), json!({"radius":[8,8,0,0]}));
+    assert_eq!(
+        props("rect r=8 cornerSmoothing=$smooth"),
+        json!({"radius":8,"cornerSmoothing":{"tokenId":"smooth"}})
+    );
+    assert_eq!(
+        props("rect cornerSmoothing=0.6"),
+        json!({"cornerSmoothing":0.6})
+    );
 }
 
 #[test]

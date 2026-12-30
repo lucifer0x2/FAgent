@@ -25,7 +25,7 @@ fagent-desktop ───────► egui + engine-wasm (native) → fagent-p
 | `crates/node-memory` | `NodeMemory`: in-memory engine for hot projects, no database knowledge; every latest-revision read (scoped and full snapshots) and every batch goes through it. A load only indexes; the host may have the project validated in full after it, for a report. Each batch is validated on its delta (per-op checks, then the end-of-batch rules of `scene-input` `validate::delta`). Storage keeps identity and freshness, persists the rows a batch returns and reads past revisions from the database; there is no storage snapshot cache |
 | `crates/scene-input` | Authored models, validation and scene input preparation |
 | `crates/layout` | Taffy layout with text measurement (also the chromium worker's `layout-step`) |
-| `crates/vector` | Path data of `vector` nodes, apart from scenes and painters (`kurbo` only): strict parser with the place of a mistake, limits, view box placement, strokes as outlines, curves as lines. Layout, `paint-core`, `paint-vello` and the SVG export read paths through it |
+| `crates/vector` | Path data of `vector` nodes, apart from scenes and painters (`kurbo` only): strict parser with the place of a mistake, limits, view box placement, strokes as outlines, curves as lines. Layout, `paint-core`, `paint-vello` and the SVG export read paths through it. Also `Corners`: the outline of a box with round or smoothed corners, and those at a distance from it, for `paint-vello`, the SVG export and the desktop app |
 | `crates/text` | Font loading, HarfRust shaping and glyph outlines shared by measure and paint |
 | `crates/paint-core` | Backend-neutral paint contract: wire scene, validation, strict resources, image decode/ICC, PNG encode |
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
@@ -122,7 +122,8 @@ in view box units, and draws it as straight lines within 0.08 px of its curves, 
 of 19 % in scale (`crates/paint-vello/src/lines.rs`): Vello's own curves are too coarse for icons.
 Text and boxes go to Vello as before. Its shadows go through the same code as those of a text
 (`crates/paint-vello/src/shadow/cast.rs`): the filter over all that casts them in one color or, too
-soft for a filter, rows of pixels computed from its outlines. What a commit takes is judged by the same
+soft for a filter, rows of pixels computed from its outlines. Dash patterns of boxes and paths are one
+type, `Dashes` in `crates/vector`. What a commit takes is judged by the same
 parser (`crates/scene-input/src/validate/vector.rs`), and tree reads leave path data out
 (`crates/server/src/reads/path_data.rs`). `crates/server/src/vector` turns SVG markup into these props
 before a batch reaches storage: `input` takes `svg` out of the operations, `markup` reads the elements
@@ -213,7 +214,8 @@ Choosing:
   drawn in row bands and streamed into the PNG
   ([Task 57](../tasks/57-large-frame-renders.md)); `chromium` stops at 16 Mpx.
 - Dashed strokes (`stroke.dash`) are drawn only by `vello` (and the Vello viewer); `chromium`
-  draws them solid. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
+  draws them solid, and says so (`CANVAS_NOT_DRAWN`) of more than one pair, a cap or an offset, as of smoothed
+  corners, which it draws round. Likewise a stroke list (Task 55): `vello` draws every entry, `chromium`
   only the first (the scene's `stroke`; `extraStrokes` are ignored). Effects (Task 65)
   are drawn only by `vello`, and `chromium` reports them as `CANVAS_NOT_DRAWN`. So it does with a
   painted stroke, which it draws in its mean color, with the paint, outline and shadows of a text, which it leaves

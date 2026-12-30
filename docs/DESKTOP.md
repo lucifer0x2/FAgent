@@ -313,7 +313,8 @@ some of their room, and shown as they are until then. Images that the
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
   its own fill, or a card with its photo end at or cross the same edge. A blur keeps its filter when
-  it is narrow, strong, or on uneven corners. A text whose letters or lines share a pixel at such an
+  it is narrow, strong, or on uneven corners; smoothed corners are computed as round ones, and what
+  that is off by counts too. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
   another plan once those have arrived. A blend mode can make any difference larger, so what lies below
@@ -357,7 +358,7 @@ some of their room, and shown as they are until then. Images that the
 - **Boxes without strips.** A path becomes strips: rows of 4 px, each with at least three parts. The
   fork draws the straight part of a box with round corners as a rectangle, and a computed blur whose
   area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
-  its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
+  its edges are not on whole pixels. Boxes with smoothed corners are strips as a whole. A 4K view of the bench's board with 60 screens has 32,000 strips
   instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
   Solid boxes keep their pixels, but for a rare one that is off by 1/255, and so do blurs. In a
   gradient a few pixels take the next color of its table, which at a hard stop is the other side of

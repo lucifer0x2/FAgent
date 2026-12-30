@@ -1,11 +1,12 @@
 /**
  * Paints and effects that are pictures to the renderer. Noise, patterns and meshes come from the
  * server as data URIs (`/jobs/:id/pictures`), and so do nodes with a halftone or a dither, whose
- * effect works on whole pixels. A texture is an SVG filter with the noise that the renderer uses, and
- * so is a blur that grows, with a few even ones.
+ * effect works on whole pixels, and the outlines of strokes that taper. A texture is an SVG filter with the
+ * noise that the renderer uses, and so is a blur that grows, with a few even ones.
  */
 import type { Effect, MadePaint, Scene, SceneFill, SceneNode } from "../../../renderer/types.ts";
 import { blursOf, isGrowing } from "./backdrop.ts";
+import { hasTaper, type Tapers } from "./joined.ts";
 import type { Declarations } from "./paintStyle.ts";
 import type { Markup } from "./vectorServer.ts";
 
@@ -21,12 +22,15 @@ interface Picture {
 export interface ScenePictures {
   paints: (Picture & { paint: MadePaint })[];
   nodes: (Picture & { nodeId: string })[];
+  /** Of strokes that taper, by the parts of a vector: path data in its units. */
+  outlines: { nodeId: string; parts: (string | null)[] }[];
 }
 
 /** The pictures of all scenes that a preview shows. */
 export interface MadePictures {
   paint(paint: MadePaint): Picture | undefined;
   node(node: SceneNode): Picture | undefined;
+  tapers(node: SceneNode): Tapers | undefined;
 }
 
 export const isMade = (paint: unknown): paint is MadePaint =>
@@ -49,9 +53,12 @@ export const paintsOf = (node: SceneNode): (SceneFill | undefined)[] => [
   ...[node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint),
 ];
 
-/** Whether `scene` has anything that needs a picture. */
-export const needsPictures = (scene: Scene) =>
+/** Whether `scene` has anything that is a picture. */
+const isDrawn = (scene: Scene) =>
   scene.nodes.some((node) => isPictured(node) || paintsOf(node).some(isMade));
+
+/** Whether `scene` has anything that needs a picture, or the outline of a stroke. */
+export const needsPictures = (scene: Scene) => isDrawn(scene) || scene.nodes.some(hasTaper);
 
 /** Two scenes write a pattern alike whose node looks other in them: `tile` says which picture is meant,
  * also to whatever else compares paints. */
@@ -62,6 +69,8 @@ export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): 
   const paints = new Map<string, Picture>();
   const nodes = new Map<SceneNode, Picture>();
   const tiles = new Map<string, number>();
+  const drawn = new Map<SceneNode, (string | undefined)[]>();
+  const outlines = new Map<string, string[][]>();
   for (const { scene, pictures } of all) {
     const own = new Map(pictures.paints.map((one) => [key(one.paint), one]));
     for (const paint of scene.nodes.flatMap(paintsOf).filter(isMade) as Tiled[]) {
@@ -74,26 +83,62 @@ export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): 
     for (const [name, one] of own) paints.set(name, one);
     const byId = new Map(scene.nodes.map((node) => [node.id, node]));
     for (const one of pictures.nodes) nodes.set(byId.get(one.nodeId)!, one);
+    // One that is not there has no stroke that would be seen.
+    for (const node of scene.nodes) if (hasTaper(node)) drawn.set(node, []);
+    for (const { nodeId, parts } of pictures.outlines) {
+      drawn.set(byId.get(nodeId)!, parts.map((d) => d ?? undefined));
+      const known = outlines.get(nodeId) ?? parts.map((): string[] => []);
+      parts.forEach((d, k) => d && !known[k].includes(d) && known[k].push(d));
+      outlines.set(nodeId, known);
+    }
   }
-  return { paint: (paint) => paints.get(key(paint)), node: (node) => nodes.get(node) };
+  return {
+    paint: (paint) => paints.get(key(paint)),
+    node: (node) => nodes.get(node),
+    tapers(node) {
+      const all = outlines.get(node.id);
+      const own = drawn.get(node);
+      return (all || own) && { all: all ?? [], own };
+    },
+  };
 }
 
+/** A job of the server with its scene. */
+interface SceneJob {
+  jobId: string;
+  scene?: Scene;
+}
+
+/** What is wrong with `scene` without its pictures. */
+const withoutPictures = (scene: Scene) => [
+  ...(isDrawn(scene) ? ["Noise, patterns, meshes, halftones and dithers are not shown"] : []),
+  ...(scene.nodes.some(hasTaper) ? ["Strokes that taper are shown even"] : []),
+];
+
 /**
- * The pictures of those of `jobs` that need some. A scene whose pictures cannot be read is shown without
- * them, and `diagnostics` say so.
+ * The pictures of those of `jobs` that need some. The server keeps a few jobs: for one that it has let go
+ * of since, `again` asks for the same scene once more. A scene whose pictures cannot be read is shown
+ * without them, and `diagnostics` say so.
  */
 export async function readPictures(
-  jobs: { jobId: string; scene?: Scene }[],
+  jobs: SceneJob[],
   read: (path: string) => Promise<ScenePictures>,
+  again: (index: number) => Promise<SceneJob>,
 ): Promise<{ made?: MadePictures; diagnostics: string[] }> {
   const diagnostics = new Set<string>();
-  const drawn = jobs.map(async ({ jobId, scene }) => {
+  const ask = ({ jobId }: SceneJob) => read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`);
+  const drawn = jobs.map(async (job, index) => {
+    const { scene } = job;
     if (!scene || !needsPictures(scene)) return [];
     try {
-      return [{ scene, pictures: await read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`) }];
+      const pictures = await ask(job).catch(async (cause) => {
+        if (cause.code !== "JOB_NOT_FOUND") throw cause;
+        return ask(await again(index));
+      });
+      return [{ scene, pictures }];
     } catch (cause) {
-      const what = "Noise, patterns, meshes, halftones and dithers are not shown";
-      diagnostics.add(`${what}: ${(cause as Error).message}`);
+      for (const what of withoutPictures(scene))
+        diagnostics.add(`${what}: ${(cause as Error).message}`);
       return [];
     }
   });

@@ -1,10 +1,10 @@
 //! What a node of kind `vector` draws: path data in view box units, and its paint. The authored
 //! `path` and the scene's `vector` share the form of an entry; paint is inherited only when it is
 //! drawn ([`SceneVector::paints`]), because a state may replace the node's after layout.
+use super::dash::{Dash, dash_or_solid, valid_dash_offset};
 use super::paint::solid;
-use super::stroke::{dash_or_solid, valid_dash};
 use super::{BlendMode, Fill, MAX_TEXT_SHADOWS, Paint, Shadow};
-use fagent_vector::{ViewBox, kurbo, limits};
+use fagent_vector::{MITER_LIMIT, Op, ViewBox, kurbo, limits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A vector that nobody gave a paint is filled like text.
@@ -38,7 +38,30 @@ pub enum StrokeJoin {
     Bevel,
 }
 
-/// Centered on the path; `width` and `dash` are in view box units, the miter limit is 4.
+/// What an entry does with what those before it cover ([`fagent_vector::join`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathOp {
+    #[default]
+    Union,
+    Subtract,
+    Intersect,
+    Exclude,
+}
+
+/// The shares of its width that a stroke has where a subpath begins and where it ends, 0 to 1.
+pub type Taper = [f32; 2];
+
+/// One that changes something.
+fn tapers(taper: &Taper) -> bool {
+    *taper != [1.0; 2]
+}
+
+fn valid_taper(taper: &Taper) -> bool {
+    taper.iter().all(|share| (0.0..=1.0).contains(share)) && *taper != [0.0; 2]
+}
+
+/// Centered on the path. Lengths are in view box units.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorStroke {
@@ -50,16 +73,35 @@ pub struct VectorStroke {
     pub cap: StrokeCap,
     #[serde(default)]
     pub join: StrokeJoin,
+    /// The most widths that a miter is long, from the inner corner to its tip. Beyond that it is
+    /// cut off.
+    #[serde(default = "four", skip_serializing_if = "is_four")]
+    pub miter_limit: f32,
     #[serde(
         default,
         deserialize_with = "dash_or_solid",
         skip_serializing_if = "Option::is_none"
     )]
-    pub dash: Option<[f32; 2]>,
+    pub dash: Option<Dash>,
+    /// How far into the pattern each subpath begins.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub dash_offset: f32,
+    /// Not with a `dash`. Omitted when the width stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Taper>,
 }
 
 fn one() -> f32 {
     1.0
+}
+
+/// SVG's miter limit.
+fn four() -> f32 {
+    MITER_LIMIT as f32
+}
+
+fn is_four(limit: &f32) -> bool {
+    *limit == four()
 }
 
 impl VectorStroke {
@@ -69,7 +111,10 @@ impl VectorStroke {
             width: Some(self.width),
             cap: Some(self.cap),
             join: Some(self.join),
+            miter_limit: Some(self.miter_limit),
             dash: Some(self.dash),
+            dash_offset: Some(self.dash_offset),
+            taper: self.taper,
         }
     }
 }
@@ -86,35 +131,47 @@ pub struct VectorStrokePatch {
     pub cap: Option<StrokeCap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join: Option<StrokeJoin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miter_limit: Option<f32>,
     /// `Some(None)`, which is `[]` or `null` in JSON, makes a dashed stroke solid.
     #[serde(
         deserialize_with = "stated_dash",
         serialize_with = "dash_or_empty",
         skip_serializing_if = "Option::is_none"
     )]
-    pub dash: Option<Option<[f32; 2]>>,
+    pub dash: Option<Option<Dash>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_offset: Option<f32>,
+    /// `[1, 1]` makes a tapered stroke even.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Taper>,
 }
 
-fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<[f32; 2]>>, D::Error> {
+fn stated_dash<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Dash>>, D::Error> {
     dash_or_solid(d).map(Some)
 }
 
-fn dash_or_empty<S: Serializer>(dash: &Option<Option<[f32; 2]>>, s: S) -> Result<S::Ok, S::Error> {
+fn dash_or_empty<S: Serializer>(dash: &Option<Option<Dash>>, s: S) -> Result<S::Ok, S::Error> {
     let dash = dash.as_ref().and_then(Option::as_ref);
-    dash.map_or(&[] as &[f32], <[f32; 2]>::as_slice)
-        .serialize(s)
+    dash.map_or(&[] as &[f32], Dash::lengths).serialize(s)
 }
 
 impl VectorStrokePatch {
     /// `under` with these keys, or a stroke of its own when it has a color. `None` paints nothing.
     pub fn over(&self, under: Option<&VectorStroke>) -> Option<VectorStroke> {
         let color = self.color.as_ref().or(under.map(|s| &s.color))?;
+        let miter_limit = self.miter_limit.or(under.map(|s| s.miter_limit));
+        let dash_offset = self.dash_offset.or(under.map(|s| s.dash_offset));
+        let taper = self.taper.or(under.and_then(|s| s.taper));
         Some(VectorStroke {
             color: color.clone(),
             width: self.width.or(under.map(|s| s.width)).unwrap_or(1.0),
             cap: self.cap.or(under.map(|s| s.cap)).unwrap_or_default(),
             join: self.join.or(under.map(|s| s.join)).unwrap_or_default(),
+            miter_limit: miter_limit.unwrap_or_else(four),
             dash: self.dash.unwrap_or(under.and_then(|s| s.dash)),
+            dash_offset: dash_offset.unwrap_or(0.0),
+            taper: taper.filter(tapers),
         })
     }
 
@@ -127,9 +184,15 @@ impl VectorStrokePatch {
         };
         color
             && (self.width).is_none_or(|w| w.is_finite() && (0.0..=MAX_WIDTH).contains(&w))
-            && self.dash.flatten().is_none_or(valid_dash)
+            && (self.miter_limit).is_none_or(|v| (1.0..=MAX_MITER_LIMIT).contains(&v))
+            && self.dash.flatten().is_none_or(|dash| dash.valid())
+            && self.dash_offset.is_none_or(valid_dash_offset)
+            && self.taper.as_ref().is_none_or(valid_taper)
     }
 }
+
+/// `miterLimit` is 1 up to this: beyond it corners are needles.
+pub const MAX_MITER_LIMIT: f32 = 100.0;
 
 /// The `stroke` of an entry.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +226,9 @@ pub struct VectorPart {
     /// Multiplies the alpha of both paints. It makes no group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
+    /// One that has it makes all entries one shape ([`SceneVector::is_joined`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<PathOp>,
 }
 
 /// The authored `path`: path data, or entries painted in order, bottom first.
@@ -218,6 +284,12 @@ pub struct PaintedPart<'a> {
 }
 
 impl SceneVector {
+    /// Whether its parts are one shape, made by the `op` of each, which the vector's fills paint. Such a
+    /// vector has no stroke, and its parts no paint.
+    pub fn is_joined(&self) -> bool {
+        self.parts.iter().any(|part| part.op.is_some())
+    }
+
     /// The parts as they are painted, bottom first. A paint that a part leaves out is the
     /// vector's, a stroke key by key. Where neither states any there is a fill like that of text;
     /// `"none"` is a statement.
@@ -271,6 +343,18 @@ impl SceneVector {
         if self.view().is_none() {
             return Err(ViewBox::RULE);
         }
+        if self.is_joined() {
+            let has_paint = |part: &VectorPart| {
+                part.fill.is_some() || part.stroke.is_some() || part.opacity.is_some()
+            };
+            let first = self.parts.first().and_then(|part| part.op);
+            if self.stroke.is_some()
+                || self.parts.iter().any(has_paint)
+                || first.unwrap_or_default() != PathOp::Union
+            {
+                return Err("The parts that op joins are one shape, filled by the vector alone");
+            }
+        }
         let named = |color: &str| solid(color) || color == "transparent" || color == NONE;
         let good = match &self.fill {
             None => true,
@@ -302,12 +386,28 @@ impl SceneVector {
                 return Err("Invalid opacity of a vector's part");
             }
         }
+        let strokes = self.paints().filter_map(|part| part.stroke);
+        let tapered_dash = |s: VectorStroke| s.taper.is_some() && s.dash.is_some();
+        if strokes.chain(self.stroke.clone()).any(tapered_dash) {
+            return Err("A tapered stroke has no dash");
+        }
         Ok(())
     }
 }
 
 /// View box units, as far as coordinates may be.
 const MAX_WIDTH: f32 = limits::MAX_COORDINATE as f32;
+
+impl From<PathOp> for Op {
+    fn from(op: PathOp) -> Self {
+        match op {
+            PathOp::Union => Self::Union,
+            PathOp::Subtract => Self::Subtract,
+            PathOp::Intersect => Self::Intersect,
+            PathOp::Exclude => Self::Exclude,
+        }
+    }
+}
 
 impl From<StrokeCap> for kurbo::Cap {
     fn from(cap: StrokeCap) -> Self {
@@ -335,7 +435,8 @@ impl From<&VectorStroke> for fagent_vector::StrokeStyle {
             width: stroke.width.into(),
             cap: stroke.cap.into(),
             join: stroke.join.into(),
-            dash: stroke.dash.map(|dash| dash.map(f64::from)),
+            miter_limit: stroke.miter_limit.into(),
+            dash: stroke.dash.and_then(|dash| dash.at(stroke.dash_offset)),
         }
     }
 }

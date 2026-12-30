@@ -1,5 +1,5 @@
 //! Two screens with the looks of Task 65: glass, growing blurs, masks, blend modes, made textures, turns
-//! and copies.
+//! and copies, joined shapes, tapers and text along a path.
 use super::{node, picture};
 use fagent_storage::{BatchRequest, Storage};
 use serde_json::{json, Value};
@@ -24,14 +24,14 @@ pub fn effects(storage: &Storage) {
     let sunset = json!([{"type":"mesh","points":[[0,0,"#1d3f8f"],[1,0,"#5856d6"],[0.5,0.45,"#e0567a"],[0,1,"#ff9f45"],[1,1,"#ffd36b"]]},
         {"type":"noise","size":1,"density":0.5,"colors":["#ffffff18"]}]);
     let rays = json!({"type":"radial","count":12,"center":[0.5,4.2]});
-    let star = "M12 3l2.4 6.4h6.4l-4.8 4 1.6 7.2-5.6-4-5.6 4 1.6-7.2-4.8-4h6.4z";
+    let star = "M12 1l3 8h8l-6 5 2 9-7-5-7 5 2-9-6-5h8z";
     let operations = vec![
         node("home", "page", None, json!({"name":"Home"})),
         node(
             "trip",
             "frame",
             Some("home"),
-            json!({"name":"Trip","width":390,"height":844,"radius":40,"fill":sunset}),
+            json!({"name":"Trip","width":390,"height":844,"radius":40,"cornerSmoothing":0.6,"fill":sunset}),
         ),
         on(
             "sun",
@@ -48,12 +48,13 @@ pub fn effects(storage: &Storage) {
             json!({"radius":3,"fill":"#ffe7a8","repeat":rays}),
         ),
         word(
-            "title",
+            "arc",
             "trip",
-            [75., 44., 240., 40.],
+            [75., 60., 240., 120.],
             "Along the coast",
             26.,
-            json!({"textAlign":"center","shadow":[{"y":2,"blur":6,"color":"#00000066"}]}),
+            json!({"textAlign":"center",
+            "textPath":{"path":"M0 118A120 118 0 0 1 240 118"}}),
         ),
         on(
             "list",
@@ -77,7 +78,7 @@ pub fn effects(storage: &Storage) {
             "trip",
             [40., 596., 104., 104.],
             json!({"viewBox":[24,24],"rotate":-12,
-            "path":format!("M12 0a12 12 0 1 0 0 24 12 12 0 1 0 0-24z{star}"),"fillRule":"evenodd",
+            "path":[{"d":"M12 0a12 12 0 1 0 0 24 12 12 0 1 0 0-24z"},{"d":star,"op":"subtract"}],
             "fill":{"type":"linear","angle":135,"stops":[[0,"#ffffff"],[1,"#ffd36b"]]},
             "shadow":[{"y":6,"blur":14,"color":"#00000055"}]}),
         ),
@@ -87,14 +88,14 @@ pub fn effects(storage: &Storage) {
             "trip",
             [150., 640., 80., 50.],
             json!({"viewBox":[80,50],"path":"M4 40C26-10 46 70 76 10","fill":"none",
-            "stroke":{"color":{"type":"linear","angle":90,"stops":[[0,"#ffffff"],[1,"#ffd36b"]]},"width":7}}),
+            "stroke":{"color":"#ffffff","width":7,"taper":[1,0.1]}}),
         ),
         on(
             "bar",
             "frame",
             "trip",
             [24., 736., 342., 72.],
-            json!({"radius":36,"fill":"#ffffff1a",
+            json!({"radius":36,"cornerSmoothing":0.6,"fill":"#ffffff1a",
             "effects":[{"type":"glass"}],"shadow":[{"y":10,"blur":30,"color":"#00000033"}]}),
         ),
         word(
@@ -168,9 +169,10 @@ pub fn effects(storage: &Storage) {
             "small",
             "poster",
             [24., 730., 342., 40.],
-            "in two colors",
+            "underlined by hand",
             24.,
-            json!({"fill":"#13182a"}),
+            json!({"fill":"#13182a",
+            "textDecoration":{"line":"underline","style":"wavy","color":"#e0567a","thickness":2}}),
         ),
         on(
             "shade",
@@ -184,7 +186,7 @@ pub fn effects(storage: &Storage) {
         let (card, line) = (format!("stop-{i}"), format!("stop-{i}-name"));
         let names = ["Lighthouse", "Harbour", "Old bridge", "Pine beach"];
         [
-            on(&card, "frame", "list", [0., 68. * f64::from(i), 342., 58.], json!({"radius":18,"fill":"#ffffff30",
+            on(&card, "frame", "list", [0., 68. * f64::from(i), 342., 58.], json!({"radius":18,"cornerSmoothing":0.6,"fill":"#ffffff30",
                 "stroke":{"color":{"type":"linear","angle":160,"stops":[[0,"#ffffffa0"],[1,"#ffffff10"]]},"width":1}})),
             word(&line, &card, [18., 17., 280., 24.], names[i as usize], 18., json!({})),
         ]

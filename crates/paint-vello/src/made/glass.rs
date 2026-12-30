@@ -6,9 +6,9 @@
 use super::make::Canvas;
 use super::sampled::Sampled;
 use crate::effects::bent;
-use crate::geometry::Radii;
+use crate::geometry::Corners;
 use fagent_layout::Glass;
-use vello_common::kurbo::{Point, Rect};
+use vello_common::kurbo::{PathEl, Point, Rect};
 
 /// Of the lit line along the outline, px: it fades in the inner half.
 const LINE: f64 = 1.5;
@@ -20,11 +20,26 @@ const SHADE: f64 = 0.2;
 /// from inside.
 const OPPOSITE: f64 = 0.6;
 
+/// Directions from an edge to the next one that a smoothed corner is looked at from.
+const DIRECTIONS: usize = 33;
+
+/// A corner that is no part of a circle: how far the lines that touch it are from the corner of the box,
+/// by direction.
+type Smoothed = [f64; DIRECTIONS];
+
 /// The outline of the box and distances from it.
 struct Outline {
     area: Rect,
-    /// Clockwise from the top left.
+    /// Radii clockwise from the top left, and how far from that corner of the box the outline is no straight
+    /// line any more.
     radii: [f64; 4],
+    reaches: [f64; 4],
+    smoothed: Option<Box<Smooth>>,
+}
+
+struct Smooth {
+    corners: [Smoothed; 4],
+    directions: [[f64; 2]; DIRECTIONS],
 }
 
 /// The nearest point of an outline: how far away it is, and the direction out of the box there.
@@ -34,13 +49,51 @@ struct Edge {
     out: [f64; 2],
 }
 
+/// The direction of a corner's line number `i`: 0 is that of a side, and the last one that of the top or
+/// the bottom. There are more of them near those, where a smoothed corner hardly turns.
+fn direction(i: f64) -> [f64; 2] {
+    use std::f64::consts::{FRAC_PI_4, PI};
+    let angle = FRAC_PI_4 * (1.0 - (PI * i / (DIRECTIONS - 1) as f64).cos());
+    let (sin, cos) = angle.sin_cos();
+    [cos, sin]
+}
+
 impl Outline {
-    fn new(area: Rect, corners: Radii) -> Self {
-        let radii = corners.map(|[r, _]| r);
-        Self { area, radii }
+    fn new(area: Rect, corners: Corners) -> Self {
+        let smoothed = corners.is_smooth().then(|| {
+            // Points of the whole outline, each counted from all four corners.
+            let mut points: Vec<Point> = Vec::new();
+            vello_common::kurbo::flatten(corners.path(area), 0.01, |el| {
+                if let PathEl::MoveTo(p) | PathEl::LineTo(p) = el {
+                    points.push(p);
+                }
+            });
+            let directions = std::array::from_fn(|i| direction(i as f64));
+            let corner = |k: usize| -> Smoothed {
+                directions.map(|[x, y]| {
+                    let from = points.iter().map(|p| {
+                        let [a, b] = folded(area, k, [p.x, p.y]);
+                        a * x + b * y
+                    });
+                    from.fold(f64::MAX, f64::min)
+                })
+            };
+            Box::new(Smooth {
+                corners: std::array::from_fn(corner),
+                directions,
+            })
+        });
+        let radii = corners.radii().map(|[r, _]| r);
+        let smoothing = corners.smoothing();
+        Self {
+            area,
+            radii,
+            reaches: std::array::from_fn(|k| radii[k] * (1.0 + smoothing[k])),
+            smoothed,
+        }
     }
 
-    /// The outline, rounder where a radius is less than `least` and there is room.
+    /// The outline with round corners, rounder where a radius is less than `least` and there is room.
     fn at_least(&self, least: f64) -> Self {
         let (width, height) = (self.area.width(), self.area.height());
         let radii = std::array::from_fn(|k| {
@@ -51,6 +104,8 @@ impl Outline {
         Self {
             area: self.area,
             radii,
+            reaches: radii,
+            smoothed: None,
         }
     }
 
@@ -70,7 +125,7 @@ impl Outline {
                     if k >= 2 { y } else { -y },
                 ],
             };
-            if a < self.radii[k] && b < self.radii[k] {
+            if a < self.reaches[k] && b < self.reaches[k] {
                 let (distance, out) = self.corner(k, [a, b]);
                 return near(distance, out);
             }
@@ -88,6 +143,27 @@ impl Outline {
     /// the nearest one, and out towards that corner.
     #[inline]
     fn corner(&self, k: usize, [a, b]: [f64; 2]) -> (f64, [f64; 2]) {
+        if let Some(smooth) = &self.smoothed {
+            let lines = &smooth.corners[k];
+            let from = |i: usize| {
+                let [x, y] = smooth.directions[i];
+                a * x + b * y - lines[i]
+            };
+            let all: [f64; DIRECTIONS] = std::array::from_fn(from);
+            let least = (0..DIRECTIONS).fold(0, |m, i| if all[i] < all[m] { i } else { m });
+            let i = least.clamp(1, DIRECTIONS - 2);
+            // The least of the parabola through it and those beside it.
+            let (before, here, after) = (all[i - 1], all[i], all[i + 1]);
+            let bend = before - 2.0 * here + after;
+            let by = if bend > 1e-9 {
+                (before - after) / (2.0 * bend)
+            } else {
+                0.0
+            };
+            let by = by.clamp(-1.0, 1.0);
+            let distance = here - 0.25 * (before - after) * by;
+            return (distance, direction(i as f64 + by));
+        }
         let r = self.radii[k];
         let (x, y) = (r - a, r - b);
         let length = (x * x + y * y).sqrt().max(1e-9);
@@ -114,7 +190,7 @@ fn folded(area: Rect, k: usize, [x, y]: [f64; 2]) -> [f64; 2] {
 pub(super) fn seen(
     canvas: &Canvas,
     area: Rect,
-    corners: Radii,
+    corners: Corners,
     glass: &Glass,
     behind: Option<&Sampled>,
 ) -> Vec<u8> {
@@ -131,6 +207,8 @@ pub(super) fn seen(
     let bent = bent(glass).map(|by| by * shrunk);
     let frosted = glass.radius > 0.0;
     let light = Light::new(glass);
+    // The outline is within this of that of the lens, or further out.
+    let near = LINE + corners.from_round();
     let (width, height) = (width as usize, height as usize);
     let mut rows = behind.map(|behind| behind.rows(grid, width));
     let mut out = Vec::with_capacity(width * height * 4);
@@ -170,8 +248,7 @@ pub(super) fn seen(
                 _ => [0.0; 4],
             };
             let mut lit = light.glow(edge) * part;
-            // The outline is that of the lens, or further out.
-            if edge.distance < LINE {
+            if edge.distance < near {
                 let edge = outline.edge(at);
                 let line = (2.0 * (1.0 - edge.distance / LINE)).clamp(0.0, 1.0);
                 if line > 0.0 {
@@ -248,17 +325,22 @@ impl Light {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry;
-    use vello_common::kurbo::{ParamCurve, ParamCurveNearest, Shape};
+    use vello_common::kurbo::{ParamCurve, ParamCurveNearest, Shape, Size};
 
     /// Against the nearest point of the path itself.
     #[test]
     fn an_edge_is_as_far_as_the_outline_and_faces_it() {
         let area = Rect::new(10.0, 20.0, 210.0, 140.0);
-        for radii in [[0.0; 4], [30.0; 4], [60.0, 0.0, 12.0, 30.0]] {
-            let corners = radii.map(|r| [r, r]);
+        for (radii, smoothing) in [
+            ([0.0; 4], 0.0),
+            ([30.0; 4], 0.0),
+            ([60.0, 0.0, 12.0, 30.0], 0.0),
+            ([30.0; 4], 0.6),
+            ([50.0, 5.0, 20.0, 0.0], 1.0),
+        ] {
+            let corners = Corners::new(Size::new(200.0, 120.0), radii, smoothing);
             let outline = Outline::new(area, corners);
-            let path = geometry::rounded(area, corners);
+            let path = corners.path(area);
             for (x, y) in (0..40).flat_map(|y| (0..67).map(move |x| (x, y))) {
                 let at = Point::new(11.0 + 3.0 * f64::from(x), 21.0 + 3.0 * f64::from(y));
                 let edge = outline.edge([at.x, at.y]);
@@ -271,7 +353,7 @@ mod tests {
                 });
                 let (far, point) = nearest.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
                 let far = far.sqrt();
-                let case = format!("{radii:?}, {at:?}: {far}, {}", edge.distance);
+                let case = format!("{radii:?}, {smoothing}, {at:?}: {far}, {}", edge.distance);
                 assert!((edge.distance - far).abs() < 0.05, "{case}");
                 // Close to the middle between two edges it may be either.
                 let out = (point - at) / far.max(1e-9);

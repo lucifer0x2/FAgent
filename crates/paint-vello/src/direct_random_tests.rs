@@ -553,6 +553,16 @@ fn repaint(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Smooths the corners of most boxes that have round ones, and paints with every kind.
+fn smooth(nodes: &mut [Value], seed: u64) {
+    repaint(nodes, seed);
+    let mut rng = Rng::new(70_000 + seed);
+    for node in nodes.iter_mut().filter(|node| node["radius"] != 0) {
+        let amount = [0.0, 0.3, 0.6, 0.6, 1.0, 1.0][rng.next() as usize % 6];
+        node["cornerSmoothing"] = json!(amount);
+    }
+}
+
 /// Paints, outlines and shadows for most texts, and paints for half of the strokes (Task 65, P3).
 pub(crate) fn dress(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(130_000 + seed);
@@ -578,6 +588,9 @@ pub(crate) fn dress(nodes: &mut [Value], seed: u64) {
             node["stroke"]["paint"] = paint(&mut rng);
             let first = node["stroke"]["color"][3].clone();
             node["stroke"]["color"] = json!([first, first, first, first]);
+        }
+        if node["radius"] != 0 && rng.chance(0.5) {
+            node["cornerSmoothing"] = json!(0.6);
         }
         if node["kind"] != "text" {
             continue;
@@ -650,14 +663,18 @@ fn underline(nodes: &mut [Value], seed: u64) {
     }
 }
 
-/// Dashes for half of the strokes, and paints, dashes with every cap and shadows for most vectors
-/// (Task 65, P5).
+/// Long dash patterns with every cap for half of the strokes, and paints, patterns and shadows for most
+/// vectors (Task 65, P5).
 pub(crate) fn line(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(210_000 + seed);
     let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
-    let dash = |rng: &mut Rng, unit: f64| {
-        let lengths = [0, 1].map(|_| unit * pick(rng, &[0.1, 1.0, 2.0, 4.0, 9.0]));
-        json!(lengths)
+    let dashes = |rng: &mut Rng, stroke: &mut Value, unit: f64| {
+        let count = 2 * (1 + rng.next() as usize % 4);
+        let lengths = (0..count).map(|_| unit * pick(rng, &[0.1, 1.0, 2.0, 4.0, 9.0]));
+        let lengths: Vec<f64> = lengths.collect();
+        stroke["dashOffset"] = json!(unit * pick(rng, &[0.0, 0.0, 2.5, -40.0]));
+        stroke["cap"] = json!(["butt", "round", "square"][rng.next() as usize % 3]);
+        lengths
     };
     for node in nodes {
         if node["stroke"].is_object() && rng.chance(0.6) {
@@ -665,7 +682,14 @@ pub(crate) fn line(nodes: &mut [Value], seed: u64) {
             let (color, width) = (stroke["color"][3].clone(), stroke["width"][2].clone());
             stroke["color"] = json!([color, color, color, color]);
             stroke["width"] = json!([width, width, width, width]);
-            stroke["dash"] = dash(&mut rng, 2.0);
+            let lengths = dashes(&mut rng, stroke, 2.0);
+            stroke["dash"] = json!(lengths[..2]);
+            if lengths.len() > 2 {
+                stroke["dashes"] = json!(lengths);
+            }
+        }
+        if node["radius"] != 0 && rng.chance(0.5) {
+            node["cornerSmoothing"] = json!(0.6);
         }
         if node["kind"] != "vector" {
             continue;
@@ -673,7 +697,8 @@ pub(crate) fn line(nodes: &mut [Value], seed: u64) {
         let vector = &mut node["vector"];
         let unit = vector["viewBox"][2].as_f64().unwrap() / 24.0;
         if rng.chance(0.4) {
-            vector["stroke"] = json!({"color":"#17324d","width":2.0 * unit,"join":"miter"});
+            vector["stroke"] = json!({"color":"#17324d","width":2.0 * unit,"join":"miter",
+                "miterLimit":pick(&mut rng, &[1.0, 4.0, 20.0])});
         }
         if vector["stroke"].is_object() {
             if rng.chance(0.6) {
@@ -687,9 +712,8 @@ pub(crate) fn line(nodes: &mut [Value], seed: u64) {
                 };
             }
             if rng.chance(0.4) {
-                vector["stroke"]["dash"] = dash(&mut rng, unit);
-                vector["stroke"]["cap"] =
-                    json!(["butt", "round", "square"][rng.next() as usize % 3]);
+                let lengths = dashes(&mut rng, &mut vector["stroke"], unit);
+                vector["stroke"]["dash"] = json!(lengths);
             }
         }
         if rng.chance(0.6) {
@@ -714,6 +738,11 @@ fn random_designs_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), repaint, true);
+}
+
+#[test]
+fn random_designs_with_smoothed_corners_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), smooth, true);
 }
 
 #[test]
@@ -978,37 +1007,98 @@ pub(crate) fn turn_some(nodes: &mut [Value], seed: u64) {
     }
 }
 
-/// Puts texts of one line on a curve (Task 65).
+/// Joins the parts of many vectors to one shape, tapers strokes, and puts texts of one line on a curve.
 fn bend(nodes: &mut [Value], seed: u64) {
     let mut rng = Rng::new(450_000 + seed);
     let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
-    for node in nodes.iter_mut().filter(|node| node["kind"] == "text") {
-        if rng.chance(0.4) {
+    for node in nodes {
+        if node["kind"] == "text" && rng.chance(0.6) {
+            let side = |key: &str| node["bounds"][key].as_f64().unwrap();
+            // Some go far out of their box.
+            let far = pick(&mut rng, &[1.0, 1.0, 3.0]);
+            let (w, h) = (far * side("width"), far * side("height"));
+            let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
+                0 => (
+                    format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),
+                    [0.0, 0.0, w, h],
+                ),
+                1 => (format!("M0 0V{h}H{w}"), [0.0, 0.0, w, h]),
+                2 => (format!("M{w} {h}L0 0"), [0.0, 0.0, w, h]),
+                _ => (format!("M0 {}h{w}", h / 2.0), [0.0, h / 2.0, w, h / 2.0]),
+            };
+            let bounds = json!({"x":x0,"y":y0,"width":x1 - x0,"height":y1 - y0});
+            let offset = w * pick(&mut rng, &[0.0, 0.0, 0.3, -0.2]);
+            node["textPath"] = json!({"path":path,"offset":offset,"bounds":bounds});
+            node["lines"] = json!(node["lines"]
+                .as_array()
+                .unwrap()
+                .first()
+                .into_iter()
+                .collect::<Vec<_>>());
+            node.as_object_mut().unwrap().remove("decoration");
+        }
+        if node["kind"] != "vector" {
             continue;
         }
-        let side = |key: &str| node["bounds"][key].as_f64().unwrap();
-        // Some go far out of their box.
-        let far = pick(&mut rng, &[1.0, 1.0, 3.0]);
-        let (w, h) = (far * side("width"), far * side("height"));
-        let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
-            0 => (
-                format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),
-                [0.0, 0.0, w, h],
-            ),
-            1 => (format!("M0 0V{h}H{w}"), [0.0, 0.0, w, h]),
-            2 => (format!("M{w} {h}L0 0"), [0.0, 0.0, w, h]),
-            _ => (format!("M0 {}h{w}", h / 2.0), [0.0, h / 2.0, w, h / 2.0]),
-        };
-        let bounds = json!({"x":x0,"y":y0,"width":x1 - x0,"height":y1 - y0});
-        let offset = w * pick(&mut rng, &[0.0, 0.0, 0.3, -0.2]);
-        node["textPath"] = json!({"path":path,"offset":offset,"bounds":bounds});
-        node["lines"] = json!(node["lines"]
-            .as_array()
-            .unwrap()
-            .first()
-            .into_iter()
-            .collect::<Vec<_>>());
-        node.as_object_mut().unwrap().remove("decoration");
+        let vector = &mut node["vector"];
+        let [x, y, w, h] = [0, 1, 2, 3].map(|i| vector["viewBox"][i].as_f64().unwrap());
+        let stroked = vector["stroke"].is_object();
+        if stroked && rng.chance(0.5) {
+            let stroke = vector["stroke"].as_object_mut().unwrap();
+            stroke.remove("dash");
+            stroke.insert(
+                "cap".into(),
+                json!(["butt", "round", "square"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "join".into(),
+                json!(["miter", "round", "bevel"][rng.next() as usize % 3]),
+            );
+            stroke.insert(
+                "taper".into(),
+                json!([
+                    pick(&mut rng, &[1.0, 0.4]),
+                    pick(&mut rng, &[0.0, 0.2, 1.0])
+                ]),
+            );
+        } else if rng.chance(0.6) {
+            let vector = vector.as_object_mut().unwrap();
+            let fill = vector
+                .remove("stroke")
+                .map(|stroke| stroke["color"].clone());
+            if let (false, Some(fill)) = (vector.contains_key("fill"), fill) {
+                vector.insert("fill".into(), fill);
+            }
+            let shape = |rng: &mut Rng| {
+                let (a, b) = (x + w * rng.range(-0.1, 0.5), y + h * rng.range(-0.1, 0.5));
+                let r = w * rng.range(0.1, 0.4);
+                match rng.next() % 3 {
+                    0 => format!("M{a} {b}h{}v{}h{}z", w / 2.0, h / 2.0, -w / 2.0),
+                    1 => format!("M{a} {b}v{}h{}v{}z", h / 2.0, w / 2.0, -h / 2.0),
+                    _ => format!(
+                        "M{a} {}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0z",
+                        b + r,
+                        2.0 * r,
+                        -2.0 * r
+                    ),
+                }
+            };
+            let count = 1 + rng.next() as usize % 3;
+            let more: Vec<_> = (0..count).map(|_| json!({"d":shape(&mut rng)})).collect();
+            let parts = vector["parts"].as_array_mut().unwrap();
+            parts.extend(more);
+            for (i, part) in parts.iter_mut().enumerate() {
+                let rule = part.get("fillRule").cloned();
+                *part = json!({"d":part["d"]});
+                if let Some(rule) = rule {
+                    part["fillRule"] = rule;
+                }
+                if i > 0 {
+                    let op = ["union", "subtract", "intersect", "exclude"][rng.next() as usize % 4];
+                    part["op"] = json!(op);
+                }
+            }
+        }
     }
 }
 
@@ -1027,7 +1117,7 @@ fn random_designs_with_turned_nodes_look_the_same_whole_and_in_parts() {
 }
 
 #[test]
-fn random_designs_with_curved_texts_look_the_same_whole_and_in_parts() {
+fn random_designs_with_joined_shapes_and_curved_texts_look_the_same_whole_and_in_parts() {
     let change = |nodes: &mut [Value], seed: u64| {
         if seed.is_multiple_of(2) {
             underline(nodes, seed);

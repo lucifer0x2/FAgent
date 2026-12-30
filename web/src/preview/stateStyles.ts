@@ -25,7 +25,7 @@ import {
   type FillServer,
 } from "./vectorPaint.ts";
 import type { FindImage } from "./fillStyle.ts";
-import { pictureDeclarations } from "./made.ts";
+import { layerFilter, pictureDeclarations } from "./made.ts";
 import { dressedNodes, type Dressed } from "./dressed.ts";
 import { ringDeclarations } from "./strokeRing.ts";
 import { shadowClass, textDeclarations } from "./textLook.ts";
@@ -86,6 +86,8 @@ interface Known {
   servers?: FillServer[];
   /** Whether it shows what is behind it in some scene. */
   backed: boolean;
+  /** Whether its corners are smoothed in some scene. */
+  smooth: boolean;
   dressed: Dressed;
   image: FindImage;
   /** For each of its `looks`. */
@@ -120,11 +122,12 @@ function part(at: string, all: Declarations[], keys: RegExp): Overlay {
 const [NODE, BOX, INSET] = ["", ">.oc-box", ">.oc-box>.oc-inset"];
 const NONE: Declarations = { display: "none" };
 
-/** The border overlays of a node, as many as it has in any scene, and the paths beside them. */
-function boxStrokes(nodes: Pair, { overlays, dressed }: Known): Overlay[] {
+/** The border overlays of a node, as many as it has in any scene, and the paths beside them. `css` is
+ * `nodes` with what the borders need. */
+function boxStrokes(nodes: Pair, css: Pair, { overlays, dressed }: Known): Overlay[] {
   const all: Overlay[] = Array.from({ length: overlays }, (_, k) => {
-    const [from, to] = nodes.map((node) =>
-      strokeDeclarations(sceneStrokes(node)[k], node.radius ?? 0, node.bounds),
+    const [from, to] = css.map((node) =>
+      strokeDeclarations(sceneStrokes(node)[k], node.radius ?? 0, node.bounds, node.cornerSmoothing),
     );
     return { at: `>.oc-stroke-${k}`, from, to, whole: true };
   });
@@ -137,13 +140,13 @@ function boxStrokes(nodes: Pair, { overlays, dressed }: Known): Overlay[] {
   return all;
 }
 
-/** Its fills and its stroke, which is already merged over the resting one, and both with its shadows when
- * it has any, since these are copies of what is painted. */
-function vectorLooks([base, state]: Pair, { servers, dressed }: Known): Overlay[][] {
+/** Its fills and its stroke, which is already merged over the resting one, with the outlines of that, and both
+ * with its shadows when it has any, since these are copies of what is painted. */
+function vectorLooks([base, state]: Pair, { servers, dressed, image: { made } }: Known): Overlay[][] {
   if (!base.vector || !state.vector) return [];
-  const [extra, casts] = [dressed.extraFills.get(base.id), dressed.casts.get(base.id)];
-  const from = vectorDeclarations(base.vector, servers, extra, casts);
-  const to = vectorDeclarations(state.vector, servers, extra, casts);
+  const [extra = 0, casts] = [dressed.extraFills.get(base.id), dressed.casts.get(base.id)];
+  const from = vectorDeclarations(base.vector, servers, extra, casts, made?.tapers(base));
+  const to = vectorDeclarations(state.vector, servers, extra, casts, made?.tapers(state));
   const svg = ">.oc-box>.oc-vector";
   const list = (name: string, all: Declarations[], next: Declarations[]): Overlay[] =>
     all.map((one, k) => ({ at: `${svg}>${name}${k}`, from: one, to: next[k] ?? {} }));
@@ -153,9 +156,9 @@ function vectorLooks([base, state]: Pair, { servers, dressed }: Known): Overlay[
   const fills = [
     { at: svg, from: from.svg, to: to.svg },
     ...parts(/^fill/),
-    ...over.flatMap((all) => all.slice(0, -1)),
+    ...over.flatMap((all) => all.slice(0, extra)),
   ];
-  const strokes = [...parts(/^stroke/), ...over.flatMap((all) => all.slice(-1))];
+  const strokes = [...parts(/^stroke/), ...over.flatMap((all) => all.slice(extra))];
   if (!casts) return [fills, strokes];
   const shadows = [
     ...list(".oc-cast-", from.casts, to.casts),
@@ -206,11 +209,17 @@ function pictureLook(nodes: Pair, { image, dressed }: Known): Overlay[] {
  * a node that a picture stands for.
  */
 function looks(nodes: Pair, known: Known): Overlay[][] {
-  const { image, dressed, backed } = known;
-  const node = nodes.map((node) => nodeDeclarations(node, image));
-  const box = nodes.map((node) => boxDeclarations(node, image));
-  const inset = nodes.map(insetDeclarations);
-  const beside = nodes.map((node) => layersOf(node, image));
+  const { image, dressed, backed, smooth } = known;
+  // A scene leaves out what does not show: the rules have to say that corners are round. Rings, pictures and
+  // outlines are found by the node as its scene has it.
+  const css = (smooth ? nodes.map((node) => ({ cornerSmoothing: 0, ...node })) : nodes) as Pair;
+  const node = css.map((own, k) => ({
+    ...nodeDeclarations(own, image),
+    filter: layerFilter(nodes[k], image.made),
+  }));
+  const box = css.map((node) => boxDeclarations(node, image));
+  const inset = css.map(insetDeclarations);
+  const beside = css.map((node) => layersOf(node, image));
   // As those of strokes, each has all of its declarations or none.
   const layers = (place: keyof BoxLayers): Overlay[] => {
     const [, path] = LAYERS.find(([name]) => name === place)!;
@@ -224,10 +233,10 @@ function looks(nodes: Pair, known: Known): Overlay[][] {
   const all = [
     [part(BOX, box, /^background|^color/), ...layers("fills"), ...text.paint],
     [
-      part(NODE, node, /^border/),
-      part(BOX, box, /^border/),
+      part(NODE, node, /^(border|corner)/),
+      part(BOX, box, /^(border|corner)/),
       part(INSET, inset, /^(?!box-shadow)/),
-      ...boxStrokes(nodes, known),
+      ...boxStrokes(nodes, css, known),
     ],
     [
       part(NODE, node, effects),
@@ -275,14 +284,15 @@ export function stateStyles(
   const others = STATE_SELECTORS.flatMap(([name]) => states[name] ?? []);
   const servers = fillServers(base, others);
   const dressed = dressedNodes(base, others);
-  const backed = new Set(
-    [base, ...others].flatMap((scene) => scene.nodes.filter(showsBehind).map((node) => node.id)),
-  );
+  const all = [base, ...others].flatMap((scene) => scene.nodes);
+  const backed = new Set(all.filter(showsBehind).map((node) => node.id));
+  const smooth = new Set(all.filter((n) => n.cornerSmoothing !== undefined).map((n) => n.id));
   const known = new Map<string, Known>();
   const knownOf = (id: string): Known => ({
     overlays: strokeCounts.get(id) ?? 0,
     servers: servers.get(id),
     backed: backed.has(id),
+    smooth: smooth.has(id),
     dressed,
     image,
     written: [],

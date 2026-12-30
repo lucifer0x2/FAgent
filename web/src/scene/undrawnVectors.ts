@@ -1,20 +1,32 @@
 /**
- * What people see when Canvas2D shows a scene with vectors, or with paints, effects, masks,
+ * What people see when Canvas2D shows a scene with vectors, or with corners, dashes, paints, effects, masks,
  * turns and settings of texts it does not know: it leaves that out.
  */
+import { clampedCorners } from "../../../renderer/corners.ts";
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
+import { smoothingLeft } from "../preview/cornerShape.ts";
 
 /** These start the notices; the server's own notes about a PNG have no colon here. */
 export const VECTOR_NOT_DRAWN = "VECTOR_NOT_DRAWN:";
 export const CANVAS_NOT_DRAWN = "CANVAS_NOT_DRAWN:";
+
+/** A pill or a disc has no room for any. */
+const hasSmoothCorners = ({ bounds, radius, cornerSmoothing }: SceneNode) =>
+  !!cornerSmoothing &&
+  smoothingLeft(bounds, clampedCorners(bounds, radius), cornerSmoothing).some((share) => share > 0);
 
 /** What a node has that Canvas2D does not draw, by property: the rows of
  * `crates/scene-input/src/scene_diagnostics/undrawn.rs`. */
 const PROPERTIES: [string, (node: SceneNode) => unknown][] = [
   // A gradient fills boxes only: such a text it leaves out.
   ["fill", ({ kind, fill, extraFills }) => extraFills || (kind === "text" && typeof fill === "object")],
+  ["cornerSmoothing", hasSmoothCorners],
   ["effects", (node) => node.effects],
-  ["stroke", (node) => node.textStroke || node.stroke?.paint],
+  [
+    "stroke",
+    ({ stroke, textStroke }) =>
+      textStroke || stroke?.paint || stroke?.dashes || stroke?.dashOffset || stroke?.cap,
+  ],
   [
     "shadow",
     (node) => node.textShadow || node.shadow?.some((one) => one.blendMode || one.showBehind),

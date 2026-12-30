@@ -5,7 +5,7 @@ use super::{Color, Shape, Stroke};
 use fagent_vector::{
     ink,
     kurbo::{BezPath, Cap, Join, PathEl, PathSeg, Point, Rect, Shape as _},
-    scan, Outline, Path, StrokeStyle, ViewBox,
+    scan, Outline, Path, StrokeStyle, ViewBox, MITER_LIMIT,
 };
 
 /// What [`Part::stroke_hides_fill`] may do for one file: enough for a dozen round dots, or for half as
@@ -102,6 +102,7 @@ impl Part {
             width,
             cap: Cap::Round,
             join: Join::Round,
+            miter_limit: MITER_LIMIT,
             dash: None,
         };
         let Ok(Path { outline: path, .. }) = scan(&self.shape.d) else {

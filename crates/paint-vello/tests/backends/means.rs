@@ -189,11 +189,11 @@ fn what_blends_needs_a_clip_that_is_no_layer() {
     }
 }
 
-/// What a layer does to what its group has so far: goes over it, takes away, keeps, or trades places.
+/// Union, subtract, intersect and exclude without computing an outline.
 #[test]
-fn layers_compose_with_what_is_in_their_group() {
-    struct Composed(Compose);
-    impl Picture for Composed {
+fn shapes_are_joined_by_layers() {
+    struct Joined(Compose);
+    impl Picture for Joined {
         fn draw<P: Painter>(&self, p: &mut P, _: Vec<Image>) {
             ground(p);
             p.push_opacity_layer(1.0);
@@ -218,7 +218,7 @@ fn layers_compose_with_what_is_in_their_group() {
         (Compose::DestIn, [false, true, false]),
         (Compose::Xor, [true, false, true]),
     ] {
-        let shown = both(&format!("compose-{how:?}"), &Composed(how), SIZE, PARITY);
+        let shown = both(&format!("joined-{how:?}"), &Joined(how), SIZE, PARITY);
         let painted = places.map(|(x, y)| shown.at(x, y) != ground.at(x, y));
         assert_eq!(painted, inside, "{how:?}");
     }

@@ -25,7 +25,7 @@ const looks = (assetId) => ({
   text: words({ x: 20, y: 30, width: 80, height: 30, text: "Upright", fontSize: 21, lineHeight: 30 }),
   image: ["image", { ...place, assetId, fit: "cover", radius: 10 }],
   icon: ["vector", { x: 35, y: 20, width: 50, height: 50, viewBox: [24, 24], path: star, fill: sky, stroke: { color: "#13182a", width: 1 }, shadow }],
-  paints: ["frame", { ...place, fill: ["#fff", { type: "conic", stops: [[0, "#ffcc00"], [1, "#5856d6"]], opacity: 0.8 }], radius: 14 }],
+  paints: ["frame", { ...place, fill: ["#fff", { type: "conic", stops: [[0, "#ffcc00"], [1, "#5856d6"]], opacity: 0.8 }], radius: 14, cornerSmoothing: 0.8 }],
   clip: card({ clip: true }, [["rectangle", { x: 30, y: 20, width: 60, height: 40, fill: "#35c2a0" }]]),
   blur: card({ effects: [{ type: "blur", radius: 2 }] }),
   rough: ["rectangle", { ...place, fill: "#35c2a0", effects: [{ type: "texture", size: 8, radius: 4 }] }],

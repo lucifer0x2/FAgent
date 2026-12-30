@@ -1,7 +1,7 @@
 //! The property resources, rendered from the storage validator's tables so the published keys
 //! are exactly the keys a commit accepts. `props.md` holds the properties most designs use;
 //! instances, animations and states have their own resource, read only when a design needs one,
-//! and so has what is rarer about paints, shadows and effects, turns, and text.
+//! and so has what is rarer about paints, shadows and effects, shapes, and text.
 //! Every key has its row in exactly one of them: a key no other resource claims is in
 //! `props.md`.
 mod animations;

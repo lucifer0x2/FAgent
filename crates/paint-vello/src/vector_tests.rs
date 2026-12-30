@@ -296,14 +296,15 @@ fn a_path_far_larger_than_its_box_stays_until_it_is_small_itself() {
     assert!((stand_in / small - 1.0).abs() < 0.1, "{stand_in} {small}");
 }
 
-/// Whatever paints them and whatever they cast.
+/// Whatever paints them and whatever they cast. What a stroke says of miters or dashes it does not
+/// have makes no other outline.
 #[test]
 fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
     let paint = json!({"type":"linear","stops":[[0,"#7a2ad0"],[1,"#ff7a18"]]});
     let strokes = [
         json!({"color":INK,"width":2}),
-        json!({"color":paint,"width":2}),
-        json!({"color":"#ff0000","width":2}),
+        json!({"color":paint,"width":2,"miterLimit":9}),
+        json!({"color":"#ff0000","width":2,"dashOffset":3}),
     ];
     let icon = |i: usize| {
         let stroke = &strokes[i % 3];
@@ -317,7 +318,7 @@ fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
     };
     let sheet = scene((0..200).map(icon).collect(), 600.0, 300.0);
     let prepared = Prepared::new(&sheet);
-    let piece = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    let piece = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!((1..200).all(|i| Arc::ptr_eq(piece(0), piece(i))));
     let bytes = prepared.vectors.heap_bytes();
     let mut context = RenderContext::new(600, 300);
@@ -334,6 +335,25 @@ fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
     let lines = size_of_val(piece(0).lines(1.0).path().elements());
     let grown = prepared.vectors.heap_bytes() - bytes;
     assert!(grown < 2 * lines + 500, "{grown} for {lines}");
+    // Another pattern, or another start in it, is another outline.
+    let dashed = |offset: f64, lengths: &[f64]| {
+        let stroke = json!({"color":INK,"width":2,"dash":lengths,"dashOffset":offset});
+        json!({"stroke":stroke,"parts":[{"d":"M20 6 9 17l-5-5"}]})
+    };
+    let all = [
+        dashed(0.0, &[2.0, 1.0]),
+        dashed(1.0, &[2.0, 1.0]),
+        dashed(0.0, &[2.0, 1.0, 1.0, 1.0]),
+    ];
+    let nodes = all
+        .into_iter()
+        .chain([dashed(0.0, &[2.0, 1.0])])
+        .enumerate();
+    let nodes = nodes.map(|(i, v)| vector(&i.to_string(), [0.0, 0.0, 24.0, 24.0], v));
+    let prepared = Prepared::new(&scene(nodes.collect(), 24.0, 24.0));
+    let piece = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
+    assert!(Arc::ptr_eq(piece(0), piece(3)));
+    assert!(!Arc::ptr_eq(piece(0), piece(1)) && !Arc::ptr_eq(piece(0), piece(2)));
 }
 
 /// The two parts of a diamond are layers, which may not be in the path of a clip.
@@ -397,7 +417,7 @@ fn equal_paths_with_equal_strokes_share_an_outline() {
         node("box", None, "rectangle", [0.0, 0.0, 9.0, 9.0], json!({})),
     ];
     let prepared = Prepared::new(&scene(nodes, 100.0, 24.0));
-    let outline = |i: usize| &prepared.vectors.get(i).unwrap().pieces[0].drawn;
+    let outline = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!(
         Arc::ptr_eq(outline(0), outline(1)),
         "color and size are apart"
@@ -428,7 +448,7 @@ fn an_icon_in_several_sizes_keeps_its_lines_between_pictures() {
         let lines = |i: usize| {
             let vector = prepared.vectors.get(i).unwrap();
             let [scale, ..] = vector.at.as_coeffs();
-            vector.pieces[0].drawn.lines(zoom * scale)
+            vector.pieces[0].drawn().lines(zoom * scale)
         };
         (0..sizes.len()).map(lines).collect::<Vec<_>>()
     };

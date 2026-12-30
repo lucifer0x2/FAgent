@@ -12,6 +12,10 @@ use egui::{
     StrokeKind, Ui,
 };
 use fagent_engine_wasm::Placement;
+use fagent_paint_vello::{
+    vello_common::kurbo::{self, PathEl, Size},
+    Corners,
+};
 
 mod measure;
 mod overlay;
@@ -155,8 +159,8 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
         }
         let error = tab.frame_error(&frame.id);
         if tab.model.frame(&frame.id).is_none() {
-            let radii = scaled(&tab.empty_shape(at), tab.camera.zoom);
-            states::placeholder(&ui.painter_at(canvas), rect, rounded(rect, radii), error);
+            let points = outline(rect, &tab.empty_shape(at), tab.camera.zoom);
+            states::placeholder(&ui.painter_at(canvas), rect, points, error);
         }
         let Some(rect) = name else {
             continue;
@@ -276,6 +280,33 @@ fn scaled(shape: &Shape, zoom: f64) -> [f32; 4] {
     shape.radii.map(|radius| (radius * zoom) as f32)
 }
 
+/// The points of the outline of `shape`, which is at `rect` on the window, clockwise.
+fn outline(rect: Rect, shape: &Shape, zoom: f64) -> Vec<Pos2> {
+    let radii = scaled(shape, zoom);
+    if shape.smoothing > 0.0 && rect.is_finite() {
+        let size = Size::new(rect.width().into(), rect.height().into());
+        let corners = Corners::new(size, radii.map(f64::from), shape.smoothing);
+        if corners.is_smooth() {
+            return smoothed(rect, &corners);
+        }
+    }
+    rounded(rect, radii)
+}
+
+fn smoothed(rect: Rect, corners: &Corners) -> Vec<Pos2> {
+    let (min, max) = (rect.min, rect.max);
+    let whole = kurbo::Rect::new(min.x.into(), min.y.into(), max.x.into(), max.y.into());
+    let mut points: Vec<Pos2> = Vec::new();
+    // As close as a round corner, but for sizes at which that takes too many lines.
+    let close = (1e-6 * corners.largest()).max(0.05);
+    kurbo::flatten(corners.path(whole), close, |element| {
+        if let PathEl::MoveTo(at) | PathEl::LineTo(at) = element {
+            points.push(pos2(at.x as f32, at.y as f32));
+        }
+    });
+    apart(points)
+}
+
 /// The points of a rounded rectangle, clockwise. egui's own takes whole radii up to 255 only.
 fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
     use std::f32::consts::FRAC_PI_2;
@@ -311,7 +342,12 @@ fn rounded(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
             center + radius * egui::Vec2::angled(angle)
         }));
     }
-    // Where two arcs meet, the line would turn on a point of no length and shoot out.
+    apart(points)
+}
+
+/// Without points in one place: where two arcs meet, the line would turn on a point of no length
+/// and shoot out.
+fn apart(mut points: Vec<Pos2>) -> Vec<Pos2> {
     points.dedup_by(|next, last| next.distance(*last) < 0.05);
     if points.len() > 1 && points[0].distance(points[points.len() - 1]) < 0.05 {
         points.pop();

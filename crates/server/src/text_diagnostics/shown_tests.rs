@@ -285,6 +285,16 @@ fn each_missing_property_of_a_text_is_told() {
     assert_eq!(properties, all, "{shown}");
 }
 
+/// A box with smoothed corners.
+fn smooth(id: &str, parent: &str) -> Value {
+    let mut boxed = frame(id, Some(parent));
+    let own =
+        json!({"radius":8,"cornerSmoothing":0.6,"bounds":{"x":0,"y":0,"width":90,"height":40}});
+    let own = own.as_object().unwrap().clone();
+    boxed.as_object_mut().unwrap().extend(own);
+    boxed
+}
+
 /// Backdrops beyond the limit and patterns of nothing are told for the picture that has them.
 #[test]
 fn effects_and_patterns_that_do_not_show_are_told() {
@@ -343,29 +353,29 @@ fn effects_and_patterns_that_do_not_show_are_told() {
 /// One node may lack several properties, in one picture and in the next.
 #[test]
 fn each_missing_property_of_a_node_is_told() {
-    let mut boxed = frame("a", Some("frame"));
+    let mut boxed = smooth("a", "frame");
     boxed["extraFills"] = json!([{"type":"conic"}]);
+    boxed["stroke"] = json!({"dash":[0.01, 8],"cap":"round"});
     boxed["rotate"] = json!(30);
     let mut scene = scene(vec![frame("frame", None), boxed], vec![]);
     fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
     let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
     let (frame, alone) = (of("frame"), of("a"));
     let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
-    assert_eq!(shown["total"], 2, "{shown}");
+    assert_eq!(shown["total"], 4, "{shown}");
     let items = shown["items"].as_array().unwrap().iter();
     let properties: Vec<_> = items.map(|item| &item["property"]).collect();
-    assert_eq!(properties, ["fill", "rotate"], "{shown}");
+    let all = ["fill", "cornerSmoothing", "stroke", "rotate"];
+    assert_eq!(properties, all, "{shown}");
 }
 
-/// The fill that Canvas2D leaves out of boxes is told like a missing vector, beside one.
+/// What Canvas2D leaves out of boxes is told like a missing vector, beside one.
 #[test]
-fn a_missing_fill_is_told_for_the_picture_that_lacks_it() {
-    let filled = |id: &str, parent: &str| {
-        json!({"id":id,"parentId":parent,"kind":"rectangle","opacity":1,
-            "extraFills":[{"type":"conic"}]})
-    };
+fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
+    let mut filled = frame("a", Some("frame"));
+    filled["extraFills"] = json!([{"type":"conic"}]);
     let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
-    nodes.extend([filled("a", "frame"), filled("b", "card")]);
+    nodes.extend([filled, smooth("b", "card")]);
     nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));
     let outside: Vec<_> = (0..LISTED)
         .map(|i| {

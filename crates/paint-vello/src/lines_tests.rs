@@ -49,13 +49,13 @@ fn lines_change_with_a_step_of_the_scale_and_two_steps_are_kept() {
         assert!(Arc::ptr_eq(&one, &circle.lines(1.0)));
         assert!(Arc::ptr_eq(&two, &circle.lines(2.0)));
     }
-    let kept = |drawn: &Drawn| drawn.kept.load(Ordering::Relaxed);
+    let kept = |drawn: &Drawn| drawn.lines.kept.load(Ordering::Relaxed);
     assert_eq!(kept(&circle), one.len() + two.len());
     // A zoom through many steps leaves the last two.
     for step in 0..40 {
         circle.lines(2.0_f64.powf(f64::from(step) / 4.0));
     }
-    assert_eq!(circle.steps.lock().unwrap().lines.len(), STEPS);
+    assert_eq!(circle.lines.steps.lock().unwrap().lines.len(), STEPS);
     let last: usize = [9.5_f64, 9.75].map(|power| circle.lines(2.0_f64.powf(power)).len())[1];
     assert!(kept(&circle) >= last && kept(&circle) < 3 * last);
     // Nothing gets coarser than what is right for 16 px.
@@ -75,10 +75,10 @@ fn each_size_of_an_icon_adds_two_steps_and_no_zoom_does() {
     for step in 0..40 {
         circle.lines(2.0_f64.powf(f64::from(step) / 4.0));
     }
-    let steps = circle.steps.lock().unwrap();
+    let steps = circle.lines.steps.lock().unwrap();
     assert_eq!(steps.lines.len(), 3 * STEPS);
     let all: usize = steps.lines.iter().map(|(_, lines)| lines.len()).sum();
-    assert_eq!(circle.kept.load(Ordering::Relaxed), all);
+    assert_eq!(circle.lines.kept.load(Ordering::Relaxed), all);
 }
 
 /// What one outline kept makes room for what it needs now.
@@ -90,12 +90,12 @@ fn a_full_scene_gives_up_old_lines_first() {
     }
     let (old, other) = (circle.lines(4.0), circle.lines(4.8));
     // As if the rest of the scene had taken all there is.
-    circle.kept.store(MOST_KEPT, Ordering::Relaxed);
+    circle.lines.kept.store(MOST_KEPT, Ordering::Relaxed);
     let new = circle.lines(1.0);
     assert!(new.len() < old.len());
     assert!(Arc::ptr_eq(&new, &circle.lines(1.0)));
     assert!(Arc::ptr_eq(&other, &circle.lines(4.8)));
-    assert!(circle.kept.load(Ordering::Relaxed) <= MOST_KEPT);
+    assert!(circle.lines.kept.load(Ordering::Relaxed) <= MOST_KEPT);
 }
 
 /// 700 curves of 90,000 units each, at scales that make them larger than any screen.
@@ -199,6 +199,7 @@ fn random_shapes_with_a_gentle_curve_are_never_lost() {
             width: 1.0,
             cap: Cap::Round,
             join: Join::Round,
+            miter_limit: 4.0,
             dash: None,
         };
         let stroke = Outline::stroke(&path, &style, &ViewBox::DEFAULT, &mut 0);

@@ -88,8 +88,8 @@ impl Encoder<'_> {
         let around = bounds.inflate(more, more);
         // Along the edge of its box a node covers a part of every pixel already, and so do its children
         // where they are cut by it or have no corners to be in.
-        let square = || geometry::corners(n).iter().flatten().all(|r| *r == 0.0);
-        let is_cut = n.clip || self.prepared.children[i].is_empty() || square();
+        let is_cut =
+            n.clip || self.prepared.children[i].is_empty() || geometry::corners(n).largest() == 0.0;
         let ends_there = is_cut && bounds.contains_rect(self.prepared.painted(i));
         let lookup = self.prepared.cached(i, n);
         let images = &Images::new(&self.resources.images, self.prepared, self.target());

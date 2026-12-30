@@ -47,6 +47,17 @@ const LOOKS: &[Look] = &[
         states: true,
     },
     Look {
+        key: "cornerSmoothing",
+        resolve: |r, v, _| {
+            if v.is_object() {
+                *v = r.resolve_value(v, "number")?;
+            }
+            Ok(())
+        },
+        check: |v, _| number(v, 0., 1., "cornerSmoothing"),
+        states: true,
+    },
+    Look {
         key: "stroke",
         resolve: |r, v, kind| match kind {
             NodeKind::Vector => r.resolve_vector_stroke(v, "stroke", false),

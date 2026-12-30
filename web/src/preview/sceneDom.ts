@@ -32,7 +32,7 @@ import {
   layersOf,
   type Declarations,
 } from "./paintStyle";
-import { appendVector, draw } from "./vectorContent";
+import { appendVector, draw, shapeAreas } from "./vectorContent";
 import { fillServers, type FillServer } from "./vectorPaint";
 import { serverMarkup } from "./vectorServer";
 import type { FindImage } from "./fillStyle";
@@ -204,8 +204,9 @@ export function buildSceneDom(
     root.append(draw({ tag: "svg", attributes: { class: "oc-defs", width: 0, height: 0 }, children: filters }));
   const ids = new Set(scene.nodes.map((node) => node.id));
   const byId = new Map(scene.nodes.map((node) => [node.id, node]));
+  const areas = shapeAreas(scene.nodes);
   const elements = new Map<string, NodeElements>();
-  const groups = maskedGroups(scene, { resources, servers, dressed, image });
+  const groups = maskedGroups(scene, { resources, servers, dressed, areas, image });
   // Scene order is paint order; a parent always precedes its children.
   for (const node of scene.nodes) {
     const parent =
@@ -235,7 +236,9 @@ export function buildSceneDom(
       if (!appendText(box, node, resources, dress)) placeholder(box, "[Missing font]");
     }
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const looks = { extra: extraFills.get(node.id), casts: casts.get(node.id) };
+    const looks = {
+      extra: extraFills.get(node.id), casts: casts.get(node.id), area: areas.get(node.id),
+    };
     const vector = appendVector(box, node, own, image, looks);
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
@@ -247,7 +250,7 @@ export function buildSceneDom(
     for (let k = 0; k < (strokeCounts.get(node.id) ?? 0); k++) {
       const stroke = document.createElement("div");
       stroke.className = `oc-stroke oc-stroke-${k}`;
-      apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds));
+      apply(stroke, strokeDeclarations(strokes[k], node.radius ?? 0, node.bounds, node.cornerSmoothing));
       element.append(stroke);
       const painted = rings.get(node.id)?.[k];
       if (painted) element.append(ringsElement(node, k, painted, rings.get(node.id)!, own, image));

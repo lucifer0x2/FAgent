@@ -246,13 +246,61 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
     }
 }
 
+#[test]
+fn a_state_smooths_corners_where_it_leaves_any() {
+    let after = |props: Value, state: Value| {
+        let mut node = json!({"id":"a","radius":props["radius"]});
+        if props["radius"] != 0 && !props["cornerSmoothing"].is_null() {
+            node["cornerSmoothing"] = props["cornerSmoothing"].clone();
+        }
+        let mut scene = json!({"diagnostics":[],"nodes":[node]});
+        let mut props = props;
+        props["states"] = json!({"hover":state});
+        apply(
+            &mut scene,
+            &json!({"state":"hover","nodes":[{"id":"a","props":props}]}),
+        );
+        let node = &scene["nodes"][0];
+        (node["radius"].clone(), node.get("cornerSmoothing").cloned())
+    };
+    let round = json!({"radius":8});
+    let smooth = json!({"radius":8,"cornerSmoothing":0.6});
+    let square = json!({"radius":0,"cornerSmoothing":0.6});
+    for (props, state, radius, smoothing) in [
+        (
+            &round,
+            json!({"cornerSmoothing":1}),
+            json!(8),
+            Some(json!(1)),
+        ),
+        (&smooth, json!({"cornerSmoothing":0}), json!(8), None),
+        (&smooth, json!({"radius":20}), json!(20), Some(json!(0.6))),
+        (&smooth, json!({"radius":0}), json!(0), None),
+        (&smooth, json!({"radius":[0,0]}), json!([0, 0, 0, 0]), None),
+        (
+            &square,
+            json!({"radius":[0,9]}),
+            json!([0, 9, 0, 9]),
+            Some(json!(0.6)),
+        ),
+        (&smooth, json!({"opacity":0.5}), json!(8), Some(json!(0.6))),
+    ] {
+        assert_eq!(
+            after(props.clone(), state.clone()),
+            (radius, smoothing),
+            "{props} {state}"
+        );
+    }
+}
+
 /// From a paint to a color and back, key by key; its shadows are replaced as a whole.
 #[test]
 fn a_state_changes_the_paint_of_a_stroke_and_the_shadow_of_a_vector() {
     let shadow =
         |y: f64| json!([{"x":0.,"y":y,"blur":0.,"spread":0.,"color":"#123","inset":false}]);
     let resting = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}],"shadow":shadow(2.0),
-        "stroke":{"color":"#111111","width":2.0,"cap":"butt","join":"round","dash":[4.,2.]}});
+        "stroke":{"color":"#111111","width":2.0,"cap":"butt","join":"round","dash":[4.,2.,1.,2.],
+            "dashOffset":1.0}});
     let conic = json!({"type":"conic","stops":[[0,"#fff"],[1,"#000"]]});
     let read =
         json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":[[0.,"#fff"],[1.,"#000"]]});
@@ -265,11 +313,12 @@ fn a_state_changes_the_paint_of_a_stroke_and_the_shadow_of_a_vector() {
     assert!(node.get("shadow").is_none() && node.get("stroke").is_none());
     let mut other = resting.clone();
     other["stroke"] = painted;
-    let back = json!({"stroke":{"color":"#ff0000","dash":[3,3]},"shadow":[]});
+    let back = json!({"stroke":{"color":"#ff0000","miterLimit":8,"dash":[3,3]},"shadow":[]});
     let node = state_vector(back, other);
     assert_eq!(
         node["vector"]["stroke"],
-        json!({"color":"#ff0000","width":2.0,"cap":"butt","join":"round","dash":[3.,3.]})
+        json!({"color":"#ff0000","width":2.0,"cap":"butt","join":"round","miterLimit":8.0,
+            "dash":[3.,3.],"dashOffset":1.0})
     );
     assert!(node["vector"].get("shadow").is_none());
     // What a box may have and a vector may not.

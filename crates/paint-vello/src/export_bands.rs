@@ -145,7 +145,7 @@ fn filter_rows(scene: &PaintScene, scale: f64) -> Vec<(f64, f64)> {
     let grow = 2.0 * f64::from(STRIP);
     let casts = |n: &SceneNode| n.vector.is_some() && !n.cast_shadows().is_empty();
     let vectors = match scene.nodes.iter().any(casts) {
-        true => Vectors::new(&scene.nodes),
+        true => Vectors::new(&scene.nodes, Default::default()),
         false => Vectors::default(),
     };
     let ways = turns::ways(&scene.nodes);

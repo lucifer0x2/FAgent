@@ -27,7 +27,7 @@ const found = (of: Scene, nodes: { nodeId: string; uri: string; area: [number, n
     { paint: noise, uri: "data:noise", area: [0, 0, 128, 128] as [number, number, number, number] },
     { paint: mesh, uri: "data:mesh", area: [0, 0, 1, 1] as [number, number, number, number] },
   ];
-  return { scene: of, pictures: { paints, nodes } };
+  return { scene: of, pictures: { paints, nodes, outlines: [] } };
 };
 const images = (...all: ReturnType<typeof found>[]): FindImage =>
   findImage([], { images: new Map() } as never, madePictures(all));
@@ -96,7 +96,7 @@ test("a node with an effect on pixels is its picture, which has its other effect
 
 test("a state brings its own picture, or shows again what the resting one stood for", () => {
   const at: [number, number, number, number] = [10, 20, 100, 80];
-  const [rest, dotted] = [scene(box()), scene(box({ effects: [dither] }))];
+  const [rest, dotted] = [scene(box()), scene(box({ effects: [dither], cornerSmoothing: 0.6 }))];
   const [r, h] = [found(rest), found(dotted, [{ nodeId: "a", uri: "data:h", area: at }])];
   const css = stateStyles(rest, { hover: dotted }, images(r, h)).css;
   assert.match(css, /:hover>\.oc-picture\{display:block !important;.*url\("data:h"\) !important\}/);
@@ -111,7 +111,7 @@ test("a pattern has the picture of its own scene, though both write it alike", (
   const dots = (): MadePaint => ({ type: "pattern", nodeId: "dots" });
   const own = (uri: string, of: Scene) => {
     const area = [0, 0, 8, 8] as [number, number, number, number];
-    return { scene: of, pictures: { paints: [{ paint: dots(), uri, area }], nodes: [] } };
+    return { scene: of, pictures: { paints: [{ paint: dots(), uri, area }], nodes: [], outlines: [] } };
   };
   const filled = () => scene(box({ extraFills: [dots()] }), box({ id: "t", kind: "text", fill: dots() }));
   const [rest, hover, pressed] = [filled(), filled(), filled()];
@@ -133,10 +133,10 @@ test("a preview without its pictures says so and shows the rest", async () => {
     asked.push(path);
     if (path.includes("/b")) throw new Error("Render job exceeded its deadline");
     return found(other).pictures;
-  });
+  }, async () => assert.fail("nobody has let go of it"));
   assert.deepEqual(asked, ["/api/v1/jobs/b%2F1/pictures", "/api/v1/jobs/c/pictures"]);
   assert.equal(made!.paint(mesh)!.uri, "data:mesh");
   assert.equal(diagnostics.length, 1);
   assert.match(diagnostics[0], /are not shown: Render job exceeded its deadline$/);
-  assert.deepEqual(await readPictures([jobs[0]], async () => assert.fail()), { made: undefined, diagnostics: [] });
+  assert.deepEqual(await readPictures([jobs[0]], async () => assert.fail(), async () => assert.fail()), { made: undefined, diagnostics: [] });
 });
