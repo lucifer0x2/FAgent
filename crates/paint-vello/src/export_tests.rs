@@ -584,3 +584,67 @@ fn adjusted_pixels_are_the_same_in_an_export() {
     }
     assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] == decoded.rgba);
 }
+
+/// However many effects of pixels a design has, a preview gets files of a size that can be kept: the largest have
+/// fewer pixels, and cover what they did.
+#[test]
+fn files_for_a_preview_are_within_their_bytes() {
+    let grain =
+        json!({"type":"noise","size":1,"density":1,"colors":["#ff0000","#00ff88","#2244ff"]});
+    let mut nodes = vec![node(
+        "frame",
+        None,
+        "frame",
+        [0.0, 0.0, 400.0, 400.0],
+        json!({}),
+    )];
+    let effect = json!([{"type":"halftone","size":4}]);
+    for (id, x, y, side) in [
+        ("a", 0.0, 0.0, 180.0),
+        ("b", 200.0, 0.0, 180.0),
+        ("c", 0.0, 200.0, 20.0),
+    ] {
+        let look = json!({"extraFills":[grain],"effects":effect,"radius":0});
+        nodes.push(node(
+            id,
+            Some("frame"),
+            "rectangle",
+            [x, y, side, side],
+            look,
+        ));
+    }
+    let mut v = scene();
+    v["nodes"] = json!(nodes);
+    (v["fonts"], v["assets"]) = (json!([]), json!([]));
+    v["provenance"]["viewport"] = json!({"width":400,"height":400});
+    let scene = parse(v);
+    let resources = Resources::default();
+    let files = |most: usize| {
+        let options = RenderOptions::default();
+        export::pictures(&scene, &resources, &options, most).unwrap()
+    };
+    let bytes = |found: &export::Pictures| -> usize {
+        let paints = found.paints.iter().map(|(_, file)| file.png.len());
+        let nodes = found.nodes.iter().map(|(_, file)| file.png.len());
+        paints.chain(nodes).sum()
+    };
+    let whole = files(usize::MAX);
+    assert_eq!((whole.paints.len(), whole.nodes.len()), (1, 3));
+    for part in [2, 5, 20] {
+        let most = bytes(&whole) / part;
+        let less = files(most);
+        let now = bytes(&less);
+        assert!(
+            now <= most && now > most / 3,
+            "1 of {part}: {now} of {most}"
+        );
+        for ((id, file), (_, own)) in less.nodes.iter().zip(&whole.nodes) {
+            assert_eq!(file.area, own.area, "{id}");
+        }
+        assert!(less.nodes[0].1.png.len() < whole.nodes[0].1.png.len());
+        assert_eq!(
+            less.nodes[2].1.png, whole.nodes[2].1.png,
+            "a small one stays"
+        );
+    }
+}
