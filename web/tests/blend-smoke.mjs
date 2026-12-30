@@ -38,6 +38,7 @@ const cells = (assetId) => ({
     shadow: [{ x: 4, y: 5, blur: 2, color: "#38c5b0", blendMode: "multiply" }, { x: -3, y: -3, color: "#ffcc00", blendMode: "difference" }] }]],
   "shadow-mode": [["rectangle", { ...ink, fill: "#ffffff80", shadow: [
     { y: 6, blur: 8, color: "#1d3f8f", blendMode: "multiply" }, { x: 8, y: -4, color: "#ffcc00a0", blendMode: "screen" }] }]],
+  "shadow-behind-bar": [["rectangle", { ...ink, fill: "#ffffff22", effects: [{ type: "backdrop-blur", radius: 5 }], shadow: [{ x: 6, y: 6, blur: 6, color: "#000000", showBehind: true }] }]],
   "shadow-behind": [["rectangle", { ...ink, fill: "#ffffff60", shadow: [{ x: 6, y: 6, blur: 6, spread: 2, color: "#13182a", showBehind: true }] }]],
   "shadow-inset": [["rectangle", { ...ink, fill: "#ffffff40", shadow: [{ blur: 14, spread: 2, inset: true, color: "#ff5a36", blendMode: "color-burn" }] }]],
 });
@@ -77,7 +78,7 @@ function design(assetId) {
 await comparePictures({
   name: "blend",
   design,
-  codes: ["SVG_TEXT_NOT_OUTLINED", "SVG_SHADOW_NOT_EXPORTED"],
+  codes: ["SVG_TEXT_NOT_OUTLINED", "SVG_SHADOW_NOT_EXPORTED", "SVG_EFFECT_NOT_EXPORTED"],
   allowed: (picture, id) => {
     if (picture === "svg" && id.includes("shadow")) return { off: 1, mean: 255 };
     // Chromium's glyphs differ at their edges.

@@ -4,7 +4,7 @@
  * node is seen by but inset shadows, and strokes with a color for each side have the first of them.
  */
 import type { Bounds, ImagePaint, Resources, SceneNode, ScenePaint } from "../../../renderer/types";
-import { isGroup } from "./backdrop";
+import { isGroup, showsBehind } from "./backdrop";
 import { blends, modeOf, paintOf } from "./blend";
 import type { Dressed } from "./dressed";
 import type { FindImage } from "./fillStyle";
@@ -219,6 +219,6 @@ function shadows(node: SceneNode, content: Element, clip: (name: string, d: stri
     path.setAttribute("transform", `translate(${shadow.x} ${shadow.y})`);
     if (shadow.blur) path.style.filter = `blur(${shadow.blur / 2}px)`;
     const beside = `M-1e4-1e4h2e4v2e4h-2e4z${outline(node)}`;
-    content.append(shadow.showBehind ? path : group({ "clip-path": clip(`beside-${k}`, beside) }, path));
+    content.append(shadow.showBehind && !showsBehind(node) ? path : group({ "clip-path": clip(`beside-${k}`, beside) }, path));
   });
 }

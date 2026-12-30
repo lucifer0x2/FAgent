@@ -40,14 +40,14 @@ const REST: &str = "\n\
 Each takes `opacity`. `fill`, not of a text, may be a list of up to 8 paints and colors, bottom first, \
 each with a `blendMode`.\n\n\
 In CSS: `conic` is `conic-gradient(from <angle>deg at <center>, …)`; `image` is \
-`background-image` with `background-size` `cover`, `contain`, `100% 100%` (`fit`) or the \
-image's size × `scale` (`tile`); a `linear` with `from`, a `radial` with `angle` and `diamond` need an SVG; \
+`background-image` with `background-size` `cover`, `contain`, `100% 100%` (`fit`) or \
+image size × `scale` (`tile`); a `linear` with `from`, a `radial` with `angle` and `diamond` need an SVG; \
 a painted stroke is a masked `::before`; for `noise`, `pattern` and `mesh` export the node.\n\n\
 SVG files draw a `conic` in 64 steps (`SVG_PAINT_APPROXIMATED`).\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a hex, color token or solid fill style. `showBehind: true`: also seen \
-through a translucent box. On text and vectors 0..4 layers of the glyphs or paths, no `spread` or `inset`; \
+through a translucent box without backdrop effect. On text and vectors 0..4 layers of the glyphs or paths, no `spread` or `inset`; \
 CSS `text-shadow` or `drop-shadow(x y b)`, b half of `blur`.\n\n\
 ## Text\n\n\
 `fill` is one paint over the box. `stroke` is one outline: one `width`, `color` or paint, no \
@@ -66,18 +66,18 @@ CSS `mask-image`. For an adjusted image export its node.\n";
 
 const EFFECT_NOTES: &str = "\n\
 Applied in list order, one of each type. A blur's `radius` is that of CSS `blur()`: half of \
-what Figma shows. The list of a state or an override replaces it.\n\n\
+Figma's. The list of a state or an override replaces it.\n\n\
 Frosted bar: `{\"fill\":\"#ffffffb3\",\"effects\":[{\"type\":\"backdrop-blur\",\"radius\":20}]}`, after its \
 siblings: it blurs what its group painted before it; `\"radius\":[20,0]` lets a list fade in under a header. \
 `{\"type\":\"glass\"}` needs no fill; on an even ground add a `shadow`. At most 32 backdrops per root frame \
 (`EFFECT_LIMIT`), one per box; an opaque fill hides them (`EFFECT_HIDDEN`).\n\n\
-In code: `filter: blur()`, `backdrop-filter: blur()`. One that grows: 5 layers, each twice as blurred as the \
-last, behind a `mask-image: linear-gradient()`. `glass`: `backdrop-filter: blur(3px)` and \
+In code: `filter: blur()`, `backdrop-filter: blur()`. One that grows: 5 layers, each blurred twice as \
+much, behind a `mask-image: linear-gradient()`. `glass`: `backdrop-filter: blur(3px)` and \
 `box-shadow: inset 1px 1px 1px #fff8, inset -1px -1px 1px #fff5`; CSS does not bend the edge. \
 `texture`: `feTurbulence` (`fractalNoise`, \
-`baseFrequency` 0.5 / size, 3 octaves), `feDisplacementMap` (`scale` 2 × radius, channels R, G) in sRGB; \
+`baseFrequency` 0.5/size, 3 octaves), `feDisplacementMap` (`scale` 2×radius, channels R, G) in sRGB; \
 others: export the node. \
-SVG files have an even blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n";
+SVG files have even blur and texture alone (`SVG_EFFECT_NOT_EXPORTED`).\n";
 
 #[cfg(test)]
 mod tests {

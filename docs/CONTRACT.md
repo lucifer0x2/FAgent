@@ -360,7 +360,7 @@ refused with the name that is meant.
 - A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
   that through.
 - An outer shadow is cut under its box, as in CSS. `showBehind: true` leaves that out, so that it shows through
-  a translucent fill. It is refused with `inset` and on text and vectors, whose shadows are never cut.
+  a translucent fill. Under a `backdrop-blur` or `glass` it has no effect: what those show is painted over it. It is refused with `inset` and on text and vectors, whose shadows are never cut.
 - Scenes have `blendMode` and `showBehind` only where they do something, and never a `blendMode` on the root.
   SVG files have the modes of nodes, of fills and of the shadows of vectors. Canvas2D draws everything as `normal`, the bottom fill alone, and
   says `CANVAS_NOT_DRAWN`.

@@ -49,7 +49,9 @@ pub(crate) fn paint<P: Painter>(
         layers += if inset {
             inner(p, s, padding, padding_r, how)
         } else {
-            outer(p, cached, s, bounds, radius, how)
+            // What is behind a bar or a pane is painted over what its shadow has there.
+            let cut = !s.show_behind || n.backdrop().is_some();
+            outer(p, (cached, cut), s, bounds, radius, how)
         };
     }
     layers
@@ -207,7 +209,7 @@ pub(crate) fn blur(sigma: f64) -> Filter {
 
 fn outer<P: Painter>(
     p: &mut P,
-    cached: Cached<'_>,
+    (cached, cut): (Cached<'_>, bool),
     s: &Shadow,
     bounds: Rect,
     radius: Radii,
@@ -228,7 +230,7 @@ fn outer<P: Painter>(
     let reach = source.inflate(3.0 * sigma + 1.0, 3.0 * sigma + 1.0);
     // CSS never paints an outer shadow under its own box, unless it is to show there. Skipping the
     // cut is invisible when the box fill is opaque, and saves a layer.
-    let cut = !s.show_behind && !cached.fills().any(|fill| fill.is_opaque());
+    let cut = cut && !cached.fills().any(|fill| fill.is_opaque());
     let computed = how.computed(r, s);
     let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {

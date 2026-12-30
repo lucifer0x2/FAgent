@@ -584,6 +584,36 @@ fn a_shadow_shows_behind_a_box_that_lets_it() {
     }
 }
 
+/// What is behind a bar or a pane covers what its own shadow has there, whatever its frame lets through.
+#[test]
+fn no_shadow_shows_behind_a_box_that_shows_its_backdrop() {
+    for effect in [
+        json!({"type":"backdrop-blur","radius":4}),
+        json!({"type":"glass"}),
+    ] {
+        for ground in ["#ffe0a0", "#00000000"] {
+            let draw = |behind: bool| {
+                let look = json!({"fill":"#ffffff22","radius":12,"effects":[effect],
+                    "shadow":[{"x":6,"y":6,"blur":6,"color":"#000000","showBehind":behind}]});
+                let bar = node(
+                    "bar",
+                    Some("frame"),
+                    "frame",
+                    [30.0, 25.0, 100.0, 60.0],
+                    look,
+                );
+                let picture = shown(vec![frame(json!({"fill":ground})), bar], 1.0);
+                both(&format!("bar-shadow-{behind}"), &picture, SIZE, PARITY)
+            };
+            assert_eq!(
+                draw(true).apart(&draw(false)).most,
+                0,
+                "{effect} on {ground}"
+            );
+        }
+    }
+}
+
 /// An opacity of an image fill, which has no color to put it into.
 #[test]
 fn an_image_fades_as_a_fill() {

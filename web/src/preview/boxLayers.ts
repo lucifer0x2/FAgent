@@ -15,7 +15,7 @@ import type {
 } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { adjustOf, adjustUrl } from "./adjust.ts";
-import { behind } from "./backdrop.ts";
+import { behind, showsBehind } from "./backdrop.ts";
 import { blends, hides, modeOf, paintOf } from "./blend.ts";
 import { backgroundDeclarations, type FindImage } from "./fillStyle.ts";
 import type { Declarations } from "./paintStyle.ts";
@@ -73,7 +73,11 @@ const filterOf = (fill: SceneFill) => {
   return adjust ? adjustUrl(adjust) : "none";
 };
 
-const outer = ({ shadow = [] }: SceneNode) => shadow.filter((s) => !s.inset);
+/** What is behind a bar or a pane is painted over what its shadow has there: no use for `showBehind`. */
+const outer = (node: SceneNode) => {
+  const own = (node.shadow ?? []).filter((s) => !s.inset);
+  return showsBehind(node) ? own.map((s): SceneShadow => ({ ...s, showBehind: undefined })) : own;
+};
 const inset = ({ shadow = [] }: SceneNode) => shadow.filter((s) => s.inset);
 const special = (s: SceneShadow) => blends(s) || !!s.showBehind;
 
