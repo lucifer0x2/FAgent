@@ -175,8 +175,9 @@ impl Pen<'_> {
             return;
         }
         // The outline turns to one side around all that it holds. Where the path goes straight back
-        // the outside is on its first side.
-        let is_outer = cross < 0.0 || cross == 0.0 && first;
+        // the outside is on its first side: rounding decides about `cross` there, for each side anew.
+        let is_back = cross.abs() <= -1e-9 * dot;
+        let is_outer = if is_back { first } else { cross < 0.0 };
         let meet = crossing(here, next);
         if !is_outer {
             match meet.filter(|(_, at)| at.iter().all(|at| (0.0..=1.0).contains(at))) {

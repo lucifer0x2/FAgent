@@ -117,6 +117,31 @@ fn corners_have_the_join_of_the_stroke() {
     assert!((corner(Join::Miter, 1.2) - 0.75).abs() < 0.08);
 }
 
+/// Where a path goes straight back, what is left of the turn to either side comes from rounding.
+#[test]
+fn a_line_there_and_back_has_a_tip() {
+    let mut random = Random::new(2);
+    for shares in [[1.0, 0.6], [0.0, 1.0], [0.3, 0.9]] {
+        for _ in 0..400 {
+            let mut place = || (random.between(2.0, 22.0) * 100.0).round() / 100.0;
+            let (from, to) = (Point::new(place(), place()), Point::new(place(), place()));
+            let [x, y, a, b] = [from.x, from.y, to.x, to.y];
+            let d = format!("M{x} {y}L{a} {b}L{x} {y}");
+            let outline = taper(&d, LINE, shares);
+            let half = LINE.width / 2.0 * (shares[0] + shares[1]) / 2.0;
+            let way = (to - from).normalize();
+            for turn in [-1.4, 0.0, 1.4_f64] {
+                let out = Vec2::new(
+                    way.x * turn.cos() - way.y * turn.sin(),
+                    way.x * turn.sin() + way.y * turn.cos(),
+                );
+                let place = to + out * (0.95 * half);
+                assert_ne!(lines(&outline.path).winding(place), 0, "{d} {shares:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn it_covers_what_lies_across_the_path_and_nothing_else() {
     let mut random = Random::new(9);
