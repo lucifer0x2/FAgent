@@ -155,6 +155,76 @@ fn what_the_face_does_not_have_is_said() {
     assert!(said[1].contains("ss07"));
 }
 
+/// A list of these texts is longer than that of a scene's diagnostics. It must not push the one that
+/// says that something is wrong off it.
+#[test]
+fn what_many_texts_have_in_common_is_said_once() {
+    struct Face(bool);
+    impl TextMeasurer for Face {
+        fn measure(&mut self, r: &MeasureRequest) -> Result<Measurement, LayoutError> {
+            let missing = |tag: &&String| tag.starts_with("ss");
+            Ok(Measurement {
+                typed: self.0,
+                missing_features: match self.0 {
+                    true => r.font_features.keys().filter(missing).cloned().collect(),
+                    false => Vec::new(),
+                },
+                missing: r
+                    .text
+                    .contains('\u{2603}')
+                    .then_some(0x2603)
+                    .into_iter()
+                    .collect(),
+                ..Measurement::default()
+            })
+        }
+    }
+    let mut many = input(json!({"fontFeatures":{"ss07":1,"tnum":1}}));
+    let text = many.nodes.remove(1);
+    let copy = |id: String, look: fn(&mut Props)| {
+        let mut copy = text.clone();
+        copy.id = id;
+        look(&mut copy.props);
+        copy
+    };
+    many.nodes
+        .extend((0..25).map(|i| copy(format!("t{i}"), |_| ())));
+    many.nodes.push(copy("two".into(), |p| {
+        p.font_features.as_mut().unwrap().insert("ss19".into(), 1);
+    }));
+    many.nodes.push(copy("snow".into(), |p| {
+        p.text = Some("\u{2603}".into());
+        p.font_features = None;
+    }));
+    let said = |knows: bool| {
+        let scene = compute_with_measurer(&many, &mut Face(knows)).unwrap();
+        scene.diagnostics
+    };
+    let [snow, of_all, of_one] = &said(true)[..] else {
+        panic!("{:?}", said(true));
+    };
+    assert!(snow.starts_with("MISSING_GLYPH node=snow "), "{snow}");
+    assert_eq!(
+        of_all,
+        "FONT_FEATURE_MISSING node=t0 font=font_bundled: the face has no feature ss07; it changes \
+         nothing in 26 texts (t0, t1, t2, t3, t4, …)"
+    );
+    assert_eq!(
+        of_one,
+        "FONT_FEATURE_MISSING node=two font=font_bundled: the face has no feature ss19; it changes \
+         nothing"
+    );
+    let [unset, snow] = &said(false)[..] else {
+        panic!("{:?}", said(false));
+    };
+    assert_eq!(
+        unset,
+        "TEXT_FEATURES_UNAVAILABLE node=t0: measurer does not apply fontFeatures in 26 texts \
+         (t0, t1, t2, t3, t4, …); drawn without"
+    );
+    assert!(snow.starts_with("MISSING_GLYPH node=snow "), "{snow}");
+}
+
 /// The numbers are those Chromium 156 draws at this size of text.
 #[test]
 fn a_decoration_has_the_size_of_its_style() {

@@ -18,6 +18,7 @@ fn ready(export: bool) -> Entry {
             bytes: vec![2],
         }],
         overflow: Vec::new(),
+        typed: Value::Null,
         warnings: None,
     }
 }

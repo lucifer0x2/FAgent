@@ -131,13 +131,8 @@ pub(crate) fn decoration(p: &Props, ascent: f32) -> Option<SceneDecoration> {
     decoration.scene(p.font_size.unwrap_or(16.0), ascent)
 }
 
-/// What `m`, which answers `request`, says about `node`.
-pub(crate) fn diagnostics(
-    out: &mut Vec<String>,
-    node: &AuthoredNode,
-    request: &MeasureRequest,
-    m: &Measurement,
-) {
+/// What is wrong with `node` by its measurement `m`.
+pub(crate) fn diagnostics(out: &mut Vec<String>, node: &AuthoredNode, m: &Measurement) {
     let font = node.props.font_id.as_deref().unwrap_or("font_bundled");
     if m.coverage_unavailable {
         out.push(format!("GLYPH_CHECK_UNAVAILABLE node={} font={font}: cmap format unavailable; coverage not verified", node.id));
@@ -161,20 +156,12 @@ pub(crate) fn diagnostics(
     if p.text_overflow.as_deref() == Some("ellipsis") && visible(m, p).len() < m.lines.len() {
         out.push(format!("TEXT_ELLIPSIS_UNAVAILABLE node={}: measurer does not apply textOverflow:ellipsis; lines clipped at maxLines", node.id));
     }
-    let not_applied = request.not_applied(m).join(", ");
-    if !not_applied.is_empty() {
-        out.push(format!("TEXT_FEATURES_UNAVAILABLE node={}: measurer does not apply {not_applied}; drawn without", node.id));
-    }
     if !m.missing_axes.is_empty() {
         let axes = m.missing_axes.join(", ");
         out.push(format!(
             "FONT_AXIS_MISSING node={} font={font}: the face has no axis {axes}; drawn without it",
             node.id
         ));
-    }
-    if !m.missing_features.is_empty() {
-        let features = m.missing_features.join(", ");
-        out.push(format!("FONT_FEATURE_MISSING node={} font={font}: the face has no feature {features}; it changes nothing", node.id));
     }
 }
 

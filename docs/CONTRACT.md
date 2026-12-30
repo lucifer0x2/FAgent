@@ -312,13 +312,14 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
 
 - `fontFeatures`: up to 16 OpenType features, `{tag: 0..255}` (a shaper keeps eight bits of a value). One wins
   over the ligatures that `letterSpacing` switches off; a ligature that it makes is spaced as one letter. What the font does not have changes nothing, and the
-  scene says so: `FONT_FEATURE_MISSING node=… font=…`.
+  scene says so: `FONT_FEATURE_MISSING node=… font=…`, once for each font and feature, with the number of texts and
+  the first of them, behind all that is wrong.
 - `fontVariations`: up to 8 axes of the font within their range, without `wght`, `ital` (`fontWeight`,
   `fontStyle`) and `opsz` (follows the size). A commit refuses an axis that the font lacks
   (`FONT_AXIS_MISSING`) and a value beyond its ends (`VALIDATION_FAILED`), naming those it has. Imports record
   them as `axes` of the font; fonts imported before that get them when the project is read.
 - Both change widths, so the request to a measurer has them and its answer says `typed: true`. One that does not
-  (Chromium) leaves the text as it is without them: `TEXT_FEATURES_UNAVAILABLE node=…`, and the scene has no features
+  (Chromium) leaves the text as it is without them: `TEXT_FEATURES_UNAVAILABLE node=…`, once for all texts, and the scene has no features
   or axes for it, so an SVG file and the preview set the glyphs that were measured. Each exported file says it, too. Without them requests,
   their keys and scenes are as before.
 - `textDecoration`: `none`, `underline`, `line-through`, or `{line, style?, thickness?, offset?, color?,

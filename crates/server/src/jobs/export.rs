@@ -210,7 +210,8 @@ pub(super) fn finish(entry: &mut Entry, base: &str, computed: &Value, rendered: 
             entry.files = files;
             let node = entry.value["nodeId"].as_str().unwrap_or_default();
             let warnings = crate::text_diagnostics::warnings;
-            entry.warnings = Some(warnings(&computed["scene"], node, &entry.overflow));
+            let (scene, typed) = (&computed["scene"], &computed["typedTexts"]);
+            entry.warnings = Some(warnings(scene, node, &entry.overflow, typed));
         }
         Ok(Rendered::Frame(_)) => fail(entry, ApiError::new("WORKER_FAILED", "Not an export")),
         Err(error) => fail(entry, error),

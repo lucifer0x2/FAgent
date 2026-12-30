@@ -72,6 +72,54 @@ async fn export(s: &Mcp, p: &str, nodes: Value) -> Value {
     }
 }
 
+/// Texts with a feature that no face here has, before one with a missing glyph and one that is cut.
+fn many_set() -> Value {
+    let mut ops = vec![
+        json!({"op":"create_node","id":"set","kind":"frame","parentId":"page","props":{"width":300,"height":800,
+            "layout":{"mode":"column"}}}),
+    ];
+    let set = json!({"fontFeatures":{"ss19":1}});
+    ops.extend((0..21).map(|i| text(&format!("ss{i}"), "set", 150, set.clone())));
+    ops.push(text("icon", "set", 150, json!({"text":"\u{e40d}"})));
+    ops.push(text("cut", "set", 20, json!({})));
+    json!(ops)
+}
+
+/// What many texts have in common is told once, and what changes nothing never in the place of what is
+/// wrong. A `chromium` server knows no features at all: there it is wrong.
+async fn check_set(s: &Mcp, p: &str, revision: u64, chromium: bool) {
+    let ask = json!({"projectId":p,"expectedRevision":revision,"idempotencyKey":"set","operations":many_set(),"preview":256});
+    let written = s.call("apply_batch", ask).await;
+    let told = |shown: &Value| {
+        let warnings = &shown["preview"]["warnings"];
+        let items = warnings["items"].as_array().unwrap();
+        let of = items
+            .iter()
+            .map(|item| json!([item["code"], item["nodeId"]]));
+        json!([warnings["total"], of.collect::<Vec<_>>()])
+    };
+    let glyph = ["MISSING_GLYPH", "icon"];
+    let cut = ["TEXT_CONTENT_OUTSIDE_BOX", "cut"];
+    let (at, code, expected) = match chromium {
+        true => {
+            let code = "TEXT_FEATURES_UNAVAILABLE";
+            (0, code, json!([2, [[code, "ss0"], cut]]))
+        }
+        false => {
+            let code = "FONT_FEATURE_MISSING";
+            (2, code, json!([3, [glyph, cut, [code, "ss0"]]]))
+        }
+    };
+    assert_eq!(told(&written), expected, "{written}");
+    let message = &written["preview"]["warnings"]["items"][at]["message"];
+    assert!(message.as_str().unwrap().contains("21 "), "{message}");
+    // Of the picture, not of its frame.
+    let shown = export(s, p, json!(["ss4"])).await;
+    assert_eq!(told(&shown), json!([1, [[code, "ss4"]]]), "{shown}");
+    let message = &shown["preview"]["warnings"]["items"][0]["message"];
+    assert!(!message.as_str().unwrap().contains("21 "), "{message}");
+}
+
 async fn check(s: &Mcp, p: &str) {
     let ask = json!({"projectId":p,"expectedRevision":0,"idempotencyKey":"design","operations":design(),"preview":256});
     let written = s.call("apply_batch", ask).await;
@@ -169,6 +217,7 @@ async fn warnings_are_those_of_the_picture_on_the_native_backend() {
     assert_eq!(warnings["total"], 1, "{shown}");
     assert_eq!(warnings["items"][0]["code"], "MISSING_GLYPH");
     assert_eq!(warnings["items"][0]["nodeId"], "odd");
+    check_set(&s, &p, 3, false).await;
 }
 
 #[tokio::test]
@@ -181,6 +230,7 @@ async fn warnings_are_those_of_the_picture_on_the_chromium_backend() {
     let p = s.project().await;
     check(&s, &p).await;
     check_cuts(&s, &p, 1).await;
+    check_set(&s, &p, 2, true).await;
 }
 
 /// Vectors, which this backend leaves out, are told for each picture that lacks one, also where the

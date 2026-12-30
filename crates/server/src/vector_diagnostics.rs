@@ -70,14 +70,16 @@ pub(crate) fn typed_texts(input: &Value) -> Vec<&Value> {
     texts.map(|n| &n["id"]).collect()
 }
 
-/// The one line for all of these `texts` that a file of `root` shows.
+pub(crate) const NOT_MEASURED: &str = "TEXT_FEATURES_UNAVAILABLE";
+
+/// The one line for all of these `texts` that a picture of `root` shows.
 pub(crate) fn not_measured(scene: &Value, root: &str, texts: &Value) -> Option<String> {
     let texts = texts.as_array().into_iter().flatten();
     let settings = "fontFeatures, fontVariations or skipInk";
     let nodes = without(&shown(scene, root), texts, settings)?;
     Some(format!(
-        "TEXT_FEATURES_UNAVAILABLE {nodes} in this file: this server measures text with Chromium. \
-         Start it with RENDER_BACKEND=vello"
+        "{NOT_MEASURED} {nodes} in this picture: this server measures text with Chromium. Start it \
+         with RENDER_BACKEND=vello"
     ))
 }
 

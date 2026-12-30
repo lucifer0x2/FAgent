@@ -755,7 +755,8 @@ is unchanged. The picture never touches the commit, which is done before it is s
   (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), a text longer than its `textPath`
   (`TEXT_PATH_TOO_SHORT`), the vectors that a `chromium` server
   leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them), and what it leaves out
-  of texts (`CANVAS_NOT_DRAWN` with the `property`, likewise). Info items (small ink overhang, an authored
+  of texts (`CANVAS_NOT_DRAWN` with the `property` and `TEXT_FEATURES_UNAVAILABLE`, likewise). A feature
+  that a font lacks (`FONT_FEATURE_MISSING`) is told once for its texts. Info items (small ink overhang, an authored
   `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
 - Only nodes in the picture count: the shown nodes and their descendants, without
   `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
@@ -767,7 +768,7 @@ is unchanged. The picture never touches the commit, which is done before it is s
   `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
   picture of a batch, about which `inspect_layout` has nothing to say.
 - `items` holds at most 5, taking turns between the shown nodes, with a `VECTOR_NOT_DRAWN` and a
-  `CANVAS_NOT_DRAWN` always among them; `total` counts all of them. `atLeast: true` is added when the scene had already cut
+  `CANVAS_NOT_DRAWN` always among them and each `FONT_FEATURE_MISSING`, which changes nothing, last; `total` counts all of them. `atLeast: true` is added when the scene had already cut
   its list of 20 glyph items, so there may be more.
 - `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
   first two affected lines); without it the text fits its box and `clipNodeIds` cut it.

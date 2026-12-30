@@ -23,6 +23,7 @@ pub(crate) fn build(
     let mut diagnostics = Vec::new();
     // Behind those of texts: many instances of one icon must not push them off the list.
     let mut outside = Vec::new();
+    let mut notes = crate::text_notes::Notes::default();
     let mut positions: HashMap<usize, (f32, f32)> = HashMap::new();
     // `order` lists parents before their children, so a parent's flag is always known.
     let mut hidden_nodes: HashSet<usize> = HashSet::new();
@@ -61,7 +62,8 @@ pub(crate) fn build(
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
                 is_set = m.typed;
-                crate::text_lines::diagnostics(&mut diagnostics, n, &req, m);
+                crate::text_lines::diagnostics(&mut diagnostics, n, m);
+                notes.add(n, &req, m);
                 crate::text_lines::align(m, p, quantize(l.size.width))
             } else {
                 misses.insert(req.key.clone(), req);
@@ -178,7 +180,7 @@ pub(crate) fn build(
             nodes,
             fonts: input.fonts.clone(),
             assets: input.assets.clone(),
-            diagnostics: crate::text_lines::cap(diagnostics),
+            diagnostics: crate::text_lines::cap(notes.around(diagnostics)),
         },
     })
 }
