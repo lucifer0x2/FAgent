@@ -14,6 +14,8 @@ const scene = (...kinds) => ({
 });
 const VECTORS =
   "VECTOR_NOT_DRAWN: 12 icons and shapes are not drawn by the Canvas2D fallback";
+const TEXTS =
+  "CANVAS_NOT_DRAWN: texts are without fontVariations (1) in the Canvas2D fallback";
 const ENGINE = "Vello renderer unavailable; using Canvas2D: no GPU";
 const SERVER = "Browser scene unavailable; using server scene: no module";
 
@@ -85,7 +87,7 @@ test("a scene is counted once, however often a board publishes", () => {
   assert.equal(reads, 1);
 });
 
-test("vectors show with the bar off and beside a fallback; other notices stay opt-in", () => {
+test("vectors and what texts lack show with the bar off and beside a fallback; other notices stay opt-in", () => {
   const notice = (diagnostics, optIn, missing = [], project = {}) =>
     viewerNotice({ diagnostics, missing }, project, optIn);
   const font = "Missing font: brand";
@@ -102,7 +104,13 @@ test("vectors show with the bar off and beside a fallback; other notices stay op
   assert.equal(notice(["TEXT_CLIPPED", VECTORS], true, [font]), `${VECTORS} · ${font}`);
   assert.equal(notice(["TEXT_CLIPPED", VECTORS], true), `${VECTORS} · TEXT_CLIPPED`);
   assert.equal(notice([ENGINE, VECTORS], true, [font]), `${ENGINE} · ${VECTORS}`);
-  // Without vectors the order is the old one.
+  // What texts lack is like a missing vector, beside one or alone.
+  assert.equal(notice([ENGINE, VECTORS, TEXTS], true), `${ENGINE} · ${VECTORS} · ${TEXTS}`);
+  assert.equal(notice([ENGINE, TEXTS], false), `${ENGINE} · ${TEXTS}`);
+  assert.equal(notice(["TEXT_CLIPPED", TEXTS], false), TEXTS);
+  assert.equal(notice(["TEXT_CLIPPED", TEXTS], true, [font]), `${TEXTS} · ${font}`);
+  assert.equal(notice(["TEXT_CLIPPED", TEXTS], true), `${TEXTS} · TEXT_CLIPPED`);
+  // Without either the order is the old one.
   assert.equal(notice(["TEXT_CLIPPED"], true, [font]), font);
   assert.equal(notice(["TEXT_CLIPPED"], true), "TEXT_CLIPPED");
   assert.equal(notice([], true, [], { notice: "Page removed" }), "Page removed");

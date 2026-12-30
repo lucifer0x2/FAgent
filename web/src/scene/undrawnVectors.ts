@@ -4,8 +4,9 @@
  */
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
 
-/** Starts the notice; the server's own note about a PNG has no colon here. */
+/** These start the notices; the server's own notes about a PNG have no colon here. */
 export const VECTOR_NOT_DRAWN = "VECTOR_NOT_DRAWN:";
+export const CANVAS_NOT_DRAWN = "CANVAS_NOT_DRAWN:";
 
 /** What a node has that Canvas2D does not draw, by property: the rows of
  * `crates/scene-input/src/scene_diagnostics/undrawn.rs`. */
@@ -68,5 +69,5 @@ export function undrawnProperties(scenes: (Scene | undefined)[]): string[] {
     return count ? [`${property} (${count})`] : [];
   });
   if (!missing.length) return [];
-  return [`CANVAS_NOT_DRAWN: texts are without ${missing.join(", ")} in the Canvas2D fallback`];
+  return [`${CANVAS_NOT_DRAWN} texts are without ${missing.join(", ")} in the Canvas2D fallback`];
 }

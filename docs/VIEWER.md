@@ -344,7 +344,7 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. A text with
 `fontFeatures` or `fontVariations` (Task 65) Canvas2D draws without them at the measured places, and every
 underline as a solid line in the color of the text; one along a path (`textPath`) it draws straight. The
-viewer counts these texts as it does vectors (below), and the notice bar, when it is on, says
+viewer counts these texts as it does vectors (below), and the notice bar says, likewise also when it is off,
 `CANVAS_NOT_DRAWN: texts are without fontFeatures (2), textPath (1) in the Canvas2D fallback`. The scene module built for it finds no `gaps` (`skipInk`): that needs
 outlines, 78 KB of WASM (brotli) that only the engine has.
 
