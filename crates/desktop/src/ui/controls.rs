@@ -1,16 +1,16 @@
-//! The pill under the board: select, hand, zoom with its menu, fit and full screen; and the
-//! keys that do the same.
+//! The pill under the board: select, hand, Dev Mode, zoom with its menu, fit and full screen; and
+//! the keys that do the same.
 use super::{
     canvas,
     icons::Icon,
-    layout::Cards,
+    layout::{self, Cards},
     menu::{Row, PADDING, ROW},
-    theme, widgets, Action, Shell, Tool, WindowAction,
+    theme, widgets, Action, Shell, Tool, UiState, WindowAction,
 };
-use crate::{board::Area, lod::Preset, tab::Tab};
+use crate::{board::Area, lod::Preset, session::DevMode, tab::Tab};
 use egui::{
-    pos2, vec2, Align, Id, Key, Modifiers, Popup, PopupKind, Pos2, Rect, RectAlign, Response, Role,
-    Sense, Ui, WidgetInfo,
+    lerp, pos2, vec2, Align, Event, Id, Key, Modifiers, Popup, PopupKind, Pos2, Rect, RectAlign,
+    Response, Role, Sense, Ui, Vec2, WidgetInfo,
 };
 
 /// The zooms the menu offers.
@@ -19,6 +19,55 @@ const ZOOMS: [f64; 3] = [0.5, 1.0, 2.0];
 const MENU_WIDTH: f32 = 196.0;
 /// The line between the zooms and the detail, with the title under it.
 const MENU_TITLE: f32 = 40.0;
+
+/// What is in the pill, from its left end on.
+struct Places {
+    select: Rect,
+    hand: Rect,
+    dev: Rect,
+    /// The lines around the zoom, by their left end.
+    bars: [f32; 2],
+    minus: Rect,
+    zoom: Rect,
+    plus: Rect,
+    fit: Rect,
+    full: Rect,
+}
+
+impl Places {
+    /// A pill that is narrower than in the design has less room between them, and all of the same
+    /// size.
+    fn of(pill: Rect) -> Self {
+        let least = layout::LEAST_CONTROLS;
+        let share = (pill.width() - least) / (layout::CONTROLS.x - least);
+        let mut left = pill.left();
+        // The next one, after the room it has in the narrowest pill and in the design's.
+        let mut next = |least: f32, most: f32, side: Vec2| {
+            left += lerp(least..=most, share.clamp(0.0, 1.0)).round();
+            let place = Rect::from_min_size(pos2(left, pill.center().y - side.y / 2.0), side);
+            left += side.x;
+            place
+        };
+        let (large, small, bar) = (vec2(36.0, 36.0), vec2(32.0, 32.0), vec2(1.0, 22.0));
+        let [select, hand, dev] = [10.0, 4.0, 4.0].map(|least| next(least, 10.0, large));
+        let before = next(9.0, 13.0, bar);
+        let minus = next(6.0, 8.0, small);
+        let zoom = next(1.0, 1.0, vec2(56.0, 32.0));
+        let plus = next(1.0, 1.0, small);
+        let after = next(6.0, 8.0, bar);
+        Self {
+            select,
+            hand,
+            dev,
+            bars: [before.left(), after.left()],
+            minus,
+            zoom,
+            plus,
+            fit: next(8.0, 11.0, large),
+            full: next(6.0, 15.0, large),
+        }
+    }
+}
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -32,55 +81,54 @@ pub(super) fn show(
     let aim = canvas::free_area(board, cards);
     let mut card = widgets::card_ui(ui, cards.controls, "Canvas controls");
     let ui = &mut card;
-    let at = |x: f32, y: f32| cards.controls.min + vec2(x, y);
-    let square = |x: f32, side: f32| Rect::from_center_size(at(x, 24.0), vec2(side, side));
+    let places = Places::of(cards.controls);
     let tab = &mut shell.tabs[index];
 
     let hand = is_hand(ui, shell.state.tool);
-    for (tool, x, glyph, size, name, key) in [
-        (Tool::Select, 28.0, Icon::Select, 20.0, "Select tool", "V"),
-        (Tool::Hand, 74.0, Icon::Hand, 22.0, "Hand tool", "H"),
+    for (tool, rect, glyph, size, name, key) in [
+        (
+            Tool::Select,
+            places.select,
+            Icon::Select,
+            20.0,
+            "Select tool",
+            "V",
+        ),
+        (Tool::Hand, places.hand, Icon::Hand, 22.0, "Hand tool", "H"),
     ] {
         let on = hand == (tool == Tool::Hand);
-        let response = button(ui, square(x, 36.0), glyph, size, name, key, on);
+        let response = button(ui, rect, glyph, size, name, key, on);
         response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
         if response.clicked() {
             shell.state.tool = tool;
         }
     }
-    widgets::bar(ui.painter(), at(105.0, 13.0), 22.0);
-    if button(
-        ui,
-        square(130.0, 32.0),
-        Icon::Remove,
-        18.0,
-        "Zoom out",
-        "−",
-        false,
-    )
-    .clicked()
-    {
+    dev_mode(ui, places.dev, &mut shell.state.dev_mode);
+    for left in places.bars {
+        widgets::bar(
+            ui.painter(),
+            pos2(left, places.zoom.center().y - 11.0),
+            22.0,
+        );
+    }
+    if button(ui, places.minus, Icon::Remove, 18.0, "Zoom out", "−", false).clicked() {
         tab.zoom_step(false, aim, now);
     }
-    let zoom = Rect::from_min_size(at(147.0, 8.0), vec2(56.0, 32.0));
-    zoom_menu(ui, zoom, tab, aim, now, shell.settings.detail, actions);
-    if button(
+    zoom_menu(
         ui,
-        square(220.0, 32.0),
-        Icon::Add,
-        18.0,
-        "Zoom in",
-        "+",
-        false,
-    )
-    .clicked()
-    {
+        places.zoom,
+        tab,
+        aim,
+        now,
+        shell.settings.detail,
+        actions,
+    );
+    if button(ui, places.plus, Icon::Add, 18.0, "Zoom in", "+", false).clicked() {
         tab.zoom_step(true, aim, now);
     }
-    widgets::bar(ui.painter(), at(244.0, 13.0), 22.0);
     if button(
         ui,
-        square(274.0, 36.0),
+        places.fit,
         Icon::FitScreen,
         22.0,
         "Zoom to fit",
@@ -91,14 +139,40 @@ pub(super) fn show(
     {
         tab.fit();
     }
-    let full = square(325.0, 36.0);
-    if button(ui, full, Icon::Fullscreen, 20.0, "Full screen", "", false).clicked() {
+    if button(
+        ui,
+        places.full,
+        Icon::Fullscreen,
+        20.0,
+        "Full screen",
+        "",
+        false,
+    )
+    .clicked()
+    {
         actions.push(Action::Window(WindowAction::Fullscreen));
     }
     // The cards are drawn by now: whichever of them set the camera off, the next pass follows.
     if tab.is_moving() {
         ui.request_repaint();
     }
+}
+
+/// The switch between a board that says sizes and distances and one that does not. It goes with every
+/// tool.
+fn dev_mode(ui: &Ui, rect: Rect, dev_mode: &mut DevMode) {
+    let (name, on) = ("Dev Mode", dev_mode.0);
+    let key = match cfg!(target_os = "macos") {
+        true => "⇧D",
+        false => "Shift + D",
+    };
+    let response = button(ui, rect, Icon::Code, 22.0, name, key, on);
+    if response.clicked() {
+        dev_mode.0 = !on;
+    }
+    // A button that stays down.
+    let on = dev_mode.0;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
 }
 
 fn button(
@@ -212,7 +286,7 @@ pub(super) fn is_hand(ui: &Ui, tool: Tool) -> bool {
 
 /// The board's keys, while no text field and no menu has them. The zoom keys also work with
 /// Cmd/Ctrl.
-pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, tool: &mut Tool, aim: Area, now: f64) {
+pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, state: &mut UiState, aim: Area, now: f64) {
     if ui.text_edit_focused() || Popup::is_any_open(ui) {
         return;
     }
@@ -232,10 +306,13 @@ pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, tool: &mut Tool, aim: Area
         tab.zoom_to(1.0, aim, now);
     }
     if plain(Key::V) {
-        *tool = Tool::Select;
+        state.tool = Tool::Select;
     }
     if plain(Key::H) {
-        *tool = Tool::Hand;
+        state.tool = Tool::Hand;
+    }
+    if is_pressed_once(ui, Modifiers::SHIFT, Key::D) {
+        state.dev_mode.0 = !state.dev_mode.0;
     }
     if plain(Key::Escape) {
         tab.select(None);
@@ -251,6 +328,25 @@ pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, tool: &mut Tool, aim: Area
     } else if plain(Key::Enter) {
         tab.select_child();
     }
+}
+
+/// Whether a key went down, for what a key that is held must not do over and over.
+fn is_pressed_once(ui: &Ui, with: Modifiers, wanted: Key) -> bool {
+    let is_new = |event: &Event| match event {
+        Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } => *key == wanted && modifiers.matches_logically(with),
+        _ => false,
+    };
+    ui.input_mut(|input| {
+        let is_new = input.events.iter().any(is_new);
+        input.consume_key(with, wanted);
+        is_new
+    })
 }
 
 #[cfg(test)]

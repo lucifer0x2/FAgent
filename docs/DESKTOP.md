@@ -69,7 +69,7 @@ to pan, pinch or Cmd/Ctrl + scroll to zoom, click to select, double-click to zoo
 The hand tool (H, or while the space bar is held) pans without selecting; V goes back to the
 select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the selection. Enter goes
 from the selected node to its first child on show and Shift + Enter to its parent, while no control
-has the focus. The zoom
+has the focus. Shift + D switches Dev Mode. The zoom
 percentage opens a menu with the zooms and the level of detail, which is saved at once.
 Cmd/Ctrl + W closes the settings page, else the tab (or hides the window), Cmd/Ctrl + comma opens
 settings.
@@ -127,6 +127,12 @@ title bar.
   upright box; a turned node has the place of the box around what is seen of it below them.
 - **The selection outline** is a plain rectangle on the node's edge, as in the web viewer; that of a turned node, or of one in a
   turned node, is turned (`tab::Shape::quad`). A click finds a node where it is seen; copies of a repeated node are not hit.
+- **Dev Mode** is the `</>` switch after the hand tool. On, as it is at first, the board has the sizes,
+  distances, paddings and gaps described below. Off, only the outlines of the selected node and of the one
+  under the pointer stay, and nothing else is looked up. It goes with either tool,
+  and neither the menu of a right click nor the keys depend on it. It is one switch for all
+  tabs, saved on Quit in `session.json`; without the restored session (settings) a launch begins with it on.
+  In windows under 1016 points with the inspector open the pill has less room between its buttons.
 - **Size and place of the selected node** are written on the board (`src/ui/canvas/overlay.rs`; the
   geometry is in `measure.rs`, the free places in `room.rs`): a badge `W × H`, and dashed lines to
   the top and left edges of its root frame with the distances. The numbers are X, Y, W and H of the

@@ -85,7 +85,7 @@ every node are known (`Tab::shape`, `Model::hit_test`), so nothing new is comput
 6. A screenshot of each case from `shell_snapshot`, looked at by the implementer and shown to the user.
 
 **Result (2026-12-30).** Built as described above; how it behaves is in `docs/DESKTOP.md`. AC 1 to 4 and
-6 hold with tests and pictures (`shell_snapshot … hover between-inside spacing-wrap board-menu`, 16 in all). Of
+6 hold with tests and pictures (`shell_snapshot … hover between-inside spacing-wrap board-menu dev-mode`, 20 in all). Of
 AC 5 the hit test on 7,000 nodes is an ignored test, like the lookup of the largest stack; their numbers,
 `pan_bench` and `delay_check` need a quiet machine. What the text above did not say, or says otherwise:
 
@@ -102,6 +102,9 @@ AC 5 the hit test on 7,000 nodes is an ignored test, like the lookup of the larg
 - `hit_at` and `layers_at` are in `src/tab/pick.rs`. A click on a node that exists no more in a frame
   that is behind now takes the next one under it, not the root frame at once.
 - The menu also opens on the name of a frame, with that frame alone in it, and on macOS with Ctrl + click.
+- A switch "Dev Mode" (`</>` after the hand tool, Shift + D) turns the numbers, lines and tints off, for the
+  whole window and over a restart; the outlines, the menu and the keys stay. Asked for by the user on
+  2026-12-30. The switch is in `session.json`, not in the settings.
 
 ## Phase 2 — Inspector for developers (M)
 

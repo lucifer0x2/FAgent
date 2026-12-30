@@ -1,5 +1,5 @@
-//! What is written over the board about the selected node and the one under the pointer: their
-//! outlines, the size of the selected one, and distances. With the pointer elsewhere those from the
+//! What is drawn over the board about the selected node and the one under the pointer: their
+//! outlines, and in Dev Mode the size of the selected one, and distances. With the pointer elsewhere those from the
 //! top and left edges of its root frame, with it on another node of that frame those between the
 //! two, and with it on a selected row or column its padding and gaps too. The numbers are those
 //! of the computed layout. A turned node has the size it was given, and distances are those of the
@@ -14,6 +14,7 @@ use super::{
     spacing, OUTLINE,
 };
 use crate::{
+    session::DevMode,
     tab::{Stack, Tab},
     ui::{
         layout::Cards,
@@ -133,10 +134,19 @@ impl Sheet<'_> {
 /// The labels that have their place, painted over everything else.
 type Labels = Vec<(Tag, Rect, String)>;
 
-/// `hovered` is the node under the pointer.
-pub(super) fn show(ui: &Ui, canvas: Rect, cards: &Cards, tab: &mut Tab, hovered: Option<&str>) {
+/// `hovered` is the node under the pointer. Without Dev Mode there are the outlines alone, and nothing
+/// else is looked up.
+pub(super) fn show(
+    ui: &Ui,
+    canvas: Rect,
+    cards: &Cards,
+    tab: &mut Tab,
+    hovered: Option<&str>,
+    DevMode(is_on): DevMode,
+) {
     let is_selected = hovered.is_some() && hovered == tab.selection();
-    let stack = is_selected.then(|| tab.selected_stack()).flatten();
+    let stack = (is_on && is_selected).then(|| tab.selected_stack());
+    let stack = stack.flatten();
     let hovered = hovered.filter(|_| !is_selected);
     let sheet = Sheet {
         ui,
@@ -154,7 +164,9 @@ pub(super) fn show(ui: &Ui, canvas: Rect, cards: &Cards, tab: &mut Tab, hovered:
     if let Some(node) = sheet.tab.selection() {
         sheet.outline(node, theme::ACCENT);
     }
-    measures(&sheet, cards, hovered, &bands);
+    if is_on {
+        measures(&sheet, cards, hovered, &bands);
+    }
 }
 
 fn measures(sheet: &Sheet<'_>, cards: &Cards, hovered: Option<&str>, bands: &[Tinted]) {

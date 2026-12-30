@@ -132,6 +132,7 @@ fn seed(dir: &Path) -> String {
         }],
         active: Some(project.clone()),
         window: Some([1100.0, 700.0]),
+        ..Session::default()
     };
     session.save(&config).unwrap();
     project

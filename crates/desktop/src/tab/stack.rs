@@ -86,5 +86,13 @@ impl Stack {
 }
 
 #[cfg(test)]
+impl Tab {
+    /// Whether [`Tab::selected_stack`] was ever asked.
+    pub(crate) fn looked_for_stack(&self) -> bool {
+        self.stacked.0.is_some()
+    }
+}
+
+#[cfg(test)]
 #[path = "stack_tests.rs"]
 mod tests;

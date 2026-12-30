@@ -2,9 +2,9 @@
 //! what the pointer on another node, or on the selected one, adds to them.
 use crate::{
     support,
-    window::{listed, loaded, Window},
+    window::{listed, loaded, Window, POINTS, SMALLEST},
 };
-use fagent_desktop::{board::Camera, settings::Settings};
+use fagent_desktop::{board::Camera, session::DevMode, settings::Settings};
 use fagent_storage::Store;
 use std::path::{Path, PathBuf};
 
@@ -141,6 +141,15 @@ const CENTER: [f64; 2] = [0.5, 0.5];
 /// The menu of a right click.
 const MENU: &str = "board-menu";
 
+/// The pill under the board with Dev Mode on and off, then in the smallest window with the pointer on
+/// the switch.
+const DEV_MODE: [&str; 4] = [
+    "dev-mode",
+    "dev-mode-off",
+    "dev-mode-small",
+    "dev-mode-small-off",
+];
+
 /// Of the board that no card covers.
 const MIDDLE: [f64; 2] = [710.0, 420.0];
 
@@ -150,7 +159,7 @@ const TOP_BAR: f64 = 58.0;
 pub fn is_shot(name: &str) -> bool {
     let looks = LOOKS.iter().map(|look| look.0);
     let mut names = looks.chain(POINTED.iter().map(|look| look.0));
-    name == MENU || names.any(|own| own == name)
+    name == MENU || DEV_MODE.contains(&name) || names.any(|own| own == name)
 }
 
 pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
@@ -214,6 +223,37 @@ pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
         window.settle();
         window.click_with(egui::PointerButton::Secondary, 570.0, 312.0);
         window.save(path(MENU));
+    }
+    for (index, name) in DEV_MODE.into_iter().enumerate() {
+        if !wanted(name) {
+            continue;
+        }
+        let is_small = index >= 2;
+        window.resize(if is_small { SMALLEST } else { POINTS });
+        window.core.ui.dev_mode = DevMode(index % 2 == 0);
+        let tab = &mut window.core.tabs[tab];
+        tab.select(Some("price".into()));
+        let [x, y, ..] = tab.shape("card").expect("a drawn node").rect;
+        let at = if is_small {
+            [309.0, 180.0]
+        } else {
+            [540.0, 300.0]
+        };
+        tab.camera = Camera {
+            zoom: 1.0,
+            x: at[0] - x,
+            y: at[1] - TOP_BAR - y,
+        };
+        window.settle();
+        if is_small {
+            window.point_at("Dev Mode");
+        } else {
+            // On the card, beside what is in it.
+            let at = egui::pos2(at[0] as f32 + 330.0, at[1] as f32 + 100.0);
+            window.events = vec![egui::Event::PointerMoved(at)];
+        }
+        window.save(path(name));
+        window.events = vec![egui::Event::PointerGone];
     }
     window.core.quit();
 }

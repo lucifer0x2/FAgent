@@ -10,7 +10,10 @@ const MARGIN: f32 = 20.0;
 const GAP: f32 = 16.0;
 const LEFT_WIDTH: f32 = 260.0;
 const INSPECTOR_WIDTH: f32 = 280.0;
-const CONTROLS: egui::Vec2 = vec2(362.0, 48.0);
+/// The pill under the board, as wide as in the design and as it gets between the side cards of the
+/// smallest window.
+pub const CONTROLS: egui::Vec2 = vec2(408.0, 48.0);
+pub const LEAST_CONTROLS: f32 = 372.0;
 const CONTROLS_BOTTOM: f32 = 35.0;
 /// The pages card takes this part of the left column, the layers card the rest.
 const PAGES_SHARE: f32 = 238.0 / 750.0;
@@ -50,17 +53,16 @@ pub fn cards(board: Rect, inspector_open: bool) -> Cards {
         pos2(right, board.bottom()),
     );
     // In the middle of the window, unless a narrow one would put it under a side card.
-    let middle = board.center().x - CONTROLS.x / 2.0;
+    let width = (free.width() - 2.0 * GAP).floor();
+    let width = width.clamp(LEAST_CONTROLS, CONTROLS.x);
+    let middle = board.center().x - width / 2.0;
     let from = free.left() + GAP;
     let controls = Rect::from_min_size(
         pos2(
-            middle
-                .min(free.right() - GAP - CONTROLS.x)
-                .max(from)
-                .round(),
+            middle.min(free.right() - GAP - width).max(from).round(),
             board.bottom() - CONTROLS_BOTTOM - CONTROLS.y,
         ),
-        CONTROLS,
+        vec2(width, CONTROLS.y),
     );
     Cards {
         pages,
@@ -87,7 +89,25 @@ mod tests {
         assert_eq!(cards.pages, at(18.0, 20.0, 260.0, 238.0));
         assert_eq!(cards.layers, at(18.0, 274.0, 260.0, 512.0));
         assert_eq!(cards.inspector, Some(at(1142.0, 20.0, 280.0, 766.0)));
-        assert_eq!(cards.controls, at(539.0, 723.0, 362.0, 48.0));
+        assert_eq!(cards.controls, at(516.0, 723.0, 408.0, 48.0));
+    }
+
+    #[test]
+    fn the_pill_stays_between_the_side_cards() {
+        for (width, inspector, expected) in [
+            // The smallest window: as narrow as it gets, with as much room beside it as ever.
+            (980.0, true, 372.0),
+            (1000.0, true, 392.0),
+            (1016.0, true, 408.0),
+            (1440.0, true, 408.0),
+            (980.0, false, 408.0),
+        ] {
+            let cards = cards(board(width, 600.0), inspector);
+            let (pill, free) = (cards.controls, cards.free);
+            assert_eq!(pill.width(), expected, "{width}");
+            let room = [pill.left() - free.left(), free.right() - pill.right()];
+            assert!(room.iter().all(|room| *room >= GAP), "{room:?} at {width}");
+        }
     }
 
     #[test]

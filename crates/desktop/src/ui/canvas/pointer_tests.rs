@@ -1,6 +1,7 @@
 //! What the board says about the node under the pointer, in the whole shell.
 use super::{free, on_screen, overlay::tests::Window};
 use crate::{
+    session::DevMode,
     tab::fixture::node,
     ui::{layout, theme, Tool},
 };
@@ -72,6 +73,13 @@ impl Window {
             off.max_elem() < 1.5
         };
         outlines.len() == 1 && outlines.iter().all(is_there)
+    }
+
+    /// Paddings and gaps.
+    fn tints(&self) -> usize {
+        let is_tint = |color: &Color32| (1..255).contains(&color.a()) && color.r() > color.b();
+        let tints = self.filled.iter().filter(|(color, _)| is_tint(color));
+        tints.count()
     }
 
     /// Lines and labels between nodes, and tints.
@@ -171,7 +179,7 @@ fn there_is_no_outline_where_a_press_would_not_pick_the_node() {
     window.point_at(on_leaf);
     assert!(window.is_hovered("leaf"));
     // The zoom menu.
-    let zoom = Window::cards().controls.min + vec2(175.0, 24.0);
+    let zoom = Window::cards().controls.min + vec2(221.0, 24.0);
     window.point_at(zoom);
     window.press(zoom, true);
     window.press(zoom, false);
@@ -412,4 +420,33 @@ fn the_menu_names_what_is_under_the_pointer_and_an_id_that_was_copied_is_told() 
         window.pass(Vec::new());
     }
     assert!(!is_told(&window));
+}
+
+#[test]
+fn without_dev_mode_there_are_the_outlines_alone() {
+    let mut window = Window::open();
+    window.state.dev_mode = DevMode(false);
+    let outlines =
+        |window: &Window| [theme::ACCENT, theme::HOVER].map(|color| window.outlined(color).len());
+    // The pointer on nothing, on another node of the frame, and on the padding of the selected one.
+    for (selected, under, across, down, expected) in [
+        ("leaf", "screen", -0.01, 0.5, [1, 0]),
+        ("leaf", "panel", 0.9, 0.9, [1, 1]),
+        ("stack", "stack", 0.9, 0.5, [1, 0]),
+    ] {
+        window.look_at(selected, 1.0);
+        window.point_at(window.over(under, across, down));
+        assert_eq!(outlines(&window), expected, "{selected} {under}");
+        assert!(window.on_board().is_empty(), "{:?}", window.on_board());
+        assert_eq!((window.measured(), window.tints()), (0, 0));
+        assert_eq!(window.pass(Vec::new()), Duration::MAX, "it rests");
+    }
+    assert!(!window.tab.looked_for_stack(), "nothing is looked up");
+
+    // All of it is back at once.
+    window.state.dev_mode = DevMode(true);
+    window.settle();
+    let expected = ["10", "10", "10", "10", "20", "200 × 150", "380", "8"];
+    assert_eq!(window.sorted(), expected);
+    assert_eq!((outlines(&window), window.tints()), ([1, 0], 5));
 }

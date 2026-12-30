@@ -35,7 +35,7 @@ fn launch(dir: &Path, tabs: &[&str]) -> App {
         connection: Session::connection(&settings()),
         tabs: tabs.iter().map(|project| saved(project)).collect(),
         active: tabs.first().map(|project| (*project).to_owned()),
-        window: None,
+        ..Session::default()
     };
     session.save(dir).unwrap();
     again(dir)
@@ -266,7 +266,7 @@ fn killed_with_a(dir: &Path) -> [SavedTab; 1] {
         connection: Session::connection(&settings()),
         tabs: vec![a.clone(), saved("b")],
         active: Some("a".into()),
-        window: None,
+        ..Session::default()
     };
     session.save(dir).unwrap();
     let mut app = connected(again(dir));

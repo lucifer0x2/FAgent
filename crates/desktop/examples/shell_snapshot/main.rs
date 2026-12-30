@@ -94,6 +94,10 @@ const SHOTS: &[&str] = &[
     "spacing-turned",
     "spacing-low",
     "board-menu",
+    "dev-mode",
+    "dev-mode-off",
+    "dev-mode-small",
+    "dev-mode-small-off",
     "memory",
     "memory-empty",
     "memory-question",
@@ -238,7 +242,7 @@ fn main() {
     window.save_if(wanted("selection"), path("selection"));
     if wanted("zoom-menu") {
         // The zoom percentage in the pill under the board, then away from the menu.
-        window.click(714.0, 805.0);
+        window.click(737.0, 805.0);
         window.save(path("zoom-menu"));
         window.click(714.0, 100.0);
         window.core.tabs[tab].select(Some("details".into()));

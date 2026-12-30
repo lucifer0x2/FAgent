@@ -17,6 +17,8 @@ use menu::Clicks;
 use std::time::Duration;
 
 mod between;
+#[cfg(test)]
+mod dev_mode_tests;
 mod measure;
 mod menu;
 mod overlay;
@@ -79,7 +81,7 @@ pub(super) fn show(
     let response = ui.interact(rect, id, Sense::click_and_drag());
     scroll::mark(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(Role::Canvas, true, "Design board"));
-    controls::keys(ui, id, tab, &mut shell.state.tool, aim, now);
+    controls::keys(ui, id, tab, shell.state, aim, now);
     let hand = controls::is_hand(ui, shell.state.tool);
     navigate(ui, &response, rect, tab, hand);
     // A click beside an open menu only closes it.
@@ -98,7 +100,8 @@ pub(super) fn show(
     backdrop::dots(ui, rect);
     ui.painter().add(board_picture(rect));
     let asked = asked.or(frames(ui, rect, tab, hand, clicks));
-    overlay::show(ui, rect, cards, tab, hovered.as_deref());
+    let says = shell.state.dev_mode;
+    overlay::show(ui, rect, cards, tab, hovered.as_deref(), says);
     states::notice(ui, free(cards), tab, index, actions);
     menu::show(ui, &response, asked, index, shell, actions);
 }

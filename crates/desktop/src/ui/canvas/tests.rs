@@ -25,7 +25,10 @@ pub struct Window {
     actions: Vec<Action>,
     time: f64,
     /// A text field over the shell has the keyboard.
-    typing: bool,
+    pub typing: bool,
+    pub size: egui::Vec2,
+    /// What a screen reader gets, once it is asked for.
+    pub tree: Option<egui::accesskit::TreeUpdate>,
     latch: crate::scroll::Latch,
 }
 
@@ -54,6 +57,8 @@ impl Window {
             actions: Vec::new(),
             time: 0.0,
             typing: false,
+            size: vec2(1440.0, 900.0),
+            tree: None,
             latch: Default::default(),
         };
         window.settle();
@@ -65,7 +70,7 @@ impl Window {
         self.time += 1.0 / 60.0;
         self.latch.hold(&self.context, &mut events, self.time);
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -92,6 +97,7 @@ impl Window {
         });
         // Nothing is painted here.
         output.textures_delta.clear();
+        self.tree = output.platform_output.accesskit_update.take();
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
     }
 
@@ -357,7 +363,7 @@ fn a_scroll_that_began_beside_the_board_does_not_move_it_later() {
         pos2(140.0, 180.0),
         pos2(140.0, 600.0),
         pos2(1290.0, 400.0),
-        pos2(714.0, 805.0),
+        pos2(737.0, 805.0),
         pos2(720.0, 890.0),
     ] {
         window.pass(vec![Event::PointerMoved(at)]);
@@ -447,7 +453,7 @@ fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
     window.settle();
     assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
     // Nor do they scale the shell while a menu or a text field has the keys.
-    window.click(pos2(714.0, 805.0));
+    window.click(pos2(737.0, 805.0));
     assert!(egui::Popup::is_any_open(&window.context));
     window.key(Key::Equals, Modifiers::COMMAND);
     window.pass(Vec::new());
@@ -469,7 +475,7 @@ fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
 fn the_zoom_menu_sets_the_zoom_and_the_detail_and_keeps_the_selection() {
     let mut window = Window::open();
     window.click(window.at(200.0, 300.0));
-    let percentage = pos2(714.0, 805.0);
+    let percentage = pos2(737.0, 805.0);
     let row = |index: f32| pos2(720.0, 58.0 + 723.0 - 8.0 - 6.0 - 32.0 * (index + 0.5));
     window.click(percentage);
     window.pass(Vec::new());
