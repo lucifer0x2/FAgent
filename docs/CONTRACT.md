@@ -304,7 +304,7 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
   Features, axes, spacing and case are as on a straight line.
 - Scene: `textPath {path, viewBox?, offset, bounds}`, `offset` px along the path to where the line begins, `bounds` around the
   path in px of the box. The one entry of `lines` has the place it would have without a path, which is where Canvas2D
-  draws it (`CANVAS_NOT_DRAWN`).
+  draws it (`CANVAS_NOT_DRAWN`); measured reads (`inspect_layout`) add `offset` and `bounds` to it.
 
 ### Setting and underlines of text
 

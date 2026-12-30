@@ -116,6 +116,68 @@ async fn an_axis_the_font_lacks_is_refused_with_those_it_has() {
     assert_eq!(error["field"], "fontVariations.wdth");
 }
 
+/// The line of a curved text is measured as if it were straight, and not drawn there. Whoever reads its
+/// place is told where it is.
+#[tokio::test]
+async fn whoever_reads_the_lines_of_a_curved_text_is_told_of_its_path() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let arc = json!({"text":"Round and round","fontSize":18,"lineHeight":24,"width":200,"height":100,
+        "textAlign":"center","textPath":{"path":"M20 100A80 80 0 0 1 180 100"}});
+    let mut ops = design();
+    let mut on_arc = text("round", 0, arc);
+    on_arc["parentId"] = json!("badge");
+    ops.as_array_mut().unwrap().extend([
+        json!({"op":"create_node","id":"badge","kind":"frame","parentId":"page",
+            "props":{"component":{"name":"Badge"},"width":200,"height":120}}),
+        on_arc,
+        json!({"op":"create_node","id":"use","kind":"instance","parentId":"frame",
+            "props":{"componentId":"badge","x":0,"y":0}}),
+    ]);
+    let done = s.batch(&p, 0, ops).await;
+    assert_eq!(done["committedRevision"], 1, "{done}");
+
+    let viewport = json!({"width":320,"height":200});
+    let ask = json!({"projectId":p,"revision":1,"frameId":"frame","viewport":viewport});
+    let rows = s.call("inspect_layout", ask).await;
+    let row = |id: &str| {
+        let mut rows = rows["nodes"].as_array().unwrap().iter();
+        rows.find(|row| row[0] == id).unwrap().as_array().unwrap()
+    };
+    let along = &row("use/round")[6]["textPath"];
+    // Half of what is left of 80π px, and the arc from its top at 20 to its ends at 100.
+    let long = row("use/round")[5][0][3].as_f64().unwrap();
+    let offset = along["offset"].as_f64().unwrap();
+    let rest = 80.0 * std::f64::consts::PI - long;
+    assert!((offset - rest / 2.0).abs() < 0.1, "{along}");
+    assert_eq!(
+        along["bounds"],
+        json!({"x":20,"y":20,"width":160,"height":80})
+    );
+    assert_eq!(row("plain").len(), 6, "nothing is added to a straight one");
+
+    let ask = |fields: Value| json!({"projectId":p,"jobId":rows["jobId"],"sceneKey":rows["sceneKey"],"fields":fields});
+    let whole = s
+        .call("inspect_layout", ask(json!(["bounds", "lines"])))
+        .await;
+    let of_job = node(&whole["nodes"], "use/round");
+    let same = json!({"x":20.0,"y":20.0,"width":160.0,"height":80.0});
+    assert_eq!(of_job["textPath"]["bounds"], same);
+    assert!((of_job["textPath"]["offset"].as_f64().unwrap() - offset).abs() < 1e-3);
+    assert_eq!(of_job["textPath"].as_object().unwrap().len(), 2);
+    assert!(node(&whole["nodes"], "plain").get("textPath").is_none());
+    let boxes = s.call("inspect_layout", ask(json!(["bounds"]))).await;
+    assert!(node(&boxes["nodes"], "use/round").get("textPath").is_none());
+
+    let context = json!({"projectId":p,"frameId":"frame","viewports":[viewport],"waitMs":10_000});
+    let context = s.call("get_design_context", context).await;
+    let child = &node(&context["nodes"], "use")["computed"]["children"]["use/round"];
+    assert_eq!(
+        child["lines"][0][0]["textPath"], of_job["textPath"],
+        "{child}"
+    );
+}
+
 /// Whatever a commit takes is laid out and painted: one odd text must not cost its whole frame.
 #[tokio::test]
 async fn what_a_commit_takes_is_painted() {

@@ -31,7 +31,8 @@ preview have no features and no axes (`TEXT_FEATURES_UNAVAILABLE`).\n\n\
 is one line, its baseline on the path; from left to right the letters stand above it. Leave them that room in the \
 box, here 20 px: a frame around it cuts what sticks out, and no warning says so. `start` 0..1 leaves that \
 share of the path free, `textAlign` places the text on the rest. Letters beyond the end are not drawn \
-(`TEXT_PATH_TOO_SHORT`). Not with line breaks, `maxLines`, `textOverflow` or `textDecoration`. In code: SVG \
+(`TEXT_PATH_TOO_SHORT`). `inspect_layout` measures its line as a straight one, and `textPath` beside that \
+says where it is: `offset` px along the path to its beginning, `bounds` of the path in the box. Not with line breaks, `maxLines`, `textOverflow` or `textDecoration`. In code: SVG \
 `<textPath>`; Chromium exports have it straight.\n";
 
 #[cfg(test)]

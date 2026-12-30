@@ -1,6 +1,7 @@
 use super::{index::TreeIndex, ReadRequest};
 use crate::{
     error::{ApiError, Result},
+    inspect::path_of_lines,
     jobs::SceneRequest,
     settle::settle_until,
     state::AppState,
@@ -137,7 +138,13 @@ pub(super) async fn compute(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|n| Some((n["id"].as_str()?, n["lines"].clone())))
+            .filter_map(|n| {
+                let mut lines = n["lines"].clone();
+                if let (Some(path), Some(line)) = (path_of_lines(n), lines.get_mut(0)) {
+                    line["textPath"] = path;
+                }
+                Some((n["id"].as_str()?, lines))
+            })
             .collect();
         for (id, values) in &mut lines {
             values.push(if item["status"] == "ready" {

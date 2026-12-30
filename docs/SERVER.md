@@ -620,6 +620,9 @@ A `visible:false` node (or a descendant of one, below the scene root) takes no l
 it is reported with `hidden: true`, zero-size `bounds` at its parent's origin and no `lines`;
 `get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
 fails with `EMPTY_BOUNDS`.
+The line of a text along a path is measured as a straight one and not drawn there: such a node has
+`textPath {offset, bounds}` with its `lines`, px along the path to where the line begins and the box around the path,
+relative to the node. In `computed.children` of a design context that is in the line itself.
 
 - A job call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
@@ -655,8 +658,8 @@ the first page as rows:
 
 - It says what the job form says, each thing once. A line's `x` and `y` (its baseline) are
   relative to the node and `ink…`, the measured glyph extent, to that `x` and `y` (the
-  `inkBounds` of the job form). `extra` holds `hidden: true` and an `effectiveTheme` other
-  than the frame's, which stands once at the top. A row ends where nothing follows: no `extra`, no lines.
+  `inkBounds` of the job form). `extra` holds `hidden: true`, an `effectiveTheme` other
+  than the frame's, which stands once at the top, and the `textPath` of its lines. A row ends where nothing follows: no `extra`, no lines.
 - Overflow items leave out `sourceSceneKey` and `scope`, the summary also `provenance`, and a
   `message` stands only on the first item it applies to. Codes, severities, counts, totals,
   `diagnosticsPage` and the diagnostics share of `budget` are those of the job form.
