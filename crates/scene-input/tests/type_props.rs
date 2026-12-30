@@ -447,7 +447,7 @@ fn an_override_with_a_line_is_a_look_of_its_own() {
     // Without a line it stays a change of the master's look, also after a line of its own is gone.
     let mut own = wavy.clone();
     own["color"] = json!("#ff0000");
-    assert_eq!(after(&[red.clone()]), own);
+    assert_eq!(after(std::slice::from_ref(&red)), own);
     let gone = json!({"line":null});
     assert_eq!(after(&[json!("underline"), red.clone(), gone]), own);
 }
