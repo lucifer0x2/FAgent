@@ -47,8 +47,8 @@ Append-only. Rules for entries:
 ### Task 47 developing `vello_gpu` further — 2026-12-28
 
 - Assignment (user): research whether developing the fork further is worth it, then build the first three findings.
-- Research: `docs/research/vello-gpu-next.md` on `spike/vello-gpu-next`, which is not for merging. At 60 Hz nothing is needed. At 120 Hz on an M3 Pro 1 to 24 % of the frames of a pinch came one beat late, about half as many with boxes as rectangles. Glyphs on the GPU were left out: the largest upkeep, and a gain at small zooms only.
-- Result: boxes and computed blurs without strips, upstream's fix for vanishing paths in a vendored `vello_common`, a depth texture without memory ([`docs/DESKTOP.md`](../DESKTOP.md), [`vendor/README.md`](../../vendor/README.md)).
+- Research, in a local document that is not published: at 60 Hz nothing is needed. At 120 Hz on an M3 Pro 1 to 24 % of the frames of a pinch came one beat late, about half as many with boxes as rectangles. Glyphs on the GPU were left out: the largest upkeep, and a gain at small zooms only.
+- Result: boxes and computed blurs without strips, upstream's fix for glyphs that could vanish, in a vendored `vello_common`, a depth texture without memory ([`docs/DESKTOP.md`](../DESKTOP.md), [`vendor/README.md`](../../vendor/README.md)).
 - Open: the memoryless depth was drawn on an M3 Pro only; 120 Hz on an idle M5.
 
 ### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29

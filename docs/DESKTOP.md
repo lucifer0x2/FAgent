@@ -339,13 +339,16 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
   its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
   instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
-  Solid boxes keep every pixel. Gradients and blurs may differ by 1/255 in a few, because the shader
-  looks them up from the corners of larger parts. Turned boxes keep their strips, and so do those
-  that a clip cuts without a layer: the encoder pushes each such clip as a path, even that of a frame
-  without round corners. In the prototype a pinch frame took 4.2 ms instead of 5.0 at fit, and 4.9
-  instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
-- **Nearly straight curves** made a whole path vanish at some sizes, in exports as well. A copy of
-  `vello_common` in `vendor/` has upstream's fix until Vello 0.5.0 is used.
+  Solid boxes keep their pixels, but for a rare one that is off by 1/255, and so do blurs. In a
+  gradient a few pixels take the next color of its table, which at a hard stop is the other side of
+  it: the shader looks colors up from the corners of larger parts. Turned boxes keep their strips,
+  and so do those that a clip cuts without a layer: the encoder pushes each such clip as a path, even
+  that of a frame without round corners. In the prototype a pinch frame took 4.2 ms instead of 5.0
+  at fit, and 4.9 instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
+- **Glyphs of fonts with cubic curves** (OpenType with CFF outlines) could vanish at some sizes, on
+  boards and in exports: Vello dropped a whole path for one nearly straight curve in it. Vector
+  nodes are drawn as lines and never did. A copy of `vello_common` in `vendor/` has upstream's fix
+  until Vello 0.5.0 is used.
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
   next to it. On an M5 nothing was wrong at 62 MiB and half of the pixels were at 125. The bench's

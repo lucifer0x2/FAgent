@@ -2,7 +2,8 @@
 //! `vendor/README.md`.
 //!
 //! Strips cut a shape into rows of 4 px, at least three of them in each row of a box. A rectangle
-//! is one instance, or five when its edges are not on whole pixels, and covers the same pixels.
+//! is one instance, or five when its edges are not on whole pixels, and covers the same pixels. A
+//! rare one is off by 1/255 all the same, and gradients may take the next color of their table.
 
 #[cfg(test)]
 pub(crate) mod tests;

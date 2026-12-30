@@ -25,6 +25,7 @@ bounds of paths, and for the boxes and blurs that `src/boxes.rs` makes rectangle
 | `src/scene.rs` | Hands commands to `parallel` if there are threads. `fill_path` and `fill_blurred_rounded_rect_in` record those parts as rectangles, without strips, where they cover the same pixels. New: `set_strip_threads`, `strip_threads`, `strip_batches`, `flush`, `fill_path_run`, `coverage_bytes`, `recorded` (for tests). A recorded path knows its bounds, with and without threads. Upstream computes them later, and only for paths in layers, so for all others this is one more pass over their strips. |
 | `src/render/common/scene_preparer.rs` | Refuses a scene that was not flushed. Remembers the layer size a scene needed. |
 | `src/schedule/execute.rs` | With wgpu, the opaque strips and the first other ones of the target are drawn in one pass (`Backend::ONE_ROOT_PASS`), not in two. WebGL keeps upstream's order. |
+| `src/schedule/round.rs`, `src/schedule/mod.rs` | `Rounds::root_draws` counts the rounds that draw into the target, for the one pass above. `texture_count` is visible to the renderer, for `layer_memory` below. |
 | `src/render/wgpu/` | New: `Renderer::layer_memory` and `Renderer::release_layer_textures`. Upstream only grows layer textures, and frees them together with everything else (`reset_and_shrink`). New: `Renderer::create_transient_depth_texture_view`, a depth texture without memory where the GPU has such, and `Renderer::depth_memory` and `Renderer::release_depth_texture` for the one that takes its place in scenes with several passes over the target and something opaque there. Without that, a scene is drawn without depth. The last pass discards the depth. |
 | `src/lib.rs`, `Cargo.toml` | The modules and the feature. The example, the development dependencies and one test that needs a font from upstream's repository are gone. |
 
@@ -66,7 +67,8 @@ and `glifo` all use this copy, so it is also what exports and the web viewer dra
 
 **Why.** A path with a nearly straight cubic could vanish as a whole, at some sizes and not at
 others: its flattening divided by zero, and a path with a point that is not a number is left out.
-Icons and OpenType fonts have such curves. Upstream fixed it in linebender/vello#2104, which is in
+Glyphs of OpenType fonts with cubic curves could get lost that way, on boards and in exports. Vector
+nodes reach Vello as lines and never did. Upstream fixed it in linebender/vello#2104, which is in
 0.5.0. That version flattens curves as this copy does, but clips filter layers in another way than
 0.4.0, which can change exports.
 
