@@ -48,7 +48,7 @@ fn features(spacing: f32, own: &[Feature]) -> Cow<'_, [Feature]> {
     Cow::Owned(TRACKED.iter().filter(kept).chain(own).copied().collect())
 }
 
-/// Where each cluster of a shaped item begins, once.
+/// Where each cluster of a shaped item begins, once and in order: it is shaped from left to right.
 fn clusters(shaped: &Buffer) -> Vec<usize> {
     let starts = shaped.glyph_infos().iter();
     let mut starts: Vec<usize> = starts.map(|info| info.cluster as usize).collect();
@@ -164,8 +164,8 @@ impl Font {
                             Some(apart) => apart,
                             none => none.insert(clusters(&shape(&TRACKED)?)),
                         };
-                        let joined = info.cluster as usize + 1..cluster_end;
-                        let joined = apart.iter().filter(|at| joined.contains(at)).count();
+                        let before = |end: usize| apart.partition_point(|at| *at < end);
+                        let joined = before(cluster_end) - before(info.cluster as usize + 1);
                         count = count.saturating_sub(joined).max(1);
                     }
                     count as f64 * spacing as f64
