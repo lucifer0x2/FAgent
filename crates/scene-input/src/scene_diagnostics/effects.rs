@@ -67,13 +67,22 @@ fn backdrops(scene: &Value, within: &dyn Fn(&str) -> bool) -> Option<Value> {
         let kind = effect["type"].as_str();
         kind.is_some_and(|kind| BACKDROPS.contains(&kind))
     };
-    let has = |n: &&Value| {
-        let effects = n["effects"].as_array();
-        is_seen(n, within) && effects.is_some_and(|effects| effects.iter().any(is_backdrop))
-    };
-    let nodes = scene["nodes"].as_array().into_iter().flatten();
-    let beyond = nodes.filter(has).skip(MAX_BACKDROPS);
-    let ids: Vec<Value> = beyond.map(|n| n["id"].clone()).collect();
+    // As `fagent_layout::backdrops_beyond_limit`: not what is faded out, nor what is in that.
+    let mut faded = HashSet::new();
+    let mut found = Vec::new();
+    for n in scene["nodes"].as_array().into_iter().flatten() {
+        let id = n["id"].as_str().unwrap_or_default();
+        let around = n["parentId"].as_str().is_some_and(|id| faded.contains(id));
+        if within(id) && (around || n["opacity"].as_f64().is_some_and(|own| own <= 0.0)) {
+            faded.insert(id);
+            continue;
+        }
+        let mut effects = n["effects"].as_array().into_iter().flatten();
+        if is_seen(n, within) && effects.any(is_backdrop) {
+            found.push(id);
+        }
+    }
+    let ids = found.get(MAX_BACKDROPS..).unwrap_or_default();
     (!ids.is_empty()).then(|| {
         json!({"code":EFFECT_LIMIT,"limit":MAX_BACKDROPS,"count":ids.len(),
         "nodeIds":ids[..ids.len().min(LISTED)],
@@ -126,6 +135,13 @@ mod tests {
         // One is hidden.
         assert_eq!(scene(33, "backdrop-blur"), json!(["KEPT"]));
         assert_eq!(scene(80, "blur"), json!(["KEPT"]));
+        // One with `opacity` 0 does not count either, nor what is in it.
+        let mut nodes: Vec<Value> = (0..34).map(|i| node(i, "glass")).collect();
+        nodes[0]["opacity"] = json!(0.0);
+        nodes[7]["parentId"] = json!("n0");
+        let mut faded = json!({"nodes":nodes,"diagnostics":[]});
+        report_effects(&mut faded);
+        assert_eq!(faded["diagnostics"], json!([]));
         let found = &scene(35, "backdrop-blur")[1];
         assert_eq!(
             (&found["code"], &found["count"]),

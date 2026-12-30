@@ -1179,6 +1179,24 @@ fn pictures_of_random_designs_are_made_from_pixels_alone() {
     assert!(made > 200, "{made}");
 }
 
+/// Bars that are faded out, or in something that is, take no room among those that are drawn.
+#[test]
+fn only_bars_that_show_count_for_the_limit() {
+    let made = |faded: bool| {
+        let mut all: Vec<Value> = (0..34)
+            .map(|k| bar(&format!("b{k}"), 11.0 * k as f32))
+            .collect();
+        if faded {
+            all[0]["opacity"] = json!(0);
+            all[7]["parentId"] = json!("b0");
+        }
+        let tops = tops(&Host::new(frame(all)).make(None, 99));
+        (tops.len(), tops.last().copied())
+    };
+    assert_eq!(made(false), (32, Some(11.0 * 31.0)));
+    assert_eq!(made(true), (32, Some(11.0 * 33.0)));
+}
+
 /// Frames that come into view and go do not change what the pictures of the others may have.
 #[test]
 fn room_on_a_board_goes_in_steps() {

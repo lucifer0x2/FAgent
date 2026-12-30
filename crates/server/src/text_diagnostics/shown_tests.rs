@@ -254,6 +254,15 @@ fn effects_and_patterns_that_do_not_show_are_told() {
     nodes.extend((0..4).map(|i| sized(&format!("c{i}"), "few", glass.clone())));
     let mut scene = scene(nodes, vec![]);
     fagent_scene_input::scene_diagnostics::report_effects(&mut scene);
+    // One that is faded out does not count, for the scene as for the picture.
+    let mut faded = scene.clone();
+    let first = faded["nodes"].as_array_mut().unwrap().iter_mut();
+    first.for_each(|n| n["opacity"] = json!(f64::from(n["id"] != "b0")));
+    faded["diagnostics"] = json!([]);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut faded);
+    let first = &warnings(&faded, "frame", &[]).items[0];
+    assert_eq!(first["nodeId"], "b33");
+    assert_eq!(faded["diagnostics"][0]["nodeIds"][0], "b33");
     let told = |root: &str| {
         let shown = report(vec![(root, Some(&warnings(&scene, root, &[])))]);
         let items = shown["items"].as_array().unwrap().iter();

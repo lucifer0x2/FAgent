@@ -3,6 +3,7 @@
 use super::SceneNode;
 use super::paint::{GRAIN, solid};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
 
 /// Largest radius of a blur, px.
 pub const MAX_BLUR: f32 = 250.0;
@@ -328,8 +329,18 @@ impl SceneNode {
     }
 }
 
-/// The nodes of one frame, in scene order, whose backdrop effect is beyond [`MAX_BACKDROPS`].
+/// The nodes of one frame, in scene order, whose backdrop effect is beyond [`MAX_BACKDROPS`]. Those that are not
+/// seen, as they or something around them has `opacity` 0, are not counted.
 pub fn backdrops_beyond_limit(nodes: &[SceneNode]) -> impl Iterator<Item = &SceneNode> {
-    let with = nodes.iter().filter(|n| !n.hidden && n.backdrop().is_some());
+    let mut faded = HashSet::new();
+    let with = nodes.iter().filter(move |n| {
+        // Parents come before what is in them.
+        let within = n.parent_id.as_deref();
+        if n.hidden || n.opacity <= 0.0 || within.is_some_and(|id| faded.contains(id)) {
+            faded.insert(n.id.as_str());
+            return false;
+        }
+        n.backdrop().is_some()
+    });
     with.skip(MAX_BACKDROPS)
 }
