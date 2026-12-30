@@ -1,10 +1,10 @@
 # Task 62 — Desktop Dev Mode: measure, inspect, connect agents, compare
 
-**Status:** Phase 1: "Selected node" is built (`feat/desktop-node-measure`, 2026-12-29); the hovered node, distances between two nodes, padding and gap, keys and the menu are left. Phases 2 and 3 are ready to implement. Phase 4 is planned here and waits for the user's answers ("Decisions for the user" in phase 4).
+**Status:** Phase 1: "Selected node" is built (`feat/desktop-node-measure`, 2026-12-29); the hovered node, distances between two nodes, padding and gap, keys and the menu are left. Since 2026-12-30 the rest of phase 1, phase 3 and step 4a are being built, each on a branch of its own. Phase 2 is ready and follows phase 1. The questions of phase 4 are answered ("Decided by the user" there).
 **Depends on:** the native app ([Task 47](47-native-desktop-app.md), PR #27) with its work of 2026-12-28: drawing on the screen's clock, the link to a component, and Copy link without a server.
 **Order:** 1 → 2 → 3; one commit series per phase, each usable alone. Phase 3 shares no file with 1 and 2 except `ui.rs`, so it can run beside them. Step 4a is independent of everything and is best done first (see why there).
 **Owned scope:** `crates/desktop`; phase 3b also `crates/server` (one optional tool); phase 4 also `crates/storage/src/{past.rs,postgres/*}` and read-only routes in `crates/server`. Not owned: `web/`, existing MCP tools and their texts, `vendor/`, renderers.
-**Workspace:** branch `feat/native-desktop`.
+**Workspace:** one branch from `main` per part: `feat/desktop-measure` (phase 1), `feat/desktop-agents` (phase 3), `feat/commit-time` (step 4a).
 **Authority:** code, tests and docs on the branch; temporary data roots, config folders and databases only. Never run an install or a removal against the real Claude Code or Codex config in a test. New dependencies only as named below. Commit and push when the user asks.
 
 ## Goal
@@ -169,7 +169,7 @@ tool list keeps every byte (Task 60).
 **Not now:** Claude Desktop (its connectors need an address on the internet; a local bridge would), a
 stdio bridge `fagent mcp`, project-scoped installs.
 
-## Phase 4 — Compare versions (L, planned, waits for the answers below)
+## Phase 4 — Compare versions (L)
 
 ### What the database has
 
@@ -185,11 +185,14 @@ stdio bridge `fagent mcp`, project-scoped installs.
 - Past revisions are readable through MCP only. HTTP and `LocalViewer` serve the latest one.
 - Old rows include deleted content and notes.
 
-### Decisions for the user
+### Decided by the user (2026-12-30)
 
-1. **Start saving the time of commits on PostgreSQL now (4a)?** Recommended: yes, before the rest. Commits made until then stay without a time.
-2. **Keep history off the public viewer?** Recommended: yes. Otherwise a visitor could read content that was deleted. An app connected to a public viewer then says that history is not available there.
-3. **First version: a frame against its own past, and an instance against its component?** Recommended: yes. Comparing two arbitrary nodes and restoring an old version stay out.
+1. **PostgreSQL saves the time of commits from now on (4a)**, before the rest. Commits made until then stay without a time.
+2. **The public viewer shows history too.** The user chose this over the advice to leave it out, knowing that old
+   rows hold deleted content. What the public viewer never serves of the latest revision, it does not serve of an
+   old one either.
+3. **First version: a frame against its own past.** An instance against its component (4e), two arbitrary nodes and
+   restoring an old version stay out.
 
 ### 4a. Commit time (S)
 
@@ -213,14 +216,16 @@ new ones; two servers of both versions can share it; bundle round trips are unch
   `docs/REJECTED-APPROACHES.md`), and names the oldest usable revision.
 - `Source` gets `history` and `snapshot_at(revision)`. In-process they call `LocalViewer`; External
   uses `GET /api/v1/projects/{project}/frames/{frame}/history` and
-  `/api/v1/projects/{project}/revisions/{revision}/snapshot`, on the local router only, not in
-  `viewer_routes`. An older server without them: "This server has no history".
+  `/api/v1/projects/{project}/revisions/{revision}/snapshot`, on the local router and in
+  `viewer_routes`, behind the public viewer's password when it has one. An older server without them:
+  "This server has no history".
 - The app joins commits less than 10 minutes apart into one entry ("Today 14:05 – 14:32 · 23 changes").
   Commits without a time stand alone as "Revision 120".
 
 AC: every write type of Task 39's tests shows in the right frame's history, among them a move from one
 frame to another (in both), a deleted frame and a nested component; SQLite and PostgreSQL agree; the
-public listener answers 404 and `public_allowlist` pins it; time and bytes read are measured at 10,
+public listener answers as the local one, without what it leaves out of the latest revision, and
+`public_allowlist` pins both routes; time and bytes read are measured at 10,
 100 and 1,000 commits on both databases.
 
 ### 4c. What changed, in words (M)
@@ -248,7 +253,7 @@ AC: the old side differs from `render_frame` at that revision no more than the b
 latest one; memory during and after a comparison is measured at 7k and 50k nodes and returns to its
 level before; panning both sides stays within one screen beat on the board of `pan_bench`.
 
-### 4e. Instance against component (S, after 4d)
+### 4e. Instance against component (S, not in the first version)
 
 The same view with the component left and the instance right. It needs no history, so it also works
 where history does not. The list is what the inspector already shows as "Changed from the component".

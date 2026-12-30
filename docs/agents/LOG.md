@@ -88,6 +88,7 @@ Append-only. Rules for entries:
 
 - Asked by the user: raise the version and release `main` with Tasks 47 and 65. Packaged from `52c50e6c` with `scripts/release/package.sh`, ad hoc signature, Apple silicon only.
 - The MCP server said `0.1.0` from a literal, and so did `engineVersion` of a PNG. Both take the version of their crate now.
+- Published the same day, tag `v0.1.1` on that commit. Not tried: opening the app after a download with a browser, Docker, PostgreSQL.
 - Tried with temporary data: `docker/smoke.mjs` against the packaged server, also on a project that 0.1.0 made; 12 frames with every look of Task 65 through MCP, in the web viewer and in the packaged app.
 - 0.1.0 lists a project with the new properties and cannot draw their frames. Open: phase 3 of Task 63, which would say so.
 
@@ -97,3 +98,8 @@ Append-only. Rules for entries:
 - Tried on Apple silicon with temporary data: `docker/smoke.mjs` against the packaged server, its viewer in a browser, the packaged app opening the same project and quitting. The test suites were not run on this commit.
 - Published by decision of the user as `v0.1.0` (`1db2af33`), signed ad hoc, for Apple silicon only.
 - Open: Task 63 wanted its phase 3 before `vector` is released; it is not done.
+
+### Task 62 (desktop Dev Mode), phase 1 rest, phase 3 and step 4a — 2026-12-30
+
+- Assignment (user): go on with the task. Three branches that do not need each other: `feat/desktop-measure`, `feat/desktop-agents`, `feat/commit-time`.
+- Decided by the user: PostgreSQL saves the time of commits now; the public viewer shows history too, deleted content included; the first comparison is a frame against its own past, without instance against component. [Task 62](../../tasks/62-desktop-dev-mode.md), phase 4.
