@@ -1,13 +1,14 @@
 //! How many pixels a picture gets. All of one scene share [`ALL`]: as long as they fit, each is as fine as it is
 //! of use, and where they do not, the largest ones are made coarser until they do. So no design takes more memory
-//! than that, and none fails for it.
+//! than that, and none fails for it. The scenes that a board shows share as much once more ([`Room`]).
 use super::drawn;
 use super::make::WHOLE;
 use crate::effects::{Cell, Item, Recipe};
+use crate::encode::EncodeOptions;
 use crate::geometry;
 use crate::prepared::Prepared;
 use fagent_layout::{Paint, PatternOffset, SceneNode};
-use vello_common::kurbo::Rect;
+use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::Extend;
 
 /// Pixels of a picture for one standard deviation of its blur.
@@ -58,6 +59,38 @@ pub(crate) fn share(mut wants: Vec<f64>, all: f64) -> f64 {
     f64::INFINITY
 }
 
+/// Pixels that a picture on a board may have. The scenes in view share what one alone may have, so many of them,
+/// which are then small, have coarser pictures. It goes in steps, down when it has to and up only when there would
+/// be room for twice as many: scenes that come into view and go do not have those of all others made anew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room(f64);
+
+impl Default for Room {
+    fn default() -> Self {
+        Self(f64::INFINITY)
+    }
+}
+
+impl Room {
+    /// Makes room for pictures that want so many pixels ([`Prepared::wanted_pixels`]).
+    pub fn fit(&mut self, wants: Vec<f64>) {
+        self.fit_in(wants, ALL);
+    }
+
+    fn fit_in(&mut self, wants: Vec<f64>, all: f64) {
+        let step = |most: f64| match most.is_finite() {
+            true => most.log2().floor().exp2(),
+            false => most,
+        };
+        let ample = step(share(wants.clone(), all / 2.0));
+        let enough = share(wants, all);
+        self.0 = match self.0 > enough {
+            true => step(enough),
+            false => self.0.max(ample),
+        };
+    }
+}
+
 /// What the picture of a pattern covers, from the corner of the first tile on, its pixels, and how it goes on
 /// beyond that across and down.
 pub(super) struct Tiles {
@@ -67,12 +100,37 @@ pub(super) struct Tiles {
 }
 
 impl Prepared {
-    /// Pixels that each picture may have.
+    /// Pixels that each picture may have, on its board as well.
     pub(super) fn most(&self, nodes: &[SceneNode]) -> f64 {
-        *self.effects.most.get_or_init(|| {
+        let (_, most) = self.wants(nodes);
+        most.min(self.effects.made.with(|made| made.room.0))
+    }
+
+    /// Pixels of each picture if it were the only one, and [`Prepared::most`] without a board.
+    pub(super) fn wants(&self, nodes: &[SceneNode]) -> &(Vec<f64>, f64) {
+        self.effects.wanted.get_or_init(|| {
             let items = self.effects.items.iter();
-            share(items.map(|item| self.wanted(nodes, item)).collect(), ALL)
+            let wants: Vec<_> = items.map(|item| self.wanted(nodes, item)).collect();
+            let most = share(wants.clone(), ALL);
+            (wants, most)
         })
+    }
+
+    /// Pixels of the pictures that a draw with `seen` needs, and of the others there are, if there were enough
+    /// for all. `nodes` is the list this was built from.
+    pub fn wanted_pixels(&self, nodes: &[SceneNode], seen: (Affine, &EncodeOptions)) -> Vec<f64> {
+        let items = self.effects.items.iter().zip(&self.wants(nodes).0);
+        let is_there = self.effects.made.there();
+        let counts =
+            |k: usize, item| is_there.get(k) == Some(&true) || self.is_seen(item, Some(seen));
+        let counted = items.enumerate().filter(|&(k, (item, _))| counts(k, item));
+        counted.map(|(_, (_, want))| *want).collect()
+    }
+
+    /// Has no picture get more than there is `room` for from now on. Those that have more, or had to do with
+    /// less, are made anew by the next [`Prepared::make`] that needs them, and shown until then.
+    pub fn give(&self, room: Room) {
+        self.effects.made.with(|made| made.room = room);
     }
 
     /// The same for one that shows something of the scene.

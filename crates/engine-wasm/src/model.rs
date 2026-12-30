@@ -9,7 +9,7 @@
 use crate::frame::{Frame, NodeBounds, Placement, Summary};
 use crate::record::{self, Expected};
 use accepted::Accepted;
-use fagent_paint_vello::{asset_of, copy_side, Image, Resources};
+use fagent_paint_vello::{asset_of, copy_side, Image, Resources, Room};
 use fagent_scene_wasm::{check_viewport, SceneEngine, SceneOptions, Snapshot, StorageError};
 use std::collections::{BTreeSet, HashMap};
 
@@ -33,6 +33,8 @@ pub struct Model {
     staged: HashMap<String, Frame>,
     frames: HashMap<String, Frame>,
     layout: Vec<Placement>,
+    /// For the pictures of all frames in view ([`crate::make_pictures`]).
+    pub(crate) room: Room,
 }
 
 impl Model {

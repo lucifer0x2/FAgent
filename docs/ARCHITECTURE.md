@@ -60,6 +60,10 @@ of its mean.
 
 All pictures of a frame have 32 Mpx together, and each at most 1 (`made/room.rs`). Where they would be more, the largest become
 coarser until they fit, so nothing fails for it; of a tile that would be too coarse only what shows is made.
+On a board all frames in view share as much as one alone has (`Room`): from afar, where many are seen, theirs are
+coarser. What each may have goes in powers of two, down when it has to and up only when there would be room for twice
+as many, so frames that come and go do not have the pictures of all others made anew. The old ones are drawn until the new ones are there. Beyond 64 MB frames out of view
+keep none.
 Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px
 and come with halves of themselves, which are drawn from further away. The
 effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A blur that grows

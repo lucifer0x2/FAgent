@@ -69,7 +69,13 @@ impl Prepared {
                 Recipe::Drawn(_) => 0,
                 _ => missing,
             };
-            let is_tried = |k: usize| made.is_tried(k, missing(k));
+            let (wants, most) = (&self.wants(nodes).0, self.most(nodes));
+            let now = |k: usize| match wants[k] > most {
+                true => (missing(k), most),
+                // It is as it would be alone.
+                false => (missing(k), f64::INFINITY),
+            };
+            let is_tried = |k: usize| made.is_tried(k, now(k));
             let mut needed: Vec<bool> = items
                 .iter()
                 .enumerate()
@@ -107,9 +113,10 @@ impl Prepared {
                         extend,
                     }))
                 });
+                let like = now(k);
                 let changes = made.with(|made| {
                     let slot = &mut made.slots[k];
-                    slot.tried = Some(missing(k));
+                    slot.tried = Some(like);
                     let last = slot.last.take();
                     let changes = picture.is_some() || last.is_some();
                     slot.picture = picture.or(slot.picture.take());
@@ -150,7 +157,7 @@ impl Prepared {
     }
 
     /// Whether a draw with `seen` comes to `item`.
-    fn is_seen(&self, item: &Item, seen: Option<(Affine, &EncodeOptions)>) -> bool {
+    pub(super) fn is_seen(&self, item: &Item, seen: Option<(Affine, &EncodeOptions)>) -> bool {
         let Some((camera, options)) = seen else {
             return true;
         };

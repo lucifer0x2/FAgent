@@ -247,11 +247,12 @@ fn at(frame: &Frame, view: &View) -> Affine {
     view.camera() * Affine::translate((frame.placement.x, frame.placement.y))
 }
 
-/// Bytes of pictures that frames out of view may keep.
+/// Bytes of pictures on the board from which on frames out of view keep none.
 const PICTURES_KEPT: usize = 64 << 20;
 
 /// Makes the pictures that drawing `view` needs ([`Prepared::make`]), on the shelf of the backend
-/// that draws it. `more` is asked before each one. Where they show is in scene px of the board.
+/// that draws it. `more` is asked before each one. Where they show is in scene px of the board. All frames in view
+/// share what one alone may have ([`Room`]).
 ///
 /// [`Prepared::make`]: fagent_paint_vello::Prepared::make
 pub fn make_pictures(
@@ -273,11 +274,19 @@ fn make_and_keep(
 ) -> Making {
     let options = view.options();
     let mut all = Making::default();
+    let mut room = model.room;
     let (frames, paint) = model.frames_and_paint();
     let frames = frames.into_iter().filter(|f| f.prepared.has_effects());
-    let frames: Vec<&Frame> = frames.collect();
+    let (frames, hidden): (Vec<&Frame>, Vec<&Frame>) =
+        frames.partition(|frame| is_shown(frame, view, paint));
+    let wants = |frame: &&Frame| {
+        let seen = (at(frame, view), &options);
+        frame.prepared.wanted_pixels(&frame.scene.nodes, seen)
+    };
+    room.fit(frames.iter().flat_map(wants).collect());
     for frame in &frames {
         let seen = Some((at(frame, view), &options));
+        frame.prepared.give(room);
         let making = frame
             .prepared
             .make(&frame.scene.nodes, paint, shelf, seen, more);
@@ -288,11 +297,13 @@ fn make_and_keep(
     }
     if !all.shown.is_empty() {
         let bytes = |frame: &&Frame| frame.prepared.picture_bytes();
-        if frames.iter().map(bytes).sum::<usize>() > kept {
-            let hidden = frames.iter().filter(|frame| !is_shown(frame, view, paint));
-            hidden.for_each(|frame| frame.prepared.drop_pictures());
+        if frames.iter().chain(&hidden).map(bytes).sum::<usize>() > kept {
+            hidden
+                .iter()
+                .for_each(|frame| frame.prepared.drop_pictures());
         }
     }
+    model.room = room;
     all
 }
 
@@ -396,6 +407,110 @@ mod tests {
         }
         model.set_layout(layout);
         model
+    }
+
+    /// `count` frames of 1440 × 900 in rows of ten, each with one box of its size.
+    fn sheet(count: usize, look: serde_json::Value) -> Model {
+        let mut model = Model::new();
+        let mut layout = Vec::new();
+        for i in 0..count {
+            let id = format!("f{i}");
+            let node = |id: &str, parent: Option<&str>| {
+                json!({"id": id, "parentId": parent, "kind": "frame", "lines": [], "fontId": null,
+                    "bounds": {"x": 0, "y": 0, "width": 1440, "height": 900}, "fontSize": 16,
+                    "lineHeight": 24, "assetId": null, "fit": "contain", "opacity": 1, "clip": true,
+                    "radius": 0, "crop": null, "fill": "#3d6bd9"})
+            };
+            let mut full = node("full", Some(&id));
+            let look = look.as_object().unwrap().clone();
+            full.as_object_mut().unwrap().extend(look);
+            let mut scene = scene_of(&id, json!([node(&id, None), full]));
+            scene["provenance"]["viewport"] = json!({"width": 1440, "height": 900});
+            model.insert_scene(&scene.to_string()).unwrap();
+            model.commit(&id);
+            layout.push(crate::Placement {
+                id,
+                x: 1600.0 * (i % 10) as f64,
+                y: 1000.0 * (i / 10) as f64,
+                width: 1440.0,
+                height: 900.0,
+            });
+        }
+        model.set_layout(layout);
+        model
+    }
+
+    /// However many frames are in view, their pictures have room together. Each is made once for a view and once
+    /// more when there is much less or much more room for it, and none is missing while a new one is made.
+    #[test]
+    fn pictures_of_many_frames_share_one_budget() {
+        // One whole picture of it is 1 Mpx.
+        let grain = json!({"extraFills": [{"type": "noise", "size": 8, "density": 0.5,
+            "colors": ["#000000"], "seed": 1}]});
+        let mut model = sheet(100, grain);
+        let view = |scale: f64, x: f64, y: f64| View {
+            scale,
+            tx: -x * scale,
+            ty: -y * scale,
+            width: 1600.0,
+            height: 1000.0,
+            ..View::default()
+        };
+        let bytes = |model: &Model| -> Vec<usize> {
+            let frames = model.placed();
+            frames.map(|frame| frame.prepared.picture_bytes()).collect()
+        };
+        // How many it made, a few in each draw, and the most there was meanwhile.
+        let mut look = |view: View, draws: usize| {
+            let (mut made, mut most) = (0, 0);
+            for _ in 0..draws {
+                let mut left = 5;
+                let mut more = || {
+                    left -= 1;
+                    left > 0
+                };
+                let before = bytes(&model);
+                let shown: Vec<bool> = model
+                    .placed()
+                    .map(|frame| is_shown(frame, &view, &Resources::default()))
+                    .collect();
+                let making = make_pictures(&mut model, &view, &mut CpuShelf, &mut more);
+                let after = bytes(&model);
+                for i in (0..100).filter(|&i| shown[i] && before[i] > 0) {
+                    assert!(after[i] > 0, "frame {i} lost its picture");
+                }
+                most = most.max(after.iter().sum::<usize>());
+                made += making.shown.len();
+                if !making.left && draws == usize::MAX {
+                    break;
+                }
+            }
+            (made, most / 1_000_000, bytes(&model))
+        };
+        let all = view(0.1, 0.0, 0.0);
+        let (made, most, small) = look(all, usize::MAX);
+        assert_eq!(made, 100);
+        assert!((40..180).contains(&most), "{most} MB");
+        assert_eq!(look(all, 20).0, 0, "at rest none is made");
+
+        // Close to one frame, which gets all that it wants, and away again.
+        let (made, _, close) = look(view(1.0, 1600.0, 1000.0), usize::MAX);
+        assert_eq!(made, 1);
+        assert!(close[11] > 3 * small[11], "{} and {}", close[11], small[11]);
+        let (made, most, _) = look(all, usize::MAX);
+        assert!(made <= 100 && most < 180, "{made}, {most} MB");
+
+        // Over the board and back, at a scale where the number of frames in view goes up and down.
+        let mut made = 0;
+        for step in (0..60).chain((0..60).rev()) {
+            let at = f64::from(step) * 100.0;
+            let (more, most, _) = look(view(0.2, at, at), 1);
+            made += more;
+            assert!(most < 180, "{most} MB at {step}");
+        }
+        assert!(made <= 200, "{made} pictures");
+        let there = look(view(0.2, 0.0, 0.0), usize::MAX);
+        assert_eq!((there.0, look(view(0.2, 0.0, 0.0), 20).0), (0, 0));
     }
 
     #[test]

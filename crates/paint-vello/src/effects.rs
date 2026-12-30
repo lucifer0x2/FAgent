@@ -308,9 +308,10 @@ pub(crate) struct Effects {
     paints: HashMap<u64, usize>,
     /// Those of [`Recipe::Luminance`], by node and [`Item::tile`].
     masks: HashMap<(usize, Option<usize>), usize>,
-    /// Pixels that each picture may have, once it is known ([`crate::made`]).
+    /// Pixels of each picture if it were the only one, and what each may have of them, once they are known
+    /// ([`crate::made`]).
     #[cfg(feature = "cpu")]
-    pub most: OnceLock<f64>,
+    pub wanted: OnceLock<(Vec<f64>, f64)>,
     /// Pictures of patterns are wanted for other boxes than those of the scene.
     #[cfg(feature = "cpu")]
     pub whole_tiles: bool,
@@ -326,7 +327,7 @@ impl Clone for Effects {
             paints: self.paints.clone(),
             masks: self.masks.clone(),
             #[cfg(feature = "cpu")]
-            most: OnceLock::new(),
+            wanted: OnceLock::new(),
             #[cfg(feature = "cpu")]
             whole_tiles: self.whole_tiles,
             made: Pictures::default(),

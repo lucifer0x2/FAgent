@@ -43,6 +43,8 @@ pub(crate) use make::square as paint_picture;
 #[cfg(feature = "cpu")]
 pub(crate) use room::share;
 #[cfg(feature = "cpu")]
+pub use room::Room;
+#[cfg(feature = "cpu")]
 pub(crate) use shrink::{halves, longest_side};
 #[cfg(feature = "cpu")]
 pub use shrink::{shrunk, small_copy};
@@ -233,18 +235,23 @@ struct Made {
     /// [`Shelf::id`] of the shelf they are on.
     shelf: u64,
     slots: Vec<Slot>,
+    #[cfg(feature = "cpu")]
+    room: Room,
 }
 
 /// The place of one picture.
 #[derive(Clone, Debug, Default)]
 struct Slot {
     picture: Option<Arc<Picture>>,
-    /// [`crate::missing::Missing::key`] of when it was made, or when that came to nothing: there is nothing to
-    /// see, or the shelf did not take it. It is not tried again before something else is missing.
-    tried: Option<u64>,
+    /// Of when it was made, or when that came to nothing: there is nothing to see, or the shelf did not take
+    /// it. It is not tried again before that is another one.
+    tried: Option<Try>,
     /// Of the version of the frame before this one, until it is tried ([`Prepared::follow`]).
     last: Option<Arc<Picture>>,
 }
+
+/// [`crate::missing::Missing::key`], and pixels there were for it: infinite when it needed no more.
+type Try = (u64, f64);
 
 impl Pictures {
     fn with<R>(&self, f: impl FnOnce(&mut Made) -> R) -> R {
@@ -266,11 +273,17 @@ impl Pictures {
         })
     }
 
-    /// Whether that of `item` was tried when as much was `missing`.
+    /// Whether that of `item` was tried like this.
     #[cfg(feature = "cpu")]
-    fn is_tried(&self, item: usize, missing: u64) -> bool {
-        let tried = self.with(|made| made.slots.get(item)?.tried);
-        tried == Some(missing)
+    fn is_tried(&self, item: usize, like: Try) -> bool {
+        self.with(|made| made.slots.get(item)?.tried) == Some(like)
+    }
+
+    /// Whether there is one, by item.
+    #[cfg(feature = "cpu")]
+    fn there(&self) -> Vec<bool> {
+        let of = |slot: &Slot| slot.picture.is_some() || slot.last.is_some();
+        self.with(|made| made.slots.iter().map(of).collect())
     }
 
     /// Of the pictures, wherever they are.

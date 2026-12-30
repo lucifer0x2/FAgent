@@ -3,7 +3,7 @@
 use crate::tests::{node, scene};
 use crate::{
     encode_prepared, pixmap_source, shelf_id, Bin, CpuShelf, EncodeOptions, EncodeStats, Image,
-    Keep, Making, PaintScene, Prepared, Resources, Shelf,
+    Keep, Making, PaintScene, Prepared, Resources, Room, Shelf,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -1163,4 +1163,67 @@ fn pictures_of_random_designs_are_made_from_pixels_alone() {
         made += host.make(None, usize::MAX).shown.len();
     }
     assert!(made > 200, "{made}");
+}
+
+/// Frames that come into view and go do not change what the pictures of the others may have.
+#[test]
+fn room_on_a_board_goes_in_steps() {
+    let mut room = Room::default();
+    let mut fit = |count: usize| {
+        room.fit(vec![1e6; count]);
+        room
+    };
+    let all = fit(1);
+    assert_eq!(fit(32), all, "there is enough");
+    let some = fit(33);
+    assert_ne!(some, all);
+    for count in [60, 33, 20, 61, 17, 40] {
+        assert_eq!(fit(count), some, "{count}");
+    }
+    let few = fit(100);
+    assert_ne!(few, some);
+    for count in [120, 70, 100, 122, 65] {
+        assert_eq!(fit(count), few, "{count}");
+    }
+    assert_eq!(fit(30), some);
+    assert_eq!(fit(16), all);
+}
+
+/// With less room only the pictures that have too much are made anew, and once.
+#[test]
+fn a_picture_follows_the_room_there_is() {
+    let paint = |kind: &str, more: Value| {
+        let mut paint = json!({"type": kind});
+        paint
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({"extraFills": [paint]})
+    };
+    let grain = json!({"size": 8, "density": 1, "colors": ["#c80000"], "seed": 1});
+    let red = json!({"points": [[0, 0, "#c80000"], [1, 0, "#c80000"], [0, 1, "#c80000"]]});
+    let place = [0.0, 0.0, 200.0, 100.0];
+    let scene = frame(vec![
+        node(
+            "large",
+            Some("f"),
+            "rectangle",
+            place,
+            paint("noise", grain),
+        ),
+        node("small", Some("f"), "rectangle", place, paint("mesh", red)),
+    ]);
+    let mut host = Host::new(scene);
+    assert_eq!(host.make(None, 9).shown.len(), 2);
+    let whole = host.prepared.picture_bytes();
+    let mut room = Room::default();
+    room.fit(vec![1e6; 100]);
+    host.prepared.give(room);
+    assert_eq!(host.prepared.picture_bytes(), whole, "it is still there");
+    assert_eq!(host.make(None, 9).shown.len(), 1);
+    assert!(host.prepared.picture_bytes() < whole / 2);
+    assert!(host.make(None, 9).shown.is_empty());
+    host.prepared.give(Room::default());
+    assert_eq!(host.make(None, 9).shown.len(), 1);
+    assert_eq!(host.prepared.picture_bytes(), whole);
 }

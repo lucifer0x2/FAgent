@@ -63,7 +63,7 @@ machinery of `encode/cuts.rs`, also without `direct`). `Prepared` finds these cl
   encoder and hands premultiplied RGBA to the backend's `Shelf::put`. `vello_cpu` is in the WASM and the desktop app today.
 - A blur is made at 3 px per standard deviation (P2 found 3 as good as 4 once the blur that drawing an image adds is taken off), so one picture serves every zoom, pan patch, export band and
   layer limit. Sharp recipes are made at 2 px per px, at most 1 Mpx each; beyond 200 % they get softer. All of a frame share
-  32 Mpx, whatever they are of: the largest get coarser first.
+  32 Mpx, whatever they are of: the largest get coarser first. So do those of all frames in view on a board.
 - They belong to one `Prepared`, are made again when a font or an image arrives (`Missing::key`), and their textures are
   freed with it, or once those of the next revision have taken their place. A board makes the visible ones within 4 ms per frame and asks for another frame; until then the
   effect is left out. An export makes all of them first.
