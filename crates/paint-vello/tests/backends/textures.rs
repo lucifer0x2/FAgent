@@ -464,6 +464,34 @@ fn a_pattern_is_the_same_wherever_its_node_is() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A line that is seen by its stroke alone has no area to repeat.
+#[test]
+fn a_pattern_of_a_box_without_height_is_nothing() {
+    let line = json!({"stroke":{"color":["#888","#888","#888","#888"],"width":[4,4,4,4],"align":"center"}});
+    for gap in [0, 8] {
+        let paint = json!({"type":"pattern","nodeId":"tile","gap":gap});
+        let nodes = |fills: Value| {
+            vec![
+                frame(120.0, 80.0, json!({"fill":"#ffffff"})),
+                boxed("tile", [300.0, 0.0, 100.0, 0.0], line.clone()),
+                boxed(
+                    "a",
+                    [10.0, 10.0, 90.0, 60.0],
+                    json!({"fill":"#111111","extraFills":fills}),
+                ),
+            ]
+        };
+        let found = both(
+            "line",
+            &shown(nodes(json!([paint])), Affine::IDENTITY),
+            (120, 80),
+            PARITY,
+        );
+        let plain = cpu(&shown(nodes(json!([])), Affine::IDENTITY), (120, 80));
+        assert_eq!(found.apart(&plain).most, 0, "gap {gap}");
+    }
+}
+
 /// In a blurred layer, and behind a bar that blurs what is behind it, a pattern is what the nodes it
 /// repeats would be there.
 #[test]

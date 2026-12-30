@@ -244,7 +244,11 @@ fn pattern_mean(
     };
     let (id, mean) = means.get_key_value(node_id.as_str())?;
     let bounds = &nodes.iter().find(|n| n.id == **id)?.bounds;
-    let share = |side: f32| side * scale / (side * scale + gap);
+    // Of one without an area nothing is repeated.
+    let share = |side: f32| match side > 0.0 {
+        true => side * scale / (side * scale + gap),
+        false => 0.0,
+    };
     let share = share(bounds.width) * share(bounds.height);
     Some(mean.multiply_alpha(share * opacity))
 }

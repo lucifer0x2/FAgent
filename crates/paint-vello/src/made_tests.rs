@@ -1046,6 +1046,20 @@ fn the_stand_in_of_a_made_paint_is_its_mean_color() {
     for id in ["user", "icon"] {
         assert_eq!(color(scene.clone(), id), [0, 200, 0, 255], "{id}");
     }
+
+    // A line that is seen by its stroke alone has no area to repeat, with a gap or without.
+    let line = json!({"fill": "#c80000", "stroke": {"align": "center", "width": [4, 4, 4, 4],
+        "color": ["#c80000", "#c80000", "#c80000", "#c80000"]}});
+    for gap in [0, 8] {
+        let mut lines = pattern();
+        lines["gap"] = json!(gap);
+        let mut scene = tiled(line.clone(), vec![], lines);
+        let tile = scene.nodes.iter_mut().find(|n| n.id == "tile").unwrap();
+        tile.bounds.height = 0.0;
+        let user = scene.nodes.iter_mut().find(|n| n.id == "user").unwrap();
+        user.fill = "#111111".into();
+        assert_eq!(color(scene, "user"), [0x11, 0x11, 0x11, 255], "{gap}");
+    }
 }
 
 /// As fine as pixels, with halves of themselves, and made again for an image that comes late.
