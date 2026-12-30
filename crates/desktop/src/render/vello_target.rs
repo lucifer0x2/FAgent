@@ -24,7 +24,8 @@ pub struct VelloTarget {
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     /// As large as the texture. Lets the renderer draw opaque parts first, front to back, so what
-    /// they hide is not computed.
+    /// they hide is not computed. It takes no memory on GPUs that keep it in their tiles; the
+    /// renderer then has another one for scenes with several passes over the texture.
     pub(super) depth: Option<wgpu::TextureView>,
     next_texture: u64,
     /// Of the pictures that effects need ([`Shelf`]).
@@ -32,8 +33,10 @@ pub struct VelloTarget {
     bin: Arc<Bin>,
     /// Bytes of layer textures that the scenes of this frame needed, the most of them.
     layers_needed: u64,
-    /// Frames since the last one that needed the layer textures there are.
-    unneeded: u32,
+    layers_unneeded: Unneeded,
+    /// The same for the renderer's own depth texture.
+    depth_needed: u64,
+    depth_unneeded: Unneeded,
     /// [`COVERAGE_MAX`].
     pub(super) coverage_max: usize,
     /// How often a view was divided.
@@ -62,8 +65,25 @@ pub const WIDEST_BLUR: f64 = 400.0;
 /// Layer textures of up to this many bytes are kept: three that hold a 4K view.
 const LAYERS_KEPT: u64 = 128 << 20;
 
-/// More than that is kept while it is needed, and for this many frames after.
+/// More than that is kept while it is needed, and for this many frames after. So is a depth texture
+/// that takes memory next to one that does not.
 const FRAMES_KEPT: u32 = 30;
+
+/// Frames since the last one that needed the textures there are.
+#[derive(Default)]
+struct Unneeded(u32);
+
+impl Unneeded {
+    /// Counts a frame. True when the textures were not needed for long enough to be freed.
+    fn frame(&mut self, needed: bool) -> bool {
+        self.0 = if needed { 0 } else { self.0 + 1 };
+        let over = self.0 >= FRAMES_KEPT;
+        if over {
+            self.0 = 0;
+        }
+        over
+    }
+}
 
 /// Why a scene was not drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +135,9 @@ impl VelloTarget {
             shelf: shelf_id(),
             bin: Arc::default(),
             layers_needed: 0,
-            unneeded: 0,
+            layers_unneeded: Unneeded::default(),
+            depth_needed: 0,
+            depth_unneeded: Unneeded::default(),
             coverage_max: COVERAGE_MAX,
             #[cfg(test)]
             divided: 0,
@@ -259,13 +281,13 @@ impl VelloTarget {
             view_formats: &[],
         });
         self.view = Some(texture.create_view(&Default::default()));
-        self.depth = Some(
-            self.renderer
-                .create_depth_texture_view(&vello_gpu::RenderSize {
-                    width: width as u16,
-                    height: height as u16,
-                }),
-        );
+        let size = vello_gpu::RenderSize {
+            width: width as u16,
+            height: height as u16,
+        };
+        let transient = self.renderer.create_transient_depth_texture_view(&size);
+        self.depth =
+            Some(transient.unwrap_or_else(|| self.renderer.create_depth_texture_view(&size)));
         self.texture = Some(texture);
         true
     }
@@ -282,7 +304,8 @@ impl VelloTarget {
     pub fn shrink(&mut self) {
         self.scene.reset_and_shrink();
         self.renderer.reset_and_shrink(&mut self.resources);
-        self.unneeded = 0;
+        self.layers_unneeded = Unneeded::default();
+        self.depth_unneeded = Unneeded::default();
     }
 
     /// Bytes of layer textures there are.
@@ -291,19 +314,26 @@ impl VelloTarget {
         self.renderer.layer_memory().0
     }
 
-    /// Once per frame: frees large layer textures some time after they were needed. Freeing them
-    /// takes no time, but zooming in and out around them would make them again and again.
+    /// Bytes of the renderer's own depth texture, if there is one.
+    #[cfg(test)]
+    pub fn depth_bytes(&self) -> u64 {
+        self.renderer.depth_memory().0
+    }
+
+    /// Once per frame: frees large layer textures, and the renderer's own depth texture, some time
+    /// after they were needed. Freeing them takes no time, but zooming in and out around them would
+    /// make them again and again.
     pub fn trim(&mut self) {
         let (held, _) = self.renderer.layer_memory();
         let needed = std::mem::take(&mut self.layers_needed);
-        if held <= LAYERS_KEPT || needed > held / 2 {
-            self.unneeded = 0;
-            return;
-        }
-        self.unneeded += 1;
-        if self.unneeded >= FRAMES_KEPT {
+        let needed = held <= LAYERS_KEPT || needed > held / 2;
+        if self.layers_unneeded.frame(needed) {
             self.renderer.release_layer_textures();
-            self.unneeded = 0;
+        }
+        let (held, _) = self.renderer.depth_memory();
+        let needed = std::mem::take(&mut self.depth_needed);
+        if self.depth_unneeded.frame(held == 0 || needed > 0) {
+            self.renderer.release_depth_texture();
         }
     }
 
@@ -440,6 +470,8 @@ impl VelloTarget {
         queue.submit([encoder.finish()]);
         let (_, needed) = self.renderer.layer_memory();
         self.layers_needed = self.layers_needed.max(needed);
+        let (_, needed) = self.renderer.depth_memory();
+        self.depth_needed = self.depth_needed.max(needed);
         Ok(())
     }
 }

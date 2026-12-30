@@ -5,6 +5,7 @@
 
 #[cfg(feature = "text")]
 use crate::Resources;
+use crate::boxes::{self, RoundedBox};
 #[cfg(feature = "multithreading")]
 use crate::parallel::{ClipSource, PathRunPlace, Recording};
 use crate::path_run::{PathRun, place_path};
@@ -447,6 +448,11 @@ impl Scene {
 
     /// Fill a path with the current paint and fill rule.
     pub fn fill_path(&mut self, path: &BezPath) {
+        self.fill_path_or_box(path, true);
+    }
+
+    /// Fill a path, which is recorded in parts if it is a box and `in_parts`.
+    fn fill_path_or_box(&mut self, path: &BezPath, in_parts: bool) {
         if !self.paint_has_area() {
             return;
         }
@@ -455,6 +461,9 @@ impl Scene {
             let Some(paint) = ctx.encode_current_paint() else {
                 return;
             };
+            if in_parts && ctx.fill_rounded_box(path, &paint) {
+                return;
+            }
             ctx.fill_path_with(
                 path,
                 ctx.effective_path_transform(),
@@ -463,6 +472,45 @@ impl Scene {
                 ctx.aliasing_threshold,
             );
         });
+    }
+
+    /// Record `path` as a rectangle and what is above and below it, if it is a rounded box and
+    /// that saves strips.
+    fn fill_rounded_box(&mut self, path: &BezPath, paint: &Paint) -> bool {
+        // Without anti-aliasing, or in a clip of another shape, a rectangle needs strips as well.
+        let (None, Some(clip)) = (self.aliasing_threshold, self.clip_rect()) else {
+            return false;
+        };
+        let Some(whole) = RoundedBox::new(path, self.effective_path_transform()) else {
+            return false;
+        };
+        let Some(visible) =
+            boxes::within(whole.middle, clip).filter(|visible| RoundedBox::is_worth(*visible))
+        else {
+            return false;
+        };
+
+        let fill_rule = self.render_state.fill_rule;
+        if whole.middle.y0 > clip.y0 {
+            self.fill_path_with(
+                &whole.upper(),
+                Affine::IDENTITY,
+                fill_rule,
+                paint.clone(),
+                None,
+            );
+        }
+        self.record_rect(visible, paint.clone());
+        if whole.middle.y1 < clip.y1 {
+            self.fill_path_with(
+                &whole.lower(),
+                Affine::IDENTITY,
+                fill_rule,
+                paint.clone(),
+                None,
+            );
+        }
+        true
     }
 
     /// Fill the paths of `run` one after the other. Each has the transform
@@ -498,7 +546,8 @@ impl Scene {
             for index in 0..run.count() {
                 let (path, offset) = run.path(index);
                 self.set_transform(place_path(transform, origin + offset, scale));
-                self.fill_path(path);
+                // Other threads do not look for boxes.
+                self.fill_path_or_box(path, false);
             }
         } else {
             // The paint is encoded once for all of them.
@@ -830,6 +879,26 @@ impl Scene {
         Some(transformed_rect)
     }
 
+    /// The view within the active clip, unless that is another shape than a rectangle.
+    fn clip_rect(&self) -> Option<Rect> {
+        let view = self.active_rect();
+        match self.clip_shape() {
+            None => Some(view),
+            Some(ClipShape::AxisAlignedRect(clip)) => Some(view.intersect(clip)),
+            Some(ClipShape::Path) => None,
+        }
+    }
+
+    /// What is in view of `path`, in device px, if it is a rectangle that covers the same pixels
+    /// without strips.
+    fn rect_without_strips(&self, path: &BezPath) -> Option<Rect> {
+        if self.aliasing_threshold.is_some() {
+            return None;
+        }
+        let rect = boxes::as_rect(path, self.effective_path_transform())?;
+        boxes::within(boxes::as_strips_have_it(rect), self.clip_rect()?)
+    }
+
     /// Stroke a rectangle with the current paint and stroke settings.
     pub fn stroke_rect(&mut self, rect: &Rect) {
         self.stroke_path(&rect.to_path(DEFAULT_TOLERANCE));
@@ -932,6 +1001,10 @@ impl Scene {
             else {
                 return;
             };
+            if let Some(bounds) = ctx.rect_without_strips(path) {
+                ctx.record_rect(bounds, paint);
+                return;
+            }
             ctx.fill_path_with(
                 path,
                 ctx.effective_path_transform(),

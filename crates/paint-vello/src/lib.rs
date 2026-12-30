@@ -70,6 +70,8 @@ mod direct_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod gentle_curve_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod groups_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod lod_edge_tests;

@@ -51,6 +51,13 @@ Append-only. Rules for entries:
 - Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
 - Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. Nothing was tried in a real desktop window, in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
 
+### Task 47 developing `vello_gpu` further — 2026-12-28
+
+- Assignment (user): research whether developing the fork further is worth it, then build the first three findings.
+- Research, in a local document that is not published: at 60 Hz nothing is needed. At 120 Hz on an M3 Pro 1 to 24 % of the frames of a pinch came one beat late, about half as many with boxes as rectangles. Glyphs on the GPU were left out: the largest upkeep, and a gain at small zooms only.
+- Result: boxes and computed blurs without strips, upstream's fix for glyphs that could vanish, in a vendored `vello_common`, a depth texture without memory ([`docs/DESKTOP.md`](../DESKTOP.md), [`vendor/README.md`](../../vendor/README.md)).
+- Open: the memoryless depth was drawn on an M3 Pro only; 120 Hz on an idle M5.
+
 ### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29
 
 - Parts A (guides), B (up to 200 generated IDs in a batch result) and D (baselines of PNGs above scale 1 where Chrome has them) are on `feat/agent-efficiency`; part C (`export_nodes` leaves its files on disk) is on `feat/export-files`, on top of it. Decisions: [Task 65](../../tasks/65-benchmark-followups.md) and the revised section of [Task 60](../../tasks/60-mcp-session-tokens.md).
