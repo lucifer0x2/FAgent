@@ -1,6 +1,6 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{apart, attr, color, num, opaque, paint};
-use super::{invalid, Bounds, Node, Writer};
+use super::{invalid, paint::over_stroke, Bounds, Node, Writer};
 use crate::error::Result;
 use fagent_layout::{Paint, TextStroke};
 use serde::Deserialize;
@@ -88,9 +88,11 @@ impl Writer<'_> {
         let own = color(own.as_deref().unwrap_or("transparent"), opacity);
         let font = self.font(node);
         let stroke = match &node.text_stroke {
-            Some(stroke) => self
-                .fill(out, &stroke.paint, bounds, area, None)?
-                .zip(Some(stroke)),
+            Some(stroke) => {
+                let over = over_stroke(&stroke.paint, bounds, stroke.reach());
+                let line = self.fill(out, &stroke.paint, over, area, None)?;
+                line.zip(Some(stroke))
+            }
             None => None,
         };
         match stroke {

@@ -27,6 +27,7 @@ const cells = {
   "mesh": ["rectangle", { fill: mesh }],
   "mesh-round": ["rectangle", { radius: 40, fill: { type: "mesh", points: [[0, 0, "#0000"], [1, 0, "#2563eb"], [0.5, 1, "#db2777"]] } }],
   "mesh-stroke": ["rectangle", { fill: "#ffffff", stroke: { color: mesh, width: 8 } }],
+  "mesh-line": ["vector", { path: "M3 20C3 4 21 20 21 4", stroke: { color: mesh, width: 6 } }],
   "mesh-text": ["text", { ...words, fill: mesh }],
   "mesh-icon": ["vector", { ...ICON, fill: mesh }],
   "texture-fine": ["rectangle", effect({ type: "texture", size: 2, radius: 4 })],

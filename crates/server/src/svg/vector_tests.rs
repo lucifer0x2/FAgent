@@ -339,6 +339,22 @@ fn a_stroke_has_its_paint() {
     assert!(!own[2].contains_key("stroke-dasharray"));
 }
 
+/// An image and a mesh are stretched over all of a stroke, the box of 48 px and 2 px around it.
+#[test]
+fn a_picture_covers_the_stroke_it_is_on() {
+    let mesh = json!({"type":"mesh","points":[[0,0,"#ff0000"],[1,0,"#00ff00"],[0,1,"#0000ff"]]});
+    let look =
+        |stroke: &Value, fill: &Value| json!({"stroke":stroke,"fill":fill,"parts":[{"d":D}]});
+    let line = json!({"color":mesh,"width":2,"cap":"butt","join":"miter"});
+    let all = alone(look(&line, &mesh));
+    let doc = roxmltree::Document::parse(&all).unwrap();
+    let images = doc.descendants().filter(|n| n.has_tag_name("image"));
+    let places: Vec<_> = images
+        .map(|n| ["x", "y", "width", "height"].map(|key| n.attribute(key).unwrap().to_owned()))
+        .collect();
+    assert_eq!(places, [["0", "0", "48", "48"], ["-2", "-2", "52", "52"]]);
+}
+
 /// It goes through a filter as a black copy of all that is painted, whatever that lets through.
 #[test]
 fn a_shadow_is_a_filter_over_what_is_painted() {

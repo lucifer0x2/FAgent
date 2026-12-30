@@ -7,7 +7,7 @@ import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
 import { spreadRadius } from "./boxLayers.ts";
 import { isRing, sceneStrokes, type Declarations } from "./paintStyle.ts";
-import { serverUrl, type FillServer } from "./vectorPaint.ts";
+import { serverUrl, strokePaint, type FillServer } from "./vectorPaint.ts";
 import type { Markup } from "./vectorServer.ts";
 
 /** One stroke of a node, as some scene has it. */
@@ -104,7 +104,7 @@ export function outline(node: Omit<Ring, "stroke">, more = 0): string {
 export function ringMarkup(
   ring: Ring,
   servers: FillServer[],
-  paint = serverUrl(ring.stroke.paint!, servers) ?? "none",
+  paint = serverUrl(strokePaint(ring.stroke) as FillServer["paint"], servers) ?? "none",
 ): Markup {
   const { stroke, radius, bounds } = ring;
   const own: Bounds = { ...bounds, x: 0, y: 0 };

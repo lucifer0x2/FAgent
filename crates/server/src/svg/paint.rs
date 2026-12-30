@@ -188,6 +188,19 @@ impl Writer<'_> {
     }
 }
 
+/// The box to place `paint` in for a stroke that goes `reach` px out of the box `b` ([`Paint::is_stretched`]).
+pub(super) fn over_stroke(paint: &Paint, b: Bounds, reach: f64) -> Bounds {
+    match paint.is_stretched() {
+        true => Bounds {
+            x: b.x - reach,
+            y: b.y - reach,
+            width: b.width + 2.0 * reach,
+            height: b.height + 2.0 * reach,
+        },
+        false => b,
+    }
+}
+
 fn conic(area: Bounds, [cx, cy]: [f64; 2], start: f64, stops: &[Stop]) -> String {
     let stops: Vec<_> = stops.iter().map(as_f64).collect();
     let even = (0..=WEDGES).map(|i| i as f64 / WEDGES as f64);

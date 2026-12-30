@@ -132,7 +132,7 @@ in a list, `blendMode?`. A fill style may be any of them.
 
 `{color, width?, align?, dash?, dashOffset?, cap?, join?, miterLimit?, taper?}`.
 
-- **`color`** (7) also takes one paint, for all sides, over the node's box. Scene: `stroke.paint`, with `stroke.color` its mean, which
+- **`color`** (7) also takes one paint, for all sides, over the node's box; an image and a mesh over all of the stroke. Scene: `stroke.paint`, with `stroke.color` its mean, which
   Canvas draws. Preview: a path in an SVG over the box.
 - **On text** (1): one width, one paint, no dash. `align` defaults to `outside`, drawn under the glyphs; `center` and `inside` as
   named. Outlines grow by kurbo once per glyph and width. Extent grows by 4 widths, the miter limit. Scene: `textStroke`. Preview and SVG:

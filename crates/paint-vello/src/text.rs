@@ -122,6 +122,14 @@ pub(crate) fn paint<P: Painter>(
     };
     let fill = ink(c.fill());
     let line = c.text().0.filter(Parsed::is_visible).map(ink);
+    let line = line.zip(n.text_stroke.as_ref()).map(|(line, stroke)| {
+        let reach = match line.paint.paint.is_stretched() {
+            true => stroke.reach(),
+            false => 0.0,
+        };
+        let over = line.over.inflate(reach, reach);
+        Ink { over, ..line }
+    });
     let align = n.text_stroke.as_ref().map(|s| s.align.as_str());
     let mut layers = 0;
     match line.zip(align) {
@@ -161,7 +169,7 @@ pub(crate) fn paint<P: Painter>(
     Drawn { glyphs, layers }
 }
 
-/// A paint, placed in the box of its text.
+/// A paint, and the box it is placed in.
 struct Ink<'a> {
     paint: Parsed<'a>,
     over: Rect,

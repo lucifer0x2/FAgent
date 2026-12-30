@@ -37,6 +37,8 @@ pub(crate) struct Vector {
     /// What is in those pieces that take a paint of the node which is no solid, with its
     /// [`paint::colors`].
     paints: Vec<(Paint, Vec<Option<Color>>)>,
+    /// Which of them is that of the stroke, and how far this reaches out of the box of the node, scene px.
+    line: Option<(usize, f64)>,
     /// View box units to scene px.
     at: Affine,
     /// Everything it covers, scene px.
@@ -133,8 +135,13 @@ impl Vector {
         }
         let [scale, ..] = at.as_coeffs();
         pieces.iter().for_each(|piece| piece.drawn.add_size(scale));
+        let line = vector.stroke.as_ref().and_then(|stroke| {
+            let at = paints.iter().position(|p| std::ptr::eq(*p, &stroke.color));
+            Some((at?, f64::from(stroke.width) / 2.0 * scale))
+        });
         Some(Self {
             pieces,
+            line,
             paints: paints.into_iter().map(colors).collect(),
             at,
             ink,
@@ -240,9 +247,14 @@ impl Vector {
                 0
             }
             Ink::Paint(paint, opacity) => {
-                let brushes = self.fill(paint).brushes(bounds, alpha * opacity, images);
+                let own = self.fill(paint);
+                let line = self
+                    .line
+                    .filter(|(at, _)| *at == paint && own.paint.is_stretched());
+                let over = line.map_or(bounds, |(_, reach)| bounds.inflate(reach, reach));
+                let brushes = own.brushes(over, alpha * opacity, images);
                 brushes.paint(p, |p, placed| {
-                    // It is placed in the box of the node, which is in scene px.
+                    // It is placed in scene px.
                     p.set_paint_transform(self.at.inverse() * placed);
                     lines(p);
                 })

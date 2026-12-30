@@ -51,6 +51,15 @@ impl Paint {
             Self::Gradient(g) => g.stops(),
         }
     }
+    /// Whether it is as large as what it is placed in: an image but for tiles, and a mesh. For a fill that is the box
+    /// of the node, for a stroke all that it may cover. Other paints are placed in the box of the node for both.
+    pub fn is_stretched(&self) -> bool {
+        match self {
+            Self::Image(image) => image.fit != PaintFit::Tile,
+            Self::Made(made) => matches!(made, MadePaint::Mesh { .. }),
+            Self::Solid(_) | Self::Gradient(_) => false,
+        }
+    }
     /// The asset whose image it paints with.
     pub fn asset_id(&self) -> Option<&str> {
         match self {

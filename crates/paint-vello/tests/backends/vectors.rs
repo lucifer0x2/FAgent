@@ -67,6 +67,8 @@ fn a_stroke_of_a_vector_takes_every_paint_over_the_box_of_its_node() {
     ];
     // Wider than the view box, so that its units are not those of the node.
     const BOX: [f64; 4] = [10.0, 10.0, 160.0, 96.0];
+    // An image is stretched over all that the stroke may cover: 4 px for a unit, half its width on each side.
+    const WHOLE: [f64; 4] = [2.0, 2.0, 176.0, 112.0];
     let icon = |color: Value, more: Value| {
         let mut stroke = json!({"color":color,"width":4});
         let more = more.as_object().unwrap().clone();
@@ -88,7 +90,8 @@ fn a_stroke_of_a_vector_takes_every_paint_over_the_box_of_its_node() {
                 size,
                 PARITY,
             );
-            let boxed = node("b", None, "rectangle", BOX, json!({"fill":paint}));
+            let over = if paint["type"] == "image" { WHOLE } else { BOX };
+            let boxed = node("b", None, "rectangle", over, json!({"fill":paint}));
             let boxed = cpu(&drawn(vec![boxed], 1.0), size);
             let solid = cpu(&icon(json!("#000"), more.clone()), size);
             let (mut inside, mut own) = (0, 0);

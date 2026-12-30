@@ -1527,7 +1527,7 @@ sized like `renderer/stroke.ts`). A vector is an inline `<svg>` in its `.oc-box`
 (`web/src/preview/vectorContent.ts`): the view box contained and centered in the node's box with
 its overflow visible, one `<path class="oc-part-<k>">` per entry. The `<svg>` carries the node's
 fill and a path inherits it unless its entry has its own; strokes are merged per path; a gradient or
-an image is placed in the node's box (`vectorServer.ts`). A `shadow` is an SVG filter (`shadowFilter.ts`,
+an image is placed in the node's box, on a stroke in all of that (`vectorServer.ts`). A `shadow` is an SVG filter (`shadowFilter.ts`,
 as for texts) over black copies of the paths, `.oc-cast` under them, which are there only when some
 state has one. The fills of a box are CSS backgrounds
 (`fillStyle.ts`), with an SVG picture for what CSS lacks, a turned ellipse and a diamond

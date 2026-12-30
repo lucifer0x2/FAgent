@@ -14,7 +14,7 @@ import { outline, ringMarkup } from "./strokeRing";
 import { appendText } from "./textContent";
 import { copyTransforms, turnTransform } from "./turns";
 import { appendVector, draw } from "./vectorContent";
-import { hexColor, type FillServer } from "./vectorPaint";
+import { hexColor, strokePaint, type FillServer } from "./vectorPaint";
 import { serverMarkup, type Markup } from "./vectorServer";
 
 export interface MaskSource {
@@ -123,7 +123,7 @@ function drawn(node: SceneNode, origin: Point, source: MaskSource, alone = false
     content.append(group(node.clip ? { "clip-path": clip("clip", outline(node)) } : {}, ...children));
   if (node.kind !== "text" && !picture)
     sceneStrokes(node).forEach((stroke, k) => {
-      const paint = url(stroke.paint ?? stroke.color[0], `stroke-${k}`);
+      const paint = url(strokePaint(stroke) ?? stroke.color[0], `stroke-${k}`);
       content.append(draw(ringMarkup({ ...node, stroke }, [], paint)));
     });
 

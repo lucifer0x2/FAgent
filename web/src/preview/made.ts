@@ -32,8 +32,8 @@ export interface MadePictures {
 export const isMade = (paint: unknown): paint is MadePaint =>
   ["noise", "pattern", "mesh"].includes((paint as MadePaint | undefined)?.type ?? "");
 
-/** How it is put on others is not up to its picture. */
-const key = (paint: MadePaint) => JSON.stringify({ ...paint, blendMode: undefined });
+/** How it is put on others, and over what (`overStroke`), is not up to its picture. */
+const key = (paint: MadePaint) => JSON.stringify({ ...paint, blendMode: undefined, sides: undefined });
 
 const onPixels = ({ type }: Effect) => type === "halftone" || type === "dither";
 export const isPictured = (node: SceneNode) => !!node.effects?.some(onPixels);

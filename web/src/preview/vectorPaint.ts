@@ -14,6 +14,7 @@ import type {
   Scene,
   SceneNode,
   ScenePaint,
+  SceneStroke,
   SceneVector,
   VectorPart,
 } from "../../../renderer/types.ts";
@@ -56,13 +57,40 @@ const oneOf = (allowed: string[], value: unknown) =>
 const same = (a: FillServer["paint"], b: FillServer["paint"]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
+/** Top, right, bottom and left. */
+type Sides = [number, number, number, number];
+const reaches = (align: "outside" | "center" | "inside") =>
+  align === "outside" ? 1 : align === "center" ? 0.5 : 0;
+
+/** `paint` for a stroke that goes `sides` out of the box of its node. An image but for tiles and a mesh are
+ * stretched over all of that; `serverMarkup` reads it. */
+function overStroke<P extends ScenePaint>(paint: P, sides: Sides): P {
+  if (typeof paint !== "object") return paint;
+  const stretched = paint.type === "mesh" || (paint.type === "image" && paint.fit !== "tile");
+  return stretched && sides.some((side) => side > 0) ? { ...paint, sides } : paint;
+}
+export const sidesOf = (paint: ScenePaint): Sides =>
+  (paint as { sides?: Sides }).sides ?? [0, 0, 0, 0];
+
+/** The paint of the stroke that a vector, a text or a box has, if it has one. */
+export function vectorStrokePaint({ stroke }: SceneVector): ScenePaint | undefined {
+  const side = finite(stroke?.width, 1) / 2;
+  return stroke && overStroke(stroke.color, [side, side, side, side]);
+}
+export function textStrokePaint({ textStroke: stroke }: SceneNode): ScenePaint | undefined {
+  const side = stroke ? stroke.width * reaches(stroke.align) : 0;
+  return stroke && overStroke(stroke.paint, [side, side, side, side]);
+}
+export const strokePaint = ({ paint, width, align }: SceneStroke): ScenePaint | undefined =>
+  paint && overStroke(paint, width.map((side) => side * reaches(align)) as Sides);
+
 /** The paints of a node that CSS cannot give it. */
 const paints = (node: SceneNode): (ScenePaint | undefined)[] =>
   node.vector
-    ? [node.vector.fill, ...(node.vector.extraFills ?? []).map(paintOf), node.vector.stroke?.color]
+    ? [node.vector.fill, ...(node.vector.extraFills ?? []).map(paintOf), vectorStrokePaint(node.vector)]
     : node.kind === "text"
-      ? [node.fill, node.textStroke?.paint]
-      : [node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint);
+      ? [node.fill, textStrokePaint(node)]
+      : [node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke && strokePaint(stroke));
 
 /** What `fill` and `stroke` have to be for `paint`, one of `servers`. */
 export function serverUrl(paint: FillServer["paint"], servers: FillServer[]) {
@@ -126,7 +154,7 @@ function partStroke(
 ): Declarations {
   if (part.stroke === "none") return { stroke: "none" };
   const stroke = { ...vector.stroke, ...part.stroke };
-  const paint = stroke.color;
+  const paint = part.stroke?.color ?? vectorStrokePaint(vector);
   const color = typeof paint === "object" ? serverUrl(paint, servers) : hexColor(paint);
   if (!color) return { stroke: "none" };
   const dash = stroke.dash?.map((length) => finite(length, 0));

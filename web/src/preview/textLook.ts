@@ -18,7 +18,7 @@ import {
   shadowReach,
   type ShadowLayers,
 } from "./shadowFilter.ts";
-import { hexColor, serverUrl, type FillServer } from "./vectorPaint.ts";
+import { hexColor, serverUrl, textStrokePaint, type FillServer } from "./vectorPaint.ts";
 import type { Markup } from "./vectorServer.ts";
 
 export interface TextLook extends ShadowLayers {
@@ -78,7 +78,7 @@ export function textDeclarations(
   // SVG draws a line on both sides of an outline.
   const width = stroke ? stroke.width * (stroke.align === "center" ? 1 : 2) : 0;
   const line = (mask: string): Declarations => {
-    const paint = stroke!.paint;
+    const paint = textStrokePaint(node)!;
     const [color, alpha] =
       typeof paint === "string" ? split(hexColor(paint) ?? "#0000") : [url(paint) ?? "none", 1];
     return {

@@ -252,6 +252,84 @@ fn an_image_fill_is_an_image_node() {
     assert_eq!(shown.at(30, 30), [255, 0, 0, 255], "cover without a fit");
 }
 
+/// It is stretched over the outer edge of the stroke, as if the box went as far as that.
+#[test]
+fn an_image_on_a_stroke_covers_all_of_it() {
+    let [x, y, w, h] = [50.0, 40.0, 140.0, 120.0];
+    let line = |align: &str, width: [f64; 4], paint: &Value| {
+        json!({"fill":"transparent","stroke":{"align":align,"width":width,"color":["#888","#888","#888","#888"],
+            "paint":paint}})
+    };
+    let around = |width: [f64; 4], part: f64| {
+        let [top, right, bottom, left] = width.map(|side| side * part);
+        [x - left, y - top, w + left + right, h + top + bottom]
+    };
+    for (fit, crop) in [
+        ("cover", None),
+        ("fit", Some(json!({"x":0.25,"y":0,"width":0.5,"height":1}))),
+    ] {
+        let mut paint = image(json!({ "fit": fit }));
+        crop.into_iter().for_each(|crop| paint["crop"] = crop);
+        let even = [20.0; 4];
+        let sides = [8.0, 30.0, 16.0, 40.0];
+        let path = json!({"viewBox":[0,0,140,120],"parts":[{"d":"M0 0h140v120h-140z"}],
+            "stroke":{"color":paint,"width":20,"cap":"butt","join":"miter"},"fill":"none"});
+        let vector = json!({"vector":path,"fill":"transparent"});
+        for (name, kind, look, outer) in [
+            (
+                "outside",
+                "rectangle",
+                line("outside", even, &paint),
+                around(even, 1.0),
+            ),
+            (
+                "sides",
+                "rectangle",
+                line("outside", sides, &paint),
+                around(sides, 1.0),
+            ),
+            (
+                "center",
+                "rectangle",
+                line("center", even, &paint),
+                around(even, 0.5),
+            ),
+            (
+                "inside",
+                "rectangle",
+                line("inside", even, &paint),
+                [x, y, w, h],
+            ),
+            ("vector", "vector", vector, around(even, 0.5)),
+        ] {
+            let ring = drawn(vec![node("a", None, kind, [x, y, w, h], look)]);
+            let shown = both(&format!("ring-{name}-{fit}"), &ring, SIZE, PARITY);
+            let whole = cpu(
+                &drawn(vec![node(
+                    "a",
+                    None,
+                    "rectangle",
+                    outer,
+                    over(paint.clone()),
+                )]),
+                SIZE,
+            );
+            let mut seen = 0;
+            for (py, px) in (0..200).flat_map(|py| (0..240).map(move |px| (py, px))) {
+                let own = shown.at(px, py);
+                if own[3] > 0 {
+                    assert!(
+                        near(own, whole.at(px, py), 1),
+                        "{name} {fit} {px}, {py}: {own:?}"
+                    );
+                    seen += 1;
+                }
+            }
+            assert!(seen > 3000, "{name}: {seen}");
+        }
+    }
+}
+
 #[test]
 fn tiles_repeat_without_a_seam() {
     // Every tile is the same, so are the pixels a tile apart.

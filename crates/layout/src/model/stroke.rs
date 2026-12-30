@@ -309,9 +309,20 @@ impl StrokeProp {
 /// a box to every renderer that knows it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextStroke {
-    /// Over the node's box, like the fill.
+    /// Over the node's box, like the fill, or over that with the outline ([`Paint::is_stretched`]).
     pub paint: Paint,
     pub width: f32,
     /// `outside` (the default for text) is painted under the glyphs, `center` and `inside` over them.
     pub align: String,
+}
+impl TextStroke {
+    /// How far it goes out from the glyphs, px.
+    pub fn reach(&self) -> f64 {
+        let width = f64::from(self.width);
+        match self.align.as_str() {
+            "outside" => width,
+            "center" => width / 2.0,
+            _ => 0.0,
+        }
+    }
 }

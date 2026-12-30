@@ -2,6 +2,7 @@
 //! alone, the file is an icon with the view box it was drawn for.
 use super::{
     markup::{attr, exact, paint},
+    paint::over_stroke,
     Bounds, Node, Writer,
 };
 use crate::error::Result;
@@ -84,17 +85,20 @@ impl Writer<'_> {
             return Ok(Vec::new());
         };
         // A paint of the vector is placed in the box of the node, in the units of the paths, which
-        // may reach out of that box.
+        // may reach out of that box. One that is stretched over the stroke is placed in all of that.
+        let line = vector.stroke.as_ref().map_or(0.0, |own| own.width);
+        let reach = f64::from(line) / 2.0 * at.as_coeffs()[0];
+        let (aside, above) = (width + reach, height + reach);
         let around = Bounds {
-            x: x - width,
-            y: y - height,
-            width: 3.0 * width,
-            height: 3.0 * height,
+            x: x - aside,
+            y: y - above,
+            width: width + 2.0 * aside,
+            height: height + 2.0 * above,
         };
         let units = matrix(at.inverse());
         let mut servers = String::new();
         let mut server =
-            |all: &Paint| self.fill(&mut servers, all, node.bounds, around, Some(&units));
+            |all: &Paint, over: Bounds| self.fill(&mut servers, all, over, around, Some(&units));
         let parts: Vec<_> = vector.paints().collect();
         let filled = parts.iter().find_map(|part| match part.fill {
             Some(VectorFill::Paint(all)) => Some(all),
@@ -105,13 +109,15 @@ impl Writer<'_> {
         let stroked = strokes.find(|color| !matches!(color, Paint::Solid(_)));
         let mut shared = Shared::default();
         if let Some(all) = filled {
-            shared.fill = server(all)?;
+            shared.fill = server(all, node.bounds)?;
         }
         for fill in &vector.extra_fills {
-            shared.extra.push((fill.blend_mode, server(&fill.paint)?));
+            shared
+                .extra
+                .push((fill.blend_mode, server(&fill.paint, node.bounds)?));
         }
         if let Some(all) = stroked {
-            shared.stroke = server(all)?;
+            shared.stroke = server(all, over_stroke(all, node.bounds, reach))?;
         }
         let mut paths = Vec::new();
         parts

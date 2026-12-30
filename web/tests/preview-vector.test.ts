@@ -260,6 +260,32 @@ test("a vector takes every paint of a box, placed in that box", () => {
   assert.equal(image({ assetId: "gone" }).children![0].attributes.fill, "#ffe4e6");
 });
 
+test("an image or a mesh on a stroke is stretched over all of it", () => {
+  const photo = { type: "image", assetId: "photo", fit: "cover" } as const;
+  const find = () => ({ url: "/photo", width: 40, height: 20 });
+  const place = (node: SceneNode, k: number) => {
+    const server = fillServers({ nodes: [node] } as unknown as Scene).get(node.id)![k];
+    const { bounds, vector } = node;
+    const markup = serverMarkup(server, bounds, vector?.viewBox ?? [0, 0, bounds.width, bounds.height], find as never)!;
+    const { x, y, width, height } = markup.children![0].attributes;
+    return [x, y, width, height];
+  };
+  const node = (more: object) =>
+    ({ id: "a", kind: "rectangle", parentId: null, bounds: { x: 9, y: 9, width: 96, height: 48 }, lines: [], ...more }) as unknown as SceneNode;
+  // Two px for each unit of the view box.
+  const vector = { viewBox: [0, 0, 48, 24], fill: photo, stroke: { color: photo, width: 6, cap: "butt", join: "miter" }, parts: [{ d: "M0 0h9" }] };
+  assert.deepEqual([0, 1].map((k) => place(node({ kind: "vector", vector }), k)), [[0, 0, 96, 48], [-6, -6, 108, 60]]);
+  const stroke = (align: string) => ({ align, width: [2, 4, 6, 8], color: [], paint: photo });
+  assert.deepEqual(place(node({ stroke: stroke("outside") }), 0), [-8, -2, 108, 56]);
+  assert.deepEqual(place(node({ stroke: stroke("center") }), 0), [-4, -1, 102, 52]);
+  assert.deepEqual(place(node({ stroke: stroke("inside") }), 0), [0, 0, 96, 48]);
+  const outline = (align: string) => node({ kind: "text", fill: photo, textStroke: { align, width: 3, paint: photo } });
+  assert.deepEqual(place(outline("outside"), 1), [-3, -3, 102, 54]);
+  assert.equal(fillServers({ nodes: [outline("inside")] } as unknown as Scene).get("a")!.length, 1);
+  // Tiles begin at the corner of the box whatever they are on.
+  assert.deepEqual(place(node({ stroke: { ...stroke("outside"), paint: { ...photo, fit: "tile", scale: 1 } } }), 0), [0, 0, 40, 20]);
+});
+
 test("a turn is wedges that end where its stops do", () => {
   const stops: [number, string][] = [[0, RED], [0.3001, RED], [0.3001, "#00f"], [1, "#00f0"]];
   const paint = { type: "conic", angle: 0, center: [0.5, 0.5], stops } as const;

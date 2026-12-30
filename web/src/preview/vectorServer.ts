@@ -8,7 +8,7 @@ import { adjustUrl } from "./adjust.ts";
 import { MISSING, type FindImage } from "./fillStyle.ts";
 import { isMade } from "./made.ts";
 import { gradientPicture, ringRadii, svgStops, type Stops } from "./gradientPicture.ts";
-import { gradientMarkup, unitOf, type FillServer } from "./vectorPaint.ts";
+import { gradientMarkup, sidesOf, unitOf, type FillServer } from "./vectorPaint.ts";
 
 export interface Markup {
   tag:
@@ -68,16 +68,20 @@ export function serverMarkup(
     },
     children: [content],
   });
+  const [over, right, below, before] = sidesOf(paint).map((side) => side * scale);
+  /** What an image or a mesh is stretched over. */
+  const all = { x: 0 - before, y: 0 - over, width: before + width + right, height: over + height + below };
   // Paths and strokes may reach out of the box, and a pattern repeats.
-  const [aside, above] = [width || height, height || width];
+  const aside = (width || height) + Math.max(before, right);
+  const above = (height || width) + Math.max(over, below);
   const around = { x: -aside, y: -above, width: width + 2 * aside, height: height + 2 * above };
 
-  if (paint.type === "image") return imageServer(paint, box, around, image, pattern);
+  if (paint.type === "image") return imageServer(paint, all, around, image, pattern);
   if (isMade(paint)) {
     const found = image.made?.paint(paint);
     if (!found) return;
     const [, , w, h] = found.area;
-    const place = paint.type === "mesh" ? box : { ...box, width: w, height: h };
+    const place = paint.type === "mesh" ? all : { ...box, width: w, height: h };
     const attributes = { href: found.uri, preserveAspectRatio: "none", ...place };
     return pattern(paint.type === "mesh" ? around : place, { tag: "image", attributes });
   }

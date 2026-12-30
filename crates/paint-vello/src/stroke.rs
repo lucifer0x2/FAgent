@@ -1,6 +1,7 @@
 //! CSS borders: an even-odd ring between the outer and inner rounded rects, and
 //! per-side colors as the ring clipped to each side's wedge (as Chrome draws them). One paint
-//! for every side runs over the node's box, as its fill does.
+//! for every side runs over the node's box, as its fill does; one that is stretched, an image or a mesh, over
+//! the outer edge of the stroke.
 //! A uniform stroke with `dash` is drawn by [`crate::dash`]. A node's strokes (`stroke`,
 //! then `extraStrokes`) are each placed at the node edge by their own align and painted
 //! in order, bottom first.
@@ -159,12 +160,15 @@ pub(crate) fn paint<P: Painter>(
     alpha: f32,
     device_scale: f64,
 ) -> usize {
-    let over = geometry::rect(&n.bounds);
+    let bounds = geometry::rect(&n.bounds);
     n.strokes()
         .zip(c.strokes.as_chunks::<4>().0)
         .zip(c.stroke_paints())
         .map(|((s, colors), paint)| {
-            let paint = paint.map(|paint| Ink::Paint(paint, over, images));
+            let paint = paint.map(|paint| {
+                let all = outer(n, s.width, &s.align).filter(|_| paint.paint.is_stretched());
+                Ink::Paint(paint, all.unwrap_or(bounds), images)
+            });
             paint_one(p, n, s, (colors, paint), alpha, device_scale)
         })
         .sum()

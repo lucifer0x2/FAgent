@@ -50,6 +50,10 @@ const strokes = {
   "box-paint": { color: dusk, width: 5, dash: [14, 6], align: "center" },
   "box-wheel": { color: wheel, width: 4, dash: [12, 9] },
 };
+const pictured = (assetId) => ({
+  "box-photo": { color: { type: "image", assetId }, width: 12, align: "outside" },
+  "box-photo-dash": { color: { type: "image", assetId, fit: "fit" }, width: 10, dash: [16, 8], align: "center" },
+});
 
 function design(assetId) {
   const vector = (id, props) => ({ id, kind: "vector", props });
@@ -64,6 +68,7 @@ function design(assetId) {
     used("use-color", { stroke: { color: "#e11d48" } }),
     used("use-paint", { stroke: { color: wheel, width: 4 }, shadow: hard }),
     ...Object.entries(strokes).map(([id, stroke]) => box(id, { stroke })),
+    ...Object.entries(pictured(assetId)).map(([id, stroke]) => ({ ...box(id, { stroke }), around: 12 })),
     // At rest one color; what the pointer brings is nowhere else in the frame.
     vector("hover-paint", { ...other, states: { hover: { stroke: { color: wheel, dash: [3, 4] }, shadow: hard } } }),
     vector("hover-solid", { ...other, stroke: { ...other.stroke, color: dusk }, shadow: soft, states: { hover: { stroke: { color: INK }, shadow: [] } } }),
@@ -72,7 +77,9 @@ function design(assetId) {
   ].map((node, i) => {
     const x = GAP + (i % COLUMNS) * (WIDTH + GAP);
     const y = GAP + Math.floor(i / COLUMNS) * (HEIGHT + GAP);
-    return { ...node, props: { ...node.props, x, y, width: WIDTH, height: HEIGHT } };
+    const [out, props] = [node.around ?? 0, { ...node.props, x, y, width: WIDTH, height: HEIGHT }];
+    const area = { x: x - out, y: y - out, width: WIDTH + 2 * out, height: HEIGHT + 2 * out };
+    return { ...node, props, area };
   });
   const rows = Math.ceil(nodes.length / COLUMNS);
   return { nodes, size: [GAP + COLUMNS * (WIDTH + GAP), GAP + rows * (HEIGHT + GAP)] };
