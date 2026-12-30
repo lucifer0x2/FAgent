@@ -284,3 +284,34 @@ fn a_label_beside_its_line_leaves_the_others_to_be_seen() {
     assert!(!down.intersects(labels[1]), "{labels:?}");
     assert_eq!(labels[1].min, pos2(307.0, 305.0));
 }
+
+#[test]
+fn a_line_without_a_height_overlaps_what_it_crosses() {
+    let around = [100.0, 200.0, 100.0, 100.0];
+    let line = |height: f64| [80.0, 250.0, 140.0, height];
+    let lengths = |a, b| {
+        let mut lengths: Vec<f64> = told(a, b).iter().map(|(_, length, ..)| *length).collect();
+        lengths.sort_by(f64::total_cmp);
+        lengths
+    };
+    // As one with a height does.
+    assert_eq!(lengths(line(1.0), around), [20.0, 20.0, 49.0, 50.0]);
+    let expected = [
+        (Axis::X, 20.0, 250.0, None),
+        (Axis::X, 20.0, 250.0, None),
+        (Axis::Y, 50.0, 150.0, None),
+        (Axis::Y, 50.0, 150.0, None),
+    ];
+    assert_eq!(told(line(0.0), around), expected);
+    assert_eq!(told(around, line(0.0)), expected);
+    // Upright, and two of them on each other.
+    let upright = [150.0, 180.0, 0.0, 140.0];
+    assert_eq!(lengths(upright, around), [20.0, 20.0, 50.0, 50.0]);
+    let next = [100.0, 250.0, 300.0, 0.0];
+    assert_eq!(lengths(line(0.0), next), [20.0, 180.0]);
+    // Below the box it faces that, and at its edge it touches it.
+    let below = [150.0, 330.0, 0.0, 40.0];
+    assert_eq!(told(below, around), [(Axis::Y, 30.0, 150.0, None)]);
+    let edge = [80.0, 200.0, 140.0, 0.0];
+    assert!(told(edge, around).is_empty() && told(around, edge).is_empty());
+}

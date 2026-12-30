@@ -52,9 +52,12 @@ pub fn spans(a: [f64; 4], b: [f64; 4]) -> Vec<Span> {
             inner[0] >= outer[0] - SAME && inner[1] <= outer[1] + SAME
         })
     };
+    // One ends where the other begins, or before. A side of no length can be inside of the other, and two
+    // in one place are not apart.
     let is_apart = |axis: Axis| {
-        let [from, to] = common(side(a, axis), side(b, axis));
-        to - from <= SAME
+        let (a, b) = (side(a, axis), side(b, axis));
+        let is_same = (a[0] - b[0]).abs() <= SAME && (a[1] - b[1]).abs() <= SAME;
+        !is_same && (a[1] <= b[0] + SAME || b[1] <= a[0] + SAME)
     };
     let axes = [(Axis::X, Axis::Y), (Axis::Y, Axis::X)];
     let overlap = is_in(a, b) || is_in(b, a) || !(is_apart(Axis::X) || is_apart(Axis::Y));
