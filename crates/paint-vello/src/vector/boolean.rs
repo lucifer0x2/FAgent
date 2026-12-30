@@ -62,14 +62,25 @@ pub(super) fn body<'a>(
         let parts = step.parts.iter().flat_map(|part| paths[*part].iter());
         parts.collect()
     };
-    let drawn = |path: &BezPath, even_odd| {
-        let outline = Outline::fill(path, even_odd);
-        Arc::new(Drawn::new(outline, view.longest(), outlines.kept.clone()))
-    };
+    let kept = outlines.kept.clone();
+    let drawn = |outline| Arc::new(Drawn::new(outline, view.longest(), kept.clone()));
     if let [one] = &steps[..] {
-        let drawn = drawn(&whole(one), one.even_odd);
-        let even_odd = one.even_odd;
-        return drawn.outline.ink.map(|_| Body::One { drawn, even_odd });
+        let (path, even_odd) = (whole(one), one.even_odd);
+        let mut outline = Outline::fill(&path, even_odd);
+        outline.ink?;
+        if one.parts.len() > 1 {
+            // Where entries lie over each other it has counted both.
+            let op = one.op;
+            let shape = Shape {
+                path: &path,
+                even_odd,
+                op,
+            };
+            let covered = covered(&[shape], &mut outlines.budget.area);
+            outline.area = outline.area.min(covered);
+        }
+        let drawn = drawn(outline);
+        return Some(Body::One { drawn, even_odd });
     }
     let whole: Vec<BezPath> = steps.iter().map(whole).collect();
     let shapes = steps.iter().zip(&whole).map(|(step, path)| Shape {
@@ -83,7 +94,7 @@ pub(super) fn body<'a>(
     let steps = steps.iter().zip(&whole).map(|(step, path)| Step {
         op: step.op,
         even_odd: step.even_odd,
-        drawn: drawn(path, step.even_odd),
+        drawn: drawn(Outline::fill(path, step.even_odd)),
     });
     Some(Body::Joined(Arc::new(Joined {
         steps: steps.collect(),
@@ -97,12 +108,18 @@ impl Joined {
         self.steps.iter().map(|step| &step.drawn)
     }
 
-    /// Each outline by itself, when they only add up: an opaque color needs no layer for them.
-    pub fn sums(&self) -> Option<impl Iterator<Item = Body> + '_> {
+    /// Each outline by itself, when they only add up: an opaque color needs no layer for them. With the area
+    /// of each that is left to it where they lie over each other, the same share of all.
+    pub fn sums(&self) -> Option<impl Iterator<Item = (Body, f64)> + '_> {
         let adds = self.steps.iter().all(|step| step.op == Op::Union);
-        let bodies = self.steps.iter().map(|step| Body::One {
-            drawn: step.drawn.clone(),
-            even_odd: step.even_odd,
+        let all: f64 = self.drawn().map(|drawn| drawn.outline.area).sum();
+        let share = (self.area / all.max(f64::MIN_POSITIVE)).min(1.0);
+        let bodies = self.steps.iter().map(move |step| {
+            let body = Body::One {
+                drawn: step.drawn.clone(),
+                even_odd: step.even_odd,
+            };
+            (body, step.drawn.outline.area * share)
         });
         adds.then_some(bodies)
     }

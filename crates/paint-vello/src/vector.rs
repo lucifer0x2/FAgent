@@ -102,6 +102,8 @@ struct Piece {
     color: Option<Color>,
     /// Of the gradient; a color has it already.
     opacity: f32,
+    /// How much it covers beside the other pieces of its shape, in view box units.
+    area: f64,
 }
 
 impl Vectors {
@@ -255,7 +257,7 @@ impl Vector {
     pub fn coverage(&self) -> impl Iterator<Item = (Premul, f64)> + '_ {
         let [scale, ..] = self.at.as_coeffs();
         self.pieces.iter().filter_map(move |piece| {
-            let covered = piece.body.area() * scale * scale;
+            let covered = piece.area * scale * scale;
             Some((lod::premul(self.color(piece)?), covered))
         })
     }
@@ -304,6 +306,7 @@ impl Piece {
             body,
             color,
             opacity,
+            ..
         }] = &pieces[..]
         else {
             return pieces;
@@ -318,10 +321,11 @@ impl Piece {
             _ => None,
         };
         let apart = sums.map(|bodies| {
-            let piece = |body| Self {
+            let piece = |(body, area)| Self {
                 body,
                 color: *color,
                 opacity: *opacity,
+                area,
             };
             bodies.map(piece).collect()
         });
@@ -335,8 +339,10 @@ impl Piece {
             VectorFill::Gradient(_) if part.opacity > 0.0 => None,
             VectorFill::Gradient(_) => return None,
         };
+        let body = body()?;
         Some(Self {
-            body: body()?,
+            area: body.area(),
+            body,
             color,
             opacity: part.opacity,
         })
@@ -353,6 +359,7 @@ impl Piece {
         let color = color.multiply_alpha(drawn.outline.alpha as f32);
         let even_odd = false;
         Some(Self {
+            area: drawn.outline.area,
             body: Body::One { drawn, even_odd },
             color: Some(color),
             opacity: 1.0,

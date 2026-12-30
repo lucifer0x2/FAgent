@@ -124,6 +124,39 @@ fn extents_and_stand_ins_know_the_shape() {
     }
 }
 
+/// Entries that only add up are drawn one by one, or as one path: what they have in common counts once.
+#[test]
+fn the_stand_in_of_a_union_is_as_strong_as_the_union_is_large() {
+    let near = "M17 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
+    let back = "M17 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20z";
+    for more in [
+        vec![near],
+        vec![near, "M7 12h15v10h-15z"],
+        vec![back, near],
+        vec![EIGHT, near, back],
+    ] {
+        for alpha in ["", "fe"] {
+            let parts = more.iter().map(|d| json!({"d":d,"op":"union"}));
+            let parts: Vec<Value> = std::iter::once(json!({"d":DISC})).chain(parts).collect();
+            let all = sheet(vec![
+                json!({"parts":parts,"fill":format!("#ff0000{alpha}")}),
+            ]);
+            let (data, ..) = render(&all, EncodeOptions::default());
+            let drawn = data
+                .chunks(4)
+                .map(|px| f64::from(px[3]) / 255.0)
+                .sum::<f64>();
+            let prepared = Prepared::new(&all);
+            let vector = prepared.vectors.get(0).unwrap();
+            let covered: f64 = vector.coverage().map(|(_, area)| area).sum();
+            assert!(
+                (covered / drawn - 1.0).abs() < 0.03,
+                "{more:?} {alpha}: {covered} for {drawn}"
+            );
+        }
+    }
+}
+
 /// Only what is too small to have a shape shows the difference.
 #[test]
 fn beyond_the_budget_of_a_scene_a_shape_counts_as_full() {
