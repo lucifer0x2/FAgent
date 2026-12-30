@@ -14,8 +14,14 @@ use vello_common::peniko::Color;
 
 /// Beyond this many dots, dashes or waves a line is solid: nobody counts them, and each costs time.
 const MOST: f64 = 4096.0;
-/// So are the lines of a text with this many dots or dashes in all, if those are thinner than half a px.
-const MOST_THIN: f64 = 65536.0;
+/// So are the lines of a text that would have more than this in all, of which each has an equal share.
+/// Prose of 64 KB, the longest there is, has fewer; letters far apart would make gigabytes of an SVG
+/// file or a preview.
+const MOST_OF_TEXT: f64 = 1_048_576.0;
+/// A wave counts as this many, for it takes far more to write.
+const WAVE: f64 = 8.0;
+/// So does a dot or dash thinner than half a px, which nobody can tell from the next.
+const THIN: f64 = 16.0;
 
 /// A piece of a line, in px.
 #[derive(Clone, Debug)]
@@ -187,14 +193,19 @@ pub fn marks(d: &SceneDecoration, line: &TextLine, lines: usize, x0: f64, top: f
     let Some(style) = d.style else {
         return solid(top).collect();
     };
-    let most = match style {
-        DecorationStyle::Double => f64::INFINITY,
-        DecorationStyle::Dotted | DecorationStyle::Dashed if thickness < 0.5 => {
-            MOST.min(MOST_THIN / lines as f64)
-        }
-        _ => MOST,
+    let thin = if thickness < 0.5 { THIN } else { 1.0 };
+    // From one to the next, and as how many each counts.
+    let marks = match style {
+        DecorationStyle::Solid | DecorationStyle::Double => None,
+        DecorationStyle::Dotted => Some((2.0 * thickness, thin)),
+        DecorationStyle::Dashed if thickness < 3.0 => Some((5.0 * thickness, thin)),
+        DecorationStyle::Dashed => Some((3.0 * thickness, thin)),
+        DecorationStyle::Wavy => Some((2.0 * f64::from(d.wave().step), WAVE)),
     };
-    if width > most * 2.0 * thickness {
+    let is_endless = |(period, counts): (f64, f64)| {
+        width > MOST * 2.0 * thickness || width / period * counts > MOST_OF_TEXT / lines as f64
+    };
+    if marks.is_some_and(is_endless) {
         return solid(top).collect();
     }
     match style {

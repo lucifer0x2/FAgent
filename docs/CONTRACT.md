@@ -334,7 +334,10 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
   leaves the line whole: `TEXT_FEATURES_UNAVAILABLE`, for `skipInk` alone. A line with a color of its own is behind the glyphs when it is under them, and over
   them when it goes through, as in CSS.
 - Styles look as in Chromium (`crates/paint-vello/src/decoration.rs` has the numbers), but a thickness is not
-  rounded to whole px, and the ends of a wave are cut across it, not upright. Canvas2D draws a solid line in the
+  rounded to whole px, and the ends of a wave are cut across it, not upright. A line longer than 4,096 times twice
+  its thickness is solid, and so is one of a text that would have more than 1,048,576 dots or dashes in all, of which each
+  line has an equal share; a wave counts as eight, a dot or dash thinner than half a px as sixteen. Pictures, SVG
+  files and the preview agree in that. Canvas2D draws a solid line in the
   color of the text and says `CANVAS_NOT_DRAWN`.
 
 ### Hover animation sources

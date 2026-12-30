@@ -88,12 +88,17 @@ test("an endless line is solid", () => {
   for (const style of ["dotted", "dashed", "wavy"] as const)
     assert.equal(rects(drawn({ style, thickness: 0.5 }, 60000)).length, 1);
   // So are dots that nobody can tell apart in a text of many lines; others are not.
-  const many = (thickness: number) => {
-    const line = { text: "", x: 0, y: 18, width: 80 };
-    const decoration = { line: "underline", offset: 4, thickness, style: "dotted" } as const;
-    return decorationMarkup(node({ decoration, lines: Array(2000).fill(line) }), line)[0].tag;
+  const many = (look: Look, width = 80, lines = 2000) => {
+    const line = { text: "", x: 0, y: 18, width };
+    const decoration = { line: "underline", offset: 4, thickness: 1, ...look };
+    return decorationMarkup(node({ decoration, lines: Array(lines).fill(line) }), line)[0].tag;
   };
-  assert.deepEqual([many(0.01), many(0.5)], ["rect", "path"]);
+  assert.deepEqual([0.01, 0.5].map((thickness) => many({ thickness, style: "dotted" })), ["rect", "path"]);
+  // Nor are those of the longest text there is, but where tracking makes lines of a few letters long.
+  for (const style of ["dotted", "dashed", "wavy"] as const)
+    for (const thickness of [1, 4])
+      assert.deepEqual(
+        [many({ style, thickness }, 640, 820), many({ style, thickness }, 8000, 7200)], ["path", "rect"]);
 });
 
 test("gaps of a scene that was made elsewhere do not make a line longer", () => {

@@ -24,8 +24,11 @@ export function settings({ fontFeatures, fontVariations }: SceneNode): Declarati
 
 /** Beyond this many dots, dashes or waves a line is solid. */
 const MOST = 4096;
-/** So are the lines of a text with this many dots or dashes in all that are thinner than half a px. */
-const MOST_THIN = 65536;
+/** So are the lines of a text that would have more than this in all, of which each has an equal share. A
+ * wave counts as several, and so does a dot or dash thinner than half a px. */
+const MOST_OF_TEXT = 1048576;
+const WAVE = 8;
+const THIN = 16;
 
 const number = (value: number) => String(+value.toFixed(3));
 
@@ -103,12 +106,14 @@ export function decorationMarkup(node: SceneNode, line: TextLine): Markup[] {
       return part[0] < part[1] ? [part] : [];
     });
   const second = Math.round(t + 1);
-  const thin = t < 0.5 && (style === "dotted" || style === "dashed");
-  const most = thin ? Math.min(MOST, MOST_THIN / node.lines.length) : MOST;
-  if (!style || (style !== "double" && line.width > most * 2 * t)) return solid(top);
+  if (!style) return solid(top);
   if (style === "double") return [...solid(top), ...solid(top + second)];
+  const [step, rise] = [Math.floor(2 * t) + 1.5, Math.floor(3 * t) + 1.5];
+  const period = { dotted: 2 * t, dashed: (t < 3 ? 5 : 3) * t, wavy: 2 * step }[style];
+  const counts = style === "wavy" ? WAVE : t < 0.5 ? THIN : 1;
+  const all = (line.width / period) * counts * node.lines.length;
+  if (line.width > MOST * 2 * t || all > MOST_OF_TEXT) return solid(top);
   if (style === "wavy") {
-    const [step, rise] = [Math.floor(2 * t) + 1.5, Math.floor(3 * t) + 1.5];
     const middle = top + (d.line === "underline" ? second : 0) + 0.5;
     return path(left.map((span) => wave(step, rise, t, span, line.x, middle)));
   }

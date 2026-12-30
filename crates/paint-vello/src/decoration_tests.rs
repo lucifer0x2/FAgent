@@ -270,20 +270,52 @@ fn a_text_of_many_lines_does_not_get_all_dots_that_nobody_can_tell_apart() {
     for style in ["dotted", "dashed"] {
         assert!(count(style, 0.01, 1) > 1000, "{style}");
         assert_eq!(count(style, 0.01, 2000), 1, "{style}");
-        // Those that can be seen are the same in every text.
+        // Those that can be seen are the same in every text of a usual size.
         assert!(count(style, 0.4, 200) > 30, "{style}");
-        assert_eq!(count(style, 0.5, 20_000), count(style, 0.5, 1), "{style}");
+        assert_eq!(count(style, 0.5, 10_000), count(style, 0.5, 1), "{style}");
     }
     assert!(!matches!(
         marks(
             &decoration(json!({"style":"wavy","thickness":0.01})),
             &line,
-            9000,
+            2000,
             0.0,
             0.0
         )[..],
         [Mark::Rect(_)]
     ));
+}
+
+/// Tracking makes lines of a few letters as long as pages. What follows the budget of a text is solid.
+#[test]
+fn all_marks_of_a_text_are_within_its_budget() {
+    let looks = [
+        ("dotted", 1.0, 1),
+        ("dotted", 4.0, 1),
+        ("dashed", 1.0, 1),
+        ("dashed", 4.0, 1),
+        ("wavy", 1.0, 8),
+        ("wavy", 4.0, 8),
+    ];
+    for (style, thickness, weight) in looks {
+        let d = decoration(json!({"style":style,"thickness":thickness}));
+        let count = |width: f64, lines: usize| {
+            let marks = marks(&d, &line(width, json!([])), lines, 0.0, 0.0);
+            match &marks[..] {
+                [Mark::Wave { path, .. }] => path.elements().len() - 1,
+                marks => marks.len(),
+            }
+        };
+        assert_eq!(count(8000.0, 7200), 1, "{style} {thickness}");
+        for lines in [1, 300, 7200] {
+            for width in [100.0, 512.0, 4000.0] {
+                let all = count(width, lines) * lines * weight;
+                assert!(all <= 1 << 20, "{style} {thickness} {width} {lines}: {all}");
+            }
+        }
+        // The longest text there is, in lines of 80 letters.
+        assert!(count(640.0, 820) > 30, "{style} {thickness}");
+    }
 }
 
 /// Of a scene that was made elsewhere.
