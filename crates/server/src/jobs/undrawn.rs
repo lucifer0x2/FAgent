@@ -25,7 +25,8 @@ const SVG: &[Omission] = &[
 
 /// Those an SVG file has, which leaves out the stroke of a box.
 fn paints(node: &Value) -> impl Iterator<Item = &Value> {
-    let extra = node["extraFills"].as_array().into_iter().flatten();
+    let extra = [&node["extraFills"], &node["vector"]["extraFills"]];
+    let extra = extra.into_iter().filter_map(Value::as_array).flatten();
     let own = [
         &node["fill"],
         &node["vector"]["fill"],
@@ -68,6 +69,9 @@ mod tests {
         assert_eq!(by_svg(&filled("diamond")).count(), 0);
         assert!(by_svg(&filled("conic")).eq(["SVG_PAINT_APPROXIMATED"]));
         let icon = json!({"nodes":[{"fill":"transparent","vector":{"fill":{"type":"conic"}}}]});
+        assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
+        let more = json!({"fill":"#fff","extraFills":[{"type":"conic","blendMode":"multiply"}]});
+        let icon = json!({"nodes":[{"fill":"transparent","vector":more}]});
         assert!(by_svg(&icon).eq(["SVG_PAINT_APPROXIMATED"]));
         // Its stroke is drawn as its fill is, and its shadow by a filter.
         let vector = json!({"stroke":{"color":{"type":"conic"}},"shadow":[{"y":4}]});
