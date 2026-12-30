@@ -140,3 +140,124 @@ fn a_menu_goes_with_the_node_it_is_about() {
     assert_eq!(window.tab().selection(), None);
     assert!(!window.is_open());
 }
+
+const CTRL: Modifiers = Modifiers::CTRL;
+const NONE: Modifiers = Modifiers::NONE;
+
+impl Window {
+    /// The shell on a system of this kind.
+    fn on(system: OperatingSystem) -> Self {
+        let window = Self::open();
+        window.context().set_os(system);
+        window
+    }
+
+    /// A click of the primary button with these keys held as it goes down and as it comes up.
+    fn click_holding(&mut self, at: Pos2, down: Modifiers, up: Modifiers) {
+        self.pass(vec![Event::PointerMoved(at)]);
+        self.button_with(PointerButton::Primary, at, true, down);
+        self.button_with(PointerButton::Primary, at, false, up);
+    }
+}
+
+#[test]
+fn a_click_with_ctrl_is_a_right_click_on_macos_only() {
+    // Ctrl counts when the button goes down, and may be let go before it comes up.
+    for up in [CTRL, NONE] {
+        let mut window = Window::on(OperatingSystem::Mac);
+        let (camera, at) = (window.tab().camera, window.at(200.0, 300.0));
+        window.click_holding(at, CTRL, up);
+        window.settle();
+        assert!(window.is_open());
+        assert_eq!(window.tab().selection(), Some("box"));
+        assert_eq!(window.tab().camera, camera);
+        window.click(window.row(at, 2, 1));
+        assert_eq!(window.tab().selection(), Some("left"));
+        assert!(!window.is_open());
+    }
+    let mut window = Window::on(OperatingSystem::Mac);
+    window.click_holding(window.at(200.0, 300.0), NONE, CTRL);
+    assert_eq!(window.tab().selection(), Some("box"));
+    assert!(!window.is_open(), "it began as a plain click");
+
+    let mut window = Window::on(OperatingSystem::Nix);
+    window.click_holding(window.at(200.0, 300.0), CTRL, CTRL);
+    assert_eq!(window.tab().selection(), Some("box"));
+    assert!(!window.is_open(), "elsewhere it is a click");
+}
+
+#[test]
+fn a_click_that_asks_for_the_menu_is_no_second_one_of_a_double_click() {
+    for on_name in [false, true] {
+        let place = |window: &Window| match on_name {
+            true => window.name(),
+            false => window.at(200.0, 300.0),
+        };
+        let mut window = Window::on(OperatingSystem::Mac);
+        let (camera, at) = (window.tab().camera, place(&window));
+        window.click(at);
+        window.click_holding(at, CTRL, CTRL);
+        window.settle();
+        assert!(window.is_open(), "{on_name}");
+        assert_eq!(window.tab().camera, camera, "{on_name}");
+        // Two plain ones still fit the frame.
+        let mut window = Window::on(OperatingSystem::Mac);
+        window.click(at);
+        window.click(at);
+        window.settle();
+        assert_ne!(window.tab().camera, camera, "{on_name}");
+    }
+}
+
+#[test]
+fn a_drag_with_ctrl_pans_as_any_other() {
+    let mut window = Window::on(OperatingSystem::Mac);
+    let (camera, from) = (window.tab().camera, window.at(200.0, 300.0));
+    window.pass(vec![Event::PointerMoved(from)]);
+    window.button_with(PointerButton::Primary, from, true, CTRL);
+    for step in 1..=4 {
+        window.pass(vec![Event::PointerMoved(
+            from + vec2(15.0 * step as f32, 0.0),
+        )]);
+    }
+    let to = from + vec2(60.0, 0.0);
+    window.button_with(PointerButton::Primary, to, false, CTRL);
+    window.settle();
+    assert!((window.tab().camera.x - camera.x - 60.0).abs() < 0.01);
+    assert!(!window.is_open());
+    assert_eq!(window.tab().selection(), None);
+}
+
+#[test]
+fn the_name_of_a_frame_has_the_menu_of_the_frame_alone() {
+    let by_button = |window: &mut Window, at: Pos2| window.click_with(RIGHT, at);
+    let by_ctrl = |window: &mut Window, at: Pos2| window.click_holding(at, CTRL, CTRL);
+    for ask in [by_button as fn(&mut Window, Pos2), by_ctrl] {
+        let mut window = Window::on(OperatingSystem::Mac);
+        let (camera, at) = (window.tab().camera, window.name());
+        ask(&mut window, at);
+        window.settle();
+        assert!(window.is_open());
+        assert_eq!(window.tab().selection(), Some("left"));
+        assert_eq!(window.tab().camera, camera);
+        // The frame, and right after it the first action, at the pointer.
+        window.click(window.row(at, 1, 1));
+        assert_eq!(window.asked(), [Asked::Copied("node=left".into())]);
+
+        // Beside an open menu it only closes that.
+        let mut window = Window::on(OperatingSystem::Mac);
+        window.ask(200.0, 300.0);
+        ask(&mut window, at);
+        window.settle();
+        assert!(!window.is_open());
+        assert_eq!(window.tab().selection(), Some("box"));
+
+        // For the hand tool the name is part of the board.
+        let mut window = Window::on(OperatingSystem::Mac);
+        window.state.tool = Tool::Hand;
+        ask(&mut window, at);
+        window.settle();
+        assert!(!window.is_open());
+        assert_eq!(window.tab().selection(), None);
+    }
+}

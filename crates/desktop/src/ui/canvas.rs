@@ -13,6 +13,7 @@ use fagent_paint_vello::{
     vello_common::kurbo::{self, PathEl, Size},
     Corners,
 };
+use menu::Clicks;
 use std::time::Duration;
 
 mod between;
@@ -83,19 +84,23 @@ pub(super) fn show(
     navigate(ui, &response, rect, tab, hand);
     // A click beside an open menu only closes it.
     let picks = !hand && !egui::Popup::is_any_open(ui);
-    let asked = picks && pick(&response, rect, tab);
+    let clicks = Clicks::of(ui);
+    let asked = match picks {
+        true => pick(&response, rect, tab, clicks),
+        false => None,
+    };
     tab.steer(now, aim);
-    let hovered = match picks && !asked {
+    let hovered = match picks && asked.is_none() {
         true => hovered(ui, &response, rect, tab, now),
         false => None,
     };
 
     backdrop::dots(ui, rect);
     ui.painter().add(board_picture(rect));
-    frames(ui, rect, tab, hand);
+    let asked = asked.or(frames(ui, rect, tab, hand, clicks));
     overlay::show(ui, rect, cards, tab, hovered.as_deref());
     states::notice(ui, free(cards), tab, index, actions);
-    menu::show(ui, &response, rect, asked, index, shell, actions);
+    menu::show(ui, &response, asked, index, shell, actions);
 }
 
 fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: bool) {
@@ -133,22 +138,23 @@ fn on_canvas(canvas: Rect, at: Pos2) -> (f64, f64) {
     ((at.x - canvas.min.x).into(), (at.y - canvas.min.y).into())
 }
 
-/// A click selects what is under it; a double click also fits its frame. True when it was
-/// the other button, which also asks for the menu.
-fn pick(response: &Response, canvas: Rect, tab: &mut Tab) -> bool {
-    let is_asked = response.secondary_clicked();
+/// A click selects what is under it; a double click also fits its frame. One that asks for the menu
+/// answers the layers to list in it.
+fn pick(response: &Response, canvas: Rect, tab: &mut Tab, clicks: Clicks) -> Option<Vec<String>> {
+    let is_asked = clicks.ask(response);
     let is_clicked = is_asked || response.clicked();
-    let Some(at) = response.interact_pointer_pos().filter(|_| is_clicked) else {
-        return false;
-    };
+    let at = response.interact_pointer_pos().filter(|_| is_clicked)?;
     let (x, y) = on_canvas(canvas, at);
     tab.select_at(x, y);
+    if is_asked {
+        return Some(tab.layers_at(x, y, menu::MOST));
+    }
     if response.double_clicked() {
         if let Some(frame) = tab.frame_at(x, y).map(str::to_owned) {
             tab.focus(frame);
         }
     }
-    is_asked
+    None
 }
 
 /// How long the board has to stand still, in seconds, before it says what is under the pointer:
@@ -181,8 +187,15 @@ fn on_screen(camera: &Camera, canvas: Rect, [x, y, width, height]: [f64; 4]) -> 
     )
 }
 
-/// Every frame's name, and a placeholder where its picture is missing.
-fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
+/// Every frame's name, and a placeholder where its picture is missing. A click on a name does what one
+/// on the frame does, but only the frame is there: see [`pick`].
+fn frames(
+    ui: &mut Ui,
+    canvas: Rect,
+    tab: &mut Tab,
+    hand: bool,
+    clicks: Clicks,
+) -> Option<Vec<String>> {
     let mut picked = None;
     let list = tab.page().map_or(&[][..], |page| &page.frames);
     for (frame, at) in list.iter().zip(&tab.board().frames) {
@@ -207,18 +220,22 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
             error,
         };
         if let Some(response) = label.show(ui, &frame.id, hand) {
-            if response.clicked() {
-                picked = Some((frame.id.clone(), response.double_clicked()));
+            let is_asked = clicks.ask(&response);
+            if is_asked || response.clicked() {
+                picked = Some((frame.id.clone(), is_asked, response.double_clicked()));
             }
         }
     }
     // Beside an open menu it only closes that, like any click on the board.
-    if let Some((frame, fit)) = picked.filter(|_| !egui::Popup::is_any_open(ui)) {
-        tab.select(Some(frame.clone()));
-        if fit {
-            tab.focus(frame);
-        }
+    let (frame, is_asked, fit) = picked.filter(|_| !egui::Popup::is_any_open(ui))?;
+    tab.select(Some(frame.clone()));
+    if is_asked {
+        return Some(vec![frame]);
     }
+    if fit {
+        tab.focus(frame);
+    }
+    None
 }
 
 /// Where the name of a frame is on the window, its icon included, cut at the frame's right edge.

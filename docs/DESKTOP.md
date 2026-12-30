@@ -160,8 +160,11 @@ title bar.
   finds its place taken has only its tint. Nothing is shown while the frame is behind the newest revision.
 - **A right click** selects the node under the pointer and opens a menu (`src/ui/canvas/menu.rs`): up to
   eight layers there from the topmost down, each of which a click selects, and Copy link, Copy ID,
-  Export PNG and Export SVG, which are the inspector's own actions. Where there is no node, it clears the
-  selection like any click, and opens nothing.
+  Export PNG and Export SVG, which are the inspector's own actions. On the name of a frame the menu has that
+  frame alone. Where there is no node, a right click clears the selection like any click, and opens nothing.
+  On macOS a click with Ctrl held is a right click, on the board and on names; what counts is whether Ctrl
+  was down when the button was pressed. Such a click never is the second one of a double click, and a drag
+  with Ctrl pans as every drag does. Elsewhere Ctrl changes nothing.
 - **A node that moved to another frame** can be in two for a moment, while the old one waits for a
   font or an image. Its numbers, outline, "Scene source" and the camera's aim then all come from the
   frame that the newest revision names, or from the old one until that is computed (`Tab::holder`).

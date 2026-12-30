@@ -101,7 +101,7 @@ AC 5 the hit test on 7,000 nodes is an ignored test, like the lookup of the larg
   hides or moves children shows in the computed boxes.
 - `hit_at` and `layers_at` are in `src/tab/pick.rs`. A click on a node that exists no more in a frame
   that is behind now takes the next one under it, not the root frame at once.
-- A right click on a frame's name opens no menu.
+- The menu also opens on the name of a frame, with that frame alone in it, and on macOS with Ctrl + click.
 
 ## Phase 2 — Inspector for developers (M)
 

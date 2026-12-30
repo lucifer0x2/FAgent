@@ -118,11 +118,21 @@ impl Window {
     }
 
     fn button(&mut self, button: PointerButton, pos: Pos2, pressed: bool) {
+        self.button_with(button, pos, pressed, Modifiers::NONE);
+    }
+
+    pub fn button_with(
+        &mut self,
+        button: PointerButton,
+        pos: Pos2,
+        pressed: bool,
+        modifiers: Modifiers,
+    ) {
         self.pass(vec![Event::PointerButton {
             pos,
             button,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers,
         }]);
     }
 
@@ -194,7 +204,7 @@ impl Window {
     }
 
     /// The middle of the name above `left`.
-    fn name(&self) -> Pos2 {
+    pub fn name(&self) -> Pos2 {
         self.at(0.0, 0.0) + vec2(34.0, -LABEL_GAP.1 - LABEL_HEIGHT / 2.0)
     }
 }

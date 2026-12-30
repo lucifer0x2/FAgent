@@ -1,6 +1,5 @@
 //! The menu of a right click on the board: the layers under the pointer, to select another one,
 //! and what the inspector does with the selected one.
-use super::on_canvas;
 use crate::{
     tab::Tab,
     ui::{
@@ -11,13 +10,14 @@ use crate::{
     },
 };
 use egui::{
-    pos2, vec2, Frame, Popup, PopupAnchor, PopupKind, Rect, Response, Sense, SetOpenCommand, Ui,
+    os::OperatingSystem, pos2, vec2, Event, Frame, Id, PointerButton, Popup, PopupAnchor,
+    PopupKind, Rect, Response, Sense, SetOpenCommand, Ui,
 };
 use std::sync::Arc;
 
 const WIDTH: f32 = 232.0;
 /// The most layers it lists.
-const MOST: usize = 8;
+pub(super) const MOST: usize = 8;
 /// The line between the layers and the actions, with the room around it.
 const DIVIDER: f32 = 13.0;
 
@@ -45,20 +45,64 @@ enum Choice {
     Export(ExportFormat),
 }
 
-/// `asked`: there was a right click on the `board`, which has just selected what is there.
+/// What the clicks of a pass ask for.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Clicks {
+    /// Ctrl was held when the primary button went down, on macOS, where that is a right click.
+    with_ctrl: bool,
+}
+
+impl Clicks {
+    /// To be called in every pass: a click ends in a later one than it began, and Ctrl may be let go
+    /// before the button is.
+    pub fn of(ui: &Ui) -> Self {
+        let slot = Id::unique("a press with Ctrl");
+        if ui.ctx().os() != OperatingSystem::Mac {
+            return Self { with_ctrl: false };
+        }
+        let mut held: bool = ui.data(|data| data.get_temp(slot)).unwrap_or_default();
+        let mut with_ctrl = false;
+        ui.input(|input| {
+            for event in &input.events {
+                match event {
+                    Event::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => held = modifiers.ctrl,
+                    Event::PointerButton {
+                        button: PointerButton::Primary,
+                        ..
+                    } => with_ctrl = held,
+                    _ => {}
+                }
+            }
+        });
+        ui.data_mut(|data| data.insert_temp(slot, held));
+        Self { with_ctrl }
+    }
+
+    /// Whether a click on `response` asks for the menu. The one with Ctrl is a plain click to egui.
+    pub fn ask(self, response: &Response) -> bool {
+        let is_primary = response.clicked_by(PointerButton::Primary);
+        response.secondary_clicked() || (self.with_ctrl && is_primary)
+    }
+}
+
+/// `asked`: the layers to list, after a click that asked for the menu and has selected what is there.
 pub(super) fn show(
     ui: &Ui,
     board: &Response,
-    canvas: Rect,
-    asked: bool,
+    asked: Option<Vec<String>>,
     index: usize,
     shell: &mut Shell<'_>,
     actions: &mut Vec<Action>,
 ) {
     let id = Popup::default_response_id(board);
-    if let Some(at) = board.interact_pointer_pos().filter(|_| asked) {
-        let (x, y) = on_canvas(canvas, at);
-        let layers: Arc<[String]> = shell.tabs[index].layers_at(x, y, MOST).into();
+    let is_asked = asked.is_some();
+    if let Some(layers) = asked {
+        let layers: Arc<[String]> = layers.into();
         ui.data_mut(|data| data.insert_temp(id, layers));
     }
     let tab = &shell.tabs[index];
@@ -67,12 +111,12 @@ pub(super) fn show(
         return;
     };
     let popup = Popup::from_response(board)
-        .open_memory(asked.then_some(SetOpenCommand::Bool(true)))
+        .open_memory(is_asked.then_some(SetOpenCommand::Bool(true)))
         .anchor(PopupAnchor::PointerFixed)
         .kind(PopupKind::Menu)
         .frame(Frame::NONE)
         .accessible_name("Layers and actions");
-    if !asked && !popup.is_open() {
+    if !is_asked && !popup.is_open() {
         return;
     }
     let layers: Option<Arc<[String]>> = ui.data(|data| data.get_temp(id));
