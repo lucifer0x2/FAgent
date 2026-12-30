@@ -17,6 +17,7 @@ use std::time::Duration;
 
 mod between;
 mod measure;
+mod menu;
 mod overlay;
 #[cfg(test)]
 mod pointer_tests;
@@ -77,16 +78,14 @@ pub(super) fn show(
     let response = ui.interact(rect, id, Sense::click_and_drag());
     scroll::mark(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(Role::Canvas, true, "Design board"));
-    controls::keys(ui, tab, &mut shell.state.tool, aim, now);
+    controls::keys(ui, id, tab, &mut shell.state.tool, aim, now);
     let hand = controls::is_hand(ui, shell.state.tool);
     navigate(ui, &response, rect, tab, hand);
     // A click beside an open menu only closes it.
     let picks = !hand && !egui::Popup::is_any_open(ui);
-    if picks {
-        pick(&response, rect, tab);
-    }
+    let asked = picks && pick(&response, rect, tab);
     tab.steer(now, aim);
-    let hovered = match picks {
+    let hovered = match picks && !asked {
         true => hovered(ui, &response, rect, tab, now),
         false => None,
     };
@@ -96,6 +95,7 @@ pub(super) fn show(
     frames(ui, rect, tab, hand);
     overlay::show(ui, rect, cards, tab, hovered.as_deref());
     states::notice(ui, free(cards), tab, index, actions);
+    menu::show(ui, &response, rect, asked, index, shell, actions);
 }
 
 fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: bool) {
@@ -133,11 +133,13 @@ fn on_canvas(canvas: Rect, at: Pos2) -> (f64, f64) {
     ((at.x - canvas.min.x).into(), (at.y - canvas.min.y).into())
 }
 
-/// A click selects what is under it; a double click also fits its frame.
-fn pick(response: &Response, canvas: Rect, tab: &mut Tab) {
-    let at = response.interact_pointer_pos();
-    let Some(at) = at.filter(|_| response.clicked()) else {
-        return;
+/// A click selects what is under it; a double click also fits its frame. True when it was
+/// the other button, which also asks for the menu.
+fn pick(response: &Response, canvas: Rect, tab: &mut Tab) -> bool {
+    let is_asked = response.secondary_clicked();
+    let is_clicked = is_asked || response.clicked();
+    let Some(at) = response.interact_pointer_pos().filter(|_| is_clicked) else {
+        return false;
     };
     let (x, y) = on_canvas(canvas, at);
     tab.select_at(x, y);
@@ -146,6 +148,7 @@ fn pick(response: &Response, canvas: Rect, tab: &mut Tab) {
             tab.focus(frame);
         }
     }
+    is_asked
 }
 
 /// How long the board has to stand still, in seconds, before it says what is under the pointer:

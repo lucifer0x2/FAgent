@@ -33,9 +33,13 @@ impl Window {
     }
 
     fn press(&mut self, at: Pos2, pressed: bool) {
+        self.press_with(PointerButton::Primary, at, pressed);
+    }
+
+    fn press_with(&mut self, button: PointerButton, at: Pos2, pressed: bool) {
         self.pass(vec![Event::PointerButton {
             pos: at,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         }]);
@@ -367,4 +371,45 @@ fn what_is_written_stays_between_the_cards() {
             }
         }
     }
+}
+
+#[test]
+fn the_menu_names_what_is_under_the_pointer_and_an_id_that_was_copied_is_told() {
+    let mut window = Window::open();
+    window.tab.inspector_hidden = true;
+    window.look_at("panel", 1.0);
+    let at = window.over("leaf", 0.5, 0.5);
+    window.point_at(at);
+    window.press_with(PointerButton::Secondary, at, true);
+    window.press_with(PointerButton::Secondary, at, false);
+    window.settle();
+    let menu = Rect::from_min_size(at, vec2(232.0, 300.0));
+    let written = |window: &Window| {
+        let texts = window.texts.iter().filter(|(text, rect)| {
+            let is_icon = text.starts_with(|c| ('\u{e000}'..='\u{f8ff}').contains(&c));
+            menu.contains_rect(*rect) && !is_icon
+        });
+        texts.cloned().collect::<Vec<_>>()
+    };
+    let texts = written(&window);
+    let names: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
+    let rows = ["leaf", "panel", "screen", "Copy link"];
+    assert_eq!(names[names.len() - 8..][..4], rows, "{names:?}");
+    assert_eq!(
+        names[names.len() - 3..],
+        ["Copy ID", "Export PNG", "Export SVG"]
+    );
+    assert!(window.outlined(theme::HOVER).is_empty(), "a menu is open");
+
+    let row = texts[texts.len() - 3].1.center();
+    window.point_at(row);
+    window.press(row, true);
+    window.press(row, false);
+    window.pass(Vec::new());
+    let is_told = |window: &Window| window.texts.iter().any(|(text, _)| text == "ID copied");
+    assert!(is_told(&window) && !written(&window).iter().any(|(text, _)| text == "Copy ID"));
+    for _ in 0..120 {
+        window.pass(Vec::new());
+    }
+    assert!(!is_told(&window));
 }

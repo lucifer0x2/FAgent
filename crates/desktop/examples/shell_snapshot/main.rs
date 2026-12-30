@@ -93,6 +93,7 @@ const SHOTS: &[&str] = &[
     "spacing-wrap",
     "spacing-turned",
     "spacing-low",
+    "board-menu",
     "memory",
     "memory-empty",
     "memory-question",

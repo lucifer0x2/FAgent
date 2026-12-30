@@ -1,15 +1,18 @@
 //! The top of the inspector: what the node is, its ID, its link and its image files.
-use super::{copy, just_copied, link, sheet::Sheet, LEFT, RIGHT};
+use super::{just_copied, link, sheet::Sheet, LEFT, RIGHT};
 use crate::{
     tab::Tab,
     ui::{
         icons::Icon,
         theme,
         widgets::{bold, hit, icon, label, regular, width},
-        Action, Export, ExportFormat, Pick, Shell,
+        Action, ExportFormat, Shell,
     },
 };
 use egui::{pos2, vec2, Align, Pos2, Rect, Role, Ui};
+
+/// Why nothing else can be exported.
+pub const EXPORT_RUNS: &str = "An export is running…";
 
 /// Returns the component to go to when its name was clicked.
 pub(super) fn show(
@@ -35,7 +38,7 @@ pub(super) fn show(
     let tip = cut.then_some(sheet.name.as_str());
     super::view::describe(ui, name, "name", &sheet.name, tip);
     let open = kind_line(ui, at(65.0, 89.0, 199.0, 18.0), sheet);
-    node_id(ui, card, id, actions);
+    node_id(ui, card, tab, id, actions);
 
     let copied = link::control(tab, id);
     let done = just_copied(ui, copied);
@@ -68,7 +71,7 @@ pub(super) fn show(
             text: format.name(),
             name,
             tip: name,
-            disabled: running.map(|_| "An export is running…"),
+            disabled: running.map(|_| EXPORT_RUNS),
             glyph: Icon::Download,
             size: 14.0,
             gap: 2.0,
@@ -77,13 +80,7 @@ pub(super) fn show(
             busy: running.is_some_and(|export| export.format == format),
         };
         if button.clicked(ui, at(x, 145.0, 64.0, 32.0)) {
-            actions.push(Action::Pick(Pick::Export(Export {
-                project: tab.project.clone(),
-                node: id.to_owned(),
-                revision: tab.document().map_or(0, |document| document.revision),
-                format,
-                file_name: link::file_name(&sheet.name, id, format),
-            })));
+            actions.extend(link::export(tab, id, format));
         }
     }
     open
@@ -118,7 +115,7 @@ fn kind_line(ui: &Ui, line: Rect, sheet: &Sheet) -> Option<String> {
 }
 
 /// The ID, cut in the middle: the start names the instance, the end the node inside it.
-fn node_id(ui: &Ui, card: Pos2, id: &str, actions: &mut Vec<Action>) {
+fn node_id(ui: &Ui, card: Pos2, tab: &Tab, id: &str, actions: &mut Vec<Action>) {
     let row = Rect::from_min_max(card + vec2(LEFT, 116.0), card + vec2(RIGHT, 135.0));
     let painter = ui.painter();
     label(
@@ -129,8 +126,7 @@ fn node_id(ui: &Ui, card: Pos2, id: &str, actions: &mut Vec<Action>) {
         &regular(theme::TEXT, theme::MUTED),
     );
     let style = bold(theme::TEXT, theme::INK);
-    let copied = ui.scope_id().with(("id", id));
-    let shown = if just_copied(ui, copied) {
+    let shown = if just_copied(ui, link::id_control(tab, id)) {
         "Copied".to_owned()
     } else {
         cut_middle(id, |text| width(painter, text, &style) <= 198.0)
@@ -146,7 +142,7 @@ fn node_id(ui: &Ui, card: Pos2, id: &str, actions: &mut Vec<Action>) {
         .on_hover_text(format!("{id}\nClick to copy"))
         .clicked()
     {
-        copy(ui, copied, id.to_owned(), actions);
+        link::copy_id(ui, tab, id, actions);
     }
 }
 

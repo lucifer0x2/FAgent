@@ -1,0 +1,157 @@
+//! The menu of a right click on the board: the layers under the pointer, to select another one,
+//! and what the inspector does with the selected one.
+use super::on_canvas;
+use crate::{
+    tab::Tab,
+    ui::{
+        icons::Icon,
+        inspector,
+        menu::{Row, PADDING, ROW},
+        widgets, Action, ExportFormat, Shell,
+    },
+};
+use egui::{
+    pos2, vec2, Frame, Popup, PopupAnchor, PopupKind, Rect, Response, Sense, SetOpenCommand, Ui,
+};
+use std::sync::Arc;
+
+const WIDTH: f32 = 232.0;
+/// The most layers it lists.
+const MOST: usize = 8;
+/// The line between the layers and the actions, with the room around it.
+const DIVIDER: f32 = 13.0;
+
+const ACTIONS: [(Choice, &str, Icon); 4] = [
+    (Choice::CopyLink, "Copy link", Icon::Link),
+    (Choice::CopyId, "Copy ID", Icon::ContentCopy),
+    (
+        Choice::Export(ExportFormat::Png),
+        "Export PNG",
+        Icon::Download,
+    ),
+    (
+        Choice::Export(ExportFormat::Svg),
+        "Export SVG",
+        Icon::Download,
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Choice {
+    /// By its place in the list.
+    Layer(usize),
+    CopyLink,
+    CopyId,
+    Export(ExportFormat),
+}
+
+/// `asked`: there was a right click on the `board`, which has just selected what is there.
+pub(super) fn show(
+    ui: &Ui,
+    board: &Response,
+    canvas: Rect,
+    asked: bool,
+    index: usize,
+    shell: &mut Shell<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let id = Popup::default_response_id(board);
+    if let Some(at) = board.interact_pointer_pos().filter(|_| asked) {
+        let (x, y) = on_canvas(canvas, at);
+        let layers: Arc<[String]> = shell.tabs[index].layers_at(x, y, MOST).into();
+        ui.data_mut(|data| data.insert_temp(id, layers));
+    }
+    let tab = &shell.tabs[index];
+    // There was none, or a revision without it came: a menu that is not shown closes.
+    let Some(node) = tab.selection().map(str::to_owned) else {
+        return;
+    };
+    let popup = Popup::from_response(board)
+        .open_memory(asked.then_some(SetOpenCommand::Bool(true)))
+        .anchor(PopupAnchor::PointerFixed)
+        .kind(PopupKind::Menu)
+        .frame(Frame::NONE)
+        .accessible_name("Layers and actions");
+    if !asked && !popup.is_open() {
+        return;
+    }
+    let layers: Option<Arc<[String]>> = ui.data(|data| data.get_temp(id));
+    let layers = layers.unwrap_or_default();
+    let is_exporting = shell.state.exporting.is_some();
+    let shown = popup.show(|ui| rows(ui, tab, &node, &layers, is_exporting));
+    match shown.and_then(|shown| shown.inner) {
+        Some(Choice::Layer(at)) => shell.tabs[index].select(Some(layers[at].clone())),
+        Some(Choice::CopyLink) => inspector::copy_link(ui, tab, &node, shell, actions),
+        Some(Choice::CopyId) => inspector::copy_id(ui, tab, &node, actions),
+        Some(Choice::Export(format)) => actions.extend(inspector::export(tab, &node, format)),
+        None => {}
+    }
+}
+
+fn rows(
+    ui: &mut Ui,
+    tab: &Tab,
+    selected: &str,
+    layers: &[String],
+    is_exporting: bool,
+) -> Option<Choice> {
+    let layers = layers.iter().enumerate().filter_map(|(at, id)| {
+        // One that is gone meanwhile has no name.
+        let name = inspector::name(tab.document()?, id)?;
+        let kind = tab.document()?.node(id)?.kind();
+        Some((at, id, name, Icon::of_kind(kind)))
+    });
+    let layers: Vec<_> = layers.collect();
+    let count = layers.len() + ACTIONS.len();
+    let height = 2.0 * PADDING + count as f32 * ROW + DIVIDER;
+    let (menu, _) = ui.allocate_exact_size(vec2(WIDTH, height), Sense::hover());
+    widgets::popover(ui.painter(), menu);
+    let mut chosen = None;
+    let mut top = menu.top() + PADDING;
+    let mut next = || {
+        let row = Rect::from_min_size(
+            pos2(menu.left() + PADDING, top),
+            vec2(WIDTH - 2.0 * PADDING, ROW),
+        );
+        top += ROW;
+        row
+    };
+    for (at, id, name, icon) in &layers {
+        let row = Row {
+            name,
+            index: *at,
+            icon: Some(*icon),
+            on: Some(id.as_str() == selected),
+            ..Row::default()
+        };
+        if row.show(ui, next()) {
+            chosen = Some(Choice::Layer(*at));
+        }
+    }
+    let line = pos2(menu.left(), next().top() + (DIVIDER / 2.0).floor());
+    widgets::line(ui.painter(), line, WIDTH);
+    for (at, (choice, name, icon)) in ACTIONS.into_iter().enumerate() {
+        let is_export = matches!(choice, Choice::Export(_));
+        let row = Row {
+            name,
+            index: MOST + at,
+            icon: Some(icon),
+            key: match choice {
+                Choice::CopyLink if cfg!(target_os = "macos") => "⌘C",
+                Choice::CopyLink => "Ctrl+C",
+                _ => "",
+            },
+            disabled: (is_export && is_exporting).then_some(inspector::EXPORT_RUNS),
+            ..Row::default()
+        };
+        let rect = next().translate(vec2(0.0, DIVIDER - ROW));
+        if row.show(ui, rect) {
+            chosen = Some(choice);
+        }
+    }
+    chosen
+}
+
+#[cfg(test)]
+#[path = "menu_tests.rs"]
+mod tests;

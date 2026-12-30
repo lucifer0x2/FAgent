@@ -1,11 +1,11 @@
 //! The address of a node, as the web viewer writes and reads it (`web/src/deepLink.ts`), and
-//! the name of its exported file.
+//! its exported file. The inspector's buttons and the board's menu do the same.
 use crate::{
     service::Status,
     settings::{Mode, Settings},
-    source::{parse_origin, ExportFormat},
+    source::parse_origin,
     tab::Tab,
-    ui::{Action, Shell},
+    ui::{Action, Export, ExportFormat, Pick, Shell},
 };
 use egui::{Event, Id, Popup, Ui};
 use reqwest::Url;
@@ -50,6 +50,28 @@ pub fn copy(ui: &Ui, tab: &Tab, node: &str, shell: &Shell<'_>, actions: &mut Vec
     super::copy(ui, control(tab, node), link, actions);
 }
 
+/// What says for a moment that the ID of `node` was copied.
+pub fn id_control(tab: &Tab, node: &str) -> Id {
+    Id::unique(("node-id", &tab.project, node))
+}
+
+pub fn copy_id(ui: &Ui, tab: &Tab, node: &str, actions: &mut Vec<Action>) {
+    super::copy(ui, id_control(tab, node), node.to_owned(), actions);
+}
+
+/// Asks where the image file of `node` is to be saved. `None` for a node that is gone.
+pub fn export(tab: &Tab, node: &str, format: ExportFormat) -> Option<Action> {
+    let document = tab.document()?;
+    let name = super::name(document, node)?;
+    Some(Action::Pick(Pick::Export(Export {
+        project: tab.project.clone(),
+        node: node.to_owned(),
+        revision: document.revision,
+        format,
+        file_name: file_name(&name, node, format),
+    })))
+}
+
 /// `page` and `frame` are left out when nothing is known about them.
 fn node_link(mut origin: Url, project: &str, page: &str, frame: &str, node: &str) -> String {
     origin.query_pairs_mut().extend_pairs(
@@ -66,7 +88,7 @@ fn node_link(mut origin: Url, project: &str, page: &str, frame: &str, node: &str
 }
 
 /// The node's name with what file systems reserve replaced, as the server names its files.
-pub fn file_name(name: &str, id: &str, format: ExportFormat) -> String {
+fn file_name(name: &str, id: &str, format: ExportFormat) -> String {
     let name = if name.trim().is_empty() { id } else { name };
     let mut stem = String::new();
     for c in name.chars() {

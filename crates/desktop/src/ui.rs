@@ -32,6 +32,7 @@ mod layout;
 mod library;
 mod list;
 mod memory;
+mod menu;
 mod notices;
 mod outlines;
 mod pages;

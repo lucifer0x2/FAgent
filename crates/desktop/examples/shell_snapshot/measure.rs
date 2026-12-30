@@ -138,6 +138,9 @@ const POINTED: &[Pointed] = &[
 
 const CENTER: [f64; 2] = [0.5, 0.5];
 
+/// The menu of a right click.
+const MENU: &str = "board-menu";
+
 /// Of the board that no card covers.
 const MIDDLE: [f64; 2] = [710.0, 420.0];
 
@@ -147,7 +150,7 @@ const TOP_BAR: f64 = 58.0;
 pub fn is_shot(name: &str) -> bool {
     let looks = LOOKS.iter().map(|look| look.0);
     let mut names = looks.chain(POINTED.iter().map(|look| look.0));
-    names.any(|own| own == name)
+    name == MENU || names.any(|own| own == name)
 }
 
 pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
@@ -198,6 +201,19 @@ pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
         window.events = vec![egui::Event::PointerMoved(at)];
         window.save(path(name));
         window.events = vec![egui::Event::PointerGone];
+    }
+    if wanted(MENU) {
+        let tab = &mut window.core.tabs[tab];
+        tab.select(None);
+        let [x, y, ..] = tab.shape("row-0/dot").expect("a drawn node").rect;
+        tab.camera = Camera {
+            zoom: 1.0,
+            x: 560.0 - x,
+            y: 300.0 - TOP_BAR - y,
+        };
+        window.settle();
+        window.click_with(egui::PointerButton::Secondary, 570.0, 312.0);
+        window.save(path(MENU));
     }
     window.core.quit();
 }

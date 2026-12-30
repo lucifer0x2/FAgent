@@ -1,11 +1,15 @@
 //! The pill under the board: select, hand, zoom with its menu, fit and full screen; and the
 //! keys that do the same.
 use super::{
-    canvas, icons::Icon, layout::Cards, theme, widgets, Action, Shell, Tool, WindowAction,
+    canvas,
+    icons::Icon,
+    layout::Cards,
+    menu::{Row, PADDING, ROW},
+    theme, widgets, Action, Shell, Tool, WindowAction,
 };
 use crate::{board::Area, lod::Preset, tab::Tab};
 use egui::{
-    pos2, vec2, Align, Key, Modifiers, Popup, PopupKind, Pos2, Rect, RectAlign, Response, Role,
+    pos2, vec2, Align, Id, Key, Modifiers, Popup, PopupKind, Pos2, Rect, RectAlign, Response, Role,
     Sense, Ui, WidgetInfo,
 };
 
@@ -13,8 +17,6 @@ use egui::{
 const ZOOMS: [f64; 3] = [0.5, 1.0, 2.0];
 
 const MENU_WIDTH: f32 = 196.0;
-const MENU_PADDING: f32 = 6.0;
-const MENU_ROW: f32 = 32.0;
 /// The line between the zooms and the detail, with the title under it.
 const MENU_TITLE: f32 = 40.0;
 
@@ -160,10 +162,10 @@ fn zoom_menu(
     widgets::label(ui.painter(), rect, Align::Center, &shown, &style);
     popup.show(|ui| {
         let rows = (1 + ZOOMS.len() + Preset::ALL.len()) as f32;
-        let height = 2.0 * MENU_PADDING + rows * MENU_ROW + MENU_TITLE;
+        let height = 2.0 * PADDING + rows * ROW + MENU_TITLE;
         let (menu, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, height), Sense::hover());
         widgets::card(ui.painter(), menu);
-        let mut at = menu.min + vec2(MENU_PADDING, MENU_PADDING);
+        let mut at = menu.min + vec2(PADDING, PADDING);
         if menu_row(ui, &mut at, "Zoom to fit", "0", None) {
             tab.fit();
         }
@@ -189,32 +191,16 @@ fn zoom_menu(
 
 /// One row at `at`, which moves on to the next. `on` is for a choice among rows. True when it
 /// was chosen.
-fn menu_row(ui: &Ui, at: &mut Pos2, name: &str, key: &str, on: Option<bool>) -> bool {
-    let rect = Rect::from_min_size(*at, vec2(MENU_WIDTH - 2.0 * MENU_PADDING, MENU_ROW));
-    at.y += MENU_ROW;
-    let response = widgets::hit(ui, rect, name, Role::Button, name);
-    if let Some(on) = on {
-        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
-    }
-    let painter = ui.painter();
-    let on = on == Some(true);
-    if on {
-        painter.rect_filled(rect, 8.0, theme::ACCENT_SOFT);
-        let dot = pos2(rect.right() - 13.0, rect.center().y);
-        painter.circle_filled(dot, 3.0, theme::ACCENT);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 8.0, theme::TAB);
-    }
-    let style = if on {
-        widgets::bold(theme::TEXT, theme::ACCENT)
-    } else {
-        widgets::regular(theme::TEXT, theme::INK)
+fn menu_row(ui: &mut Ui, at: &mut Pos2, name: &str, key: &str, on: Option<bool>) -> bool {
+    let rect = Rect::from_min_size(*at, vec2(MENU_WIDTH - 2.0 * PADDING, ROW));
+    at.y += ROW;
+    let row = Row {
+        name,
+        key,
+        on,
+        ..Row::default()
     };
-    let text = rect.shrink2(vec2(10.0, 0.0));
-    widgets::label(painter, text, Align::Min, name, &style);
-    let hint = widgets::regular(theme::SMALL, theme::FAINT);
-    widgets::label(painter, text, Align::Max, key, &hint);
-    response.clicked()
+    row.show(ui, rect)
 }
 
 /// The hand tool is chosen, or lent by the space bar.
@@ -226,7 +212,7 @@ pub(super) fn is_hand(ui: &Ui, tool: Tool) -> bool {
 
 /// The board's keys, while no text field and no menu has them. The zoom keys also work with
 /// Cmd/Ctrl.
-pub(super) fn keys(ui: &Ui, tab: &mut Tab, tool: &mut Tool, aim: Area, now: f64) {
+pub(super) fn keys(ui: &Ui, board: Id, tab: &mut Tab, tool: &mut Tool, aim: Area, now: f64) {
     if ui.text_edit_focused() || Popup::is_any_open(ui) {
         return;
     }
@@ -253,6 +239,17 @@ pub(super) fn keys(ui: &Ui, tab: &mut Tab, tool: &mut Tool, aim: Area, now: f64)
     }
     if plain(Key::Escape) {
         tab.select(None);
+    }
+    // A control that has the focus takes them as its click.
+    let focused = ui.memory(|memory| memory.focused());
+    if focused.is_some_and(|focused| focused != board) {
+        return;
+    }
+    // First the one with more to it: without Shift is with it as well.
+    if pressed(Modifiers::SHIFT, Key::Enter) {
+        tab.select_parent();
+    } else if plain(Key::Enter) {
+        tab.select_child();
     }
 }
 
