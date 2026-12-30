@@ -15,24 +15,37 @@ pub struct Stack {
     shape: Shape,
 }
 
-/// The last answer, with the board and the node that it is for.
+/// All that an answer depends on.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    node: String,
+    content: u64,
+    /// That of the frame that holds the node: one that did not change comes to a new revision without
+    /// a change of the board's content.
+    revision: Option<u64>,
+}
+
+/// The last answer.
 #[derive(Default)]
-pub(super) struct Stacked(Option<(u64, String, Option<Arc<Stack>>)>);
+pub(super) struct Stacked(Option<(Asked, Option<Arc<Stack>>)>);
 
 impl Tab {
     /// `None` when the selected node is no row or column, or its frame does not show the newest
     /// revision yet. Its rule is looked up once for each revision.
     pub fn selected_stack(&mut self) -> Option<Arc<Stack>> {
         let selected = self.selection.as_deref()?;
-        if let Some((content, node, stack)) = &self.stacked.0 {
-            if *content == self.content && node == selected {
-                return stack.clone();
-            }
+        let frame = self.holder(selected).and_then(|id| self.model.frame(id));
+        let asked = Asked {
+            node: selected.to_owned(),
+            content: self.content,
+            revision: frame.map(|frame| frame.revision),
+        };
+        if let Some((_, stack)) = self.stacked.0.as_ref().filter(|(last, _)| *last == asked) {
+            return stack.clone();
         }
-        let selected = selected.to_owned();
-        let stack = self.guard(|tab| tab.stack(&selected)).flatten();
+        let stack = self.guard(|tab| tab.stack(&asked.node)).flatten();
         let stack = stack.map(Arc::new);
-        self.stacked.0 = Some((self.content, selected, stack.clone()));
+        self.stacked.0 = Some((asked, stack.clone()));
         stack
     }
 

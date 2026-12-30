@@ -84,7 +84,11 @@ fn nodes() -> Value {
 }
 
 fn document(revision: u64) -> Arc<Document> {
-    let json = fixture::snapshot("p", "P", revision, nodes());
+    document_of(revision, nodes())
+}
+
+fn document_of(revision: u64, nodes: Value) -> Arc<Document> {
+    let json = fixture::snapshot("p", "P", revision, nodes);
     let mut json: Value = serde_json::from_str(&json).unwrap();
     json["tokens"] = json!([{"id":"room","name":"Room","type":"dimension",
         "value":{"default":16,"themes":{"dense":6}}}]);
@@ -149,6 +153,57 @@ fn it_is_looked_up_once_and_again_for_the_next_revision() {
     let next = tab.selected_stack().unwrap();
     assert!(!Arc::ptr_eq(&before, &next));
     assert_eq!((before, tab.computes), (next, computes));
+}
+
+/// While an agent works on another page every frame here is taken over as it is, one after the other.
+#[test]
+fn it_is_back_once_its_unchanged_frame_is_at_the_new_revision() {
+    let nodes = |width: u32| {
+        let mut nodes = nodes();
+        let look = json!({"width":width,"height":50});
+        nodes.as_array_mut().unwrap().extend([
+            // It comes before `screen`.
+            node(
+                "another",
+                Some("home"),
+                "frame",
+                json!({"width":90,"height":90}),
+            ),
+            node("away", Some("parts"), "frame", look),
+        ]);
+        nodes
+    };
+    let mut tab = Tab::new("p".into(), "P".into());
+    tab.receive(document_of(1, nodes(10)));
+    fixture::load(&mut tab);
+    let before = select(&mut tab, "narrow").unwrap();
+    let [x, y, ..] = tab.shape("narrow-first").unwrap().rect;
+    let (x, y) = tab.camera.canvas(x + 1.0, y + 1.0);
+    let under = tab.hit_at(x, y);
+    assert!(under.is_some());
+
+    tab.receive(document_of(2, nodes(20)));
+    fixture::step(&mut tab);
+    let revision = |tab: &Tab, frame: &str| tab.model.frame(frame).unwrap().revision;
+    assert_eq!(
+        (revision(&tab, "another"), revision(&tab, "screen")),
+        (2, 1)
+    );
+    assert_eq!(tab.selected_stack(), None, "its frame is behind");
+    let (content, computes) = (tab.content, tab.computes);
+    while tab.has_work() {
+        // What is under the pointer is the same in every step, looked up again or not.
+        assert_eq!(tab.hit_at(x, y).as_ref(), tab.layers_at(x, y, 8).first());
+        fixture::step(&mut tab);
+    }
+    assert_eq!((revision(&tab, "screen"), tab.remaining()), (2, 0));
+    assert_eq!(
+        (tab.content, tab.computes),
+        (content, computes),
+        "nothing new is drawn"
+    );
+    assert_eq!(tab.selected_stack(), Some(before));
+    assert_eq!(tab.hit_at(x, y), under);
 }
 
 #[test]
