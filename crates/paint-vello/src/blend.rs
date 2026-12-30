@@ -137,7 +137,8 @@ impl Blends {
         let mut seen = vec![false; nodes.len()];
         while let Some((i, done)) = stack.pop() {
             let n = &nodes[i];
-            if !lod::paints(n) {
+            // One with `opacity` 0 is still there for the patterns that repeat it.
+            if n.hidden {
                 continue;
             }
             if !done && !seen[i] {

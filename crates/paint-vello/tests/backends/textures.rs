@@ -354,6 +354,116 @@ fn a_pattern_is_the_node_repeated() {
     }
 }
 
+/// Where its node is, how it is turned there and whether it is seen are nothing to a pattern.
+#[test]
+fn a_pattern_is_the_same_wherever_its_node_is() {
+    let tile = [300.0, 40.0, 100.0, 20.0];
+    let child = |bounds: [f64; 4], look: Value| {
+        let mut child = boxed(
+            "child",
+            [300.0 + bounds[0], 40.0, bounds[2], bounds[3]],
+            look,
+        );
+        child["parentId"] = json!("tile");
+        child
+    };
+    let half = [40.0, 0.0, 60.0, 20.0];
+    let fade = json!({"type":"linear","angle":90,"stops":[[0,"#000000"],[1,"#00000033"]]});
+    let over = json!({"type":"linear","angle":0,"stops":[[0,"#0088ff"],[1,"#ff008880"]],
+        "blendMode":"multiply"});
+    let bar = json!({"fill":"#ffffff40","effects":[{"type":"backdrop-blur","radius":3}]});
+    let looks = [
+        ("mask", json!({"mask":fade}), json!({"fill":"#0088ff"})),
+        (
+            "mode",
+            json!({"blendMode":"multiply"}),
+            json!({"fill":"#0088ff","radius":8}),
+        ),
+        (
+            "child",
+            json!({}),
+            json!({"fill":"#0088ff","blendMode":"multiply"}),
+        ),
+        (
+            "clip",
+            json!({"clip":true,"radius":6}),
+            json!({"fill":"#0088ff","blendMode":"difference"}),
+        ),
+        (
+            "turned",
+            json!({}),
+            json!({"fill":"#0088ff","blendMode":"multiply","rotate":20}),
+        ),
+        (
+            "fills",
+            json!({"extraFills":[over]}),
+            json!({"fill":"#0088ff80"}),
+        ),
+        (
+            "shadow",
+            json!({}),
+            json!({"fill":"#0088ff80","shadow":[{"x":-6,"y":0,"blur":4,"spread":0,
+            "color":"#0a0a0a80","inset":false,"blendMode":"multiply"}]}),
+        ),
+        ("bar", json!({"radius":5}), bar),
+        (
+            "masks",
+            json!({}),
+            json!({"fill":"#ffffff80","isMask":"alpha"}),
+        ),
+        (
+            "blur",
+            json!({"effects":[{"type":"blur","radius":3}]}),
+            json!({"fill":"#0088ff"}),
+        ),
+    ];
+    let copies = json!({"type":"linear","count":3,"offset":[30,0]});
+    let places = [
+        vec![
+            json!({}),
+            json!({"opacity":0}),
+            json!({"rotate":90}),
+            json!({"rotate":35,"flip":"x","opacity":0}),
+        ],
+        vec![
+            json!({"repeat":copies}),
+            json!({"repeat":copies,"rotate":90,"opacity":0}),
+        ],
+    ];
+    let mut wrong = Vec::new();
+    for (name, own, inner) in looks {
+        let draw = |place: &Value| {
+            let mut source = boxed("tile", tile, json!({"fill":"#ffcc00"}));
+            source["kind"] = json!("frame");
+            for look in [&own, place] {
+                let look = look.as_object().unwrap().clone();
+                source.as_object_mut().unwrap().extend(look);
+            }
+            let mut nodes = vec![frame(220.0, 140.0, json!({"fill":"#ffffff"})), source];
+            nodes.push(child(half, inner.clone()));
+            if name == "masks" {
+                let mut seen = child([20.0, 0.0, 70.0, 20.0], json!({"fill":"#d94f8a"}));
+                seen["id"] = json!("seen");
+                nodes.push(seen);
+            }
+            let paint = json!({"type":"pattern","nodeId":"tile","gap":4});
+            nodes.push(filled("a", [10.0, 10.0, 200.0, 120.0], paint));
+            shown(nodes, Affine::IDENTITY)
+        };
+        for (first, place) in
+            (places.iter()).flat_map(|p| p[1..].iter().map(|place| (&p[0], place)))
+        {
+            let expected = cpu(&draw(first), (220, 140));
+            let found = both(&format!("tile-{name}"), &draw(place), (220, 140), PARITY);
+            let apart = found.apart(&expected);
+            if apart.most > 2 {
+                wrong.push(format!("{name}, {place}: {apart:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// In a blurred layer, and behind a bar that blurs what is behind it, a pattern is what the nodes it
 /// repeats would be there.
 #[test]

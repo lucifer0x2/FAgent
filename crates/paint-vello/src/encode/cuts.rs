@@ -9,7 +9,7 @@ use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::shadow::cast;
 use crate::vector::Vector;
-use crate::{geometry, image, shadow, stroke, text};
+use crate::{geometry, image, mask, shadow, stroke, text};
 use fagent_layout::SceneNode;
 use vello_common::kurbo::Rect;
 
@@ -300,8 +300,11 @@ impl Encoder<'_> {
         }
     }
 
-    /// Everything node `i` and what is in it may paint.
+    /// Everything node `i` and what is in it may paint. What a pattern repeats is upright.
     pub(super) fn extent(&self, i: usize) -> Rect {
+        if self.tile == Some(i) {
+            return mask::cut(&self.nodes[i], self.prepared.painted(i));
+        }
         self.labels
             .as_ref()
             .map_or(self.prepared.extents[i], |labels| labels.extents[i])
