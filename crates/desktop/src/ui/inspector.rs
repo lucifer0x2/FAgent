@@ -55,8 +55,11 @@ pub(super) fn show(
     });
     let hidden = &mut shell.tabs[index].inspector_hidden;
     let Some(card) = cards.inspector else {
-        let mut copied = copied.into_iter().flatten();
-        let copied = copied.find(|(control, _)| just_copied(ui, *control));
+        let copied = copied.into_iter().flatten();
+        let copied = copied.filter(|(control, _)| just_copied(ui, *control));
+        // There is room for one note: that of the last.
+        let copied =
+            copied.max_by(|(a, _), (b, _)| copied_at(ui, *a).total_cmp(&copied_at(ui, *b)));
         let copied = copied.map(|(_, note)| note);
         return put_away(ui, cards.free.right_top(), hidden, copied);
     };
@@ -264,9 +267,14 @@ fn copy(ui: &Ui, control: Id, text: String, actions: &mut Vec<Action>) {
     ui.data_mut(|data| data.insert_temp(control.with("copied"), now));
 }
 
-fn just_copied(ui: &Ui, control: Id) -> bool {
+/// Long ago for a control that never did.
+fn copied_at(ui: &Ui, control: Id) -> f64 {
     let at: Option<f64> = ui.data(|data| data.get_temp(control.with("copied")));
-    let left = at.map_or(0.0, |at| at + COPIED - ui.input(|input| input.time));
+    at.unwrap_or(f64::NEG_INFINITY)
+}
+
+fn just_copied(ui: &Ui, control: Id) -> bool {
+    let left = copied_at(ui, control) + COPIED - ui.input(|input| input.time);
     if left > 0.0 {
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(left));

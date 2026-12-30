@@ -450,3 +450,38 @@ fn without_dev_mode_there_are_the_outlines_alone() {
     assert_eq!(window.sorted(), expected);
     assert_eq!((outlines(&window), window.tints()), ([1, 0], 5));
 }
+
+#[test]
+fn the_note_beside_a_card_that_is_put_away_tells_what_was_copied_last() {
+    let mut window = Window::open();
+    window.tab.inspector_hidden = true;
+    window.look_at("panel", 1.0);
+    let at = window.over("leaf", 0.5, 0.5);
+    window.point_at(at);
+    window.press(at, true);
+    window.press(at, false);
+    let notes = |window: &Window| {
+        let texts = window.texts.iter().map(|(text, _)| text.clone());
+        texts
+            .filter(|text| text.ends_with(" copied"))
+            .collect::<Vec<_>>()
+    };
+    // All of it within the time for which one is shown.
+    window.pass(vec![Event::Copy]);
+    window.pass(Vec::new());
+    assert_eq!(notes(&window), ["Link copied"]);
+    window.press_with(PointerButton::Secondary, at, true);
+    window.press_with(PointerButton::Secondary, at, false);
+    window.pass(Vec::new());
+    window.pass(Vec::new());
+    let row = window.texts.iter().find(|(text, _)| text == "Copy ID");
+    let row = row.expect("the menu").1.center();
+    window.pass(vec![Event::PointerMoved(row)]);
+    window.press(row, true);
+    window.press(row, false);
+    window.pass(Vec::new());
+    assert_eq!(notes(&window), ["ID copied"]);
+    window.pass(vec![Event::Copy]);
+    window.pass(Vec::new());
+    assert_eq!(notes(&window), ["Link copied"]);
+}
