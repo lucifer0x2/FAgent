@@ -179,7 +179,7 @@ stdio bridge `fagent mcp`, project-scoped installs.
   PostgreSQL.
 - The window ends at a commit without these rows: older than that change, larger than 16 MiB, or
   restored from a bundle.
-- **PostgreSQL does not store when a commit was made; SQLite does (`created_at`).** Nobody can tell
+- **PostgreSQL did not store when a commit was made before 4a; SQLite does (`created_at`).** Nobody can tell
   afterwards. Commits do not say who made them either.
 - Agents commit in small steps, often dozens in a few minutes. A plain list of revisions helps nobody.
 - Past revisions are readable through MCP only. HTTP and `LocalViewer` serve the latest one.
@@ -205,6 +205,14 @@ database adds the column.
 
 AC: a database made by the previous binary gains the column with NULL for old commits and a time for
 new ones; two servers of both versions can share it; bundle round trips are unchanged.
+
+**Result (2026-12-30).** Built as above, with two differences. The default is `clock_timestamp()`, not
+`now()`: `now()` is when the transaction began, so one that waited for the project row could carry an earlier
+time than the revision before it. And a start alters a table only when a column is missing: `ALTER TABLE …
+IF NOT EXISTS` waits for every open transaction even with nothing to do, and did so at each start. Checked with
+the server of the version before and the new one on one database, both writing and both restarted. Bundles
+hold SQLite databases only, so they do not have the column. For 4b: list by revision, not by time, since the
+clock of a server can be set back, and times are NULL up to the first commit after the upgrade.
 
 ### 4b. History of one frame (M)
 
