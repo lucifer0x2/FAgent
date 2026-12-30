@@ -20,13 +20,15 @@ pub enum Asked {
 /// The shell around one tab, in the design's window, without a GPU.
 pub struct Window {
     context: egui::Context,
-    tabs: Vec<Tab>,
+    pub tabs: Vec<Tab>,
     pub state: UiState,
     actions: Vec<Action>,
     time: f64,
     /// A text field over the shell has the keyboard.
     pub typing: bool,
     pub size: egui::Vec2,
+    /// The tab in front.
+    pub front: usize,
     /// What a screen reader gets, once it is asked for.
     pub tree: Option<egui::accesskit::TreeUpdate>,
     latch: crate::scroll::Latch,
@@ -58,6 +60,7 @@ impl Window {
             time: 0.0,
             typing: false,
             size: vec2(1440.0, 900.0),
+            front: 0,
             tree: None,
             latch: Default::default(),
         };
@@ -78,7 +81,7 @@ impl Window {
         let mut output = self.context.run_ui(input, |ui| {
             let shell = Shell {
                 tabs: &mut self.tabs,
-                active: Some(0),
+                active: Some(self.front),
                 projects: None,
                 status: &Status::default(),
                 running: true,

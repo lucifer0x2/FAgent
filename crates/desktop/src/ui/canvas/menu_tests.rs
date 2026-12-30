@@ -261,3 +261,85 @@ fn the_name_of_a_frame_has_the_menu_of_the_frame_alone() {
         assert_eq!(window.tab().selection(), None);
     }
 }
+
+#[test]
+fn the_menu_is_there_when_the_pointer_leaves_the_window_with_the_click() {
+    for (button, keys) in [(RIGHT, NONE), (PointerButton::Primary, CTRL)] {
+        let mut window = Window::on(OperatingSystem::Mac);
+        let at = window.at(200.0, 300.0);
+        window.pass(vec![Event::PointerMoved(at)]);
+        window.button_with(button, at, true, keys);
+        let up = Event::PointerButton {
+            pos: at,
+            button,
+            pressed: false,
+            modifiers: keys,
+        };
+        // One pass has both.
+        window.pass(vec![up, Event::PointerGone]);
+        window.settle();
+        assert!(window.is_open(), "{button:?}");
+        // It is where the click was, and it is drawn: its rows can be chosen.
+        window.click(window.row(at, 2, 1));
+        assert_eq!(window.tab().selection(), Some("left"), "{button:?}");
+        assert!(!window.is_open(), "{button:?}");
+    }
+}
+
+/// What egui keeps open without a menu on the screen would take every click and key of the board.
+#[test]
+fn a_menu_does_not_outlast_the_board_it_is_on() {
+    use crate::tab::fixture::{self, node};
+    use serde_json::json;
+    let other = || {
+        let mut tab = fixture::named(
+            "other",
+            "Other",
+            json!([
+                node("home", None, "page", json!({})),
+                node(
+                    "alone",
+                    Some("home"),
+                    "frame",
+                    json!({"width":400,"height":600})
+                ),
+                node("next", None, "page", json!({})),
+            ]),
+        );
+        fixture::load(&mut tab);
+        tab.select(Some("alone".into()));
+        tab
+    };
+    // Another tab comes to the front, with a selection of its own, then the first one again.
+    let mut window = Window::open();
+    window.tabs.push(other());
+    window.ask(200.0, 300.0);
+    assert!(window.is_open());
+    window.front = 1;
+    window.settle();
+    assert!(!window.is_open());
+    window.key(Key::Escape, NONE);
+    assert_eq!(window.tabs[1].selection(), None, "the keys are the board's");
+    window.front = 0;
+    window.settle();
+    assert!(!window.is_open());
+    window.click(window.at(50.0, 100.0));
+    assert_eq!(window.tab().selection(), Some("left"));
+
+    // Another page, and a project that is let go of.
+    for change in [
+        (|tab: &mut Tab| tab.show_page("next")) as fn(&mut Tab),
+        Tab::fail,
+    ] {
+        let mut window = Window::open();
+        window.tabs = vec![other()];
+        window.settle();
+        let place = window.at(200.0, 300.0);
+        window.click_with(RIGHT, place);
+        window.settle();
+        assert!(window.is_open());
+        change(window.tab_mut());
+        window.settle();
+        assert!(!window.is_open());
+    }
+}

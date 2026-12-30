@@ -11,7 +11,7 @@ use crate::{
 };
 use egui::{
     os::OperatingSystem, pos2, vec2, Event, Frame, Id, PointerButton, Popup, PopupAnchor,
-    PopupKind, Rect, Response, Sense, SetOpenCommand, Ui,
+    PopupKind, Pos2, Rect, Response, Sense, SetOpenCommand, Ui,
 };
 use std::sync::Arc;
 
@@ -90,41 +90,48 @@ impl Clicks {
     }
 }
 
-/// `asked`: the layers to list, after a click that asked for the menu and has selected what is there.
+/// A click that asked for the menu, and has selected what is there.
+pub(super) struct Asked {
+    /// Where it was. The pointer itself may have left the window in the same pass.
+    pub at: Pos2,
+    /// To be listed.
+    pub layers: Vec<String>,
+}
+
 pub(super) fn show(
     ui: &Ui,
     board: &Response,
-    asked: Option<Vec<String>>,
+    asked: Option<Asked>,
     index: usize,
     shell: &mut Shell<'_>,
     actions: &mut Vec<Action>,
 ) {
     let id = Popup::default_response_id(board);
     let is_asked = asked.is_some();
-    if let Some(layers) = asked {
-        let layers: Arc<[String]> = layers.into();
-        ui.data_mut(|data| data.insert_temp(id, layers));
+    if let Some(asked) = asked {
+        ui.data_mut(|data| data.insert_temp(id, Arc::new(asked)));
     }
     let tab = &shell.tabs[index];
     // There was none, or a revision without it came: a menu that is not shown closes.
     let Some(node) = tab.selection().map(str::to_owned) else {
         return;
     };
+    if !is_asked && !Popup::is_id_open(ui.ctx(), id) {
+        return;
+    }
+    let Some(asked) = ui.data(|data| data.get_temp::<Arc<Asked>>(id)) else {
+        return;
+    };
     let popup = Popup::from_response(board)
         .open_memory(is_asked.then_some(SetOpenCommand::Bool(true)))
-        .anchor(PopupAnchor::PointerFixed)
+        .anchor(PopupAnchor::Position(asked.at))
         .kind(PopupKind::Menu)
         .frame(Frame::NONE)
         .accessible_name("Layers and actions");
-    if !is_asked && !popup.is_open() {
-        return;
-    }
-    let layers: Option<Arc<[String]>> = ui.data(|data| data.get_temp(id));
-    let layers = layers.unwrap_or_default();
     let is_exporting = shell.state.exporting.is_some();
-    let shown = popup.show(|ui| rows(ui, tab, &node, &layers, is_exporting));
+    let shown = popup.show(|ui| rows(ui, tab, &node, &asked.layers, is_exporting));
     match shown.and_then(|shown| shown.inner) {
-        Some(Choice::Layer(at)) => shell.tabs[index].select(Some(layers[at].clone())),
+        Some(Choice::Layer(at)) => shell.tabs[index].select(Some(asked.layers[at].clone())),
         Some(Choice::CopyLink) => inspector::copy_link(ui, tab, &node, shell, actions),
         Some(Choice::CopyId) => inspector::copy_id(ui, tab, &node, actions),
         Some(Choice::Export(format)) => actions.extend(inspector::export(tab, &node, format)),
