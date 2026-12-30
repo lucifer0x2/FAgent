@@ -5,7 +5,7 @@ import {
   computeOffsets,
   type Rest,
 } from "../src/preview/keyframes.ts";
-import { tokenTable } from "../src/preview/tokens.ts";
+import { resolveColor, tokenTable } from "../src/preview/tokens.ts";
 import type { AnimationDef } from "../src/preview/types.ts";
 
 const shape: Rest = { opacity: 0.9, fill: "#111111", text: false };
@@ -151,6 +151,19 @@ test("tokens and fill styles resolve at the default theme", () => {
   assert.equal(animation!.timing.duration, 640);
   assert.equal(animation!.motion[1].translate, "0px -12px");
   assert.equal(animation!.paint[1].backgroundColor, "#2266cc");
+});
+
+test("a style that is a solid paint is its color with its opacity", () => {
+  const tokens = [{ id: "ink", type: "color", value: "#26c8" }, { id: "half", type: "number", value: 0.5 }];
+  const color = (value: unknown) =>
+    resolveColor(tokenTable(tokens, [{ id: "a", kind: "fill", value }]), { styleId: "a" });
+  const solid = (more: object) => ({ type: "solid", color: "#2266cc", ...more });
+  assert.deepEqual(color(solid({})), { value: "#2266cc" });
+  assert.deepEqual(color(solid({ opacity: 0.5 })), { value: "#2266cc80" });
+  // 136 of 255, and half of that.
+  assert.deepEqual(color(solid({ color: { tokenId: "ink" }, opacity: { tokenId: "half" } })), { value: "#2266cc44" });
+  assert.ok("warning" in color(solid({ color: { styleId: "a" } })), "in a damaged project");
+  assert.ok("warning" in color({ type: "linear", stops: [] }));
 });
 
 test("an unresolved reference skips that property with a warning", () => {

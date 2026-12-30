@@ -3,6 +3,9 @@
 //! Vello's analytic blurred rounded rect (one circular radius) and a Gaussian
 //! blur filter layer over the exact shape (any per-corner radii). A direct draw
 //! ([`crate::direct`]) also computes, with the filter's falloff, what the filter would blur.
+//! Shadows of glyphs and paths are in [`cast`].
+pub(crate) mod cast;
+mod rows;
 mod wide;
 
 use crate::color;
@@ -12,9 +15,10 @@ use crate::painter::Painter;
 use crate::prepared::Cached;
 use crate::stroke;
 use fagent_layout::{SceneNode, Shadow};
+pub(crate) use rows::Filled;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Vec2};
-use vello_common::peniko::Fill;
+use vello_common::peniko::{Compose, Fill};
 
 /// Paints `n`'s outer or `inset` shadows; returns the number of layers pushed.
 pub(crate) fn paint<P: Painter>(
@@ -32,9 +36,12 @@ pub(crate) fn paint<P: Painter>(
     let radius = geometry::corners(n);
     let edges = stroke::inside_edges(n);
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
-    let shadows = n.shadow.iter().zip(cached.shadows).rev();
+    let shadows = n.shadow.iter().zip(cached.shadows).enumerate().rev();
     let mut layers = 0;
-    for (s, c) in shadows.filter(|(s, _)| s.inset == inset) {
+    for (k, (s, c)) in shadows.filter(|(_, (s, _))| s.inset == inset) {
+        if how.only.is_some_and(|only| only != k) {
+            continue;
+        }
         let Some(c) = color::solid_color(*c, alpha) else {
             continue;
         };
@@ -42,7 +49,9 @@ pub(crate) fn paint<P: Painter>(
         layers += if inset {
             inner(p, s, padding, padding_r, how)
         } else {
-            outer(p, n, cached, s, bounds, radius, how)
+            // What is behind a bar or a pane is painted over what its shadow has there.
+            let cut = !s.show_behind || n.backdrop().is_some();
+            outer(p, (cached, cut), s, bounds, radius, how)
         };
     }
     layers
@@ -62,6 +71,8 @@ pub(crate) struct How {
     pub within: Option<Rect>,
     /// From scene px to device px.
     pub camera: Affine,
+    /// One of the shadows of the node, by its place in the list.
+    pub only: Option<usize>,
 }
 
 impl How {
@@ -83,7 +94,7 @@ impl How {
     }
 
     /// Paints the blur of `source` with corners `r`, `sigma` being what Vello wants, over `area`,
-    /// which lies in `reach`.
+    /// which lies in `reach`. Returns the number of layers pushed.
     fn paint_blur<P: Painter>(
         self,
         p: &mut P,
@@ -92,21 +103,36 @@ impl How {
         (source, r): (Rect, Corners),
         sigma: f64,
         invert: bool,
-    ) {
+    ) -> usize {
         if is_even(r) {
             let radius = geometry::single_radius(r);
             p.fill_blurred_rounded_rect_in(area, &source, radius, sigma as f32, invert);
-            return;
+            return 0;
         }
-        for part in wide::quarters(source, r, reach, self.camera) {
-            if part.area.width() <= 0.0 || part.area.height() <= 0.0 {
-                continue;
-            }
+        let parts = wide::quarters(source, r, reach, self.camera);
+        let shown = |part: &&wide::Quarter| part.area.width() > 0.0 && part.area.height() > 0.0;
+        let parts = parts.iter().filter(shown);
+        let fill = |p: &mut P, part: &wide::Quarter| {
             p.push_clip_path(&part.area.to_path(0.1));
             let radius = part.radius as f32;
             p.fill_blurred_rounded_rect_in(area, &part.source, radius, sigma as f32, invert);
             p.pop_clip();
+        };
+        if !wide::is_askew(self.camera) {
+            parts.for_each(|part| fill(p, part));
+            return 0;
         }
+        // The seams run through pixels, of which each side has a part: together they are all of it.
+        let mut layers = 1;
+        p.push_opacity_layer(1.0);
+        for part in parts {
+            p.push_blend_layer(Compose::Plus.into(), 1.0);
+            fill(p, part);
+            p.pop_layer();
+            layers += 1;
+        }
+        p.pop_layer();
+        layers
     }
 }
 
@@ -179,14 +205,13 @@ pub(crate) fn std_dev(s: &Shadow) -> f64 {
     f64::from(s.blur.max(0.0)) / 2.0
 }
 
-fn blur(sigma: f64) -> Filter {
+pub(crate) fn blur(sigma: f64) -> Filter {
     Filter::from_primitive(FilterPrimitive::gaussian_blur(sigma as f32, EdgeMode::None))
 }
 
 fn outer<P: Painter>(
     p: &mut P,
-    n: &SceneNode,
-    cached: Cached<'_>,
+    (cached, cut): (Cached<'_>, bool),
     s: &Shadow,
     bounds: Rect,
     radius: Corners,
@@ -205,9 +230,9 @@ fn outer<P: Painter>(
     let r = geometry::reduced(source, color::spread_radii(radius, spread));
     let sigma = std_dev(s);
     let reach = source.inflate(3.0 * sigma + 1.0, 3.0 * sigma + 1.0);
-    // CSS never paints an outer shadow under its own box. Skipping the cut is
-    // invisible when the box fill is opaque, and saves a layer.
-    let cut = !color::opaque(&n.fill, cached.fill);
+    // CSS never paints an outer shadow under its own box, unless it is to show there. Skipping the
+    // cut is invisible when the box fill is opaque, and saves a layer.
+    let cut = cut && !cached.fills().any(|fill| fill.is_opaque());
     let computed = how.computed(r, s);
     let direct = how.direct && (sigma <= 0.0 || computed.is_some());
     if cut {
@@ -234,7 +259,7 @@ fn outer<P: Painter>(
     } else if let Some(sigma) = computed {
         let area = how.within.map_or(reach, |within| reach.intersect(within));
         if area.width() > 0.0 && area.height() > 0.0 {
-            how.paint_blur(p, &area.to_path(0.1), area, (source, r), sigma, false);
+            layers += how.paint_blur(p, &area.to_path(0.1), area, (source, r), sigma, false);
         }
     } else {
         layers += 1;
@@ -272,8 +297,7 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Corners, h
     let r = geometry::reduced(source, r);
     let sigma = std_dev(s);
     if let Some(sigma) = how.computed(r, s) {
-        how.paint_blur(p, &box_path, padding, (source, r), sigma, true);
-        return 0;
+        return how.paint_blur(p, &box_path, padding, (source, r), sigma, true);
     }
     // The padding box minus the (offset) hole, blurred when needed.
     let grow = 3.0 * sigma + 1.0;

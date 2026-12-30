@@ -1,25 +1,21 @@
-//! What SVG has no word for and is written as path data: entries of a vector that are one shape, and
-//! strokes that taper.
-use super::{
-    markup::{attr, exact, opaque},
-    Writer,
-};
+//! What SVG has no word for and is written as path data: entries of a vector that are one shape, strokes
+//! that taper, and the path under a text where it is in the picture.
+use super::{markup::attr, markup::exact, text::hides, Writer};
 use fagent_layout::{
-    FillRule, Gradient, Paint, PathOp, SceneVector, StrokeCap, StrokeJoin, VectorPart, VectorStroke,
+    FillRule, PathOp, SceneVector, StrokeCap, StrokeJoin, VectorPart, VectorStroke,
 };
 use fagent_vector::{
     join::{around, steps, Joined, Step},
     kurbo::{BezPath, PathEl, Point},
     scan, Budget, Op, Outline, ViewBox,
 };
-use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fmt::Write, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 /// Numbers have so many steps along the longest side of what they are in.
 const STEPS: f64 = 1e5;
 
 /// `path` as path data, for something `longest` units long.
-fn data(path: &BezPath, longest: f64) -> String {
+pub(super) fn data(path: &BezPath, longest: f64) -> String {
     let step = 10.0_f64.powf((longest / STEPS).log10().floor());
     let mut out = String::new();
     let mut add = |letter: char, points: &[Point]| {
@@ -140,7 +136,8 @@ impl Writer<'_> {
         };
         let entries: Vec<_> = steps.iter().map(entry).collect();
         let sums = steps.iter().all(|step| step.op == Op::Union);
-        if steps.len() < 2 || sums && vector.fill.as_ref().is_none_or(hides) {
+        let hides = vector.fill.as_ref().is_none_or(hides) && vector.extra_fills.is_empty();
+        if steps.len() < 2 || sums && hides {
             return Some(Shape {
                 vector: with(vector, entries),
                 mask: None,
@@ -189,27 +186,8 @@ impl Writer<'_> {
     /// A mask that shows what is white in `content`, on black. Its ID is made of what is in it: in a page
     /// with several files each has its own, and one that is there twice is the same.
     fn shape_mask(&mut self, out: &mut String, area: &str, content: &str) -> String {
-        let digest = Sha256::digest(format!("{area}>{content}"));
-        let id = digest[..8]
-            .iter()
-            .fold("oc-mask-".to_owned(), |id, byte| format!("{id}{byte:02x}"));
-        if self.masks.insert(id.clone()) {
-            let _ = write!(
-                out,
-                "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" {area}><rect {area}/>{content}</mask>"
-            );
-        }
-        id
-    }
-}
-
-/// Whether nothing shows through `fill`.
-fn hides(fill: &Paint) -> bool {
-    match fill {
-        Paint::Solid(color) => opaque(color),
-        Paint::Gradient(Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. }) => {
-            stops.iter().all(|(_, color)| opaque(color))
-        }
+        let rest = format!(" maskUnits=\"userSpaceOnUse\" {area}><rect {area}/>{content}");
+        self.define(out, "mask", "mask", &rest)
     }
 }
 

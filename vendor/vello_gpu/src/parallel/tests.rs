@@ -1,6 +1,7 @@
 //! Scenes recorded with threads have to equal those recorded without, strip by strip.
 
 use super::{BATCH, WORTH_THREADS};
+use crate::boxes::tests::rounded;
 use crate::{PathRun, PathSize, Scene};
 use alloc::sync::Arc;
 use alloc::vec;
@@ -186,7 +187,12 @@ fn draw(scene: &mut Scene, seed: u64, commands: usize) {
                 let scale = Vec2::new(random.between(0.02, 1.5), -0.6);
                 scene.fill_path_run(line, random.transform(), random.point().to_vec2(), scale);
             }
-            10 => scene.fill_path(&BezPath::new()),
+            10 => {
+                scene.fill_path(&BezPath::new());
+                let rect = random.rect();
+                let radius = random.between(0.0, rect.width().min(rect.height()) / 2.0);
+                scene.fill_path(&rounded(rect, [(radius, radius); 4], false));
+            }
             11 => {
                 let width = random.between(0.1, 12.0);
                 let stroke = Stroke::new(width).with_caps(Cap::Round);
@@ -202,6 +208,8 @@ fn draw(scene: &mut Scene, seed: u64, commands: usize) {
                 let rect = random.rect();
                 scene.fill_blurred_rounded_rect(&rect, 6.0, 4.0);
                 scene.fill_blurred_rounded_rect_in(&random.path(), &rect, 3.0, 9.0, true);
+                let area = random.rect().to_path(0.1);
+                scene.fill_blurred_rounded_rect_in(&area, &rect, 3.0, 9.0, false);
             }
             15 => match random.below(5) {
                 0 => scene.set_fill_rule(Fill::EvenOdd),
@@ -323,6 +331,23 @@ fn many_small_paths_are_recorded_as_without_threads() {
                 let origin = Vec2::new(-20.0, f64::from(row) * 9.7);
                 scene.fill_path_run(&line, Affine::scale(0.13), origin, Vec2::new(0.9, -0.9));
             }
+        });
+    }
+}
+
+/// Whoever fills them, the paths of a run are not cut into parts as a single box is.
+#[test]
+fn boxes_in_a_run_are_recorded_as_without_threads() {
+    let path = rounded(Rect::new(20.5, 10.0, 70.5, 200.0), [(8.0, 8.0); 4], false);
+    let line: Arc<dyn PathRun> = Arc::new(Line(vec![path; 3]));
+    let gradient = Gradient::new_linear((0.0, 0.0), (90.0, 90.0));
+    let gradient = gradient.with_stops([Color::BLACK, Color::WHITE].as_slice());
+    let mut scene = threaded(2);
+    for paint in [Color::BLACK.into(), PaintType::from(gradient)] {
+        scene.reset();
+        assert_same(&mut scene, |scene| {
+            scene.set_paint(paint.clone());
+            scene.fill_path_run(&line, Affine::IDENTITY, Vec2::ZERO, Vec2::new(1.0, 1.0));
         });
     }
 }

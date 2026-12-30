@@ -14,7 +14,7 @@ use fagent_paint_vello::{
         kurbo::{Affine, Rect, RoundedRect, Shape, Stroke, Vec2},
         peniko::{Color, ImageAlphaType},
     },
-    Corners, PaintScene, Prepared, Resources,
+    Corners, CpuShelf, PaintScene, Prepared, Resources,
 };
 use fagent_storage::StorageError;
 use serde::{de::IgnoredAny, Deserialize};
@@ -121,7 +121,7 @@ impl Sketch {
         if wanted.is_empty() {
             return Step::Ready;
         }
-        let media = |resource: &Resource| self.document.media_type(&resource.id);
+        let media = |resource: &Resource| self.document.media_type(resource.source());
         Step::Fetch(
             wanted
                 .into_iter()
@@ -140,7 +140,7 @@ impl Sketch {
             self.images += image.rgba.len();
             pixmap_source(image.rgba, image.width, image.height).ok()
         });
-        self.loader.image(resource, source);
+        self.loader.image(&self.model, resource, source);
     }
 
     /// The cover of a project that takes too long.
@@ -326,14 +326,10 @@ impl Canvas {
             greek_below_px: GREEK,
             ..View::default()
         };
-        encode_prepared(
-            context,
-            scene,
-            prepared,
-            paint,
-            view.camera(),
-            view.options(),
-        );
+        let (camera, options) = (view.camera(), view.options());
+        let seen = Some((camera, &options));
+        prepared.make(&scene.nodes, paint, &mut CpuShelf, seen, &mut || true);
+        encode_prepared(context, scene, prepared, paint, camera, options);
         context.pop_layer();
         context.set_transform(points);
         context.reset_paint_transform();
@@ -362,6 +358,71 @@ mod tests {
 
     const PHONE: [f64; 2] = [390.0, 844.0];
     const DESKTOP: [f64; 2] = [1440.0, 900.0];
+
+    #[test]
+    fn a_cover_has_the_blurs_of_its_frames() {
+        use crate::tab::fixture::{node, snapshot};
+        use serde_json::json;
+        let cover = |effects: serde_json::Value| {
+            let nodes = json!([
+                node("home", None, "page", json!({})),
+                node(
+                    "one",
+                    Some("home"),
+                    "frame",
+                    json!({"width":390,"height":700,"fill":"#ffffff"})
+                ),
+                node(
+                    "one-0",
+                    Some("one"),
+                    "image",
+                    json!({"width":390,"height":300,"assetId":"photo",
+                    "fit":"cover"})
+                ),
+                node(
+                    "one-1",
+                    Some("one"),
+                    "frame",
+                    json!({"y":250,"width":390,"height":100,
+                    "fill":"#ffffff10","effects":effects})
+                ),
+            ]);
+            let design = Design::Json(snapshot("p", "P", 1, nodes));
+            let Ok(Start::Sketch(mut sketch)) = Sketch::start(design, MAX_COMPUTE) else {
+                panic!("there is a frame");
+            };
+            while let Step::Fetch(wanted) = sketch.advance() {
+                for (resource, _) in wanted {
+                    let blue = DecodedImage {
+                        width: 1,
+                        height: 1,
+                        rgba: vec![0, 0, 255, 255],
+                        reversed: [false; 2],
+                    };
+                    sketch.image(resource, Some(blue));
+                }
+            }
+            sketch.finish().picture.unwrap()
+        };
+        let sharp = cover(json!([]));
+        let soft = cover(json!([{"type":"backdrop-blur","radius":20}]));
+        let row = |picture: &Picture, y: u32| {
+            let at = (y * picture.width + picture.width / 2) as usize * 4;
+            picture.rgba[at]
+        };
+        // Down through the bar the blue of the photo ends at once, or in many steps.
+        let steps = |picture: &Picture| {
+            let rows: Vec<u8> = (0..picture.height).map(|y| row(picture, y)).collect();
+            let between = rows.iter().filter(|red| (40..220).contains(*red));
+            between.count()
+        };
+        assert!(
+            steps(&sharp) <= 3 && steps(&soft) > 8,
+            "{} {}",
+            steps(&sharp),
+            steps(&soft)
+        );
+    }
 
     fn is_inside(places: &[Place]) -> bool {
         let [width, height] = SIZE.map(f64::from);

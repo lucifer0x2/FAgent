@@ -1,6 +1,7 @@
 //! Vectors on `vello_cpu`: the pictures of real icons, how their paint blends, and that nothing of
 //! it leaks into what is drawn next.
 use crate::lod_tests::lod;
+use crate::nesting_tests::Nesting;
 use crate::tests::{node, px, render, scene};
 use crate::{encode_prepared, EncodeOptions, PaintScene, Prepared, Resources};
 use serde_json::{json, Value};
@@ -295,17 +296,20 @@ fn a_path_far_larger_than_its_box_stays_until_it_is_small_itself() {
     assert!((stand_in / small - 1.0).abs() < 0.1, "{stand_in} {small}");
 }
 
-/// Whatever their colors. What a stroke says of miters or dashes it does not have makes no other
-/// outline.
+/// Whatever paints them and whatever they cast. What a stroke says of miters or dashes it does not
+/// have makes no other outline.
 #[test]
 fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
+    let paint = json!({"type":"linear","stops":[[0,"#7a2ad0"],[1,"#ff7a18"]]});
     let strokes = [
         json!({"color":INK,"width":2}),
-        json!({"color":"#7a2ad0","width":2,"miterLimit":9}),
+        json!({"color":paint,"width":2,"miterLimit":9}),
         json!({"color":"#ff0000","width":2,"dashOffset":3}),
     ];
     let icon = |i: usize| {
-        let v = json!({"stroke":strokes[i % 3],"parts":[{"d":"M20 6 9 17l-5-5"}]});
+        let stroke = &strokes[i % 3];
+        let shadow = json!([{"y":2,"blur":4 * (i % 2),"color":"#000000"}]);
+        let v = json!({"stroke":stroke,"shadow":shadow,"parts":[{"d":"M20 6 9 17l-5-5"}]});
         vector(
             &format!("v{i}"),
             [(i % 20 * 30) as f32, (i / 20 * 30) as f32, 24.0, 24.0],
@@ -350,6 +354,51 @@ fn two_hundred_equal_icons_have_one_outline_and_its_lines_once() {
     let piece = |i: usize| prepared.vectors.get(i).unwrap().pieces[0].drawn();
     assert!(Arc::ptr_eq(piece(0), piece(3)));
     assert!(!Arc::ptr_eq(piece(0), piece(1)) && !Arc::ptr_eq(piece(0), piece(2)));
+}
+
+/// The two parts of a diamond are layers, which may not be in the path of a clip.
+#[test]
+fn a_stroke_that_needs_layers_is_cut_by_one_at_an_edge() {
+    let paint = json!({"type":"diamond","stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let icon = json!({"stroke":{"color":paint,"width":6},"parts":[{"d":"M0 12h24"}]});
+    let mut icon = vector("v", [30.0, 10.0, 24.0, 24.0], icon);
+    icon["parentId"] = json!("f");
+    let frame = json!({"fill":"#ffffff","clip":true});
+    let frame = node("f", None, "frame", [0.0, 0.0, 40.0, 40.0], frame);
+    let sheet = scene(vec![frame, icon], 60.0, 40.0);
+    let options = EncodeOptions {
+        direct: true,
+        ..EncodeOptions::default()
+    };
+    let mut nesting = Nesting::default();
+    let (prepared, resources) = (Prepared::new(&sheet), &mut Resources::new());
+    encode_prepared(
+        &mut nesting,
+        &sheet,
+        &prepared,
+        resources,
+        Affine::IDENTITY,
+        options,
+    );
+    nesting.finish();
+    let direct = look(&sheet, Affine::IDENTITY, (60, 40), options);
+    let layered = look(&sheet, Affine::IDENTITY, (60, 40), EncodeOptions::default());
+    assert_eq!(direct, layered);
+    assert_eq!(px(&direct, 60, 45, 22)[3], 0, "beyond the frame");
+}
+
+/// Its shadow is left out, and its stroke counts in the mean of its paint.
+#[test]
+fn the_stand_in_of_an_icon_has_the_mean_of_its_stroke() {
+    let paint = json!({"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let shadow = json!([{"y":2,"blur":4,"color":"#00ff00"}]);
+    let v = json!({"stroke":{"color":paint,"width":12,"cap":"butt"},"shadow":shadow,
+        "parts":[{"d":"M0 12h24"}]});
+    let prepared = Prepared::new(&one(v));
+    let [r, g, b, a] = prepared.lod.premul(0).map(|v| (v * 255.0).round() as u8);
+    assert_eq!((r, g, b, a), (64, 0, 64, 128));
+    let reach = prepared.extents[0];
+    assert!(reach.y1 >= 18.0 + 2.0 + 6.0 && reach.y1 < 32.0, "{reach:?}");
 }
 
 #[test]

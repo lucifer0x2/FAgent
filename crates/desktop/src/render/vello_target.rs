@@ -2,14 +2,15 @@
 //! into an offscreen `Rgba8Unorm` texture on the shared device, whole or a part at a time. The
 //! window shows the same texture (`picture`), so nothing is copied through the CPU.
 use super::sheet::CELL;
-use fagent_engine_wasm::{draw, Model, View};
+use fagent_engine_wasm::{draw, make_pictures, Model, View};
 use fagent_paint_vello::vello_common::{
     geometry::RectU16,
     paint::{ImageSource, TextureRegion},
     peniko::color::AlphaColor,
     TextureId,
 };
-use fagent_paint_vello::{GpuPainter, GpuText, Image};
+use fagent_paint_vello::{shelf_id, Bin, GpuPainter, GpuText, Image, Keep, Making, Shelf};
+use std::sync::Arc;
 use vello_gpu::{IntermediateTextureError, RenderError};
 
 /// Vello writes sRGB-encoded premultiplied values: a non-sRGB format, like the window's.
@@ -23,18 +24,26 @@ pub struct VelloTarget {
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     /// As large as the texture. Lets the renderer draw opaque parts first, front to back, so what
-    /// they hide is not computed.
+    /// they hide is not computed. It takes no memory on GPUs that keep it in their tiles; the
+    /// renderer then has another one for scenes with several passes over the texture.
     pub(super) depth: Option<wgpu::TextureView>,
     next_texture: u64,
+    /// Of the pictures that effects need ([`Shelf`]).
+    shelf: u64,
+    bin: Arc<Bin>,
     /// Bytes of layer textures that the scenes of this frame needed, the most of them.
     layers_needed: u64,
-    /// Frames since the last one that needed the layer textures there are.
-    unneeded: u32,
+    layers_unneeded: Unneeded,
+    /// The same for the renderer's own depth texture.
+    depth_needed: u64,
+    depth_unneeded: Unneeded,
     /// [`COVERAGE_MAX`].
     pub(super) coverage_max: usize,
     /// How often a view was divided.
     #[cfg(test)]
     pub(super) divided: usize,
+    #[cfg(test)]
+    freed: usize,
 }
 
 /// Minimum side of `vello_gpu`'s intermediate layer textures (its default is 512, which
@@ -56,8 +65,25 @@ pub const WIDEST_BLUR: f64 = 400.0;
 /// Layer textures of up to this many bytes are kept: three that hold a 4K view.
 const LAYERS_KEPT: u64 = 128 << 20;
 
-/// More than that is kept while it is needed, and for this many frames after.
+/// More than that is kept while it is needed, and for this many frames after. So is a depth texture
+/// that takes memory next to one that does not.
 const FRAMES_KEPT: u32 = 30;
+
+/// Frames since the last one that needed the textures there are.
+#[derive(Default)]
+struct Unneeded(u32);
+
+impl Unneeded {
+    /// Counts a frame. True when the textures were not needed for long enough to be freed.
+    fn frame(&mut self, needed: bool) -> bool {
+        self.0 = if needed { 0 } else { self.0 + 1 };
+        let over = self.0 >= FRAMES_KEPT;
+        if over {
+            self.0 = 0;
+        }
+        over
+    }
+}
 
 /// Why a scene was not drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,11 +132,17 @@ impl VelloTarget {
             view: None,
             depth: None,
             next_texture: 1,
+            shelf: shelf_id(),
+            bin: Arc::default(),
             layers_needed: 0,
-            unneeded: 0,
+            layers_unneeded: Unneeded::default(),
+            depth_needed: 0,
+            depth_unneeded: Unneeded::default(),
             coverage_max: COVERAGE_MAX,
             #[cfg(test)]
             divided: 0,
+            #[cfg(test)]
+            freed: 0,
         };
         target.set_strip_threads(super::threads::count());
         target
@@ -172,10 +204,54 @@ impl VelloTarget {
         self.bindings.remove(id);
     }
 
+    /// Releases every image and picture; how many there were.
+    #[cfg(test)]
+    pub fn drain_images(&mut self) -> usize {
+        let ids = (1..self.next_texture).map(TextureId);
+        ids.filter(|&id| self.bindings.remove(id).is_some()).count()
+    }
+
+    /// Pictures that were freed so far.
+    #[cfg(test)]
+    pub fn freed(&self) -> usize {
+        self.freed
+    }
+
     /// Releases the image; whether it was there.
     #[cfg(test)]
     pub fn take_image(&mut self, id: TextureId) -> bool {
         self.bindings.remove(id).is_some()
+    }
+
+    /// Makes the pictures that drawing `view` needs ([`make_pictures`]).
+    pub fn make_pictures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: &mut Model,
+        view: &View,
+        more: &mut dyn FnMut() -> bool,
+    ) -> Making {
+        let mut shelf = OnGpu {
+            target: self,
+            device,
+            queue,
+        };
+        let making = make_pictures(model, view, &mut shelf, more);
+        // With those that the new ones replace: a board at rest makes no other.
+        self.empty_bin();
+        making
+    }
+
+    /// Frees the pictures that nothing draws any more.
+    pub fn empty_bin(&mut self) {
+        for id in self.bin.take() {
+            self.release_image(id);
+            #[cfg(test)]
+            {
+                self.freed += 1;
+            }
+        }
     }
 
     /// Size of the current target texture in device px.
@@ -205,13 +281,13 @@ impl VelloTarget {
             view_formats: &[],
         });
         self.view = Some(texture.create_view(&Default::default()));
-        self.depth = Some(
-            self.renderer
-                .create_depth_texture_view(&vello_gpu::RenderSize {
-                    width: width as u16,
-                    height: height as u16,
-                }),
-        );
+        let size = vello_gpu::RenderSize {
+            width: width as u16,
+            height: height as u16,
+        };
+        let transient = self.renderer.create_transient_depth_texture_view(&size);
+        self.depth =
+            Some(transient.unwrap_or_else(|| self.renderer.create_depth_texture_view(&size)));
         self.texture = Some(texture);
         true
     }
@@ -228,7 +304,8 @@ impl VelloTarget {
     pub fn shrink(&mut self) {
         self.scene.reset_and_shrink();
         self.renderer.reset_and_shrink(&mut self.resources);
-        self.unneeded = 0;
+        self.layers_unneeded = Unneeded::default();
+        self.depth_unneeded = Unneeded::default();
     }
 
     /// Bytes of layer textures there are.
@@ -237,19 +314,26 @@ impl VelloTarget {
         self.renderer.layer_memory().0
     }
 
-    /// Once per frame: frees large layer textures some time after they were needed. Freeing them
-    /// takes no time, but zooming in and out around them would make them again and again.
+    /// Bytes of the renderer's own depth texture, if there is one.
+    #[cfg(test)]
+    pub fn depth_bytes(&self) -> u64 {
+        self.renderer.depth_memory().0
+    }
+
+    /// Once per frame: frees large layer textures, and the renderer's own depth texture, some time
+    /// after they were needed. Freeing them takes no time, but zooming in and out around them would
+    /// make them again and again.
     pub fn trim(&mut self) {
         let (held, _) = self.renderer.layer_memory();
         let needed = std::mem::take(&mut self.layers_needed);
-        if held <= LAYERS_KEPT || needed > held / 2 {
-            self.unneeded = 0;
-            return;
-        }
-        self.unneeded += 1;
-        if self.unneeded >= FRAMES_KEPT {
+        let needed = held <= LAYERS_KEPT || needed > held / 2;
+        if self.layers_unneeded.frame(needed) {
             self.renderer.release_layer_textures();
-            self.unneeded = 0;
+        }
+        let (held, _) = self.renderer.depth_memory();
+        let needed = std::mem::take(&mut self.depth_needed);
+        if self.depth_unneeded.frame(held == 0 || needed > 0) {
+            self.renderer.release_depth_texture();
         }
     }
 
@@ -386,6 +470,27 @@ impl VelloTarget {
         queue.submit([encoder.finish()]);
         let (_, needed) = self.renderer.layer_memory();
         self.layers_needed = self.layers_needed.max(needed);
+        let (_, needed) = self.renderer.depth_memory();
+        self.depth_needed = self.depth_needed.max(needed);
         Ok(())
+    }
+}
+
+/// The board's textures as a place for pictures.
+struct OnGpu<'a> {
+    target: &'a mut VelloTarget,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+}
+
+impl Shelf for OnGpu<'_> {
+    fn id(&self) -> u64 {
+        self.target.shelf
+    }
+
+    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+        let target = &mut *self.target;
+        let (image, id) = target.upload_image(self.device, self.queue, &rgba, width, height);
+        Ok((image, target.bin.keep(id)))
     }
 }

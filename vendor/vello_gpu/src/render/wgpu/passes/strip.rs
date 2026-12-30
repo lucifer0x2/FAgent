@@ -433,11 +433,13 @@ impl RendererContext<'_> {
     }
 
     /// Render the strips to the specified render target.
+    ///
+    /// The runs are those of the opaque strips and those of the alpha strips.
     pub(crate) fn strip_pass_inner(
         &mut self,
         opaque_strips: &[GpuStrip],
         alpha_strips: RangedSlice<'_, GpuStrip>,
-        external_texture_runs: &[ExternalTextureRun],
+        [opaque_runs, alpha_runs]: [&[ExternalTextureRun]; 2],
         target: DrawPassTarget,
         child_layer_texture: Option<LayerTextureId>,
     ) {
@@ -448,7 +450,7 @@ impl RendererContext<'_> {
             return;
         }
         // Create bind groups for all external textures used by this pass.
-        for run in external_texture_runs {
+        for run in opaque_runs.iter().chain(alpha_runs) {
             self.external_texture_bind_group_for_textures(run.bindings);
         }
 
@@ -473,13 +475,19 @@ impl RendererContext<'_> {
                 self.resources.depth_cleared_this_frame = true;
                 wgpu::LoadOp::Clear(1.0)
             };
+            self.root_passes_left -= 1;
+            let depth_store = if self.root_passes_left == 0 {
+                wgpu::StoreOp::Discard
+            } else {
+                wgpu::StoreOp::Store
+            };
             Some(wgpu::RenderPassDepthStencilAttachment {
                 view: self
                     .depth_view
                     .expect("enabled depth buffering requires a depth texture view"),
                 depth_ops: Some(wgpu::Operations {
                     load: depth_load,
-                    store: wgpu::StoreOp::Store,
+                    store: depth_store,
                 }),
                 stencil_ops: None,
             })
@@ -554,7 +562,10 @@ impl RendererContext<'_> {
         render_pass.set_bind_group(3, &resources.gradient_texture.texture().bind_group, &[]);
         render_pass.set_vertex_buffer(0, resources.strips_arena.buffer.slice(strips_range.clone()));
 
-        let draw_strip_runs = |render_pass: &mut wgpu::RenderPass<'_>, first_instance, count| {
+        let draw_strip_runs = |render_pass: &mut wgpu::RenderPass<'_>,
+                               external_texture_runs: &[ExternalTextureRun],
+                               first_instance,
+                               count| {
             if external_texture_runs.is_empty() {
                 render_pass.set_bind_group(1, &resources.empty_external_texture_bind_group, &[]);
                 render_pass.draw(0..4, first_instance..first_instance + count);
@@ -586,7 +597,7 @@ impl RendererContext<'_> {
                 "opaque strips require the final view depth attachment"
             );
             render_pass.set_pipeline(&self.programs.strip.opaque);
-            draw_strip_runs(&mut render_pass, 0, opaque_count);
+            draw_strip_runs(&mut render_pass, opaque_runs, 0, opaque_count);
         }
 
         if alpha_count > 0 {
@@ -602,7 +613,7 @@ impl RendererContext<'_> {
                 render_pass.set_pipeline(&self.programs.strip.intermediate);
             }
 
-            draw_strip_runs(&mut render_pass, opaque_count, alpha_count);
+            draw_strip_runs(&mut render_pass, alpha_runs, opaque_count, alpha_count);
         }
     }
 }

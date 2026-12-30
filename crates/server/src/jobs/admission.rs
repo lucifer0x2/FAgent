@@ -188,6 +188,7 @@ impl Table {
             requested: direct,
             files: Vec::new(),
             overflow,
+            typed: Value::Null,
             warnings: None,
             pictures: Default::default(),
         });

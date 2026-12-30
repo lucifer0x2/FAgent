@@ -11,9 +11,10 @@ fn not_object() -> StorageError {
     StorageError::validation("props", "Properties must be an object")
 }
 
-/// Keys an `overrides.<descendantId>` patch may set on a master descendant. Font keys
-/// (`fontSize`, `lineHeight`, `fontId`, `fontWeight`, `fontStyle`) and the position (`x`,
-/// `y`, also inside a `responsive` entry) stay master-only. A `<nestedInstanceId>/<descendantId>`
+/// Keys an `overrides.<descendantId>` patch may set on a master descendant. The keys that choose a
+/// font and its size (`fontSize`, `lineHeight`, `fontId`, `fontWeight`, `fontStyle`) and the
+/// position (`x`, `y`, also inside a `responsive` entry) stay master-only; what changes the setting
+/// of that font (`fontFeatures`, `fontVariations`) does not, like `letterSpacing`. A `<nestedInstanceId>/<descendantId>`
 /// target reaches through a nested instance (see [`expand`]).
 pub const OVERRIDE_KEYS: &[&str] = &[
     "text",
@@ -21,9 +22,17 @@ pub const OVERRIDE_KEYS: &[&str] = &[
     "visible",
     "styleId",
     "assetId",
+    "adjust",
     "name",
     "stroke",
     "shadow",
+    "effects",
+    "blendMode",
+    "mask",
+    "isMask",
+    "rotate",
+    "flip",
+    "repeat",
     "states",
     "opacity",
     "radius",
@@ -33,6 +42,8 @@ pub const OVERRIDE_KEYS: &[&str] = &[
     "textTransform",
     "textAlign",
     "letterSpacing",
+    "fontFeatures",
+    "fontVariations",
     "textWrap",
     "maxLines",
     "textOverflow",
@@ -66,6 +77,13 @@ pub const INSTANCE_KEYS: &[&str] = &[
     "fill",
     "stroke",
     "shadow",
+    "effects",
+    "blendMode",
+    "mask",
+    "isMask",
+    "rotate",
+    "flip",
+    "repeat",
     "radius",
     "cornerSmoothing",
     "opacity",

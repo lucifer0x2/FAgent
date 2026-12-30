@@ -1,20 +1,12 @@
 //! Flat, paint-only interaction variants. Geometry always uses resting properties.
-use super::{scope::Resolver, stroke::validate_stroke, values::*};
-use crate::{error::*, model::NodeKind, props_catalog::PropScope};
+use super::{
+    look::{look, state_keys},
+    scope::Resolver,
+};
+use crate::{error::*, model::NodeKind};
 use serde_json::Value;
 
 pub const STATES: [&str; 4] = ["hover", "pressed", "focus", "disabled"];
-
-fn keys(kind: &NodeKind) -> Vec<&'static str> {
-    if *kind == NodeKind::Vector {
-        return vec!["fill", "opacity", "stroke"];
-    }
-    let mut keys = vec!["fill", "opacity", "radius"];
-    if PropScope::Box.allows(kind) {
-        keys.extend(["cornerSmoothing", "stroke", "shadow"]);
-    }
-    keys
-}
 
 fn unknown(field: &str, allowed: &[&str]) -> StorageError {
     with_allowed(
@@ -23,35 +15,40 @@ fn unknown(field: &str, allowed: &[&str]) -> StorageError {
     )
 }
 
-/// A state key outside this kind's list; a shadow on a non-box kind says how to get one.
-fn unknown_key(prefix: &str, key: &str, kind: &NodeKind, allowed: &[&str]) -> StorageError {
-    let field = format!("{prefix}.{key}");
-    if key != "shadow" {
-        return unknown(&field, allowed);
-    }
-    let message = super::shadow::needs_box("Shadow in an interaction state", kind);
-    with_allowed(StorageError::validation(&field, &message), allowed)
-}
-
 fn with_allowed(mut e: StorageError, allowed: &[&str]) -> StorageError {
     e.node_context().allowed_keys = Some(allowed.iter().map(|k| (*k).into()).collect());
     e
 }
 
 fn at(mut e: StorageError, prefix: &str, key: &str) -> StorageError {
-    let suffix = e.field.as_deref().unwrap_or(key);
-    e.field = Some(
-        if suffix.starts_with("stroke.")
-            || suffix.starts_with("stroke[")
-            || suffix.starts_with("fill.")
-            || suffix.starts_with("shadow[")
-        {
-            format!("{prefix}.{suffix}")
-        } else {
-            format!("{prefix}.{key}")
-        },
-    );
+    // An error that names a place in the value keeps it: `stroke.width`, `shadow[1].blur`.
+    let place = e.field.as_deref().and_then(|field| field.strip_prefix(key));
+    let place = place.filter(|place| place.starts_with(['.', '[']));
+    e.field = Some(format!("{prefix}.{key}{}", place.unwrap_or_default()));
     e
+}
+
+/// Whether a state's `fill` is an object that names no paint, as states once took it.
+fn is_no_paint(fill: &Value) -> bool {
+    let is_named = |key: &str| fill.get(key).is_some();
+    fill.is_object() && !["type", "tokenId", "styleId"].into_iter().any(is_named)
+}
+
+/// Refuses such a `fill` in the states of a node that is written and in those of its overrides.
+pub(super) fn check_written(props: &Value) -> Result<()> {
+    let overrides = props.get("overrides").and_then(Value::as_object);
+    let overrides = overrides.into_iter().flatten();
+    let patches = overrides.map(|(target, patch)| (format!("props.overrides.{target}"), patch));
+    for (at, props) in std::iter::once(("props".to_owned(), props)).chain(patches) {
+        let states = props.get("states").and_then(Value::as_object);
+        for (name, state) in states.into_iter().flatten() {
+            if let Some(fill) = state.get("fill").filter(|fill| is_no_paint(fill)) {
+                let field = format!("{at}.states.{name}.fill");
+                super::paint::check_paint(fill, &field)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Resolver<'_> {
@@ -60,7 +57,7 @@ impl Resolver<'_> {
         let states = states
             .as_object()
             .ok_or_else(|| StorageError::validation("props.states", "States must be an object"))?;
-        let allowed = keys(kind);
+        let allowed = state_keys(kind);
         for (name, state) in states {
             let prefix = format!("props.states.{name}");
             if !STATES.contains(&name.as_str()) {
@@ -71,27 +68,13 @@ impl Resolver<'_> {
             })?;
             for (key, value) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, kind, &allowed));
+                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
                 }
-                // Refs are checked by resolve_states; literals (gradients included) share the
-                // base prop checks.
-                if value.is_object()
-                    && !matches!(key.as_str(), "stroke" | "shadow")
-                    && value.get("type").is_none()
-                {
+                // What a project has from before this was checked keeps showing the resting fill.
+                if key == "fill" && is_no_paint(value) {
                     continue;
                 }
-                let vector = *kind == NodeKind::Vector;
-                let result = match key.as_str() {
-                    "fill" if vector => super::vector::fill(value),
-                    "fill" => super::paint::paint(value, kind),
-                    "opacity" | "cornerSmoothing" => number(value, 0., 1., key),
-                    "radius" => super::quad::radius(value),
-                    "stroke" if vector => super::vector::stroke(value, "stroke"),
-                    "stroke" => validate_stroke(value),
-                    "shadow" => super::shadow::shadow(value),
-                    _ => unreachable!(),
-                };
+                let result = look(key).map_or(Ok(()), |look| (look.check)(value, kind));
                 result.map_err(|e| at(e, &prefix, key))?;
             }
         }
@@ -103,7 +86,7 @@ impl Resolver<'_> {
         let Some(states) = value.as_object_mut() else {
             return self.check_states(kind, value);
         };
-        let allowed = keys(kind);
+        let allowed = state_keys(kind);
         for (name, state) in states {
             let prefix = format!("props.states.{name}");
             if !STATES.contains(&name.as_str()) {
@@ -114,27 +97,9 @@ impl Resolver<'_> {
             })?;
             for (key, v) in state {
                 if !allowed.contains(&key.as_str()) {
-                    return Err(unknown_key(&prefix, key, kind, &allowed));
+                    return Err(unknown(&format!("{prefix}.{key}"), &allowed));
                 }
-                let vector = *kind == NodeKind::Vector;
-                let result = match key.as_str() {
-                    "fill" if vector && super::vector::is_none(v) => Ok(()),
-                    "stroke" if vector => self.resolve_vector_stroke(v, "stroke"),
-                    "stroke" => self.resolve_stroke(v),
-                    "shadow" => self.resolve_shadow(v),
-                    "fill" => self.resolve_paint(v).map(|resolved| *v = resolved),
-                    "radius" => self.resolve_quad(v, "dimension", "radius"),
-                    key => self
-                        .resolve_value(
-                            v,
-                            match key {
-                                "fill" => "color",
-                                "radius" => "dimension",
-                                _ => "number",
-                            },
-                        )
-                        .map(|resolved| *v = resolved),
-                };
+                let result = look(key).map_or(Ok(()), |look| (look.resolve)(self, v, kind));
                 result.map_err(|e| at(e, &prefix, key))?;
             }
         }

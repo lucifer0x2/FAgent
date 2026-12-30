@@ -3,7 +3,7 @@
 use crate::direct_random_tests::resources;
 use crate::direct_tests::{assert_alike, card, child, grounded, pair, worst, Pair};
 use crate::tests::node;
-use crate::{encode_prepared, EncodeOptions, Prepared, Resources};
+use crate::{encode_prepared, pixmap_source, EncodeOptions, Prepared, Resources};
 use serde_json::{json, Value};
 use std::time::Instant;
 use vello_common::kurbo::{Affine, Rect};
@@ -71,6 +71,28 @@ fn a_text_over_itself_is_cut_as_one() {
             assert_alike(&format!("{name} at {scale}"), &pair);
         }
     }
+}
+
+/// A stroke that is strong only where the clip's edge crosses it counts as strong: its mean says
+/// next to nothing.
+#[test]
+fn a_painted_stroke_is_as_strong_as_its_strongest_part() {
+    let stops = [
+        [json!(0), json!("#ffffff00")],
+        [json!(0.17), json!("#ffffff00")],
+        [json!(0.19), json!("#ffffff")],
+        [json!(0.21), json!("#ffffff")],
+        [json!(0.23), json!("#ffffff00")],
+        [json!(1), json!("#ffffff00")],
+    ];
+    let mean = "#ffffff0a";
+    let look = json!({"fill": "#000000", "stroke": {"color": [mean, mean, mean, mean],
+        "paint": {"type": "linear", "angle": 90, "stops": stops}, "width": [40, 40, 40, 40],
+        "align": "inside"}});
+    let nodes = [card(0.0), child("b", [-20.0, 20.0, 100.0, 80.0], look)];
+    let pair = worst(&nodes, 1.0, &mut Resources::new());
+    assert_alike("painted stroke", &pair);
+    assert_eq!(pair.direct.layers, pair.layered.layers);
 }
 
 /// Ordinary letters stand apart where the edge cuts them.
@@ -554,4 +576,42 @@ fn labels_of_what_is_missing_are_whole_in_every_part() {
         right(&whole),
         "the option is what does it"
     );
+}
+
+/// A board keeps its `Prepared`, its plans and whatever is made for them until something arrives.
+#[test]
+fn the_image_of_a_fill_that_arrives_late_is_seen() {
+    let paint = json!({"type": "image", "assetId": "late", "fit": "tile"});
+    let look = json!({"fill": "transparent", "extraFills": [paint], "radius": 9});
+    let s = grounded(vec![node(
+        "a",
+        None,
+        "frame",
+        [20.0, 20.0, 100.0, 80.0],
+        look,
+    )]);
+    let prepared = Prepared::new(&s);
+    let mut resources = Resources::new();
+    let draw = |resources: &mut Resources| {
+        let options = EncodeOptions {
+            direct: true,
+            whole_labels: true,
+            ..EncodeOptions::default()
+        };
+        let mut context = RenderContext::new(160, 120);
+        let camera = Affine::IDENTITY;
+        let stats = encode_prepared(&mut context, &s, &prepared, resources, camera, options);
+        context.flush();
+        let mut pixmap = Pixmap::new(160, 120);
+        context.render(&mut pixmap, &mut vello_cpu::Resources::new());
+        let at = pixmap.sample(60, 60);
+        (stats.placeholders, [at.r, at.g, at.b, at.a])
+    };
+    let missing = prepared.missing.key(&s.nodes, &resources);
+    assert_ne!(missing, 0);
+    assert_eq!(draw(&mut resources), (1, [0xff, 0xe4, 0xe6, 0xff]));
+    let blue = pixmap_source([0, 0, 255, 255].repeat(16), 4, 4).unwrap();
+    resources.add_image("late", blue);
+    assert_eq!(prepared.missing.key(&s.nodes, &resources), 0);
+    assert_eq!(draw(&mut resources), (0, [0, 0, 255, 255]));
 }

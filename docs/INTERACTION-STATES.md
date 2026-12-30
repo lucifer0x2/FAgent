@@ -2,13 +2,14 @@
 
 Every non-page drawing node may author `props.states`, an object keyed by `hover`,
 `pressed`, `focus` and `disabled`. Each value is a flat visual override object.
-Only `fill`, `opacity` and `radius`, plus `stroke`, `shadow` and `cornerSmoothing` on box
-kinds (frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity` and
-`stroke` ([below](#vectors)). Text color uses `fill`. Base property
+Only `fill`, `opacity`, `radius`, `effects` and `blendMode`, plus `stroke`, `shadow` and `cornerSmoothing` on box
+kinds (frame/group/rectangle/image), are accepted. A `vector` takes `fill`, `opacity`, `effects`, `blendMode`,
+`stroke` and `shadow` ([below](#vectors)). Text color uses `fill`. Base property
 types, ranges and typed references apply. The real stroke schema is
 `{color,width?,align?,dash?,dashOffset?,cap?}`, including four-side arrays; `strokeColor` and
 `strokeWidth` are aliases rejected by the base catalog. A state `shadow` uses the
-base shadow schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?}`.
+base shadow schema: an array of 0..8 layers `{x?,y?,blur?,spread?,color,inset?,blendMode?,showBehind?}`. A list of fills replaces the
+whole resting `fill`.
 Font weight has no base property and is unsupported in states.
 
 Instances inherit the component master's declarations through expansion; their
@@ -48,8 +49,9 @@ revision, authored data and idempotency state unchanged.
 ### Vectors
 
 On a `vector` (Task 61) a state's `stroke` patches the resting one key by key: with
-`{"color":"#2563EB"}` an icon keeps its width, cap, join and dash, and `{"dash":[]}` makes it
-solid. The width 1 of a replaced stroke would thin every hovered icon. The merge happens
+`{"color":"#2563EB"}` an icon keeps its width, cap, join and dash, whether
+the resting color is a solid or a paint, and `{"dash":[]}` makes it solid. The width 1 of a replaced
+stroke would thin every hovered icon. A `shadow` replaces all layers, as on a box. The merge happens
 once, when properties are resolved, so `resolvedProps.states`, `resolvedStates`, the preview and
 `render_frame` show the whole stroke; authored `props` keep what was written. On an instance of an
 [icon](COMPONENTS.md#icons) it follows the merge of the instance's props, so a state keeps the width

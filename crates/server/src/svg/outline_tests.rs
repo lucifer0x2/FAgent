@@ -1,5 +1,5 @@
-//! Joined shapes and tapered strokes in SVG files: how each is written, and that a file stays one that
-//! an XML reader takes. How it looks is in `web/tests/pictures.mjs`.
+//! Joined shapes, tapered strokes and text along a path in SVG files: how each is written, and that a
+//! file stays one that an XML reader takes. How it looks is in `web/tests/pictures.mjs`.
 use super::{scene_to_svg, Tapers};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc};
@@ -7,10 +7,18 @@ use std::{collections::HashMap, sync::Arc};
 const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
 
 fn file(nodes: Vec<Value>) -> String {
-    let scene = json!({"nodes":nodes,"fonts":[]});
+    let fonts = json!([{"id":"font","family":"Face","weight":400,"style":"normal"}]);
+    let scene = json!({"nodes":nodes,"fonts":fonts});
     let markup = scene_to_svg(&scene, &HashMap::new(), false).unwrap().markup;
     roxmltree::Document::parse(&markup).unwrap();
     markup
+}
+
+/// What is in the file of a node alone.
+fn alone(node: Value) -> String {
+    let markup = file(vec![node]);
+    let start = markup.find('>').unwrap() + 1;
+    markup[start..markup.len() - "</svg>".len()].to_owned()
 }
 
 fn node(id: &str, parent: Option<&str>, vector: &Value) -> Value {
@@ -22,9 +30,15 @@ fn node(id: &str, parent: Option<&str>, vector: &Value) -> Value {
 }
 
 fn vector(own: Value) -> String {
-    let markup = file(vec![node("n", None, &own)]);
-    let start = markup.find('>').unwrap() + 1;
-    markup[start..markup.len() - "</svg>".len()].to_owned()
+    alone(node("n", None, &own))
+}
+
+fn text(look: &Value) -> String {
+    let mut node = json!({"id":"n","parentId":null,"kind":"text","opacity":1,
+        "bounds":{"x":0,"y":0,"width":48,"height":48}});
+    let look = look.as_object().unwrap().clone();
+    node.as_object_mut().unwrap().extend(look);
+    alone(node)
 }
 
 #[test]
@@ -50,7 +64,10 @@ fn any_other_shape_is_a_mask_over_its_paint() {
         {"d":"M0 6h24v9h-24z","op":"intersect","fillRule":"evenodd"},{"d":"M0 8h9v20h-9z","op":"exclude"},
         {"d":"M4 4h4v4h-4z"}]);
     let sweep = json!({"type":"linear","stops":[[0,"#ff0000"],[1,"#0000ff80"]]});
-    let written = vector(json!({"parts":parts,"fill":sweep}));
+    let more = json!([{"type":"solid","color":"#00ff0080","blendMode":"multiply"}]);
+    let shadow = json!([{"y":2,"color":"#000000"}]);
+    let own = json!({"parts":parts,"fill":sweep,"extraFills":more,"shadow":shadow});
+    let written = vector(own);
     let doc = format!("<svg>{written}</svg>");
     let doc = roxmltree::Document::parse(&doc).unwrap();
     let masks: Vec<_> = doc
@@ -67,13 +84,14 @@ fn any_other_shape_is_a_mask_over_its_paint() {
         .unwrap();
     assert_eq!(cut.attribute("mask"), Some(&*format!("url(#{first})")));
     assert_eq!(cut.attribute("fill-rule"), Some("evenodd"));
-    // The fill is seen through that.
+    // The shadow and both fills are seen through that.
     let painted = doc
         .descendants()
         .filter(|n| n.attribute("mask") == Some(&*format!("url(#{last})")));
     let fills: Vec<_> = painted.map(|n| n.attribute("fill").unwrap()).collect();
-    assert_eq!(fills.len(), 1, "{written}");
-    assert!(fills[0].starts_with("url(#oc-"), "{written}");
+    assert_eq!(fills.len(), 3, "{written}");
+    assert_eq!((fills[0], fills[2]), ("#000000", "#00ff00"));
+    assert!(fills[1].starts_with("url(#oc-"), "{written}");
 }
 
 /// Several files may be in one page, where the first element with an ID is the one that is meant.
@@ -105,7 +123,8 @@ fn a_mask_is_named_after_what_is_in_it() {
     }
     // The same icon twice in a file has its masks once.
     let icon = cut("M0 6h24v9h-24z", "subtract");
-    let frame = json!({"id":"f","parentId":null,"kind":"frame","bounds":{"x":0,"y":0,"width":99,"height":48}});
+    let frame = json!({"id":"f","parentId":null,"kind":"frame","fill":"transparent",
+        "bounds":{"x":0,"y":0,"width":99,"height":48}});
     let both = file(vec![
         frame,
         node("a", Some("f"), &icon),
@@ -128,15 +147,79 @@ fn a_tapered_stroke_is_the_path_around_it() {
         written,
         format!("{outline} fill=\"#17324d\" fill-opacity=\"0.501960784\"/>")
     );
-    // Over the fill of the same path.
+    // Over the fill of the same path, and in black in its shadow.
     let mut both = own;
     both["fill"] = json!("#ff0000");
+    both["shadow"] = json!([{"y":2,"color":"#000000"}]);
     let written = vector(both);
     let fill = "<path d=\"M2 12h20\" fill=\"#ff0000\"/>";
     assert!(
         written.contains(&format!("{fill}{outline} fill=\"#17324d\"")),
         "{written}"
     );
+    assert!(
+        written.contains(&format!("{outline} fill=\"#000\"/>")),
+        "{written}"
+    );
+}
+
+/// It is no straight text for that.
+#[test]
+fn a_text_whose_path_has_no_place_is_not_written() {
+    let path = json!({"path":"M0 5h20","viewBox":[0, 0, 20, 10],"offset":0,
+        "bounds":{"x":0,"y":0,"width":0,"height":0}});
+    let look = json!({"lines":[{"text":"a","x":0,"y":20,"width":30}],"fontId":"font",
+        "fontSize":16,"fill":"#111111","textPath":path,
+        "bounds":{"x":0,"y":0,"width":48,"height":0}});
+    let mut dressed = look.clone();
+    dressed["fill"] = json!({"type":"linear","stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    dressed["textStroke"] = json!({"paint":"#ff0000","width":2,"align":"outside"});
+    for look in [look, dressed] {
+        assert_eq!(text(&look), "");
+    }
+}
+
+/// Masks and paints end somewhere: beyond every letter, which the space after it pushes off the path.
+#[test]
+fn what_is_around_a_spaced_text_on_a_path_reaches_as_far() {
+    let left = |space: f64| {
+        let path =
+            json!({"path":"M0 20h48","offset":0,"bounds":{"x":0,"y":20,"width":48,"height":0}});
+        let line = json!({"text":"a","x":0,"y":20,"width":30});
+        let look = json!({"lines":[line],"fontId":"font","fontSize":16,"fill":"#11111180",
+            "letterSpacing":space,"textPath":path,
+            "textStroke":{"paint":"#ff0000","width":2,"align":"outside"}});
+        let doc = format!("<svg>{}</svg>", text(&look));
+        let doc = roxmltree::Document::parse(&doc).unwrap();
+        let mask = doc.descendants().find(|n| n.has_tag_name("mask")).unwrap();
+        mask.attribute("x").unwrap().parse::<f64>().unwrap()
+    };
+    assert_eq!(left(0.0) - left(100.0), 50.0);
+    assert_eq!(left(0.0) - left(-60.0), 30.0);
+}
+
+#[test]
+fn a_text_along_a_path_names_it() {
+    let path = json!({"path":"M0 5q10-10 20 0","viewBox":[0, 0, 20, 10],"offset":3.5,
+        "bounds":{"x":0,"y":12,"width":48,"height":12}});
+    let line = json!({"text":"a & b","x":0,"y":20,"width":30});
+    let look =
+        json!({"lines":[line],"fontId":"font","fontSize":16,"fill":"#111111","textPath":path});
+    let written = text(&look);
+    let start =
+        "<defs><path id=\"oc-path-be0a5f2ffa972cad\" d=\"M0 24Q24 0 48 24\"></path></defs><text ";
+    assert!(written.starts_with(start), "{written}");
+    let end = " xml:space=\"preserve\"><textPath href=\"#oc-path-be0a5f2ffa972cad\" startOffset=\"3.5\">a &amp; b</textPath></text>";
+    assert!(written.ends_with(end), "{written}");
+    assert!(!written.contains(" x=\""), "{written}");
+    // Its outline goes the same way, and it fades as one.
+    let mut dressed = look;
+    dressed["textStroke"] = json!({"paint":"#ff000080","width":2,"align":"center"});
+    dressed["opacity"] = json!(0.5);
+    let written = text(&dressed);
+    assert_eq!(written.matches("<textPath ").count(), 2);
+    assert_eq!(written.matches("<path ").count(), 1);
+    assert!(written.starts_with("<g opacity=\"0.5\">"), "{written}");
 }
 
 /// A wave of 12 curves.

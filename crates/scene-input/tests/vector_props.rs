@@ -1,5 +1,6 @@
 //! Vectors (Task 61): what a commit accepts and refuses, with the field and the message of each
 //! mistake, and what resolution makes of tokens, themes and states.
+#[allow(dead_code)]
 mod fixture_support;
 use fagent_scene_input::{validate::Candidate, *};
 use fixture_support::*;
@@ -219,7 +220,7 @@ fn the_paint_of_an_entry_names_its_place() {
     check(
         at("fill", gradient()),
         "props.path[2].fill",
-        "The fill of an entry is solid; put a gradient on the vector's own fill",
+        "The fill of an entry is solid; put any other paint on the vector's own fill",
     );
     let color = "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style";
     check(
@@ -230,12 +231,12 @@ fn the_paint_of_an_entry_names_its_place() {
     check(
         at("stroke", json!({"color":{"tokenId":"thin"}})),
         "props.path[2].stroke.color",
-        "Token type does not match this property",
+        "Token type does not match this property, which takes a color token",
     );
     check(
         at("fill", json!({"styleId":"fade"})),
         "props.path[2].fill",
-        "Color must be a solid color; the fill style is a gradient",
+        "Color must be a solid color; the fill style is a linear gradient",
     );
     check(
         at("fillRule", json!("odd")),
@@ -279,7 +280,7 @@ fn a_vector_takes_one_centered_stroke() {
     check(
         with(json!({"color":["#000","#fff"]})),
         "props.stroke.color",
-        "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style",
+        "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a fill style or a paint such as a gradient",
     );
     check(
         with(json!({"color":"#000","width":[1,2]})),
@@ -328,10 +329,6 @@ fn a_vector_takes_one_centered_stroke() {
         "props.stroke.dashOffset",
         "Stroke dashOffset must be a number -100000..100000: how far into the dash the stroke begins, in viewBox units",
     );
-    // `join` stays unknown on a box.
-    let boxed = json!({"stroke":{"color":"#000","join":"round"}});
-    let error = commit(&[update("bar", boxed)]);
-    assert_eq!(error.err().unwrap().field.as_deref(), Some("stroke.join"));
 }
 
 #[test]
@@ -360,7 +357,6 @@ fn keys_of_boxes_and_text_are_refused_with_the_allowed_ones() {
     for (key, value) in [
         ("radius", json!(4)),
         ("clip", json!(true)),
-        ("shadow", json!([])),
         ("layout", json!({"mode":"row"})),
         ("theme", json!("night")),
         ("text", json!("x")),
@@ -383,7 +379,7 @@ fn keys_of_boxes_and_text_are_refused_with_the_allowed_ones() {
         assert_eq!(node.suggestion.as_deref(), near, "{key}");
     }
     let boxed = allowed_props(&NodeKind::Rectangle);
-    assert!(!boxed.contains(&"path") && boxed.contains(&"radius") && boxed.contains(&"shadow"));
+    assert!(!boxed.contains(&"path") && boxed.contains(&"radius"));
 }
 
 #[test]
@@ -502,13 +498,15 @@ fn a_state_patches_the_resting_stroke() {
     let error = refused(state(json!({"radius":4})));
     assert_eq!(error.field.as_deref(), Some("props.states.hover.radius"));
     let allowed = error.node.unwrap().allowed_keys.unwrap();
-    assert_eq!(allowed, ["fill", "opacity", "stroke"]);
-    let error = refused(state(json!({"shadow":[]})));
-    assert!(
-        error.message.contains("wrap the vector in a frame"),
-        "{}",
-        error.message
-    );
+    let known = [
+        "fill",
+        "opacity",
+        "stroke",
+        "shadow",
+        "effects",
+        "blendMode",
+    ];
+    assert_eq!(allowed, known);
 }
 
 /// A vector inside a component frame is recolored by an override, like any descendant.

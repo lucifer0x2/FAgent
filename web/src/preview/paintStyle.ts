@@ -5,7 +5,13 @@
 import type { Quad, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { corners, clampedCorners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { backdropFilter, isGroup, ownBackdrop, showsBehind } from "./backdrop.ts";
+import { blends, modeOf, paintOf } from "./blend.ts";
+import { boxLayers, plainShadows, shadowText, splitFills } from "./boxLayers.ts";
+import { backgroundDeclarations, maskDeclarations, type FindImage } from "./fillStyle.ts";
 import { smoothCorners } from "./cornerShape.ts";
+import { layerFilter } from "./made.ts";
+import { turnDeclarations } from "./turns.ts";
 
 export type Declarations = Record<string, string>;
 
@@ -20,36 +26,53 @@ export function applyDeclarations(
     element.style.setProperty(key, value);
 }
 
-/** Declarations of the node element: group opacity (CSS composites it like the renderer). */
-export function nodeDeclarations(node: SceneNode): Declarations {
-  return { opacity: String(node.opacity ?? 1) };
+/**
+ * Declarations of the node element: group opacity, its effects, the mask, the blend mode and the turn (CSS
+ * composites them like the renderer). A mask and what is seen of what is behind the node end at the corners of
+ * its element.
+ */
+export function nodeDeclarations(node: SceneNode, image: FindImage = () => undefined): Declarations {
+  const behind = isGroup(node) && showsBehind(node);
+  return {
+    opacity: String(node.opacity ?? 1),
+    filter: layerFilter(node, image.made),
+    ...(node.blendMode && { "mix-blend-mode": node.blendMode }),
+    ...turnDeclarations(node),
+    ...(node.mask && maskDeclarations(node.mask, node.bounds, image)),
+    ...(behind && { "backdrop-filter": backdropFilter(node) }),
+    ...((node.mask || behind) && cornersCSS(node)),
+  };
 }
+const cornersCSS = (node: SceneNode): Declarations => ({
+  "border-radius": corners(node.radius).map(px).join(" "),
+  ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
+});
 
 /** Declarations of the paint box: fill (background, or text colour) and corner radius. */
-export function boxDeclarations(node: SceneNode): Declarations {
+export function boxDeclarations(node: SceneNode, image: FindImage): Declarations {
   const fill = node.fill || "transparent";
   return node.kind === "text"
     ? { color: typeof fill === "string" ? fill : "transparent", "background-color": "transparent" }
-    : { "background-color": typeof fill === "string" ? fill : "transparent",
-      "background-image": typeof fill === "string" ? "none" : paintCSS(fill),
-      "border-radius": corners(node.radius).map(px).join(" "),
-      ...smoothCorners(node.bounds, clampedCorners(node.bounds, node.radius), node.cornerSmoothing),
-      "box-shadow": shadowCSS(node, false) };
+    : { ...background(node, image),
+      ...cornersCSS(node),
+      "box-shadow": shadowCSS(node, false),
+      "backdrop-filter": isGroup(node) ? "none" : ownBackdrop(node) };
 }
-export function paintCSS(paint: Exclude<SceneNode["fill"],string>) {
-  const stops=paint.stops.map(([at,color])=>`${color} ${at*100}%`).join(",");
-  if (paint.type === "linear") return `linear-gradient(${paint.angle ?? 180}deg,${stops})`;
-  const [x,y]=paint.center ?? [0.5,0.5], r=paint.radius;
-  const shape=typeof r === "number" ? `circle ${px(r)}` : r ? `${px(r[0])} ${px(r[1])}` : "ellipse farthest-corner";
-  return `radial-gradient(${shape} at ${x*100}% ${y*100}%,${stops})`;
+/** The fills that one background shows; the others are elements over it (`boxLayers.ts`). */
+function background(node: SceneNode, image: FindImage) {
+  const own = splitFills(node).background;
+  const modes = own.some(blends) ? own.map(modeOf) : undefined;
+  return backgroundDeclarations(own.map(paintOf), node.bounds, image, modes);
 }
-function shadowCSS(n: SceneNode,inset: boolean) {
-  return n.shadow?.filter(s=>s.inset === inset).map(s=>`${inset ? "inset " : ""}${px(s.x)} ${px(s.y)} ${px(s.blur)} ${px(s.spread)} ${s.color}`).join(",") || "none";
-}
+const shadowCSS = (n: SceneNode, inset: boolean) =>
+  plainShadows(n, inset).map(shadowText).join(",") || "none";
 /** Every stroke of a node, bottom first: `stroke`, then `extraStrokes`. */
 export function sceneStrokes(n: SceneNode): SceneStroke[] {
   return n.stroke ? [n.stroke, ...(n.extraStrokes ?? [])] : [];
 }
+/** Whether a stroke is more than a CSS border can be: a ring of its own (`strokeRing.ts`). */
+export const isRing = ({ paint, dashes, dashOffset, cap }: SceneStroke) =>
+  !!(paint || dashes || dashOffset || cap);
 /** Separate overlay keeps image inset shadows above the image and below descendants; it sits
  * inside the widest inside stroke on each side. */
 export function insetDeclarations(n: SceneNode): Declarations {
@@ -62,10 +85,6 @@ export function insetDeclarations(n: SceneNode): Declarations {
     ...smoothCorners(n.bounds,own,n.cornerSmoothing,e?.iR.map(v=>[v.x,v.y]),own.map(r=>[r,r])),
     "box-shadow":shadowCSS(n,true) };
 }
-
-/** Whether a stroke is more than a CSS border can be: a ring of its own (`strokeRing.ts`). */
-export const isRing = ({ dashes, dashOffset, cap }: SceneStroke) =>
-  dashes !== undefined || !!dashOffset || cap !== undefined;
 
 /**
  * A stroke as a CSS border on an overlay box grown by width·f per side (inside 0, center ½,
@@ -105,3 +124,22 @@ export function strokeDeclarations(
     ...smoothCorners(bounds, clamped, smoothing, grown(clamped)),
   };
 }
+
+/** What few nodes have, and what it is where it is not said. */
+export const UNSAID: Declarations = {
+  "mix-blend-mode": "normal", "background-blend-mode": "normal", "backdrop-filter": "none",
+};
+
+/** Declarations that differ between two declaration sets (keys of `next`, and of `UNSAID`). */
+export function changed(base: Declarations, next: Declarations): Declarations {
+  const out: Declarations = {};
+  for (const [key, value] of Object.entries(UNSAID))
+    if (key in base && !(key in next)) out[key] = value;
+  for (const [key, value] of Object.entries(next))
+    if (base[key] !== value) out[key] = value;
+  return out;
+}
+
+/** What the box itself does not show of its fills and shadows. */
+export const layersOf = (node: SceneNode, image: FindImage) =>
+  boxLayers(node, image, insetDeclarations);

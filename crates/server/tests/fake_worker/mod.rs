@@ -2,7 +2,7 @@
 //! backend can be produced at will. The frame ID picks it: `slow…` computes for a second,
 //! `brief…` for a quarter of one, `hang…` never answers, `broken…` fails to compute and `unpaintable…` computes but fails to
 //! paint. Any other frame computes from authored x/y/width/height, each character of a text
-//! 10 px wide on one line, and paints as one color.
+//! 10 px wide on one line, whatever its features, and paints as one color.
 const SCRIPT: &str = r#"
 import { createInterface } from 'node:readline';
 import { crc32, deflateSync } from 'node:zlib';
@@ -34,6 +34,7 @@ const node = (n, origin) => {
   const x = n.parentId ? origin.x + (p.x ?? 0) : 0;
   const y = n.parentId ? origin.y + (p.y ?? 0) : 0;
   const placed = { id: n.id, parentId: n.parentId, kind: n.kind, effectiveTheme: 'default',
+    fill: 'transparent',
     opacity: p.opacity ?? 1, clip: p.clip ?? n.kind === 'frame', clipAuthored: p.clip === true };
   if (p.visible === false) {
     return { ...placed, bounds: { ...origin, width: 0, height: 0 }, lines: [], hidden: true };
@@ -42,6 +43,8 @@ const node = (n, origin) => {
     : [{ text: p.text, x: 0, y: p.fontSize, width: p.text.length * 10 }];
   const four = (value) => [value, value, value, value];
   return { ...placed, bounds: { x, y, width: p.width, height: p.height }, lines,
+    fontId: p.fontId, fontSize: p.fontSize,
+    ...(p.textPath && { textPath: { ...p.textPath, offset: 0, bounds: { x: 0, y: 0, width: 9, height: 9 } } }),
     radius: p.radius ?? 0, ...(p.cornerSmoothing && { cornerSmoothing: p.cornerSmoothing }),
     ...(p.stroke && { stroke: { ...p.stroke, color: four(p.stroke.color), width: four(p.stroke.width) } }) };
 };
@@ -53,7 +56,7 @@ const compute = (input) => {
     return placed;
   });
   const { projectId, revision, frameId, viewport, theme, state } = input;
-  return { scene: { schemaVersion: 1, nodes, fonts: [], assets: [], diagnostics: [],
+  return { scene: { schemaVersion: 1, nodes, fonts: input.fonts, assets: [], diagnostics: [],
     provenance: { projectId, revision, frameId, viewport, theme, state } }, readiness: [] };
 };
 const answer = async (r) => {

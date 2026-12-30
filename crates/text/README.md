@@ -30,6 +30,11 @@ Font::with_face(self, family: impl Into<String>, weight: u16,
 Font::hash(&self) -> &str
 Font::face(&self) -> Option<&Face>
 Font::sfnt_bytes(&self) -> &[u8]
+Font::typed(&self, features: &Tags<u16>, variations: &Tags<f32>) -> Font
+Font::lacks_features(&self, features: &Tags<u16>) -> Vec<String>
+Font::lacks_axes(&self, variations: &Tags<f32>) -> Vec<String>
+Font::gaps(&self, run: &PositionedRun, size: f32, band: &InkBand, width: f32)
+    -> Result<Vec<[f32; 2]>, TextError>        // feature `gaps`, on by default
 Font::shaping_font(&self) -> &harfrust::Font
 Font::shaping_font_at_size(&self, size: f32) -> Result<harfrust::Font, TextError>
 Font::positioned_run(&self, text: &str, size: f32, spacing: f32)
@@ -65,6 +70,13 @@ The exact matching `ScalerFont`, `DrawMemory`, `PathSink`, `GlyphId` are re-expo
 size (an unbound font remains the default instance). **Painters must use
 `shaping_font_at_size(size)`** for the automatic optical-size instance shared by
 positioned runs; otherwise Inter/SF outlines differ even when advances match.
+
+`typed()` is the same face with OpenType features and axes set, for everything it is asked: runs, metrics,
+ink and outlines. `measure` does it for a request that has `fontFeatures` or `fontVariations`; **painters must
+shape and outline with a font typed alike**. Clones and typed fonts share their shape plans, which know their
+features and, where lookups depend on it, their location. A feature wins over the ligatures that tracking
+switches off, and a ligature it joins is spaced once, as in Blink. HarfRust keeps eight bits of a value. `gaps()`
+is where the ink of a line reaches into a band under it, for underlines that skip ink.
 
 `FontMetrics { ascent: f32, descent: f32 }` uses integer-rounded hhea line extents
 of the same optical-size instance, not `head`'s all-glyph bounding box. This matches
@@ -145,7 +157,8 @@ signed advance; glyphs are not moved or painted into this extra metric area.
   preserves the full extended grapheme. Float script-width accumulation fixes the
   long mixed-script ceil64/wrap differences without changing HVAR/optical math.
   See PARITY's H2 section, not a global pass.
-  Arbitrary authored variable axes and synthetic styles are not implemented.
+  Synthetic styles are not implemented. Authored axes are (`typed()`); widths of `wdth` and of a
+  second axis agree with Chromium within 0.1 px (`npm --prefix web run test:type`), outlines are not captured.
   True ital/slnt-axis selection has no captured fixture here and remains unverified;
   descriptor-only italic controls on Inter/static Lato do not synthesize outlines.
   V1 adds **567/567** exact variable/control/boundary geometries and repairs the

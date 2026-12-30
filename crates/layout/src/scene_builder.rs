@@ -23,6 +23,7 @@ pub(crate) fn build(
     let mut diagnostics = Vec::new();
     // Behind those of texts: many instances of one icon must not push them off the list.
     let mut outside = Vec::new();
+    let mut notes = crate::text_notes::Notes::default();
     let mut positions: HashMap<usize, (f32, f32)> = HashMap::new();
     // `order` lists parents before their children, so a parent's flag is always known.
     let mut hidden_nodes: HashSet<usize> = HashSet::new();
@@ -53,12 +54,16 @@ pub(crate) fn build(
         };
         positions.insert(idx, (x, y));
         let mut ascent = 0.0;
+        // Lines that were measured without features and axes are drawn without them.
+        let mut is_set = true;
         // Hidden text is never measured: no lines, decoration or diagnostics.
-        let lines = if n.kind == "text" && !hidden {
+        let mut lines = if n.kind == "text" && !hidden {
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
+                is_set = m.typed;
                 crate::text_lines::diagnostics(&mut diagnostics, n, m);
+                notes.add(n, &req, m);
                 crate::text_lines::align(m, p, quantize(l.size.width))
             } else {
                 misses.insert(req.key.clone(), req);
@@ -67,6 +72,12 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
+        let size = (quantize(width), quantize(height));
+        let text_path = crate::text_lines::path(&mut diagnostics, n, &lines, size);
+        if p.text_path.is_some() && text_path.is_none() {
+            // Nothing of its path can be seen: it is no straight text for that.
+            lines.clear();
+        }
         let vector = match n.kind.as_str() {
             "vector" => Some(Box::new(crate::vector::scene(p).map_err(err)?)),
             _ => None,
@@ -75,16 +86,33 @@ pub(crate) fn build(
             vectors.diagnostics(&mut outside, &n.id, vector);
         }
         // The paint of a vector is in its own field: whatever fills boxes would fill its bounds.
-        let boxed = vector.is_none();
+        // The same goes for the stroke and the shadows of a text.
+        let (boxed, text) = (vector.is_none(), n.kind == "text");
         let (stroke, extra_strokes) = match &p.stroke {
-            Some(s) if n.kind != "text" && boxed => s.scene(),
+            Some(s) if !text && boxed => s.scene(),
             _ => (None, Vec::new()),
+        };
+        let text_stroke = p.stroke.as_ref().filter(|_| text);
+        let shadow = p.shadow.clone().unwrap_or_default();
+        let (shadow, text_shadow) = match (text, boxed) {
+            (true, _) => (Vec::new(), shadow),
+            (_, true) => (shadow, Vec::new()),
+            _ => Default::default(),
+        };
+        let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
+            // Glyphs have one fill, whatever its kind.
+            fill if text => {
+                let own = fill.and_then(Fills::text).cloned();
+                (own.unwrap_or_else(|| "#182230".into()), Vec::new())
+            }
+            None => ("transparent".into(), Vec::new()),
+            Some(fill) => fill.scene(),
         };
         let radius = (p.radius.as_ref().filter(|_| boxed)).map_or(Sides::All(0.0), |r| match r {
             Sides::All(v) => Sides::All(*v),
             _ => Sides::Each(r.each()),
         });
-        let round = n.kind != "text" && radius.each().iter().any(|r| *r > 0.0);
+        let round = !text && radius.each().iter().any(|r| *r > 0.0);
         nodes.push(SceneNode {
             id: n.id.clone(),
             effective_theme: p
@@ -114,27 +142,54 @@ pub(crate) fn build(
             font_size: p.font_size.unwrap_or(16.0),
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
-            decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
-            fill: p.fill.clone().filter(|_| boxed).unwrap_or_else(|| {
-                if n.kind == "text" {
-                    "#182230".into()
-                } else {
-                    "transparent".into()
-                }
-            }),
+            font_features: boxed_tags(&p.font_features).filter(|_| is_set),
+            font_variations: boxed_tags(&p.font_variations).filter(|_| is_set),
+            decoration: crate::text_lines::decoration(p, ascent)
+                .filter(|_| !hidden)
+                .map(Box::new),
+            fill,
+            extra_fills,
             asset_id: p.asset_id.clone(),
             fit: crate::scene_fit(p.fit.as_deref())
                 .unwrap_or("contain")
                 .into(),
+            adjust: (p.adjust)
+                .filter(|adjust| n.kind == "image" && !adjust.is_nothing())
+                .map(Box::new),
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
             clip_authored: p.clip == Some(true),
             radius,
             corner_smoothing: p.corner_smoothing.filter(|_| round).unwrap_or(0.0),
-            shadow: p.shadow.clone().unwrap_or_default(),
+            shadow,
+            effects: crate::model::shown_effects(p.effects.as_deref().unwrap_or_default()),
+            blend_mode: match idx == root_idx {
+                // Blending ends there.
+                true => BlendMode::Normal,
+                false => p.blend_mode.unwrap_or_default(),
+            },
+            mask: (p.mask.clone())
+                .filter(|mask| !mask.is_none())
+                .map(Box::new),
+            is_mask: p
+                .is_mask
+                .filter(|_| idx != root_idx)
+                .and_then(|mask| mask.0),
+            // An export has a node as its root upright and once.
+            rotate: (p.rotate)
+                .filter(|degrees| idx != root_idx && !is_whole_turn(*degrees))
+                .unwrap_or(0.0),
+            flip: p.flip.filter(|_| idx != root_idx).unwrap_or_default(),
+            repeat: (p.repeat.as_ref())
+                .filter(|_| idx != root_idx)
+                .and_then(|repeat| repeat.0.clone())
+                .map(Box::new),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,
+            text_stroke: text_stroke.and_then(StrokeProp::text_scene).map(Box::new),
+            text_shadow,
+            text_path,
             hidden,
             vector,
         });
@@ -167,9 +222,14 @@ pub(crate) fn build(
             nodes,
             fonts: input.fonts.clone(),
             assets: input.assets.clone(),
-            diagnostics: crate::text_lines::cap(diagnostics),
+            diagnostics: crate::text_lines::cap(notes.around(diagnostics)),
         },
     })
+}
+
+fn boxed_tags<T: Clone>(tags: &Option<Tags<T>>) -> Option<Box<Tags<T>>> {
+    let tags = tags.as_ref().filter(|tags| !tags.is_empty())?;
+    Some(Box::new(tags.clone()))
 }
 
 /// The painted surface: the input viewport, except that a hug root's computed height

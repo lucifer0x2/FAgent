@@ -10,16 +10,18 @@
 //! has to look as it does in the whole of it.
 mod blur;
 mod edge;
+mod exact;
 mod glyphs;
 mod part;
 mod plan;
 mod sweep;
 
+use crate::blend::Detail;
 use crate::encode::EncodeOptions;
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::Shadows;
-use crate::{cull, geometry};
+use crate::{cull, decoration, geometry};
 use fagent_layout::SceneNode;
 use part::is_empty;
 pub(crate) use part::Part;
@@ -46,6 +48,13 @@ pub(crate) struct Band {
 }
 
 impl Band {
+    pub fn detail(&self) -> Detail {
+        Detail {
+            collapse: self.collapse,
+            scale: self.lod_scale,
+        }
+    }
+
     pub fn of(options: &EncodeOptions, device_scale: f64) -> Self {
         Self {
             scale: band_scale(device_scale),
@@ -148,9 +157,13 @@ impl Seen {
     }
 }
 
-/// Where a text node's glyphs are, with room for what those of most fonts have outside their
-/// line.
+/// Where a text node's glyphs, the line around them and its underlines are, with room for what those
+/// of most fonts have outside their line of text.
 pub(crate) fn ink(n: &SceneNode) -> Rect {
+    if let Some(around) = crate::text_path::around(n) {
+        let reach = crate::text::reach(n);
+        return around.inflate(reach, reach);
+    }
     let b = geometry::rect(&n.bounds);
     let size = f64::from(n.font_size);
     let lines = n.lines.iter().map(|l| {
@@ -163,7 +176,10 @@ pub(crate) fn ink(n: &SceneNode) -> Rect {
             y + 0.4 * size,
         )
     });
-    lines.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
+    let reach = crate::text::reach(n);
+    let all = lines.chain(decoration::area(n));
+    let all = all.reduce(|a, b| a.union(b));
+    all.map_or(Rect::ZERO, |all| all.inflate(reach, reach))
 }
 
 /// Where the glyphs of any font are. A clip around all of it does not have to be compared with what

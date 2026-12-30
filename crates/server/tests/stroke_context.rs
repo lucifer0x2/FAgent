@@ -73,7 +73,7 @@ async fn design_context_keeps_authored_stroke_and_resolves_it_per_theme() {
 }
 
 #[tokio::test]
-async fn props_reference_lists_stroke_for_box_kinds_only() {
+async fn props_reference_lists_stroke_for_every_kind_but_page() {
     let s = Server::start().await;
     let read = s
         .rpc("resources/read", json!({"uri":"skill://fagent/props.md"}))
@@ -83,11 +83,9 @@ async fn props_reference_lists_stroke_for_box_kinds_only() {
         .lines()
         .find(|l| l.starts_with("| `stroke` |"))
         .expect("a row for stroke");
-    let kinds: Vec<&str> = row.split('|').nth(2).unwrap().trim().split(", ").collect();
-    for kind in ["page", "frame", "group", "rectangle", "text", "image"] {
-        let listed = kinds.contains(&kind);
-        assert_eq!(listed, !matches!(kind, "page" | "text"), "{kind}: {row}");
-    }
+    let kinds = row.split('|').nth(2).unwrap().trim();
+    assert_eq!(kinds, "all but page", "{row}");
+    assert!(row.contains("On text one outline of the glyphs"), "{row}");
 }
 
 #[tokio::test]

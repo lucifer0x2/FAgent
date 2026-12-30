@@ -86,8 +86,8 @@ stored operation stays the operation and idempotent replay is unchanged.
   goes right after the source; under another parent without `index` it is appended.
   `parentId` may lie inside the source subtree: the subtree is read before any write and
   copied once.
-- Inside the copy, `links[].to` and `animations[].triggerNodeId` that name a node of the
-  source subtree point at its copy; other references are kept. A link to a copied root frame is
+- Inside the copy, `links[].to`, `animations[].triggerNodeId` and the `nodeId` of a `pattern` paint that name a node
+  of the source subtree point at its copy; other references are kept. A link to a copied root frame is
   remapped even when the copy is not a root frame (placed under a non-page parent), so such a
   batch fails navigation validation; copy the frame onto a page or fix the link afterwards. A kept trigger must still be
   an ancestor of the copy (the destination parent or above it), otherwise the operation

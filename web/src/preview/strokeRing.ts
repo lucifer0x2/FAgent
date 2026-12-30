@@ -1,13 +1,15 @@
 /**
- * Strokes of a box that a CSS border does not have, with dashes beyond one pair of lengths, an offset
- * or a cap: a path in an SVG over the box. Pure.
+ * Strokes of a box that a CSS border does not have, with a paint or with dashes beyond one pair of
+ * lengths: a ring in an SVG over the box. A paint server is placed in the box. Pure.
  */
-import type { Bounds, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import type { Bounds, Quad, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
 import { clampedCorners, corners } from "../../../renderer/corners.ts";
 import { strokeEdges } from "../../../renderer/stroke.ts";
+import { spreadRadius } from "./boxLayers.ts";
 import { EDGES, hasCornerShape, smoothingLeft } from "./cornerShape.ts";
 import { isRing, sceneStrokes, type Declarations } from "./paintStyle.ts";
-import { hexColor, type Markup } from "./vectorPaint.ts";
+import { hexColor, serverUrl, strokePaint, type FillServer } from "./vectorPaint.ts";
+import type { Markup } from "./vectorServer.ts";
 
 /** One stroke of a node, as some scene has it. */
 export type Ring = Pick<SceneNode, "radius" | "bounds" | "cornerSmoothing"> & {
@@ -118,6 +120,24 @@ function box({ x, y, w, h }: Side, corners: Corner[]): string {
   return `M${points(0).at(-1)}${[1, 2, 3, 0].map(turn).join("")}Z`;
 }
 
+/** What each corner has of the smoothing, as the box itself: a browser that cannot smooth it shows round
+ * corners. */
+const amountsOf = ({ bounds, cornerSmoothing = 0 }: Omit<Ring, "stroke">, radii: Quad) =>
+  smoothingLeft(bounds, radii, hasCornerShape() ? cornerSmoothing : 0);
+
+/** The path of the box of `node`, in px of that, or `more` around it, as a shadow with that spread. */
+export function outline(node: Omit<Ring, "stroke">, more = 0): string {
+  const { width, height } = node.bounds;
+  const radii = clampedCorners(node.bounds, node.radius);
+  const amounts = amountsOf(node, radii);
+  const around = radii.map((r, k): Corner => {
+    const own = more ? spreadRadius(r, more) : r;
+    return { x: own, y: own, amount: amounts[k], ease: amounts[k] * radii[k] };
+  });
+  const [w, h] = [width + 2 * more, height + 2 * more];
+  return w > 0 && h > 0 ? box({ x: -more, y: -more, w, h }, around) : "";
+}
+
 /** `corners` that may be too large for a box, as `Corners::reduced` of `corners.rs` has them: one factor for
  * all radii, and what an edge then has no room for is taken off the smoothing at its ends. */
 function reduced({ w, h }: Side, corners: Corner[]): Corner[] {
@@ -137,15 +157,20 @@ function reduced({ w, h }: Side, corners: Corner[]): Corner[] {
 }
 
 /** The path of `ring`, in px of the box of its node. Dashes are cut from the solid ring, which has the curves
- * of its edges where the line along its middle or the end of a dash has not. */
-export function ringMarkup(ring: Ring): Markup {
-  const paint = hexColor(ring.stroke.color[0]) ?? "none";
-  const { stroke, radius, bounds, cornerSmoothing = 0 } = ring;
+ * of its edges where the line along its middle or the end of a dash has not. `paint` is what it is painted
+ * with, which one of `servers` is otherwise. */
+export function ringMarkup(
+  ring: Ring,
+  servers: FillServer[],
+  paint = (ring.stroke.paint
+    ? serverUrl(strokePaint(ring.stroke) as FillServer["paint"], servers)
+    : hexColor(ring.stroke.color[0])) ?? "none",
+): Markup {
+  const { stroke, radius, bounds } = ring;
   const own: Bounds = { ...bounds, x: 0, y: 0 };
   const { o, oR, i, iR } = strokeEdges(own, corners(radius), stroke.width, stroke.align);
   const radii = clampedCorners(own, radius);
-  // As the box itself: a browser that cannot smooth it shows round corners.
-  const amounts = smoothingLeft(own, radii, hasCornerShape() ? cornerSmoothing : 0);
+  const amounts = amountsOf(ring, radii);
   // Outlines at a distance have other radii, and start as far beyond them as that of the box.
   const smooth = (all: { x: number; y: number }[]) =>
     all.map((r, k): Corner => {

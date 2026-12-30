@@ -6,12 +6,11 @@
 //! Errors name the whole field, down to `props.path[2].stroke.color`, and quote at most
 //! [`QUOTED`] characters of what was written: a path has up to 16 KiB.
 use super::{
-    paint,
     scope::Resolver,
     stroke::{dash_offset, dash_pattern, one_of},
     values::*,
 };
-use crate::{error::*, model::NodeKind};
+use crate::error::*;
 use fagent_layout::MAX_MITER_LIMIT;
 use fagent_vector::{limits::MAX_PARTS, scan_node, ViewBox};
 use serde_json::{Map, Value};
@@ -47,8 +46,20 @@ impl Resolver<'_> {
         Ok(())
     }
 
-    /// The references of a vector's stroke at `field`, whole or a part of one.
-    pub(super) fn resolve_vector_stroke(&self, stroke: &mut Value, field: &str) -> Result<()> {
+    /// The references of a vector's stroke at `field`, whole or a part of one. Its color may be a
+    /// paint, that of an `entry` of `path` may not.
+    pub(super) fn resolve_vector_stroke(
+        &self,
+        stroke: &mut Value,
+        field: &str,
+        entry: bool,
+    ) -> Result<()> {
+        if let Some(color) = stroke.get_mut("color").filter(|_| !entry) {
+            let is_paint = color.get("type").is_some() || color.get("styleId").is_some();
+            if is_paint {
+                self.resolve_stroke_paint(color, &format!("{field}.color"))?;
+            }
+        }
         for (key, expected) in [("color", "color"), ("width", "dimension")] {
             if let Some(value) = stroke.as_object_mut().and_then(|s| s.get_mut(key)) {
                 self.vector_reference(value, expected, &format!("{field}.{key}"))?;
@@ -69,7 +80,7 @@ impl Resolver<'_> {
                 }
             }
             if let Some(stroke) = entry.get_mut("stroke") {
-                self.resolve_vector_stroke(stroke, &format!("props.path[{i}].stroke"))?;
+                self.resolve_vector_stroke(stroke, &format!("props.path[{i}].stroke"), true)?;
             }
         }
         Ok(())
@@ -93,16 +104,9 @@ pub fn merge_state_strokes(props: &mut Map<String, Value>) {
     }
 }
 
-/// `fill` of a vector or of one of its states: as on boxes, or `"none"`.
-pub(super) fn fill(value: &Value) -> Result<()> {
-    match is_none(value) {
-        true => Ok(()),
-        false => paint::paint(value, &NodeKind::Vector),
-    }
-}
-
-/// Checks the resolved stroke at `field`, or the part of one that a state or an entry gives.
-pub(super) fn stroke(value: &Value, field: &str) -> Result<()> {
+/// Checks the resolved stroke at `field`, or the part of one that a state or an `entry` of `path`
+/// gives.
+pub(super) fn stroke(value: &Value, field: &str, entry: bool) -> Result<()> {
     let stroke = value.as_object().ok_or_else(|| {
         let kind = if value.is_array() { ", not a list" } else { "" };
         invalid(
@@ -113,8 +117,15 @@ pub(super) fn stroke(value: &Value, field: &str) -> Result<()> {
     for (key, value) in stroke {
         let at = format!("{field}.{key}");
         match key.as_str() {
+            "color" if value.get("type").is_some() => match entry {
+                true => return Err(invalid(&at, "The stroke of an entry is solid; put any other paint on the vector's own stroke")),
+                false => super::paint::check_paint(value, &at)?,
+            },
             "color" => color(value).map_err(|_| {
-                invalid(&at, "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style")
+                invalid(&at, match entry {
+                    true => "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token or a solid fill style",
+                    false => "Stroke color must be one #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a fill style or a paint such as a gradient",
+                })
             })?,
             "width" => number(value, 0., 100_000., &at).map_err(|_| {
                 invalid(&at, "Stroke width must be one number 0..100000 in viewBox units, or a dimension token")
@@ -277,12 +288,12 @@ pub(super) fn stroke_colors(props: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn view_box(value: &Value) -> Result<()> {
+pub(super) fn view_box(value: &Value, field: &str) -> Result<()> {
     let values = value.as_array().filter(|values| values.len() <= 4);
     let values = values.and_then(|v| v.iter().map(Value::as_f64).collect::<Option<Vec<_>>>());
     match values.and_then(|values| ViewBox::new(&values)) {
         Some(_) => Ok(()),
-        None => Err(invalid("props.viewBox", ViewBox::RULE)),
+        None => Err(invalid(field, ViewBox::RULE)),
     }
 }
 
@@ -336,13 +347,13 @@ fn entry(value: &Value, index: usize) -> Result<&str> {
             "d" => {}
             "fill" if is_none(value) => {}
             "fill" if value.get("type").is_some() => {
-                return Err(invalid(&field, "The fill of an entry is solid; put a gradient on the vector's own fill"))
+                return Err(invalid(&field, "The fill of an entry is solid; put any other paint on the vector's own fill"))
             }
             "fill" => color(value).map_err(|_| {
                 invalid(&field, "The fill of an entry must be #RGB, #RGBA, #RRGGBB or #RRGGBBAA, a color token, a solid fill style or \"none\"")
             })?,
             "stroke" if is_none(value) => {}
-            "stroke" => stroke(value, &field)?,
+            "stroke" => stroke(value, &field, true)?,
             "fillRule" => fill_rule(value, &field)?,
             "opacity" => number(value, 0., 1., &field)?,
             "op" if value.as_str().is_some_and(|op| OPS.contains(&op)) => {}

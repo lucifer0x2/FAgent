@@ -1,5 +1,5 @@
-// Joined shapes, tapers, long dashes and smoothed corners in the engine (Task 65), in the pinned
-// Chromium: they look alike on WebGPU, WebGL2 and vello_cpu. `KEEP=<folder>` writes the boards there.
+// Joined shapes, tapers, long dashes and smoothed corners in the engine (Task 65), with paints, shadows, turns
+// and copies, in the pinned Chromium: they look alike on WebGPU, WebGL2 and vello_cpu. `KEEP=<folder>` writes the boards there.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,11 +19,20 @@ const looks = [
   ["vector", { path: WAVE, stroke: { color: "#13182a", width: 2, dash: [4, 3, 0.01, 3], dashOffset: 2 } }],
   ["rectangle", { fill: sky, radius: 30, cornerSmoothing: 1, shadow: [{ y: 6, blur: 14, color: "#13182a80" }] }],
   ["rectangle", { fill: "#ffffff", radius: 24, cornerSmoothing: 0.6, stroke: { color: "#d62456", width: 4, dash: [12, 8, 0.01, 8], cap: "round" } }],
+  ["rectangle", { rotate: 20, radius: 24, cornerSmoothing: 1, stroke: { color: sky, width: 8, dash: [12, 8, 4, 8], align: "center" } }],
+  ["vector", {
+    fill: ["#fde047", { ...sky, opacity: 0.6, blendMode: "multiply" }], shadow: [{ y: 4, blur: 6, color: "#13182a80" }],
+    path: [{ d: DISC }, { d: "M10 9h13v14h-13z", op: "exclude" }, { d: "M0 11h24v3h-24z", op: "subtract" }],
+  }],
+  ["frame", {
+    width: 50, height: 50, radius: 16, cornerSmoothing: 0.6, stroke: { color: sky, width: 4, dash: [0.01, 7], cap: "round" },
+    repeat: { type: "linear", count: 3, offset: [28, 28] },
+  }],
 ];
 const nodes = [
   node("page", "page", null, 0, { name: "Website" }),
   node("frame", "frame", "page", 0, {
-    name: "Screen", width: 390, height: 270, radius: 32, cornerSmoothing: 0.6, fill: "#e2e8f0",
+    name: "Screen", width: 390, height: 395, radius: 32, cornerSmoothing: 0.6, fill: "#e2e8f0",
   }),
   ...looks.map(([kind, look], i) =>
     node(`look${i}`, kind, "frame", i, {
@@ -31,7 +40,7 @@ const nodes = [
     }),
   ),
   // At the edge of the frame, which clips it.
-  node("edge", "vector", "frame", 9, { x: 340, y: 205, width: 80, height: 80, ...looks[0][1] }),
+  node("edge", "vector", "frame", 12, { x: 340, y: 205, width: 80, height: 80, ...looks[0][1] }),
 ];
 
 /** The engine's status once it has drawn everything and drew nothing for 500 ms. */

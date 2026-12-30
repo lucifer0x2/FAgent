@@ -148,7 +148,7 @@ impl DependencyIndex {
                             .map(|id| format!("font:{id}")),
                     );
                 }
-                "component" | "link" => {
+                "component" | "link" | "node" => {
                     if let Some(page) = self.tree.page(id) {
                         queue.push(format!("page:{page}"));
                     }
@@ -181,6 +181,7 @@ fn scan(value: &Value, keys: &mut BTreeSet<String>) {
                         "assetId" => Some("asset"),
                         "componentId" => Some("component"),
                         "to" => Some("link"),
+                        "nodeId" => Some("node"),
                         _ => None,
                     };
                     if let Some(kind) = kind {

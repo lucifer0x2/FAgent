@@ -128,6 +128,7 @@ fn scan(value: &Value, node: &str, refs: &mut BTreeMap<String, BTreeSet<String>>
                         "assetId" => Some("asset"),
                         "componentId" => Some("component"),
                         "to" => Some("link"),
+                        "nodeId" => Some("node"),
                         _ => None,
                     };
                     if let Some(kind) = kind {

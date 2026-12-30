@@ -208,6 +208,12 @@ pub(super) fn read_scoped(
             .as_array_mut()
             .unwrap()
             .extend(text_diagnostics);
+        let hidden = diagnostics::hidden_effects(full_scope, |id| by_id.get(id).copied());
+        let masks = diagnostics::masks_in_layouts(full_scope);
+        response["diagnostics"]
+            .as_array_mut()
+            .unwrap()
+            .extend(hidden.into_iter().chain(masks));
         let resources =
             tree_resources::entries(s, &scoped.resolved_tokens(theme)?, compact.as_ref())?;
         if let Some(referenced) = compact.as_ref().filter(|_| ocd) {

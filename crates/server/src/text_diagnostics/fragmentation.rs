@@ -89,6 +89,8 @@ fn authored_with_intent(intent: intent::Intent<'_>, nodes: &[Node], frame: &str)
                 p["textTransform"],
                 p["textAlign"],
                 p["textDecoration"],
+                p["fontFeatures"],
+                p["fontVariations"],
                 p["y"].as_f64().unwrap_or(0.).round()
             ])
             .to_string();

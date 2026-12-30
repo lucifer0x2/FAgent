@@ -9,7 +9,7 @@ use crate::{
     layers::Layers,
     session::SavedTab,
 };
-use fagent_engine_wasm::{Model, NodeBounds, Placement};
+use fagent_engine_wasm::{Model, NodeBounds, Placement, Quad};
 use fagent_paint_vello::{vello_common::TextureId as ImageId, Image};
 use std::{
     sync::{
@@ -43,12 +43,14 @@ const ARRANGE: Arrange = Arrange::Rows;
 /// Where a node is drawn on the board, scene px.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
-    /// `[x, y, width, height]`.
+    /// `[x, y, width, height]`: of the box around it, when it is turned.
     pub rect: [f64; 4],
     /// Corner radii, clockwise from the top left.
     pub radii: [f64; 4],
     /// `cornerSmoothing`.
     pub smoothing: f64,
+    /// Its corners, when it or something around it is turned (`rotate`, `flip`).
+    pub quad: Option<Quad>,
 }
 
 pub struct Tab {
@@ -369,7 +371,27 @@ impl Tab {
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.guard(|tab| tab.loader.image(image, source));
+        self.guard(|tab| tab.loader.image(&tab.model, image, source));
+    }
+
+    /// The pixels that [`Tab::wants_copy`] asks for, before [`Tab::image`] of the same one.
+    pub fn copy(&mut self, image: &Resource, copy: Image) {
+        self.guard(|tab| tab.loader.copy(image, copy));
+    }
+
+    /// Whether the GPU has `image` already and only its pixels are missing.
+    pub fn has_image(&self, image: &Resource) -> bool {
+        self.loader.has_image(image)
+    }
+
+    /// Whether effects need the pixels of `image`. One that is brought again loses those it had.
+    pub fn wants_copy(&self, image: &Resource) -> bool {
+        self.model.copies_image(&image.id)
+    }
+
+    /// The longest side that `image` of `width` × `height` px may have on the GPU.
+    pub fn longest_side(&mut self, image: &Resource, width: u32, height: u32) -> u32 {
+        self.model.longest_side(&image.id, width, height)
     }
 
     /// GPU images the project does not use any more, to be freed.
@@ -479,19 +501,23 @@ impl Tab {
     /// nothing for it. `node` may be a virtual instance child.
     pub fn shape(&self, node: &str) -> Option<Shape> {
         let frame = self.model.frame(self.holder(node)?)?;
+        let quad = frame.quad(node);
         let node = frame.node(node).filter(|node| !node.hidden)?;
         let (bounds, at) = (&node.bounds, &frame.placement);
         let (width, height) = (f64::from(bounds.width), f64::from(bounds.height));
         let most = width.min(height) / 2.0;
+        let quad = quad.map(|quad| quad.map(|[x, y]| [at.x + x, at.y + y]));
+        let upright = [
+            at.x + f64::from(bounds.x),
+            at.y + f64::from(bounds.y),
+            width,
+            height,
+        ];
         Some(Shape {
-            rect: [
-                at.x + f64::from(bounds.x),
-                at.y + f64::from(bounds.y),
-                width,
-                height,
-            ],
+            rect: quad.map_or(upright, around),
             radii: node.radius.each().map(|radius| f64::from(radius).min(most)),
             smoothing: node.corner_smoothing.into(),
+            quad,
         })
     }
 
@@ -513,6 +539,7 @@ impl Tab {
             rect: [at.x, at.y, at.width, at.height],
             radii: [radius.min(at.width.min(at.height) / 2.0); 4],
             smoothing: number("cornerSmoothing").unwrap_or(0.0),
+            quad: None,
         }
     }
 
@@ -521,6 +548,17 @@ impl Tab {
         let (_, frame) = self.document()?.locate(self.selection()?)?;
         Some(frame)
     }
+}
+
+/// `[x, y, width, height]` of the box around `corners`.
+fn around(corners: Quad) -> [f64; 4] {
+    let range = |k: usize| {
+        let side = corners.iter().map(|corner| corner[k]);
+        let low = side.clone().fold(f64::INFINITY, f64::min);
+        (low, side.fold(f64::NEG_INFINITY, f64::max) - low)
+    };
+    let ((x, width), (y, height)) = (range(0), range(1));
+    [x, y, width, height]
 }
 
 /// The first page with frames, else the first page.

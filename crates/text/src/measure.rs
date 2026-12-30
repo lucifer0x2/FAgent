@@ -34,6 +34,15 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
     {
         return Err(TextError::InvalidRequest);
     }
+    let typed;
+    let is_typed = !r.font_features.is_empty() || !r.font_variations.is_empty();
+    let font = match is_typed {
+        true => {
+            typed = font.typed(&r.font_features, &r.font_variations);
+            &typed
+        }
+        false => font,
+    };
     let extents = font.line_extents(r.font_size)?;
     let metrics = extents.metrics();
     let spacing = r.letter_spacing.unwrap_or(0.0);
@@ -94,6 +103,10 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
         height: round64(texts.len() as f64 * r.line_height as f64),
         ascent: metrics.ascent,
         missing: font.missing_codepoints(&rendered)?,
+        typed: is_typed,
+        gaps: cfg!(feature = "gaps") && r.ink_band.is_some(),
+        missing_features: font.lacks_features(&r.font_features),
+        missing_axes: font.lacks_axes(&r.font_variations),
         ..Measurement::default()
     };
     if let Some(mark) = inserted_marker {
@@ -110,6 +123,11 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
         let run = font.positioned_run(&text, r.font_size, spacing)?;
         let width = ceil64(run.advance);
         let ink_bounds = Some(font.ink_bounds(&run, r.font_size)?);
+        let gaps = match &r.ink_band {
+            #[cfg(feature = "gaps")]
+            Some(band) => font.gaps(&run, r.font_size, band, width)?.into(),
+            _ => Box::default(),
+        };
         measurement.width = measurement.width.max(width);
         measurement.lines.push(TextLine {
             text,
@@ -117,6 +135,7 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
             y: round64(index as f64 * r.line_height as f64 + baseline),
             width,
             ink_bounds,
+            gaps,
         });
     }
     Ok(measurement)

@@ -50,12 +50,41 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if !(0.0..=1.0).contains(&smoothing) {
             return Err(err("Invalid corner smoothing"));
         }
-        if p.shadow.as_ref().is_some_and(|s| {
-            !["frame", "group", "rectangle", "image"].contains(&n.kind.as_str())
-                || s.len() > 8
-                || s.iter().any(|s| !s.valid())
+        if p.shadow.as_ref().is_some_and(|s| match n.kind.as_str() {
+            "frame" | "group" | "rectangle" | "image" => {
+                s.len() > 8 || s.iter().any(|s| !s.valid())
+            }
+            "text" | "vector" => {
+                s.len() > MAX_TEXT_SHADOWS || s.iter().any(|s| !s.valid_on_outline())
+            }
+            _ => true,
         }) {
-            return Err(err("Invalid box shadow"));
+            return Err(err("Invalid shadow"));
+        }
+        let effects = p.effects.as_deref().unwrap_or_default();
+        if !effects.is_empty() && (n.kind == "page" || !valid_effects(effects, &n.kind)) {
+            return Err(err("Invalid effects"));
+        }
+        if n.kind == "page" && p.blend_mode.is_some() {
+            return Err(err("A page has no blend mode"));
+        }
+        if n.kind == "page" && (p.mask.is_some() || p.is_mask.is_some()) {
+            return Err(err("A page has no mask and is none"));
+        }
+        if let Some(mask) = p.mask.as_ref().filter(|mask| !mask.is_none()) {
+            mask.check()?;
+        }
+        let turn = p.rotate.unwrap_or(0.0);
+        if !turn.is_finite() || turn.abs() > MAX_TURN {
+            return Err(err("Invalid rotation"));
+        }
+        if let Some(repeat) = p.repeat.as_ref().and_then(|repeat| repeat.0.as_ref())
+            && (!repeat.valid() || !["frame", "group"].contains(&n.kind.as_str()))
+        {
+            return Err(err("Invalid repeat"));
+        }
+        if n.kind == "page" && (p.rotate.is_some() || p.flip.is_some()) {
+            return Err(err("A page is not turned"));
         }
         layout::properties(n)?;
         for d in [&p.width, &p.height] {
@@ -99,6 +128,9 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         if text_bytes > 1024 * 1024 {
             return Err(err("Frame text exceeds 1 MiB budget"));
         }
+        if p.adjust.is_some_and(|adjust| !adjust.valid()) {
+            return Err(err("Invalid image adjustment"));
+        }
         if crate::scene_fit(p.fit.as_deref()).is_none() {
             return Err(err("Unsupported image fit"));
         }
@@ -111,6 +143,13 @@ pub(crate) fn validate(input: &LayoutInput) -> Result<(), LayoutError> {
         {
             return Err(err("Crop must be a normalized source rectangle"));
         }
+    }
+    let repeats = input.nodes.iter().map(|n| {
+        let repeat = n.props.repeat.as_ref().and_then(|repeat| repeat.0.as_ref());
+        (n.id.as_str(), n.parent_id.as_deref(), repeat)
+    });
+    if copied_nodes(repeats) > MAX_COPIED_NODES {
+        return Err(err("Repeats paint too many nodes"));
     }
     if ids
         .get(&input.frame_id)

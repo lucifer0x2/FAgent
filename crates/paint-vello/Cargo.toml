@@ -10,7 +10,7 @@ default = ["cpu"]
 # vello_cpu backend: native PNG export and the parity reference.
 cpu = ["dep:vello_cpu"]
 # vello_gpu scene encoding (renderer backends are chosen by the embedding crate).
-gpu = ["dep:vello_gpu", "dep:glifo"]
+gpu = ["dep:vello_gpu", "dep:glifo", "vello_gpu/gradient_sweep"]
 # Native CLIs: a scene JSON to PNG with vello_cpu (images decoded by fagent-paint-core).
 cli = ["export", "dep:png"]
 # Strict server/CLI PNG export through the shared fagent-paint-core contract.

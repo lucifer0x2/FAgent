@@ -67,6 +67,15 @@ export function resolveNumber(
   return { warning: `unsupported number value ${JSON.stringify(value)}` };
 }
 
+/** `color`, hex, with `opacity` in its alpha, as the server has it. */
+function faded(color: string, opacity: number): string {
+  const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[0].slice(1);
+  if (!hex || opacity >= 1) return color;
+  const digits = hex.length < 6 ? [...hex].map((digit) => digit + digit).join("") : hex;
+  const alpha = parseInt(digits.slice(6) || "ff", 16) * Math.max(0, opacity);
+  return `#${digits.slice(0, 6)}${Math.round(alpha).toString(16).padStart(2, "0")}`;
+}
+
 /** A color literal, `{tokenId}` of a color token or `{styleId}` of a fill style. */
 export function resolveColor(
   table: TokenTable,
@@ -87,6 +96,14 @@ export function resolveColor(
       return { warning: `style "${style.id}" is not a fill style` };
     if (isObject(style.value) && "styleId" in style.value)
       return { warning: `style "${style.id}" aliases another style` };
+    if (isObject(style.value) && style.value.type === "solid") {
+      const { color, opacity = 1 } = style.value;
+      if (isObject(color) && "styleId" in color)
+        return { warning: `style "${style.id}" aliases another style` };
+      const [own, alpha] = [resolveColor(table, color), resolveNumber(table, opacity)];
+      if ("warning" in own) return own;
+      return "warning" in alpha ? alpha : { value: faded(own.value, alpha.value) };
+    }
     return resolveColor(table, style.value);
   }
   return { warning: `unsupported color value ${JSON.stringify(value)}` };

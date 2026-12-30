@@ -86,7 +86,7 @@ pub(super) fn closure(snapshot: &Snapshot, pages: &[String]) -> Result<BTreeSet<
                     scan(&s.value, &mut queue);
                 }
             }
-            "component" | "link" => {
+            "component" | "link" | "node" => {
                 if let Some(page) = page(&candidate.nodes, id) {
                     queue.push(format!("page:{page}"));
                 }
@@ -117,6 +117,7 @@ fn scan(value: &Value, queue: &mut Vec<String>) {
                         "assetId" => Some("asset"),
                         "componentId" => Some("component"),
                         "to" => Some("link"),
+                        "nodeId" => Some("node"),
                         _ => None,
                     };
                     if let Some(kind) = kind {

@@ -24,6 +24,8 @@ export interface EngineSummary {
   sourceSceneKey: string;
   diagnostics: unknown[];
   fonts: string[];
+  /** The images it draws. The ID of one that is adjusted has more after that of its asset
+   * (`frameLoader.ts`, `assetOf`), and the engine adjusts its pixels when it gets them. */
   assets: { id: string; hash: string; mediaType: string }[];
   /** Union of node bounds `[x, y, width, height]`, frame-local; clicks outside cannot hit. */
   hitArea: [number, number, number, number] | null;
@@ -53,6 +55,9 @@ export interface Camera {
   height: number;
 }
 
+/** Four points `[x, y]`. */
+export type Corners = [[number, number], [number, number], [number, number], [number, number]];
+
 export interface NodeBounds {
   frameId: string;
   id: string;
@@ -64,6 +69,9 @@ export interface NodeBounds {
   lines: number;
   /** `visible:false` here or on an ancestor: a zero box that takes no layout space. */
   hidden?: boolean;
+  /** Where the corners of that box are seen, clockwise from its top left one, when it or something around it is
+   * turned (`rotate`, `flip`). */
+  quad?: Corners;
 }
 
 export type PageMessage =

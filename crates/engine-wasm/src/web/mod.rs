@@ -8,7 +8,8 @@ use crate::draw::{Backdrop, View};
 use crate::frame::Placement;
 use crate::model::Model;
 use backend::{premultiply, Surface};
-use fagent_paint_vello::GpuText;
+use fagent_layout::image_of;
+use fagent_paint_vello::{adjust, shrunk, small_copy, GpuText, Image};
 use fagent_scene_wasm::StorageError;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -50,6 +51,15 @@ struct RawImage {
     rgba: Vec<u8>,
     width: u32,
     height: u32,
+    /// Of the image itself, when these are fewer pixels ([`Model::longest_side`]).
+    size: (u32, u32),
+}
+
+impl RawImage {
+    /// `image`, made of these pixels, as large as the one they are of.
+    fn sized(&self, image: Image) -> Image {
+        image.stretched(self.size.0, self.size.1)
+    }
 }
 
 #[derive(Serialize)]
@@ -62,6 +72,8 @@ struct RenderReport {
     width: f64,
     height: f64,
     scale: f64,
+    /// [`Engine::unfinished`].
+    unfinished: bool,
 }
 
 #[wasm_bindgen]
@@ -73,6 +85,7 @@ pub struct Engine {
     text: GpuText,
     images: HashMap<String, RawImage>,
     last: Option<String>,
+    unfinished: bool,
 }
 
 impl Default for Engine {
@@ -97,6 +110,7 @@ impl Engine {
             text: GpuText::Outlines,
             images: HashMap::new(),
             last: None,
+            unfinished: false,
         }
     }
 
@@ -107,9 +121,10 @@ impl Engine {
             let uploaded = surface
                 .upload(&image.rgba, image.width, image.height)
                 .map_err(|e| JsError::new(&e))?;
-            self.model.add_image(id, uploaded);
+            self.model.add_image(id, image.sized(uploaded));
         }
         self.surface = Some(surface);
+        self.copy_images();
         Ok(())
     }
 
@@ -331,7 +346,8 @@ impl Engine {
         self.images.get(id).is_some_and(|i| i.hash == hash)
     }
 
-    /// Straight RGBA8 (from `getImageData`), premultiplied and uploaded to the surface.
+    /// Straight RGBA8 (from `getImageData`), premultiplied, adjusted as `id` (that of the frame's summary)
+    /// says, and uploaded to the surface.
     pub fn add_image(
         &mut self,
         id: &str,
@@ -344,26 +360,31 @@ impl Engine {
             return Err(JsError::new("image size mismatch"));
         }
         premultiply(&mut rgba);
-        if let Some(surface) = &mut self.surface {
-            let image = surface
-                .upload(&rgba, width, height)
-                .map_err(|e| JsError::new(&e))?;
-            self.model.add_image(id, image);
-        }
-        self.images.insert(
-            id.to_owned(),
-            RawImage {
-                hash: hash.to_owned(),
-                rgba,
-                width,
-                height,
-            },
-        );
+        let most = self.model.longest_side(id, width, height);
+        let smaller = shrunk(&rgba, width, height, most);
+        let (rgba, width, height, size) = match smaller {
+            Some((rgba, to_width, to_height)) => (rgba, to_width, to_height, (width, height)),
+            None => (rgba, width, height, (width, height)),
+        };
+        let mut image = RawImage {
+            hash: hash.to_owned(),
+            rgba,
+            width,
+            height,
+            size,
+        };
+        adjust(id, &mut image.rgba);
+        self.put_image(id, image)?;
+        self.shrink_images()?;
+        self.copy_images();
         Ok(())
     }
 
     pub fn commit(&mut self, frame_id: &str) -> bool {
-        self.model.commit(frame_id)
+        let shown = self.model.commit(frame_id);
+        self.release_images();
+        self.copy_images();
+        shown
     }
 
     pub fn discard(&mut self, frame_id: &str) {
@@ -378,6 +399,7 @@ impl Engine {
     pub fn set_layout(&mut self, layout_json: &str) -> Result<(), JsError> {
         let layout: Vec<Placement> = serde_json::from_str(layout_json).map_err(js_err)?;
         self.model.set_layout(layout);
+        self.release_images();
         Ok(())
     }
 
@@ -402,7 +424,7 @@ impl Engine {
             .surface
             .as_mut()
             .ok_or_else(|| JsError::new("no surface"))?;
-        let (stats, encode_ms, submit_ms) = surface
+        let (stats, encode_ms, submit_ms, unfinished) = surface
             .render(&mut self.model, &self.view, self.text, &mut self.scene)
             .map_err(|e| JsError::new(&e))?;
         let report = json(&RenderReport {
@@ -412,9 +434,16 @@ impl Engine {
             width: self.view.width,
             height: self.view.height,
             scale: self.view.scale,
+            unfinished,
         });
         self.last = Some(report.clone());
+        self.unfinished = unfinished;
         Ok(report)
+    }
+
+    /// The last `render` had no time for every effect: another one shows more.
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
     }
 
     pub fn gpu_idle(&self) -> bool {
@@ -456,5 +485,67 @@ impl Engine {
             "frames": frames,
             "lastRender": last,
         }))
+    }
+}
+
+impl Engine {
+    fn put_image(&mut self, id: &str, image: RawImage) -> Result<(), JsError> {
+        if let Some(surface) = &mut self.surface {
+            let uploaded = surface
+                .upload(&image.rgba, image.width, image.height)
+                .map_err(|e| JsError::new(&e))?;
+            // One of another content or size under the same name.
+            if let Some(old) = self.model.paint.remove_image(id) {
+                surface.free(&old);
+            }
+            self.model.add_image(id, image.sized(uploaded));
+        }
+        self.images.insert(id.to_owned(), image);
+        Ok(())
+    }
+
+    /// Averages down the adjusted images that others have come to share their room with.
+    fn shrink_images(&mut self) -> Result<(), JsError> {
+        for id in self.model.crowded() {
+            let Some(mut image) = self.images.remove(&id) else {
+                continue;
+            };
+            let most = self.model.longest_side(&id, image.size.0, image.size.1);
+            if let Some(smaller) = shrunk(&image.rgba, image.width, image.height, most) {
+                (image.rgba, image.width, image.height) = smaller;
+            }
+            self.put_image(&id, image)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets adjusted images that no frame draws any more: every new value of a slider is another one.
+    fn release_images(&mut self) {
+        let is_adjusted = |id: &&String| image_of(id).1.is_some();
+        let adjusted = self.images.keys().filter(is_adjusted);
+        let unused = adjusted.filter(|id| !self.model.draws_image(id));
+        let unused: Vec<String> = unused.cloned().collect();
+        for id in unused {
+            self.images.remove(&id);
+            let image = self.model.paint.remove_image(&id);
+            if let (Some(image), Some(surface)) = (image, &self.surface) {
+                surface.free(&image);
+            }
+        }
+    }
+
+    /// Gives the model the pixels of images that effects need.
+    fn copy_images(&mut self) {
+        let wanted: Vec<String> = self.model.copies_wanted().map(str::to_owned).collect();
+        for id in wanted {
+            let image = self.images.get(&id);
+            let copy = image.and_then(|image| {
+                let copy = small_copy(&image.rgba, image.width, image.height).ok()?;
+                Some(image.sized(copy))
+            });
+            if let Some(copy) = copy {
+                self.model.paint.add_copy(id, copy);
+            }
+        }
     }
 }

@@ -53,15 +53,16 @@ fn cells(nodes: &mut Vec<Value>, smoothing: f64, (x, y): (f64, f64)) {
             json!({"radius": [44, 8, 26, 0], "fill": "#2456d6"}),
         ),
         (
-            "image",
+            "rectangle",
             [110.0, 40.0],
-            json!({"radius": 20, "assetId": "photo", "fit": "cover"}),
+            json!({"radius": 20, "fill": "transparent", "extraFills": [{"type": "image",
+                "assetId": "photo", "fit": "tile", "scale": 0.5}]}),
         ),
         (
             "rectangle",
             [110.0, 60.0],
-            json!({"radius": 24, "fill": {"type": "linear", "angle": 60,
-                "stops": [[0, "#2456d6"], [0.5, "#00a35c"], [1, "#2456d6"]]}}),
+            json!({"radius": 24, "fill": "transparent", "extraFills": [{"type": "conic", "angle": 0,
+                "center": [0.5, 0.5], "stops": [[0, "#2456d6"], [0.5, "#00a35c"], [1, "#2456d6"]]}]}),
         ),
         (
             "rectangle",
@@ -222,9 +223,15 @@ fn fill_clip_image_and_placeholder_cover_the_same_pixels() {
         let stops = json!([[0, "#2456d6"], [1, "#e8a15e"]]);
         for paint in [
             json!({"type": "linear", "angle": 40, "stops": stops}),
-            json!({"type": "radial", "center": [0.5, 0.5], "radius": [80, 40], "stops": stops}),
+            json!({"type": "linear", "from": [0, 0], "to": [1, 0.4], "stops": stops}),
+            json!({"type": "radial", "angle": 20, "radius": [80, 40], "stops": stops}),
+            json!({"type": "conic", "stops": stops}),
+            json!({"type": "diamond", "stops": stops}),
+            json!({"type": "image", "assetId": "photo", "fit": "cover"}),
+            json!({"type": "image", "assetId": "photo", "fit": "tile", "scale": 0.5}),
         ] {
-            let painted = on(&corners, "rectangle", json!({ "fill": paint }));
+            let look = json!({"fill": "transparent", "extraFills": [paint]});
+            let painted = on(&corners, "rectangle", look);
             assert!(alphas_apart(&fill, &painted) <= 1, "{paint} {corners}");
         }
         let image = on(

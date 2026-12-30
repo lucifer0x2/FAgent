@@ -86,9 +86,11 @@
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
 }
 
+/* Nothing behind the frame shows in what blends in it. */
 .oc-scene {
   position: relative;
   overflow: hidden;
+  isolation: isolate;
 }
 .oc-node {
   position: absolute;
@@ -98,6 +100,54 @@
 .oc-box {
   position: absolute;
   inset: 0;
+}
+/* Fills and shadows that blend (`boxLayers.ts`). */
+.oc-below,
+.oc-layer,
+.oc-above {
+  position: absolute;
+  pointer-events: none;
+}
+.oc-layer {
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+/* A node with an effect on whole pixels (`made.ts`): what is in it is there for the pointer alone. */
+.oc-picture {
+  position: absolute;
+  background-size: 100% 100%;
+  pointer-events: none;
+}
+.oc-node[data-oc-pictured] > :not(.oc-picture) {
+  opacity: 0;
+}
+/* A repeated node once more, on top of itself. */
+.oc-copy {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.oc-copy * {
+  pointer-events: none;
+}
+/* The siblings seen through a mask, and an SVG for what is only referred to: a `<mask>` (`maskContent.ts`)
+ * or filters. */
+.oc-masked {
+  position: absolute;
+  /* What has a `backdrop-filter` is not masked beyond the element. */
+  overflow: clip;
+  pointer-events: none;
+}
+.oc-masked > .oc-node {
+  pointer-events: auto;
+}
+.oc-copy .oc-masked > .oc-node {
+  pointer-events: none;
+}
+.oc-defs {
+  position: absolute;
 }
 .oc-stroke {
   position: absolute;
@@ -113,6 +163,19 @@
   white-space: pre;
   font-kerning: normal;
   pointer-events: none;
+}
+/* Copies of its glyphs, for an outline and for shadows (`textLook.ts`). */
+.oc-face > .oc-under,
+.oc-face > .oc-over,
+[class^="oc-shadow"] > .oc-line {
+  fill: none;
+}
+[class^="oc-shadow"] > .oc-line {
+  stroke: #000;
+  stroke-width: var(--oc-line);
+}
+[class^="oc-shadow"] > .oc-shape {
+  fill: #000;
 }
 .oc-rings {
   position: absolute;

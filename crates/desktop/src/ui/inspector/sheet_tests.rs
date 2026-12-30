@@ -134,6 +134,134 @@ fn every_authored_property_has_a_place() {
     assert_eq!(more, ["layout.breakpoints", "links", "states"]);
 }
 
+/// The outline of a text and a painted border read like any stroke, with the name of the paint.
+#[test]
+fn a_stroke_and_shadows_of_a_text_have_rows_of_their_own() {
+    let sweep = json!({"type":"linear","angle":90,"stops":[[0,"#ffffff"],[1,"#111111"]]});
+    let props = json!({"text":"Hi","fontId":"font","fontSize":20,"lineHeight":24,"fill":sweep,
+        "stroke":{"color":sweep,"width":2,"align":"outside"},
+        "shadow":[{"y":2,"blur":4,"color":"#000000"}]});
+    let document = fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+        "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+            {"id":"t","parentId":"home","sortKey":0,"kind":"text","props":props}],
+        "tokens":[],"styles":[],"assets":[],"fonts":[]}));
+    let sheet = sheet(&document, "t", &default).unwrap();
+    assert_eq!(
+        section(&sheet, "Layout"),
+        [
+            "Fill=Linear gradient -",
+            "Stroke=Linear gradient -",
+            "Width=2 px",
+            "Align=Outside",
+            "Shadow=#000000 100%",
+            "Offset=0, 2 px",
+            "Blur=4 px"
+        ]
+    );
+}
+
+#[test]
+fn glass_and_a_blur_that_grows_have_rows_for_what_is_written() {
+    let read = |effects: Value| {
+        let props = json!({"width":10,"effects":effects});
+        let document = fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+            "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+                {"id":"b","parentId":"home","sortKey":0,"kind":"rectangle","props":props}],
+            "tokens":[{"id":"soft","name":"Soft","type":"dimension","value":12}],
+            "styles":[],"assets":[],"fonts":[]}));
+        let sheet = sheet(&document, "b", &default).unwrap();
+        (section(&sheet, "Layout")[1..].to_vec(), lines(&sheet.more))
+    };
+    let growing = json!({"type":"blur","radius":[0, {"tokenId":"soft"}],"angle":90});
+    let (rows, _) = read(json!([growing, {"type":"backdrop-blur","radius":[8, 0]}]));
+    assert_eq!(
+        rows,
+        [
+            "Layer blur=0, Soft px",
+            "Angle=90°",
+            "Background blur=8, 0 px",
+            "Angle=180°"
+        ]
+    );
+    assert_eq!(read(json!([{"type":"glass"}])).0, ["Glass=On"]);
+    let all = json!({"type":"glass","radius":4,"depth":12,"refraction":0.5,"dispersion":0.1,"splay":1,
+        "lightIntensity":0.8,"lightAngle":-45});
+    assert_eq!(
+        read(json!([all])).0,
+        [
+            "Glass=4 px",
+            "Depth=12 px",
+            "Refraction=50%",
+            "Dispersion=10%",
+            "Splay=100%",
+            "Light=80%",
+            "Light from=-45°"
+        ]
+    );
+    let (rows, more) = read(json!([{"type":"glass","tint":"#fff"}]));
+    assert!(rows.is_empty() && more.len() == 1, "{rows:?}, {more:?}");
+}
+
+#[test]
+fn how_a_text_is_set_reads_in_words_and_copies_as_css() {
+    let props = json!({"text":"1,204","fontId":"f","fontSize":14,"lineHeight":20,
+        "fontFeatures":{"aalt":2,"liga":0,"tnum":1},"fontVariations":{"wdth":{"tokenId":"narrow"}},
+        "textDecoration":{"line":"line-through","style":"wavy","color":"#ff000080","thickness":1.5,
+            "skipInk":false}});
+    let document = |props: Value| {
+        fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+            "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+                {"id":"t","parentId":"home","sortKey":0,"kind":"text","props":props}],
+            "tokens":[{"id":"narrow","name":"Narrow","type":"number","value":85}],
+            "styles":[],"assets":[],"fonts":[{"id":"f","family":"Lato","weight":400,"style":"normal"}]}))
+    };
+    let read = |props: Value| sheet(&document(props), "t", &default).unwrap();
+    let shown = read(props.clone());
+    assert_eq!(
+        section(&shown, "Text")[5..],
+        [
+            "Features=aalt 2, liga off, tnum",
+            "Axes=wdth Narrow",
+            "Decoration=Line through",
+            "Line style=Wavy",
+            "Line color=#FF0000 50%",
+            "Thickness=1.5 px",
+            "Skip ink=Off"
+        ]
+    );
+    let rows = &shown
+        .sections
+        .iter()
+        .find(|s| s.title == "Text")
+        .unwrap()
+        .rows;
+    let copied = |label: &str| {
+        let value = rows.iter().find_map(|row| match row {
+            Row::Value { label: own, value } if own == label => Some(value.copied()),
+            _ => None,
+        });
+        value.unwrap().to_owned()
+    };
+    assert_eq!(copied("Features"), r#""aalt" 2, "liga" 0, "tnum" 1"#);
+    assert_eq!(copied("Axes"), r#""wdth" 85"#);
+    assert!(shown.more.is_empty());
+
+    let mut other = props;
+    other["textDecoration"] = json!("underline");
+    let rows = section(&read(other.clone()), "Text");
+    assert_eq!(rows.last().unwrap(), "Decoration=Underline");
+    // What this version does not know is shown as it was written.
+    other["textDecoration"] = json!({"line":"underline","glow":1});
+    assert_eq!(read(other.clone()).more.len(), 1);
+
+    // Along a path, with the rows that this has in a vector.
+    other.as_object_mut().unwrap().remove("textDecoration");
+    other["textPath"] = json!({"path":"M0 5q10-10 20 0","start":0.25,"viewBox":[20, 10]});
+    let rows = section(&read(other), "Text");
+    let along = ["Path=M0 5q10-10 20 0", "Path start=25%", "View box=20 × 10"];
+    assert_eq!(rows[rows.len() - 3..], along);
+}
+
 #[test]
 fn a_value_no_section_understands_stays_reachable() {
     let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[
@@ -396,6 +524,43 @@ fn nested_instances_change_a_node_together_as_expansion_does() {
     );
 }
 
+/// One with a line of its own has nothing of the component's look.
+#[test]
+fn nested_instances_change_the_look_of_a_line_as_expansion_does() {
+    let over = |look: Value| json!({"textDecoration":look});
+    let wavy = json!({"line":"underline","style":"wavy","thickness":4});
+    let shown = |inner: Value, outer: Value| {
+        let document = fixture::document(json!({"nodes":[
+            node("home", None, "page", json!({})),
+            node("m", Some("home"), "frame", json!({"component":{"name":"M"}})),
+            node("t", Some("m"), "text", json!({"text":"Go","textDecoration":wavy})),
+            node("o", Some("home"), "frame", json!({"component":{"name":"O"}})),
+            node("i", Some("o"), "instance",
+                json!({"componentId":"m","overrides":{"t":over(inner)}})),
+            node("u", Some("home"), "instance",
+                json!({"componentId":"o","overrides":{"i/t":over(outer)}})),
+        ]}));
+        let sheet = sheet(&document, "u/i/t", &default).unwrap();
+        let rows = section(&sheet, "Text").into_iter();
+        let of_line = ["Decoration", "Line ", "Thickness"];
+        rows.filter(|row| of_line.iter().any(|key| row.starts_with(key)))
+            .collect::<Vec<_>>()
+    };
+    let red = json!({"color":"#ff0000"});
+    let plain = ["Decoration=Underline", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!("underline"), red.clone()), plain);
+    let own = json!({"line":"line-through","color":"#ff0000"});
+    let through = ["Decoration=Line through", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!({"thickness":1}), own), through);
+    let thin = [
+        "Decoration=Underline",
+        "Line style=Wavy",
+        "Line color=#FF0000 100%",
+        "Thickness=1 px",
+    ];
+    assert_eq!(shown(json!({"thickness":1}), red), thin);
+}
+
 #[test]
 fn a_changed_text_names_the_one_its_component_shows() {
     let document = nested();
@@ -428,6 +593,98 @@ fn a_fill_style_from_an_instance_reads_as_the_fill_where_it_is_drawn() {
     );
 }
 
+/// Each fill of a list has its number, and what blends says how.
+#[test]
+fn a_list_of_fills_and_blend_modes_have_rows() {
+    let stops = json!([[0, "#fff"], [1, "#000"]]);
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "rectangle", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let fills = json!(["#336699", {"type":"solid","color":"#ff0000","opacity":0.25,"blendMode":"color-burn"},
+        {"type":"linear","stops":stops,"opacity":0.5}]);
+    let shadow = json!([{"color":"#000","blendMode":"multiply","showBehind":true}]);
+    assert_eq!(
+        of(json!({"blendMode":"soft-light","fill":fills,"shadow":shadow})),
+        [
+            "Blend mode=Soft light",
+            "Fill 1=#336699 100%",
+            "Fill 2=#FF0000 25%",
+            "Blend mode=Color burn",
+            "Fill 3=Linear gradient 50%",
+            "Shadow=#000000 100%",
+            "Show behind=On",
+            "Blend mode=Multiply"
+        ]
+    );
+    assert_eq!(of(json!({"fill":[]})), ["Fill=None -"]);
+    assert_eq!(
+        of(json!({"fill":{"type":"solid","color":"#ff0000","opacity":0.5}})),
+        ["Fill=#FF0000 50%"]
+    );
+}
+
+#[test]
+fn the_sliders_of_an_image_that_are_moved_have_rows() {
+    let props = json!({"assetId":"photo","adjust":{"shadows":0.4,"tint":0,"exposure":-1}});
+    let document = fixture::document(json!({"nodes":[node("n", None, "image", props)]}));
+    let rows = section(&sheet(&document, "n", &default).unwrap(), "Image");
+    assert_eq!(rows, ["Asset=photo", "Exposure=-100%", "Shadows=40%"]);
+}
+
+/// What a layer is seen through, and what of it others are.
+#[test]
+fn masks_have_rows() {
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "text", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let fade = json!({"type":"linear","stops":[[0, "#000"], [1, "#0000"]]});
+    assert_eq!(
+        of(json!({"mask":fade,"isMask":true})),
+        ["Mask=Linear gradient -", "Masks siblings=By alpha"]
+    );
+    assert_eq!(
+        of(json!({"mask":"none","isMask":"luminance"})),
+        ["Mask=None -", "Masks siblings=By luminance"]
+    );
+    assert_eq!(of(json!({"isMask":false})), ["Masks siblings=Off"]);
+}
+
+/// How a layer is turned, and the way from one of its copies to the next.
+#[test]
+fn turns_and_repeats_have_rows() {
+    let of = |props: Value| {
+        let document = fixture::document(json!({"nodes":[node("n", None, "group", props)]}));
+        section(&sheet(&document, "n", &default).unwrap(), "Layout")
+    };
+    let linear = json!({"type":"linear","count":5,"offset":[24, -4.5]});
+    assert_eq!(
+        of(json!({"rotate":-12.5,"flip":"x","repeat":linear})),
+        [
+            "Rotation=-12.5°",
+            "Flip=Horizontal",
+            "Repeat=5 times, linear",
+            "Step=24, -4.5 px"
+        ]
+    );
+    // Some write every number with a point.
+    let radial = json!({"type":"radial","count":3.0,"center":[0.5, 2],"angle":15});
+    assert_eq!(
+        of(json!({"flip":"xy","repeat":radial})),
+        [
+            "Flip=Both ways",
+            "Repeat=3 times, radial",
+            "Around=50%, 200%",
+            "Step=15°"
+        ]
+    );
+    assert_eq!(
+        of(json!({"flip":"none","repeat":"none"})),
+        ["Flip=None", "Repeat=None"]
+    );
+}
+
 #[test]
 fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
     let stops = json!([[0, "#fff"], [1, "#000"]]);
@@ -443,6 +700,15 @@ fn a_part_the_app_does_not_know_keeps_its_property_in_sight() {
         ("stroke", with(known.clone(), "dash", json!("dotted"))),
         ("stroke", json!([known, {"color":"#111","join":"miter"}])),
         ("shadow", json!([{"color":"#000","y":4,"mode":"glow"}])),
+        ("shadow", json!([{"color":"#000","showBehind":"yes"}])),
+        (
+            "fill",
+            json!(["#fff", {"type":"solid","color":"#000","tint":1}]),
+        ),
+        (
+            "fill",
+            json!(["#fff", {"type":"solid","color":"#000","blendMode":1}]),
+        ),
         (
             "animations",
             json!([{"name":"a","duration":9,"rate":2,"keyframes":[{"opacity":0}]}]),
@@ -583,8 +849,15 @@ fn authored(key: &str) -> Value {
         "responsive" => json!([{"maxWidth":400,"props":{"width":16}}]),
         "fill" => json!("none"),
         "opacity" => json!(0.5),
+        "effects" => json!([{"type":"blur","radius":6}]),
+        "blendMode" => json!("multiply"),
+        "mask" => json!("#00000080"),
+        "isMask" => json!("luminance"),
+        "rotate" => json!(-30),
+        "flip" => json!("xy"),
         "stroke" => json!({"color":{"tokenId":"accent"},"width":1.5,"cap":"butt","join":"bevel",
             "dash":[2, 1]}),
+        "shadow" => json!([{"y":2,"blur":4,"color":"#000"}]),
         "path" => json!([{"d":"M0 0h5"}, {"d":"M0 5h5","fill":"#f00","opacity":0.4}]),
         "viewBox" => json!([0, -960, 960, 960]),
         "fillRule" => json!("evenodd"),
@@ -645,7 +918,13 @@ fn every_key_of_a_vector_stands_in_one_place() {
         let lines = all.iter().filter(|line| line.0 == part);
         lines.map(|(_, line)| &**line).collect()
     };
-    assert_eq!(part("Layout").last(), Some(&"Fill=None -"));
+    let layout = part("Layout");
+    let shadow = ["Shadow=#000000 100%", "Offset=0, 2 px", "Blur=4 px"];
+    assert!(layout.contains(&"Fill=None -") && layout.contains(&"Layer blur=6 px"));
+    assert!(
+        shadow.iter().all(|line| layout.contains(line)),
+        "{layout:?}"
+    );
     assert_eq!(
         part("Vector"),
         [

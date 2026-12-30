@@ -212,6 +212,12 @@ pub(super) fn read(
             .as_array_mut()
             .unwrap()
             .extend(text_diagnostics);
+        let hidden = diagnostics::hidden_effects(full_scope, |id| by_id.get(id).copied());
+        let masks = diagnostics::masks_in_layouts(full_scope);
+        response["diagnostics"]
+            .as_array_mut()
+            .unwrap()
+            .extend(hidden.into_iter().chain(masks));
         let tokens = resolved_tokens_for_theme(s, theme)?;
         let value = serde_json::to_value(s)?;
         for field in ["tokens", "styles", "assets", "fonts"] {
@@ -225,6 +231,9 @@ pub(super) fn read(
                 }
                 if field == "styles" {
                     item["resolvedValue"] = resolve_style(&item["value"], &tokens);
+                }
+                if field == "fonts" {
+                    super::tree_resources::without_axes(&mut item);
                 }
                 entries.push((field.into(), item));
             }

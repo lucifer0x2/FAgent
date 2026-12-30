@@ -42,17 +42,27 @@ impl Painter {
         }
     }
 
-    pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage) -> (Image, ImageId) {
-        let smaller = shrink::to_fit(image, gpu.device.limits().max_texture_dimension_2d);
-        let image = smaller.as_ref().unwrap_or(image);
-        let (width, height) = (image.width, image.height);
-        self.board
-            .vello
-            .upload_image(&gpu.device, &gpu.queue, &image.rgba, width, height)
+    /// Puts `image` on the GPU, averaged down where a side is longer than `most` or than a texture can be.
+    pub fn upload(&mut self, gpu: &Gpu, image: &DecodedImage, most: u32) -> (Image, ImageId) {
+        let most = most.min(gpu.device.limits().max_texture_dimension_2d);
+        let smaller = shrink::to_fit(image, most);
+        let pixels = smaller.as_ref().unwrap_or(image);
+        let (width, height) = (pixels.width, pixels.height);
+        let (uploaded, id) =
+            self.board
+                .vello
+                .upload_image(&gpu.device, &gpu.queue, &pixels.rgba, width, height);
+        (uploaded.stretched(image.width, image.height), id)
     }
 
     pub fn release_image(&mut self, image: ImageId) {
         self.board.vello.release_image(image);
+    }
+
+    /// How many images and pictures there are. They are gone afterwards.
+    #[cfg(test)]
+    pub fn images(&mut self) -> usize {
+        self.board.vello.drain_images()
     }
 
     fn board(&mut self) -> (&mut BoardPainter, &mut Picture) {
@@ -66,14 +76,15 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`, and frees the images it has no more.
-    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) {
+    /// Draws what changed of `tab` in `view`. True when drawing it again would show more: some
+    /// effects still need pictures that there was no time for. Frees the images it has no more.
+    pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
         tab.reach(Fault::Drawing);
         for image in tab.take_released() {
             self.release_image(image);
         }
         let (board, picture) = self.board();
-        board.draw(gpu, picture, tab, view);
+        board.draw(gpu, picture, tab, view)
     }
 
     /// Uses another number of threads for the board than the default, to measure them.
@@ -104,6 +115,7 @@ impl Painter {
         }
         // egui checks that no delta is dropped unapplied.
         delta.clear();
+        self.board.vello.empty_bin();
     }
 
     /// Paints tessellated egui output into `target` of `size` device pixels.
@@ -152,6 +164,12 @@ impl Painter {
 #[cfg(test)]
 mod alpha_tests;
 #[cfg(test)]
+mod box_tests;
+#[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
+mod effect_tests;
+#[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

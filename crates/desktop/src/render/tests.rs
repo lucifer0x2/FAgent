@@ -17,7 +17,7 @@ const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Tests end without it, as nothing, unless `FAGENT_REQUIRE_GPU` is set.
-pub(super) fn gpu() -> Option<Gpu> {
+pub(crate) fn gpu() -> Option<Gpu> {
     let gpu = Gpu::new(instance(), None);
     if std::env::var_os("FAGENT_REQUIRE_GPU").is_some() {
         return Some(gpu.expect("FAGENT_REQUIRE_GPU is set"));
@@ -127,7 +127,8 @@ impl<'a> Window<'a> {
         window.pixels()
     }
 
-    pub(super) fn draw(&mut self, tab: &mut Tab) {
+    /// Whether another one would show more.
+    pub(super) fn draw(&mut self, tab: &mut Tab) -> bool {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
@@ -135,7 +136,7 @@ impl<'a> Window<'a> {
             pixels_per_point: SCALE.into(),
             collapse_below_px: self.collapse,
         };
-        self.painter.draw_board(self.gpu, tab, view);
+        self.painter.draw_board(self.gpu, tab, view)
     }
 
     /// What the window shows, as RGBA rows.
@@ -197,6 +198,67 @@ pub(super) fn read(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
     rows.flat_map(|line| &line[..width as usize * 4])
         .copied()
         .collect()
+}
+
+/// Which depth texture a scene is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Depth {
+    None,
+    Stored,
+    /// Without memory. Panics where the GPU has no such textures.
+    Transient,
+}
+
+/// `scene` in a texture of its own, as RGBA rows, and the bytes of the depth texture that the
+/// renderer needed besides the given one.
+pub(super) fn rendered(gpu: &Gpu, scene: &vello_gpu::Scene, depth: Depth) -> (Vec<u8>, u64) {
+    let (width, height) = (scene.width(), scene.height());
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: width.into(),
+            height: height.into(),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let config = vello_gpu::RenderTargetConfig {
+        format: FORMAT,
+        width,
+        height,
+    };
+    let (mut renderer, mut resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
+    let size = vello_gpu::RenderSize { width, height };
+    let depth = match depth {
+        Depth::None => None,
+        Depth::Stored => Some(renderer.create_depth_texture_view(&size)),
+        Depth::Transient => Some(
+            renderer
+                .create_transient_depth_texture_view(&size)
+                .expect("the GPU has transient textures"),
+        ),
+    };
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    renderer
+        .render(
+            scene,
+            &mut resources,
+            &mut encoder,
+            vello_gpu::RenderTarget {
+                view: &texture.create_view(&Default::default()),
+                depth_view: depth.as_ref(),
+            },
+            &vello_gpu::TextureBindings::new(),
+            vello_gpu::RenderOptions::default(),
+        )
+        .unwrap();
+    gpu.queue.submit([encoder.finish()]);
+    (read(gpu, &texture), renderer.depth_memory().1)
 }
 
 /// How many pixels differ, and the largest difference of a channel.
@@ -297,7 +359,7 @@ fn an_image_nothing_uses_any_more_leaves_the_gpu_and_the_board_goes_on() {
             fixture::step(&mut tab);
         }
         for request in tab.take_requests() {
-            let (image, id) = window.painter.upload(&gpu, &blue);
+            let (image, id) = window.painter.upload(&gpu, &blue, u32::MAX);
             uploaded.push(id);
             tab.image(request, Some(image));
         }
@@ -527,7 +589,7 @@ fn an_image_too_wide_for_a_texture_is_drawn_without_an_error() {
     let mut window = Window::open(&gpu);
     let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     for resource in tab.take_requests() {
-        let (source, _) = window.painter.upload(&gpu, &image);
+        let (source, _) = window.painter.upload(&gpu, &image, u32::MAX);
         tab.image(resource, Some(source));
     }
     fixture::load(&mut tab);
@@ -570,7 +632,7 @@ fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
         while tab.has_work() {
             fixture::step(&mut tab);
             for resource in tab.take_requests() {
-                let (source, _) = window.painter.upload(window.gpu, &image);
+                let (source, _) = window.painter.upload(window.gpu, &image, u32::MAX);
                 tab.image(resource, Some(source));
             }
         }
@@ -588,7 +650,7 @@ fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
         .is_ok_and(|drawn| drawn.is_none()));
     assert!(gpu.is_lost());
     // Until the next frame the app may still do these.
-    let (_, id) = window.painter.upload(&gpu, &image);
+    let (_, id) = window.painter.upload(&gpu, &image, u32::MAX);
     window.painter.release_image(id);
     window.painter.release_board(&gpu);
 

@@ -72,6 +72,54 @@ async fn export(s: &Mcp, p: &str, nodes: Value) -> Value {
     }
 }
 
+/// Texts with a feature that no face here has, before one with a missing glyph and one that is cut.
+fn many_set() -> Value {
+    let mut ops = vec![
+        json!({"op":"create_node","id":"set","kind":"frame","parentId":"page","props":{"width":300,"height":800,
+            "layout":{"mode":"column"}}}),
+    ];
+    let set = json!({"fontFeatures":{"ss19":1}});
+    ops.extend((0..21).map(|i| text(&format!("ss{i}"), "set", 150, set.clone())));
+    ops.push(text("icon", "set", 150, json!({"text":"\u{e40d}"})));
+    ops.push(text("cut", "set", 20, json!({})));
+    json!(ops)
+}
+
+/// What many texts have in common is told once, and what changes nothing never in the place of what is
+/// wrong. A `chromium` server knows no features at all: there it is wrong.
+async fn check_set(s: &Mcp, p: &str, revision: u64, chromium: bool) {
+    let ask = json!({"projectId":p,"expectedRevision":revision,"idempotencyKey":"set","operations":many_set(),"preview":256});
+    let written = s.call("apply_batch", ask).await;
+    let told = |shown: &Value| {
+        let warnings = &shown["preview"]["warnings"];
+        let items = warnings["items"].as_array().unwrap();
+        let of = items
+            .iter()
+            .map(|item| json!([item["code"], item["nodeId"]]));
+        json!([warnings["total"], of.collect::<Vec<_>>()])
+    };
+    let glyph = ["MISSING_GLYPH", "icon"];
+    let cut = ["TEXT_CONTENT_OUTSIDE_BOX", "cut"];
+    let (at, code, expected) = match chromium {
+        true => {
+            let code = "TEXT_FEATURES_UNAVAILABLE";
+            (0, code, json!([2, [[code, "ss0"], cut]]))
+        }
+        false => {
+            let code = "FONT_FEATURE_MISSING";
+            (2, code, json!([3, [glyph, cut, [code, "ss0"]]]))
+        }
+    };
+    assert_eq!(told(&written), expected, "{written}");
+    let message = &written["preview"]["warnings"]["items"][at]["message"];
+    assert!(message.as_str().unwrap().contains("21 "), "{message}");
+    // Of the picture, not of its frame.
+    let shown = export(s, p, json!(["ss4"])).await;
+    assert_eq!(told(&shown), json!([1, [[code, "ss4"]]]), "{shown}");
+    let message = &shown["preview"]["warnings"]["items"][0]["message"];
+    assert!(!message.as_str().unwrap().contains("21 "), "{message}");
+}
+
 async fn check(s: &Mcp, p: &str) {
     let ask = json!({"projectId":p,"expectedRevision":0,"idempotencyKey":"design","operations":design(),"preview":256});
     let written = s.call("apply_batch", ask).await;
@@ -169,6 +217,7 @@ async fn warnings_are_those_of_the_picture_on_the_native_backend() {
     assert_eq!(warnings["total"], 1, "{shown}");
     assert_eq!(warnings["items"][0]["code"], "MISSING_GLYPH");
     assert_eq!(warnings["items"][0]["nodeId"], "odd");
+    check_set(&s, &p, 3, false).await;
 }
 
 #[tokio::test]
@@ -181,6 +230,7 @@ async fn warnings_are_those_of_the_picture_on_the_chromium_backend() {
     let p = s.project().await;
     check(&s, &p).await;
     check_cuts(&s, &p, 1).await;
+    check_set(&s, &p, 2, true).await;
 }
 
 /// Vectors, which this backend leaves out, are told for each picture that lacks one, also where the
@@ -210,6 +260,77 @@ async fn missing_vectors_are_told_for_the_picture_that_lacks_them() {
             assert_eq!(warnings["items"][0]["nodeId"], "icon");
         }
     }
+}
+
+/// So is each file of a text whose features, axes or path this backend knows nothing of. It measures
+/// texts without features, so an SVG file has none either.
+#[tokio::test]
+async fn a_file_says_what_it_lacks_of_a_text() {
+    let workspace = fake_worker::workspace();
+    let s = Server::configured(RenderBackend::Chromium, |config| {
+        config.workspace = workspace.path().into();
+    })
+    .await;
+    let p = s.project().await;
+    let words = |id: &str, y: u32, more: Value| {
+        let mut props = json!({"y":y,"width":200,"height":40,"fontSize":16,"lineHeight":24});
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        text(id, "frame", 0, props)
+    };
+    let mut nodes = vec![
+        json!({"op":"create_node","id":"page","kind":"page","parentId":null,"props":{}}),
+        json!({"op":"create_node","id":"frame","kind":"frame","parentId":"page",
+            "props":{"width":300,"height":2000}}),
+        words("plain", 0, json!({})),
+        words("round", 40, json!({"textPath":{"path":"M0 30h200"}})),
+        words("ghost", 80, json!({"fontFeatures":{"tnum":1},"opacity":0})),
+    ];
+    // More than a scene lists one by one.
+    nodes.extend((0..30).map(|i| {
+        let set = match i % 3 {
+            0 => json!({"fontFeatures":{"tnum":1}}),
+            1 => json!({"fontVariations":{"wdth":85}}),
+            _ => json!({"textDecoration":{"line":"underline","skipInk":true}}),
+        };
+        words(&format!("set{i}"), 100 + 40 * i, set)
+    }));
+    s.batch(&p, 0, json!(nodes)).await;
+    let files = |node: &'static str| {
+        let ask = json!({"projectId":p,"nodeIds":[node],"settings":[{},{"format":"svg"}]});
+        let s = &s;
+        async move {
+            let shown = s.call("export_nodes", ask).await;
+            assert_eq!(shown["exports"][0]["status"], "ready", "{shown}");
+            let told = |i: usize| -> Vec<String> {
+                let told = shown["exports"][0]["files"][i]["diagnostics"].as_array();
+                let told = told
+                    .into_iter()
+                    .flatten()
+                    .map(|line| line.as_str().unwrap());
+                told.map(|line| line.split(" in th").next().unwrap().to_owned())
+                    .collect()
+            };
+            [told(0), told(1)]
+        }
+    };
+    let live = "SVG_TEXT_NOT_OUTLINED";
+    let settings = "fontFeatures, fontVariations or skipInk";
+    let one =
+        |id: &str| format!("TEXT_FEATURES_UNAVAILABLE node={id} 1 node is without its {settings}");
+    let all = format!("TEXT_FEATURES_UNAVAILABLE node=set0 30 nodes are without their {settings}");
+    let path = "CANVAS_NOT_DRAWN node=round 1 node is without its textPath";
+    let expected = |png: &[&str], svg: &[&str]| {
+        [png, svg].map(|all| all.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(files("plain").await, expected(&[], &[live]));
+    assert_eq!(files("round").await, expected(&[path], &[live]));
+    for id in ["set0", "set1", "set29"] {
+        assert_eq!(files(id).await, expected(&[&one(id)], &[live, &one(id)]));
+    }
+    assert_eq!(files("frame").await, expected(&[path, &all], &[live, &all]));
 }
 
 /// So is each PNG of a box whose corners or dashes this backend knows nothing of. An SVG file has them.

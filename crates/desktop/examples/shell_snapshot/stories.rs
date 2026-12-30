@@ -104,6 +104,27 @@ pub fn icons(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
     window.core.quit();
 }
 
+/// Effects on the board, with a pane of glass in the inspector, and with a turned image selected.
+pub fn effects(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> PathBuf) {
+    let root = dir.join("data");
+    support::effects(&Store::open(&root).unwrap().into());
+    let settings = Settings {
+        data_root: Some(root),
+        ..Settings::default()
+    };
+    let mut window = Window::open(&dir.join("config"), settings);
+    window.until("the database opens", listed);
+    let project = window.core.projects().unwrap().as_ref().unwrap()[0].clone();
+    window.core.open(project);
+    window.until("the board loads", loaded);
+    let tab = window.core.active.unwrap();
+    for (name, node) in [("effects", "bar"), ("effects-turned", "photo")] {
+        window.core.tabs[tab].select(Some(node.into()));
+        window.save_if(wanted(name), path(name));
+    }
+    window.core.quit();
+}
+
 /// Many projects without frames in the smallest window, scrolled by a part of a row.
 pub fn long_library(dir: &Path, path: PathBuf) {
     let root = dir.join("data");

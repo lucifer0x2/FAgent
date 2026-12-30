@@ -22,6 +22,7 @@ mod shared;
 mod states;
 mod stop;
 mod subtree;
+mod undrawn;
 mod wait;
 use crate::{
     error::{ApiError, Result},
@@ -30,6 +31,7 @@ use crate::{
 };
 use admission::Reuse;
 use axum::body::Bytes;
+pub(crate) use export::check_budget as check_export_bytes;
 pub use export::{ExportSetting, ExportSpec};
 pub use export_store::ExportRetention;
 use fagent_storage::Storage;
@@ -77,6 +79,8 @@ struct Entry {
     files: Vec<export::StoredFile>,
     /// Text that is meant to overflow, for the warnings about a picture.
     overflow: Vec<String>,
+    /// Text that a finished job did not measure as it asks, for the same.
+    typed: Value,
     /// Warnings about a finished export's node: its record keeps no scene to find them in.
     warnings: Option<Warnings>,
     pictures: pictures::Pictures,
@@ -174,7 +178,7 @@ impl Jobs {
         let scene = entry.value.get("scene");
         let found = || {
             let warnings = crate::text_diagnostics::warnings;
-            scene.map(|scene| warnings(scene, node_id, &entry.overflow))
+            scene.map(|scene| warnings(scene, node_id, &entry.overflow, &entry.typed))
         };
         entry.warnings.clone().or_else(found)
     }

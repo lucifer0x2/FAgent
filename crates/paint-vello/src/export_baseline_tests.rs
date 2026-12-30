@@ -188,15 +188,76 @@ fn decorations_move_with_the_glyphs() {
         ("underline", 1.0, [39..41, 75..77]),
         ("line-through", -6.083_333, [25..27, 61..63]),
     ] {
-        let decoration = json!({"line":line,"offset":offset,"thickness":1});
-        let nodes = vec![text(4.0, json!({"decoration":decoration}))];
-        let raster = export(nodes, 2.0);
-        // Right of the letters.
-        assert_eq!(rows(&raster, 2.0, 40.0..60.0), expected, "{line}");
+        // Painted like the text and in a color of its own.
+        for look in [json!({}), json!({"color":"#ff0000"})] {
+            let mut decoration = json!({"line":line,"offset":offset,"thickness":1});
+            let look = look.as_object().unwrap().clone();
+            decoration.as_object_mut().unwrap().extend(look);
+            let nodes = vec![text(4.0, json!({"decoration":decoration}))];
+            let raster = export(nodes, 2.0);
+            // Right of the letters.
+            assert_eq!(rows(&raster, 2.0, 40.0..60.0), expected, "{line}");
+        }
+    }
+}
+
+/// At 2x this text is one device px higher than the scene has it, and so is all that is drawn with it.
+#[test]
+fn every_look_of_a_line_moves_with_the_glyphs() {
+    let stops = json!([[0, "#000000"], [1, "#0000ff"]]);
+    let shadow = json!({"x":0,"y":3,"blur":0,"spread":0,"color":"#00aa00","inset":false});
+    let looks = [
+        json!({}),
+        json!({"fill":{"type":"linear","angle":90,"stops":stops}}),
+        json!({"textStroke":{"paint":"#ff0000","width":1,"align":"outside"},"textShadow":[shadow]}),
+    ];
+    for style in ["double", "dotted", "dashed", "wavy"] {
+        for color in [json!({}), json!({"color":"#ff000080"})] {
+            let mut d = json!({"line":"underline","offset":2,"thickness":4,"style":style});
+            let color = color.as_object().unwrap().clone();
+            d.as_object_mut().unwrap().extend(color);
+            for look in &looks {
+                let mut look = look.clone();
+                look["decoration"] = d.clone();
+                look["lines"] = json!([{"text":"Hg","x":0,"y":15,"width":60,"gaps":[[8, 19.5]]}]);
+                let nodes = || vec![text(4.0, look.clone())];
+                let [moved, scene] = [export(nodes(), 2.0), viewed(nodes(), 2.0)];
+                let row = 4 * moved.width as usize;
+                let apart = moved.rgba.iter().zip(&scene.rgba[row..]);
+                let most = apart.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(most <= 1, "{look}: {most}");
+                assert_ne!(moved.rgba, scene.rgba);
+            }
+        }
     }
 }
 
 /// Whole and fractional positions, with everything that is drawn with a text.
+/// A paint, an outline and shadows are where the glyphs without them are.
+#[test]
+fn the_looks_of_a_text_move_with_its_glyphs() {
+    let underline = json!({"line": "underline", "offset": 2, "thickness": 2});
+    let look = |extra: Value| {
+        let mut look = json!({"decoration": underline});
+        let extra = extra.as_object().unwrap().clone();
+        look.as_object_mut().unwrap().extend(extra);
+        rows(&export(vec![text(4.0, look)], 2.0), 2.0, 10.0..25.0)
+    };
+    let plain = look(json!({}));
+    assert_eq!((plain.len(), plain[0].end), (4, 37));
+    let stops = json!([[0, "#000000"], [1, "#0000ff"]]);
+    let paint = json!({"type": "linear", "angle": 90, "stops": stops});
+    assert_eq!(look(json!({"fill": paint})), plain);
+    let shadow =
+        json!({"x": 0, "y": 0, "blur": 0, "spread": 0, "color": "#000000", "inset": false});
+    let only_shadow = json!({"fill": "transparent", "textShadow": [shadow]});
+    assert_eq!(look(only_shadow), plain);
+    // Without the underline, which would touch it: 1 px around the glyphs is 2 device px.
+    let outline = json!({"paint": "#000000", "width": 1, "align": "outside"});
+    let outlined = export(vec![text(4.0, json!({"textStroke": outline}))], 2.0);
+    assert_eq!(baselines(&outlined, 2.0), [39, 75]);
+}
+
 #[test]
 fn up_to_scale_1_and_in_a_viewer_texts_are_where_the_scene_has_them() {
     let decoration = json!({"line":"underline","offset":1,"thickness":1});

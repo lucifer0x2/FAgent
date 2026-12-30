@@ -3,6 +3,11 @@ use fagent_storage::{BatchRequest, ImportAssetRequest, ProjectHandle, Storage};
 use serde_json::{json, Value};
 
 #[allow(dead_code)] // Only one of the examples draws it.
+mod effects;
+#[allow(unused_imports)]
+pub use effects::effects;
+
+#[allow(dead_code)] // Only one of the examples draws it.
 mod icons;
 #[allow(unused_imports)]
 pub use icons::icons;

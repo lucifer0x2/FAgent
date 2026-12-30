@@ -1,7 +1,7 @@
-//! Box stroke: authored input (one value or 4 sides, one stroke or a list) and the
-//! normalized scene form.
-use super::StrokeCap;
+//! Strokes: the authored input (one value or 4 sides, one paint for all of them, one stroke or a
+//! list) and the normalized scene forms, that of a box and that of a text's glyphs.
 use super::dash::{Dash, dash_or_solid, pair_or_solid, valid_dash_offset, whole_or_none};
+use super::{Paint, StrokeCap};
 use crate::util::{err, finite};
 use fagent_vector::Dashes;
 use serde::{Deserialize, Serialize};
@@ -37,11 +37,91 @@ pub(super) fn expand_quad<T: Clone>(v: &[T]) -> Option<[T; 4]> {
     })
 }
 
+/// What a stroke is painted with.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StrokeColor {
+    Sides(Sides<String>),
+    /// One paint that is no solid, for every side, over the node's box.
+    Paint(Paint),
+}
+
+impl StrokeColor {
+    fn check(&self) -> Result<(), super::LayoutError> {
+        match self {
+            Self::Sides(s)
+                if s.valid_shape() && s.each().iter().all(|c| super::paint::solid(c)) =>
+            {
+                Ok(())
+            }
+            Self::Sides(_) => Err(err("Invalid stroke")),
+            Self::Paint(paint) => paint.check(),
+        }
+    }
+    /// The color of each side: for a paint its mean, which is what a renderer that only knows
+    /// colors draws.
+    fn sides(&self) -> [String; 4] {
+        match self {
+            Self::Sides(s) => s.each(),
+            Self::Paint(paint) => std::array::from_fn(|_| mean(paint)),
+        }
+    }
+    fn uniform(&self) -> bool {
+        let sides = self.sides();
+        sides.iter().all(|c| *c == sides[0])
+    }
+}
+
+/// One color for all of `paint`: the premultiplied mean of its stops, a neutral gray for a paint
+/// without any.
+fn mean(paint: &Paint) -> String {
+    if let Paint::Solid(color) = paint {
+        return color.clone();
+    }
+    let stops = paint.stops();
+    if stops.is_empty() {
+        return "#c8ccd2".into();
+    }
+    let mut sum = [0.0_f32; 4];
+    for [r, g, b, a] in stops.iter().filter_map(|(_, c)| rgba(c)) {
+        for (sum, v) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
+            *sum += v;
+        }
+    }
+    let [r, g, b, a] = sum;
+    let color = [r, g, b].map(|v| if a > 0.0 { v / a } else { 0.0 });
+    let [r, g, b, a] = [color[0], color[1], color[2], a / stops.len() as f32 * 255.0]
+        .map(|v| v.round().clamp(0.0, 255.0) as u8);
+    match a {
+        255 => format!("#{r:02x}{g:02x}{b:02x}"),
+        _ => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
+    }
+}
+
+/// Channels 0..255 and alpha 0..1 of a hex color.
+fn rgba(hex: &str) -> Option<[f32; 4]> {
+    let digits = hex.strip_prefix('#')?;
+    let short = digits.len() <= 4;
+    let channel = |i: usize| {
+        let value = match short {
+            true => u8::from_str_radix(digits.get(i..=i)?, 16).ok()? * 17,
+            false => u8::from_str_radix(digits.get(2 * i..2 * i + 2)?, 16).ok()?,
+        };
+        Some(f32::from(value))
+    };
+    let alpha = if [4, 8].contains(&digits.len()) {
+        channel(3)? / 255.0
+    } else {
+        1.0
+    };
+    Some([channel(0)?, channel(1)?, channel(2)?, alpha])
+}
+
 /// Resolved authored `stroke`: literal colors and widths, defaults not yet applied.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StrokeInput {
-    pub color: Sides<String>,
+    pub color: StrokeColor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<Sides<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,10 +150,14 @@ pub struct StrokeInput {
 }
 
 /// Scene stroke, normalized to 4 sides [top, right, bottom, left].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneStroke {
+    /// With a `paint` its mean color, four times.
     pub color: [String; 4],
+    /// What every side is painted with, over the node's box (not serialized for colors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<Box<Paint>>,
     pub width: [f32; 4],
     pub align: String,
     /// The first dash and the gap after it in px, clockwise from the end of the top-left corner.
@@ -132,19 +216,20 @@ impl StrokeInput {
     pub fn align(&self) -> &str {
         self.align.as_deref().unwrap_or("inside")
     }
+    fn uniform_width(&self) -> bool {
+        let width = self.widths();
+        width.iter().all(|w| *w == width[0])
+    }
     pub(crate) fn check(&self) -> Result<(), super::LayoutError> {
-        if !self.color.valid_shape()
-            || self.width.as_ref().is_some_and(|w| !w.valid_shape())
+        self.color.check()?;
+        if self.width.as_ref().is_some_and(|w| !w.valid_shape())
             || !self
                 .widths()
                 .into_iter()
                 .all(|w| finite(w) && w <= 100_000.0)
-            || !self.color.each().iter().all(|c| super::fill::solid(c))
             || !matches!(self.align(), "inside" | "center" | "outside")
-            || self.dash.is_some_and(|d| {
-                let (w, c) = (self.widths(), self.color.each());
-                !d.valid() || w.iter().any(|v| *v != w[0]) || c.iter().any(|v| *v != c[0])
-            })
+            || (self.dash)
+                .is_some_and(|d| !d.valid() || !self.uniform_width() || !self.color.uniform())
             || !self.dash_offset.is_none_or(valid_dash_offset)
         {
             return Err(err("Invalid stroke"));
@@ -155,7 +240,11 @@ impl StrokeInput {
     pub fn scene(&self) -> Option<SceneStroke> {
         let width = self.widths();
         width.iter().any(|w| *w > 0.0).then(|| SceneStroke {
-            color: self.color.each(),
+            color: self.color.sides(),
+            paint: match &self.color {
+                StrokeColor::Sides(_) | StrokeColor::Paint(Paint::Solid(_)) => None,
+                StrokeColor::Paint(paint) => Some(Box::new(paint.clone())),
+            },
             width,
             align: self.align().into(),
             dash: self.dash.map(|dash| dash.first()),
@@ -215,9 +304,54 @@ impl StrokeProp {
             std::array::from_fn(|i| acc[i].max(w[i]))
         })
     }
+    /// [`StrokeProp::check`] for a text: one stroke with one width and one paint, not dashed.
+    pub(crate) fn check_text(&self) -> Result<(), super::LayoutError> {
+        self.check()?;
+        let plain = |s: &StrokeInput| s.uniform_width() && s.color.uniform() && s.dash.is_none();
+        match self.entries() {
+            [] => Ok(()),
+            [one] if plain(one) => Ok(()),
+            _ => Err(err("Text takes one stroke with one width and one paint")),
+        }
+    }
+    /// The scene form on a text; `None` when nothing is painted.
+    pub fn text_scene(&self) -> Option<TextStroke> {
+        let stroke = self.entries().first()?;
+        let width = stroke.widths()[0];
+        (width > 0.0).then(|| TextStroke {
+            paint: match &stroke.color {
+                StrokeColor::Sides(s) => Paint::Solid(s.each()[0].clone()),
+                StrokeColor::Paint(paint) => paint.clone(),
+            },
+            width,
+            align: stroke.align.as_deref().unwrap_or("outside").into(),
+        })
+    }
     /// The scene `stroke` (first painted entry) and `extraStrokes` (the other painted ones).
     pub fn scene(&self) -> (Option<SceneStroke>, Vec<SceneStroke>) {
         let mut painted = self.entries().iter().filter_map(StrokeInput::scene);
         (painted.next(), painted.collect())
+    }
+}
+
+/// The outline of a text's glyphs. It is a scene field of its own because `stroke` is the border of
+/// a box to every renderer that knows it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextStroke {
+    /// Over the node's box, like the fill, or over that with the outline ([`Paint::is_stretched`]).
+    pub paint: Paint,
+    pub width: f32,
+    /// `outside` (the default for text) is painted under the glyphs, `center` and `inside` over them.
+    pub align: String,
+}
+impl TextStroke {
+    /// How far it goes out from the glyphs, px.
+    pub fn reach(&self) -> f64 {
+        let width = f64::from(self.width);
+        match self.align.as_str() {
+            "outside" => width,
+            "center" => width / 2.0,
+            _ => 0.0,
+        }
     }
 }

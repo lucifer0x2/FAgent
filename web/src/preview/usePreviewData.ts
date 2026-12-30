@@ -33,7 +33,7 @@ const LOADING: PreviewScenes = {
 
 /**
  * The default scene of the frame plus one scene per interaction state declared in it, and the
- * default scene's fonts and images (fonts register in `document.fonts`).
+ * default scene's fonts and the images of all of them (fonts register in `document.fonts`).
  */
 export function usePreviewScenes(
   snapshot: PreviewSnapshot | null,
@@ -74,7 +74,10 @@ export function usePreviewScenes(
     const load = async () => {
       const [base, ...variants] = await Promise.all(looks.map((_, k) => fetchLook(k)));
       const scene = base.scene!;
-      const resources = await loadResources(scene.fonts, scene.assets, {
+      // A state may fill with an image that nothing shows at rest.
+      const all = [base, ...variants].flatMap((job) => job.scene?.assets ?? []);
+      const assets = [...new Map(all.map((asset) => [asset.id, asset])).values()];
+      const resources = await loadResources(scene.fonts, assets, {
         strict: false,
       });
       const { made, diagnostics } = await readPictures(
@@ -93,7 +96,11 @@ export function usePreviewScenes(
         made,
         diagnostics: [
           ...new Set(
-            pageDiagnostics([...scene.diagnostics, ...resources.diagnostics, ...diagnostics]),
+            pageDiagnostics([
+              ...scene.diagnostics,
+              ...resources.diagnostics,
+              ...diagnostics,
+            ]),
           ),
         ],
       });

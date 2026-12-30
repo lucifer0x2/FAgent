@@ -60,6 +60,7 @@ impl Painter for Recorder {
     fn push_opacity_layer(&mut self, _: f32) {}
     fn push_blend_layer(&mut self, _: BlendMode, _: f32) {}
     fn push_filter_layer(&mut self, _: Filter) {}
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {}
     fn pop_layer(&mut self) {}
 }
 

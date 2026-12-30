@@ -191,6 +191,53 @@ async fn the_cursor_binds_the_format_and_a_subtree_does_not_take_it() {
     assert_eq!(error["code"], "INVALID_REQUEST");
 }
 
+/// To name the fonts of a read its texts are resolved, whatever they are filled with.
+#[tokio::test]
+async fn a_text_filled_with_an_image_is_read_in_every_form() {
+    const PNG: &str =     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=";
+    let s = Server::start().await;
+    let p = project(&s, "photo", DESIGN).await;
+    let args = json!({"projectId":p,"expectedRevision":1,"idempotencyKey":"photo","mediaType":"image/png","base64":PNG});
+    let asset = s.call("import_asset", args).await["asset"]["id"].clone();
+    let fill = json!([{"op":"update_node","id":"title","merge":true,
+        "props":{"fill":{"type":"image","assetId":asset}}}]);
+    assert_eq!(s.batch(&p, 2, "fill", fill).await["committedRevision"], 3);
+    for more in [
+        json!({}),
+        json!({"compact":true}),
+        json!({"compact":false}),
+        json!({"nodeFormat":"ocd"}),
+    ] {
+        let mut args = json!({"projectId":p,"frameId":"card"});
+        let more = more.as_object().unwrap().clone();
+        args.as_object_mut().unwrap().extend(more);
+        let read = s.call("get_design_context", args.clone()).await;
+        assert!(read.get("error").is_none(), "{args}: {read}");
+        assert!(read.to_string().contains(asset.as_str().unwrap()), "{read}");
+    }
+}
+
+/// A style may be made of a color that is one as well.
+#[tokio::test]
+async fn a_compact_read_has_the_styles_and_tokens_behind_a_style() {
+    let s = Server::start().await;
+    let p = project(&s, "grain", DESIGN).await;
+    let fill = |id: &str, value: Value| json!({"op":"upsert_style","style":{"id":id,"name":id,"kind":"fill","value":value}});
+    let ops = json!([
+        {"op":"upsert_token","token":{"id":"dust","name":"Dust","type":"color","value":"#c0ffee"}},
+        fill("dusty", json!({"tokenId":"dust"})),
+        fill("grain", json!({"type":"noise","colors":[{"styleId":"dusty"}]})),
+        {"op":"update_node","id":"card","merge":true,"props":{"fill":{"styleId":"grain"}}},
+    ]);
+    assert_eq!(s.batch(&p, 1, "grain", ops).await["committedRevision"], 2);
+    let args = json!({"projectId":p,"frameId":"card","compact":true});
+    let read = s.call("get_design_context", args).await;
+    for (list, id) in [("styles", "grain"), ("styles", "dusty"), ("tokens", "dust")] {
+        let items = read[list].as_array().unwrap();
+        assert!(items.iter().any(|item| item["id"] == id), "{id}: {read}");
+    }
+}
+
 #[tokio::test]
 async fn an_outline_reads_as_lines_from_the_whole_project_down() {
     let s = Server::start().await;

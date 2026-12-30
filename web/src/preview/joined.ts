@@ -1,10 +1,10 @@
 /**
  * Entries of a vector that are one shape, and strokes that taper. CSS has neither. A shape is a mask over
- * a box that has the vector's fill: white is what is in it. The outline of a tapered stroke comes from
+ * a box that has the vector's fills: white is what is in it. The outline of a tapered stroke comes from
  * the server (`made.ts`), one path for each that the stroke has in some scene. Pure.
  */
 import type { Bounds, SceneNode, SceneVector, VectorPart } from "../../../renderer/types.ts";
-import type { Markup } from "./vectorPaint.ts";
+import type { Markup } from "./vectorServer.ts";
 
 /**
  * Per part of a vector, its outlines in all scenes, and the one it has in this scene. Without `own` nobody

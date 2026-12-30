@@ -64,7 +64,7 @@ fn only_visible_nodes_of_the_picture_count_and_before_the_list_is_cut() {
         issue("label", "warning"),
     ]);
     let scene = scene(nodes, texts.as_array().unwrap().clone());
-    let warnings = |root: &str| warnings(&scene, root, &["meant".into()]);
+    let warnings = |root: &str| warnings(&scene, root, &["meant".into()], &Value::Null);
 
     let card = report(vec![("card", Some(&warnings("card")))]);
     assert_eq!(card["total"], 2, "{card}");
@@ -93,7 +93,7 @@ fn overflows_are_counted_past_the_cap_of_the_scene_and_glyphs_at_least() {
     nodes.extend((0..510).map(|i| node(&format!("t{i}"), "frame")));
     let mut whole = scene(nodes, Vec::new());
     crate::text_diagnostics::append(&mut whole, &[]);
-    let found = warnings(&whole, "frame", &[]);
+    let found = warnings(&whole, "frame", &[], &Value::Null);
     let shown = report(vec![("frame", Some(&found))]);
     assert_eq!(shown["total"], 510);
     assert!(shown.get("atLeast").is_none(), "{shown}");
@@ -103,6 +103,7 @@ fn overflows_are_counted_past_the_cap_of_the_scene_and_glyphs_at_least() {
         &scene(vec![frame("frame", None)], vec![glyphs]),
         "frame",
         &[],
+        &Value::Null,
     );
     assert_eq!(
         report(vec![("frame", Some(&found))]),
@@ -115,7 +116,7 @@ fn pictures_take_turns_and_unknown_ones_are_named() {
     let many = |prefix: &str| {
         let mut nodes = vec![frame(prefix, None)];
         nodes.extend((0..6).map(|i| node(&format!("{prefix}{i}"), prefix)));
-        warnings(&scene(nodes, Vec::new()), prefix, &[])
+        warnings(&scene(nodes, Vec::new()), prefix, &[], &Value::Null)
     };
     let (a, b, clean) = (many("a"), many("b"), Warnings::default());
     let shown = report(vec![("a", Some(&a)), ("c", Some(&clean)), ("b", Some(&b))]);
@@ -162,7 +163,7 @@ fn vectors_are_reported_for_the_picture_that_shows_them() {
             "VECTOR_OUTSIDE_VIEW_BOX node=star the path covers 120,-840,720,720"
         )],
     );
-    let codes = |scene: &Value, root: &str| warnings(scene, root, &[]).found;
+    let codes = |scene: &Value, root: &str| warnings(scene, root, &[], &Value::Null).found;
     let pair = |code: &str, node: &str| [code, node, ""].map(str::to_owned);
     let outside = pair("VECTOR_OUTSIDE_VIEW_BOX", "star");
     assert_eq!(codes(&scene, "card"), std::slice::from_ref(&outside));
@@ -175,7 +176,10 @@ fn vectors_are_reported_for_the_picture_that_shows_them() {
         [outside, pair("VECTOR_NOT_DRAWN", "bell")]
     );
     assert_eq!(codes(&scene, "bar"), [pair("VECTOR_NOT_DRAWN", "search")]);
-    let card = report(vec![("card", Some(&warnings(&scene, "card", &[])))]);
+    let card = report(vec![(
+        "card",
+        Some(&warnings(&scene, "card", &[], &Value::Null)),
+    )]);
     let message = card["items"][1]["message"].as_str().unwrap();
     assert!(
         message.starts_with("2 vector nodes are missing from this PNG"),
@@ -194,7 +198,7 @@ fn missing_vectors_are_listed_past_other_warnings() {
         let nodes = std::iter::once(frame(root, None)).chain(ids.iter().map(vector));
         let mut scene = scene(nodes.collect(), ids.iter().map(outside).collect());
         crate::vector_diagnostics::append(&mut scene, None);
-        warnings(&scene, root, &[])
+        warnings(&scene, root, &[], &Value::Null)
     };
     let listed = |pictures: &[Warnings]| -> Vec<String> {
         let shown = report(pictures.iter().map(|found| ("", Some(found))).collect());
@@ -211,6 +215,76 @@ fn missing_vectors_are_listed_past_other_warnings() {
     assert!(two[1].starts_with("VECTOR_OUTSIDE_VIEW_BOX b"), "{two:?}");
 }
 
+/// Of any picture: one that has nothing else to tell must not take the place of what is wrong in
+/// another.
+#[test]
+fn what_changes_nothing_is_told_last_and_of_the_texts_in_the_picture() {
+    let set = |id: &str, parent: &str, features: Value| {
+        json!({"id":id,"parentId":parent,"kind":"text","opacity":1,"fontId":"f",
+            "fontFeatures":features})
+    };
+    let mut nodes = vec![frame("a", None), frame("b", Some("a"))];
+    nodes.extend([
+        set("gone", "a", json!({"ss07":1})),
+        set("off", "b", json!({"ss07":0,"ss08":1})),
+        set("one", "b", json!({"ss07":1,"tnum":1})),
+        set("two", "b", json!({"ss07":1})),
+    ]);
+    nodes[2]["opacity"] = json!(0);
+    nodes.extend((0..5).map(|i| node(&format!("t{i}"), "a")));
+    let said = [
+        fagent_layout::missing_feature("f", "ss07", &["gone", "one", "two"]),
+        fagent_layout::missing_feature("f", "ss08", &["off"]),
+    ];
+    let scene = scene(nodes, said.map(Value::from).to_vec());
+    let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
+    let (a, b) = (of("a"), of("b"));
+    let told = |shown: &Value| {
+        let items = shown["items"].as_array().unwrap().iter();
+        let nodes = items.map(|item| json!([item["nodeId"], item["property"], item["message"]]));
+        Vec::from_iter(nodes)
+    };
+    let message = |feature: &str, texts: &str| {
+        json!(format!(
+            "font=f: the face has no feature {feature}; it changes nothing{texts}"
+        ))
+    };
+    assert_eq!(
+        told(&report(vec![("b", Some(&b))])),
+        [
+            json!([
+                "one",
+                "fontFeatures.ss07",
+                message("ss07", " in 2 texts (one, two)")
+            ]),
+            json!(["off", "fontFeatures.ss08", message("ss08", "")]),
+        ]
+    );
+    let both = report(vec![("b", Some(&b)), ("a", Some(&a))]);
+    assert_eq!(both["total"], 7, "{both}");
+    let codes = both["items"].as_array().unwrap().iter();
+    assert!(codes
+        .map(|item| &item["code"])
+        .all(|code| code == "TEXT_CONTENT_OUTSIDE_BOX"));
+}
+
+/// A text may lack several properties, too.
+#[test]
+fn each_missing_property_of_a_text_is_told() {
+    let text = json!({"id":"a","parentId":"frame","kind":"text","opacity":1,
+        "extraFills":[{"type":"conic"}],"textShadow":[{}],"fontFeatures":{"tnum":1},"textPath":{"path":"M0 0h9"}});
+    let mut scene = scene(vec![frame("frame", None), text], vec![]);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
+    let (frame, alone) = (of("frame"), of("a"));
+    let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
+    assert_eq!(shown["total"], 4, "{shown}");
+    let items = shown["items"].as_array().unwrap().iter();
+    let properties: Vec<_> = items.map(|item| &item["property"]).collect();
+    let all = ["fill", "shadow", "fontFeatures", "textPath"];
+    assert_eq!(properties, all, "{shown}");
+}
+
 /// A box with smoothed corners.
 fn smooth(id: &str, parent: &str) -> Value {
     let mut boxed = frame(id, Some(parent));
@@ -221,27 +295,87 @@ fn smooth(id: &str, parent: &str) -> Value {
     boxed
 }
 
+/// Backdrops beyond the limit and patterns of nothing are told for the picture that has them.
+#[test]
+fn effects_and_patterns_that_do_not_show_are_told() {
+    let sized = |id: &str, parent: &str, more: Value| {
+        let mut node = frame(id, Some(parent));
+        node["bounds"] = json!({"x":0,"y":0,"width":9,"height":9});
+        let more = more.as_object().unwrap().clone();
+        node.as_object_mut().unwrap().extend(more);
+        node
+    };
+    let glass = json!({"effects":[{"type":"glass"}]});
+    let mut nodes = vec![
+        frame("frame", None),
+        frame("many", Some("frame")),
+        frame("few", Some("frame")),
+        sized("gone", "frame", json!({"hidden":true})),
+        sized(
+            "tiled",
+            "few",
+            json!({"extraFills":[{"type":"pattern","nodeId":"gone"}]}),
+        ),
+    ];
+    nodes.extend((0..40).map(|i| sized(&format!("b{i}"), "many", glass.clone())));
+    nodes.extend((0..4).map(|i| sized(&format!("c{i}"), "few", glass.clone())));
+    let mut scene = scene(nodes, vec![]);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut scene);
+    // One that is faded out does not count, for the scene as for the picture.
+    let mut faded = scene.clone();
+    let first = faded["nodes"].as_array_mut().unwrap().iter_mut();
+    first.for_each(|n| n["opacity"] = json!(f64::from(n["id"] != "b0")));
+    faded["diagnostics"] = json!([]);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut faded);
+    let first = &warnings(&faded, "frame", &[], &Value::Null).items[0];
+    assert_eq!(first["nodeId"], "b33");
+    assert_eq!(faded["diagnostics"][0]["nodeIds"][0], "b33");
+    let told = |root: &str| {
+        let shown = report(vec![(
+            root,
+            Some(&warnings(&scene, root, &[], &Value::Null)),
+        )]);
+        let items = shown["items"].as_array().unwrap().iter();
+        let items = items.map(|item| json!([item["code"], item["nodeId"], item["count"]]));
+        json!([shown["total"], items.collect::<Vec<_>>()])
+    };
+    let empty = json!(["PATTERN_EMPTY", "tiled", 1]);
+    assert_eq!(
+        told("frame"),
+        json!([2, [["EFFECT_LIMIT", "b32", 12], empty]])
+    );
+    assert_eq!(told("many"), json!([1, [["EFFECT_LIMIT", "b32", 8]]]));
+    // Drawn alone it has room for all of them.
+    assert_eq!(told("few"), json!([1, [empty]]));
+    assert_eq!(told("b39"), json!([0, []]));
+}
+
 /// One node may lack several properties, in one picture and in the next.
 #[test]
 fn each_missing_property_of_a_node_is_told() {
     let mut boxed = smooth("a", "frame");
+    boxed["extraFills"] = json!([{"type":"conic"}]);
     boxed["stroke"] = json!({"dash":[0.01, 8],"cap":"round"});
+    boxed["rotate"] = json!(30);
     let mut scene = scene(vec![frame("frame", None), boxed], vec![]);
     fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
-    let of = |root: &str| warnings(&scene, root, &[]);
+    let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
     let (frame, alone) = (of("frame"), of("a"));
     let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
-    assert_eq!(shown["total"], 2, "{shown}");
+    assert_eq!(shown["total"], 4, "{shown}");
     let items = shown["items"].as_array().unwrap().iter();
     let properties: Vec<_> = items.map(|item| &item["property"]).collect();
-    assert_eq!(properties, ["cornerSmoothing", "stroke"], "{shown}");
+    let all = ["fill", "cornerSmoothing", "stroke", "rotate"];
+    assert_eq!(properties, all, "{shown}");
 }
 
 /// What Canvas2D leaves out of boxes is told like a missing vector, beside one.
 #[test]
 fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
+    let mut filled = frame("a", Some("frame"));
+    filled["extraFills"] = json!([{"type":"conic"}]);
     let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
-    nodes.extend([smooth("a", "frame"), smooth("b", "card")]);
+    nodes.extend([filled, smooth("b", "card")]);
     nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));
     let outside: Vec<_> = (0..LISTED)
         .map(|i| {
@@ -252,7 +386,10 @@ fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
         .collect();
     let mut scene = scene(nodes, outside);
     let codes = |scene: &Value, root: &str| -> Vec<String> {
-        let shown = report(vec![(root, Some(&warnings(scene, root, &[])))]);
+        let shown = report(vec![(
+            root,
+            Some(&warnings(scene, root, &[], &Value::Null)),
+        )]);
         let items = shown["items"].as_array().unwrap().iter();
         items
             .map(|item| format!("{} {}", item["code"], item["nodeId"]).replace('"', ""))

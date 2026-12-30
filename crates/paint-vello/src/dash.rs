@@ -8,7 +8,7 @@
 use crate::geometry;
 use crate::lines::{BySize, Kept, Size};
 use crate::painter::Painter;
-use crate::stroke::{self, Edges};
+use crate::stroke::{self, Edges, Ink};
 use fagent_layout::{SceneNode, SceneStroke};
 use fagent_vector::{directions, flatten, Dashes};
 use std::collections::{HashMap, HashSet};
@@ -17,14 +17,13 @@ use vello_common::kurbo::{
     self, Affine, Arc as CircleArc, BezPath, Cap, Circle, Join, ParamCurve, PathEl, Point, Rect,
     Shape, Stroke, StrokeOpts, Vec2,
 };
-use vello_common::peniko::Color;
 
 /// Patterns finer than this many device px per period, or with more dashes than
 /// [`MAX_DASHES`], draw as a solid ring at their mean coverage.
 const MIN_PERIOD_PX: f64 = 2.0;
 const MAX_DASHES: f64 = 4096.0;
 
-/// The dashes of a ring with one width and one color on every side.
+/// The dashes of a ring with one width and one ink on every side.
 #[derive(Debug)]
 pub(crate) struct Dashed {
     /// The centreline, from the top left of the ring's outer edge. `None` when no gap would be seen.
@@ -63,39 +62,38 @@ impl Dashed {
         }
     }
 
-    /// Draws the ring `e` in the color `c` (parsed, before `alpha`), `scale` device px for one px. The
-    /// transform is `camera` before and after. Returns the number of layers pushed.
+    /// Draws the ring `e` with `ink`, `scale` device px for one px. The transform is `camera` before and
+    /// after. Returns the number of layers pushed.
     pub fn paint<P: Painter>(
         &self,
         p: &mut P,
         e: &Edges,
-        c: Option<Color>,
+        ink: Ink<'_>,
         alpha: f32,
         (camera, scale): (Affine, f64),
     ) -> usize {
         let Some(line) = &self.line else {
-            stroke::ring(p, e, c, alpha);
-            return 0;
+            return stroke::ring(p, e, ink, alpha);
         };
         let dashes = self.dashes;
         if dashes.period() * scale < MIN_PERIOD_PX || dashes.along(self.length) > MAX_DASHES {
             let share = dashes.share(self.cap, 2.0 * self.half);
-            stroke::ring(p, e, c, alpha * share as f32);
+            return stroke::ring(p, e, ink, alpha * share as f32);
+        }
+        if !ink.shows(alpha) {
             return 0;
         }
-        let Some(color) = crate::color::solid_color(c, alpha) else {
-            return 0;
-        };
         let lines = self.lines.get(scale, |size| self.outline(line, size));
+        let at = Affine::translate(e.outer.origin().to_vec2());
         p.push_clip_layer(&stroke::ring_path(e));
-        p.set_paint(color.into());
-        p.fill_lines(
-            &lines,
-            camera * Affine::translate(e.outer.origin().to_vec2()),
-        );
-        p.set_transform(camera);
+        let layers = ink.brushes(alpha).paint(p, |p, placed| {
+            // The paint is placed in the box of the node, the lines begin at the ring.
+            p.set_paint_transform(at.inverse() * placed);
+            p.fill_lines(&lines, camera * at);
+            p.set_transform(camera);
+        });
         p.pop_layer();
-        1
+        1 + layers
     }
 
     fn outline(&self, line: &BezPath, size: Size) -> BezPath {

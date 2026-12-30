@@ -1,14 +1,14 @@
-//! Shapes that are joined, strokes that taper (Task 65), against what the outlines of their parts
+//! Shapes that are joined, strokes that taper (Task 65, P9), against what the outlines of their parts
 //! cover of every pixel, found by looking at places in it.
 use crate::support::{both, cpu, node, Drawn, Pixels, PARITY};
-use crate::vectors::{near, pixels};
+use crate::text::{blur, halves, near, pixels};
 use fagent_paint_vello::vello_common::kurbo::{flatten, BezPath, Point, Shape as _};
 use serde_json::{json, Value};
 
-const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
+pub const DISC: &str = "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z";
 const SIDE: u16 = 96;
 
-fn vector(id: &str, [x, y]: [f64; 2], side: f64, look: Value) -> Value {
+pub fn vector(id: &str, [x, y]: [f64; 2], side: f64, look: Value) -> Value {
     let mut own = json!({"viewBox":[0,0,24,24]});
     let look = look.as_object().unwrap().clone();
     own.as_object_mut().unwrap().extend(look);
@@ -21,8 +21,8 @@ fn vector(id: &str, [x, y]: [f64; 2], side: f64, look: Value) -> Value {
     )
 }
 
-/// `nodes` on a white sheet.
-fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
+/// `nodes` on a white sheet, with the image `halves`.
+pub fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
     let bounds = [0.0, 0.0, 4000.0, 4000.0];
     let ground = node(
         "ground",
@@ -33,6 +33,7 @@ fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
     );
     let mut drawn = Drawn::new([vec![ground], nodes].concat());
     drawn.scale = scale;
+    drawn.assets.push(halves());
     drawn
 }
 
@@ -238,7 +239,9 @@ fn every_paint_is_seen_through_the_shape() {
     let fills = [
         json!("#17324d80"),
         sweep.clone(),
-        json!({"type":"radial","center":[0.3,0.4],"radius":null,"stops":[[0,"#fc0"],[1,"#07f"]]}),
+        json!({"type":"radial","stops":[[0,"#fc0"],[1,"#07f"]],"opacity":0.7}),
+        json!({"type":"diamond","center":[0.3,0.4],"stops":[[0,"#fc0"],[1,"#07f"]]}),
+        json!({"type":"image","assetId":"halves","fit":"tile","scale":0.9}),
     ];
     let all = joined();
     for (k, fill) in fills.into_iter().enumerate() {
@@ -259,6 +262,74 @@ fn every_paint_is_seen_through_the_shape() {
                 [r, g, b]
             });
         }
+    }
+}
+
+#[test]
+fn a_list_of_fills_paints_the_shape_as_a_path_with_the_same_outline() {
+    // The same ring by a fill rule, and by a shape that this does not know to be the same.
+    let ring = "M4 4h16v16h-16z M8 8h8v8h-8z";
+    let one = json!([{"d":ring,"fillRule":"evenodd"}]);
+    let two = json!([{"d":"M4 4h16v16h-16z"},{"d":"M8 8h8v8h-8zM8 8h8v8h-8z","op":"subtract"}]);
+    let list = json!([{"type":"linear","stops":[[0,"#ff0"],[1,"#f0f8"]],"blendMode":"multiply"},
+        {"type":"solid","color":"#0ff8","blendMode":"difference"}]);
+    for fill in ["#336699", "#33669980"] {
+        for shadow in [
+            json!([]),
+            json!([{"x":3,"y":4,"color":"#a00c"},{"x":8,"blur":3,"color":"#0a08","blendMode":"multiply"}]),
+        ] {
+            let shown = |parts: &Value| {
+                let look = json!({"parts":parts,"fill":fill,"extraFills":list,"shadow":shadow});
+                let under = vector(
+                    "u",
+                    [12.0, 0.0],
+                    40.0,
+                    json!({"parts":[{"d":DISC}],"fill":"#fa3"}),
+                );
+                both(
+                    "after-list",
+                    &sheet(vec![under, vector("v", [0.0, 0.0], 48.0, look)], 2.0),
+                    (120, 120),
+                    PARITY,
+                )
+            };
+            let apart = shown(&one).apart(&shown(&two));
+            assert!(apart.most <= 3, "{fill}: {apart:?}");
+        }
+    }
+}
+
+#[test]
+fn a_joined_shape_casts_one_shadow() {
+    let parts = joined().swap_remove(8).1;
+    let look = |shadow: Value| json!({"parts":entries(&parts),"fill":"#000000","shadow":shadow});
+    let sharp = cpu(
+        &sheet(vec![vector("v", [20.0, 20.0], 60.0, look(json!([])))], 1.0),
+        (100, 100),
+    );
+    let moved = |blur: f64, widest: f64| {
+        let shadow = json!([{"x":2000,"blur":blur,"color":"#000000"}]);
+        let mut soft = sheet(vec![vector("v", [-1980.0, 20.0], 60.0, look(shadow))], 1.0);
+        soft.options.widest_blur = widest;
+        both(
+            &format!("after-shadow-{blur}-{widest}"),
+            &soft,
+            (100, 100),
+            PARITY,
+        )
+    };
+    let hard = moved(0.0, 0.0).apart(&sharp);
+    assert!(hard.most <= 1, "{hard:?}");
+    // By the filter, and computed.
+    for widest in [0.0, 1.0] {
+        let soft = moved(6.0, widest);
+        let off = (0..400).map(|i| {
+            let at = (5 * (i % 20) + 2, 5 * (i / 20) + 2);
+            (255.0 - f64::from(soft.at(at.0, at.1)[0]) - blur(&sharp, 3.0, at)).abs()
+        });
+        let worst = off.fold(0.0, f64::max);
+        println!("{widest}: {worst}");
+        assert!(worst <= 6.0, "{widest}: {worst}");
     }
 }
 
@@ -315,7 +386,8 @@ fn a_sheet_of_shapes_and_tapers_is_alike_on_both() {
         } else {
             json!("#0f766ecc")
         };
-        let look = json!({"parts":entries(parts),"fill":fill});
+        let shadow = json!([{"y":3,"blur":6,"color":"#0006"}]);
+        let look = json!({"parts":entries(parts),"fill":fill,"shadow":shadow});
         nodes.push(vector(name, place.next().unwrap(), 72.0, look));
     }
     let wave = "M2 14C6 2 10 2 12 12S18 22 22 10";
@@ -333,13 +405,18 @@ fn a_sheet_of_shapes_and_tapers_is_alike_on_both() {
     {
         let cap = ["round", "butt", "square"][k % 3];
         let join = ["round", "miter", "bevel"][k / 2 % 3];
-        let color = ["#0f172a", "#0f766ecc"][k % 2];
+        let color = if k % 2 == 0 {
+            json!("#0f172a")
+        } else {
+            sweep.clone()
+        };
         let stroke = json!({"color":color,"width":4,"cap":cap,"join":join,"taper":taper});
+        let shadow = json!([{"y":3,"blur":6,"color":"#0006"}]);
         nodes.push(vector(
             &format!("taper-{k}"),
             place.next().unwrap(),
             72.0,
-            json!({"parts":[{"d":d}],"stroke":stroke}),
+            json!({"parts":[{"d":d}],"stroke":stroke,"shadow":shadow}),
         ));
     }
     let shown = both("after-sheet", &sheet(nodes, 2.0), (1440, 560), PARITY);

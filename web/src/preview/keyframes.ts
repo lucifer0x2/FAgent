@@ -6,7 +6,8 @@
  * - A property missing at offset 0 or 1 takes the node's resting value, written explicitly.
  * - `fillMode` defaults to `both`; `easing` applies per segment (the effect itself is linear).
  * - translateX/Y, scale and rotate map to the CSS `translate`, `scale` and `rotate`
- *   properties (one per validator channel), so two animations on one node never clobber.
+ *   properties (one per validator channel), so two animations on one node never clobber. A `rotate` is added to
+ *   that of the node, and a `scale` multiplies its `flip`.
  * - `fill` targets the paint element: `backgroundColor` on shapes, `color` on text, `fill` on
  *   vectors (parts with their own fill keep it); over a gradient resting fill it is skipped
  *   with a warning (the gradient image would hide it).
@@ -23,6 +24,9 @@ export interface Rest {
   vector?: boolean;
   /** The resting fill is a gradient: it would paint over an animated solid fill. */
   gradient?: boolean;
+  /** Degrees, and the factors of a `scale` that mirrors: what moves goes on from there. */
+  rotate?: number;
+  flip?: [number, number];
 }
 
 export interface BuiltAnimation {
@@ -68,13 +72,17 @@ type Props = Record<string, string | number>;
 const fillProperty = (rest: Rest) =>
   rest.text ? "color" : rest.vector ? "fill" : "backgroundColor";
 
+/** `by` over the resting mirror. */
+const scaled = ({ flip }: Rest, by: number) =>
+  flip ? flip.map((side) => side * by).join(" ") : String(by);
+
 function restProps(rest: Rest): { motion: Props; paint: Props } {
   return {
     motion: {
       opacity: rest.opacity,
       translate: "0px 0px",
-      scale: "1",
-      rotate: "0deg",
+      scale: scaled(rest, 1),
+      rotate: `${rest.rotate ?? 0}deg`,
     },
     paint: { [fillProperty(rest)]: rest.fill },
   };
@@ -106,9 +114,9 @@ function keyframeProps(
   if (x !== undefined || y !== undefined)
     motion.translate = `${x ?? 0}px ${y ?? 0}px`;
   const scale = number("scale");
-  if (scale !== undefined) motion.scale = String(scale);
+  if (scale !== undefined) motion.scale = scaled(rest, scale);
   const rotate = number("rotate");
-  if (rotate !== undefined) motion.rotate = `${rotate}deg`;
+  if (rotate !== undefined) motion.rotate = `${(rest.rotate ?? 0) + rotate}deg`;
   if (frame.fill !== undefined) {
     const fill = resolveColor(table, frame.fill);
     if ("warning" in fill) warnings.push(`${at}.fill skipped: ${fill.warning}`);

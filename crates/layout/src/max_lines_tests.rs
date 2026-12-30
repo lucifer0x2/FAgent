@@ -16,6 +16,7 @@ impl TextMeasurer for FourLines {
                 y: 18.0 + i as f32 * 24.0,
                 width: *width,
                 ink_bounds: None,
+                gaps: Box::default(),
             })
             .collect();
         Ok(Measurement {

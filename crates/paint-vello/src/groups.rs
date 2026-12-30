@@ -146,8 +146,8 @@ impl Groups {
                 rect = Some(rect.map_or(r, |[a, b, c, d]| {
                     [a.min(x0), b.min(y0), c.max(x1), d.max(y1)]
                 }));
-                for k in 0..4 {
-                    sum[k] += m.sum[k];
+                for (sum, part) in sum.iter_mut().zip(m.sum) {
+                    *sum += part;
                 }
             }
         }

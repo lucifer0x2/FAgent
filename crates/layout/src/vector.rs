@@ -92,10 +92,13 @@ pub(crate) fn scene(p: &Props) -> Result<SceneVector, &'static str> {
         let rule = part.fill_rule.or(p.fill_rule);
         part.fill_rule = rule.filter(|rule| *rule != FillRule::default());
     }
+    let (fill, extra_fills) = p.fill.as_ref().map(Fills::vector).unzip();
     Ok(SceneVector {
         view_box: [view.x, view.y, view.width, view.height].map(|v| v as f32),
-        fill: p.fill.clone(),
+        fill,
+        extra_fills: extra_fills.unwrap_or_default(),
         stroke: p.stroke.as_ref().map(stroke).transpose()?,
+        shadow: p.shadow.clone().unwrap_or_default(),
         parts,
     })
 }
@@ -110,8 +113,10 @@ fn stroke(prop: &StrokeProp) -> Result<VectorStroke, &'static str> {
             "A vector's stroke is centered on its path; use color, width, cap, join and dash",
         );
     }
-    let Sides::All(color) = &s.color else {
-        return Err("a vector's stroke has one color");
+    let color = match &s.color {
+        StrokeColor::Sides(Sides::All(color)) => Paint::Solid(color.clone()),
+        StrokeColor::Paint(paint) => paint.clone(),
+        StrokeColor::Sides(_) => return Err("a vector's stroke has one color"),
     };
     let width = match &s.width {
         None => 1.0,
@@ -119,7 +124,7 @@ fn stroke(prop: &StrokeProp) -> Result<VectorStroke, &'static str> {
         Some(_) => return Err("a vector's stroke has one width"),
     };
     Ok(VectorStroke {
-        color: color.clone(),
+        color,
         width,
         cap: s.cap.unwrap_or_default(),
         join: s.join.unwrap_or_default(),

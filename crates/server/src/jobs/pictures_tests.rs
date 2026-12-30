@@ -16,6 +16,7 @@ fn jobs(ids: &[&str]) -> Jobs {
         files: Vec::new(),
         overflow: Vec::new(),
         warnings: None,
+        typed: serde_json::Value::Null,
         pictures: Pictures::default(),
     });
     Jobs {
@@ -31,6 +32,13 @@ fn jobs(ids: &[&str]) -> Jobs {
     }
 }
 
+fn answer(bytes: Vec<u8>) -> Result<Answer> {
+    Ok(Answer {
+        bytes: bytes.into(),
+        is_passing: false,
+    })
+}
+
 #[tokio::test]
 async fn an_answer_is_made_once_for_all_who_ask() {
     let jobs = jobs(&["one", "two"]);
@@ -38,7 +46,7 @@ async fn an_answer_is_made_once_for_all_who_ask() {
     let ask = |id: &'static str| {
         jobs.pictures(id, |_| async {
             tokio::task::yield_now().await;
-            Ok(vec![made.fetch_add(1, Ordering::Relaxed) as u8].into())
+            answer(vec![made.fetch_add(1, Ordering::Relaxed) as u8])
         })
     };
     let (a, b, c) = tokio::join!(ask("one"), ask("one"), ask("two"));
@@ -50,8 +58,31 @@ async fn an_answer_is_made_once_for_all_who_ask() {
     let failed = |_| async { Err(ApiError::new("JOB_TIMEOUT", "late")) };
     let other = self::jobs(&["one"]);
     assert!(other.pictures("one", failed).await.is_err());
-    let again = other.pictures("one", |_| async { Ok(vec![9].into()) });
-    assert_eq!(again.await.unwrap(), vec![9]);
+    // So is one with a placeholder for what could not be read for the moment.
+    let passing = |_| async {
+        answer(vec![8]).map(|answer| Answer {
+            is_passing: true,
+            ..answer
+        })
+    };
+    assert_eq!(other.pictures("one", passing).await.unwrap(), vec![8]);
+    for bytes in [9, 10] {
+        let again = other.pictures("one", |_| async { answer(vec![bytes]) });
+        assert_eq!(again.await.unwrap(), vec![9]);
+    }
+}
+
+#[test]
+fn an_asset_that_is_gone_stays_gone() {
+    for (code, gone) in [
+        ("ASSET_NOT_FOUND", true),
+        ("ASSET_MISSING", true),
+        ("ASSET_INVALID", true),
+        ("STORAGE_BUSY", false),
+        ("STORAGE_IO", false),
+    ] {
+        assert_eq!(is_gone(code), gone, "{code}");
+    }
 }
 
 #[tokio::test]
@@ -59,7 +90,7 @@ async fn a_job_without_a_scene_has_none() {
     let jobs = jobs(&["one"]);
     jobs.table.lock().await.entries[0].value = json!({"jobId":"one","status":"pending"});
     for (id, code) in [("one", "IMAGE_NOT_READY"), ("gone", "JOB_NOT_FOUND")] {
-        let answer = jobs.pictures(id, |_| async { Ok(Bytes::new()) }).await;
+        let answer = jobs.pictures(id, |_| async { answer(Vec::new()) }).await;
         assert_eq!(answer.unwrap_err().0.code, code);
     }
 }
@@ -68,7 +99,7 @@ async fn a_job_without_a_scene_has_none() {
 async fn the_oldest_answers_go_first() {
     let jobs = jobs(&["a", "b", "c", "d"]);
     for (id, bytes) in [("a", 5), ("b", 6), ("c", 1), ("d", 3)] {
-        let make = |_| async move { Ok(vec![0; bytes].into()) };
+        let make = |_| async move { answer(vec![0; bytes]) };
         jobs.pictures(id, make).await.unwrap();
     }
     let mut table = jobs.table.lock().await;

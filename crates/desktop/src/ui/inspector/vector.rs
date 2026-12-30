@@ -3,7 +3,7 @@
 use super::{
     reader::numbered,
     sheet::Row,
-    value::{words, Paint, Rgba, Shown, Swatch, Values},
+    value::{only, words, Paint, Rgba, Shown, Swatch, Values},
 };
 use serde_json::Value;
 
@@ -156,6 +156,20 @@ pub fn path(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
     let entries = value.as_array().filter(|entries| !entries.is_empty())?;
     let row = |(index, value)| entry(values, value, numbered("Path", index, entries.len()));
     entries.iter().enumerate().map(row).collect()
+}
+
+/// The path under a text, with the share of it that is left free, and its view box.
+pub fn text_path(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let along = value.as_object()?;
+    only(along, &["path", "viewBox", "start"])?;
+    let mut rows = path(values, along.get("path").filter(|path| path.is_string())?)?;
+    if let Some(value) = along.get("start") {
+        rows.push(Row::value("Path start", values.percent(value)?));
+    }
+    if let Some(value) = along.get("viewBox") {
+        rows.push(Row::value("View box", view_box(value)?));
+    }
+    Some(rows)
 }
 
 /// An entry with its own paint and opacity in its row, and all it says in the note. `None` when
@@ -343,6 +357,10 @@ mod tests {
             stroked(json!({"dashOffset":3,"miterLimit":2})).unwrap(),
             ["Stroke miter limit=2", "Stroke dash offset=3"]
         );
+        let sweep = json!({"type":"linear","stops":[[0,"#000"],[1,"#fff"]]});
+        let painted = stroked(json!({"color":sweep,"width":2})).unwrap();
+        assert_eq!(painted[1], "Width=2");
+        assert!(painted[0].starts_with("Stroke=Linear"), "{painted:?}");
         assert_eq!(
             stroked(json!({"width":3,"taper":[1, 0.25]})).unwrap(),
             ["Stroke width=3", "Stroke taper=100% to 25%"]
@@ -356,6 +374,19 @@ mod tests {
         ] {
             assert_eq!(stroked(odd.clone()), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn a_text_path_is_told_whole_or_not_at_all() {
+        let told = |value: Value| with_tokens(|values| text_path(values, &value));
+        let along = json!({"path":"M0 0h5","start":0.25,"viewBox":[20, 10]});
+        let [Row::Block { whole, .. }, Row::Value { value, .. }, _] = &told(along).unwrap()[..]
+        else {
+            panic!("three rows")
+        };
+        assert_eq!((whole.as_deref(), &*value.text), (Some("M0 0h5"), "25%"));
+        assert!(told(json!({"path":"M0 0h5","side":"left"})).is_none());
+        assert!(told(json!({"start":0.25})).is_none());
     }
 
     /// Text, percentage and note of the only entry of a path.

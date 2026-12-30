@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Resources, Scene } from "../../../renderer/types";
 import type { NodeMotion } from "./model";
 import { wireMotion } from "./motion";
+import { findImage } from "./fillStyle";
 import type { MadePictures } from "./made";
 import { buildSceneDom } from "./sceneDom";
 import { stateStyles } from "./stateStyles";
@@ -59,15 +60,16 @@ export function PreviewStage(props: StageProps) {
 
   useEffect(() => {
     const target = host.current!;
-    const styles = stateStyles(scene, states, made);
+    const image = findImage([scene, ...Object.values(states)], resources, made);
+    const styles = stateStyles(scene, states, image);
     const dom = buildSceneDom(
       scene,
       resources,
       styles.strokeCounts,
       styles.insetIds,
+      image,
       styles.servers,
-      styles.rings,
-      made,
+      styles.dressed,
     );
     for (const id of styles.changedIds.get("focus") ?? [])
       dom.elements.get(id)?.node.setAttribute("tabindex", "0");

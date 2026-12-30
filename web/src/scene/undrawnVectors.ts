@@ -1,13 +1,14 @@
 /**
- * What people see when Canvas2D shows a scene with vectors, or with boxes that have corners or dashes it
- * does not know: it leaves that out.
+ * What people see when Canvas2D shows a scene with vectors, or with corners, dashes, paints, effects, masks,
+ * turns and settings of texts it does not know: it leaves that out.
  */
 import { clampedCorners } from "../../../renderer/corners.ts";
 import type { Scene, SceneNode } from "../../../renderer/types.ts";
 import { smoothingLeft } from "../preview/cornerShape.ts";
 
-/** Starts the notice; the server's own note about a PNG has no colon here. */
+/** These start the notices; the server's own notes about a PNG have no colon here. */
 export const VECTOR_NOT_DRAWN = "VECTOR_NOT_DRAWN:";
+export const CANVAS_NOT_DRAWN = "CANVAS_NOT_DRAWN:";
 
 /** A pill or a disc has no room for any. */
 const hasSmoothCorners = ({ bounds, radius, cornerSmoothing }: SceneNode) =>
@@ -17,8 +18,34 @@ const hasSmoothCorners = ({ bounds, radius, cornerSmoothing }: SceneNode) =>
 /** What a node has that Canvas2D does not draw, by property: the rows of
  * `crates/scene-input/src/scene_diagnostics/undrawn.rs`. */
 const PROPERTIES: [string, (node: SceneNode) => unknown][] = [
+  // A gradient fills boxes only: such a text it leaves out.
+  ["fill", ({ kind, fill, extraFills }) => extraFills || (kind === "text" && typeof fill === "object")],
   ["cornerSmoothing", hasSmoothCorners],
-  ["stroke", ({ stroke }) => stroke?.dashes || stroke?.dashOffset || stroke?.cap],
+  ["effects", (node) => node.effects],
+  [
+    "stroke",
+    ({ stroke, textStroke }) =>
+      textStroke || stroke?.paint || stroke?.dashes || stroke?.dashOffset || stroke?.cap,
+  ],
+  [
+    "shadow",
+    (node) => node.textShadow || node.shadow?.some((one) => one.blendMode || one.showBehind),
+  ],
+  ["fontFeatures", (node) => node.fontFeatures],
+  ["fontVariations", (node) => node.fontVariations],
+  [
+    "textDecoration",
+    ({ decoration, lines }) =>
+      decoration?.style || decoration?.color || lines?.some((line) => line.gaps),
+  ],
+  ["textPath", (node) => node.textPath],
+  ["blendMode", (node) => node.blendMode],
+  ["adjust", (node) => node.adjust],
+  ["mask", (node) => node.mask],
+  ["isMask", (node) => node.isMask],
+  ["rotate", (node) => node.rotate],
+  ["flip", (node) => node.flip],
+  ["repeat", (node) => node.repeat],
 ];
 
 type Counts = { vectors: number; properties: number[] };
@@ -38,9 +65,11 @@ function count(scene: Scene): Counts {
       if (hidden || opacity === 0 || (parentId && !shown.has(parentId)))
         continue;
       shown.add(id);
-      if (kind === "vector") found.vectors++;
-      for (const [i, [, has]] of PROPERTIES.entries())
-        if (has(node)) found.properties[i]++;
+      const isVector = kind === "vector";
+      if (isVector) found.vectors++;
+      // A vector is missing as a whole, but what it masks is drawn.
+      for (const [i, [property, has]] of PROPERTIES.entries())
+        if ((!isVector || property === "isMask") && has(node)) found.properties[i]++;
     }
     counts.set(scene, found);
   }
@@ -61,12 +90,12 @@ export function undrawnVectors(scenes: (Scene | undefined)[]): string[] {
   return [`${VECTOR_NOT_DRAWN} ${missing} not drawn by the Canvas2D fallback`];
 }
 
-/** Likewise for what boxes lack, with the number of them for each property. */
+/** Likewise for what nodes lack, with the number of them for each property. */
 export function undrawnProperties(scenes: (Scene | undefined)[]): string[] {
   const missing = PROPERTIES.flatMap(([property], i) => {
     const count = total(scenes, (counts) => counts.properties[i]);
     return count ? [`${property} (${count})`] : [];
   });
   if (!missing.length) return [];
-  return [`CANVAS_NOT_DRAWN: boxes are without ${missing.join(", ")} in the Canvas2D fallback`];
+  return [`${CANVAS_NOT_DRAWN} nodes are without ${missing.join(", ")} in the Canvas2D fallback`];
 }

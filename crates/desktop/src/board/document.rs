@@ -75,6 +75,12 @@ impl<'a> Node<'a> {
         self.props().get("visible") != Some(&Value::Bool(false))
     }
 
+    /// Whether the siblings after it are seen through it.
+    pub fn is_mask(self) -> bool {
+        let mask = self.props().get("isMask");
+        mask.is_some_and(|mask| mask != &Value::Bool(false))
+    }
+
     fn frame(self) -> FrameSpec {
         let props = self.props();
         let side = |key: &str, fallback: f64| {

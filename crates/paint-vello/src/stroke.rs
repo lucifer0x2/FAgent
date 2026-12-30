@@ -1,11 +1,14 @@
 //! CSS borders: an even-odd ring between the outer and inner rounded rects, and
-//! per-side colors as the ring clipped to each side's wedge (as Chrome draws them).
+//! per-side colors as the ring clipped to each side's wedge (as Chrome draws them). One paint
+//! for every side runs over the node's box, as its fill does; one that is stretched, an image or a mesh, over
+//! the outer edge of the stroke.
 //! A uniform stroke with `dash` is drawn by [`crate::dash`]. A node's strokes (`stroke`,
 //! then `extraStrokes`) are each placed at the node edge by their own align and painted
 //! in order, bottom first.
 use crate::color;
 use crate::dash::Dashed;
 use crate::geometry::{self, Corners};
+use crate::paint::{Brushes, Images, Parsed};
 use crate::painter::Painter;
 use crate::prepared::Cached;
 use fagent_layout::{SceneNode, SceneStroke};
@@ -114,31 +117,68 @@ pub(crate) fn ring_path(e: &Edges) -> BezPath {
     p
 }
 
-/// `c` is the parsed ring color (before `alpha`).
-pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, c: Option<Color>, alpha: f32) {
-    let Some(c) = color::solid_color(c, alpha) else {
-        return;
-    };
-    p.set_paint(c.into());
-    p.fill_path(&ring_path(e));
+/// What a ring is painted with, before any alpha.
+#[derive(Clone, Copy)]
+pub(crate) enum Ink<'a> {
+    Color(Option<Color>),
+    /// Placed in a box.
+    Paint(Parsed<'a>, Rect, &'a Images<'a>),
+}
+
+impl Ink<'_> {
+    pub fn shows(self, alpha: f32) -> bool {
+        match self {
+            Self::Color(color) => color::solid_color(color, alpha).is_some(),
+            Self::Paint(..) => alpha > 0.0,
+        }
+    }
+
+    pub fn brushes(self, alpha: f32) -> Brushes {
+        match self {
+            Self::Color(color) => Brushes::solid(color, alpha),
+            Self::Paint(paint, over, images) => paint.brushes(over, alpha, images),
+        }
+    }
+
+    /// Fills what `path` makes, if anything of it shows. Returns the number of layers pushed.
+    fn fill<P: Painter>(self, p: &mut P, alpha: f32, path: impl FnOnce() -> BezPath) -> usize {
+        let brushes = self.brushes(alpha);
+        if matches!(brushes, Brushes::None) {
+            return 0;
+        }
+        let path = path();
+        brushes.paint(p, |p, _| p.fill_path(&path))
+    }
+}
+
+/// Returns the number of layers pushed, which only some paints need.
+pub(crate) fn ring<P: Painter>(p: &mut P, e: &Edges, ink: Ink<'_>, alpha: f32) -> usize {
+    ink.fill(p, alpha, || ring_path(e))
 }
 
 /// Painted after descendants, outside the node's own clip: every stroke in order, bottom
 /// first. The transform is the camera, with the scale of that, before and after. Returns the
-/// number of layers pushed (dash clips, per-side wedge clips).
+/// number of layers pushed (dash clips, per-side wedge clips, paints).
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     c: Cached<'_>,
+    images: &Images,
     alpha: f32,
     camera: (Affine, f64),
 ) -> usize {
+    let bounds = geometry::rect(&n.bounds);
     n.strokes()
         .zip(c.strokes.as_chunks::<4>().0)
+        .zip(c.stroke_paints())
         .enumerate()
-        .map(|(i, (s, colors))| {
+        .map(|(i, ((s, colors), paint))| {
             let dashed = c.rings.get(i).and_then(Option::as_deref);
-            paint_one(p, n, (s, dashed), colors, alpha, camera)
+            let paint = paint.map(|paint| {
+                let all = outer(n, s.width, &s.align).filter(|_| paint.paint.is_stretched());
+                Ink::Paint(paint, all.unwrap_or(bounds), images)
+            });
+            paint_one(p, n, (s, dashed), (colors, paint), alpha, camera)
         })
         .sum()
 }
@@ -154,32 +194,34 @@ pub(crate) fn extent(n: &SceneNode) -> Rect {
 pub(crate) fn is_ring(s: &SceneStroke) -> bool {
     let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
     let first = painted.next();
-    s.uniform_dash().is_none() && painted.all(|i| Some(&s.color[i]) == first.map(|f| &s.color[f]))
+    let mut one = || painted.all(|i| Some(&s.color[i]) == first.map(|f| &s.color[f]));
+    s.uniform_dash().is_none() && (s.paint.is_some() || one())
 }
 
-/// One stroke with its dashes; `colors` are its 4 parsed side colors.
+/// One stroke with its dashes; `colors` are its 4 parsed side colors, `paint` what is there in place of
+/// them.
 fn paint_one<P: Painter>(
     p: &mut P,
     n: &SceneNode,
     (s, dashed): (&SceneStroke, Option<&Dashed>),
-    colors: &[Option<Color>],
+    (colors, paint): (&[Option<Color>], Option<Ink<'_>>),
     alpha: f32,
     camera: (Affine, f64),
 ) -> usize {
     let Some(e) = edges(n, s) else {
         return 0;
     };
+    let ink = |color| paint.unwrap_or(Ink::Color(color));
     let (_, device_scale) = camera;
     if let Some(dashed) = dashed {
-        return dashed.paint(p, &e, colors[0], alpha, camera);
+        return dashed.paint(p, &e, ink(colors[0]), alpha, camera);
     }
     // A dash with per-side widths or colors (rejected upstream) draws solid.
     let mut painted = (0..4).filter(|i| s.width[*i] > 0.0);
     let first = painted.next().expect("edges require a painted side");
     // Same strings, not same parsed colors: `#fff` and `#ffffff` still draw per side.
-    if painted.all(|i| s.color[i] == s.color[first]) {
-        ring(p, &e, colors[first], alpha);
-        0
+    if paint.is_some() || painted.all(|i| s.color[i] == s.color[first]) {
+        ring(p, &e, ink(colors[first]), alpha)
     } else {
         sides(p, &e, s, colors, alpha, device_scale)
     }
@@ -258,7 +300,7 @@ fn sides<P: Painter>(
             shift(f, prev, n, 0.0),
         ]);
         p.push_clip_layer(&wedge);
-        ring(p, e, colors[n], alpha);
+        ring(p, e, Ink::Color(colors[n]), alpha);
         p.pop_layer();
     }
     layers

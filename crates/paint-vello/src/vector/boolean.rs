@@ -5,13 +5,14 @@
 use super::{Body, Outlines};
 use crate::color;
 use crate::lines::Drawn;
+use crate::paint::Brushes;
 use crate::painter::Painter;
+use crate::shadow::Filled;
 use fagent_layout::{FillRule, PathOp, SceneVector};
 use fagent_vector::join::{self, around, covered, Joined as Shape};
 use fagent_vector::{Op, Outline, ViewBox};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape as _};
-use vello_common::paint::PaintType;
 use vello_common::peniko::{BlendMode, Color, Compose, Fill};
 
 /// Several outlines that cover one shape.
@@ -148,14 +149,14 @@ impl Joined {
         layers + 1
     }
 
-    /// [`Joined::fill`] with a paint and its transform in the space of `camera`; `placed` maps view box
-    /// units to that.
+    /// [`Joined::fill`] with `brushes`, which paint in the space of `camera`; `placed` maps view box units
+    /// to that.
     pub fn paint<P: Painter>(
         &self,
         p: &mut P,
         scale: f64,
         (camera, placed): (Affine, Affine),
-        (paint, transform): (PaintType, Affine),
+        brushes: Brushes,
     ) -> usize {
         let at = camera * placed;
         let area = self.area(scale);
@@ -164,13 +165,11 @@ impl Joined {
         let layers = self.cover(p, at, scale, Color::BLACK);
         p.set_transform(camera);
         p.push_blend_layer(Compose::SrcIn.into(), 1.0);
-        p.set_paint(paint);
-        p.set_paint_transform(transform);
-        p.fill_rect(&placed.transform_rect_bbox(area));
-        p.reset_paint_transform();
+        let area = placed.transform_rect_bbox(area);
+        let painted = brushes.paint(p, |p, _| p.fill_rect(&area));
         p.pop_layer();
         p.pop_layer();
-        layers + 2
+        layers + painted + 2
     }
 
     /// Draws it into a layer that has nothing yet, in the opaque `color`.
@@ -199,6 +198,14 @@ impl Joined {
             }
         }
         layers
+    }
+
+    /// The same as lines, placed by `at`.
+    pub fn lines(&self, at: Affine) -> impl Iterator<Item = Filled> + '_ {
+        self.steps.iter().filter_map(move |step| {
+            let path = step.drawn.outline.path.iter();
+            Some(Filled::new(path.map(|el| at * el), step.even_odd)?.joined(step.op))
+        })
     }
 }
 

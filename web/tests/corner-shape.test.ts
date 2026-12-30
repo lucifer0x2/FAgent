@@ -10,7 +10,7 @@ import {
   strokeDeclarations,
 } from "../src/preview/paintStyle.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
-import { ringMarkup } from "../src/preview/strokeRing.ts";
+import { outline, ringMarkup } from "../src/preview/strokeRing.ts";
 
 /** Runs `check` as in a browser with or without `corner-shape`. */
 function browser(knows: boolean, check: () => void) {
@@ -42,6 +42,7 @@ const stroke = (width: number, align: SceneStroke["align"]): SceneStroke => ({
   align,
 });
 /** No fill here is an image. */
+const noImage = () => undefined;
 const near = (found: number[], expected: number[], by = 1e-9) =>
   found.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= by, `${found} ${expected}`));
 
@@ -117,7 +118,7 @@ test("the superellipse stays within 0.15 px of the painters' corner at a radius 
 test("boxes, strokes and inset shadows have radii and shapes of one outline", () => {
   browser(true, () => {
     const smooth = node({ cornerSmoothing: 0.6, stroke: stroke(4, "outside") });
-    const box = boxDeclarations(smooth);
+    const box = boxDeclarations(smooth, noImage);
     assert.equal(box["border-radius"], "27.626px 27.626px 27.626px 27.626px / 27.626px 27.626px 27.626px 27.626px");
     assert.equal(box["corner-shape"], "superellipse(1.239)");
     // The outer edge is 4 px further out: 4 px more, and flatter for it.
@@ -135,10 +136,10 @@ test("boxes, strokes and inset shadows have radii and shapes of one outline", ()
     const wide = node({ cornerSmoothing: 0.6, stroke: stroke(24, "inside") });
     assert.match(insetDeclarations(wide)["border-radius"], /^0px 0px 0px 0px \//);
     // Each corner for itself; a square one and a pill are as they were.
-    const mixed = boxDeclarations(node({ cornerSmoothing: 1, radius: [40, 10, 0, 40] }));
+    const mixed = boxDeclarations(node({ cornerSmoothing: 1, radius: [40, 10, 0, 40] }), noImage);
     assert.equal(mixed["corner-shape"].split(" ").length, 4);
     assert.match(mixed["corner-shape"], /^superellipse\(\S+\) superellipse\(2\.13\) round superellipse\(\S+\)$/);
-    const pill = boxDeclarations(node({ cornerSmoothing: 1, radius: 50 }));
+    const pill = boxDeclarations(node({ cornerSmoothing: 1, radius: 50 }), noImage);
     assert.equal(pill["corner-shape"], "round");
     assert.match(pill["border-radius"], /^50px 50px 50px 50px \//);
   });
@@ -147,7 +148,7 @@ test("boxes, strokes and inset shadows have radii and shapes of one outline", ()
 test("without the property, or in a browser without it, corners are plain round ones", () => {
   const look = { stroke: stroke(4, "outside") };
   const all = (n: SceneNode) => [
-    boxDeclarations(n),
+    boxDeclarations(n, noImage),
     insetDeclarations(n),
     strokeDeclarations(n.stroke, n.radius, n.bounds, n.cornerSmoothing),
   ];
@@ -164,7 +165,7 @@ test("without the property, or in a browser without it, corners are plain round 
 const dashed = (width: number): SceneStroke => ({ ...stroke(width, "inside"), dash: [12, 6], cap: "round" });
 /** The line that the dashes of a box run along, and the path that they are cut from. */
 const line = (radius: SceneNode["radius"], cornerSmoothing: number, width = 6) => {
-  const { attributes } = ringMarkup({ ...node({ radius, cornerSmoothing }), stroke: dashed(width) });
+  const { attributes } = ringMarkup({ ...node({ radius, cornerSmoothing }), stroke: dashed(width) }, []);
   return [attributes.d, attributes["clip-path"]] as string[];
 };
 
@@ -197,6 +198,10 @@ test("a corner has no more of the line of the dashes than there is", () => {
 test("without the property dashes run along round corners, as the box is", () => {
   browser(false, () => assert.deepEqual(line(40, 1, 2), line(40, 0, 2)));
   browser(true, () => assert.notDeepEqual(line(40, 1, 2), line(40, 0, 2)));
+  // So are the boxes of a mask, which are paths.
+  const [smooth, round] = [1, 0].map((cornerSmoothing) => node({ radius: 40, cornerSmoothing }));
+  browser(false, () => assert.equal(outline(smooth), outline(round)));
+  browser(true, () => assert.notEqual(outline(smooth), outline(round)));
 });
 
 test("a state changes the smoothing, and takes it back", () => {
@@ -204,15 +209,21 @@ test("a state changes the smoothing, and takes it back", () => {
     ({ nodes: [node({ stroke: stroke(2, "outside"), ...patch })] }) as unknown as Scene;
   browser(true, () => {
     const rules = (from: Partial<SceneNode>, to: Partial<SceneNode>) =>
-      stateStyles(scene(from), { hover: scene(to) }).css.split("\n");
+      stateStyles(scene(from), { hover: scene(to) }, noImage).css.split("\n");
     const [box, inset, ring, ...none] = rules({}, { cornerSmoothing: 0.6 });
-    assert.match(box, /:hover>\.oc-box\{border-radius:27\.626px .*;corner-shape:superellipse\(1\.239\) !important\}$/);
+    assert.match(box, /:hover>\.oc-box\{.*border-radius:27\.626px /);
+    assert.match(box, /corner-shape:superellipse\(1\.239\) !important/);
     assert.match(ring, />\.oc-stroke-0\{.*corner-shape:superellipse\(1\.222\) !important/);
     assert.deepEqual(none, []);
     const [back, , round] = rules({ cornerSmoothing: 0.6 }, {});
-    assert.match(back, /border-radius:24px .*corner-shape:round !important/);
+    assert.match(back, /border-radius:24px /);
+    assert.match(back, /corner-shape:round !important/);
     assert.match(round, /corner-shape:round !important/);
     assert.deepEqual(rules({ cornerSmoothing: 0.6 }, { cornerSmoothing: 0.6 }), [""]);
+    // Pressed without it, though hover brought it, once something else of the box is another.
+    const all = { hover: scene({ cornerSmoothing: 0.6 }), pressed: scene({ radius: 8 }) };
+    const pressed = stateStyles(scene({}), all, noImage).css.split("\n").filter((rule) => rule.includes(":active>.oc-box{"));
+    assert.match(pressed.join(), /corner-shape:round !important/);
   });
 });
 
@@ -220,7 +231,7 @@ test("corners of a state are its own, whatever another one makes of them", () =>
   const scene = (patch: Partial<SceneNode>) => ({ nodes: [node(patch)] }) as unknown as Scene;
   browser(true, () => {
     const down = (rest: Partial<SceneNode>, hover: Partial<SceneNode>, pressed: Partial<SceneNode>) => {
-      const { css } = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(pressed) });
+      const { css } = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(pressed) }, () => undefined);
       return css.split("\n").find((rule) => /:active>\.oc-box\{/.test(rule));
     };
     const [rest, hover] = [{ radius: 10 }, { radius: 10, cornerSmoothing: 1 }];

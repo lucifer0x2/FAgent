@@ -276,16 +276,8 @@ fn cached_colors_equal_parsing_each_string() {
         assert_eq!(parsed(c.strokes), want, "{} strokes", n.id);
         let want: Vec<_> = n.shadow.iter().map(|s| bits(old_parse(&s.color))).collect();
         assert_eq!(parsed(c.shadows), want, "{} shadows", n.id);
-        let stops = match &n.fill {
-            fagent_layout::Paint::Gradient(
-                fagent_layout::Gradient::Linear { stops, .. }
-                | fagent_layout::Gradient::Radial { stops, .. },
-            ) => {
-                gradients += 1;
-                stops.clone()
-            }
-            fagent_layout::Paint::Solid(_) => Vec::new(),
-        };
+        let stops = n.fill.stops();
+        gradients += usize::from(!stops.is_empty());
         let want: Vec<_> = stops.iter().map(|(_, c)| bits(old_parse(c))).collect();
         assert_eq!(parsed(c.stops), want, "{} stops", n.id);
     }
@@ -392,6 +384,32 @@ fn an_added_extra_stroke_is_parsed_afresh() {
     });
     assert!(got == fresh(&b, 1.0, options));
     assert!(got != fresh(&a, 1.0, options), "the extra stroke paints");
+}
+
+/// Every fill finds its own colors in the run, however many the ones before it have.
+#[test]
+fn each_fill_has_its_own_colors() {
+    let mut b = mixed();
+    let i = b.nodes.iter().position(|n| !n.shadow.is_empty()).unwrap();
+    let before = Prepared::new(&b);
+    let fade = json!({"type": "linear", "stops": [[0, "#010203"], [0.5, "bad"], [1, "#040506"]]});
+    let fade: fagent_layout::Paint = serde_json::from_value(fade).unwrap();
+    b.nodes[i].fill = "#0a0b0c".into();
+    b.nodes[i].extra_fills = vec![fade.into(), fagent_layout::Paint::from("#070809").into()];
+    let gained = before.cached(i, &b.nodes[i]);
+    assert!(matches!(gained, crate::prepared::Lookup::Miss { .. }));
+    let prepared = Prepared::new(&b);
+    let known = prepared.cached(i, &b.nodes[i]);
+    assert!(matches!(known, crate::prepared::Lookup::Hit(_)));
+    for lookup in [gained, known] {
+        let fills = lookup.get().fills().map(|fill| {
+            let stops: Vec<_> = fill.stops.iter().map(|c| bits(*c)).collect();
+            (bits(fill.solid), stops)
+        });
+        let [a, b, c, d] = ["#0a0b0c", "#010203", "#040506", "#070809"].map(|c| bits(old_parse(c)));
+        let want = [(a, vec![]), (None, vec![b, None, c]), (d, vec![])];
+        assert_eq!(fills.collect::<Vec<_>>(), want);
+    }
 }
 
 const _: () = {

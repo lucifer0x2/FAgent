@@ -70,6 +70,9 @@ impl Painter for Null {
     fn push_filter_layer(&mut self, _: Filter) {
         self.0.filter_layers += 1;
     }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
+        self.0.filter_layers += 1;
+    }
     fn pop_layer(&mut self) {}
 }
 
@@ -125,6 +128,12 @@ impl Painter for Dropping<'_> {
         self.open.push(!self.all);
         if !self.all {
             Painter::push_filter_layer(&mut *self.ctx, filter);
+        }
+    }
+    fn push_faint_filter_layer(&mut self, filter: Filter, opacity: f32) {
+        self.open.push(!self.all);
+        if !self.all {
+            Painter::push_faint_filter_layer(&mut *self.ctx, filter, opacity);
         }
     }
     fn pop_layer(&mut self) {

@@ -11,6 +11,10 @@ Each font record selects one face by `fontId`, with readable `family`, numeric
 select an installed font. Import each actual required face; changing metadata
 does not manufacture a bold/italic face or verify its internal font names.
 
+Imports record the axes of a variable font (`axes` in the inventory and in `list_fonts`: `[{tag, min,
+default, max}]`, empty for a static face), so that a commit can refuse `fontVariations` it does not have. A
+font imported before that gets them from its file when the project is read; nothing is written back.
+
 Text and text styles can select `fontFamily` with `fontWeight` and `fontStyle`
 instead of remembering each face ID. Selection requires an exact imported face;
 missing and ambiguous matches return errors. An explicit matching `fontId` can

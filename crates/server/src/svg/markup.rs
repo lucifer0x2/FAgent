@@ -77,7 +77,15 @@ pub fn paint(name: &str, value: &str, opacity: f64) -> Option<String> {
 
 /// Whether nothing shows through a hex color.
 pub fn opaque(color: &str) -> bool {
-    split_hex(color).is_some_and(|(_, alpha)| alpha == 255)
+    apart(color).1 >= 1.0
+}
+
+/// A hex color without its alpha, and that; anything else as it is.
+pub fn apart(value: &str) -> (String, f64) {
+    match split_hex(value) {
+        Some((rgb, alpha)) => (format!("#{rgb}"), f64::from(alpha) / 255.0),
+        None => (value.into(), 1.0),
+    }
 }
 
 /// `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA` as six lowercase hex digits and an alpha byte.

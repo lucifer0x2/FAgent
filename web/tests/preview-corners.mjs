@@ -78,9 +78,9 @@ const source = `
   import { stateStyles } from "./src/preview/stateStyles";
   globalThis.show = (node) => {
     const scene = { nodes: [node], assets: [], fonts: [], provenance: { viewport: { width: 160, height: 160 } } };
-    const { strokeCounts, insetIds } = stateStyles(scene, {});
+    const { strokeCounts, insetIds } = stateStyles(scene, {}, () => undefined);
     const resources = { images: new Map(), fonts: new Map() };
-    document.body.replaceChildren(buildSceneDom(scene, resources, strokeCounts, insetIds).root);
+    document.body.replaceChildren(buildSceneDom(scene, resources, strokeCounts, insetIds, () => undefined).root);
   };`;
 const { outputFiles } = await build({
   stdin: { contents: source, resolveDir: join(root, "web"), loader: "ts" },

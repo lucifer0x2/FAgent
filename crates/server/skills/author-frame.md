@@ -178,6 +178,6 @@ art, overflow or approximation kept on purpose.
 ## Notes for intent the props cannot carry
 
 - Put behavior (sticky, scroll), constraints ("fixed width per spec"), approximations and
-  effects the renderer lacks (blur, conic gradient, gradient text) in `create_note` on the
+  effects the renderer lacks (conic gradient, gradient text) in `create_note` on the
   node they concern; never as a text node or an invented property.
 - `delete_subtree` drops the notes of deleted nodes.

@@ -30,6 +30,7 @@ pub(crate) fn initialize(
         ),
         license: Some("OFL-1.1; renderer/fonts/OFL.txt".into()),
         status: "ready".into(),
+        axes: None,
     };
     tx.execute(
         "INSERT INTO fonts(id,data_json) VALUES(?1,?2)",

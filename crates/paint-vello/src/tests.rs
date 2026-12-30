@@ -2,6 +2,7 @@
 use crate::color;
 use crate::geometry;
 use crate::geometry::Corners;
+use crate::paint;
 use crate::{encode, EncodeOptions, EncodeStats, PaintScene, Resources, Shadows};
 use serde_json::{json, Value};
 use vello_common::kurbo::{Affine, Rect};
@@ -63,7 +64,17 @@ fn parses_css_hex_colors_and_rejects_others() {
         assert_eq!(rgba(bad), None, "{bad}");
     }
     assert!(color::solid_color(color::parse("#ff000000"), 1.0).is_none());
-    let opaque = |s: &str| color::opaque(&s.into(), color::parse(s));
+    let opaque = |s: &str| {
+        let (paint, solid) = (s.into(), color::parse(s));
+        let stops = &[];
+        paint::Parsed {
+            paint: &paint,
+            solid,
+            stops,
+            blend: Default::default(),
+        }
+        .is_opaque()
+    };
     assert!(opaque("#fff") && !opaque("#fff8"));
 }
 

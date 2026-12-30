@@ -1,6 +1,7 @@
 //! `vello_gpu` painter with access to the renderer resources, so text can go
 //! through Vello's glyph pipeline (`Scene::glyph_run`, optionally its experimental
 //! glyph atlas) instead of one filled outline path per glyph.
+use crate::encode::Encoder;
 use crate::lines::Lines;
 use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
@@ -78,11 +79,20 @@ impl Painter for GpuPainter<'_> {
     fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
         Painter::push_blend_layer(self.scene, blend, opacity);
     }
+    fn push_blend_layer_in(&mut self, path: &BezPath, blend: BlendMode, opacity: f32) {
+        Painter::push_blend_layer_in(self.scene, path, blend, opacity);
+    }
     fn push_filter_layer(&mut self, filter: Filter) {
         self.scene.push_filter_layer(filter);
     }
+    fn push_faint_filter_layer(&mut self, filter: Filter, opacity: f32) {
+        Painter::push_faint_filter_layer(self.scene, filter, opacity);
+    }
     fn pop_layer(&mut self) {
         self.scene.pop_layer();
+    }
+    fn encode(&mut self, encoder: &mut Encoder<'_>) {
+        encoder.whole(self);
     }
     fn fill_glyphs(&mut self, run: &GlyphRun<'_>) -> bool {
         if self.text == GpuText::Outlines {
@@ -116,5 +126,14 @@ impl Painter for GpuPainter<'_> {
         scale: f64,
     ) {
         Painter::fill_outlines(self.scene, outlines, camera, origin, scale);
+    }
+    fn fill_outlines_as_one(
+        &mut self,
+        outlines: &Arc<Outlines>,
+        camera: Affine,
+        origin: (f64, f64),
+        scale: f64,
+    ) {
+        Painter::fill_outlines_as_one(self.scene, outlines, camera, origin, scale);
     }
 }

@@ -3,8 +3,9 @@
 //!
 //! Seeds are the written nodes whose kind, parent or props changed (a sort-key-only
 //! renumbering is no seed), the deleted nodes, the users of every changed token (and of
-//! the tokens aliasing it, transitively) and of every changed style or style using a
-//! changed token, and the nodes scoped to a theme no token declares any more.
+//! the tokens aliasing it, transitively) and of every changed style, style using a changed
+//! token or style built on one of those (the colors of a noise, say), and the nodes scoped
+//! to a theme no token declares any more.
 //!
 //! From each member the closure adds the instances of every component master that
 //! contains it (in either revision), and, when the member *descends*, its children.
@@ -63,23 +64,16 @@ pub(super) fn collect(before: &dyn Lookup, after: &dyn Lookup, batch: &Batch<'_>
     }
     seeds.extend(batch.deleted.iter().map(|id| (id.clone(), false)));
     let tokens = token_closure(before, after, batch.tokens);
-    let mut styles: BTreeSet<String> = batch.styles.iter().cloned().collect();
-    if !tokens.is_empty() {
-        let keys: BTreeSet<String> = tokens.iter().map(|t| format!("token:{t}")).collect();
-        for style in after.styles() {
-            if !references_of(&style.value).is_disjoint(&keys) {
-                styles.insert(style.id.clone());
-            }
-        }
-        for key in &keys {
-            for id in after.referencing(key) {
-                let props = after.node(id).map(|n| &n.props);
-                let sized = SIZES.iter().any(|size| {
-                    let value = props.and_then(|p| p.get(size));
-                    value.is_some_and(|v| references_of(v).contains(key))
-                });
-                seeds.push((id.to_owned(), sized));
-            }
+    let keys: BTreeSet<String> = tokens.iter().map(|t| format!("token:{t}")).collect();
+    let styles = style_closure(after, batch.styles, &keys);
+    for key in &keys {
+        for id in after.referencing(key) {
+            let props = after.node(id).map(|n| &n.props);
+            let sized = SIZES.iter().any(|size| {
+                let value = props.and_then(|p| p.get(size));
+                value.is_some_and(|v| references_of(v).contains(key))
+            });
+            seeds.push((id.to_owned(), sized));
         }
     }
     for style in &styles {
@@ -140,6 +134,33 @@ fn token_closure(before: &dyn Lookup, after: &dyn Lookup, changed: &[String]) ->
             pending.extend(view.aliasers(&token).into_iter().map(str::to_owned));
         }
         out.insert(token);
+    }
+    out
+}
+
+/// The changed styles, those using one of `tokens` (reference keys), and every style built
+/// on one of them, transitively.
+fn style_closure(
+    after: &dyn Lookup,
+    changed: &[String],
+    tokens: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = changed.iter().cloned().collect();
+    if out.is_empty() && tokens.is_empty() {
+        return out;
+    }
+    let uses = after.styles().map(|s| (&s.id, references_of(&s.value)));
+    let mut rest: Vec<_> = uses.filter(|(_, keys)| !keys.is_empty()).collect();
+    let mut found = tokens.clone();
+    found.extend(changed.iter().map(|id| format!("style:{id}")));
+    // Each round has the users of what the last one found; a style is found once.
+    while !found.is_empty() {
+        let (users, others): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|(_, keys)| !keys.is_disjoint(&found));
+        rest = others;
+        found = users.iter().map(|(id, _)| format!("style:{id}")).collect();
+        out.extend(users.into_iter().map(|(id, _)| id.clone()));
     }
     out
 }

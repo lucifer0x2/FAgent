@@ -61,6 +61,9 @@ impl Picture for Drawn {
         for ((id, ..), image) in self.assets.iter().zip(images) {
             resources.add_image(*id, image);
         }
+        if self.scene.nodes.iter().any(|n| n.kind == "text") {
+            add_fonts(&mut resources);
+        }
         encode(p, &self.scene, &mut resources, camera, self.options);
     }
 
@@ -70,6 +73,37 @@ impl Picture for Drawn {
             .map(|(_, w, h, rgba)| (*w, *h, rgba.clone()))
             .collect()
     }
+}
+
+/// Noto Sans as `regular` and `bold`: a variable font, whose glyphs overlap themselves. And
+/// [`patched`].
+fn add_fonts(resources: &mut Resources) {
+    let font = include_bytes!("../../../../renderer/fonts/NotoSans.ttf");
+    for (id, weight) in [("regular", 400), ("bold", 700)] {
+        let manifest = json!({"id":id,"family":"FAgent Noto Sans","weight":weight,"style":"normal",
+            "url":"","hash":"bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"});
+        let manifest = serde_json::from_value(manifest).unwrap();
+        resources.add_font(&manifest, font).unwrap();
+    }
+    for (id, font) in patched() {
+        let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&font));
+        let manifest =
+            json!({"id":id,"family":id,"weight":400,"style":"normal","url":"","hash":hash});
+        let manifest = serde_json::from_value(manifest).unwrap();
+        resources.add_font(&manifest, &font).unwrap();
+    }
+}
+
+#[path = "../../../../fixtures/fonts/patched.rs"]
+mod fonts;
+
+/// `digits`, which are as wide as they look without `tnum`, and `graded`, with the axes `GRAD` and
+/// `wdth`.
+pub fn patched() -> [(&'static str, Vec<u8>); 2] {
+    [
+        ("digits", fonts::proportional_digits()),
+        ("graded", fonts::graded()),
+    ]
 }
 
 /// A scene node with `bounds` (x, y, width, height) and the fields of `look`.
@@ -99,6 +133,15 @@ pub struct Apart {
 }
 
 impl Pixels {
+    /// The same size, for pixels that are changed.
+    pub fn copy(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            rgba: self.rgba.clone(),
+        }
+    }
+
     pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 4].try_into().unwrap()

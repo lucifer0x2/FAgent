@@ -44,6 +44,20 @@ Append-only. Rules for entries:
 - Whole frames of the two backends differ in 8.34 % of the pixels, nearly all of it text and images scaled down a lot: [the comparison](../PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
 - Open, not run yet: `docker build` with either value, `docker/smoke.mjs` against the images, the probes in a cluster. `scripts/native/prepare-runtime.sh`, which now refuses a `vello` image, was tried with stand-ins for `docker` and `cargo` only.
 
+### Task 65 (visual effects) — 2026-12-29
+
+- Assignment (user): build the effects of `docs/research/figma-effects-list.md`; on the same day, split them into pull requests that do not need each other.
+- 28 of the 32 rows are built: paints, strokes and shadows, blend modes, blurs, glass, masks, made textures, image adjustments, smoothed corners, dashes, tapers, joined shapes, turns and copies, the setting of text and text along a path. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
+- Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. The desktop window was only looked at from afar, nothing was tried in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
+
+### Task 47 developing `vello_gpu` further — 2026-12-28
+
+- Assignment (user): research whether developing the fork further is worth it, then build the first three findings.
+- Research, in a local document that is not published: at 60 Hz nothing is needed. At 120 Hz on an M3 Pro 1 to 24 % of the frames of a pinch came one beat late, about half as many with boxes as rectangles. Glyphs on the GPU were left out: the largest upkeep, and a gain at small zooms only.
+- Result: boxes and computed blurs without strips, upstream's fix for glyphs that could vanish, in a vendored `vello_common`, a depth texture without memory ([`docs/DESKTOP.md`](../DESKTOP.md), [`vendor/README.md`](../../vendor/README.md)).
+- Open: the memoryless depth was drawn on an M3 Pro only; 120 Hz on an idle M5.
+
 ### Task 65 (fewer calls per design session, exact text at 2x) — 2026-12-29
 
 - Parts A (guides), B (up to 200 generated IDs in a batch result) and D (baselines of PNGs above scale 1 where Chrome has them) are on `feat/agent-efficiency`; part C (`export_nodes` leaves its files on disk) is on `feat/export-files`, on top of it. Decisions: [Task 65](../../tasks/65-benchmark-followups.md) and the revised section of [Task 60](../../tasks/60-mcp-session-tokens.md).
