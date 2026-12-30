@@ -52,21 +52,25 @@ pub(super) fn entities<C: GenericClient>(
     let (mut snapshot, binaries) = entities_with_binaries(db, project)?;
     if readiness {
         apply_readiness(&mut snapshot, &binaries);
-        fill_image_sizes(db, &mut snapshot);
+        fill_from_binaries(db, &mut snapshot);
     }
     Ok(snapshot)
 }
 
-/// Sizes of ready image assets stored without one (imported before JPEG and WebP sizes
-/// were recorded), read from their binaries. Nothing is written back.
-fn fill_image_sizes<C: GenericClient>(db: &mut Db<'_, C>, snapshot: &mut Snapshot) {
+/// Sizes of ready image assets and axes of fonts stored without them (imported before they were
+/// recorded), read from their binaries. Nothing is written back.
+fn fill_from_binaries<C: GenericClient>(db: &mut Db<'_, C>, snapshot: &mut Snapshot) {
     let project = snapshot.project_id.clone();
-    crate::image_size::fill_missing(&mut snapshot.assets, |asset| {
+    let mut read = |key: &String| {
         let limit = crate::MAX_ASSET_BYTES as i32;
         let row = db
-            .query_opt(resources::BINARY, &[&project, &asset.relative_key, &limit])
+            .query_opt(resources::BINARY, &[&project, key, &limit])
             .ok()??;
         row.get::<_, Option<Vec<u8>>>(0)
+    };
+    crate::image_size::fill_missing(&mut snapshot.assets, |asset| read(&asset.relative_key));
+    crate::font_axes::fill_missing(&mut snapshot.fonts, |font| {
+        read(font.content_hash.as_ref()?)
     });
 }
 

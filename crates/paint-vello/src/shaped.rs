@@ -3,6 +3,8 @@
 //! text.
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
+use crate::text_path::Bent;
+use crate::typeface::{Setting, Shape};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use vello_common::kurbo::{BezPath, PathEl, Rect};
@@ -56,11 +58,13 @@ impl Run {
     }
 }
 
-/// Bits of the font size and the letter spacing.
-pub(crate) type Style = (u32, u32);
-/// Glyph ID, bits of the font size (optical size varies outlines), and those of the width of the
-/// line along the outline, which is 0 for the outline itself.
-pub(crate) type GlyphKey = (u32, u32, u32);
+/// Glyph ID, how it is drawn, and the bits of the width of the line along the outline, which is 0
+/// for the outline itself.
+pub(crate) type GlyphKey = (u32, Shape, u32);
+
+/// How a line along a path is set, and the hash of what else decides about it
+/// ([`crate::text_path`]).
+pub(crate) type BentKey = (Setting, u64);
 
 /// `None` is a glyph without ink.
 type Path = Option<Arc<BezPath>>;
@@ -68,8 +72,9 @@ type Path = Option<Arc<BezPath>>;
 /// What was used in some time.
 #[derive(Debug, Default)]
 struct Age {
-    runs: HashMap<Style, HashMap<String, Arc<Run>>>,
+    runs: HashMap<Setting, HashMap<String, Arc<Run>>>,
     paths: HashMap<GlyphKey, Path>,
+    bent: HashMap<BentKey, Bent>,
     bytes: usize,
 }
 
@@ -85,14 +90,14 @@ impl Shaped {
     pub fn run(
         &mut self,
         text: &str,
-        style: Style,
+        set: Setting,
         shape: impl FnOnce() -> Option<Run>,
     ) -> Option<Arc<Run>> {
-        let runs = self.recent.runs.entry(style).or_default();
+        let runs = self.recent.runs.entry(set).or_default();
         if let Some(run) = runs.get(text) {
             return Some(run.clone());
         }
-        let before = self.before.runs.get_mut(&style);
+        let before = self.before.runs.get_mut(&set);
         let (text, run) = match before.and_then(|runs| runs.remove_entry(text)) {
             Some(known) => known,
             None => (text.to_owned(), Arc::new(shape()?)),
@@ -112,6 +117,25 @@ impl Shaped {
         self.recent.bytes += size_of::<(GlyphKey, Path)>() + elements * size_of::<PathEl>();
         self.recent.paths.insert(glyph, path.clone());
         path
+    }
+
+    /// The line along its path, if it is known (still).
+    pub fn bent(&mut self, key: &BentKey) -> Option<Bent> {
+        if let Some(bent) = self.recent.bent.get(key) {
+            return Some(bent.clone());
+        }
+        let known = self.before.bent.remove(key)?;
+        self.keep_bent(*key, known.clone());
+        Some(known)
+    }
+
+    /// Each of its glyphs has an outline of its own.
+    pub fn keep_bent(&mut self, key: BentKey, bent: Bent) {
+        let elements = bent.outlines.iter().map(|o| o.path.elements().len());
+        self.recent.bytes += size_of::<(BentKey, Bent)>()
+            + bent.outlines.len() * size_of::<Outline>()
+            + elements.sum::<usize>() * size_of::<PathEl>();
+        self.recent.bent.insert(key, bent);
     }
 
     /// Bytes of what was used since [`Shaped::age`].

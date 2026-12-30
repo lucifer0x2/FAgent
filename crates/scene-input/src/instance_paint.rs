@@ -1,5 +1,6 @@
 //! Patch semantics shared by expansion and full merged-value validation: how an instance's
 //! own props and an `overrides.<id>` patch apply to the master node they change.
+use crate::merge_patch::under_look;
 use serde_json::{Map, Value};
 
 /// The props of an instance's expanded root: the master root's props without `component`
@@ -20,11 +21,18 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
 }
 
 /// Applies `patch` to `base`: `stroke`, `layout` and `adjust` merge key by key (a `layout` patch's
-/// `breakpoints` replace the master's whole list), `states` merge per state, the rest replace.
+/// `breakpoints` replace the master's whole list), and so does a `textDecoration` without a `line`,
+/// `states` merge per state, the rest replace.
 pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
             "stroke" | "layout" | "adjust" => merge_object(&mut base[key], value),
+            "textDecoration" => {
+                if let Some(look) = value.as_object() {
+                    under_look(&mut base[key], look);
+                }
+                merge_object(&mut base[key], value);
+            }
             "states" => {
                 if let Some(states) = value.as_object() {
                     if !base[key].is_object() {
@@ -85,6 +93,32 @@ mod tests {
             base,
             json!({"layout":{"mode":"row","gap":8,"padding":12,"justify":"center",
                 "breakpoints":[]},"width":164})
+        );
+    }
+
+    #[test]
+    fn a_decoration_merges_per_key_and_one_with_a_line_replaces_it() {
+        let over = |master: Value, patch: Value| {
+            let mut base = json!({"textDecoration":master});
+            merge_props(
+                &mut base,
+                json!({"textDecoration":patch}).as_object().unwrap(),
+            );
+            base["textDecoration"].take()
+        };
+        let wavy = json!({"line":"underline","style":"wavy"});
+        let red = json!({"line":"underline","style":"wavy","color":"#f00"});
+        assert_eq!(over(wavy.clone(), json!({"color":"#f00"})), red);
+        let line = json!({"line":"underline","color":"#f00"});
+        assert_eq!(over(json!("underline"), json!({"color":"#f00"})), line);
+        assert_eq!(over(wavy, json!("none")), json!("none"));
+        let low = json!({"line":"underline","offset":3,"skipInk":true,"thickness":2});
+        let through = json!({"line":"line-through","color":"#f00"});
+        assert_eq!(over(low.clone(), through.clone()), through);
+        assert_eq!(over(low, line.clone()), line);
+        assert_eq!(
+            over(Value::Null, json!({"color":"#f00"})),
+            json!({"color":"#f00"})
         );
     }
 

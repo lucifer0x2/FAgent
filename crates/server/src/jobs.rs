@@ -79,6 +79,8 @@ struct Entry {
     files: Vec<export::StoredFile>,
     /// Text that is meant to overflow, for the warnings about a picture.
     overflow: Vec<String>,
+    /// Text that a finished job did not measure as it asks, for the same.
+    typed: Value,
     /// Warnings about a finished export's node: its record keeps no scene to find them in.
     warnings: Option<Warnings>,
     pictures: pictures::Pictures,
@@ -175,7 +177,7 @@ impl Jobs {
         let scene = entry.value.get("scene");
         let found = || {
             let warnings = crate::text_diagnostics::warnings;
-            scene.map(|scene| warnings(scene, node_id, &entry.overflow))
+            scene.map(|scene| warnings(scene, node_id, &entry.overflow, &entry.typed))
         };
         entry.warnings.clone().or_else(found)
     }

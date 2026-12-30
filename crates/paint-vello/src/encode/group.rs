@@ -131,6 +131,8 @@ fn overlaps(nodes: &[SceneNode], prepared: &Prepared, i: usize, c: Cached<'_>) -
         + n.shadow.len()
         + usize::from(n.backdrop().is_some())
         + usize::from(n.text_stroke.is_some())
+        // Letters meet where a path turns under them.
+        + usize::from(n.text_path.is_some())
         + n.cast_shadows().len()
         + prepared.turns.places(i).map_or(0, <[_]>::len);
     units >= 2

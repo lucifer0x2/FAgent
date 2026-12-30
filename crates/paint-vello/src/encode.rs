@@ -495,7 +495,7 @@ impl Encoder<'_> {
     /// The text, image or vector of node `i`, over its fills.
     fn content<P: Painter>(&mut self, p: &mut P, i: usize, c: Cached<'_>, alpha: f32) {
         let n = &self.nodes[i];
-        let target = self.target();
+        let (target, view) = (self.target(), self.lines_in_view(n));
         match n.kind.as_str() {
             "text" => match n
                 .font_id
@@ -503,7 +503,8 @@ impl Encoder<'_> {
                 .and_then(|f| self.resources.fonts.get_mut(f))
             {
                 Some(_) if self.options.is_greek(n, self.device_scale) => {
-                    self.stats.greeked += text::greek(p, n, c, alpha);
+                    let band = self.prepared.bands.get(i, n);
+                    self.stats.greeked += text::greek(p, n, c, alpha, band);
                 }
                 Some(font) => {
                     let images = &Images::new(&self.resources.images, self.prepared, target);
@@ -514,6 +515,7 @@ impl Encoder<'_> {
                         alpha,
                         camera: self.camera,
                         screen: self.screen,
+                        view,
                     };
                     let drawn = text::paint(p, n, c, font, drawing);
                     self.stats.glyphs += drawn.glyphs;
@@ -539,6 +541,21 @@ impl Encoder<'_> {
             }
             _ => {}
         }
+    }
+
+    /// What is seen, scene px, where that says which lines of the text `n` need their decoration. One
+    /// line is in view when its text is.
+    fn lines_in_view(&self, n: &SceneNode) -> Option<Rect> {
+        match n.decoration.is_some() && n.lines.len() > 1 {
+            true => self.view(),
+            false => None,
+        }
+    }
+
+    /// What is seen, in the space that the camera is for.
+    fn view(&self) -> Option<Rect> {
+        let view = self.options.viewport?;
+        Some(self.camera.inverse().transform_rect_bbox(view))
     }
 
     /// How small a subtree has to be for its stand-in.

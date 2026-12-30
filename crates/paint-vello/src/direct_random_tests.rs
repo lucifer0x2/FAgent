@@ -610,6 +610,46 @@ pub(crate) fn dress(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Underlines of every look for most texts, with features and axes for some (Task 65, P6).
+fn underline(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(170_000 + seed);
+    for node in nodes.iter_mut().filter(|node| node["kind"] == "text") {
+        if rng.chance(0.3) {
+            node["fontVariations"] = json!({"wdth": rng.range(62.5, 100.0) as f32});
+        }
+        if rng.chance(0.3) {
+            node["fontFeatures"] = json!({"smcp": 1, "liga": rng.next() % 2});
+        }
+        if rng.chance(0.2) {
+            continue;
+        }
+        let size = node["fontSize"].as_f64().unwrap();
+        let line = ["underline", "underline", "line-through"][rng.next() as usize % 3];
+        let thickness = [0.5, 1.0, 2.0, 5.0, 14.0][rng.next() as usize % 5];
+        let mut look = json!({"line": line, "offset": size * rng.range(-0.4, 0.6),
+            "thickness": thickness});
+        if let Some(style) = ["double", "dotted", "dashed", "wavy"].get(rng.next() as usize % 5) {
+            look["style"] = json!(style);
+        }
+        if rng.chance(0.6) {
+            let alpha = ["", "80", "33", "00"][rng.next() as usize % 4];
+            let own = FILLS[rng.next() as usize % FILLS.len()];
+            look["color"] = json!(format!("{own}{alpha}"));
+        }
+        node["decoration"] = look;
+        if rng.chance(0.5) {
+            let from = size * rng.range(0.0, 2.0);
+            node["lines"][0]["gaps"] = json!([[0, from / 2.0], [from, from + size]]);
+        }
+        if rng.chance(0.1) {
+            node["fill"] = json!("transparent");
+        }
+        if rng.chance(0.3) {
+            node["opacity"] = json!(rng.range(0.05, 0.95));
+        }
+    }
+}
+
 /// Dashes for half of the strokes, and paints, dashes with every cap and shadows for most vectors
 /// (Task 65, P5).
 pub(crate) fn line(nodes: &mut [Value], seed: u64) {
@@ -679,6 +719,11 @@ fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
 #[test]
 fn random_designs_with_dressed_texts_look_the_same_whole_and_in_parts() {
     look_the_same(&seeds(), dress, true);
+}
+
+#[test]
+fn random_designs_with_underlines_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), underline, true);
 }
 
 /// Gives some of the nodes, their fills and their shadows blend modes, and boxes several fills.
@@ -933,6 +978,40 @@ pub(crate) fn turn_some(nodes: &mut [Value], seed: u64) {
     }
 }
 
+/// Puts texts of one line on a curve (Task 65).
+fn bend(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(450_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    for node in nodes.iter_mut().filter(|node| node["kind"] == "text") {
+        if rng.chance(0.4) {
+            continue;
+        }
+        let side = |key: &str| node["bounds"][key].as_f64().unwrap();
+        // Some go far out of their box.
+        let far = pick(&mut rng, &[1.0, 1.0, 3.0]);
+        let (w, h) = (far * side("width"), far * side("height"));
+        let (path, [x0, y0, x1, y1]) = match rng.next() % 4 {
+            0 => (
+                format!("M0 {h}Q{} {} {w} {h}", w / 2.0, -h),
+                [0.0, 0.0, w, h],
+            ),
+            1 => (format!("M0 0V{h}H{w}"), [0.0, 0.0, w, h]),
+            2 => (format!("M{w} {h}L0 0"), [0.0, 0.0, w, h]),
+            _ => (format!("M0 {}h{w}", h / 2.0), [0.0, h / 2.0, w, h / 2.0]),
+        };
+        let bounds = json!({"x":x0,"y":y0,"width":x1 - x0,"height":y1 - y0});
+        let offset = w * pick(&mut rng, &[0.0, 0.0, 0.3, -0.2]);
+        node["textPath"] = json!({"path":path,"offset":offset,"bounds":bounds});
+        node["lines"] = json!(node["lines"]
+            .as_array()
+            .unwrap()
+            .first()
+            .into_iter()
+            .collect::<Vec<_>>());
+        node.as_object_mut().unwrap().remove("decoration");
+    }
+}
+
 #[test]
 fn random_designs_with_turned_nodes_look_the_same_whole_and_in_parts() {
     let change = |nodes: &mut [Value], seed: u64| {
@@ -943,6 +1022,22 @@ fn random_designs_with_turned_nodes_look_the_same_whole_and_in_parts() {
             line(nodes, seed);
         }
         turn_some(nodes, seed);
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+#[test]
+fn random_designs_with_curved_texts_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            underline(nodes, seed);
+            dress(nodes, seed);
+            line(nodes, seed);
+        }
+        bend(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
     };
     look_the_same(&seeds(), change, false);
 }
@@ -958,6 +1053,7 @@ fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
         line(nodes, seed);
         roughen(nodes, seed);
         glaze(nodes, seed);
+        bend(nodes, seed);
         mask_some(nodes, seed);
         if seed.is_multiple_of(3) {
             mix(nodes, seed);

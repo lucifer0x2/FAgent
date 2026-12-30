@@ -165,7 +165,7 @@ impl Encoder<'_> {
             let ink = ink.or(font.map(|font| text::extent(n, font)));
             cast::area(n.cast_shadows(), ink.unwrap_or(Rect::ZERO))
         };
-        let view = (self.options.viewport).map(|v| self.camera.inverse().transform_rect_bbox(v));
+        let (view, lines) = (self.view(), self.lines_in_view(n));
         let target = self.target();
         let draw = |e: &mut Self, p: &mut P, how| {
             if let Some(vector) = vector {
@@ -176,6 +176,7 @@ impl Encoder<'_> {
                     alpha,
                     camera: e.camera,
                     screen: e.screen,
+                    view: lines,
                 };
                 e.stats.layers += text::shadows(p, n, c, font, drawing, how, view);
             }

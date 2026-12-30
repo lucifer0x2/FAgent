@@ -80,7 +80,8 @@ the first frame.
 | `shadow` layers | `box-shadow`, first layer on top; `inset:true` → `inset` |
 | Any text | The declared font, loaded (`list_fonts` has its `downloadUrl`), at the authored size and line height. Set `-webkit-font-smoothing:antialiased` on the page: without it macOS browsers draw text heavier than FAgent, which draws it in grayscale |
 | `letterSpacing`, `textAlign`, `textTransform` | The CSS properties of those names (letter spacing in px), on the authored text |
-| `textDecoration` | `text-decoration` with `text-decoration-skip-ink:none` |
+| `textDecoration` | `text-decoration` with `text-decoration-skip-ink:none`, or `auto` for `skipInk:true` |
+| `fontFeatures`, `fontVariations`, `textPath` | `skill://fagent/type.md` |
 | `maxLines` | `textOverflow:"ellipsis"` → `line-clamp`; `clip` → `max-height` with `overflow:hidden` |
 
 A free child's x/y counts from its parent's outer edge; CSS absolute offsets count from

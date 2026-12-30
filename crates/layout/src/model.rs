@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 mod adjust;
 mod blend;
+mod decoration;
 mod effects;
 mod layout;
 mod mask;
@@ -9,10 +10,14 @@ mod paint;
 mod shadow;
 mod stroke;
 mod text;
+mod text_path;
 mod turn;
 mod vector;
 pub use adjust::{Adjust, Curves, STEPS as ADJUST_STEPS, image_key, image_of};
 pub use blend::BlendMode;
+pub use decoration::{
+    DecorationLook, DecorationStyle, InkBand, MAX_DECORATION, SceneDecoration, TextDecoration, Wave,
+};
 pub use effects::{
     Effect, Glass, MAX_BACKDROPS, MAX_BLUR, MAX_DEPTH, MAX_DITHER_COLORS, MAX_ROUGHNESS,
     backdrops_beyond_limit, shown_effects, valid_effects,
@@ -27,7 +32,11 @@ pub use shadow::{MAX_TEXT_SHADOWS, Shadow};
 pub use stroke::{
     MAX_STROKES, SceneStroke, Sides, StrokeColor, StrokeInput, StrokeProp, TextStroke, valid_dash,
 };
-pub use text::{MeasureCache, MeasureRequest, Measurement, SceneDecoration, TextLine};
+pub use text::{
+    MAX_AXES, MAX_FEATURE_VALUE, MAX_FEATURES, MeasureCache, MeasureRequest, Measurement, OWN_AXES,
+    Tags, TextLine, valid_tag,
+};
+pub use text_path::{TextPath, TextPathInput};
 pub use turn::{
     Flip, MAX_COPIED_NODES, MAX_REPEATS, MAX_STEP, MAX_TURN, Repeat, RepeatProp, copied_nodes,
     is_whole_turn, turned,
@@ -36,6 +45,9 @@ pub use vector::{
     FillRule, NoStroke, PaintedPart, PartStroke, PathProp, SceneVector, StrokeCap, StrokeJoin,
     VectorFill, VectorPart, VectorStroke, VectorStrokePatch,
 };
+
+/// Path data that a text runs along: a read shows it whole, unlike that of a vector.
+pub const MAX_TEXT_PATH_BYTES: usize = 2048;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +82,9 @@ fn is_zero(v: &f32) -> bool {
 }
 fn none_or_zero(v: &Option<f32>) -> bool {
     v.is_none_or(|v| v == 0.0)
+}
+fn no_tags<T>(tags: &Option<impl std::borrow::Borrow<Tags<T>>>) -> bool {
+    tags.as_ref().is_none_or(|tags| tags.borrow().is_empty())
 }
 fn no_adjust(v: &Option<Adjust>) -> bool {
     v.is_none_or(|v| v.is_nothing())
@@ -117,12 +132,16 @@ pub struct Props {
     pub text_wrap: Option<String>,
     pub letter_spacing: Option<f32>,
     pub text_align: Option<String>,
-    pub text_decoration: Option<String>,
+    pub text_decoration: Option<TextDecoration>,
     pub text_transform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_overflow: Option<String>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_features: Option<Tags<u16>>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_variations: Option<Tags<f32>>,
     pub fill: Option<Fills>,
     pub asset_id: Option<String>,
     pub fit: Option<String>,
@@ -164,6 +183,9 @@ pub struct Props {
     pub view_box: Option<Vec<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill_rule: Option<FillRule>,
+    /// Of texts, in a box that does not hug them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_path: Option<TextPathInput>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -217,8 +239,14 @@ pub struct SceneNode {
     pub line_height: f32,
     #[serde(default)]
     pub letter_spacing: f32,
+    /// This and `fontVariations`: Vello, SVG and the HTML preview only. Omitted when empty.
+    /// Boxed like the decoration: few texts have them, and walks over a scene pay for its size.
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_features: Option<Box<Tags<u16>>>,
+    #[serde(default, skip_serializing_if = "no_tags")]
+    pub font_variations: Option<Box<Tags<f32>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decoration: Option<SceneDecoration>,
+    pub decoration: Option<Box<SceneDecoration>>,
     pub fill: Paint,
     /// Fills painted over `fill`, in order (Vello, SVG and the HTML preview; Canvas2D draws `fill`
     /// alone). Omitted when empty.
@@ -279,6 +307,10 @@ pub struct SceneNode {
     /// box to every renderer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_shadow: Vec<Shadow>,
+    /// The way of the one line of a text (Vello, SVG and the HTML preview; the Canvas2D painter draws it
+    /// straight).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_path: Option<Box<TextPath>>,
     /// `visible:false` here or on an ancestor below the scene root: zero bounds at the
     /// parent origin, no lines, never painted or hit. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

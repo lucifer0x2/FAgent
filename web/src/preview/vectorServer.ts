@@ -13,7 +13,7 @@ import { gradientMarkup, sidesOf, unitOf, type FillServer } from "./vectorPaint.
 export interface Markup {
   tag:
     | "linearGradient" | "radialGradient" | "stop" | "pattern" | "image" | "svg" | "rect"
-    | "path" | "use" | "mask" | "filter" | "g" | "defs" | "clipPath"
+    | "path" | "textPath" | "use" | "mask" | "filter" | "g" | "defs" | "clipPath"
     | "feTurbulence" | "feDisplacementMap" | "feImage"
     | "feComponentTransfer" | "feFuncR" | "feFuncG" | "feFuncB" | "feColorMatrix"
     | "feGaussianBlur" | "feOffset" | "feFlood" | "feComposite" | "feMerge" | "feMergeNode";

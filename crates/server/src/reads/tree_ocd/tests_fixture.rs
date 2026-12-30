@@ -231,12 +231,25 @@ fn screen(image: &str) -> Vec<Value> {
             "header",
             json!({"text":"\u{E5C8}\u{200B}🦄","fontFamily":"Lato","fontWeight":700,"fontStyle":"normal","fontSize":{"tokenId":"space"},"lineHeight":20,"textWrap":"nowrap"}),
         ),
+        node(
+            "figures",
+            "text",
+            "header",
+            json!({"text":"1,204","fontId":"font_bundled","fontSize":14,"lineHeight":20,"fontFeatures":{"tnum":1,"liga":0},"fontVariations":{"wdth":87.5},
+            "textDecoration":{"line":"underline","style":"wavy","color":{"tokenId":"ink"},"skipInk":true}}),
+        ),
         // The style names one face and the node's own weight picks another.
         node(
             "strong",
             "text",
             "header",
             json!({"text":"24","styleId":"body","fontWeight":700,"maxLines":1,"textOverflow":"ellipsis","width":80,"height":20,"minWidth":10}),
+        ),
+        node(
+            "motto",
+            "text",
+            "header",
+            json!({"text":"Round","styleId":"body","width":80,"height":40,"textAlign":"center","textPath":{"path":"M0 40Q40 0 80 40","start":0.1}}),
         ),
         node(
             "panel",

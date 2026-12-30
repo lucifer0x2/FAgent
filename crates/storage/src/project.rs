@@ -49,7 +49,7 @@ impl Project {
             .map(|asset| self.asset_path(&asset.relative_key).is_ok())
             .collect();
         apply_observed_readiness(s, &ready);
-        self.fill_image_sizes(s);
+        self.fill_from_files(s);
     }
 
     /// [`Self::apply_readiness`] from an earlier observation of the same rows (one flag
@@ -59,7 +59,7 @@ impl Project {
         match ready.len() == s.assets.len() {
             true => {
                 apply_observed_readiness(s, ready);
-                self.fill_image_sizes(s);
+                self.fill_from_files(s);
             }
             false => self.apply_readiness(s),
         }

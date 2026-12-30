@@ -110,7 +110,7 @@ impl Coarse {
 }
 
 /// Of a segment where it begins and where it ends. `None` when it has no length.
-fn directions(segment: &PathSeg) -> Option<[Vec2; 2]> {
+pub fn directions(segment: &PathSeg) -> Option<[Vec2; 2]> {
     let c = segment.to_cubic();
     let first = [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0];
     let last = [c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0];

@@ -345,8 +345,13 @@ the HTML preview uses CSS `border-style: dashed`. A stroke list (Task 55) reache
 `stroke` plus `extraStrokes`: the engine and the HTML preview (one `.oc-stroke-<k>` overlay per
 entry) draw every entry; Canvas2D and `?scene=server` draw only `stroke`. Fills that Canvas2D does not
 know (Task 65: images, conic and diamond gradients, handles, turned radials, noise, patterns, meshes) come as `extraFills` over a
-`transparent` `fill`, so it draws nothing for them. The same goes
-for a text with a paint, for `textStroke` and `textShadow`; a painted stroke it draws in its mean color.
+`transparent` `fill`, so it draws nothing for them. Nor does it draw a text with a paint, `textStroke` and
+`textShadow`; a painted stroke it draws in its mean color. A text
+with `fontFeatures` or `fontVariations` it draws without them at the measured places, and every underline as
+a solid line in the color of the text; one along a path (`textPath`) it draws straight. The
+viewer counts all such nodes as it does vectors (below), and the notice bar says, likewise also when it is off,
+`CANVAS_NOT_DRAWN: nodes are without fill (2), textPath (1) in the Canvas2D fallback`. The scene module built for it finds no `gaps` (`skipInk`): that needs
+outlines, 78 KB of WASM (brotli) that only the engine has.
 Of a list of fills it draws the first, if it knows that, and it knows neither `blendMode` nor `showBehind`, `mask`, `isMask` nor `adjust`. Turned nodes (`rotate`, `flip`) it draws
 upright and repeated ones once, and `web/src/canvasHitTest.ts` finds them there. The viewer counts these
 nodes as it does vectors (below), and the notice bar, when it is on, says
@@ -1536,7 +1541,8 @@ state has one. The fills of a box are CSS backgrounds
 (`gradientPicture.ts`). Noise, patterns and
 meshes are pictures from the server (`GET /jobs/:jobId/pictures`, `made.ts`), which only a scene with one of them asks for;
 so are nodes with a `halftone` or a `dither`: an element `.oc-picture` is shown in place of all others in the node, which
-stay there for the pointer. When these pictures cannot be read the rest is shown, with a diagnostic. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
+stay there for the pointer. When these pictures cannot be read the rest is shown, with a
+diagnostic. A `texture` is an SVG filter with the noise of the board; a browser takes the nearest
 pixel where Vello blends, so its edges are harder. Fills with blend modes over an
 opaque one are `background-blend-mode`. One that meets what is behind the box, `plus-lighter` and an image with
 an `opacity` are elements of their own (`.oc-layer-<k>` in the box, `boxLayers.ts`), and so are shadows with a
@@ -1544,12 +1550,12 @@ mode or `showBehind` (`.oc-below-<k>`, `.oc-above-<k>`). `.oc-scene` is `isolati
 `backdrop-filter` makes its box a group in CSS: what blends in a glass bar meets the bar alone. In a node with
 `opacity`, `mask`, `blendMode` or an effect of its own it is on the `.oc-node`, since nothing in a group sees what is
 behind that: a blur that grows is an even one then, and with a `blendMode` what is sharp behind the node does not show
-through the blur, as it does on the board. A stroke with a paint
-is a path in an SVG over the box, one per stroke that some state has
+through the blur, as it does on the board. A stroke with a paint is a path in an SVG over the box, one per stroke that some state has
 (`strokeRing.ts`). A text with a paint, an outline or a shadow keeps its `<text>`s, which are
 read, measured and selected as before; copies of them (`<use>`) draw the outline and, through a filter,
-the shadows (`textLook.ts`). A text in one color has none of it.
-Elements are created with `createElementNS`, never parsed, and only literal
+the shadows (`textLook.ts`). A text in one color has none of it. A text along a path is a `<textPath>` (`textPath.ts`). Features and axes are CSS of the `<svg>`; underlines are rects and paths
+as the engine draws them (`decoration.ts`), because `text-decoration` takes the color of an SVG text and skips
+ink unasked. Elements are created with `createElementNS`, never parsed, and only literal
 hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add markup, a CSS rule or
 a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. A `mask` is CSS

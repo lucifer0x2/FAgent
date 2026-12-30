@@ -82,6 +82,11 @@ function screen(blurs) {
     node("tiles", "rectangle", "frame", 47, {
       x: 30, y: 420, width: 90, height: 60, radius: 12, fill: { type: "image", assetId: "photo", fit: "tile", scale: 0.2 },
     }),
+    // A curved text with an outline.
+    node("arc", "text", "frame", 49, {
+      x: 230, y: 425, width: 150, height: 80, text: "Lanes open at noon", fontId: "font_bundled", fontSize: 15, lineHeight: 20, fill: "#13182a",
+      textAlign: "center", textPath: { path: "M5 75A70 70 0 0 1 145 75" }, stroke: { color: "#ffffff", width: 1 },
+    }),
     node("bar", "frame", "frame", 50, {
       x: 0, y: 510, width: 390, height: 90, fill: "#ffffff80", ...blur("backdrop-blur", 20),
     }),

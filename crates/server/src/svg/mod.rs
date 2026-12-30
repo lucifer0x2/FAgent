@@ -5,6 +5,7 @@
 mod blend;
 #[cfg(test)]
 mod blend_tests;
+mod decoration;
 mod elements;
 mod geometry;
 mod image_meta;
@@ -18,6 +19,9 @@ mod mask_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;
+mod outline;
+#[cfg(test)]
+mod outline_tests;
 mod paint;
 mod shadow;
 mod stops;
@@ -38,7 +42,8 @@ use crate::{
 };
 use blend::Blends;
 use fagent_layout::{
-    Adjust, BlendMode, Effect, Fill, Flip, MaskKind, Paint, Repeat, SceneVector, TextStroke,
+    Adjust, BlendMode, Effect, Fill, Flip, MaskKind, Paint, Repeat, SceneDecoration, SceneVector,
+    Tags, TextPath, TextStroke,
 };
 use geometry::{shape, Radius};
 pub use image_meta::Image;
@@ -64,7 +69,12 @@ struct Node {
     font_size: f64,
     #[serde(default)]
     letter_spacing: f64,
-    decoration: Option<Decoration>,
+    decoration: Option<SceneDecoration>,
+    #[serde(default)]
+    font_features: Tags<u16>,
+    #[serde(default)]
+    font_variations: Tags<f32>,
+    text_path: Option<TextPath>,
     #[serde(default)]
     fill: Value,
     #[serde(default)]
@@ -139,12 +149,8 @@ struct Line {
     width: f64,
     #[serde(rename = "inkBounds")]
     ink_bounds: Option<Bounds>,
-}
-
-#[derive(Deserialize)]
-struct Decoration {
-    offset: f64,
-    thickness: f64,
+    #[serde(default)]
+    gaps: Vec<[f32; 2]>,
 }
 
 #[derive(Deserialize)]

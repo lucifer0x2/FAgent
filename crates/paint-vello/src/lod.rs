@@ -4,7 +4,8 @@
 //! [`crate::Prepared`]; the policy (zoom bands, ramp, gate) lives in the engine.
 //!
 //! The rect is the union of the node's own bounds and its visible descendants' rects
-//! (no shadow, stroke or text growth, but all that a vector paints), each clipped by
+//! (no shadow, stroke or text growth, but all that a vector paints, and where a text along a path
+//! is), each clipped by
 //! clipping ancestors; a zero-area box uses its stroke's outer rect, and one that may
 //! still paint without any rect is never collapsed, nor are its ancestors below the
 //! nearest clipping one. Rects and their longest sides are kept as contiguous `f32`
@@ -12,8 +13,8 @@
 //!
 //! The color is a coverage-weighted (area, premultiplied) average over that rect, built
 //! in paint order like the encoder draws: the own fills (a gradient as the mean of its
-//! stops, an image as a neutral gray, a pattern as what it repeats), text as its greek bars (0.55 × font size per line at
-//! 40% alpha) in the mean of its fill, an image node as that gray too, a vector as its colors
+//! stops, an image as a neutral gray, a pattern as what it repeats), text as its greek bars
+//! ([`crate::text::greek`]) in the mean of its fill, an image node as that gray too, a vector as its colors
 //! over the area each one covers, then the children's stand-ins composited source-over as one
 //! layer ([`children`]: side by side they add up by area, as child groups do, and a child over a
 //! full-size one composites over it), then the stroke ring by its area; the node opacity is
@@ -30,10 +31,10 @@ use crate::geometry;
 use crate::painter::Painter;
 use crate::prepared::{Cached, Prepared};
 use crate::vector::Vector;
-use crate::{cull, stroke};
-use fagent_layout::{luminance, MaskKind, SceneNode};
+use crate::{cull, decoration, stroke, text};
+use fagent_layout::{luminance, MaskKind, SceneNode, TextLine};
 use std::collections::{HashMap, HashSet};
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape};
 use vello_common::peniko::Color;
 
 /// Which color a stand-in is drawn with (the own-fill variant is for comparisons).
@@ -240,8 +241,18 @@ pub(crate) fn build<'a>(
             let rings: Vec<_> = n.strokes().map(|s| stroke::edges(n, s)).collect();
             let outer = rings.iter().flatten().map(|e| e.outer);
             let mut r = non_empty(b).or_else(|| outer.reduce(|a, b| a.union(b)));
-            // A path drawn for another view box may be many times as large as its node.
-            if let Some(ink) = prepared.vectors.ink(i) {
+            // A path drawn for another view box may be many times as large as its node, and that of
+            // a text may lead far out of it, as may the marker under one.
+            let band = prepared.bands.get(i, n);
+            let away = band.map(|band| band.bounding_box());
+            let marker = decoration::bars(n).map(|(bar, _)| bar);
+            for ink in prepared
+                .vectors
+                .ink(i)
+                .into_iter()
+                .chain(away)
+                .chain(marker)
+            {
                 r = Some(r.map_or(ink, |r| r.union(ink)));
             }
             for &c in kids {
@@ -271,7 +282,7 @@ pub(crate) fn build<'a>(
             }
             let lookup = prepared.cached(i, n);
             let c = lookup.get();
-            let mut p = own(n, c, b, r, total);
+            let mut p = own(n, c, band, b, r, total);
             if let Some(vector) = prepared.vectors.get(i) {
                 for (color, covered) in vector.coverage() {
                     p = over(p, color, covered / total);
@@ -358,24 +369,47 @@ fn placed(
 
 /// The node's own paint before its children: box fill, then greek bars or the image
 /// gray, over the stand-in rect `r` of area `total`.
-fn own(n: &SceneNode, c: Cached<'_>, b: Rect, r: Rect, total: f64) -> Premul {
+fn own(
+    n: &SceneNode,
+    c: Cached<'_>,
+    band: Option<&BezPath>,
+    b: Rect,
+    r: Rect,
+    total: f64,
+) -> Premul {
     let share = area(b) / total;
     let mut p = [0.0; 4];
     match n.kind.as_str() {
         "text" => {
-            let size = f64::from(n.font_size);
-            let bars: f64 = n
-                .lines
-                .iter()
-                .map(|l| {
-                    let (x, baseline) = (b.x0 + f64::from(l.x), b.y0 + f64::from(l.y));
-                    let bar =
-                        Rect::new(x, baseline - 0.55 * size, x + f64::from(l.width), baseline);
-                    area(bar.intersect(r))
-                })
-                .sum();
-            if let Some((ink, share)) = crate::text::mean(n, c) {
+            let bars: f64 = match n.text_path.is_some() {
+                true => band.map_or(0.0, |band| band.area().abs()),
+                false => {
+                    let bar = |l: &TextLine| {
+                        let (x, y) = text::baseline(n, l);
+                        let top = y - text::bar_height(n);
+                        area(Rect::new(x, top, x + f64::from(l.width), y).intersect(r))
+                    };
+                    n.lines.iter().map(bar).sum()
+                }
+            };
+            let line = |mut p: Premul| {
+                if let Some(ink) = text::decoration_mean(n, c) {
+                    for (bar, share) in decoration::bars(n) {
+                        let color = premul(ink.multiply_alpha(share));
+                        p = over(p, color, area(bar.intersect(r)) / total);
+                    }
+                }
+                p
+            };
+            let is_under = decoration::is_under(n);
+            if is_under {
+                p = line(p);
+            }
+            if let Some((ink, share)) = text::mean(n, c) {
                 p = over(p, premul(ink.multiply_alpha(share)), bars / total);
+            }
+            if !is_under {
+                p = line(p);
             }
         }
         "image" => p = over(p, premul(IMAGE_STAND_IN), share),

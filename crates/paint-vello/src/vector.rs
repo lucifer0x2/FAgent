@@ -318,13 +318,14 @@ impl Vector {
 
 /// Casts what it paints, as strongly where that lets something through.
 impl cast::Cast for &Vector {
-    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) {
+    fn fill<P: Painter>(&mut self, p: &mut P, camera: Affine, color: Color) -> usize {
         let at = camera * self.at;
         let scale = at.determinant().abs().sqrt();
         p.set_paint(color.into());
         let pieces = self.pieces.iter();
         pieces.for_each(|piece| piece.fill(p, at, scale));
         p.set_transform(camera);
+        0
     }
 
     fn overlaps(&self) -> bool {

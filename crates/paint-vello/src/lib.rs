@@ -8,6 +8,7 @@ mod color;
 mod contour;
 mod cull;
 mod dash;
+pub mod decoration;
 mod direct;
 mod effects;
 mod encode;
@@ -32,7 +33,9 @@ pub mod shadow;
 mod shaped;
 mod stroke;
 mod text;
+mod text_path;
 mod turns;
+mod typeface;
 mod vector;
 
 #[cfg(feature = "cpu")]

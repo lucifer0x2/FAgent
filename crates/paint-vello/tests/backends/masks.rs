@@ -326,7 +326,12 @@ fn made_masks() -> Vec<(&'static str, Vec<Value>)> {
         tile,
     );
     tiles.1.push(tile);
+    let mut words = text("mask", "frame", [20.0, 10.0], "Along it", 30.0);
+    words["fill"] = json!("#ffc864");
+    words["textPath"] = json!({"path":"M0 80Q60 0 120 80","offset":0,
+        "bounds":{"x":0,"y":0,"width":120,"height":80}});
     vec![
+        ("words", vec![words]),
         one(
             "noise",
             "rectangle",

@@ -67,7 +67,9 @@ pub(crate) fn request(
         style: font.style.clone(),
         font_size: node.props.font_size.unwrap_or(16.0),
         line_height: node.props.line_height.unwrap_or(24.0),
-        width: if node.props.text_wrap.as_deref() == Some("nowrap") {
+        width: if node.props.text_wrap.as_deref() == Some("nowrap")
+            || node.props.text_path.is_some()
+        {
             None
         } else {
             width.map(|w| quantize(w.max(0.0)))
@@ -81,6 +83,10 @@ pub(crate) fn request(
             .text_overflow
             .clone()
             .filter(|o| o == "ellipsis" && node.props.max_lines.is_some()),
+        font_features: node.props.font_features.clone().unwrap_or_default(),
+        font_variations: node.props.font_variations.clone().unwrap_or_default(),
+        ink_band: (node.props.text_decoration.as_ref())
+            .and_then(|d| d.ink_band(node.props.font_size.unwrap_or(16.0))),
     };
     r.key = hash(&(RENDERER_VERSION, &r));
     Ok(r)

@@ -70,7 +70,7 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) `mask`, `isMask` and `adjust` (Task 65: see [Masks](#masks) and [Adjusted images](#adjusted-images)), and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `fontFeatures`, `fontVariations`, the `style` and `color` of a `decoration` and the `gaps` of a line (Task 65: see [Setting and underlines of text](#setting-and-underlines-of-text)), `textPath` (Task 65: see [Text along a path](#text-along-a-path)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) `mask`, `isMask` and `adjust` (Task 65: see [Masks](#masks) and [Adjusted images](#adjusted-images)), and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -469,6 +469,59 @@ boxes.
 - A scene has them as `textStroke {paint, width, align}` and `textShadow`, never as `stroke` and `shadow`,
   which are those of a box for every renderer. SVG files leave out the shadows (`SVG_SHADOW_NOT_EXPORTED`).
   Canvas2D draws neither, nor a text whose fill is a paint, and says `CANVAS_NOT_DRAWN`.
+
+### Text along a path
+
+`textPath` of a text node (Task 65) is `{path, viewBox?, start?}`; not in styles, states, breakpoints or overrides.
+
+- `path`: SVG path data with a length, at most 2,048 bytes, in px from the top left of the node's box, or placed in it
+  as a vector's when there is a `viewBox`, of which it may be a million times the size. A merge write changes single
+  keys.
+- The text is one line on it, as SVG `<textPath>` has it: each letter, with its marks, is turned about the middle of its
+  baseline, to which the `letterSpacing` after it belongs, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
+- `start` (0..1, 0) is the share of the path that stays free before the text; `textAlign` places it on the rest. One
+  that is longer says so: `TEXT_PATH_TOO_SHORT node=…`. It loses its end where there is a `start`, else what its alignment
+  leaves out.
+- It needs a `width` and a `height` that are not `hug`, also in `responsive`: neither the text nor the path takes space, and layout, bounds and
+  hit tests are those of the box. In one without an area a path with a `viewBox` has no place, and the text no `lines`. Line breaks, `maxLines`, `textOverflow` and `textDecoration` are refused, `textWrap` does nothing.
+  Paints, outline, shadows, features, axes, spacing and case are as on a straight line; paints lie over the box.
+- Scene: `textPath {path, viewBox?, offset, bounds}`, `offset` px along the path to where the line begins, `bounds` around the
+  path in px of the box. The one entry of `lines` has the place it would have without a path, which is where Canvas2D
+  draws it (`CANVAS_NOT_DRAWN`); measured reads (`inspect_layout`) add `offset` and `bounds` to it.
+
+### Setting and underlines of text
+
+On text nodes and in text styles, and as overrides (Task 65); not in states, breakpoints or animations.
+
+- `fontFeatures`: up to 16 OpenType features, `{tag: 0..255}` (a shaper keeps eight bits of a value). One wins
+  over the ligatures that `letterSpacing` switches off; a ligature that it makes is spaced as one letter. What the font does not have changes nothing, and the
+  scene says so: `FONT_FEATURE_MISSING node=… font=…`, once for each font and feature, with the number of texts and
+  the first of them, behind all that is wrong.
+- `fontVariations`: up to 8 axes of the font within their range, without `wght`, `ital` (`fontWeight`,
+  `fontStyle`) and `opsz` (follows the size). A commit refuses an axis that the font lacks
+  (`FONT_AXIS_MISSING`) and a value beyond its ends (`VALIDATION_FAILED`), naming those it has. Imports record
+  them as `axes` of the font; fonts imported before that get them when the project is read.
+- Both change widths, so the request to a measurer has them and its answer says `typed: true`. One that does not
+  (Chromium) leaves the text as it is without them: `TEXT_FEATURES_UNAVAILABLE node=…`, once for all texts, and the scene has no features
+  or axes for it, so an SVG file and the preview set the glyphs that were measured. Each exported file says it, too. Without them requests,
+  their keys and scenes are as before.
+- `textDecoration`: `none`, `underline`, `line-through`, or `{line, style?, thickness?, offset?, color?,
+  skipInk?}`. `style` is `solid`, `double`, `dotted`, `dashed` or `wavy`; `thickness` 0..1000 px or a dimension
+  token; `offset` -1000..1000 px or a number token, from the baseline to the top of an underline; `color` a solid
+  hex, color token or solid fill style. A strike-through takes neither `offset` nor `skipInk: true`. As an override
+  and in a merge patch (`merge: true`, OCD `@set`), one with a `line`, or a line alone, replaces the look that is there,
+  and one without changes that look key by key. One from a text style can only be replaced.
+- Scene: `decoration {line, offset, thickness, style?, color?}`, without `style` when solid and without `color` when
+  it is painted like the text. With `skipInk` each line has `gaps`, `[from, to]` px from its origin in order,
+  which the measurer finds, and its answer says `gaps: true`; one that does not (Chromium, the Canvas2D scene module)
+  leaves the line whole: `TEXT_FEATURES_UNAVAILABLE`, for `skipInk` alone. A line with a color of its own is behind the glyphs when it is under them, and over
+  them when it goes through, as in CSS.
+- Styles look as in Chromium (`crates/paint-vello/src/decoration.rs` has the numbers), but a thickness is not
+  rounded to whole px, and the ends of a wave are cut across it, not upright. A line longer than 4,096 times twice
+  its thickness is solid, and so is one of a text that would have more than 1,048,576 dots or dashes in all, of which each
+  line has an equal share; a wave counts as eight, a dot or dash thinner than half a px as sixteen. Pictures, SVG
+  files and the preview agree in that. Canvas2D draws a solid line in the
+  color of the text and says `CANVAS_NOT_DRAWN`.
 
 ### Hover animation sources
 

@@ -101,6 +101,7 @@ mod tests {
             requested,
             files: Vec::new(),
             overflow: Vec::new(),
+            typed: serde_json::Value::Null,
             warnings: None,
             pictures: Default::default(),
         }

@@ -1,5 +1,6 @@
 //! Reads a node's authored properties into the rows of its sections, in plain words.
 use super::{
+    setting,
     sheet::{Row, Section},
     value::{only, words, Paint, Shown, Values},
     vector,
@@ -203,8 +204,13 @@ impl<'a> Reader<'a> {
         self.row("letterSpacing", "Letter spacing", |v| {
             values.number(v, " px")
         });
+        self.row("fontFeatures", "Features", |v| setting::features(values, v));
+        self.row("fontVariations", "Axes", |v| setting::axes(values, v));
         self.row("textAlign", "Alignment", named);
-        self.row("textDecoration", "Decoration", named);
+        let decoration = self.take("textDecoration", |v| setting::decoration(values, v));
+        self.rows.extend(decoration.into_iter().flatten());
+        let along = self.take("textPath", |v| super::vector::text_path(values, v));
+        self.rows.extend(along.into_iter().flatten());
         self.row("textTransform", "Case", named);
         self.row("textWrap", "Wrap", named);
         self.row("maxLines", "Max lines", |v| values.number(v, ""));
@@ -452,7 +458,7 @@ fn repeats(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
     Some(rows)
 }
 
-fn on_off(value: &Value) -> Option<Shown> {
+pub fn on_off(value: &Value) -> Option<Shown> {
     Some(if value.as_bool()? { "On" } else { "Off" }.into())
 }
 

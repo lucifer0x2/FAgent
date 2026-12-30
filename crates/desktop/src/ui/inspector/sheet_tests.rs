@@ -200,6 +200,66 @@ fn glass_and_a_blur_that_grows_have_rows_for_what_is_written() {
 }
 
 #[test]
+fn how_a_text_is_set_reads_in_words_and_copies_as_css() {
+    let props = json!({"text":"1,204","fontId":"f","fontSize":14,"lineHeight":20,
+        "fontFeatures":{"aalt":2,"liga":0,"tnum":1},"fontVariations":{"wdth":{"tokenId":"narrow"}},
+        "textDecoration":{"line":"line-through","style":"wavy","color":"#ff000080","thickness":1.5,
+            "skipInk":false}});
+    let document = |props: Value| {
+        fixture::document(json!({"projectId":"p","name":"Fixture","revision":1,
+            "nodes":[{"id":"home","parentId":null,"sortKey":0,"kind":"page","props":{}},
+                {"id":"t","parentId":"home","sortKey":0,"kind":"text","props":props}],
+            "tokens":[{"id":"narrow","name":"Narrow","type":"number","value":85}],
+            "styles":[],"assets":[],"fonts":[{"id":"f","family":"Lato","weight":400,"style":"normal"}]}))
+    };
+    let read = |props: Value| sheet(&document(props), "t", &default).unwrap();
+    let shown = read(props.clone());
+    assert_eq!(
+        section(&shown, "Text")[5..],
+        [
+            "Features=aalt 2, liga off, tnum",
+            "Axes=wdth Narrow",
+            "Decoration=Line through",
+            "Line style=Wavy",
+            "Line color=#FF0000 50%",
+            "Thickness=1.5 px",
+            "Skip ink=Off"
+        ]
+    );
+    let rows = &shown
+        .sections
+        .iter()
+        .find(|s| s.title == "Text")
+        .unwrap()
+        .rows;
+    let copied = |label: &str| {
+        let value = rows.iter().find_map(|row| match row {
+            Row::Value { label: own, value } if own == label => Some(value.copied()),
+            _ => None,
+        });
+        value.unwrap().to_owned()
+    };
+    assert_eq!(copied("Features"), r#""aalt" 2, "liga" 0, "tnum" 1"#);
+    assert_eq!(copied("Axes"), r#""wdth" 85"#);
+    assert!(shown.more.is_empty());
+
+    let mut other = props;
+    other["textDecoration"] = json!("underline");
+    let rows = section(&read(other.clone()), "Text");
+    assert_eq!(rows.last().unwrap(), "Decoration=Underline");
+    // What this version does not know is shown as it was written.
+    other["textDecoration"] = json!({"line":"underline","glow":1});
+    assert_eq!(read(other.clone()).more.len(), 1);
+
+    // Along a path, with the rows that this has in a vector.
+    other.as_object_mut().unwrap().remove("textDecoration");
+    other["textPath"] = json!({"path":"M0 5q10-10 20 0","start":0.25,"viewBox":[20, 10]});
+    let rows = section(&read(other), "Text");
+    let along = ["Path=M0 5q10-10 20 0", "Path start=25%", "View box=20 × 10"];
+    assert_eq!(rows[rows.len() - 3..], along);
+}
+
+#[test]
 fn a_value_no_section_understands_stays_reachable() {
     let snapshot = json!({"projectId":"p","name":"x","revision":1,"nodes":[
         {"id":"odd","parentId":null,"sortKey":0,"kind":"rectangle",
@@ -459,6 +519,43 @@ fn nested_instances_change_a_node_together_as_expansion_does() {
         states.contains("hover") && states.contains("focus"),
         "{states}"
     );
+}
+
+/// One with a line of its own has nothing of the component's look.
+#[test]
+fn nested_instances_change_the_look_of_a_line_as_expansion_does() {
+    let over = |look: Value| json!({"textDecoration":look});
+    let wavy = json!({"line":"underline","style":"wavy","thickness":4});
+    let shown = |inner: Value, outer: Value| {
+        let document = fixture::document(json!({"nodes":[
+            node("home", None, "page", json!({})),
+            node("m", Some("home"), "frame", json!({"component":{"name":"M"}})),
+            node("t", Some("m"), "text", json!({"text":"Go","textDecoration":wavy})),
+            node("o", Some("home"), "frame", json!({"component":{"name":"O"}})),
+            node("i", Some("o"), "instance",
+                json!({"componentId":"m","overrides":{"t":over(inner)}})),
+            node("u", Some("home"), "instance",
+                json!({"componentId":"o","overrides":{"i/t":over(outer)}})),
+        ]}));
+        let sheet = sheet(&document, "u/i/t", &default).unwrap();
+        let rows = section(&sheet, "Text").into_iter();
+        let of_line = ["Decoration", "Line ", "Thickness"];
+        rows.filter(|row| of_line.iter().any(|key| row.starts_with(key)))
+            .collect::<Vec<_>>()
+    };
+    let red = json!({"color":"#ff0000"});
+    let plain = ["Decoration=Underline", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!("underline"), red.clone()), plain);
+    let own = json!({"line":"line-through","color":"#ff0000"});
+    let through = ["Decoration=Line through", "Line color=#FF0000 100%"];
+    assert_eq!(shown(json!({"thickness":1}), own), through);
+    let thin = [
+        "Decoration=Underline",
+        "Line style=Wavy",
+        "Line color=#FF0000 100%",
+        "Thickness=1 px",
+    ];
+    assert_eq!(shown(json!({"thickness":1}), red), thin);
 }
 
 #[test]

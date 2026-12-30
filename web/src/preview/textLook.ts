@@ -104,11 +104,27 @@ export function textDeclarations(
   };
 }
 
-/** Everything the glyphs, the line around them and their shadows may cover, in px of the box. */
-function around({ bounds, lines, fontSize }: SceneNode, more: number) {
+/** Everything the glyphs, the line around them, their underline and all their shadows may cover, in px of
+ * the box. */
+function around(node: SceneNode, more: number) {
+  const { bounds, lines, fontSize, letterSpacing = 0, textPath, decoration } = node;
   const pad = fontSize + more;
   const xs = lines.flatMap((line) => [line.x - pad, line.x + line.width + pad]);
   const ys = lines.flatMap((line) => [line.y - fontSize - pad, line.y + pad]);
+  if (decoration) {
+    // More than a wave needs, which is the highest.
+    const high = 3 * decoration.thickness + 3 + more;
+    const wide = decoration.thickness + more;
+    xs.push(...lines.flatMap((line) => [line.x - wide, line.x + line.width + wide]));
+    ys.push(...lines.flatMap(({ y }) => [-high, high].map((by) => y + decoration.offset + by)));
+  }
+  if (textPath) {
+    const { x, y, width, height } = textPath.bounds;
+    // Half of the space after a letter is turned with it.
+    const far = pad + fontSize + Math.abs(letterSpacing) / 2;
+    xs.push(x - far, x + width + far);
+    ys.push(y - far, y + height + far);
+  }
   const [x, y] = [Math.min(0, ...xs), Math.min(0, ...ys)];
   const width = Math.max(bounds.width, ...xs) - x;
   return { x, y, width, height: Math.max(bounds.height, ...ys) - y };

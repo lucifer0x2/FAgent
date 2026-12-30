@@ -1,13 +1,17 @@
 /** SVG text adapter: consumes the exact scene line origins and decoration geometry. */
 import { fontFamily } from "../../../renderer/font-family";
 import type { Resources, SceneNode } from "../../../renderer/types";
+import { decorationMarkup, settings } from "./decoration";
 import type { FindImage } from "./fillStyle";
 import { applyDeclarations as apply } from "./paintStyle";
 import { glyphsId, shadowClass, textDeclarations, textMarkup, type TextLook } from "./textLook";
 import { draw } from "./vectorContent";
 import type { FillServer } from "./vectorPaint";
 import { serverMarkup } from "./vectorServer";
+import { textPathMarkup } from "./textPath";
 const SVG = "http://www.w3.org/2000/svg";
+/** Texts on a path so far: each path needs a name of its own. */
+let ways = 0;
 
 /** What a text with more than one color needs (`textLook.ts`). */
 export interface Dress {
@@ -35,24 +39,44 @@ export function appendText(
     fontSize: `${node.fontSize}px`, letterSpacing: `${node.letterSpacing ?? 0}px`,
     whiteSpace: "pre", fontKerning: "normal", fill: "currentColor", overflow: "visible",
   });
+  apply(svg, settings(node));
   const [glyphs, rules] = dress ? dressed(svg, node, dress) : [svg, svg];
+  const marks = node.decoration?.color ? ownMarks(svg, node, dress) : rules;
+  const way = textPathMarkup(node, `oc-way-${++ways}`);
+  // Nothing of its path can be seen.
+  if (node.textPath && !way) return true;
+  if (way) svg.prepend(draw(way.defs));
   for (const line of node.lines) {
     const text = document.createElementNS(SVG, "text");
-    text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
     text.setAttribute("xml:space", "preserve");
-    text.textContent = line.text;
-    glyphs.append(text);
-    if (node.decoration) {
-      const d = node.decoration;
-      const rect = document.createElementNS(SVG, "rect");
-      rect.setAttribute("x", String(line.x));
-      rect.setAttribute("y", String(Math.round(node.bounds.y + line.y + d.offset) - node.bounds.y));
-      rect.setAttribute("width", String(line.width)); rect.setAttribute("height", String(d.thickness));
-      rules.append(rect);
+    if (way) {
+      const along = draw({ tag: "textPath", attributes: way.attributes });
+      along.textContent = line.text;
+      text.append(along);
+    } else {
+      text.setAttribute("x", String(line.x)); text.setAttribute("y", String(line.y));
+      text.textContent = line.text;
     }
+    glyphs.append(text);
+    marks.append(...decorationMarkup(node, line).map(draw));
   }
+  if (!marks.parentNode && marks !== svg) svg.append(marks);
   box.append(svg);
   return true;
+}
+
+/** The group for a decoration with a color of its own. As in CSS an underline is behind the glyphs,
+ * with what is around them, and a strike-through before them: it has no place yet. */
+function ownMarks(svg: SVGSVGElement, node: SceneNode, dress?: Dress) {
+  const marks = document.createElementNS(SVG, "g");
+  const face = svg.querySelector(":scope > .oc-face") ?? svg;
+  if (node.decoration!.line === "underline") face.prepend(marks);
+  if (dress) {
+    marks.id = `${glyphsId(dress.look)}-own`;
+    for (const shadow of svg.querySelectorAll(':scope > [class^="oc-shadow"]'))
+      shadow.append(draw({ tag: "use", attributes: { class: "oc-shape", href: `#${marks.id}` } }));
+  }
+  return marks;
 }
 
 /** Adds what is under and over the glyphs; returns the groups for them and for their underlines. */

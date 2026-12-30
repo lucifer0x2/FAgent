@@ -93,6 +93,10 @@ fn compute_with_source(
                         if node.kind == "vector" {
                             return Natural::of(&node.props).measure(known);
                         }
+                        if node.props.text_path.is_some() {
+                            // Neither the line nor its path takes space: the box is as authored.
+                            return known.map(|side| side.unwrap_or(0.0));
+                        }
                         let width = known.width.or(match available.width {
                             AvailableSpace::Definite(w) => Some(w),
                             AvailableSpace::MinContent => Some(0.0),

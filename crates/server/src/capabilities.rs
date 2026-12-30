@@ -62,7 +62,7 @@ fn document() -> Value {
         "consumers":CONSUMERS,"default":DEFAULT_FACT,"exceptions":exceptions,
         "statusMeaning":{"supported":"Implemented here, subject to documented value/kind restrictions. Every consumer supports every key of keysByKinds except those in exceptions","metadata":"Preserved for discovery/export or implementation; paints no pixels","resting":"Only the resting/default result; interaction is not played","diagnostic":"Accepted, omitted or approximate here with an explicit diagnostic"},
         "runtime":"Static support only; cache by catalogFingerprint, sceneVersion and rendererVersion. Read job provenance/readiness/diagnostics for loaded resources and glyph coverage. No implicit font fallback or pixel-parity guarantee.",
-        "restrictions":{"stroke":"Per-side CSS shorthand; dash (one width/color) and extra list entries need Vello (Chromium/Canvas2D: solid, first only); SVG omits the stroke of boxes (SVG_STROKE_NOT_EXPORTED). Paints and text: effects.md","path":"Entries take solid paint only. A Chromium server's PNG leaves vectors out (VECTOR_NOT_DRAWN)","shadow":"At most 8 layers, 4 on text and vectors; states replace all layers. SVG has those of vectors only (SVG_SHADOW_NOT_EXPORTED).","fill":"Paints: skill://fagent/effects.md. Fill animation needs a solid resting fill.","text":"Plain strings; no mixed-style runs or authored RTL. Chromium export: no ellipsis (TEXT_ELLIPSIS_UNAVAILABLE). SVG keeps measured lines and embedded fonts, not outlines (SVG_TEXT_NOT_OUTLINED).","states":"Flat paint variants only; render_frame previews one requested state on all declaring nodes, SVG export included; preview plays declared interaction."}
+        "restrictions":{"stroke":"Per-side CSS shorthand; dash (one width/color) and extra list entries need Vello (Chromium/Canvas2D: solid, first only); SVG omits the stroke of boxes (SVG_STROKE_NOT_EXPORTED). Paints: effects.md, text: type.md","path":"Entries take solid paint only. A Chromium server's PNG leaves vectors out (VECTOR_NOT_DRAWN)","shadow":"At most 8 layers, 4 on text and vectors; states replace all layers. SVG has those of vectors only (SVG_SHADOW_NOT_EXPORTED).","fill":"Paints: skill://fagent/effects.md. Fill animation needs a solid resting fill.","text":"Plain strings; no mixed-style runs or authored RTL. Chromium server: no features, axes or skipInk in exports and preview (TEXT_FEATURES_UNAVAILABLE), no ellipsis in exports (TEXT_ELLIPSIS_UNAVAILABLE); its PNG has no paint, outline or shadow of a text and no style or color of a textDecoration (CANVAS_NOT_DRAWN). SVG keeps measured lines and embedded fonts, not outlines (SVG_TEXT_NOT_OUTLINED).","states":"Flat paint variants only; render_frame previews one requested state on all declaring nodes, SVG export included; preview plays declared interaction."}
     });
     value["restrictions"]["layout"] = json!("Row/column/free, decimal 0%–100% child dimensions on definite parent axes, up to 8 full, non-nested breakpoints per container, 8 responsive patches per node; the first inclusive maxWidth match uses the requested frame viewport. Row wrap needs definite positive width and positive minWidth on fill children.");
     value["restrictions"]["theme"] = json!("Frame/instance scope; nearest scoped ancestor wins over render/export fallback. Scoped names must exist in tokens (UNKNOWN_THEME); default always exists. Instance placement scopes apply; an explicit instance theme replaces the master root's. Scene/context/inspect report effectiveTheme.");
@@ -100,8 +100,11 @@ fn facts(key: &str) -> Value {
         "effects" => ("diagnostic", "supported", "diagnostic"),
         // Chromium-backend PNGs leave vectors out with VECTOR_NOT_DRAWN.
         "path" => ("diagnostic", "supported", "supported"),
-        // Chromium-backend PNGs leave them out, with CANVAS_NOT_DRAWN.
-        "blendMode" | "mask" | "isMask" | "adjust" | "rotate" | "flip" | "repeat" => {
+        // A Chromium backend measures without them, with TEXT_FEATURES_UNAVAILABLE: its exports and the
+        // preview of its scenes have none.
+        "fontFeatures" | "fontVariations" => ("diagnostic", "diagnostic", "diagnostic"),
+        // Chromium-backend PNGs draw a text on a path straight, with CANVAS_NOT_DRAWN.
+        "blendMode" | "mask" | "isMask" | "adjust" | "rotate" | "flip" | "repeat" | "textPath" => {
             ("diagnostic", "supported", "supported")
         }
         "visible" | "styleId" | "x" | "y" | "width" | "height" | "minWidth" | "maxWidth"

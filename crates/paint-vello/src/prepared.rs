@@ -11,6 +11,7 @@ use crate::mask::{self, Masks};
 use crate::missing::Missing;
 use crate::paint::{self, Parsed};
 use crate::resources::Resources;
+use crate::text_path::Bands;
 use crate::turns::Turns;
 use crate::vector::Vectors;
 use crate::{color, cull, geometry};
@@ -65,6 +66,7 @@ pub struct Prepared {
     pub(crate) blends: Blends,
     pub(crate) masks: Masks,
     pub(crate) turns: Turns,
+    pub(crate) bands: Bands,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -408,6 +410,7 @@ impl Prepared {
             blends: Blends::default(),
             masks,
             turns,
+            bands: Bands::new(nodes),
         }
     }
 
@@ -539,6 +542,7 @@ impl Prepared {
             + self.blends.heap_bytes()
             + self.masks.heap_bytes()
             + self.turns.heap_bytes()
+            + self.bands.heap_bytes()
     }
 
     /// Of [`Prepared::heap_bytes`], the level-of-detail data: stand-ins and child groups.

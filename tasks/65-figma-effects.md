@@ -1,6 +1,6 @@
 # Task 65 — The visual effects that Figma has and FAgent lacks
 
-**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Built: P1 to P11 and P13, 28 of the 32 rows. Corners, dashes, tapers and joined shapes, the setting of text with text along a path, and the renderer's forks are in pull requests of their own; everything else is here. P12 (rows 22, 25, 26, 28) waits for the owner; part 7 has the advice. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
+**Status:** Design approved on 2026-12-28, groundwork (part 6) built and moved onto `main` with the vector node on 2026-12-29. Built: P1 to P11 and P13, 28 of the 32 rows. Corners, dashes, tapers and joined shapes are in a pull request of their own; everything else is here. P12 (rows 22, 25, 26, 28) waits for the owner; part 7 has the advice. Until 2026-12-29 this was Task 63, a number that another task has on `main`; older commit messages use it.
 **Source:** the 32 rows of [the list](../docs/research/figma-effects-list.md); reasons and engine limits in [the gap report](../docs/research/visual-effects-gap.md). Replaces [Task 40](40-liquid-glass-shader.md) (rows 4, 20, 21). Row 9 is [Task 61](61-vector-node.md), which is merged; row 15 and what vectors still lack stay here.
 **Workspace:** branch `feat/effects` from `main`; one worktree per package under `.claude/worktrees/`, merged in the order given.
 **Authority:** code, tests and docs on the branch; temporary data roots only; no new dependency, no cap raised, no feature in the frozen paths (`docs/REJECTED-APPROACHES.md`). `vendor/` and `crates/desktop/src/render` belong to another work until it is merged.
@@ -348,8 +348,8 @@ backdrop; steps without visible bands at 5 pictures. **P12**: rows 22, 25, 26, 2
 
 ## 9. Results
 
-These are the results of all packages together; corners, dashes, tapers and joined shapes (P13, parts of P5 and P9), the setting of text with text along a path (P6, part of P9), and the
-renderer's forks are in pull requests of their own, and so are their files and tests.
+These are the results of all packages together; corners, dashes, tapers and joined shapes (P13, parts of P5 and P9) are in a pull
+request of their own, and so are their files and tests.
 
 ### P1 Paint kinds (rows 2, 5, 19)
 

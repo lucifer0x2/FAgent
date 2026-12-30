@@ -86,6 +86,25 @@ test("shadows are one filter over glyphs, outline and underline, the first on to
   assert.ok(y <= -9 && y + height >= 28 + 4 + 9);
 });
 
+test("masks and filters reach as far as an underline, and as the letters on a path", () => {
+  const area = (patch: Partial<SceneNode>) => {
+    const one = text({ textShadow: [shadow], textStroke: line({ align: "center" }), ...patch });
+    const { look } = dressed(one);
+    return textMarkup(one, look, 3).map(({ attributes: { x, y, width, height } }) =>
+      [x, y, +x + +width, +y + +height].map(Number));
+  };
+  const under = { line: "underline", offset: 200, thickness: 10, style: "wavy" } as const;
+  // The wave ends 26 px under its top.
+  for (const [, , , bottom] of area({ decoration: under })) assert.ok(bottom >= 20 + 200 + 26, String(bottom));
+  const over = { ...under, offset: -200 };
+  for (const [, top] of area({ decoration: over })) assert.ok(top <= 20 - 200, String(top));
+  const path = { path: "M0 20h100", offset: 0, bounds: { x: 0, y: 20, width: 100, height: 0 } };
+  const near = area({ textPath: path });
+  const far = area({ textPath: path, letterSpacing: -80 });
+  near.forEach(([x, y, right, bottom], i) =>
+    assert.deepEqual(far[i], [x - 40, y - 40, right + 40, bottom + 40]));
+});
+
 test("a state changes only the parts that differ, and all IDs are there for it", () => {
   const base = scene(text({ textStroke: line(), textShadow: [shadow] }));
   const hover = scene(text({ fill: paint, textShadow: [{ ...shadow, y: 9 }] }));

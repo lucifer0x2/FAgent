@@ -206,7 +206,16 @@ fn project(node: &Value, fields: &[&str]) -> Value {
     for field in fields {
         out[*field] = node[*field].clone();
     }
+    if let Some(path) = path_of_lines(node).filter(|_| fields.contains(&"lines")) {
+        out["textPath"] = path;
+    }
     out
+}
+
+/// Where the line of a text along a path is drawn. Its own `x` and `y` are those of a straight one.
+pub(crate) fn path_of_lines(node: &Value) -> Option<Value> {
+    let path = node.get("textPath")?;
+    Some(json!({"offset":path["offset"],"bounds":path["bounds"]}))
 }
 
 #[cfg(test)]

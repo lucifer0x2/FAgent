@@ -22,6 +22,7 @@ mod motion;
 mod reader;
 mod rows;
 mod scope;
+mod setting;
 mod sheet;
 mod swatch;
 mod value;

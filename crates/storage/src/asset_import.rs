@@ -151,6 +151,7 @@ pub(crate) fn apply(
             &item.media_type,
             item.font.as_ref(),
             asset,
+            &item.bytes,
             &mut changed,
         )
         .map_err(|e| fields.at(index, e))?;

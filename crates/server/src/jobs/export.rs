@@ -92,12 +92,15 @@ pub async fn render(
     } else {
         computed["readiness"].clone()
     };
+    // Of both formats: the lines are placed as they were measured.
+    let not_measured =
+        vector_diagnostics::not_measured(&scene, &spec.node_id, &computed["typedTexts"]);
     let mut images = None;
     let mut svg_fonts = None;
     let mut files = Vec::with_capacity(spec.settings.len());
     let mut total = 0;
     for setting in &spec.settings {
-        let file = if setting.format == "svg" {
+        let mut file = if setting.format == "svg" {
             if images.is_none() {
                 painter.inspect_resources(&scene).await?;
                 images = Some(Arc::new(
@@ -120,11 +123,22 @@ pub async fn render(
             )
             .await?
         };
+        tell(&mut file.meta, not_measured.clone());
         total += file.bytes.len();
         check_budget(total)?;
         files.push(file);
     }
     Ok(Rendered::Export(files))
+}
+
+/// Adds `lines` to the diagnostics of a file.
+fn tell(meta: &mut Value, lines: impl IntoIterator<Item = String>) {
+    for line in lines {
+        match meta["diagnostics"].as_array_mut() {
+            Some(told) => told.push(json!(line)),
+            None => meta["diagnostics"] = json!([line]),
+        }
+    }
 }
 
 pub(crate) fn check_budget(total: usize) -> Result<()> {
@@ -165,14 +179,9 @@ async fn png_file(
     let mut meta = json!({"fileName":setting.file_name,"format":setting.format,"mimeType":"image/png","scale":scale,"width":result.value["width"],"height":result.value["height"],"bytes":result.bytes.len()});
     if let Painter::Chromium(_) = painter {
         let root = scene["nodes"][0]["id"].as_str().unwrap_or_default();
+        tell(&mut meta, vector_diagnostics::not_drawn(scene, root));
         let properties = vector_diagnostics::properties_not_drawn(scene, root);
-        let mut told: Vec<String> = vector_diagnostics::not_drawn(scene, root)
-            .into_iter()
-            .collect();
-        told.extend(properties.into_iter().map(|(_, line)| line));
-        if !told.is_empty() {
-            meta["diagnostics"] = json!(told);
-        }
+        tell(&mut meta, properties.into_iter().map(|(_, line)| line));
     }
     Ok(StoredFile {
         meta,
@@ -201,7 +210,8 @@ pub(super) fn finish(entry: &mut Entry, base: &str, computed: &Value, rendered: 
             entry.files = files;
             let node = entry.value["nodeId"].as_str().unwrap_or_default();
             let warnings = crate::text_diagnostics::warnings;
-            entry.warnings = Some(warnings(&computed["scene"], node, &entry.overflow));
+            let (scene, typed) = (&computed["scene"], &computed["typedTexts"]);
+            entry.warnings = Some(warnings(scene, node, &entry.overflow, typed));
         }
         Ok(Rendered::Frame(_)) => fail(entry, ApiError::new("WORKER_FAILED", "Not an export")),
         Err(error) => fail(entry, error),

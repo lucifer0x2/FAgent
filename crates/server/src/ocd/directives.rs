@@ -9,7 +9,7 @@ use super::{notes, set, value};
 use serde_json::{json, Map, Value};
 
 /// Keys a text style may hold (a style with only `fill` is a fill style).
-const STYLE_KEYS: [&str; 12] = [
+const STYLE_KEYS: [&str; 14] = [
     "fontId",
     "fontFamily",
     "fontWeight",
@@ -18,6 +18,8 @@ const STYLE_KEYS: [&str; 12] = [
     "lineHeight",
     "fill",
     "letterSpacing",
+    "fontFeatures",
+    "fontVariations",
     "textWrap",
     "textAlign",
     "textDecoration",

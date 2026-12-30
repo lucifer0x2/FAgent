@@ -196,11 +196,13 @@ fn is_white(n: &SceneNode) -> bool {
                 fill && stroke && part.extra_fills.is_empty()
             });
     }
+    let mut lines = n.decoration.iter().filter_map(|line| line.color.as_deref());
     n.kind == "text"
         && n.effects.is_empty()
         && n.text_shadow.is_empty()
         && paint(&n.fill)
         && n.text_stroke.iter().all(|stroke| paint(&stroke.paint))
+        && lines.all(is)
 }
 
 /// White that is as opaque as `color` is bright.

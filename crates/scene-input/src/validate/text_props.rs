@@ -4,6 +4,9 @@ use crate::error::*;
 use serde_json::Value;
 
 pub(super) fn text_property(key: &str, value: &Value) -> Result<()> {
+    if super::text_look::KEYS.contains(&key) {
+        return super::text_look::check(key, value);
+    }
     let allowed: &[&str] = match key {
         "letterSpacing" => return number(value, -1000., 1000., key),
         "maxLines" => {
@@ -18,7 +21,6 @@ pub(super) fn text_property(key: &str, value: &Value) -> Result<()> {
         "textOverflow" => &["clip", "ellipsis"],
         "textWrap" => &["wrap", "nowrap"],
         "textAlign" => &["left", "center", "right"],
-        "textDecoration" => &["none", "underline", "line-through"],
         "textTransform" => &["none", "uppercase", "lowercase", "capitalize"],
         _ => unreachable!("text property dispatch"),
     };

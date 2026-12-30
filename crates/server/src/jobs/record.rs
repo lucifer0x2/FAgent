@@ -36,6 +36,7 @@ impl Jobs {
             Ok((computed, rendered)) => {
                 entry.value["status"] = json!("ready");
                 entry.value["scene"] = computed["scene"].clone();
+                entry.typed = computed["typedTexts"].clone();
                 entry.value["provenance"] = computed["scene"]["provenance"].clone();
                 entry.value["diagnostics"] =
                     crate::text_diagnostics::reported(&computed["scene"]["diagnostics"]);

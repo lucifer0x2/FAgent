@@ -55,6 +55,31 @@ fn layout_keys_flags_and_fields_merge_into_the_stored_layout() {
     );
 }
 
+/// Which key is written first does not matter, and a string is the line of a look.
+#[test]
+fn the_keys_of_a_decoration_make_one_look() {
+    let red = json!({"line":"underline","color":"#ff0000"});
+    for own in [
+        "textDecoration.line=underline textDecoration.color=#ff0000",
+        "textDecoration.color=#ff0000 textDecoration.line=underline",
+    ] {
+        let expected = merged(json!({"textDecoration":red}));
+        assert_eq!(ops(&format!("@set card {own}")), expected, "{own}");
+    }
+    assert_eq!(
+        ops("@set card textDecoration=underline textDecoration.color=#ff0000"),
+        [replaced(json!({"textDecoration":red}))]
+    );
+    let label = merged(json!({"overrides":{"label":{"textDecoration":red}}}));
+    let of_label = [
+        r##"overrides={"label":{"textDecoration":"underline"}} label.textDecoration={"color":"#ff0000"}"##,
+        r##"overrides={"label":{"textDecoration":{"color":"#ff0000"}}} label.textDecoration={"line":"underline"}"##,
+    ];
+    for of_label in of_label {
+        assert_eq!(ops(&format!("@set card {of_label}")), label, "{of_label}");
+    }
+}
+
 #[test]
 fn a_partial_stroke_merges_and_a_full_one_replaces() {
     assert_eq!(

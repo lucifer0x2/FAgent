@@ -5,6 +5,7 @@
 //! rounded value still names one grid position, and an edge added up from two values is off by
 //! at most 0.001 px: a comparison of two edges can neither hide nor invent one grid step, let
 //! alone a pixel. Diagnostics are computed from the exact values before this.
+use super::path_of_lines;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -37,8 +38,8 @@ pub(super) fn columns(fields: &[&str]) -> Vec<&'static str> {
     columns
 }
 
-/// One scene node. `extra` holds `hidden:true` and an `effectiveTheme` other than the frame's
-/// (`theme`); it and an empty `lines` before nothing are left out.
+/// One scene node. `extra` holds `hidden:true`, an `effectiveTheme` other than the frame's
+/// (`theme`) and the `textPath` of its `lines`; it and an empty `lines` before nothing are left out.
 pub(super) fn node(node: &Value, fields: &[&str], theme: &Value) -> Value {
     let mut row = vec![node["id"].clone()];
     if fields.contains(&"bounds") {
@@ -50,6 +51,10 @@ pub(super) fn node(node: &Value, fields: &[&str], theme: &Value) -> Value {
     }
     if node["effectiveTheme"] != *theme {
         extra["effectiveTheme"] = node["effectiveTheme"].clone();
+    }
+    if let Some(mut path) = path_of_lines(node).filter(|_| fields.contains(&"lines")) {
+        round(&mut path);
+        extra["textPath"] = path;
     }
     let extra = Some(extra).filter(|e| e != &json!({}));
     if fields.contains(&"lines") {

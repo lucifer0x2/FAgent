@@ -677,3 +677,204 @@ fn a_clip_is_free_only_when_every_child_paints_inside_its_shape() {
     assert_eq!(layers(EncodeOptions::default()), 5, "a, b, c, d, f");
     assert_eq!(layers(elide), 2, "b and c keep their clip");
 }
+
+/// Its letters are on the path, wherever the box is.
+#[test]
+fn the_stand_in_of_a_text_is_where_its_path_leads() {
+    let bounds = json!({"x":-10,"y":30,"width":800,"height":0});
+    let path = json!({"path":"M-10 30h800","offset":0,"bounds":bounds});
+    let text = |more: Value| {
+        let mut look = json!({"fontId":"noto","fontSize":20,"fill":"#ff0000","textPath":path,
+            "lines":[{"text":"a","x":0,"y":20,"width":760}]});
+        look.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        Prepared::new(&scene(
+            vec![node("t", None, "text", [20.0, 20.0, 60.0, 40.0], look)],
+            900.0,
+            100.0,
+        ))
+    };
+    // From 10 to 770 along it and 11 px high; the box reaches from 20 to 60.
+    let prepared = text(json!({}));
+    assert_eq!(prepared.lod.rect(0), [10.0, 20.0, 770.0, 60.0]);
+    let [.., alpha] = prepared.lod.color(0).to_rgba8().to_u8_array();
+    let expected = 255.0 * 0.4 * (760.0 * 11.0) / (760.0 * 40.0);
+    assert!(
+        (f64::from(alpha) - expected).abs() <= 1.0,
+        "{alpha} {expected}"
+    );
+    // One that begins far beyond the end has nothing there.
+    let mut beyond = path.clone();
+    beyond["offset"] = json!(5000);
+    let prepared = text(json!({"textPath":beyond}));
+    assert_eq!(prepared.lod.rect(0), [20.0, 20.0, 80.0, 60.0]);
+    assert_eq!(prepared.lod.premul(0), [0.0; 4]);
+}
+
+/// Bars and stand-ins show what is more to see than the letters, and nothing of a usual underline.
+#[test]
+fn a_marker_does_not_vanish_with_its_letters() {
+    let shown = |fill: &str, decoration: Value| {
+        let look = json!({"fontId":"noto","fontSize":16,"fill":fill,"decoration":decoration,
+            "lines":[{"text":"a","x":0,"y":16,"width":100}]});
+        scene(
+            vec![node("t", None, "text", [0.0, 0.0, 100.0, 20.0], look)],
+            100.0,
+            20.0,
+        )
+    };
+    let mut resources = crate::direct_random_tests::resources();
+    let mut bars = |s: &PaintScene| {
+        let mut recorder = Recorder::default();
+        let options = EncodeOptions {
+            greek_below_px: 100.0,
+            ..EncodeOptions::default()
+        };
+        encode_prepared(
+            &mut recorder,
+            s,
+            &Prepared::new(s),
+            &mut resources,
+            Affine::IDENTITY,
+            options,
+        );
+        recorder.ops
+    };
+    let letters = Op::Rect([0, 0, 0, 102], Rect::new(0.0, 16.0 - 8.8, 100.0, 16.0));
+    let is_near = |op: &Op, color: [u8; 4], rect: Rect| match op {
+        Op::Rect(own, at) => {
+            near(*own, color)
+                && (at.origin() - rect.origin()).hypot() < 1e-4
+                && (at.size() - rect.size()).to_vec2().hypot() < 1e-4
+        }
+        _ => false,
+    };
+    let is_letters = |op: &Op| {
+        let Op::Rect(color, rect) = &letters else {
+            return false;
+        };
+        is_near(op, *color, *rect)
+    };
+    for usual in [
+        json!({"line":"underline","offset":1,"thickness":1}),
+        json!({"line":"underline","offset":1,"thickness":3,"style":"wavy"}),
+    ] {
+        let s = shown("#000000", usual);
+        assert!(matches!(&bars(&s)[..], [one] if is_letters(one)));
+        assert_eq!(coverage(&s, 0)[..3], [0, 0, 0]);
+    }
+    let marker = json!({"line":"underline","offset":-13,"thickness":16,"color":"#ffd400"});
+    let yellow = Rect::new(0.0, 3.0, 100.0, 19.0);
+    let s = shown("#000000", marker.clone());
+    let [under, over] = &bars(&s)[..] else {
+        panic!("two bars")
+    };
+    assert!(is_near(under, [255, 212, 0, 255], yellow) && is_letters(over));
+    let [r, g, b, a] = coverage(&s, 0);
+    assert!(
+        r > 150 && g > 120 && b == 0 && a > 190,
+        "{:?}",
+        [r, g, b, a]
+    );
+    // Of a text that is not seen itself it is all there is.
+    let s = shown("transparent", marker);
+    assert!(matches!(&bars(&s)[..], [one] if is_near(one, [255, 212, 0, 255], yellow)));
+    assert!(
+        near(coverage(&s, 0), [255, 212, 0, 204]),
+        "{:?}",
+        coverage(&s, 0)
+    );
+    // Dots cover half of their line, and a strike-through is over the letters.
+    let dots =
+        json!({"line":"line-through","offset":-6,"thickness":2,"style":"dotted","color":"#ff0000"});
+    let s = shown("#000000", dots);
+    let [letters, over] = &bars(&s)[..] else {
+        panic!("two bars")
+    };
+    assert!(
+        is_letters(letters) && is_near(over, [255, 0, 0, 128], Rect::new(0.0, 10.0, 100.0, 12.0))
+    );
+    // A thick line in the color of the text.
+    let s = shown(
+        "#000000",
+        json!({"line":"underline","offset":2,"thickness":8}),
+    );
+    assert_eq!(bars(&s).len(), 2);
+}
+
+/// An underline may be far out of the box of its text.
+#[test]
+fn a_marker_under_the_box_is_in_the_stand_in() {
+    let of = |decoration: Value| {
+        let look = json!({"fontId":"noto","fontSize":32,"fill":"#000000","decoration":decoration,
+            "lines":[{"text":"a","x":0,"y":31,"width":200}]});
+        let text = node("t", None, "text", [10.0, 20.0, 220.0, 40.0], look);
+        Prepared::new(&scene(vec![text], 300.0, 100.0))
+    };
+    let red = json!({"line":"underline","offset":10,"thickness":10,"color":"#ff0000"});
+    let prepared = of(red);
+    assert_eq!(prepared.lod.rect(0), [10.0, 20.0, 230.0, 71.0]);
+    let [r, .., a] = prepared.lod.premul(0);
+    // The bar of the letters is over the box, as it is over an underline in it.
+    let share = |ink: f32| ink / (220.0 * 51.0);
+    let expected = share(200.0 * 10.0) * (1.0 - share(0.4 * 200.0 * 17.6));
+    assert!((r - expected).abs() < 1e-3 && a > r, "{r} {a} {expected}");
+    // What bars leave out does not count here either: plain designs keep their stand-ins.
+    for usual in [
+        json!({"line":"underline","offset":30,"thickness":3}),
+        json!({"line":"underline","offset":4,"thickness":6,"style":"wavy"}),
+    ] {
+        assert_eq!(of(usual).lod.rect(0), [10.0, 20.0, 230.0, 60.0]);
+    }
+}
+
+/// The line around hollow letters is not around their underline, which is as little there as their fill.
+#[test]
+fn the_bar_of_a_dressed_underline_has_the_paint_of_the_fill() {
+    let hollow = json!("#ffffff00");
+    let sweep = json!({"type":"linear","stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let mut resources = crate::direct_random_tests::resources();
+    let mut bars = |fill: &Value, color: Value| {
+        let look = json!({"fontId":"noto","fontSize":16,"fill":fill,
+            "textStroke":{"paint":"#00aa00","width":2,"align":"center"},
+            "decoration":{"line":"underline","offset":2,"thickness":8,"color":color},
+            "lines":[{"text":"a","x":0,"y":16,"width":100}]});
+        let text = node("t", None, "text", [0.0, 0.0, 100.0, 30.0], look);
+        let s = scene(vec![text], 100.0, 30.0);
+        let mut recorder = Recorder::default();
+        let options = EncodeOptions {
+            greek_below_px: 100.0,
+            ..EncodeOptions::default()
+        };
+        let prepared = Prepared::new(&s);
+        encode_prepared(
+            &mut recorder,
+            &s,
+            &prepared,
+            &mut resources,
+            Affine::IDENTITY,
+            options,
+        );
+        let colors = recorder.ops.iter().map(|op| match op {
+            Op::Rect(color, _) => *color,
+            op => panic!("{op:?}"),
+        });
+        (colors.collect::<Vec<_>>(), coverage(&s, 0))
+    };
+    let (own, all) = bars(&hollow, Value::Null);
+    assert!(matches!(own[..], [[0, 170, 0, 255]]), "{own:?}");
+    assert!(all[1] == 170 && all[0] == 0 && all[2] == 0, "{all:?}");
+    let (own, all) = bars(&hollow, json!("#ffd400"));
+    assert!(
+        matches!(own[..], [[255, 212, 0, 255], [0, 170, 0, 255]]),
+        "{own:?}"
+    );
+    assert!(all[0] > 80, "{all:?}");
+    let (own, _) = bars(&sweep, Value::Null);
+    // The line is so wide that nothing is seen of the fill in the letters.
+    let [[0, 170, 0, 255], [r, g, b, 255]] = own[..] else {
+        panic!("{own:?}");
+    };
+    assert!(r > 100 && g < 20 && b > 100, "{own:?}");
+}

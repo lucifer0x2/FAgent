@@ -620,6 +620,9 @@ A `visible:false` node (or a descendant of one, below the scene root) takes no l
 it is reported with `hidden: true`, zero-size `bounds` at its parent's origin and no `lines`;
 `get_design_context` viewport bounds carry the same `hidden: true`. Exporting such a node
 fails with `EMPTY_BOUNDS`.
+The line of a text along a path is measured as a straight one and not drawn there: such a node has
+`textPath {offset, bounds}` with its `lines`, px along the path to where the line begins and the box around the path,
+relative to the node. In `computed.children` of a design context that is in the line itself.
 
 - A job call without `fields`, `limit`, `budget` and `cursor` returns the same bytes as before
   Task07B, with one fix: a scene with more than 200 selected nodes used to return
@@ -655,8 +658,8 @@ the first page as rows:
 
 - It says what the job form says, each thing once. A line's `x` and `y` (its baseline) are
   relative to the node and `ink…`, the measured glyph extent, to that `x` and `y` (the
-  `inkBounds` of the job form). `extra` holds `hidden: true` and an `effectiveTheme` other
-  than the frame's, which stands once at the top. A row ends where nothing follows: no `extra`, no lines.
+  `inkBounds` of the job form). `extra` holds `hidden: true`, an `effectiveTheme` other
+  than the frame's, which stands once at the top, and the `textPath` of its lines. A row ends where nothing follows: no `extra`, no lines.
 - Overflow items leave out `sourceSceneKey` and `scope`, the summary also `provenance`, and a
   `message` stands only on the first item it applies to. Codes, severities, counts, totals,
   `diagnosticsPage` and the diagnostics share of `budget` are those of the job form.
@@ -686,7 +689,7 @@ A 200-node page takes 13 KB instead of 43 KB (`tests/inspect_frame.rs`).
 - SVG: `{format:"svg", suffix?, svgIdAttribute?}` takes no scale, width or height (rejected at `…scale` etc.: SVG is resolution-independent); the file is `<name><suffix>.svg`, `mimeType:"image/svg+xml"`, `width`/`height` the node's CSS-pixel size, no `scale`. It is built in Rust from the same subtree scene, without the worker: fills as `<rect rx>` (8-digit hex split into `fill` + `fill-opacity`), clip as `<clipPath>` (`oc-clip-N` IDs), CSS group opacity as `<g opacity>` like the renderer, images as `<image>` with the asset's original bytes in a `data:` URI (crop through a nested `viewBox` of natural pixels, read from the PNG/JPEG/WebP header). The file is self-contained: no server URL. Text stays live `<text>` per measured line with the font family/weight/size, not outlined and with no embedded font, so line widths depend on the viewer's fonts; such a file carries `diagnostics:["SVG_TEXT_NOT_OUTLINED"]`. Strokes (box `stroke`, uniform or per-side) are not drawn in SVG yet: a subtree with any stroked node exports without them and carries `SVG_STROKE_NOT_EXPORTED`; export PNG for those. `shadow` layers of boxes and of text are not drawn either and carry `SVG_SHADOW_NOT_EXPORTED`. The paint of a text and its outline are drawn: outside with `paint-order="stroke"`, or in passes where there are several lines, a mask under a fill that is seen through, and a clip path inside. A layer blur and a `texture` are a `<filter>` around the node's group; `backdrop-blur` has no counterpart in SVG, `halftone` and `dither` work on pixels, and a file with one of them carries `SVG_EFFECT_NOT_EXPORTED`. `blendMode` is `mix-blend-mode` on the element, in an `<svg>` with `isolation:isolate`; a `clip-path` makes a group in SVG, so the clips of frames around it are on that element too, and not around everything in the frame. A turned node is a `<g transform>` around numbers that are those of layout, and each copy of a repeated one a `<use>`. Per-corner `radius` exports as a `<path>` with CSS overlap reduction; linear/radial gradient fills export as `<linearGradient>`/`<radialGradient>` whose stops are expanded so SVG's straight-alpha interpolation matches CSS premultiplied interpolation (a stop fading to `#0000` keeps its neighbor's hue). Image fills are a `<pattern>` with the asset's original bytes, `diamond` gradients one with two gradients, and `conic` ones, which SVG lacks, one with 64 wedges of a single color; the file then carries `SVG_PAINT_APPROXIMATED`. A `pattern` is one with a `<use>` of the node it repeats, also when that is outside of the exported node, and the file has that node once for all patterns; `noise` and `mesh` embed the PNG that Vello draws. A `vector` keeps its path data, placed by a `<g transform>`; exported alone it is one `<svg>` with the icon's own `viewBox`. Its strokes are drawn, with their paints, and its `shadow` is a `<filter>` over a black copy of its paths, one for each layer where one blends, cut where the file ends. A file with anything but clips, corners and `linear` or `radial` fills has IDs made of what is in each element (`oc-mask-1f0c…`), so that several such files can be in one page; the others keep their numbers. A file is given up with `PIXEL_BUDGET` as soon as it is over 48 MiB. `svgIdAttribute:true` wraps each node's elements in `<g id="<nodeId>">`. Resources are strict: a failed font or asset, or image bytes missing or no longer matching the scene's manifest hash, fail the item with `RESOURCE_NOT_READY` rather than a partial SVG. JPEG EXIF orientation is not applied.
 - The call waits up to `waitMs` (default and max 10,000) for all jobs, then returns `{projectId, revision, exports:[{nodeId, jobId, status, files?, expiresAt?, error?}]}`. A ready item lists `files[]` `{url, fileName, format, mimeType, scale, width, height, bytes}` and `expiresAt` (Unix seconds) after which its URLs stop working (they can end earlier; see "Retention" below); no scene and no base64. A pending item: repeat the identical call, which reuses the same `jobId` while the record is retained, or poll `render_frame {jobId, waitMs}`.
 - `preview` (256–2048, MCP only; the HTTP route rejects it) also returns one PNG as image content in the same result: the ready nodes come back as one image in the same call, so download files only when you need them. It shows the nodes that are ready when the call returns, side by side in request order with their tops aligned and a gap of `preview`/64 pixels; its longest edge is at most `preview`. The structured result gains `preview: {width, height, scale, nodeIds, warnings}` (see "Warnings of a preview"): `scale` is preview pixels per design pixel, one for all nodes, and `nodeIds` names them left to right. The scale never passes the largest PNG of any shown node, so nothing is upscaled: with 1x exports a preview is at most 1x. Each node is drawn from its smallest PNG that is large enough, area-averaged with alpha-weighted color. The gaps and everything transparent, such as a frame without a fill or the outside of a rounded corner, are mid gray (`#808080`): some clients show transparency as white, where the edge of a white screen disappears. The gray is no part of the design, and the exported files keep their transparency. Pending and failed nodes are left out, as are nodes with only SVG files and nodes whose files were already evicted; with none left there is no image and no `preview` field. The PNG is at most 2 MiB (about 2.8 MB as base64): a larger one is reduced to 3/4 of its size, again until it fits, and `width`, `height` and `scale` describe what was sent. The image is drawn from the export files on every call, so a repeated call previews the same without a new job, and never appears in `structuredContent`. If drawing it fails, or its turn does not come within 10 seconds of the exports being done (`PREVIEW_UNAVAILABLE`), the exports are returned as usual with `preview: {error}` and no image. One preview is drawn at a time, from one file at a time read row by row, and a call that waits for its turn holds no image, so memory grows neither with the exports nor with the callers: a 2048×2048 preview of a 64,000,000-pixel PNG adds 17 MiB of heap at its peak, 29 MiB when the size limit reduces it, four such calls at once 35 MiB, and 16 replays at once of a batch that changed eight noisy screens (about 70 MiB of PNG) 10 MiB (`cargo test --release -p fagent-server --test export_preview_memory -- --ignored --nocapture`).
-- A PNG of the `chromium` backend has no vectors. Its file then carries `diagnostics:["VECTOR_NOT_DRAWN node=<first id> 12 vector nodes are missing from this PNG: …"]`, and so do the `diagnostics` of `render_frame`: start the server with `RENDER_BACKEND=vello`, or export SVG. Fills it does not know (image, conic, diamond, a linear with `from` and `to`, a turned radial) are missing likewise: `CANVAS_NOT_DRAWN node=<first id> 2 nodes are without their fill in this PNG: …`.
+- A PNG of the `chromium` backend has no vectors. Its file then carries `diagnostics:["VECTOR_NOT_DRAWN node=<first id> 12 vector nodes are missing from this PNG: …"]`, and so do the `diagnostics` of `render_frame`: start the server with `RENDER_BACKEND=vello`, or export SVG. Likewise `CANVAS_NOT_DRAWN node=<first id> 2 nodes are without their fill in this PNG: …` for each property that it draws other nodes without: `fill` for those it does not know (image, conic, diamond, a linear with `from` and `to`, a turned radial), `stroke` for a paint, `textPath`, `effects` and what else Task 65 added. Features, axes and `skipInk` it does not measure either, so its SVG files have none and both kinds carry `TEXT_FEATURES_UNAVAILABLE node=<first id> …`.
 - Per-item errors leave the other nodes running: `NODE_NOT_FOUND`, `EXPORT_UNSUPPORTED` (page, or a node outside a root frame), `QUEUE_FULL` (retryable, `retryAfterMs`), and at run time `EMPTY_BOUNDS` (zero width or height), `PIXEL_BUDGET` (64,000,000 pixels per PNG on `vello`, 16,000,000 on `chromium`, 48 MiB per job; see "Pixel budget errors"), `EXPORT_SCALE_RANGE`, `RESOURCE_NOT_READY`. Whole-call errors: `INVALID_REQUEST`, `VALIDATION_FAILED` (settings), `REVISION_UNAVAILABLE` (`revision` other than head; exports serve the latest revision only), `PROJECT_NOT_FOUND`.
 - Pixel budget errors: a `render_frame` PNG holds at most 16,000,000 device pixels (width × height × scale², each side rounded up); so does an `export_nodes` PNG on `chromium`, while one on `vello` holds up to 64,000,000 (below). `render_frame` checks the requested viewport at enqueue, and every PNG paint (render or export, Chromium or native) checks the scene's surface first, so a hug root that grew past the requested viewport fails the same way. The error is `PIXEL_BUDGET` with `maxPixels`, `requestedPixels`, `maxScale` (the largest scale, in hundredths and at most 4, that fits) and a message stating the numbers; for example 1440×6000 at scale 2 gives `requestedPixels:34560000`, `maxScale:1.36`. A hug root that is already over budget at scale 1 fails in layout with `PIXEL_BUDGET`, `maxPixels` and `maxHeight` (the tallest root that fits at that width); the layout does not report the grown height. Before this, the enqueue check returned `INVALID_REQUEST` "Viewport or scale exceeds the render budget" and worker failures a generic message; render worker errors now keep the worker's own message.
 - Exports above 16 Mpx ([Task 57](../tasks/57-large-frame-renders.md)): on `vello`, an `export_nodes` PNG may hold 64,000,000 device pixels (any frame that lays out exports at 2x), width at most 65,535. Up to 16,000,000 pixels it is one pass with unchanged bytes; above, it is drawn in full-width row bands of about 4 Mpx (a band grows, up to 16 Mpx, to hold every blurred shadow reaching its rows whole) and streamed into one PNG, so memory stays near one band instead of the whole image. The encoder stops at the bytes left in the job's 48 MiB and fails with the same `PIXEL_BUDGET` message; a band, overlaps included, never passes 16,000,000 px and all bands together draw at most 4× the image, so a very wide target with a very large shadow blur fails `PIXEL_BUDGET` ("A shadow blur this wide…") instead. `render_frame`, `get_design_context` viewports, the layout's CSS-pixel budget and `chromium` keep 16,000,000 in one pass with both sides at most 65,535 device px. A side over its limit (65,535; for a `vello` export only the width) fails at paint with `PIXEL_BUDGET`, `maxSide` and a `maxScale` within it. Render a larger frame with `export_nodes` on its root frame.
@@ -751,12 +754,14 @@ is unchanged. The picture never touches the commit, which is done before it is s
 ```
 
 - Only `severity: "warning"` counts: text past its box or cut by a clip nobody asked for, a
-  glyph or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
-  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), the vectors that a `chromium` server
+  glyph, feature, axis or ellipsis the font or measurer lacks, a vector whose path lies far outside its view box
+  (`VECTOR_OUTSIDE_VIEW_BOX`, mostly a wrong `viewBox`), a text longer than its `textPath`
+  (`TEXT_PATH_TOO_SHORT`), the vectors that a `chromium` server
   leaves out (`VECTOR_NOT_DRAWN`, once per picture, at the first of them), and what it leaves out
-  of other nodes (`CANVAS_NOT_DRAWN` with the `property`, likewise). A `vello` server says likewise, with their
-  `count`, which backdrop effects are beyond the 32 that a picture has (`EFFECT_LIMIT`) and which patterns repeat
-  a node that takes no space (`PATTERN_EMPTY`). Info items (small ink overhang, an authored
+  of other nodes (`CANVAS_NOT_DRAWN` with the `property`, and `TEXT_FEATURES_UNAVAILABLE`, likewise). A `vello`
+  server says likewise, with their `count`, which backdrop effects are beyond the 32 that a picture has
+  (`EFFECT_LIMIT`) and which patterns repeat a node that takes no space (`PATTERN_EMPTY`). A feature
+  that a font lacks (`FONT_FEATURE_MISSING`) is told once for its texts. Info items (small ink overhang, an authored
   `clip: true`, an `Intentional overflow:` note) are left to `inspect_layout`.
 - Only nodes in the picture count: the shown nodes and their descendants, without
   `visible: false` and `opacity: 0` ones. A warning on a sibling outside the exported node, or on
@@ -764,10 +769,11 @@ is unchanged. The picture never touches the commit, which is done before it is s
 - Text is measured as the picture shows it, not as the scene of its frame does: an exported node
   is drawn without its ancestors, so a clip or an `opacity: 0` above it neither causes nor hides
   a warning, and it is cut at its own edges, so text that sticks out of it is one, clip or not.
+  Not so a text along a path, whose letters are not looked for: give them room in the box.
   `clipNodeIds` then names the shown node. The same holds for a frame with `clip: false` in the
   picture of a batch, about which `inspect_layout` has nothing to say.
-- `items` holds at most 5, taking turns between the shown nodes, with these four codes before
-  any other; `total` counts all of them. `atLeast: true` is added when the scene had already cut
+- `items` holds at most 5, taking turns between the shown nodes, with the codes of what is not drawn before
+  any other and each `FONT_FEATURE_MISSING`, which changes nothing, last; `total` counts all of them. `atLeast: true` is added when the scene had already cut
   its list of 20 glyph items, so there may be more.
 - `outsideBy` is how many pixels the text passes each side of its own box (over 0.5 px, from the
   first two affected lines); without it the text fits its box and `clipNodeIds` cut it.
@@ -785,7 +791,7 @@ call, so each has a size cap in `tests/discovery_workflow.rs`, and an agent read
 its case instead of all of them.
 
 The initialization capabilities advertise both tools and resources. `resources/list`
-returns eight Markdown documents (`text/markdown`) and one JSON capability
+returns eleven Markdown documents (`text/markdown`) and one JSON capability
 document, available without project creation or filesystem access through `resources/read`:
 
 - `skill://fagent/implement-frame.md`: context-to-code checklist, stack/sizing
@@ -795,13 +801,13 @@ document, available without project creation or filesystem access through `resou
 - `skill://fagent/ocd.md`: the OCD line syntax of `source`.
 - `skill://fagent/json-operations.md`: tested examples for JSON `operations`.
 - `skill://fagent/props.md`: every authored `props` key with the node kinds that accept it,
-  value ranges and required keys, except those of the next five. All six are rendered at
+  value ranges and required keys, except those of the next six. All seven are rendered at
   startup (`src/props_doc.rs`) from the storage validator's tables
   (`crates/scene-input/src/props_catalog.rs`), so they cannot drift from validation; each key
   has its row in exactly one. Common wrong names come back as the error's `suggestion`.
-- `skill://fagent/effects.md`: paints beyond a solid color, limits of shadow layers, paints and outlines of text,
-  effects, blend modes, masks.
+- `skill://fagent/effects.md`: paints beyond a solid color, limits of shadow layers, effects, blend modes, masks.
 - `skill://fagent/shape.md`: turned, mirrored and repeated nodes.
+- `skill://fagent/type.md`: paints, outlines and shadows of text, OpenType features, axes, underlines, text along a path.
 - `skill://fagent/instances.md`: component masters, instances, overrides and slots.
 - `skill://fagent/animations.md`: animation and keyframe keys, rules and examples.
 - `skill://fagent/states.md`: hover, pressed, focus and disabled variants.

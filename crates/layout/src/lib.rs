@@ -28,6 +28,7 @@ mod stroke_tests;
 #[cfg(test)]
 mod tests;
 mod text_lines;
+mod text_notes;
 mod tree;
 mod util;
 mod validation;
@@ -40,6 +41,7 @@ pub use engine::{compute, compute_with_measurer};
 pub use measurement::TextMeasurer;
 pub use model::*;
 pub use responsive::{MAX_BREAKPOINTS, percentage, valid_breakpoint_width};
+pub use text_notes::{FONT_FEATURE_MISSING, lacks_feature, missing_feature};
 pub use util::root_hugs_height;
 pub const SCENE_VERSION: &str = "scene-3";
 pub const RENDERER_VERSION: &str = "web-4";

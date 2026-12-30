@@ -30,7 +30,12 @@ impl Node {
         });
         let looks = self.extra_fills.is_empty() && self.effects.is_empty() && self.mask.is_none();
         let place = self.is_mask.is_none() && !self.is_placed() && self.blend_mode.is_normal();
-        fill && vector && looks && place && self.adjust.is_none() && self.text_stroke.is_none()
+        fill && vector
+            && looks
+            && place
+            && self.adjust.is_none()
+            && self.text_stroke.is_none()
+            && self.text_path.is_none()
     }
 }
 

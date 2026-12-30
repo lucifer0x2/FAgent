@@ -111,6 +111,17 @@ pub struct Font {
     pub content_hash: Option<String>,
     pub license: Option<String>,
     pub status: String,
+    /// Of a variable face; empty for a static one. Absent when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<Vec<FontAxis>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FontAxis {
+    pub tag: String,
+    pub min: f32,
+    pub default: f32,
+    pub max: f32,
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

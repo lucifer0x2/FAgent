@@ -525,6 +525,34 @@ fn same_in_bands(nodes: Vec<Value>) -> u8 {
     largest
 }
 
+/// A text with its box at `y` and a line of this `style` that is `offset` from its baseline.
+fn lined(style: &str, y: f32, offset: f64, shadows: Value) -> Value {
+    let line = json!({"text":"jagged","x":0,"y":30,"width":100,"gaps":[[12,40]]});
+    let d = json!({"line":"underline","style":style,"offset":offset,"thickness":7,
+        "color":"#e11d48cc"});
+    let look = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456",
+        "fontVariations":{"wdth":75},"lines":[line],"decoration":d,"textShadow":shadows});
+    node(style, Some("back"), "text", [6.0, y, 110.0, 40.0], look)
+}
+
+/// Further away than the room that every text has around it.
+#[test]
+fn far_underlines_go_on_across_the_seams_of_bands() {
+    same_in_bands(vec![
+        lined("double", 3.0, 86.3, json!([])),
+        lined("dotted", 69.0, 86.3, json!([])),
+        lined("dashed", 135.0, 86.3, json!([])),
+        lined("wavy", 201.0, -60.7, json!([])),
+    ]);
+}
+
+/// So does what such a line casts, which a band has to hold whole.
+#[test]
+fn the_shadow_of_a_far_underline_lies_whole_in_a_band() {
+    let soft = json!([{"x":0,"y":4,"blur":12,"color":"#13182a"}]);
+    same_in_bands(vec![lined("wavy", 3.0, 150.0, soft)]);
+}
+
 /// Icons whose shadows reach further than their boxes, with painted strokes, and boxes with dashes.
 #[test]
 fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
@@ -549,6 +577,18 @@ fn shadows_of_vectors_and_dashes_go_on_across_the_seams_of_bands() {
             icon,
         ),
     ]);
+}
+
+/// Far beyond its box, as its shadow is.
+#[test]
+fn a_text_on_a_path_goes_on_across_the_seams_of_bands() {
+    let shadow = json!([{"x":2,"y":9,"blur":14,"color":"#13182acc"}]);
+    let words = json!([{"text":"Down and down and on","x":0,"y":30,"width":330}]);
+    let path = json!({"path":"M10 0C120 60-40 160 90 280","offset":0,"bounds":{"x":10,"y":0,"width":80,"height":280}});
+    let text = json!({"fontId":"noto","fontSize":32,"lineHeight":40,"radius":0,"fill":"#123456","lines":words,
+        "textShadow":shadow,"textPath":path});
+    let bounds = [6.0, 10.5, 60.0, 60.0];
+    same_in_bands(vec![node("text", Some("back"), "text", bounds, text)]);
 }
 
 /// A band grows to hold every blurred shadow reaching its rows, and falls back to the blur

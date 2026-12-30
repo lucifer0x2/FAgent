@@ -5,6 +5,8 @@ mod decode;
 mod error;
 mod font;
 mod font_set;
+#[cfg(feature = "gaps")]
+mod gaps;
 mod itemize;
 mod measure;
 mod measurer;
@@ -16,8 +18,8 @@ mod transform;
 mod wrap;
 
 pub use error::TextError;
-pub use fagent_layout::{Bounds, MeasureRequest, Measurement, TextLine};
-pub use font::{Face, Font};
+pub use fagent_layout::{Bounds, InkBand, MeasureRequest, Measurement, Tags, TextLine};
+pub use font::{axes, Face, Font};
 pub use font_set::FontSet;
 pub use measurer::FontSetMeasurer;
 pub use metrics::{FontMetrics, LineExtents};

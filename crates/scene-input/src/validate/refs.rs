@@ -14,10 +14,10 @@ impl Resolver<'_> {
                 let token = (self.lookup.token(t))
                     .ok_or_else(|| missing::token(self.lookup, t, Some(expected)))?;
                 if token.token_type != expected {
-                    return Err(StorageError::validation(
-                        "tokenId",
-                        "Token type does not match this property",
-                    ));
+                    let message = format!(
+                        "Token type does not match this property, which takes a {expected} token"
+                    );
+                    return Err(StorageError::validation("tokenId", &message));
                 }
                 return super::tokens::token_value(self.lookup, &token.id, self.theme);
             }
@@ -93,6 +93,9 @@ impl Resolver<'_> {
                 if v.is_object() {
                     *v = self.resolve_value(v, expected)?;
                 }
+            }
+            if super::text_look::KEYS.contains(&k.as_str()) {
+                self.resolve_text_look(k, v)?;
             }
             if k == "responsive" {
                 self.resolve_responsive(v)?;

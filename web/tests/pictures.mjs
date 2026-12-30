@@ -53,9 +53,9 @@ function apart(a, b, { x, y, width, height }) {
  * One that draws out of its box has the `area` to look at. `codes` are the diagnostics of the SVG file;
  * `allowed(name, id)` is how much of a node may be `off`, its `mean` and, if it says so, its `largest`
  * difference. `inspect(page, scene)` looks at the preview.
- * `image` is a PNG, `photo` when left out.
+ * `fonts` are imported first, as items of `import_assets`. `image` is a PNG, `photo` when left out.
  */
-export async function comparePictures({ name, design, codes, allowed, inspect, image = photo() }) {
+export async function comparePictures({ name, design, codes, allowed, inspect, fonts = [], image = photo() }) {
   const root = await mkdtemp(join(tmpdir(), `fagent-${name}-`));
   const server = await startServer(root);
   let browser;
@@ -71,6 +71,8 @@ export async function comparePictures({ name, design, codes, allowed, inspect, i
       projectId, expectedRevision: 0, idempotencyKey: "photo", mediaType: "image/png",
       base64: image.toString("base64"),
     });
+    for (const [i, item] of fonts.entries())
+      await call("import_asset", { projectId, expectedRevision: 1 + i, idempotencyKey: `font-${i}`, ...item });
     const { nodes, size: [width, height] } = design(asset.id);
     const create = (id, kind, parentId, props) => ({ op: "create_node", id, kind, parentId, props });
     const operations = [
@@ -78,7 +80,7 @@ export async function comparePictures({ name, design, codes, allowed, inspect, i
       create(FRAME, "frame", "page", { width, height, fill: "#ffffff", layout: { mode: "free" } }),
       ...nodes.map(({ id, kind, parent = FRAME, props }) => create(id, kind, parent, props)),
     ];
-    let revision = 1;
+    let revision = 1 + fonts.length;
     // A batch has at most 500.
     for (let from = 0; from < operations.length; from += 500)
       ({ committedRevision: revision } = await call("apply_batch", {

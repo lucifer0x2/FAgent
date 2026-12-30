@@ -16,6 +16,14 @@ const CANVAS: &[(&str, &str)] = &[
     // It draws them like any other.
     ("shadow/blendMode", "shadow"),
     ("shadow/showBehind", "shadow"),
+    ("fontFeatures", "fontFeatures"),
+    ("fontVariations", "fontVariations"),
+    // It draws a solid line in the color of the text, without gaps.
+    ("decoration/style", "textDecoration"),
+    ("decoration/color", "textDecoration"),
+    ("lines/gaps", "textDecoration"),
+    // It draws the line straight.
+    ("textPath", "textPath"),
     ("blendMode", "blendMode"),
     // One of a paint is in `extraFills`.
     ("adjust", "adjust"),
@@ -109,6 +117,39 @@ mod tests {
         let expected =
             json!({"code":"CANVAS_NOT_DRAWN","property":"effects","count":1,"nodeIds":["e"]});
         assert_eq!(scene["diagnostics"], json!([expected]));
+    }
+
+    #[test]
+    fn how_a_text_is_set_is_named() {
+        let text = |id: &str, look: Value| {
+            let mut n = json!({"id":id,"kind":"text","fill":"#fff","lines":[{"text":"a"}],
+                "decoration":{"line":"underline","offset":1,"thickness":1}});
+            let look = look.as_object().unwrap().clone();
+            n.as_object_mut().unwrap().extend(look);
+            n
+        };
+        let mut scene = json!({"diagnostics":[],"nodes":[
+            text("plain", json!({})),
+            text("a", json!({"fontFeatures":{"tnum":1},"fontVariations":{"wdth":85}})),
+            text("b", json!({"decoration":{"line":"underline","style":"wavy","color":"#f00"}})),
+            text("c", json!({"lines":[{"text":"a"},{"text":"g","gaps":[[0,4]]}]})),
+            text("d", json!({"textPath":{"path":"M0 9h9"}})),
+        ]});
+        report_canvas(&mut scene);
+        let found = scene["diagnostics"].as_array().unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|d| (&d["property"], &d["nodeIds"]))
+            .collect();
+        assert_eq!(
+            json!(found),
+            json!([
+                ["fontFeatures", ["a"]],
+                ["fontVariations", ["a"]],
+                ["textDecoration", ["b", "c"]],
+                ["textPath", ["d"]]
+            ])
+        );
     }
 
     #[test]

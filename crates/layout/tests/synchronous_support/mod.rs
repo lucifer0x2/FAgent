@@ -28,6 +28,7 @@ pub fn oracle(request: &MeasureRequest) -> Measurement {
                 width: chunk.len() as f32 * advance,
                 height: 14.0,
             }),
+            gaps: Box::default(),
         })
         .collect();
     Measurement {
@@ -37,6 +38,7 @@ pub fn oracle(request: &MeasureRequest) -> Measurement {
         ascent: 12.0,
         missing: vec![0x2318],
         coverage_unavailable: true,
+        ..Measurement::default()
     }
 }
 

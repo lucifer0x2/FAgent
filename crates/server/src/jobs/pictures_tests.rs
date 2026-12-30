@@ -16,6 +16,7 @@ fn jobs(ids: &[&str]) -> Jobs {
         files: Vec::new(),
         overflow: Vec::new(),
         warnings: None,
+        typed: serde_json::Value::Null,
         pictures: Pictures::default(),
     });
     Jobs {

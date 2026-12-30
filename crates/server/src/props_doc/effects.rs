@@ -47,13 +47,8 @@ SVG files draw a `conic` in 64 steps (`SVG_PAINT_APPROXIMATED`).\n\n\
 ## Shadow layers\n\n\
 `x`, `y` -10000..10000 and `spread` -1000..1000 take number tokens, `blur` 0..1000 dimension \
 tokens, `color` a hex, color token or solid fill style. `showBehind: true`: also seen \
-through a translucent box without backdrop effect. On text and vectors 0..4 layers of the glyphs or paths, no `spread` or `inset`; \
-CSS `text-shadow` or `drop-shadow(x y b)`, b half of `blur`.\n\n\
-## Text\n\n\
-`fill` is one paint over the box. `stroke` is one outline: one `width`, `color` or paint, no \
-`dash`; `align` `outside` (default) is under the glyphs, `center` and `inside` over them. In CSS \
-`background-clip: text` and `color: transparent`; `-webkit-text-stroke` of twice the `width` with \
-`paint-order: stroke` (`center`: once, without); with both, outline a copy below.\n\n\
+through a translucent box without backdrop effect. On text: type.md. On a vector 0..4, of its paths, no `spread` or \
+`inset`; CSS `drop-shadow(x y b)`, b half of `blur`.\n\n\
 ## Effects\n\n";
 
 /// What a group is: `paint-vello/src/blend.rs`.
@@ -91,7 +86,5 @@ mod tests {
         for code in ["CANVAS_NOT_DRAWN", "SVG_PAINT_APPROXIMATED"] {
             assert!(text.contains(code), "{code}");
         }
-        assert!(text.contains(&format!("0..{} layers", fagent_layout::MAX_TEXT_SHADOWS)));
-        assert!(text.contains("`outside` (default)"));
     }
 }

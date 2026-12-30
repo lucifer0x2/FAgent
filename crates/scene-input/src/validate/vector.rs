@@ -189,12 +189,12 @@ pub(super) fn stroke_colors(props: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn view_box(value: &Value) -> Result<()> {
+pub(super) fn view_box(value: &Value, field: &str) -> Result<()> {
     let values = value.as_array().filter(|values| values.len() <= 4);
     let values = values.and_then(|v| v.iter().map(Value::as_f64).collect::<Option<Vec<_>>>());
     match values.and_then(|values| ViewBox::new(&values)) {
         Some(_) => Ok(()),
-        None => Err(invalid("props.viewBox", ViewBox::RULE)),
+        None => Err(invalid(field, ViewBox::RULE)),
     }
 }
 
@@ -275,7 +275,7 @@ fn entry(value: &Value, index: usize) -> Result<&str> {
 }
 
 /// The start of `text`, which may be a whole path in the wrong place.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     match text.char_indices().nth(QUOTED) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),

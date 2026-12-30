@@ -28,23 +28,59 @@ pub(crate) fn not_drawn(scene: &Value, root: &str) -> Option<String> {
 const THIS_PNG: &str = "this PNG: this server draws with Chromium. Start it with \
      RENDER_BACKEND=vello, or export SVG";
 
+/// Those of `ids` that are `shown`, as `node=<first> <all> without <what>`.
+fn without<'a>(
+    shown: &HashSet<&str>,
+    ids: impl IntoIterator<Item = &'a Value>,
+    what: &str,
+) -> Option<String> {
+    let ids = ids.into_iter().filter_map(Value::as_str);
+    let mut ids = ids.filter(|id| shown.contains(id));
+    let first = ids.next()?;
+    let nodes = match 1 + ids.count() {
+        1 => "1 node is without its".to_owned(),
+        count => format!("{count} nodes are without their"),
+    };
+    Some(format!("node={first} {nodes} {what}"))
+}
+
 /// Each property of boxes that the picture of `root` lacks where it would be seen, with a line that
 /// says so. A vector is missing whole, which [`not_drawn`] says. The scene has the same as objects
 /// ([`fagent_scene_input::scene_diagnostics::report_canvas`]).
 pub(crate) fn properties_not_drawn(scene: &Value, root: &str) -> Vec<(&'static str, String)> {
     let shown = shown(scene, root);
     let left_out = left_out_by_canvas(scene).filter_map(|(property, ids)| {
-        let ids = ids.into_iter().filter_map(Value::as_str);
-        let mut ids = ids.filter(|id| shown.contains(id));
-        let first = ids.next()?;
-        let nodes = match 1 + ids.count() {
-            1 => "1 node is without its".to_owned(),
-            count => format!("{count} nodes are without their"),
-        };
-        let line = format!("{CANVAS_NOT_DRAWN} node={first} {nodes} {property} in {THIS_PNG}");
+        let nodes = without(&shown, ids, property)?;
+        let line = format!("{CANVAS_NOT_DRAWN} {nodes} in {THIS_PNG}");
         Some((property, line))
     });
     left_out.collect()
+}
+
+/// The texts of a layout input that ask for more than Chromium measures. A scene of its server does
+/// not have it either, and names only the first of them.
+pub(crate) fn typed_texts(input: &Value) -> Vec<&Value> {
+    let is_typed = |props: &Value| {
+        let tags = |key: &str| props[key].as_object().is_some_and(|tags| !tags.is_empty());
+        let skips = props["textDecoration"]["skipInk"] == true;
+        tags("fontFeatures") || tags("fontVariations") || skips
+    };
+    let nodes = input["nodes"].as_array().into_iter().flatten();
+    let texts = nodes.filter(|n| n["kind"] == "text" && is_typed(&n["props"]));
+    texts.map(|n| &n["id"]).collect()
+}
+
+pub(crate) const NOT_MEASURED: &str = "TEXT_FEATURES_UNAVAILABLE";
+
+/// The one line for all of these `texts` that a picture of `root` shows.
+pub(crate) fn not_measured(scene: &Value, root: &str, texts: &Value) -> Option<String> {
+    let texts = texts.as_array().into_iter().flatten();
+    let settings = "fontFeatures, fontVariations or skipInk";
+    let nodes = without(&shown(scene, root), texts, settings)?;
+    Some(format!(
+        "{NOT_MEASURED} {nodes} in this picture: this server measures text with Chromium. Start it \
+         with RENDER_BACKEND=vello"
+    ))
 }
 
 /// Adds [`not_drawn`] to the diagnostics of `scene`, for the picture of `exported` or else of the

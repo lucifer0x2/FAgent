@@ -1,13 +1,14 @@
 //! SVG text adapter: use cached line origins, tracking and decoration geometry.
 use super::markup::{apart, attr, color, num, opaque, paint};
-use super::{invalid, paint::over_stroke, Bounds, Node, Writer};
+use super::{decoration, invalid, outline, paint::over_stroke, Bounds, Node, Writer};
 use crate::error::Result;
-use fagent_layout::{Paint, TextStroke};
+use fagent_layout::{Paint, Tags, TextStroke};
+use fagent_vector::scan;
 use serde::Deserialize;
 use std::fmt::Write;
 
 // Scene text uses a 1/64px grid: six decimals preserve every cached origin.
-fn coordinate(value: f64) -> String {
+pub(super) fn coordinate(value: f64) -> String {
     let fixed = format!("{value:.6}");
     let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
     if trimmed == "-0" {
@@ -26,7 +27,7 @@ pub(super) fn self_overlaps(node: &Node) -> bool {
     if node.kind != "text" || node.lines.is_empty() {
         return false;
     }
-    if node.decoration.is_some() || node.text_stroke.is_some() {
+    if node.decoration.is_some() || node.text_stroke.is_some() || node.text_path.is_some() {
         return true;
     }
     if node.lines.len() == 1 {
@@ -54,6 +55,24 @@ fn area(node: &Node) -> Bounds {
     let more = size + 4.0 * width;
     let (mut x0, mut y0) = (node.bounds.x, node.bounds.y);
     let (mut x1, mut y1) = (x0 + node.bounds.width, y0 + node.bounds.height);
+    if let Some(area) = decoration::area(node) {
+        (x0, y0) = (x0.min(area.x0), y0.min(area.y0));
+        (x1, y1) = (x1.max(area.x1), y1.max(area.y1));
+    }
+    if let Some(path) = &node.text_path {
+        let [x, y, w, h] = [
+            path.bounds.x,
+            path.bounds.y,
+            path.bounds.width,
+            path.bounds.height,
+        ]
+        .map(f64::from);
+        // Half of the space after a letter is turned with it.
+        let more = more + size + node.letter_spacing.abs() / 2.0;
+        let (x, y) = (node.bounds.x + x, node.bounds.y + y);
+        (x0, y0) = (x0.min(x - more), y0.min(y - more));
+        (x1, y1) = (x1.max(x + w + more), y1.max(y + h + more));
+    }
     for line in &node.lines {
         let (x, y) = (node.bounds.x + line.x, node.bounds.y + line.y);
         (x0, y0) = (x0.min(x - more), y0.min(y - more - size));
@@ -68,7 +87,7 @@ fn area(node: &Node) -> Bounds {
 }
 
 /// Whether nothing shows through `fill`.
-fn hides(fill: &Paint) -> bool {
+pub(super) fn hides(fill: &Paint) -> bool {
     match fill {
         Paint::Solid(color) => opaque(color),
         Paint::Gradient(gradient) => gradient.stops().iter().all(|(_, color)| opaque(color)),
@@ -81,12 +100,22 @@ impl Writer<'_> {
         if node.lines.is_empty() {
             return Ok(());
         }
+        let way = self.way(out, node);
+        if way.is_none() && node.text_path.is_some() {
+            // Nothing of its path can be seen.
+            return Ok(());
+        }
         self.has_text = true;
         let fill = Paint::deserialize(&node.fill).map_err(invalid)?;
         let (bounds, area) = (node.bounds, area(node));
-        let own = self.fill(out, &fill, bounds, area, None)?;
-        let own = color(own.as_deref().unwrap_or("transparent"), opacity);
-        let font = self.font(node);
+        let paint = self.fill(out, &fill, bounds, area, None)?;
+        let paint = paint.as_deref().unwrap_or("transparent");
+        let own = color(paint, opacity);
+        let face = Face {
+            node,
+            font: self.font(node),
+            way,
+        };
         let stroke = match &node.text_stroke {
             Some(stroke) => {
                 let over = over_stroke(&stroke.paint, bounds, stroke.reach());
@@ -95,25 +124,52 @@ impl Writer<'_> {
             }
             None => None,
         };
+        // As in CSS, an underline is behind the glyphs where that shows.
+        let decoration = node.decoration.as_ref();
+        let under = decoration.is_some_and(|d| d.color.is_some() && d.line == "underline");
+        if under {
+            decoration::write(out, node, paint, opacity);
+        }
         match stroke {
             Some((line, stroke)) => {
-                self.outlined(out, node, &font, &own, (&line, stroke), hides(&fill));
+                self.outlined(out, &face, &own, (&line, stroke), hides(&fill));
             }
-            None => glyphs(out, node, &font, &own),
+            None => face.glyphs(out, &own),
         }
-        if let Some(d) = &node.decoration {
-            for line in &node.lines {
-                let _ = write!(
-                    out,
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{own}/>",
-                    coordinate(bounds.x + line.x),
-                    coordinate((bounds.y + line.y + d.offset).round()),
-                    coordinate(line.width),
-                    coordinate(d.thickness),
-                );
-            }
+        if !under {
+            decoration::write(out, node, paint, opacity);
         }
         Ok(())
+    }
+
+    /// Writes the path that the text of `node` runs along, and returns the tag that puts it there.
+    fn way(&mut self, out: &mut String, node: &Node) -> Option<String> {
+        let path = node.text_path.as_ref()?;
+        let Bounds {
+            x,
+            y,
+            width,
+            height,
+        } = node.bounds;
+        let bounds = [x, y, width, height].map(|v| v as f32);
+        let bounds = fagent_layout::Bounds {
+            x: bounds[0],
+            y: bounds[1],
+            width: bounds[2],
+            height: bounds[3],
+        };
+        let place = path.place(&bounds)?;
+        let outline = place * scan(&path.path).ok()?.outline;
+        let d = outline::data(&outline, width.max(height).max(1.0));
+        let mut own = String::new();
+        let id = self.define(&mut own, "path", "path", &format!(" d=\"{d}\">"));
+        if !own.is_empty() {
+            let _ = write!(out, "<defs>{own}</defs>");
+        }
+        let offset = coordinate(path.offset.into());
+        Some(format!(
+            "<textPath href=\"#{id}\" startOffset=\"{offset}\">"
+        ))
     }
 
     fn font(&self, node: &Node) -> String {
@@ -139,9 +195,11 @@ impl Writer<'_> {
         }
         let _ = write!(
             style,
-            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal\"",
+            " font-size=\"{}\" letter-spacing=\"{}\" style=\"white-space:pre;font-kerning:normal{}{}\"",
             num(node.font_size),
             num(node.letter_spacing),
+            settings("font-feature-settings", &node.font_features),
+            settings("font-variation-settings", &node.font_variations),
         );
         style
     }
@@ -151,16 +209,16 @@ impl Writer<'_> {
     fn outlined(
         &mut self,
         out: &mut String,
-        node: &Node,
-        font: &str,
+        face: &Face<'_>,
         own: &str,
         (line, stroke): (&str, &TextStroke),
         hides: bool,
     ) {
+        let node = face.node;
         // Its alpha counts once where the lines of glyphs overlap.
         let (line, alpha) = apart(line);
         let Some(line) = paint("stroke", &line, 1.0).filter(|_| alpha > 0.0) else {
-            return glyphs(out, node, font, own);
+            return face.glyphs(out, own);
         };
         let width = match stroke.align.as_str() {
             "center" => 1.0,
@@ -171,22 +229,22 @@ impl Writer<'_> {
             if alpha < 1.0 {
                 let _ = write!(out, "<g opacity=\"{}\">", num(alpha));
             }
-            glyphs(out, node, font, &format!(" fill=\"none\"{line}"));
+            face.glyphs(out, &format!(" fill=\"none\"{line}"));
             if alpha < 1.0 {
                 out.push_str("</g>");
             }
         };
         let one = node.lines.len() == 1 && alpha >= 1.0;
         match stroke.align.as_str() {
-            "center" if one => glyphs(out, node, font, &format!("{own}{line}")),
+            "center" if one => face.glyphs(out, &format!("{own}{line}")),
             "center" => {
-                glyphs(out, node, font, own);
+                face.glyphs(out, own);
                 lines(out);
             }
             "inside" => {
-                glyphs(out, node, font, own);
+                face.glyphs(out, own);
                 let mut shape = String::from(">");
-                glyphs(&mut shape, node, font, "");
+                face.glyphs(&mut shape, "");
                 let id = self.define(out, "clip", "clipPath", &shape);
                 let _ = write!(out, "<g clip-path=\"url(#{id})\">");
                 lines(out);
@@ -194,11 +252,11 @@ impl Writer<'_> {
             }
             _ if hides && one => {
                 let under = " paint-order=\"stroke\"";
-                glyphs(out, node, font, &format!("{own}{line}{under}"));
+                face.glyphs(out, &format!("{own}{line}{under}"));
             }
             _ if hides => {
                 lines(out);
-                glyphs(out, node, font, own);
+                face.glyphs(out, own);
             }
             _ => {
                 // What is seen through the glyphs is not the line under them, and the two parts of
@@ -210,7 +268,7 @@ impl Writer<'_> {
                 let mut around = format!(
                     " maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>"
                 );
-                glyphs(&mut around, node, font, " fill=\"#000\"");
+                face.glyphs(&mut around, " fill=\"#000\"");
                 let id = self.define(out, "mask", "mask", &around);
                 let _ = write!(
                     out,
@@ -218,22 +276,54 @@ impl Writer<'_> {
                 );
                 lines(out);
                 out.push_str("</g><g style=\"mix-blend-mode:plus-lighter\">");
-                glyphs(out, node, font, own);
+                face.glyphs(out, own);
                 out.push_str("</g></g>");
             }
         }
     }
 }
 
-/// One `<text>` per line, with the attributes of its `font` and of its `look`.
-fn glyphs(out: &mut String, node: &Node, font: &str, look: &str) {
-    for line in &node.lines {
-        let _ = write!(
-            out,
-            "<text x=\"{}\" y=\"{}\"{font}{look} xml:space=\"preserve\">{}</text>",
-            coordinate(node.bounds.x + line.x),
-            coordinate(node.bounds.y + line.y),
-            attr(&line.text)
-        );
+/// A CSS property of a list of tags with a number each; nothing without any.
+fn settings<T: std::fmt::Display>(property: &str, tags: &Tags<T>) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let one = |(tag, value): (&String, &T)| {
+        let tag = tag.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{tag}' {value}")
+    };
+    let all: Vec<String> = tags.iter().map(one).collect();
+    attr(&format!(";{property}:{}", all.join(",")))
+}
+
+/// The lines of a text, to be drawn in one look after the other.
+struct Face<'a> {
+    node: &'a Node,
+    /// The attributes of its font.
+    font: String,
+    /// The beginning of a `<textPath>`, for a text that runs along a path.
+    way: Option<String>,
+}
+
+impl Face<'_> {
+    /// One `<text>` per line, with the attributes of its `look`.
+    fn glyphs(&self, out: &mut String, look: &str) {
+        let Self { node, font, way } = self;
+        for line in &node.lines {
+            let text = attr(&line.text);
+            if let Some(way) = way {
+                let _ = write!(
+                    out,
+                    "<text{font}{look} xml:space=\"preserve\">{way}{text}</textPath></text>"
+                );
+                continue;
+            }
+            let _ = write!(
+                out,
+                "<text x=\"{}\" y=\"{}\"{font}{look} xml:space=\"preserve\">{text}</text>",
+                coordinate(node.bounds.x + line.x),
+                coordinate(node.bounds.y + line.y),
+            );
+        }
     }
 }

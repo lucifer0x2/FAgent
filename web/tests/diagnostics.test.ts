@@ -48,7 +48,7 @@ test("a page that draws the scene itself drops the server's note about its PNG o
 
 test("nor does it repeat what the server's PNG lacks of nodes", () => {
   const values = [
-    { code: "CANVAS_NOT_DRAWN", property: "fill", count: 2, nodeIds: ["a", "b"] },
+    { code: "CANVAS_NOT_DRAWN", property: "cornerSmoothing", count: 2, nodeIds: ["a", "b"] },
     "VECTOR_NOT_DRAWN node=search 12 vector nodes are missing from this PNG",
     "MISSING_GLYPH node=title",
   ];
