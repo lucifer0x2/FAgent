@@ -316,6 +316,42 @@ fn every_folder_that_was_added_can_be_taken_off() {
     }
 }
 
+/// Codex can take seconds, and everything else on the card goes on meanwhile.
+#[test]
+fn a_change_that_ends_late_does_not_bring_back_the_list_of_when_it_began() {
+    let mut app = App::with_agents();
+    app.core.status.listener = Some("http://127.0.0.1:4100".into());
+    let work = app.dir.path().join("work");
+    let place = Place {
+        agent: Agent::Claude,
+        folder: Some(work.clone()),
+    };
+    let late = |app: &mut App, press: Press, meanwhile: &dyn Fn(&mut App)| {
+        app.press(press);
+        let Ok(Command::Agents(change)) = app.commands.try_recv() else {
+            panic!("the change is sent");
+        };
+        meanwhile(app);
+        app.work();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let answer = runtime.block_on(change.run());
+        app.core.receive(Message::Agents(answer), None);
+        app.work();
+        let seen = app.core.agents().seen().unwrap();
+        let is_done = matches!(app.step(), Some(Step::Done(_)));
+        assert!(is_done && !app.core.agents().is_looking());
+        let codex = seen.rows.last().unwrap().entry.clone().unwrap();
+        (seen.rows.len(), codex.is_some())
+    };
+    let add = |app: &mut App| {
+        let pick = Pick::AgentFolder(Agent::Claude);
+        app.core.picked(pick, Some(work.clone()));
+    };
+    assert_eq!(late(&mut app, Press::Install(CODEX), &add), (3, true));
+    let forget = |app: &mut App| app.press(Press::Forget(place.clone()));
+    assert_eq!(late(&mut app, Press::Remove(CODEX), &forget), (2, false));
+}
+
 #[test]
 fn without_a_machine_the_card_looks_at_nothing() {
     let mut app = App::new(&[]);

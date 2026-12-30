@@ -224,9 +224,12 @@ impl Agents {
         (!is_listed).then(|| folder.to_owned())
     }
 
-    /// Takes an answer in. Returns what to say of a change where the page is not there to.
-    pub(crate) fn receive(&mut self, answer: Answer) -> Option<String> {
-        self.seen = Some(answer.seen);
+    /// Takes an answer in. Returns what to say of a change where the page is not there to. With
+    /// other `choices` than it was asked with, its list is out of date: a new look has to follow.
+    pub(crate) fn receive(&mut self, answer: Answer, choices: &Choices) -> Option<String> {
+        if self.seen.is_none() || answer.choices == *choices {
+            self.seen = Some(answer.seen);
+        }
         let Some((place, outcome)) = answer.change else {
             self.is_looking = false;
             return None;

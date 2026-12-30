@@ -38,7 +38,12 @@ fn found(claude: Found, codex: Found) -> Seen {
 }
 
 fn answer(seen: Seen, change: Option<(Place, Outcome)>) -> Answer {
-    Answer { seen, change }
+    let choices = Default::default();
+    Answer {
+        choices,
+        seen,
+        change,
+    }
 }
 
 impl Window {
@@ -56,7 +61,9 @@ impl Window {
             Limits::default(),
         );
         window.agents = Agents::new(machine);
-        window.agents.receive(answer(seen, None));
+        window
+            .agents
+            .receive(answer(seen, None), &Default::default());
         window.settle();
         window
     }
@@ -160,7 +167,9 @@ fn a_folder_that_is_only_a_guess_is_called_one() {
         is_sure: false,
         ..found(Ok(None), entry(HERE))
     };
-    window.agents.receive(answer(seen, None));
+    window
+        .agents
+        .receive(answer(seen, None), &Default::default());
     window.settle();
     assert!(window.says(doubt));
     window.click("Install: Claude Code");
@@ -223,9 +232,10 @@ fn the_second_press_of_a_double_click_is_no_press_on_what_took_the_place() {
     assert_eq!(window.presses().len(), 1);
     // The answer is there at once, and "Remove" stands where "Install" was.
     let done = Some((codex.clone(), Outcome::Installed));
-    window
-        .agents
-        .receive(answer(found(Ok(None), entry(HERE)), done));
+    window.agents.receive(
+        answer(found(Ok(None), entry(HERE)), done),
+        &Default::default(),
+    );
     window.pass(Vec::new());
     window.pass(Vec::new());
     assert!(window.at("Remove: Codex").distance(at) < 30.0);
@@ -239,9 +249,10 @@ fn the_second_press_of_a_double_click_is_no_press_on_what_took_the_place() {
     window.click("Update: Codex");
     window.presses();
     let asks = Some((codex.clone(), Outcome::Asks(vec!["headers".into()])));
-    window
-        .agents
-        .receive(answer(found(Ok(None), entry(OTHER)), asks));
+    window.agents.receive(
+        answer(found(Ok(None), entry(OTHER)), asks),
+        &Default::default(),
+    );
     window.pass(Vec::new());
     window.pass(Vec::new());
     assert!(window.says("removes the entry’s other settings: headers."));
@@ -265,9 +276,10 @@ fn the_keyboard_keeps_its_place_and_a_held_key_does_one_thing() {
     window.press_quickly(Key::Enter);
     assert!(window.presses().is_empty(), "it is being done");
     let done = Some((codex.clone(), Outcome::Installed));
-    window
-        .agents
-        .receive(answer(found(Ok(None), entry(HERE)), done));
+    window.agents.receive(
+        answer(found(Ok(None), entry(HERE)), done),
+        &Default::default(),
+    );
     window.pass(Vec::new());
     window.press_quickly(Key::Enter);
     assert!(

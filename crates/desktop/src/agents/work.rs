@@ -39,6 +39,8 @@ pub struct Task {
 
 #[derive(Debug)]
 pub struct Answer {
+    /// What the user had chosen when it was asked; `seen` has these folders.
+    pub choices: Choices,
     pub seen: Seen,
     /// What became of a change.
     pub change: Option<(Place, Outcome)>,
@@ -73,6 +75,7 @@ impl Task {
         Answer {
             seen: look(machine, choices).await,
             change,
+            choices: self.choices,
         }
     }
 }

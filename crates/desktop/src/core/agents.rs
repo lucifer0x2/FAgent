@@ -122,7 +122,13 @@ impl Core {
     }
 
     pub(super) fn agents_answered(&mut self, answer: Answer) {
-        let said = self.agents.receive(answer);
+        let choices = &self.settings.agents;
+        let is_old = answer.choices != *choices;
+        let said = self.agents.receive(answer, choices);
+        if is_old {
+            let task = self.agents.look(choices, false);
+            self.send(task);
+        }
         if let Some(said) = said.filter(|_| self.ui.settings.is_none()) {
             self.ui.notices.push(said.into());
         }
