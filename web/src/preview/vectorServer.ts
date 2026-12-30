@@ -90,6 +90,11 @@ export function serverMarkup(
     const [x2, y2] = [paint.to[0] * width, paint.to[1] * height];
     return gradient("linearGradient", "", { x1, y1, x2, y2 }, paint.stops);
   }
+  if (paint.type === "radial" || paint.type === "diamond") {
+    const { rx, ry } = ringRadii(paint, box);
+    // Without a length there is its last stop, which SVG only has for lines.
+    if (!rx || !ry) return gradient("linearGradient", "", { x1: 0, y1: 0, x2: 0, y2: 0 }, paint.stops);
+  }
   if (paint.type === "radial" && "angle" in paint && paint.angle) {
     const { cx, cy, rx, ry } = ringRadii(paint, box);
     const place = ` translate(${cx} ${cy}) rotate(${paint.angle}) scale(${rx} ${ry})`;

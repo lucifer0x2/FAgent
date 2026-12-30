@@ -344,7 +344,8 @@ vector's `path` take solids.
   `chromium` server leaves out what is in `extraFills`; its file says `CANVAS_NOT_DRAWN node=…`.
 - A painted stroke is one for all sides, placed in the node's box also where the stroke lies outside of
   it. An `image` but for tiles and a `mesh` are stretched over all of a stroke instead: over the box as far as the stroke
-  goes out of it, on a vector half the `width` of its `stroke`, on a text by its `align`. Its scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
+  goes out of it, on a vector half the `width` of its `stroke`, on a text by its `align`. A gradient without a length, such as a
+  vertical one on a box without a height, is its last stop. The scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
 
 ### Blend modes and `showBehind`
 

@@ -165,6 +165,11 @@ impl<'a> Parsed<'a> {
     pub fn brushes(&self, b: Rect, alpha: f32, images: &Images) -> Brushes {
         match self.paint {
             Paint::Solid(_) => Brushes::solid(self.solid, alpha),
+            Paint::Gradient(g) if !g.has_length([b.width(), b.height()]) => {
+                let known = self.stops.iter().all(Option::is_some);
+                let last = self.stops.last().filter(|_| known);
+                Brushes::solid(last.copied().flatten(), alpha)
+            }
             Paint::Gradient(g @ Gradient::Diamond { .. }) => {
                 diamond::brushes(g, self.stops, b, alpha)
             }

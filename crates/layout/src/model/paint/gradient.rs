@@ -156,6 +156,15 @@ impl Gradient {
         }
     }
 
+    /// Whether there is any way from its first to its last stop in a box of that size: a vertical one in a box
+    /// without a height has none. Then it is its last stop everywhere, as in CSS and SVG.
+    pub fn has_length(&self, size: [f64; 2]) -> bool {
+        match self.run(size) {
+            Some(Run::Line { from, to }) => (to[0] - from[0]).hypot(to[1] - from[1]) > 1e-6,
+            run => run.is_some(),
+        }
+    }
+
     /// Whether the painters that only know scene-3's first two gradients draw it as it is.
     pub(super) fn is_plain(&self) -> bool {
         match self {

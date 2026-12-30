@@ -52,24 +52,26 @@ impl Writer<'_> {
             Paint::Gradient(gradient) => gradient,
         };
         let stops = gradient.stops();
-        Ok(gradient
-            .run([b.width, b.height])
-            .map(|run| match (gradient, run) {
-                (Gradient::Diamond { .. }, _) => {
-                    let content = self.diamond(b, area, run, stops);
-                    self.pattern(out, area, units, &content)
-                }
-                (_, Run::Turn { center, angle }) => {
-                    let center = [b.x + center[0], b.y + center[1]];
-                    let content = conic(area, center, angle, stops);
-                    self.pattern(out, area, units, &content)
-                }
-                _ => {
-                    let stops: Vec<_> = stops.iter().map(as_f64).collect();
-                    let (kind, place) = gradient_place(b, run, units);
-                    self.gradient(out, kind, &place, &stops)
-                }
-            }))
+        let Some(run) = gradient.run([b.width, b.height]) else {
+            // Without a length there is its last stop.
+            return Ok(stops.last().map(|(_, color)| color.clone()));
+        };
+        Ok(Some(match (gradient, run) {
+            (Gradient::Diamond { .. }, _) => {
+                let content = self.diamond(b, area, run, stops);
+                self.pattern(out, area, units, &content)
+            }
+            (_, Run::Turn { center, angle }) => {
+                let center = [b.x + center[0], b.y + center[1]];
+                let content = conic(area, center, angle, stops);
+                self.pattern(out, area, units, &content)
+            }
+            _ => {
+                let stops: Vec<_> = stops.iter().map(as_f64).collect();
+                let (kind, place) = gradient_place(b, run, units);
+                self.gradient(out, kind, &place, &stops)
+            }
+        }))
     }
 
     fn gradient(

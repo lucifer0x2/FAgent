@@ -39,6 +39,10 @@ const cells = {
   "tiles-of-text": ["text", { ...words, fill: tiles }],
   "tiles-of-stroke": ["rectangle", { ...edge, stroke: { color: tiles, width: 10 } }],
   "flat-stroke": ["rectangle", { height: 0, radius: 6, stroke: { color: sky, width: 12, align: "outside" } }],
+  "flat-stroke-down": ["rectangle", { height: 0, stroke: { color: { ...sky, angle: 180 }, width: 12, align: "center" } }],
+  "flat-stroke-handles": ["rectangle", { height: 0, stroke: { color: { type: "linear", from: [0.5, 0], to: [0.5, 1], stops: sky.stops }, width: 12, align: "center" } }],
+  "flat-stroke-rings": ["rectangle", { height: 0, stroke: { color: { type: "radial", stops: sky.stops }, width: 12, align: "center" } }],
+  "flat-stroke-diamond": ["rectangle", { height: 0, stroke: { color: { type: "diamond", stops: sky.stops }, width: 12, align: "center" } }],
   "flat-stroke-dashed": ["rectangle", { height: 0, stroke: { color: wheel, width: 8, align: "center", dash: [10, 5] } }],
 };
 

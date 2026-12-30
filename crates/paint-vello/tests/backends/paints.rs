@@ -252,6 +252,39 @@ fn an_image_fill_is_an_image_node() {
     assert_eq!(shown.at(30, 30), [255, 0, 0, 255], "cover without a fit");
 }
 
+/// As in CSS, where a gradient has no length there is its last stop: a line has a stroke and no height.
+#[test]
+fn a_gradient_without_a_length_is_its_last_stop() {
+    let blue = [0, 0, 255, 255];
+    for (paint, even) in [
+        (json!({"type":"linear","stops":stops()}), true),
+        (json!({"type":"linear","angle":0,"stops":stops()}), true),
+        (
+            json!({"type":"linear","from":[0.5,0],"to":[0.5,1],"stops":stops()}),
+            true,
+        ),
+        (json!({"type":"radial","stops":stops()}), true),
+        (json!({"type":"diamond","stops":stops()}), true),
+        (json!({"type":"linear","angle":90,"stops":stops()}), false),
+        (json!({"type":"radial","radius":40,"stops":stops()}), false),
+    ] {
+        let stroke = json!({"align":"center","width":[8,8,8,8],"color":["#888","#888","#888","#888"],
+            "paint":paint});
+        let look = json!({"fill":"transparent","stroke":stroke});
+        let line = drawn(vec![node(
+            "a",
+            None,
+            "rectangle",
+            [40.0, 60.0, 120.0, 0.0],
+            look,
+        )]);
+        let shown = both("flat", &line, SIZE, PARITY);
+        let seen = (40..160).map(|x| shown.at(x, 60));
+        assert_eq!(seen.clone().all(|p| near(p, blue, 1)), even, "{paint}");
+        assert!(seen.clone().all(|p| p[3] == 255), "{paint}");
+    }
+}
+
 /// It is stretched over the outer edge of the stroke, as if the box went as far as that.
 #[test]
 fn an_image_on_a_stroke_covers_all_of_it() {
