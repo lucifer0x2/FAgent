@@ -369,7 +369,7 @@ impl Tab {
     }
 
     pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        self.guard(|tab| tab.loader.image(image, source));
+        self.guard(|tab| tab.loader.image(&tab.model, image, source));
     }
 
     /// The pixels that [`Tab::wants_copy`] asks for, before [`Tab::image`] of the same one.

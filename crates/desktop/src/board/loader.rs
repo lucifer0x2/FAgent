@@ -85,7 +85,8 @@ pub struct Loader {
     /// Images the model has, by asset ID.
     held: HashMap<String, Image>,
     copies: Vec<(String, Image)>,
-    /// Images the model has, asked for again because of their pixels alone.
+    /// Images the model has or is about to get, asked for again because of their pixels alone. One
+    /// whose pixels did not come stays here for the next time.
     repeated: HashSet<Resource>,
     shown_at: Option<Instant>,
     resources: HashMap<Resource, State>,
@@ -132,10 +133,13 @@ impl Loader {
         self.images.clear();
         self.held.clear();
         self.copies.clear();
-        self.repeated.clear();
+        let repeated = std::mem::take(&mut self.repeated);
         model.paint.clear_images();
-        let gone = |resource: &Resource, state: &State| {
-            resource.kind == ResourceKind::Image && *state == State::Ready
+        let gone = |resource: &Resource, state: &State| match state {
+            State::Ready => resource.kind == ResourceKind::Image,
+            // Only its pixels did.
+            State::Failed => repeated.contains(resource),
+            State::Requested => false,
         };
         self.resources
             .retain(|resource, state| !gone(resource, state));
@@ -154,6 +158,7 @@ impl Loader {
         self.resources.retain(|resource, _| {
             resource.kind != ResourceKind::Image || !unused.contains(&resource.id)
         });
+        self.repeated.retain(|image| !unused.contains(&image.id));
         let released = unused.iter().filter_map(|id| self.held.remove(id));
         let released = released.filter_map(|image| texture(&image)).collect();
         for id in &unused {
@@ -221,14 +226,26 @@ impl Loader {
     }
 
     /// A decoded and uploaded image, or `None` when it is unavailable: the frame is then shown
-    /// without it. One that the model has needs no `source` again.
-    pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        let copied = self.copies.iter().any(|(id, _)| *id == image.id);
-        let loaded = source.is_some() || self.repeated.remove(&image) && copied;
+    /// without it. One that the model has needs no `source` again, and no pixels when no effect
+    /// needs them any more.
+    pub fn image(&mut self, model: &Model, image: Resource, source: Option<Image>) {
+        let is_there = self.repeated.contains(&image) && !self.lacks_copy(model, &image.id);
+        let loaded = source.is_some() || is_there;
+        if loaded {
+            self.repeated.remove(&image);
+        }
         if let Some(source) = source {
             self.images.push((image.id.clone(), source));
         }
         self.arrived(image, loaded);
+    }
+
+    /// Whether effects need the pixels of an image that are neither in the model nor on their way there.
+    fn lacks_copy(&self, model: &Model, id: &str) -> bool {
+        // An image that the CPU has brings them itself.
+        let whole = |(_, image): &&(String, Image)| matches!(image.source, ImageSource::Pixmap(_));
+        let mut came = self.copies.iter().chain(self.images.iter().filter(whole));
+        !came.any(|(own, _)| own == id) && model.copies_wanted().any(|wanted| wanted == id)
     }
 
     fn arrived(&mut self, resource: Resource, loaded: bool) {
@@ -344,11 +361,10 @@ impl Loader {
     /// Forgets that images among `assets` are there when their pixels, which only the GPU has, are
     /// needed after all.
     fn repeat(&mut self, model: &Model, assets: &[AssetRef]) {
-        let wanted: HashSet<&str> = model.copies_wanted().collect();
         for (kind, id, hash) in manifests(assets) {
             let resource = Resource { kind, id, hash };
-            let wanted = wanted.contains(resource.id.as_str());
-            if wanted && self.resources.get(&resource) == Some(&State::Ready) {
+            let is_ready = self.resources.get(&resource) == Some(&State::Ready);
+            if is_ready && self.lacks_copy(model, &resource.id) {
                 self.resources.remove(&resource);
                 self.repeated.insert(resource);
             }

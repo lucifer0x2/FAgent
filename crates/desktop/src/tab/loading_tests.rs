@@ -503,3 +503,147 @@ fn a_frame_past_the_limits_says_so_beside_the_others() {
     assert_eq!(error("deep"), Some("Tree exceeds maximum depth 128"));
     assert_eq!(error("wide"), Some("Frame exceeds 2048 render nodes"));
 }
+
+/// Frames with nothing in them (`plain`), with the photo, or with the photo under a bar that blurs it (`bar`).
+fn barred(kinds: &[&str]) -> Value {
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    for (index, kind) in kinds.iter().enumerate() {
+        let frame = format!("f{index}");
+        let mut add = |id: &str, parent: &str, kind: &str, more: Value| {
+            let mut look = json!({"width":100,"height":80});
+            look.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            nodes.push(node(id, Some(parent), kind, look));
+        };
+        add(&frame, "home", "frame", json!({}));
+        if *kind != "plain" {
+            add(
+                &format!("{frame}-a"),
+                &frame,
+                "image",
+                json!({"assetId":"photo"}),
+            );
+        }
+        if *kind == "bar" {
+            let blur = json!({"fill":"#ffffff40","effects":[{"type":"backdrop-blur","radius":4}]});
+            add(&format!("{frame}-b"), &frame, "frame", blur);
+        }
+    }
+    json!(nodes)
+}
+
+/// Answers as the host does, which reads the pixels only when an effect needs them and brings the
+/// GPU no image twice. Returns whether it brought it one.
+fn fetched(tab: &mut Tab, photo: Resource, there: bool) -> bool {
+    if there && tab.wants_copy(&photo) {
+        tab.copy(&photo, picture().unwrap());
+    }
+    let new = there && !tab.has_image(&photo);
+    tab.image(photo, if new { texture(1) } else { None });
+    new
+}
+
+fn has_pixels(tab: &Tab) -> bool {
+    tab.model.has_image("photo") && tab.model.paint.has_copy("photo")
+}
+
+#[test]
+fn a_bar_that_is_put_back_has_the_pixels_behind_it() {
+    let mut tab = fixture::tab(barred(&["photo"]));
+    let photo = asked(&mut tab).remove(0);
+    assert!(fetched(&mut tab, photo, true));
+    load(&mut tab);
+    assert!(!has_pixels(&tab), "nothing needs them");
+    fixture::receive(&mut tab, 2, barred(&["bar"]));
+    let again = asked(&mut tab).remove(0);
+    // The bar goes before the pixels come.
+    fixture::receive(&mut tab, 3, barred(&["photo"]));
+    assert!(asked(&mut tab).is_empty());
+    assert!(!fetched(&mut tab, again, true), "the GPU has it");
+    load(&mut tab);
+    fixture::receive(&mut tab, 4, barred(&["bar"]));
+    let mut requests = asked(&mut tab);
+    assert_eq!(ids(&requests), ["photo"]);
+    assert!(!fetched(&mut tab, requests.remove(0), true));
+    load(&mut tab);
+    assert!(has_pixels(&tab));
+}
+
+#[test]
+fn pixels_that_came_before_they_are_shown_are_not_asked_for_again() {
+    let mut tab = fixture::tab(barred(&["plain", "bar", "bar"]));
+    // The first is shown at once, and the next not for a while.
+    step(&mut tab);
+    step(&mut tab);
+    let photo = tab.take_requests().remove(0);
+    assert!(fetched(&mut tab, photo, true));
+    assert!(asked(&mut tab).is_empty());
+    load(&mut tab);
+    assert!(has_pixels(&tab));
+    let content = tab.content;
+    tab.set_live(Live::Reconnecting);
+    tab.set_live(Live::On);
+    assert!(asked(&mut tab).is_empty(), "nothing failed");
+    assert_eq!(tab.content, content);
+    assert!(has_pixels(&tab));
+}
+
+#[test]
+fn pixels_that_failed_to_come_are_asked_for_once_the_connection_is_back() {
+    let mut tab = fixture::tab(barred(&["photo"]));
+    let photo = asked(&mut tab).remove(0);
+    fetched(&mut tab, photo, true);
+    load(&mut tab);
+    fixture::receive(&mut tab, 2, barred(&["bar"]));
+    let photo = asked(&mut tab).remove(0);
+    tab.set_live(Live::Reconnecting);
+    fetched(&mut tab, photo, false);
+    load(&mut tab);
+    assert!(!has_pixels(&tab));
+    tab.set_live(Live::On);
+    let mut requests = asked(&mut tab);
+    assert_eq!(ids(&requests), ["photo"]);
+    let photo = requests.remove(0);
+    assert!(!fetched(&mut tab, photo, true), "the GPU still has it");
+    load(&mut tab);
+    assert!(has_pixels(&tab));
+
+    // They fail once more, and then another GPU has neither.
+    fixture::receive(&mut tab, 3, barred(&["photo"]));
+    load(&mut tab);
+    tab.forget_images();
+    let photo = asked(&mut tab).remove(0);
+    fetched(&mut tab, photo, true);
+    load(&mut tab);
+    fixture::receive(&mut tab, 4, barred(&["bar"]));
+    let photo = asked(&mut tab).remove(0);
+    fetched(&mut tab, photo, false);
+    load(&mut tab);
+    tab.forget_images();
+    let photo = asked(&mut tab).remove(0);
+    assert!(fetched(&mut tab, photo, true));
+    load(&mut tab);
+    assert!(has_pixels(&tab));
+}
+
+#[test]
+fn an_image_that_was_let_go_while_its_pixels_were_fetched_is_brought_whole() {
+    let mut tab = fixture::tab(barred(&["photo"]));
+    let photo = asked(&mut tab).remove(0);
+    fetched(&mut tab, photo, true);
+    load(&mut tab);
+    fixture::receive(&mut tab, 2, barred(&["bar"]));
+    let late = asked(&mut tab).remove(0);
+    fixture::receive(&mut tab, 3, page(1, "#ffffff"));
+    load(&mut tab);
+    assert_eq!(tab.take_released(), [ImageId(1)]);
+    assert!(fetched(&mut tab, late, true), "the GPU has it no more");
+    load(&mut tab);
+    fixture::receive(&mut tab, 4, barred(&["bar"]));
+    for photo in asked(&mut tab) {
+        fetched(&mut tab, photo, true);
+    }
+    load(&mut tab);
+    assert!(has_pixels(&tab));
+}
