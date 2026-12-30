@@ -114,9 +114,3 @@ async fn the_oldest_answers_go_first() {
     assert_eq!(kept(9), [Some(5), None, Some(1), Some(3)]);
     assert_eq!(kept(2), [None, None, Some(1), None]);
 }
-
-#[test]
-fn the_largest_answer_can_be_kept() {
-    // Base64, and what is around it.
-    assert!(FILES / 3 * 4 + (1 << 20) < KEPT);
-}

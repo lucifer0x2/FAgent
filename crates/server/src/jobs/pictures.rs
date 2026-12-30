@@ -20,6 +20,8 @@ const KEPT: usize = 32 << 20;
 /// Bytes of the PNG files in one answer, which are a third more there, so that it can be kept. Where they would be more,
 /// the pictures have fewer pixels.
 const FILES: usize = KEPT / 10 * 7;
+// In base64, and with what is around them.
+const _: () = assert!(FILES / 3 * 4 + (1 << 20) < KEPT);
 
 /// What is made for a job.
 struct Answer {
