@@ -127,3 +127,71 @@ async fn missing_asset_bytes_fail_the_svg_instead_of_dropping_the_image() {
         .get("files")
         .is_none_or(|f| f.as_array().unwrap().is_empty()));
 }
+
+/// Four pixels of one opaque color.
+fn plain_png() -> String {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[20, 120, 220].repeat(4)).unwrap();
+    writer.finish().unwrap();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// An image that nothing but a fill refers to, from the import to every kind of export.
+#[tokio::test]
+async fn the_image_of_a_fill_is_in_every_export() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    let png = plain_png();
+    let imported = s.call("import_asset", json!({"projectId":p,"expectedRevision":0,"idempotencyKey":"tile","mediaType":"image/png","base64":png})).await;
+    let asset = imported["asset"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        s.batch(&p, 1, "design", design()).await["committedRevision"],
+        2
+    );
+    let tile = json!({"type":"image","assetId":asset,"fit":"tile","scale":8});
+    let conic = json!({"type":"conic","stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let ops = json!([
+        {"op":"create_node","id":"tiled","kind":"rectangle","parentId":"frame",
+            "props":{"name":"Tiled","x":10,"y":10,"width":32,"height":32,"fill":tile}},
+        {"op":"create_node","id":"turn","kind":"rectangle","parentId":"frame",
+            "props":{"name":"Turn","x":60,"y":10,"width":32,"height":32,"fill":conic,
+                "states":{"hover":{"fill":tile}}}}
+    ]);
+    assert_eq!(s.batch(&p, 2, "fills", ops).await["committedRevision"], 3);
+
+    let item = export(&s, &p, "tiled", json!([{"format":"svg"},{"scale":2}])).await;
+    assert_eq!(item["status"], "ready", "{item}");
+    assert!(item["files"][0].get("diagnostics").is_none(), "{item}");
+    let markup = download(&s, &item["files"][0]).await;
+    assert!(
+        markup.contains("<pattern") && markup.contains(&png),
+        "{markup}"
+    );
+    // Chromium cannot draw it, and its file says so.
+    let missing = item["files"][1]["diagnostics"][0].as_str().unwrap();
+    let start = "CANVAS_NOT_DRAWN node=tiled 1 node is without its fill in this PNG";
+    assert!(missing.starts_with(start), "{item}");
+
+    let item = export(&s, &p, "turn", json!([{"format":"svg"}])).await;
+    let codes = &item["files"][0]["diagnostics"];
+    assert_eq!(codes, &json!(["SVG_PAINT_APPROXIMATED"]), "{item}");
+
+    // A state's own image is in the scene of that state.
+    let args = json!({"projectId":p,"revision":3,"frameId":"frame","state":"hover",
+        "viewport":{"width":400,"height":300},"includeScene":true,"waitMs":10000});
+    let hover = s.call("render_frame", args).await;
+    assert_eq!(hover["status"], "ready", "{hover}");
+    let nodes = hover["scene"]["nodes"].as_array().unwrap();
+    let turn = nodes.iter().find(|n| n["id"] == "turn").unwrap();
+    assert_eq!(turn["extraFills"][0]["assetId"], json!(asset), "{turn}");
+    assert_eq!(hover["scene"]["assets"][0]["id"], json!(asset));
+
+    // The context of the frame names it, for whoever implements the design.
+    let args = json!({"projectId":p,"frameId":"frame","compact":true});
+    let context = s.call("get_design_context", args).await;
+    let assets = context["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), 1, "{context}");
+}

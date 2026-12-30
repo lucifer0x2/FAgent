@@ -17,7 +17,7 @@ const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Tests end without it, as nothing, unless `FAGENT_REQUIRE_GPU` is set.
-pub(super) fn gpu() -> Option<Gpu> {
+pub(crate) fn gpu() -> Option<Gpu> {
     let gpu = Gpu::new(instance(), None);
     if std::env::var_os("FAGENT_REQUIRE_GPU").is_some() {
         return Some(gpu.expect("FAGENT_REQUIRE_GPU is set"));
@@ -127,7 +127,8 @@ impl<'a> Window<'a> {
         window.pixels()
     }
 
-    pub(super) fn draw(&mut self, tab: &mut Tab) {
+    /// Whether another one would show more.
+    pub(super) fn draw(&mut self, tab: &mut Tab) -> bool {
         let view = BoardView {
             camera: tab.camera,
             at: (0, (TOP * SCALE) as i32),
@@ -135,7 +136,7 @@ impl<'a> Window<'a> {
             pixels_per_point: SCALE.into(),
             collapse_below_px: self.collapse,
         };
-        self.painter.draw_board(self.gpu, tab, view);
+        self.painter.draw_board(self.gpu, tab, view)
     }
 
     /// What the window shows, as RGBA rows.
@@ -358,7 +359,7 @@ fn an_image_nothing_uses_any_more_leaves_the_gpu_and_the_board_goes_on() {
             fixture::step(&mut tab);
         }
         for request in tab.take_requests() {
-            let (image, id) = window.painter.upload(&gpu, &blue);
+            let (image, id) = window.painter.upload(&gpu, &blue, u32::MAX);
             uploaded.push(id);
             tab.image(request, Some(image));
         }
@@ -588,7 +589,7 @@ fn an_image_too_wide_for_a_texture_is_drawn_without_an_error() {
     let mut window = Window::open(&gpu);
     let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     for resource in tab.take_requests() {
-        let (source, _) = window.painter.upload(&gpu, &image);
+        let (source, _) = window.painter.upload(&gpu, &image, u32::MAX);
         tab.image(resource, Some(source));
     }
     fixture::load(&mut tab);
@@ -631,7 +632,7 @@ fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
         while tab.has_work() {
             fixture::step(&mut tab);
             for resource in tab.take_requests() {
-                let (source, _) = window.painter.upload(window.gpu, &image);
+                let (source, _) = window.painter.upload(window.gpu, &image, u32::MAX);
                 tab.image(resource, Some(source));
             }
         }
@@ -649,7 +650,7 @@ fn a_lost_gpu_is_noticed_and_a_new_one_shows_the_same() {
         .is_ok_and(|drawn| drawn.is_none()));
     assert!(gpu.is_lost());
     // Until the next frame the app may still do these.
-    let (_, id) = window.painter.upload(&gpu, &image);
+    let (_, id) = window.painter.upload(&gpu, &image, u32::MAX);
     window.painter.release_image(id);
     window.painter.release_board(&gpu);
 

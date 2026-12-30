@@ -212,6 +212,52 @@ fn strict_contract_codes_readiness_and_diagnostics() {
         s["nodes"][0]["extraStrokes"] = extras;
         cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
     }
+    // A box takes 7 more fills, each a paint within its limits; text takes none.
+    let falling = json!({"type":"linear","angle":0,"stops":[[1,"#fff"],[0,"#000"]]});
+    let text = scene()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|n| n["kind"] == "text");
+    for (node, extras) in [
+        (0, json!(vec!["#0003"; 8])),
+        (0, json!(["#0003", falling])),
+        (text.unwrap(), json!(["#0003"])),
+    ] {
+        let mut s = scene();
+        s["nodes"][node]["extraFills"] = extras;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
+    // What only a text has, within its limits; a stroke's paint is one like a fill.
+    let line = |paint: Value| json!({"paint":paint,"width":2,"align":"outside"});
+    let shadow = |spread: f32| json!({"x":0,"y":2,"blur":4,"spread":spread,"color":"#000"});
+    for (node, field, value) in [
+        (text.unwrap(), "textStroke", line(falling.clone())),
+        (
+            text.unwrap(),
+            "textStroke",
+            json!({"paint":"#000","width":-1,"align":"outside"}),
+        ),
+        (
+            text.unwrap(),
+            "textStroke",
+            json!({"paint":"#000","width":1,"align":"left"}),
+        ),
+        (text.unwrap(), "textShadow", json!([shadow(1.0)])),
+        (text.unwrap(), "textShadow", json!(vec![shadow(0.0); 5])),
+        (0, "textStroke", line(json!("#000"))),
+        (0, "textShadow", json!([shadow(0.0)])),
+        (
+            0,
+            "stroke",
+            json!({"color":["#000","#000","#000","#000"],"width":[1,1,1,1],
+            "align":"inside","paint":falling}),
+        ),
+    ] {
+        let mut s = scene();
+        s["nodes"][node][field] = value;
+        cases.push(("SCENE_INVALID", parse(s), Some(FONT), Some(&png), 1.0));
+    }
     for (code, s, font, image, scale) in cases {
         let vello = export_outcome(&s, font, image, scale);
         assert_eq!(vello["code"], code, "{vello}");
@@ -399,5 +445,206 @@ fn hidden_nodes_need_no_font_or_image() {
             .remove("hidden");
         let outcome = export_outcome(&parse(shown), Some(FONT), Some(&png), 1.0);
         assert_eq!(outcome["code"], "RESOURCE_NOT_READY", "{outcome}");
+    }
+}
+
+/// So is one that only a stroke or the outline of a text refers to.
+#[test]
+fn the_image_of_a_stroke_has_to_be_there() {
+    let png = png_bytes();
+    let image = json!({"type":"image","assetId":"img","fit":"cover"});
+    let ring = json!({"color":["#888","#888","#888","#888"],"width":[2,2,2,2],"align":"inside",
+        "paint":image});
+    for (kind, field, stroke) in [
+        ("frame", "stroke", ring),
+        (
+            "text",
+            "textStroke",
+            json!({"paint":image,"width":2,"align":"center"}),
+        ),
+    ] {
+        let mut s = scene();
+        let nodes = s["nodes"].as_array_mut().unwrap();
+        nodes.retain(|n| n["kind"] != "image");
+        let node = nodes.iter_mut().find(|n| n["kind"] == kind).unwrap();
+        node[field] = stroke;
+        let there = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+        assert!(there.get("code").is_none(), "{there}");
+        let gone = export_outcome(&parse(s), Some(FONT), None, 1.0);
+        assert_eq!(gone["code"], "RESOURCE_NOT_READY", "{gone}");
+    }
+}
+
+/// An image that only a fill refers to is needed like one of an image node.
+#[test]
+fn the_image_of_a_fill_has_to_be_there() {
+    let png = png_bytes();
+    let mut s = scene();
+    s["nodes"].as_array_mut().unwrap().remove(2);
+    s["nodes"][0]["fill"] = json!("transparent");
+    s["nodes"][0]["extraFills"] = json!([{"type":"image","assetId":"img","fit":"tile"}]);
+    let there = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+    assert_eq!(there["readiness"][0]["status"], "ready", "{there}");
+    let gone = export_outcome(&parse(s.clone()), Some(FONT), None, 1.0);
+    assert_eq!(gone["code"], "RESOURCE_NOT_READY", "{gone}");
+
+    // Not in the manifest at all, which says nothing about it.
+    s["nodes"][0]["extraFills"][0]["assetId"] = json!("other");
+    let unknown = export_outcome(&parse(s.clone()), Some(FONT), Some(&png), 1.0);
+    assert_eq!(unknown["code"], "RESOURCE_NOT_READY", "{unknown}");
+    s["nodes"][0]["hidden"] = json!(true);
+    s["nodes"][1]["hidden"] = json!(true);
+    let hidden = export_outcome(&parse(s), Some(FONT), Some(&png), 1.0);
+    assert!(hidden.get("code").is_none(), "{hidden}");
+}
+
+/// An image drawn pixel for pixel is what [`crate::adjust`] makes of the decoded one, to the bit: boards
+/// and covers draw that as well. The asset itself and another look of it are beside it.
+#[test]
+fn adjusted_pixels_are_the_same_in_an_export() {
+    let looks = [
+        json!({}),
+        json!({"exposure":0.25,"temperature":-0.5,"shadows":0.75}),
+        json!({"saturation":-1}),
+    ];
+    let mut v = scene();
+    let place = |i: usize| [3.0 * i as f32, 0.0, 3.0, 2.0];
+    let mut nodes = vec![node(
+        "root",
+        None,
+        "frame",
+        [0.0, 0.0, 96.0, 72.0],
+        json!({"fill":"transparent","radius":0}),
+    )];
+    for (i, look) in looks.iter().enumerate() {
+        let mut image = json!({"assetId":"img","fit":"fit","fill":"transparent","radius":0});
+        if i > 0 {
+            image["adjust"] = look.clone();
+        }
+        nodes.push(node(
+            &format!("n{i}"),
+            Some("root"),
+            "image",
+            place(i),
+            image,
+        ));
+        // As the fill of a box it is the same.
+        let paint = json!({"type":"image","assetId":"img","fit":"fit","adjust":look});
+        let [x, _, w, h] = place(i);
+        let fill = json!({"fill":"transparent","extraFills":[paint],"radius":0});
+        nodes.push(node(
+            &format!("b{i}"),
+            Some("root"),
+            "rectangle",
+            [x, 10.0, w, h],
+            fill,
+        ));
+    }
+    v["nodes"] = json!(nodes);
+    let (png, font_hash) = (png_bytes(), sha(FONT));
+    let image_hash = sha(&png);
+    let mut r = Resources::default();
+    r.fonts.insert(
+        "noto".into(),
+        ResourceBytes {
+            hash: &font_hash,
+            bytes: FONT,
+        },
+    );
+    r.assets.insert(
+        "img".into(),
+        ResourceBytes {
+            hash: &image_hash,
+            bytes: &png,
+        },
+    );
+    let options = RenderOptions::default();
+    let raster = export::render(&parse(v), &r, &options).unwrap();
+    let decoded = fagent_paint_core::decode_image(&png, "image/png", &options).unwrap();
+    let mut seen = Vec::new();
+    for (i, look) in looks.iter().enumerate() {
+        let adjust = serde_json::from_value(look.clone()).unwrap();
+        let mut expected = decoded.rgba.clone();
+        crate::adjust(
+            &fagent_layout::image_key("img", Some(&adjust)),
+            &mut expected,
+        );
+        for top in [0, 10] {
+            for row in 0..2 {
+                let at = ((top + row) * 96 + 3 * i) * 4;
+                let drawn = &raster.rgba[at..at + 12];
+                assert_eq!(
+                    drawn,
+                    &expected[row * 12..row * 12 + 12],
+                    "{look} at {top}, {row}"
+                );
+            }
+        }
+        seen.push(expected);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] == decoded.rgba);
+}
+
+/// However many effects of pixels a design has, a preview gets files of a size that can be kept: the largest have
+/// fewer pixels, and cover what they did.
+#[test]
+fn files_for_a_preview_are_within_their_bytes() {
+    let grain =
+        json!({"type":"noise","size":1,"density":1,"colors":["#ff0000","#00ff88","#2244ff"]});
+    let mut nodes = vec![node(
+        "frame",
+        None,
+        "frame",
+        [0.0, 0.0, 400.0, 400.0],
+        json!({}),
+    )];
+    let effect = json!([{"type":"halftone","size":4}]);
+    for (id, x, y, side) in [
+        ("a", 0.0, 0.0, 180.0),
+        ("b", 200.0, 0.0, 180.0),
+        ("c", 0.0, 200.0, 20.0),
+    ] {
+        let look = json!({"extraFills":[grain],"effects":effect,"radius":0});
+        nodes.push(node(
+            id,
+            Some("frame"),
+            "rectangle",
+            [x, y, side, side],
+            look,
+        ));
+    }
+    let mut v = scene();
+    v["nodes"] = json!(nodes);
+    (v["fonts"], v["assets"]) = (json!([]), json!([]));
+    v["provenance"]["viewport"] = json!({"width":400,"height":400});
+    let scene = parse(v);
+    let resources = Resources::default();
+    let files = |most: usize| {
+        let options = RenderOptions::default();
+        export::pictures(&scene, &resources, &options, most).unwrap()
+    };
+    let bytes = |found: &export::Pictures| -> usize {
+        let paints = found.paints.iter().map(|(_, file)| file.png.len());
+        let nodes = found.nodes.iter().map(|(_, file)| file.png.len());
+        paints.chain(nodes).sum()
+    };
+    let whole = files(usize::MAX);
+    assert_eq!((whole.paints.len(), whole.nodes.len()), (1, 3));
+    for part in [2, 5, 20] {
+        let most = bytes(&whole) / part;
+        let less = files(most);
+        let now = bytes(&less);
+        assert!(
+            now <= most && now > most / 3,
+            "1 of {part}: {now} of {most}"
+        );
+        for ((id, file), (_, own)) in less.nodes.iter().zip(&whole.nodes) {
+            assert_eq!(file.area, own.area, "{id}");
+        }
+        assert!(less.nodes[0].1.png.len() < whole.nodes[0].1.png.len());
+        assert_eq!(
+            less.nodes[2].1.png, whole.nodes[2].1.png,
+            "a small one stays"
+        );
     }
 }

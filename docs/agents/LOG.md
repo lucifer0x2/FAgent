@@ -44,6 +44,13 @@ Append-only. Rules for entries:
 - Whole frames of the two backends differ in 8.34 % of the pixels, nearly all of it text and images scaled down a lot: [the comparison](../PURE-RUST-EXPORT.md#phase-4-step-1--vello-by-default-2026-12-28).
 - Open, not run yet: `docker build` with either value, `docker/smoke.mjs` against the images, the probes in a cluster. `scripts/native/prepare-runtime.sh`, which now refuses a `vello` image, was tried with stand-ins for `docker` and `cargo` only.
 
+### Task 65 (visual effects) — 2026-12-29
+
+- Assignment (user): build the effects of `docs/research/figma-effects-list.md`; on the same day, split them into pull requests that do not need each other.
+- This branch has paints, strokes and shadows, blend modes, blurs, glass, masks, made textures, image adjustments, turns and copies. Corners, dashes, tapers and joined shapes, the setting of text with text along a path, and the renderer's forks are in pull requests of their own. What each package built, measured and left out: [Task 65](../../tasks/65-figma-effects.md), part 9.
+- Decided: a blur is a picture made once on the CPU; the scene has fields of its own for what Canvas2D would draw wrong; `capabilities` lists each key once (`capabilityVersion` 3), so no byte cap moved.
+- Open: rows 22, 25, 26 and 28 wait for the user, with the advice to drop them. Nothing was tried in a real desktop window, in Safari or in Firefox, and PostgreSQL and containers were not run; `npm --prefix web run test:preview` fails at its last step, also on `main`. The desktop app makes pictures of effects on its UI thread: a large one holds up a frame for 20 to 50 ms, once.
+
 ### Task 47 developing `vello_gpu` further — 2026-12-28
 
 - Assignment (user): research whether developing the fork further is worth it, then build the first three findings.

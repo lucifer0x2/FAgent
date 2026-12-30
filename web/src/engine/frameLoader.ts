@@ -56,6 +56,10 @@ const message = (cause: unknown, fallback: string) =>
 /** A newer sync took over while a frame loaded. */
 const SUPERSEDED = Symbol("superseded");
 
+/** The asset of an image, by the ID that the engine gives it: one that is adjusted is an image of its own,
+ * and the engine does the adjusting (`paint-vello/src/adjust.rs`). */
+const assetOf = ({ id }: { id: string }) => id.split("?", 1)[0];
+
 /**
  * The snapshot's font and image manifests, which do not depend on the frame: built once per
  * sync. On error, every frame reports it itself (and the lookahead does not plan).
@@ -552,7 +556,7 @@ export class FrameLoader {
         }
         added.set(key, ok);
       }
-      if (!ok) missing.push(`Missing asset: ${asset.id}`);
+      if (!ok) missing.push(`Missing asset: ${assetOf(asset)}`);
     }
     if (!current()) return; // as above: a newer sync may own the staged frame
     // The staged scene is gone only if a layout released the frame meanwhile; never report
@@ -579,7 +583,7 @@ export class FrameLoader {
     current: () => boolean,
   ) {
     const manifest = manifests.assets.find(
-      (item) => item.id === asset.id && item.hash === asset.hash,
+      (item) => item.id === assetOf(asset) && item.hash === asset.hash,
     );
     if (!manifest) throw new Error("not in snapshot");
     const fetch = () =>

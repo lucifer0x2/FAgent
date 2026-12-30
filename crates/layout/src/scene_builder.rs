@@ -75,10 +75,27 @@ pub(crate) fn build(
             vectors.diagnostics(&mut outside, &n.id, vector);
         }
         // The paint of a vector is in its own field: whatever fills boxes would fill its bounds.
-        let boxed = vector.is_none();
+        // The same goes for the stroke and the shadows of a text.
+        let (boxed, text) = (vector.is_none(), n.kind == "text");
         let (stroke, extra_strokes) = match &p.stroke {
-            Some(s) if n.kind != "text" && boxed => s.scene(),
+            Some(s) if !text && boxed => s.scene(),
             _ => (None, Vec::new()),
+        };
+        let text_stroke = p.stroke.as_ref().filter(|_| text);
+        let shadow = p.shadow.clone().unwrap_or_default();
+        let (shadow, text_shadow) = match (text, boxed) {
+            (true, _) => (Vec::new(), shadow),
+            (_, true) => (shadow, Vec::new()),
+            _ => Default::default(),
+        };
+        let (fill, extra_fills) = match p.fill.as_ref().filter(|_| boxed) {
+            // Glyphs have one fill, whatever its kind.
+            fill if text => {
+                let own = fill.and_then(Fills::text).cloned();
+                (own.unwrap_or_else(|| "#182230".into()), Vec::new())
+            }
+            None => ("transparent".into(), Vec::new()),
+            Some(fill) => fill.scene(),
         };
         nodes.push(SceneNode {
             id: n.id.clone(),
@@ -110,17 +127,15 @@ pub(crate) fn build(
             line_height: p.line_height.unwrap_or(24.0),
             letter_spacing: p.letter_spacing.unwrap_or(0.0),
             decoration: crate::text_lines::decoration(p, ascent).filter(|_| !hidden),
-            fill: p.fill.clone().filter(|_| boxed).unwrap_or_else(|| {
-                if n.kind == "text" {
-                    "#182230".into()
-                } else {
-                    "transparent".into()
-                }
-            }),
+            fill,
+            extra_fills,
             asset_id: p.asset_id.clone(),
             fit: crate::scene_fit(p.fit.as_deref())
                 .unwrap_or("contain")
                 .into(),
+            adjust: (p.adjust)
+                .filter(|adjust| n.kind == "image" && !adjust.is_nothing())
+                .map(Box::new),
             opacity: p.opacity.unwrap_or(1.0),
             clip: p.clip.unwrap_or(n.kind == "frame"),
             clip_authored: p.clip == Some(true),
@@ -128,10 +143,34 @@ pub(crate) fn build(
                 Sides::All(v) => Sides::All(*v),
                 _ => Sides::Each(r.each()),
             }),
-            shadow: p.shadow.clone().unwrap_or_default(),
+            shadow,
+            effects: crate::model::shown_effects(p.effects.as_deref().unwrap_or_default()),
+            blend_mode: match idx == root_idx {
+                // Blending ends there.
+                true => BlendMode::Normal,
+                false => p.blend_mode.unwrap_or_default(),
+            },
+            mask: (p.mask.clone())
+                .filter(|mask| !mask.is_none())
+                .map(Box::new),
+            is_mask: p
+                .is_mask
+                .filter(|_| idx != root_idx)
+                .and_then(|mask| mask.0),
+            // An export has a node as its root upright and once.
+            rotate: (p.rotate)
+                .filter(|degrees| idx != root_idx && !is_whole_turn(*degrees))
+                .unwrap_or(0.0),
+            flip: p.flip.filter(|_| idx != root_idx).unwrap_or_default(),
+            repeat: (p.repeat.as_ref())
+                .filter(|_| idx != root_idx)
+                .and_then(|repeat| repeat.0.clone())
+                .map(Box::new),
             crop: p.crop.clone(),
             stroke,
             extra_strokes,
+            text_stroke: text_stroke.and_then(StrokeProp::text_scene).map(Box::new),
+            text_shadow,
             hidden,
             vector,
         });

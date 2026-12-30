@@ -272,6 +272,12 @@ fn on_a_card(props: Value, at: [(u16, u16); 3]) -> [[u8; 4]; 3] {
         backdrop: Backdrop::Card,
         ..View::default()
     };
+    crate::make_pictures(
+        &mut model,
+        &view,
+        &mut fagent_paint_vello::CpuShelf,
+        &mut || true,
+    );
     let mut ctx = vello_cpu::RenderContext::new(280, 180);
     draw(&mut ctx, &mut model, &view);
     let mut pixmap = Pixmap::new(280, 180);
@@ -300,6 +306,28 @@ fn a_card_follows_the_frame_radius_and_is_white_only_under_a_see_through_fill() 
     assert_eq!(middle, [255; 4]);
     let [corner, ..] = on_a_card(frame("#112233", 0), at);
     assert_eq!(corner, [0x11, 0x22, 0x33, 255]);
+}
+
+/// The board is not seen through what a mask or an effect leaves of an opaque frame.
+#[test]
+fn a_card_is_white_under_a_frame_that_fades() {
+    let with = |key: &str, value: Value| {
+        let mut frame = json!({"width":200,"height":100,"clip":true,"fill":"#112233"});
+        frame[key] = value;
+        frame
+    };
+    // The left edge of the frame, its middle and its right edge.
+    let at = [(41, 90), (140, 90), (238, 90)];
+    let fade = json!({"type":"linear","angle":90,"stops":[[0,"#000"],[0.5,"#000"],[1,"#0000"]]});
+    let [_, middle, right] = on_a_card(with("mask", fade), at);
+    assert_eq!(middle, [0x11, 0x22, 0x33, 255]);
+    assert!(right[3] == 255 && right[0] > 240, "{right:?}");
+    let soft = json!([{"type":"blur","radius":6}]);
+    let [left, middle, right] = on_a_card(with("effects", soft), at);
+    assert_eq!(middle, [0x11, 0x22, 0x33, 255]);
+    for edge in [left, right] {
+        assert!(edge[3] == 255 && edge[0] > 0x60, "{edge:?}");
+    }
 }
 
 fn hit(model: &Model, x: f64, y: f64, revision: u64) -> Option<(String, String)> {
@@ -349,6 +377,7 @@ mod lod;
 mod lod_bands;
 mod records;
 mod shared;
+mod turns;
 
 #[test]
 fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {
@@ -380,4 +409,148 @@ fn hidden_nodes_report_hidden_bounds_and_are_never_hit() {
         .is_none());
     assert_eq!(hit(&model, 10.0, 10.0, 3), pair("frame", "card"));
     assert_eq!(hit(&model, 30.0, 30.0, 3), pair("frame", "card"));
+}
+
+/// One image in two looks is two images for whoever loads them, of one asset.
+#[test]
+fn adjusted_images_are_images_of_their_own() {
+    let mut snapshot = snapshot(1, "Hello");
+    snapshot["assets"] = json!([{"id":"photo","contentHash":"abc","mediaType":"image/png",
+        "byteSize":1,"relativeKey":"k","status":"ready"}]);
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["id"] != "text");
+    let image = |adjust: Value| {
+        json!({"id":format!("image{}", adjust["tint"]),"parentId":"frame","sortKey":5,"kind":"image",
+            "props":{"width":50,"height":50,"assetId":"photo","adjust":adjust}})
+    };
+    nodes.push(image(json!({"tint":0.5})));
+    nodes.push(json!({"id":"box","parentId":"frame","sortKey":6,"kind":"rectangle",
+        "props":{"width":50,"height":50,"fill":{"type":"image","assetId":"photo","adjust":{"tint":0}}}}));
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    let summary = model.compute(1, "frame", 200.0, 100.0, "d").unwrap();
+    let images: Vec<_> = summary.assets.iter().map(|a| (&*a.id, &*a.hash)).collect();
+    let tinted = "photo?0,0,0,0,0.5,0,0";
+    assert_eq!(images, [("photo", "abc"), (tinted, "abc")]);
+    assert!(model.draws_image(tinted) && !model.draws_image("photo?0,0,0,0,0.25,0,0"));
+}
+
+/// Whatever is loaded first, the copies that takes have room together, and a small image keeps its pixels.
+#[test]
+fn adjusted_images_share_what_there_is_for_copies() {
+    use fagent_paint_vello::pixmap_source;
+    let mut snapshot = snapshot(1, "Hello");
+    let asset = |id: &str| {
+        json!({"id":id,"contentHash":"abc","mediaType":"image/png","byteSize":1,
+        "relativeKey":"k","status":"ready"})
+    };
+    snapshot["assets"] = json!([asset("photo"), asset("icon")]);
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["id"] != "text");
+    for asset in ["photo", "icon"] {
+        for k in 0..41 {
+            let adjust = json!({"tint": f64::from(k) / 64.0});
+            nodes.push(
+                json!({"id":format!("{asset}{k}"),"parentId":"frame","sortKey":5,"kind":"image",
+                "props":{"width":50,"height":50,"assetId":asset,"adjust":adjust}}),
+            );
+        }
+    }
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    let summary = model.compute(1, "frame", 200.0, 100.0, "d").unwrap();
+    assert_eq!(summary.assets.len(), 82);
+    let mut pixels = 0.0;
+    for asset in &summary.assets {
+        let (width, height) = if asset.id.starts_with("photo") {
+            (4000, 3000)
+        } else {
+            (40, 30)
+        };
+        let side = model.longest_side(&asset.id, width, height);
+        let is_whole = ["photo", "icon"].contains(&asset.id.as_str());
+        assert!(
+            side == width || width == 4000 && !is_whole,
+            "{}: {side}",
+            asset.id
+        );
+        if !is_whole {
+            pixels += f64::from(side).powi(2) * 0.75;
+        }
+        // It says how large the image is, whatever its pixels are.
+        let image = pixmap_source(vec![0; 4], 1, 1).unwrap();
+        model.add_image(&asset.id, image.stretched(width, height));
+    }
+    assert!((32e6..=64e6).contains(&pixels), "{pixels}");
+    assert_eq!(model.longest_side("elsewhere", 4000, 3000), 4000);
+}
+
+/// A board gets its frames one after the other: those that came first make room for the later ones, not each time
+/// one comes, and whatever comes first.
+#[test]
+fn adjusted_images_make_room_for_those_that_come_later() {
+    use fagent_paint_vello::pixmap_source;
+    let mut snapshot = snapshot(1, "Hello");
+    snapshot["assets"] = json!([{"id":"photo","contentHash":"abc","mediaType":"image/png",
+        "byteSize":1,"relativeKey":"k","status":"ready"}]);
+    const COUNT: usize = 41;
+    let nodes = snapshot["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["parentId"].is_null());
+    let page = nodes[0]["id"].clone();
+    for k in 0..COUNT {
+        let frame = format!("f{k}");
+        nodes.push(
+            json!({"id":frame,"parentId":page,"sortKey":k,"kind":"frame",
+            "props":{"width":200,"height":100}}),
+        );
+        // The keys of the later ones come before those of the first.
+        let adjust = json!({"tint": 0.9 - k as f64 / 64.0});
+        nodes.push(
+            json!({"id":format!("i{k}"),"parentId":frame,"sortKey":1,"kind":"image",
+            "props":{"width":50,"height":50,"assetId":"photo","adjust":adjust}}),
+        );
+    }
+    let mut model = Model::new();
+    model.load_snapshot(&snapshot.to_string()).unwrap();
+    model.set_layout(
+        (0..COUNT)
+            .map(|k| place(&format!("f{k}"), 300.0 * k as f64))
+            .collect(),
+    );
+    let size = (4000, 3000);
+    let mut sides = std::collections::HashMap::new();
+    let mut again = 0;
+    for k in 0..COUNT {
+        let frame = format!("f{k}");
+        let summary = model.compute(1, &frame, 200.0, 100.0, "d").unwrap();
+        let id = summary.assets[0].id.clone();
+        let mut bring = |model: &mut Model, id: String| {
+            let side = model.longest_side(&id, size.0, size.1);
+            model.add_image(
+                &id,
+                pixmap_source(vec![0; 4], 1, 1)
+                    .unwrap()
+                    .stretched(size.0, size.1),
+            );
+            sides.insert(id, side);
+        };
+        bring(&mut model, id);
+        for id in model.crowded() {
+            bring(&mut model, id);
+            again += 1;
+        }
+        assert!(model.crowded().is_empty(), "each is brought again once");
+        model.commit(&frame);
+        // The first way is no copy.
+        let pixels: f64 = sides
+            .values()
+            .map(|side| f64::from(*side).powi(2) * 0.75)
+            .sum();
+        assert!(pixels <= 64e6 + 12e6, "{k}: {pixels}");
+    }
+    assert_eq!(sides.len(), COUNT);
+    // Of a slow board with one more frame each time all would be brought again 820 times.
+    assert!(again < 3 * COUNT, "{again}");
+    let smallest = sides.values().min().unwrap();
+    assert!(*smallest > 1000, "{smallest}");
 }

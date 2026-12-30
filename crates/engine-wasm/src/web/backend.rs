@@ -5,13 +5,16 @@
 //! WebGPU also runs the present probe (see `webgpu.rs`).
 use super::webgpu::WebGpu;
 use super::{js_err, now};
-use crate::draw::{draw, DrawStats, View};
+use crate::draw::{draw, make_pictures, DrawStats, View};
 use crate::model::Model;
 use fagent_paint_vello::vello_common::paint::{ImageSource, TextureRegion};
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
 use fagent_paint_vello::vello_common::pixmap::Pixmap;
 use fagent_paint_vello::vello_common::TextureId;
-use fagent_paint_vello::{pixmap_source, GpuPainter, GpuText, Image};
+use fagent_paint_vello::{
+    pixmap_source, shelf_id, Bin, CpuShelf, GpuPainter, GpuText, Image, Keep, Shelf,
+};
+use std::sync::Arc;
 use vello_gpu::ProbeFeature;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::Clamped;
@@ -20,18 +23,22 @@ use web_sys::{
     OffscreenCanvasRenderingContext2d, WebGl2RenderingContext as Gl,
 };
 
-/// What scene-3 needs from the renderer (no sweep gradients or bicubic images).
+/// What scene-3 needs from the renderer (no bicubic images).
 const PROBE: &[ProbeFeature] = &[
     ProbeFeature::SolidRect,
     ProbeFeature::AlphaBlending,
     ProbeFeature::LinearGradient,
     ProbeFeature::RadialGradient,
+    ProbeFeature::SweepGradient,
     ProbeFeature::ImageBilinear,
     ProbeFeature::OpacityLayer,
     ProbeFeature::Filter,
     ProbeFeature::Transformed,
     ProbeFeature::BlurredRoundedRect,
 ];
+
+/// Time one frame may spend on pictures.
+const PICTURES_MS: f64 = 4.0;
 
 pub(crate) struct WebGl {
     renderer: vello_gpu::WebGlRenderer,
@@ -66,6 +73,9 @@ pub struct Surface {
     probe: Option<PendingProbe>,
     probe_result: Option<Result<(), String>>,
     init_ms: f64,
+    /// Of the pictures on this surface ([`Shelf`]).
+    shelf: u64,
+    bin: Arc<Bin>,
 }
 
 #[wasm_bindgen]
@@ -125,6 +135,8 @@ impl Surface {
             probe: None,
             probe_result: None,
             init_ms: now() - start,
+            shelf: shelf_id(),
+            bin: Arc::default(),
         }
     }
 
@@ -340,16 +352,55 @@ impl Surface {
         })
     }
 
-    /// Encodes the board and submits it. Returns the stats with encode/submit ms.
+    /// Has the texture of `image`, which nothing draws any more, deleted before the next frame.
+    pub(crate) fn free(&self, image: &Image) {
+        if let ImageSource::ExternalTexture { id, .. } = image.source {
+            drop(self.bin.keep(id));
+        }
+    }
+
+    /// Deletes the textures of pictures that nothing draws any more.
+    fn empty_bin(&mut self) {
+        for id in self.bin.take() {
+            match &mut self.backend {
+                Backend::Cpu(_) => {}
+                Backend::WebGpu(g) => g.forget(id),
+                Backend::WebGl(g) => {
+                    let texture = g.bindings.remove(id);
+                    g.renderer.gl_context().delete_texture(texture.as_ref());
+                }
+            }
+        }
+    }
+
+    /// Makes pictures that `view` needs, for as long as a frame may take. True when some are left
+    /// for the next one.
+    fn make(&mut self, model: &mut Model, view: &View) -> bool {
+        let start = now();
+        let mut first = true;
+        // One at least, so that the last one gets its turn.
+        let mut more = || std::mem::take(&mut first) || now() - start < PICTURES_MS;
+        let making = make_pictures(model, view, self, &mut more);
+        // With those that the new ones replace: a board at rest makes no other.
+        self.empty_bin();
+        if let Some(error) = making.failed {
+            web_sys::console::warn_1(&format!("fagent engine picture: {error}").into());
+        }
+        making.left
+    }
+
+    /// Encodes the board and submits it. Returns the stats with encode/submit ms, and whether
+    /// drawing it once more would show more: some effects may still need their pictures.
     pub(crate) fn render(
         &mut self,
         model: &mut Model,
         view: &View,
         text: GpuText,
         scene: &mut vello_gpu::Scene,
-    ) -> Result<(DrawStats, f64, f64), String> {
+    ) -> Result<(DrawStats, f64, f64, bool), String> {
         let (w, h) = (self.canvas.width().max(1), self.canvas.height().max(1));
         let t0 = now();
+        let left = !self.device_lost() && self.make(model, view);
         match &mut self.backend {
             Backend::Cpu(c) => {
                 let (w16, h16) = (
@@ -373,7 +424,7 @@ impl Surface {
                     .transfer_to_image_bitmap()
                     .map_err(|e| format!("transferToImageBitmap: {e:?}"))?;
                 c.output.transfer_from_image_bitmap(&bitmap);
-                Ok((stats, t1 - t0, now() - t1))
+                Ok((stats, t1 - t0, now() - t1, left))
             }
             Backend::WebGpu(g) => {
                 if g.lost() {
@@ -388,7 +439,7 @@ impl Surface {
                 let stats = draw(&mut painter, model, view);
                 let t1 = now();
                 g.present(scene)?;
-                Ok((stats, t1 - t0, now() - t1))
+                Ok((stats, t1 - t0, now() - t1, left))
             }
             Backend::WebGl(g) => {
                 scene.reset_and_resize(w as u16, h as u16);
@@ -408,7 +459,7 @@ impl Surface {
                         vello_gpu::WebGlRenderOptions::default(),
                     )
                     .map_err(|e| format!("render: {e:?}"))?;
-                Ok((stats, t1 - t0, now() - t1))
+                Ok((stats, t1 - t0, now() - t1, left))
             }
         }
     }
@@ -433,6 +484,21 @@ impl Surface {
             }
             Backend::Cpu(_) => true,
         }
+    }
+}
+
+impl Shelf for Surface {
+    fn id(&self) -> u64 {
+        self.shelf
+    }
+
+    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+        if let Backend::Cpu(_) = self.backend {
+            return CpuShelf.put(rgba, width, height);
+        }
+        let texture = TextureId(self.next_texture);
+        let image = self.upload(&rgba, width, height)?;
+        Ok((image, self.bin.keep(texture)))
     }
 }
 

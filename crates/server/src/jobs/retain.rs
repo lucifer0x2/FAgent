@@ -102,6 +102,7 @@ mod tests {
             files: Vec::new(),
             overflow: Vec::new(),
             warnings: None,
+            pictures: Default::default(),
         }
     }
     fn ids(table: &Table) -> Vec<String> {

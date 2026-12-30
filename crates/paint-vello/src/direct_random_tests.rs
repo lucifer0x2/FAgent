@@ -4,7 +4,7 @@ use crate::direct_tests::assert_close;
 use crate::lod_tests::Rng;
 use crate::nesting_tests::Nesting;
 use crate::tests::{node, scene};
-use crate::{encode_prepared, pixmap_source};
+use crate::{encode_prepared, pixmap_source, CpuShelf};
 use crate::{EncodeOptions, EncodeStats, PaintScene, Prepared, Resources, Shadows};
 use serde_json::{json, Value};
 use vello_common::kurbo::{Affine, Rect};
@@ -360,7 +360,13 @@ impl Design<'_> {
 
 /// `tight` and `wide` ones have cases that were added later, and so have those with `icons`. The
 /// others are still what they were, for the seeds that found something.
-fn design(rng: &mut Rng, scale: f64, tight: bool, wide: bool, icons: Vec<Value>) -> Vec<Value> {
+pub(crate) fn design(
+    rng: &mut Rng,
+    scale: f64,
+    tight: bool,
+    wide: bool,
+    icons: Vec<Value>,
+) -> Vec<Value> {
     let mut design = Design {
         rng,
         nodes: Vec::new(),
@@ -432,15 +438,17 @@ impl Look<'_> {
 
     /// Fails when a layer is inside a clip path.
     fn check_nesting(&self, resources: &mut Resources) {
-        let options = EncodeOptions {
-            viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
-            direct: true,
-            ..self.options
-        };
-        let mut nesting = Nesting::default();
-        let (scene, prepared, camera) = (self.scene, self.prepared, self.camera);
-        encode_prepared(&mut nesting, scene, prepared, resources, camera, options);
-        nesting.finish();
+        for direct in [true, false] {
+            let options = EncodeOptions {
+                viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
+                direct,
+                ..self.options
+            };
+            let mut nesting = Nesting::default();
+            let (scene, prepared, camera) = (self.scene, self.prepared, self.camera);
+            encode_prepared(&mut nesting, scene, prepared, resources, camera, options);
+            nesting.finish();
+        }
     }
 }
 
@@ -464,6 +472,28 @@ const ICONS: u64 = 3_000_000;
 /// From here on they are all of it.
 const WIDE_ICONS: u64 = 4_000_000;
 
+/// From here on they have effects as well ([`soften`]).
+const SOFT: u64 = 5_000_000;
+
+/// Gives some of the nodes blurs of themselves and of what is behind them.
+pub(crate) fn soften(rng: &mut Rng, nodes: &mut [Value], scale: f64) {
+    for n in nodes.iter_mut() {
+        let radius = rng.range(1.0, 14.0) / scale.min(1.0);
+        let boxed = n["kind"] != "text" && n["kind"] != "vector";
+        let mut effects = Vec::new();
+        if boxed && rng.chance(0.3) {
+            effects.push(json!({"type": "backdrop-blur", "radius": radius}));
+            if rng.chance(0.7) {
+                n["fill"] = json!("#ffffff40");
+            }
+        }
+        if rng.chance(0.12) {
+            effects.push(json!({"type": "blur", "radius": radius / 2.0}));
+        }
+        n["effects"] = json!(effects);
+    }
+}
+
 fn seeds() -> Vec<u64> {
     let Ok(range) = std::env::var("SEEDS") else {
         // Those named were off once.
@@ -477,21 +507,475 @@ fn seeds() -> Vec<u64> {
             // These are off when the pieces of an icon are cut one by one.
             .chain([332, 466, 529, 537, 693, 761, 865].map(|seed| ICONS + seed))
             .chain(WIDE_ICONS..WIDE_ICONS + 40)
+            .chain(SOFT..SOFT + 120)
             .collect();
     };
     let (from, to) = range.split_once("..").expect("SEEDS=from..to");
     (from.parse().unwrap()..to.parse().unwrap()).collect()
 }
 
+/// Paints of the other kinds (Task 65, P1) for a third of the boxes and vectors, as a scene has them.
+fn repaint(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(90_000 + seed);
+    let boxes = nodes.iter_mut().filter(|n| n["kind"] != "text");
+    for node in boxes {
+        if !rng.chance(0.35) {
+            continue;
+        }
+        let mut color = || {
+            let alpha = ["", "", "ff", "80", "33", "00"][rng.next() as usize % 6];
+            json!(format!(
+                "{}{alpha}",
+                FILLS[rng.next() as usize % FILLS.len()]
+            ))
+        };
+        let stops = json!([[0, color()], [0.4, color()], [1, color()]]);
+        let center = [rng.range(-0.2, 1.2), rng.range(-0.2, 1.2)];
+        let angle = rng.range(-90.0, 90.0);
+        let paint = match rng.next() % 7 {
+            0 => json!({"type":"conic","angle":angle,"center":center,"stops":stops}),
+            1 | 2 => json!({"type":"diamond","angle":angle,"center":center,"stops":stops}),
+            3 => json!({"type":"radial","angle":angle,"radius":[80, 30],"stops":stops}),
+            4 => json!({"type":"linear","from":center,"to":[0.5, 0.4],"stops":stops}),
+            5 => json!({"type":"image","assetId":"half","fit":"tile","scale":3}),
+            _ => {
+                let asset = ["white", "half", "missing"][rng.next() as usize % 3];
+                let fit = ["cover", "contain", "fit"][rng.next() as usize % 3];
+                json!({"type":"image","assetId":asset,"fit":fit})
+            }
+        };
+        if node["kind"] == "vector" {
+            node["vector"]["fill"] = paint;
+            continue;
+        }
+        node["fill"] = json!("transparent");
+        node["extraFills"] = json!([paint]);
+    }
+}
+
+/// Paints, outlines and shadows for most texts, and paints for half of the strokes (Task 65, P3).
+pub(crate) fn dress(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(130_000 + seed);
+    for node in nodes {
+        let paint = |rng: &mut Rng| {
+            let color = |rng: &mut Rng| {
+                let alpha = ["", "", "", "80", "33", "00"][rng.next() as usize % 6];
+                json!(format!(
+                    "{}{alpha}",
+                    FILLS[rng.next() as usize % FILLS.len()]
+                ))
+            };
+            let stops = json!([[0, color(rng)], [1, color(rng)]]);
+            match rng.next() % 8 {
+                0 | 1 => json!({"type":"linear","angle":rng.range(-90.0, 90.0),"stops":stops}),
+                2 => json!({"type":"conic","stops":stops}),
+                3 => json!({"type":"diamond","center":[0.3, 0.4],"stops":stops}),
+                4 => json!({"type":"image","assetId":"half","fit":"contain"}),
+                _ => color(rng),
+            }
+        };
+        if node["stroke"].is_object() && rng.chance(0.5) {
+            node["stroke"]["paint"] = paint(&mut rng);
+            let first = node["stroke"]["color"][3].clone();
+            node["stroke"]["color"] = json!([first, first, first, first]);
+        }
+        if node["kind"] != "text" {
+            continue;
+        }
+        if rng.chance(0.6) {
+            node["fill"] = paint(&mut rng);
+        }
+        if rng.chance(0.1) {
+            node["fill"] = json!("transparent");
+        }
+        if rng.chance(0.6) {
+            let align = ["outside", "outside", "center", "inside"][rng.next() as usize % 4];
+            let width = [0.5, 1.0, 2.0, 6.0][rng.next() as usize % 4];
+            node["textStroke"] = json!({"paint":paint(&mut rng),"width":width,"align":align});
+        }
+        if rng.chance(0.5) {
+            let shadow = |rng: &mut Rng| {
+                let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+                let color = ["#000000", "#d6245680", "#17324d33"][rng.next() as usize % 3];
+                json!({"x":pick(rng, &[0.0, 2.0, -5.0]),"y":pick(rng, &[0.0, 3.0, 40.0]),
+                    "blur":pick(rng, &[0.0, 0.0, 2.0, 8.0, 60.0]),"color":color})
+            };
+            let count = 1 + rng.next() % 3;
+            let shadows: Vec<_> = (0..count).map(|_| shadow(&mut rng)).collect();
+            node["textShadow"] = json!(shadows);
+        }
+        if rng.chance(0.2) {
+            node["opacity"] = json!(rng.range(0.05, 0.95));
+        }
+    }
+}
+
+/// Dashes for half of the strokes, and paints, dashes with every cap and shadows for most vectors
+/// (Task 65, P5).
+pub(crate) fn line(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(210_000 + seed);
+    let pick = |rng: &mut Rng, from: &[f64]| from[rng.next() as usize % from.len()];
+    let dash = |rng: &mut Rng, unit: f64| {
+        let lengths = [0, 1].map(|_| unit * pick(rng, &[0.1, 1.0, 2.0, 4.0, 9.0]));
+        json!(lengths)
+    };
+    for node in nodes {
+        if node["stroke"].is_object() && rng.chance(0.6) {
+            let stroke = &mut node["stroke"];
+            let (color, width) = (stroke["color"][3].clone(), stroke["width"][2].clone());
+            stroke["color"] = json!([color, color, color, color]);
+            stroke["width"] = json!([width, width, width, width]);
+            stroke["dash"] = dash(&mut rng, 2.0);
+        }
+        if node["kind"] != "vector" {
+            continue;
+        }
+        let vector = &mut node["vector"];
+        let unit = vector["viewBox"][2].as_f64().unwrap() / 24.0;
+        if rng.chance(0.4) {
+            vector["stroke"] = json!({"color":"#17324d","width":2.0 * unit,"join":"miter"});
+        }
+        if vector["stroke"].is_object() {
+            if rng.chance(0.6) {
+                let first = FILLS[rng.next() as usize % FILLS.len()];
+                let alpha = ["", "", "80", "00"][rng.next() as usize % 4];
+                let stops = json!([[0, format!("{first}{alpha}")], [1, "#d62456"]]);
+                vector["stroke"]["color"] = match rng.next() % 4 {
+                    0 => json!({"type":"diamond","stops":stops}),
+                    1 => json!({"type":"image","assetId":"half","fit":"contain"}),
+                    _ => json!({"type":"linear","angle":40,"stops":stops}),
+                };
+            }
+            if rng.chance(0.4) {
+                vector["stroke"]["dash"] = dash(&mut rng, unit);
+                vector["stroke"]["cap"] =
+                    json!(["butt", "round", "square"][rng.next() as usize % 3]);
+            }
+        }
+        if rng.chance(0.6) {
+            let shadow = |rng: &mut Rng| {
+                let color = ["#000000", "#d6245680", "#17324d33"][rng.next() as usize % 3];
+                json!({"x":pick(rng, &[0.0, 2.0, -5.0]),"y":pick(rng, &[0.0, 3.0, 40.0]),
+                    "blur":pick(rng, &[0.0, 0.0, 2.0, 8.0, 60.0]),"color":color})
+            };
+            let count = 1 + rng.next() % 4;
+            let shadows: Vec<_> = (0..count).map(|_| shadow(&mut rng)).collect();
+            vector["shadow"] = json!(shadows);
+        }
+    }
+}
+
 /// Whether a pixel is off by more than 8, in a design drawn whole and in a strip of it.
 #[test]
 fn random_designs_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), |_, _| {}, true);
+}
+
+#[test]
+fn random_designs_with_every_paint_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), repaint, true);
+}
+
+#[test]
+fn random_designs_with_dressed_texts_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), dress, true);
+}
+
+/// Gives some of the nodes, their fills and their shadows blend modes, and boxes several fills.
+pub(crate) fn mix(nodes: &mut [Value], seed: u64) {
+    const MODES: [&str; 16] = [
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+        "plus-lighter",
+    ];
+    let mut rng = Rng::new(30_000 + seed);
+    // Some have only a few: most of a design is then drawn as without any.
+    let often = [0.03, 0.12, 0.3][rng.next() as usize % 3];
+    let mode = |rng: &mut Rng| MODES[rng.next() as usize % MODES.len()];
+    for node in nodes.iter_mut() {
+        if rng.chance(often) {
+            node["blendMode"] = json!(mode(&mut rng));
+        }
+        let vector = node["kind"] == "vector";
+        if node["kind"] != "text" && rng.chance(often) {
+            let count = 1 + rng.next() % 3;
+            let extra = (0..count).map(|_| {
+                let color = FILLS[rng.next() as usize % FILLS.len()];
+                let alpha = ["", "", "80", "33"][rng.next() as usize % 4];
+                let color = json!(format!("{color}{alpha}"));
+                let blend = if rng.chance(0.7) { mode(&mut rng) } else { "normal" };
+                match rng.next() % 4 {
+                    0 => json!({"type":"image","assetId":"half","fit":"tile","scale":3,
+                        "opacity":0.6,"blendMode":blend}),
+                    1 => json!({"type":"diamond","stops":[[0,color],[1,"#20c0a0"]],"blendMode":blend}),
+                    _ => json!({"type":"solid","color":color,"blendMode":blend}),
+                }
+            });
+            let extra = json!(extra.collect::<Vec<_>>());
+            if vector {
+                node["vector"]["extraFills"] = extra;
+            } else {
+                node["extraFills"] = extra;
+            }
+        }
+        let (own, of) = match node["kind"].as_str() {
+            Some("text") => ("textShadow", Some(node)),
+            Some("vector") => ("vector", node.get_mut("vector")),
+            _ => ("shadow", Some(node)),
+        };
+        let key = if own == "vector" { "shadow" } else { own };
+        let shadows = of.and_then(|of| of.get_mut(key)?.as_array_mut());
+        for shadow in shadows.into_iter().flatten() {
+            if rng.chance(often) {
+                shadow["blendMode"] = json!(mode(&mut rng));
+            }
+            if own == "shadow" && shadow["inset"] != true && rng.chance(often) {
+                shadow["showBehind"] = json!(true);
+            }
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_blend_modes_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        if seed.is_multiple_of(3) {
+            line(nodes, seed);
+        }
+        mix(nodes, seed);
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+#[test]
+fn random_designs_with_dashes_and_shadowed_vectors_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), line, true);
+}
+
+/// Gives some of the nodes paints and effects that are made textures (Task 65, P10). What patterns
+/// repeat is the first box that is not one of those around them, wherever it is.
+pub(crate) fn roughen(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(110_000 + seed);
+    let parents: Vec<Option<String>> = (nodes.iter())
+        .map(|n| n["parentId"].as_str().map(str::to_owned))
+        .collect();
+    let index = |id: &str| nodes.iter().position(|n| n["id"] == id);
+    let around: Vec<Vec<usize>> = (0..nodes.len())
+        .map(|i| {
+            let parent = |i: &usize| index(parents[*i].as_deref()?);
+            std::iter::successors(Some(i), parent).collect()
+        })
+        .collect();
+    let ids: Vec<Value> = nodes.iter().map(|n| n["id"].clone()).collect();
+    for i in 0..nodes.len() {
+        if rng.chance(0.2) {
+            let color = json!(FILLS[rng.next() as usize % FILLS.len()]);
+            // Of nodes before it that are not around it: no two need each other then.
+            let other = rng.next() as usize % (i + 1);
+            let free = !around[i].contains(&other) && !around[other].contains(&i);
+            let paint = match rng.next() % 4 {
+                0 => json!({"type":"noise","size":rng.range(0.5, 30.0),"density":0.4,
+                    "colors":[color, "#ffffff80"]}),
+                1 => json!({"type":"mesh","points":[[0, 0, color], [1, 0.3, "#1d4ed8"],
+                    [0.4, 1, "#ffcc0040"]]}),
+                _ if free => json!({"type":"pattern","nodeId":ids[other],"opacity":0.7,
+                    "scale":rng.range(0.1, 1.0),"gap":rng.range(0.0, 8.0),"offset":"row"}),
+                _ => json!({"type":"noise"}),
+            };
+            let n = &mut nodes[i];
+            match n["kind"].as_str() {
+                Some("text") => n["fill"] = paint,
+                Some("vector") => n["vector"]["fill"] = paint,
+                _ => n["extraFills"] = json!([paint]),
+            }
+        }
+        if rng.chance(0.1) {
+            let size = rng.range(1.0, 12.0);
+            let effect = match rng.next() % 3 {
+                0 => json!({"type":"texture","size":size,"radius":rng.range(1.0, 20.0)}),
+                1 => json!({"type":"halftone","size":size,"colors":["#13182a", "#ffffff80"]}),
+                _ => json!({"type":"dither","size":size}),
+            };
+            nodes[i]["effects"] = json!([effect]);
+        }
+    }
+}
+
+/// Gives some of the nodes a mask and makes some a mask for those after them.
+pub(crate) fn mask_some(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(70_000 + seed);
+    let often = [0.05, 0.15, 0.3][rng.next() as usize % 3];
+    for node in nodes.iter_mut() {
+        if rng.chance(often) {
+            let kind = ["alpha", "alpha", "luminance"][rng.next() as usize % 3];
+            node["isMask"] = json!(kind);
+        }
+        if rng.chance(often) {
+            let color = |rng: &mut Rng| {
+                let alpha = ["", "", "00", "80", "33"][rng.next() as usize % 5];
+                format!("{}{alpha}", FILLS[rng.next() as usize % FILLS.len()])
+            };
+            let stops = json!([
+                [0, color(&mut rng)],
+                [0.6, color(&mut rng)],
+                [1, color(&mut rng)]
+            ]);
+            node["mask"] = match rng.next() % 6 {
+                0 => json!(color(&mut rng)),
+                1 => json!({"type":"image","assetId":"half","fit":"tile","scale":3}),
+                2 => json!({"type":"diamond","stops":stops}),
+                3 => json!({"type":"radial","stops":stops}),
+                _ => json!({"type":"linear","angle":90.0 * (rng.next() % 4) as f64,"stops":stops}),
+            };
+        }
+    }
+}
+
+/// Gives some of the boxes glass or a blur behind them that grows, and some layers one of their own
+/// (Task 65, P11).
+pub(crate) fn glaze(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(130_000 + seed);
+    for n in nodes.iter_mut() {
+        let boxed = n["kind"] != "text" && n["kind"] != "vector";
+        let ends = [rng.range(0.0, 20.0), rng.range(0.0, 20.0)];
+        let angle = 45.0 * (rng.next() % 8) as f64;
+        let effect = match rng.next() % 12 {
+            0 | 1 if boxed => json!({"type":"glass"}),
+            2 if boxed => json!({"type":"glass","radius":0,"depth":rng.range(0.0, 60.0),
+                "dispersion":1,"splay":1,"lightAngle":angle}),
+            3 | 4 if boxed => json!({"type":"backdrop-blur","radius":ends,"angle":angle}),
+            5 => json!({"type":"blur","radius":ends,"angle":angle}),
+            6 => {
+                n["effects"] = json!([{"type":"texture","size":4,"radius":3},
+                    {"type":"blur","radius":[0, ends[1]],"angle":angle}]);
+                continue;
+            }
+            _ => continue,
+        };
+        n["effects"] = json!([effect]);
+        if boxed && rng.chance(0.6) {
+            n["fill"] = json!("#ffffff33");
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_glass_and_growing_blurs_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), glaze, false);
+}
+
+/// On the board they are drawn without layers where that looks the same, like everything else.
+#[test]
+fn random_designs_with_made_textures_look_the_same_whole_and_in_parts() {
+    look_the_same(&seeds(), roughen, false);
+}
+
+#[test]
+fn random_designs_with_masks_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        mask_some(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+/// Turns and mirrors some of the nodes, and has some frames painted several times (Task 65, P8).
+pub(crate) fn turn_some(nodes: &mut [Value], seed: u64) {
+    let mut rng = Rng::new(250_000 + seed);
+    let often = [0.04, 0.12, 0.35][rng.next() as usize % 3];
+    let mut copied = 0;
+    for node in nodes.iter_mut().filter(|node| !node["parentId"].is_null()) {
+        if rng.chance(often) {
+            let angle = match rng.next() % 8 {
+                0 | 1 => [90.0, 180.0, 270.0, -90.0][rng.next() as usize % 4],
+                2 => [45.0, 0.2, -1.0, 89.5][rng.next() as usize % 4],
+                _ => rng.range(-180.0, 180.0),
+            };
+            node["rotate"] = json!(angle);
+        }
+        if rng.chance(often) {
+            node["flip"] = json!(["x", "y", "xy"][rng.next() as usize % 3]);
+        }
+        if copied < 3 && node["kind"] == "frame" && rng.chance(0.4 * often) {
+            copied += 1;
+            let count = 2 + rng.next() % 4;
+            let side = |rng: &mut Rng, of: &str| {
+                rng.range(-1.2, 1.2) * node["bounds"][of].as_f64().unwrap()
+            };
+            let offset = [side(&mut rng, "width"), side(&mut rng, "height")];
+            node["repeat"] = match rng.next() % 3 {
+                0 => json!({"type":"linear","count":count,"offset":offset}),
+                1 => json!({"type":"radial","count":count,"center":[rng.range(-0.5, 1.5), 1]}),
+                _ => json!({"type":"radial","count":count,"angle":rng.range(-60.0, 60.0)}),
+            };
+        }
+    }
+}
+
+#[test]
+fn random_designs_with_turned_nodes_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        if seed.is_multiple_of(3) {
+            line(nodes, seed);
+        }
+        turn_some(nodes, seed);
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+/// Masks over made textures, patterns of masked things, shadows of vectors in both, and what blends
+/// with any of them.
+#[test]
+fn random_designs_with_every_look_there_is_look_the_same_whole_and_in_parts() {
+    let change = |nodes: &mut [Value], seed: u64| {
+        if seed.is_multiple_of(2) {
+            dress(nodes, seed);
+        }
+        line(nodes, seed);
+        roughen(nodes, seed);
+        glaze(nodes, seed);
+        mask_some(nodes, seed);
+        if seed.is_multiple_of(3) {
+            mix(nodes, seed);
+        }
+        if !seed.is_multiple_of(5) {
+            turn_some(nodes, seed);
+        }
+    };
+    look_the_same(&seeds(), change, false);
+}
+
+/// `gentle`: nothing in the designs makes more of a difference below it, as some blend modes do.
+fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
     let mut resources = resources();
     let show = std::env::var_os("SHOW").is_some();
     let (mut far, mut worst, mut strips, mut coarse) = (0, 0, 0, 0);
     let (mut before, mut after) = (0, 0);
-    let seeds = seeds();
-    for &seed in &seeds {
+    for &seed in seeds {
         let number = match seed >= ICONS {
             true => seed - (ICONS - WIDE),
             false => seed,
@@ -503,7 +987,11 @@ fn random_designs_look_the_same_whole_and_in_parts() {
             false => Vec::new(),
         };
         let wide = (WIDE..ICONS).contains(&seed) || seed >= WIDE_ICONS;
-        let nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
+        let mut nodes = design(&mut rng, scale, seed >= TIGHT, wide, icons);
+        change(&mut nodes, seed);
+        if seed >= SOFT {
+            soften(&mut rng, &mut nodes, scale);
+        }
         let bounds = nodes[rng.next() as usize % nodes.len()]["bounds"].clone();
         let mut all = vec![node(
             "ground",
@@ -515,6 +1003,16 @@ fn random_designs_look_the_same_whole_and_in_parts() {
         all.extend(nodes);
         let scene = scene(all, 400.0, 300.0);
         let prepared = Prepared::new(&scene);
+        // Every third one is seen before there was time for its pictures.
+        if seed % 3 != 0 {
+            prepared.make(
+                &scene.nodes,
+                &mut resources,
+                &mut CpuShelf,
+                None,
+                &mut || true,
+            );
+        }
         // A corner of one of the nodes near the middle.
         let side = |rng: &mut Rng, at: &str, size: &str| {
             let end = if rng.chance(0.5) {
@@ -578,5 +1076,5 @@ fn random_designs_look_the_same_whole_and_in_parts() {
     assert_close(far, worst);
     // The filter is off at the ends of a strip, and the whole is off by its rounding.
     assert!(strips <= 2, "{strips}");
-    assert!(coarse + strips <= 10, "{coarse} + {strips}");
+    assert!(!gentle || coarse + strips <= 10, "{coarse} + {strips}");
 }

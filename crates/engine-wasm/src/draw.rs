@@ -6,7 +6,8 @@ use crate::model::Model;
 use fagent_paint_vello::vello_common::kurbo::{Affine, Rect, Shape, Vec2};
 use fagent_paint_vello::vello_common::peniko::Color;
 use fagent_paint_vello::{
-    card, encode_prepared, CardShadow, EncodeOptions, Painter, Shadows, StandIn,
+    card, encode_prepared, CardShadow, EncodeOptions, Making, Painter, Resources, Shadows, Shelf,
+    StandIn,
 };
 use serde::Serialize;
 
@@ -215,11 +216,9 @@ fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
     }
 }
 
-/// Records every placed frame of `model` into `p`.
-pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
-    let camera = view.camera();
-    let device = view.device();
-    let options = view.options();
+/// Whether `frame` may draw something in `view`.
+fn is_shown(frame: &Frame, view: &View, paint: &Resources) -> bool {
+    let place = &frame.placement;
     let reach = match view.backdrop {
         Backdrop::Card => CARD_SHADOWS
             .iter()
@@ -227,6 +226,90 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
             .fold(0.0, f64::max),
         Backdrop::None | Backdrop::Sheet => 3.0 * BACKDROP_BLUR_SIGMA + 1.0,
     };
+    let sheet = Rect::new(0.0, 0.0, place.width, place.height);
+    let mut extent = sheet
+        .inflate(reach, reach)
+        .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
+    let scene = match view.whole_labels {
+        true => frame.prepared.extent_with_labels(&frame.scene.nodes, paint),
+        false => frame.prepared.extent(),
+    };
+    if let Some(scene) = scene {
+        extent = extent.union(scene);
+    }
+    let device = view.device();
+    let shown = at(frame, view).transform_rect_bbox(extent);
+    shown.x1 > device.x0 && shown.x0 < device.x1 && shown.y1 > device.y0 && shown.y0 < device.y1
+}
+
+/// From the pixels of `frame` to those of `view`.
+fn at(frame: &Frame, view: &View) -> Affine {
+    view.camera() * Affine::translate((frame.placement.x, frame.placement.y))
+}
+
+/// Bytes of pictures on the board from which on frames out of view keep none.
+const PICTURES_KEPT: usize = 64 << 20;
+
+/// Makes the pictures that drawing `view` needs ([`Prepared::make`]), on the shelf of the backend
+/// that draws it. `more` is asked before each one. Where they show is in scene px of the board. All frames in view
+/// share what one alone may have ([`Room`]).
+///
+/// [`Prepared::make`]: fagent_paint_vello::Prepared::make
+pub fn make_pictures(
+    model: &mut Model,
+    view: &View,
+    shelf: &mut dyn Shelf,
+    more: &mut dyn FnMut() -> bool,
+) -> Making {
+    make_and_keep(model, view, shelf, more, PICTURES_KEPT)
+}
+
+/// [`make_pictures`] with `kept` in place of [`PICTURES_KEPT`].
+fn make_and_keep(
+    model: &mut Model,
+    view: &View,
+    shelf: &mut dyn Shelf,
+    more: &mut dyn FnMut() -> bool,
+    kept: usize,
+) -> Making {
+    let options = view.options();
+    let mut all = Making::default();
+    let mut room = model.room;
+    let (frames, paint) = model.frames_and_paint();
+    let frames = frames.into_iter().filter(|f| f.prepared.has_effects());
+    let (frames, hidden): (Vec<&Frame>, Vec<&Frame>) =
+        frames.partition(|frame| is_shown(frame, view, paint));
+    let wants = |frame: &&Frame| {
+        let seen = (at(frame, view), &options);
+        frame.prepared.wanted_pixels(&frame.scene.nodes, seen)
+    };
+    room.fit(frames.iter().flat_map(wants).collect());
+    for frame in &frames {
+        let seen = Some((at(frame, view), &options));
+        frame.prepared.give(room);
+        let making = frame
+            .prepared
+            .make(&frame.scene.nodes, paint, shelf, seen, more);
+        let place = Vec2::new(frame.placement.x, frame.placement.y);
+        all.shown.extend(making.shown.iter().map(|&r| r + place));
+        all.left |= making.left;
+        all.failed = all.failed.or(making.failed);
+    }
+    if !all.shown.is_empty() {
+        let bytes = |frame: &&Frame| frame.prepared.picture_bytes();
+        if frames.iter().chain(&hidden).map(bytes).sum::<usize>() > kept {
+            hidden
+                .iter()
+                .for_each(|frame| frame.prepared.drop_pictures());
+        }
+    }
+    model.room = room;
+    all
+}
+
+/// Records every placed frame of `model` into `p`.
+pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats {
+    let options = view.options();
     let mut stats = DrawStats {
         analytic_shadows: options.shadows == Shadows::Analytic,
         ..DrawStats::default()
@@ -234,28 +317,11 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
     let (frames, paint) = model.frames_and_paint();
     paint.start_picture();
     for frame in frames {
-        let place = &frame.placement;
-        let at = camera * Affine::translate((place.x, place.y));
-        let sheet = Rect::new(0.0, 0.0, place.width, place.height);
-        let mut extent = sheet
-            .inflate(reach, reach)
-            .union(sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y));
-        let scene = match view.whole_labels {
-            true => frame.prepared.extent_with_labels(&frame.scene.nodes, paint),
-            false => frame.prepared.extent(),
-        };
-        if let Some(scene) = scene {
-            extent = extent.union(scene);
-        }
-        let shown = at.transform_rect_bbox(extent);
-        if shown.x1 <= device.x0
-            || shown.x0 >= device.x1
-            || shown.y1 <= device.y0
-            || shown.y0 >= device.y1
-        {
+        if !is_shown(frame, view, paint) {
             stats.culled_frames += 1;
             continue;
         }
+        let at = at(frame, view);
         stats.frames += 1;
         if view.backdrop != Backdrop::None {
             p.set_transform(at);
@@ -276,6 +342,8 @@ pub fn draw<P: Painter>(p: &mut P, model: &mut Model, view: &View) -> DrawStats 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fagent_paint_vello::CpuShelf;
+    use serde_json::json;
 
     fn lod(px: f64, scale: f64) -> (f64, f64) {
         View {
@@ -295,6 +363,206 @@ mod tests {
         assert_eq!(lod(f64::INFINITY, 0.1), (0.0, 0.0));
         assert_eq!(lod(-4.0, 0.1), (0.0, 0.0));
         assert_eq!(lod(32.0, 0.0), (0.0, 0.0));
+    }
+
+    /// The scene of frame `id`, 200 × 100 px.
+    fn scene_of(id: &str, nodes: serde_json::Value) -> serde_json::Value {
+        json!({
+            "schemaVersion": 1, "coordinateSpace": "frame-local",
+            "provenance": {"projectId": "p", "revision": 1, "frameId": id, "theme": "default",
+                "viewport": {"width": 200, "height": 100}, "state": "default",
+                "sceneVersion": "s", "rendererVersion": "r", "sourceSceneKey": "k",
+                "fontManifestHash": "", "assetManifestHash": ""},
+            "nodes": nodes, "fonts": [], "assets": [], "diagnostics": []
+        })
+    }
+
+    /// Two frames, the second 1000 px to the right, each with a bar at y = 40.
+    fn board() -> Model {
+        let mut model = Model::new();
+        let node = |id: &str, parent: Option<&str>, bounds: [f64; 4], fill: &str| {
+            let [x, y, width, height] = bounds;
+            json!({"id": id, "parentId": parent, "kind": "frame", "lines": [], "fontId": null,
+                "bounds": {"x": x, "y": y, "width": width, "height": height}, "fontSize": 16,
+                "lineHeight": 24, "assetId": null, "fit": "contain", "opacity": 1, "clip": true,
+                "radius": 0, "crop": null, "fill": fill})
+        };
+        let mut layout = Vec::new();
+        for (i, id) in ["a", "b"].into_iter().enumerate() {
+            let mut bar = node("bar", Some(id), [0.0, 40.0, 200.0, 30.0], "#ffffff40");
+            bar["effects"] = json!([{"type": "backdrop-blur", "radius": 6}]);
+            let scene = scene_of(
+                id,
+                json!([node(id, None, [0.0, 0.0, 200.0, 100.0], "#3d6bd9"), bar]),
+            );
+            model.insert_scene(&scene.to_string()).unwrap();
+            model.commit(id);
+            layout.push(crate::Placement {
+                id: id.into(),
+                x: 1000.0 * i as f64,
+                y: 0.0,
+                width: 200.0,
+                height: 100.0,
+            });
+        }
+        model.set_layout(layout);
+        model
+    }
+
+    /// `count` frames of 1440 × 900 in rows of ten, each with one box of its size.
+    fn sheet(count: usize, look: serde_json::Value) -> Model {
+        let mut model = Model::new();
+        let mut layout = Vec::new();
+        for i in 0..count {
+            let id = format!("f{i}");
+            let node = |id: &str, parent: Option<&str>| {
+                json!({"id": id, "parentId": parent, "kind": "frame", "lines": [], "fontId": null,
+                    "bounds": {"x": 0, "y": 0, "width": 1440, "height": 900}, "fontSize": 16,
+                    "lineHeight": 24, "assetId": null, "fit": "contain", "opacity": 1, "clip": true,
+                    "radius": 0, "crop": null, "fill": "#3d6bd9"})
+            };
+            let mut full = node("full", Some(&id));
+            let look = look.as_object().unwrap().clone();
+            full.as_object_mut().unwrap().extend(look);
+            let mut scene = scene_of(&id, json!([node(&id, None), full]));
+            scene["provenance"]["viewport"] = json!({"width": 1440, "height": 900});
+            model.insert_scene(&scene.to_string()).unwrap();
+            model.commit(&id);
+            layout.push(crate::Placement {
+                id,
+                x: 1600.0 * (i % 10) as f64,
+                y: 1000.0 * (i / 10) as f64,
+                width: 1440.0,
+                height: 900.0,
+            });
+        }
+        model.set_layout(layout);
+        model
+    }
+
+    /// However many frames are in view, their pictures have room together. Each is made once for a view and once
+    /// more when there is much less or much more room for it, and none is missing while a new one is made.
+    #[test]
+    fn pictures_of_many_frames_share_one_budget() {
+        // One whole picture of it is 1 Mpx.
+        let grain = json!({"extraFills": [{"type": "noise", "size": 8, "density": 0.5,
+            "colors": ["#000000"], "seed": 1}]});
+        let mut model = sheet(100, grain);
+        let view = |scale: f64, x: f64, y: f64| View {
+            scale,
+            tx: -x * scale,
+            ty: -y * scale,
+            width: 1600.0,
+            height: 1000.0,
+            ..View::default()
+        };
+        let bytes = |model: &Model| -> Vec<usize> {
+            let frames = model.placed();
+            frames.map(|frame| frame.prepared.picture_bytes()).collect()
+        };
+        // How many it made, a few in each draw, and the most there was meanwhile.
+        let mut look = |view: View, draws: usize| {
+            let (mut made, mut most) = (0, 0);
+            for _ in 0..draws {
+                let mut left = 5;
+                let mut more = || {
+                    left -= 1;
+                    left > 0
+                };
+                let before = bytes(&model);
+                let shown: Vec<bool> = model
+                    .placed()
+                    .map(|frame| is_shown(frame, &view, &Resources::default()))
+                    .collect();
+                let making = make_pictures(&mut model, &view, &mut CpuShelf, &mut more);
+                let after = bytes(&model);
+                for i in (0..100).filter(|&i| shown[i] && before[i] > 0) {
+                    assert!(after[i] > 0, "frame {i} lost its picture");
+                }
+                most = most.max(after.iter().sum::<usize>());
+                made += making.shown.len();
+                if !making.left && draws == usize::MAX {
+                    break;
+                }
+            }
+            (made, most / 1_000_000, bytes(&model))
+        };
+        let all = view(0.1, 0.0, 0.0);
+        let (made, most, small) = look(all, usize::MAX);
+        assert_eq!(made, 100);
+        assert!((40..180).contains(&most), "{most} MB");
+        assert_eq!(look(all, 20).0, 0, "at rest none is made");
+
+        // Close to one frame, which gets all that it wants, and away again.
+        let (made, _, close) = look(view(1.0, 1600.0, 1000.0), usize::MAX);
+        assert_eq!(made, 1);
+        assert!(close[11] > 3 * small[11], "{} and {}", close[11], small[11]);
+        let (made, most, _) = look(all, usize::MAX);
+        assert!(made <= 100 && most < 180, "{made}, {most} MB");
+
+        // Over the board and back, at a scale where the number of frames in view goes up and down.
+        let mut made = 0;
+        for step in (0..60).chain((0..60).rev()) {
+            let at = f64::from(step) * 100.0;
+            let (more, most, _) = look(view(0.2, at, at), 1);
+            made += more;
+            assert!(most < 180, "{most} MB at {step}");
+        }
+        assert!(made <= 200, "{made} pictures");
+        let there = look(view(0.2, 0.0, 0.0), usize::MAX);
+        assert_eq!((there.0, look(view(0.2, 0.0, 0.0), 20).0), (0, 0));
+    }
+
+    #[test]
+    fn pictures_are_made_where_the_board_is_looked_at() {
+        let mut model = board();
+        let at = |x: f64| View {
+            scale: 2.0,
+            tx: -2.0 * x,
+            width: 400.0,
+            height: 200.0,
+            ..View::default()
+        };
+        let mut make = |x: f64, kept: usize| {
+            let making = make_and_keep(&mut model, &at(x), &mut CpuShelf, &mut || true, kept);
+            let bytes = ["a", "b"].map(|id| model.frame(id).unwrap().prepared.picture_bytes() > 0);
+            (making.shown, bytes)
+        };
+        let bar = |x: f64| Rect::new(x, 40.0, x + 200.0, 70.0);
+        assert_eq!(make(1000.0, usize::MAX), (vec![bar(1000.0)], [false, true]));
+        assert_eq!(make(0.0, usize::MAX), (vec![bar(0.0)], [true, true]));
+        assert_eq!(make(1000.0, 0), (vec![], [true, true]), "nothing new came");
+        // Beyond what is kept, frames out of view lose theirs, and get them again.
+        let mut model = board();
+        let mut make = |x: f64| {
+            let making = make_and_keep(&mut model, &at(x), &mut CpuShelf, &mut || true, 0);
+            let bytes = ["a", "b"].map(|id| model.frame(id).unwrap().prepared.picture_bytes() > 0);
+            (making.shown, bytes)
+        };
+        assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
+        assert_eq!(make(1000.0), (vec![bar(1000.0)], [false, true]));
+        assert_eq!(make(0.0), (vec![bar(0.0)], [true, false]));
+    }
+
+    /// A frame that is committed again has its effects in the very next draw.
+    #[test]
+    fn a_new_version_of_a_frame_keeps_its_effects() {
+        let mut model = board();
+        let view = View {
+            width: 200.0,
+            height: 100.0,
+            ..View::default()
+        };
+        make_pictures(&mut model, &view, &mut CpuShelf, &mut || true);
+        let bytes = |model: &Model| model.frame("a").unwrap().prepared.picture_bytes();
+        let before = bytes(&model);
+        let mut scene = model.frame("a").unwrap().scene.clone();
+        scene.nodes[0].fill = "#e8a15e".into();
+        let mut next = scene_of("a", json!(scene.nodes));
+        next["provenance"]["revision"] = json!(2);
+        model.insert_scene(&next.to_string()).unwrap();
+        model.commit("a");
+        assert!(before > 0 && bytes(&model) == before);
     }
 
     #[test]

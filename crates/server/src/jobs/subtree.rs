@@ -1,7 +1,10 @@
 //! Cuts one node's subtree out of a computed frame scene, as a scene of its own: the node at the
 //! origin, its viewport equal to its layout bounds, and no ancestors, so ancestor clip and
-//! opacity do not apply. Text line positions are node-relative and need no shift.
+//! opacity do not apply. Text line positions are node-relative and need no shift. The nodes that its patterns
+//! repeat come along from wherever they are, as roots that are not drawn themselves. The picture is of the node as
+//! it is laid out, upright and once, in its box: whoever puts it into a page turns and repeats it there.
 use crate::error::{ApiError, Result};
+use fagent_scene_input::repeated_ids;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -28,22 +31,35 @@ pub fn scene(frame: &Value, node_id: &str) -> Result<Value> {
             "Node has zero width or height in its frame's layout",
         ));
     }
-    // Scene nodes are in paint order, parents before children.
-    let mut kept = HashSet::from([node_id.to_owned()]);
+    let own = below(nodes, HashSet::from([node_id.to_owned()]));
+    let mut kept = own.clone();
+    loop {
+        let inside = nodes.iter().filter(|n| kept.contains(id_of(n)));
+        let more = inside.flat_map(repeated_ids).map(str::to_owned);
+        let more: HashSet<String> = more.collect();
+        if more.is_subset(&kept) {
+            break;
+        }
+        kept = below(nodes, kept.union(&more).cloned().collect());
+    }
+    // The node first: it is the one that is exported.
+    let (first, others) = (nodes.iter()).partition::<Vec<_>, _>(|n| own.contains(id_of(n)));
     let mut out = Vec::new();
-    for node in nodes {
-        let id = node["id"].as_str().unwrap_or_default();
-        let inside = id == node_id
-            || node["parentId"]
-                .as_str()
-                .is_some_and(|parent| kept.contains(parent));
-        if !inside {
+    for node in first.into_iter().chain(others) {
+        let id = id_of(node);
+        if !kept.contains(id) {
             continue;
         }
-        kept.insert(id.to_owned());
+        let parent = node["parentId"].as_str();
         let mut node = node.clone();
         if id == node_id {
             node["parentId"] = Value::Null;
+            for key in ["rotate", "flip", "repeat"] {
+                node.as_object_mut().map(|node| node.remove(key));
+            }
+        } else if !parent.is_some_and(|parent| kept.contains(parent)) {
+            node["parentId"] = Value::Null;
+            node["opacity"] = json!(0);
         }
         let b = &mut node["bounds"];
         b["x"] = json!(b["x"].as_f64().unwrap_or_default() - x);
@@ -54,6 +70,21 @@ pub fn scene(frame: &Value, node_id: &str) -> Result<Value> {
     scene["nodes"] = Value::Array(out);
     scene["provenance"]["viewport"] = json!({"width":width,"height":height});
     Ok(scene)
+}
+
+fn id_of(node: &Value) -> &str {
+    node["id"].as_str().unwrap_or_default()
+}
+
+/// The nodes of `ids` and everything in them. Scene nodes are in paint order, parents before children.
+fn below(nodes: &[Value], mut ids: HashSet<String>) -> HashSet<String> {
+    for node in nodes {
+        let parent = node["parentId"].as_str();
+        if parent.is_some_and(|parent| ids.contains(parent)) {
+            ids.insert(id_of(node).to_owned());
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -88,6 +119,56 @@ mod tests {
         assert_eq!(
             sub["provenance"]["viewport"],
             json!({"width":133.5,"height":64.0})
+        );
+    }
+
+    #[test]
+    fn a_node_by_itself_is_upright_and_once() {
+        let mut nodes = vec![
+            node("card", None, 0.0, 0.0, 40.0, 30.0),
+            node("icon", Some("card"), 8.0, 4.0, 16.0, 16.0),
+        ];
+        let turn = json!({"rotate":30,"flip":"x","repeat":{"type":"radial","count":4}});
+        for node in &mut nodes {
+            let turn = turn.as_object().unwrap().clone();
+            node.as_object_mut().unwrap().extend(turn);
+        }
+        let sub = scene(&json!({"provenance":{},"nodes":nodes}), "card").unwrap();
+        for (i, there) in [false, true].into_iter().enumerate() {
+            let keys = ["rotate", "flip", "repeat"];
+            let has = |key: &str| sub["nodes"][i].get(key).is_some();
+            assert_eq!(keys.map(has), [there; 3]);
+        }
+    }
+
+    #[test]
+    fn what_a_pattern_repeats_comes_along() {
+        let mut nodes = vec![
+            node("frame", None, 0.0, 0.0, 400.0, 300.0),
+            node("tiles", Some("frame"), 300.0, 0.0, 20.0, 20.0),
+            node("dot", Some("tiles"), 304.0, 4.0, 8.0, 8.0),
+            node("card", Some("frame"), 20.0, 30.0, 100.0, 64.0),
+            node("inner", Some("card"), 30.0, 40.0, 10.0, 10.0),
+            node("far", Some("frame"), 350.0, 0.0, 5.0, 5.0),
+        ];
+        let pattern = |id: &str| json!([{"type":"pattern","nodeId":id}]);
+        nodes[4]["extraFills"] = pattern("tiles");
+        // And what those repeat.
+        nodes[2]["stroke"] = json!({"paint":pattern("far")[0]});
+        let frame = json!({"provenance":{},"nodes":nodes});
+        let sub = scene(&frame, "card").unwrap();
+        let kept: Vec<_> = (sub["nodes"].as_array().unwrap().iter())
+            .map(|n| (&n["id"], &n["parentId"], &n["opacity"], &n["bounds"]["x"]))
+            .collect();
+        assert_eq!(
+            json!(kept),
+            json!([
+                ["card", null, null, 0.0],
+                ["inner", "card", null, 10.0],
+                ["tiles", null, 0, 280.0],
+                ["dot", "tiles", null, 284.0],
+                ["far", null, 0, 330.0]
+            ])
         );
     }
 

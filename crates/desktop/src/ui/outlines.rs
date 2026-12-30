@@ -36,6 +36,13 @@ pub static SHAPES: Outline = Outline {
     view_box: [0, -960, 960, 960],
 };
 
+/// A layer that masks others: what is seen through a hole.
+pub static MASK: Outline = Outline {
+    name: "mask",
+    path: "M5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3zM12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10z",
+    view_box: [0, 0, 24, 24],
+};
+
 /// Paints it `size` points high, or wide where it is wider.
 pub fn show(painter: &Painter, outline: &Outline, center: Pos2, size: f32, color: Color32) {
     let side = (size * painter.pixels_per_point()).round().max(1.0) as u16;
@@ -155,6 +162,14 @@ mod tests {
         let edge = |at: usize| !(7..=88).contains(&at);
         let mut pixels = (0..96).flat_map(|y| (0..96).map(move |x| (x, y)));
         assert!(pixels.all(|(x, y)| !(edge(x) || edge(y)) || alpha(x, y) == 0));
+    }
+
+    #[test]
+    fn a_mask_is_a_square_with_a_hole() {
+        let image = draw(&MASK, 96);
+        let alpha = |x: usize, y: usize| image.pixels[y * 96 + x].a();
+        assert_eq!((alpha(18, 18), alpha(78, 48)), (255, 255));
+        assert_eq!((alpha(48, 48), alpha(4, 48)), (0, 0));
     }
 
     #[test]

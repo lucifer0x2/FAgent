@@ -65,11 +65,12 @@ Base `/api/v1`, localhost. Success returns the described JSON value; failures re
 - `POST /projects/:projectId/exports` → `{projectId,revision,exports:[{nodeId,jobId,status,files?,error?}]}`. Body is the `export_nodes` MCP arguments without `projectId` and `preview`: `nodeIds` (1–8), optional `settings` (1–8), `theme`, `revision`, `waitMs` (0–10000). The exact MCP runtime schema, cross-field validation, pixel/queue budgets and pipeline apply. `projectId` or `preview` (MCP only) in the body and unknown fields are rejected. Same Host/Origin guard as other routes. This requests computed files and never changes the authored revision. Poll pending jobs with `GET /jobs/:jobId`, then download the returned file URL.
 - `GET /jobs/:jobId` → RenderJob.
 - `GET /jobs/:jobId/image` → PNG when ready, otherwise structured readiness error.
+- `GET /jobs/:jobId/pictures` → `{paints:[{paint,uri,area}],nodes:[{nodeId,uri,area}]}`: what of the scene the HTML preview cannot make itself, drawn when it is first asked for and kept with the job. `paint` is a noise, pattern or mesh as the scene has it, without its `blendMode`; `nodes` are those with a `halftone` or a `dither`. `uri` is a PNG as a data URI at 2 pixels per px, or fewer where the files would be more than 22 MB together, `area` `[x,y,width,height]` in px: of a tile from the corner of the box, `[0,0,1,1]` for a mesh, in the scene for a node. `IMAGE_NOT_READY` while the job has no scene.
 - `GET /jobs/:jobId/files/:index` → one file of a ready export job (`export_nodes`) with its MIME type and an attachment `Content-Disposition`; `FILE_NOT_FOUND` 404 for a wrong index or a render job, `IMAGE_NOT_READY` 409 while pending/failed.
 - `GET /projects/:projectId/assets/:assetId` → verified project asset bytes and correct MIME type.
 - Bundled font endpoint `/api/v1/fonts/font_bundled` serves the exact licensed fixture font.
 
-RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone) and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
+RenderJob: `{ jobId, status: "pending"|"ready"|"failed", projectId, revision, frameId, sceneKey?, scene?, provenance?, readiness?, diagnostics?, error?, imageUrl? }`. Ready `scene` conforms to `renderer/types.ts`; scene nodes may carry `clipAuthored: true` (the author set `clip: true`; text diagnostics only, painting reads `clip`), `stroke {color[4], width[4], align, dash?}` (sides [top, right, bottom, left], present only when a side is wider than 0; `scene-2`/`web-2`; `dash` `[on, off]` px only when authored (never for a solid `dash: []`), with one width and color on every side; `paint`, Task 65, what every side is painted with, `color` then being its mean), `textStroke` and `textShadow` (Task 65: see [Outlines and shadows of text](#outlines-and-shadows-of-text)), `extraFills` (Task 65: at most 7 fills painted over `fill`, in order, omitted when empty; a box whose fill Canvas2D cannot draw has it here, over a `transparent` `fill`: see [Paints](#paints); drawn by the Vello engine, the `vello` export, SVG and the HTML preview, other renderers draw `fill` alone and their scenes carry a `CANVAS_NOT_DRAWN {property, count, nodeIds}` diagnostic), `extraStrokes` (Task 55: the painted entries of an authored stroke list after the first, in order, bottom first; never without `stroke`, at most 3, omitted when empty; drawn only by the Vello engine, the `vello` export and the HTML preview, other renderers draw `stroke` alone), `effects` (Task 65: `[{type: "blur"|"backdrop-blur", radius}]`, at most one of each type, radius 0..250 px as the standard deviation of CSS `blur()`, resolved, omitted when none shows; `backdrop-blur` never on text and vectors; drawn by the Vello engine, the `vello` export and the HTML preview, SVG draws `blur` alone, other renderers report `CANVAS_NOT_DRAWN`; a frame draws 32 backdrop effects, and the scene names those after them in an `EFFECT_LIMIT {limit, count, nodeIds}` diagnostic) `mask`, `isMask` and `adjust` (Task 65: see [Masks](#masks) and [Adjusted images](#adjusted-images)), and `hidden: true` (`visible:false` on the node or an ancestor below the scene root: zero bounds at the parent's origin, no lines, never painted or hit; omitted otherwise); its provenance source revision is authoritative. Failure never returns success for strict PNG. Scene can be present with missing-resource diagnostics for labeled non-strict viewer placeholders, while strict export fails.
 
 ExportJob (same routes and job table): `{ jobId, kind: "export", nodeId, status, projectId, revision, frameId (the root frame), sceneKey, provenance?, readiness?, files?: [{ url, fileName, format, mimeType, scale, width, height, bytes }], error? }`; never `scene` or `imageUrl`. A failed export (for example `EMPTY_BOUNDS`, `PIXEL_BUDGET`, `EXPORT_SCALE_RANGE`) has `status: "failed"`; a `PIXEL_BUDGET` error (render or export) carries `maxPixels`, `requestedPixels` and `maxScale` (or `maxHeight` for a hug root over budget at scale 1). Details: `docs/SERVER.md`, "Exporting node images".
 
@@ -253,8 +254,9 @@ or group, never directly under a page (`parentId`), since a page shows only fram
 | `path` (required) | SVG path data, or a list of 1–64 `{d, fill?, stroke?, fillRule?, opacity?}`, bottom first | |
 | `viewBox` | `[width, height]` or `[x, y, width, height]`, literal numbers | `[24, 24]` |
 | `fillRule` | `nonzero` or `evenodd` | `nonzero` |
-| `fill` | As on boxes (a gradient spans the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
-| `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
+| `fill` | As on boxes (gradients and images are placed in the node's box), or `"none"` | `#182230` when neither the node nor the entry has a paint |
+| `stroke` | One `{color, width?, cap?, join?, dash?}`, centered on the path; `color` a solid or a paint over the node's box; `width` and `dash` in view box units; `cap` `round`, `butt` or `square`; `join` `round`, `miter` or `bevel` | none; width 1, round |
+| `shadow` | 0..4 layers `{x?, y?, blur?, color, blendMode?}` in px, no `spread`, `inset` or `showBehind` (Task 65) | none |
 
 `create_node` also takes `svg`, markup or the name of a file in the project's inbox, in the place of
 `path`, `viewBox` and `fillRule`. It is converted before the batch is stored, so no read, history or
@@ -263,10 +265,15 @@ and `height`, and an opacity around all of it `opacity`, unless the operation gi
 result lists the icons by the key that recolors them, `svg:{stroke:[…],fill:[…],count?}`
 ([rules, limits and codes](SERVER.md#svg-markup-and-files-as-vectors)).
 
-An entry takes the node's paint where it leaves its own out, a stroke key by key; its `fill` is
-solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is refused. Entries
+An entry takes the node's paint where it leaves its own out, a stroke key by key; its `fill` and
+its stroke are solid, and `"none"` paints nothing. A stroke that gets a color from nowhere is refused. Entries
 are objects: a list in the place of one is refused, although layout would read it by position.
-`radius`, `clip`, `shadow`, `layout`, `theme`, text and image keys fail with `allowedKeys`.
+`radius`, `clip`, `layout`, `theme`, text and image keys fail with `allowedKeys`.
+
+A `shadow` is cast by all that the vector paints, fills and strokes as one shape, and is as strong as its
+color, however much they let through; it shows under them too. In a scene it is `vector.shadow`, never the
+`shadow` of a box, and `vector.stroke` has the paint in `color`. SVG files draw both, a shadow as a
+`<filter>` over a black copy of the paths.
 
 The view box is drawn whole and centered in the node's box. An unset or `hug` side is that of the
 view box, or keeps its ratio beside the other side; a parent does not stretch it.
@@ -287,6 +294,181 @@ apply to a vector ([Icons](COMPONENTS.md#icons)). It may not stand directly unde
 
 What draws it: every Vello backend, SVG export and the HTML preview. A PNG of a `chromium` server
 and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
+
+### Paints
+
+The `fill` of a box, a text or a `vector`, a fill style, the `fill` of a text style, the `color` of a
+stroke, and their states and overrides take a solid (hex, `{"tokenId"}`,
+`{"styleId"}`) or an object with a `type` (Task 65). Shadows, one side of a stroke and entries of a
+vector's `path` take solids.
+
+| `type` | Keys |
+| --- | --- |
+| `linear` | `angle?` (180), or `from` and `to`; `stops` |
+| `radial`, `diamond` | `center?` ([0.5, 0.5]), `radius?` px or [rx, ry] (to the farthest corner), `angle?` (0, turns it), `stops` |
+| `conic` | `angle?` (0, up), `center?`, `stops` |
+| `solid` | `color`, in a fill style no other style; only needed for an `opacity` or a `blendMode` |
+| `image` | `assetId`; `fit?` `cover` (default), `contain`, `fit` or `tile`; `crop?` (not for tiles); `scale?` 0.01..100 (tiles, px per image pixel); `adjust?` as on [image nodes](#adjusted-images) |
+| `noise` | `size?` 0.5..100 (1, px of a grain), `density?` 0..1 (0.5, places that have one), `colors?` 1..3 (black), `seed?` 0..4294967295 (0) |
+| `pattern` | `nodeId`, `scale?` 0.01..100 (1), `gap?` 0..10000 px (0), `offset?` `row` or `column` |
+| `mesh` | `points`: 3..16 `[x, y, color]`, x and y 0..1, parts of the box |
+
+- `from`, `to` and `center` are parts of the box, -10..10; angles are degrees clockwise. `stops` are
+  2..16 `[position, color]`, blended premultiplied as in CSS. Colors take color tokens, `scale` and
+  `density` number tokens, `size` and `gap` dimension tokens, all in the node's theme.
+- Each takes `opacity?` 0..1. In a scene it is in the alpha of the colors, and only an `image` and a
+  `pattern` have the field.
+- An `assetId` in a paint counts as a reference like an image node's: a missing one is refused, the
+  asset is in the scene's `assets`, in the page's guards and in the scope of an export, and a file that
+  cannot be read fails strict exports. Boards show `#ffe4e6` in the shape until it is there.
+- **`noise`** is square grains over what is below: a tile that repeats from the box's top left corner, the same
+  bytes for the same keys on every platform. Grains below half a device px are drawn as their mean color.
+- **`pattern`** repeats the box of another node from the top left corner on, cut at that box and without the
+  node's own `opacity`: with 0 it is seen in its patterns alone. `offset` moves every other row (column) by half a
+  tile. `nodeId` counts as a reference (`node:<id>`): an authored node of the same root frame, in a component one
+  of that component, not the node itself or one around it, and no chain of patterns that needs itself or has more
+  than 8 links. That is checked on the result of a batch, so a node cannot be deleted or moved away while a
+  pattern needs it. In an instance the ID means the instance's own copy if there is one; a scene has that one's
+  ID. A copy of a subtree (`duplicate_subtree`) repeats the copies in it. A style with a pattern serves one root
+  frame. A repeated node with `visible:false` takes no space, so there is nothing to repeat: `PATTERN_EMPTY`.
+- **`mesh`** melts colors into one another: at a place each counts `1 / (d² + 0.04)²`, where `d` is its distance
+  in parts of the box; the sum of the premultiplied colors is divided by that of the weights.
+- In a scene, a box has the paints that Canvas2D knows (solids, `linear` by angle, `radial` without a
+  turn) in `fill` and the others in `extraFills`; a vector has its own in `vector.fill`.
+- `fill` of a box or a vector is also a list of 0..8 paints and colors, bottom first (`[]` is transparent), in
+  which each may have a `blendMode`. A fill style, a state and an override may be a list as well and replace
+  the whole `fill`; no list is in another. A text has one paint, and a `fill` animation needs one color. A scene
+  has the first in `fill` if Canvas2D knows it and it has no mode, and the others in `extraFills` (up to 8);
+  a color with a mode is `{type:"solid",color,blendMode}` there. A vector has them in `vector.extraFills`.
+- SVG files have no conic gradient and draw it in 64 steps (`SVG_PAINT_APPROXIMATED`). A PNG of a
+  `chromium` server leaves out what is in `extraFills`; its file says `CANVAS_NOT_DRAWN node=…`.
+- A painted stroke is one for all sides, placed in the node's box also where the stroke lies outside of
+  it. An `image` but for tiles and a `mesh` are stretched over all of a stroke instead: over the box as far as the stroke
+  goes out of it, on a vector half the `width` of its `stroke`, on a text by its `align`. A gradient without a length, such as a
+  vertical one on a box without a height, is its last stop. The scene `stroke` has the `paint` and, for Canvas2D, the mean of it in `color`.
+
+### Blend modes and `showBehind`
+
+`blendMode` (Task 65) of any node but a page, of a paint in a list and of a shadow: the names of CSS
+`mix-blend-mode`, `normal` to `luminosity`, and `plus-lighter`. Other spellings, and what only Figma has, are
+refused with the name that is meant.
+
+- A node is put as one picture on what its **group** painted before it. Groups are the root frame, on which a
+  mode has no effect, nodes with a mode of their own, a `mask`, `opacity` below 1 or an effect on the layer, turned and
+  repeated ones, and what is seen through a sibling. A frame that only
+  clips is none, whatever its fill. `normal` is the same as no mode.
+- A paint or a shadow meets everything below it: what is behind the node as well, where the fills below let
+  that through.
+- An outer shadow is cut under its box, as in CSS. `showBehind: true` leaves that out, so that it shows through
+  a translucent fill. Under a `backdrop-blur` or `glass` it has no effect: what those show is painted over it. It is refused with `inset` and on text and vectors, whose shadows are never cut.
+- Scenes have `blendMode` and `showBehind` only where they do something, and never a `blendMode` on the root.
+  SVG files have the modes of nodes, of fills and of the shadows of vectors. Canvas2D draws everything as `normal`, the bottom fill alone, and
+  says `CANVAS_NOT_DRAWN`.
+
+### Effects
+
+`effects` of any node but a page is a list with at most one of each `type` (Task 65):
+
+| `type` | Keys | What it does |
+| --- | --- | --- |
+| `blur` | `radius` 0..250 or `[start, end]`, `angle?` | Blurs the node with all in it; `radius` is the standard deviation, as in CSS `blur()` |
+| `backdrop-blur` | as `blur` | Blurs what is behind a box |
+| `glass` | all optional: `radius` 0..250 (3), `refraction` 0..1 (0.8), `depth` 0..200 px (20), `dispersion` 0..1 (0.3), `lightIntensity` 0..1 (0.8), `lightAngle` (-45), `splay` 0..1 (0.2) | Shows what is behind a box through a pane of glass with a round edge |
+| `texture` | `size` 0.5..100, `radius` 0..50 | Moves every point of the node by up to `radius` px, as noise with bumps of `size` px says |
+| `halftone` | `size` 0.5..100, `colors?` 1..2 | Dots on a grid turned by 45°, `size` px apart, that cover as much as the node is dark there; `colors` are that of the dots and that between them, else their own on nothing |
+| `dither` | `size` 0.5..100, `colors?` 2..8 | Squares of `size` px, each of one of `colors` (from dark to light), mixed in Bayer's 8 × 8 order; without them each channel is 0 or full |
+
+- Lengths take dimension tokens, colors color tokens and solid fill styles. A state's and an override's list
+  replaces the resting one.
+- Those on the node are applied in the order of the list, like a CSS `filter`; `backdrop-blur` and `glass` are not of
+  them, and a box has one of these two at most.
+- A blur with `[start, end]` grows evenly from one to the other along a line at `angle` (-360..360, 180: down) across the box
+  of the node, which is that of a `linear` gradient; beyond the box it stays. Both ends alike are one radius, also in a scene, whose
+  growing blurs always have an `angle`. Where a backdrop has a radius of 0 it is what is behind it, at any zoom.
+- `glass`: the edge reaches `depth` px into the box, at most to its middle. At a part t of the way in, a point shows what is
+  `depth` × `refraction` × (1 - t)³ px further inside, blurred by `radius`; `dispersion` of 1 bends red a fifth less and blue a
+  fifth more. Light comes from `lightAngle` (0: the top, clockwise) and makes the outline white where that faces it, 0.6 times as much
+  on the opposite side, and a little darker elsewhere; `splay` lets it fall all around and shine into the box. Fills are over the glass.
+  With `radius`, `lightIntensity` and `refraction` or `depth` at 0 it is what is behind it. A scene has every key of it. The names
+  are Figma's, whose frost is twice `radius` and whose formulas are not published.
+  `halftone` and `dither` keep the shape of the node, its alpha, and only change its colors.
+- `texture` is `feTurbulence` (`fractalNoise`, `baseFrequency` 0.5 / `size`, 3 octaves, seed 0) and
+  `feDisplacementMap` (`scale` 2 × `radius`, channels R and G) from the node's top left corner on.
+- All but even blurs are drawn at 2 pixels per px, so they get softer beyond 200 %, and coarser where a node is larger than 1
+  Mpx at that size. Where the effects, noises, meshes and patterns of a frame would have more than 32 Mpx, the largest get coarser.
+- SVG files have an even `blur` and `texture`, and say `SVG_EFFECT_NOT_EXPORTED` for the others. Canvas2D draws none
+  (`CANVAS_NOT_DRAWN`).
+
+### Masks
+
+`mask` and `isMask` (Task 65) on any node but a page, also as overrides; interaction states take neither.
+
+- **`mask`**: one paint, a color, gradient or image. The node with everything in it, its shadows and its layer effects,
+  is seen through the alpha of that paint, placed in its box and cut at the corners of that, as CSS `mask-image` does.
+  Outside of the box nothing is seen. `"none"` takes away the mask of a component. `opacity` and `blendMode` come after it.
+- **`isMask`**: `true` or `"alpha"`, or `"luminance"`; `false` is as good as none. The node is not drawn. Its later
+  siblings, up to the next mask or the last, are one group seen through its alpha, or through its luminance times its
+  alpha: 0.2126 R + 0.7152 G + 0.0722 B of the stored values, as in CSS and SVG. It may be anything: a text, an icon, a
+  frame with children, blurred, faded, or with a `mask` of its own. Its `blendMode` has nothing to work on.
+- A mask that is hidden is none, for its siblings and for those of the mask before it, and one with `opacity` 0 hides
+  all of them. One without its image masks as the box of its placeholder. One with nothing after it shows nothing.
+- It is laid out like any node. In a row or column that is a place beside what it masks, which `get_design_context`
+  says (`MASK_IN_LAYOUT`): masks are for `free` layouts.
+- Hit tests keep to boxes: the mask is found where no later sibling is, and what is masked also beside the mask.
+- Scenes have `mask` as a paint and `isMask` as `"alpha"` or `"luminance"`, only where they do something and never `isMask` on the
+  root. SVG files have both as `<mask>`. Canvas2D draws the mask like any node and all of its siblings, and says
+  `CANVAS_NOT_DRAWN`.
+
+### Turns and copies
+
+`rotate`, `flip` and `repeat` (Task 65) on any node but a page and what stands on one, also on instances and as overrides;
+interaction states take none of them. All three are paint alone: layout, `bounds`, `hug`, `fill` and what is beside the
+node are those of the upright node, once.
+
+- **`rotate`**: -360..360 degrees clockwise about the middle of the box, or a number token. **`flip`**: `"x"` (left and right
+  change places), `"y"`, `"xy"`; `"none"` takes away that of a component. A node is mirrored first and then turned, as by
+  CSS `scale` and `rotate`, with everything in it: children, clip, shadows, mask and effects. A keyframe's `rotate` adds to it.
+- **`repeat`** of a frame or group: `{type:"linear", count, offset:[x,y]}` paints it `count` times (2..100, itself
+  included), each `offset` px (-10000..10000, or dimension tokens) further than the one before; `{type:"radial", count,
+  center?, angle?}` turns each by `angle` degrees more (number token; 360 / `count` without it) about `center`, in parts of the box
+  (`[0.5,0.5]`). It is one value: an override and a merge write replace it, `"none"` takes it away. All copies are one
+  picture for the `rotate`, `mask`, `effects`, `opacity` and `blendMode` of the node. They are no nodes: they have no IDs,
+  take no space and are not hit.
+- **Limits.** The repeats of a root frame, components and overrides included, paint at most 2,000 nodes more than it has: each node in
+  a repeated one counts, times the repeats around it. A commit that would paint more is refused at `repeat`, and so is one
+  with an effect on what is behind a box (`backdrop-blur`) in a repeated node: there is something else behind every copy.
+- **Groups.** What blends in a turned or repeated node ends there, as in CSS. A `backdrop-blur` in or on a turned
+  node still shows what is behind that, wherever its root frame has it.
+- A pattern repeats the upright node, and an export of a node has it upright and once: whoever places it turns it.
+- Scenes have the three only where they do something, and never on the root. `bounds` in a scene, also of what is in a
+  turned node, are those of layout; the engine's `NodeBounds` has the corners as they are seen (`quad`) beside them. SVG files have them as `transform` and
+  `<use>`. Canvas2D draws every node upright and once, hits it there and says `CANVAS_NOT_DRAWN`.
+
+### Adjusted images
+
+`adjust` (Task 65) on image nodes and in `image` paints: any of `exposure`, `contrast`, `saturation`, `temperature`, `tint`,
+`highlights` and `shadows`, each a number -1..1 or a number token. Merge writes and overrides change single sliders of a
+node; in a paint, which is one value, the whole object. 0 leaves the pixels as they are, to the bit, and a scene has only
+the sliders that are moved. An image that a frame shows with several sets of sliders has all of its pixels for the first, and there are
+64 Mpx for the others together: past that the largest are drawn coarser. Figma has the same seven and documents them in words alone, so the look is close, not equal.
+SVG files and the preview have the original image behind a filter with the painters' numbers. Canvas2D draws it as it is
+(`CANVAS_NOT_DRAWN`).
+
+### Outlines and shadows of text
+
+On a text, `stroke` and `shadow` are those of its glyphs (Task 65); states, overrides and `[]` work as on
+boxes.
+
+- `stroke`: one `{color, width?, align?}`, `color` a solid or a paint, `width` one number (1), `align`
+  `outside` (default, under the glyphs), `center` or `inside` (over them). No `dash`, no list of several,
+  no color or width per side. It takes no layout space and runs around what the glyphs of a line cover
+  together, corners mitered to 4 times its width. An underline has none.
+- `shadow`: 0..4 layers of `{x?, y?, blur?, color, blendMode?}`, no `spread`, `inset` or `showBehind`. They follow the glyphs, the
+  outline and the underline, whatever the alpha of the fill. Under a fill that is seen through they show,
+  an outside outline does not.
+- A scene has them as `textStroke {paint, width, align}` and `textShadow`, never as `stroke` and `shadow`,
+  which are those of a box for every renderer. SVG files leave out the shadows (`SVG_SHADOW_NOT_EXPORTED`).
+  Canvas2D draws neither, nor a text whose fill is a paint, and says `CANVAS_NOT_DRAWN`.
 
 ### Hover animation sources
 

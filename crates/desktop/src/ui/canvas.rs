@@ -245,7 +245,8 @@ impl Label<'_> {
 }
 
 /// The outline of the selected node, on the edge of its box as in the web viewer: no gap, and
-/// square whatever the node's corners are (owner's decision, 2026-12-24).
+/// square whatever the node's corners are (owner's decision, 2026-12-24). That of a turned node is
+/// turned.
 fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
     let Some(selected) = tab.selection() else {
         return;
@@ -259,8 +260,14 @@ fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
     let Some(shape) = shape else {
         return;
     };
-    let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
     let stroke = Stroke::new(OUTLINE, theme::ACCENT);
+    if let Some(corners) = shape.quad {
+        let corners = corners.map(|[x, y]| on_screen(&tab.camera, canvas, [x, y, 0.0, 0.0]).min);
+        let outline = egui::Shape::closed_line(corners.into(), stroke);
+        ui.painter_at(canvas).add(outline);
+        return;
+    }
+    let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
     ui.painter_at(canvas)
         .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
 }

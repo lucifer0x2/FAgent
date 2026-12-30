@@ -89,6 +89,7 @@ async fn run(
         prepare(&mut computed, work);
         let exported = work.export.as_ref().map(|spec| spec.node_id.as_str());
         crate::vector_diagnostics::append(&mut computed["scene"], exported);
+        fagent_scene_input::scene_diagnostics::report_canvas(&mut computed["scene"]);
         let rendered = async {
             let mut painter = Painter::Chromium(worker_mut(config, worker)?);
             if let Some(spec) = &work.export {
@@ -132,6 +133,7 @@ fn prepare(computed: &mut Value, work: &Work) {
     computed["scene"]["provenance"]["sourceSceneKey"] = json!(work.key);
     super::states::apply(&mut computed["scene"], &work.input);
     crate::text_diagnostics::append(&mut computed["scene"], &work.text_overflow_intent);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut computed["scene"]);
 }
 
 async fn run_native(

@@ -17,7 +17,7 @@ use fagent_engine_wasm::{draw, DrawStats, Model, View};
 use fagent_paint_vello::vello_common::filter_effects::Filter;
 use fagent_paint_vello::vello_common::kurbo::{Affine, BezPath, Rect};
 use fagent_paint_vello::vello_common::paint::PaintType;
-use fagent_paint_vello::vello_common::peniko::Fill;
+use fagent_paint_vello::vello_common::peniko::{BlendMode, Fill};
 use fagent_paint_vello::Painter;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
@@ -32,6 +32,7 @@ struct Counts {
     blurred: usize,
     clip_layers: usize,
     opacity_layers: usize,
+    blend_layers: usize,
     filter_layers: usize,
 }
 
@@ -63,7 +64,13 @@ impl Painter for Null {
     fn push_opacity_layer(&mut self, _: f32) {
         self.0.opacity_layers += 1;
     }
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {
+        self.0.blend_layers += 1;
+    }
     fn push_filter_layer(&mut self, _: Filter) {
+        self.0.filter_layers += 1;
+    }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
         self.0.filter_layers += 1;
     }
     fn pop_layer(&mut self) {}
@@ -111,10 +118,22 @@ impl Painter for Dropping<'_> {
             Painter::push_opacity_layer(&mut *self.ctx, opacity);
         }
     }
+    fn push_blend_layer(&mut self, blend: BlendMode, opacity: f32) {
+        self.open.push(!self.all);
+        if !self.all {
+            Painter::push_blend_layer(&mut *self.ctx, blend, opacity);
+        }
+    }
     fn push_filter_layer(&mut self, filter: Filter) {
         self.open.push(!self.all);
         if !self.all {
             Painter::push_filter_layer(&mut *self.ctx, filter);
+        }
+    }
+    fn push_faint_filter_layer(&mut self, filter: Filter, opacity: f32) {
+        self.open.push(!self.all);
+        if !self.all {
+            Painter::push_faint_filter_layer(&mut *self.ctx, filter, opacity);
         }
     }
     fn pop_layer(&mut self) {

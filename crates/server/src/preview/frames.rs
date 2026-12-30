@@ -109,7 +109,7 @@ struct Walk<'a> {
     frames: HashMap<String, bool>,
     /// `component:`, `style:` and `token:` keys whose users are still to be found.
     queue: Vec<String>,
-    /// For each token, the tokens and styles built on it; made when the first token is followed.
+    /// For each token and style, the tokens and styles built on it; made when the first is followed.
     built_on: Option<HashMap<String, Vec<String>>>,
 }
 
@@ -135,13 +135,13 @@ impl Walk<'_> {
         }
     }
 
-    /// Finds what shows `key`: nodes, and for a token the tokens and styles built on it.
+    /// Finds what shows `key`: nodes, and for a token or a style the tokens and styles built on it.
     fn follow(&mut self, key: &str) {
         let after = self.after;
         for user in after.indexes.reference_users(key) {
             self.climb(Tree::After, user, false);
         }
-        if key.starts_with("token:") {
+        if !key.starts_with("component:") {
             let built_on = self.built_on.get_or_insert_with(|| built_on(after));
             // Taken out: a key is followed once.
             self.queue.extend(built_on.remove(key).unwrap_or_default());
@@ -168,7 +168,7 @@ impl Walk<'_> {
     }
 }
 
-/// The tokens and styles that refer to each token, by key.
+/// The tokens and styles that refer to each token and style, by key.
 fn built_on(shared: &SharedSnapshot) -> HashMap<String, Vec<String>> {
     let (tokens, styles) = (&shared.snapshot.tokens, &shared.snapshot.styles);
     let tokens = tokens.iter().map(|t| ("token", &t.id, &t.value));

@@ -147,6 +147,19 @@ fn masters_styles_and_tokens_lead_to_the_screens_that_show_them() {
     assert_eq!(d.frames(mixed), ["c", "a"]);
 }
 
+/// The colors of a noise in a style may be other styles.
+#[test]
+fn a_style_leads_to_the_screens_that_show_it_in_another_style() {
+    let d = Design::new();
+    let style = |id: &str, value: Value| json!({"op":"upsert_style","style":{"id":id,"name":id,"kind":"fill","value":value}});
+    d.apply(json!([
+        style("red", json!("#ff0000")),
+        style("grain", json!({"type":"noise","colors":[{"styleId":"red"}]})),
+        {"op":"update_node","id":"a-other","props":{"fill":{"styleId":"grain"}}},
+    ]));
+    assert_eq!(d.frames(json!([style("red", json!("#00ff00"))])), ["a"]);
+}
+
 /// An icon is a component without a frame of its own: the frame that holds it comes first, then the
 /// screens with an instance of it.
 #[test]

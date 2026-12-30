@@ -1,19 +1,20 @@
 //! What a scene needs and does not have yet. In place of a text without its font or an image there
-//! is a placeholder, whose label is not where the text or image would be.
+//! is a placeholder, whose label is not where the text or image would be. A paint without its image
+//! is one color, in the shape of whatever it paints.
 use crate::cull;
 use crate::groups::{self, Groups};
 use crate::prepared::Prepared;
 use crate::resources::Resources;
 use fagent_layout::SceneNode;
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use vello_common::kurbo::Rect;
 
 /// Whether text or image `n` is drawn as a placeholder.
 pub(crate) fn is_missing(n: &SceneNode, resources: &Resources) -> bool {
-    let there = |id: &Option<String>, has: &dyn Fn(&str) -> bool| id.as_deref().is_some_and(has);
     match n.kind.as_str() {
-        "text" => !there(&n.font_id, &|id| resources.has_font(id)),
-        "image" => !there(&n.asset_id, &|id| resources.has_image(id)),
+        "text" => !(n.font_id.as_deref()).is_some_and(|id| resources.has_font(id)),
+        "image" => !n.image().is_some_and(|key| resources.has_image(&key)),
         _ => false,
     }
 }
@@ -31,13 +32,15 @@ impl Needs {
     fn of(nodes: &[SceneNode]) -> Self {
         let (mut fonts, mut images, mut unnamed) = (Vec::new(), Vec::new(), false);
         for n in nodes {
-            let (ids, id) = match n.kind.as_str() {
-                "text" => (&mut fonts, &n.font_id),
-                "image" => (&mut images, &n.asset_id),
-                _ => continue,
-            };
-            unnamed |= id.is_none();
-            ids.extend(id.clone());
+            images.extend(n.images().map(Cow::into_owned));
+            match n.kind.as_str() {
+                "text" => {
+                    unnamed |= n.font_id.is_none();
+                    fonts.extend(n.font_id.clone());
+                }
+                "image" => unnamed |= n.asset_id.is_none(),
+                _ => {}
+            }
         }
         for ids in [&mut fonts, &mut images] {
             ids.sort_unstable();

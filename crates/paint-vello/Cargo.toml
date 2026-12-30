@@ -10,7 +10,7 @@ default = ["cpu"]
 # vello_cpu backend: native PNG export and the parity reference.
 cpu = ["dep:vello_cpu"]
 # vello_gpu scene encoding (renderer backends are chosen by the embedding crate).
-gpu = ["dep:vello_gpu", "dep:glifo"]
+gpu = ["dep:vello_gpu", "dep:glifo", "vello_gpu/gradient_sweep"]
 # Native CLIs: a scene JSON to PNG with vello_cpu (images decoded by fagent-paint-core).
 cli = ["export", "dep:png"]
 # Strict server/CLI PNG export through the shared fagent-paint-core contract.
@@ -40,6 +40,15 @@ name = "paint-vello-export"
 path = "src/bin/paint_vello_export.rs"
 required-features = ["cli"]
 
+# The same pictures on both backends, the GPU's natively (tests/backends).
+[[test]]
+name = "backends"
+path = "tests/backends/main.rs"
+required-features = ["cpu", "gpu"]
+
 [dev-dependencies]
 sha2 = "=0.10.9"
 png = "=0.18.1"
+pollster = "=1.0.3"
+vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }

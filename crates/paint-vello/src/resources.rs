@@ -1,20 +1,92 @@
 //! Fonts and images the encoder can draw, plus caches that persist across
 //! encodes: shaped lines and glyph outlines (shaping is the costly part of text).
+use crate::contour;
 use crate::outlines::{Outline, Outlines};
 use crate::painter::Glyph;
 use crate::shaped::{Run, Shaped};
 use fagent_text::{DrawMemory, LineExtents, PathSink, ScalerFont};
+#[cfg(feature = "cpu")]
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use vello_common::kurbo::{BezPath, Rect, Shape};
-use vello_common::paint::ImageSource;
+use vello_common::geometry::RectU16;
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape};
+use vello_common::paint::{ImageSource, TextureRegion};
 use vello_common::peniko::{Blob, FontData};
 
 pub struct Image {
     pub source: ImageSource,
+    /// Its size. Pixels of another size are stretched to it ([`Image::stretched`]).
     pub width: u32,
     pub height: u32,
 }
+
+impl Image {
+    /// The same pixels, stretched to an image of `width` × `height`: one that was averaged down
+    /// ([`crate::shrunk`]) is drawn like the larger one, and has tiles as large as that.
+    pub fn stretched(mut self, width: u32, height: u32) -> Self {
+        let own = (self.width, self.height);
+        if let ImageSource::ExternalTexture { source_region, .. } = &mut self.source {
+            // Only here is it known how large the texture is.
+            let sides = (u16::try_from(own.0), u16::try_from(own.1));
+            if let (true, (Ok(w), Ok(h))) = (own != (width, height), sides) {
+                *source_region = TextureRegion::Rect(RectU16::new(0, 0, w, h));
+            }
+        }
+        (self.width, self.height) = (width, height);
+        self
+    }
+
+    /// From the pixels of `source` to those of the image.
+    pub(crate) fn stretch(&self) -> Affine {
+        let (width, height) = match &self.source {
+            ImageSource::Pixmap(pixmap) => (pixmap.width(), pixmap.height()),
+            ImageSource::ExternalTexture {
+                source_region: TextureRegion::Rect(own),
+                ..
+            } => (own.width(), own.height()),
+            _ => return Affine::IDENTITY,
+        };
+        let by = |size: u32, own: u16| f64::from(size) / f64::from(own.max(1));
+        Affine::scale_non_uniform(by(self.width, width), by(self.height, height))
+    }
+}
+
+/// An image as the encoder finds it.
+pub(crate) struct Stored {
+    pub image: Image,
+    /// Each about half as large as the one before. Pictures ([`crate::made`]) have so few pixels
+    /// that most of an image's would be skipped, and what is left of a fine pattern is not its mean.
+    smaller: Vec<Image>,
+    /// Pixels of the picture for one px of the scene.
+    scale: f64,
+}
+
+impl Stored {
+    fn new(image: Image) -> Self {
+        Self {
+            image,
+            smaller: Vec::new(),
+            scale: 1.0,
+        }
+    }
+
+    /// What to draw where `at` puts the pixels of the image, and where to put that.
+    pub fn source(&self, at: Affine) -> (&ImageSource, Affine) {
+        let of = |image: &'_ Image| at * image.stretch();
+        let mut found = (&self.image.source, of(&self.image));
+        for image in &self.smaller {
+            if found.1.determinant().abs().sqrt() * self.scale >= FINE {
+                break;
+            }
+            found = (&image.source, of(image));
+        }
+        found
+    }
+}
+
+/// How large a pixel of an image has to be in a picture, in pixels of that, to be seen.
+const FINE: f64 = 0.7;
 
 /// When shaped lines and outlines that were not drawn lately are forgotten: about 500,000 glyphs.
 /// There can be twice as much, and as much as one picture has.
@@ -41,7 +113,10 @@ pub(crate) struct Size {
 #[derive(Default)]
 pub struct Resources {
     pub(crate) fonts: BTreeMap<String, Font>,
-    pub(crate) images: BTreeMap<String, Image>,
+    /// By [`fagent_layout::image_key`]: one that is adjusted is an image of its own.
+    pub(crate) images: BTreeMap<String, Stored>,
+    /// Pixels of those images that are in pictures ([`crate::made`]), which the CPU draws.
+    copies: BTreeMap<String, Stored>,
 }
 
 impl Resources {
@@ -89,16 +164,81 @@ impl Resources {
     }
 
     pub fn add_image(&mut self, id: impl Into<String>, image: Image) {
-        self.images.insert(id.into(), image);
+        let id = id.into();
+        // One of another content under the same name.
+        self.copies.remove(&id);
+        if let ImageSource::Pixmap(_) = &image.source {
+            let (width, height) = (image.width, image.height);
+            let source = image.source.clone();
+            let copy = Image {
+                source,
+                width,
+                height,
+            };
+            self.copies.insert(id.clone(), Stored::new(copy));
+        }
+        self.images.insert(id, Stored::new(image));
+    }
+
+    /// The pixels of an image that a backend keeps elsewhere, for the pictures it is in
+    /// ([`crate::Prepared::copied_images`]).
+    pub fn add_copy(&mut self, id: impl Into<String>, copy: Image) {
+        self.copies.insert(id.into(), Stored::new(copy));
+    }
+
+    pub fn has_copy(&self, id: &str) -> bool {
+        self.copies.contains_key(id)
+    }
+
+    /// Runs `draw` with the images that the CPU can draw.
+    #[cfg(feature = "cpu")]
+    pub(crate) fn on_cpu<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+        std::mem::swap(&mut self.images, &mut self.copies);
+        let drawn = draw(self);
+        std::mem::swap(&mut self.images, &mut self.copies);
+        drawn
+    }
+
+    /// Gets `images` ready to be drawn small. Within [`Resources::on_cpu`].
+    #[cfg(feature = "cpu")]
+    pub(crate) fn halve(&mut self, images: &[Cow<'_, str>]) {
+        for id in images {
+            if let Some(stored) = self.images.get_mut(&**id) {
+                if stored.smaller.is_empty() {
+                    stored.smaller = crate::made::halves(&stored.image);
+                }
+            }
+        }
+    }
+
+    /// The next picture has `scale` pixels for one px of the scene.
+    #[cfg(feature = "cpu")]
+    pub(crate) fn picture_begins(&mut self, scale: f64) {
+        for stored in self.images.values_mut() {
+            stored.scale = scale;
+        }
+    }
+
+    /// Forgets one image that its backend no longer has, or is to free.
+    pub fn remove_image(&mut self, id: &str) -> Option<Image> {
+        self.copies.remove(id);
+        self.images.remove(id).map(|stored| stored.image)
     }
 
     /// Forgets every image, when the backend that holds them is gone.
     pub fn clear_images(&mut self) {
         self.images.clear();
+        self.copies.clear();
     }
 
     pub fn has_font(&self, id: &str) -> bool {
         self.fonts.contains_key(id)
+    }
+
+    /// Width and height of an image that is there.
+    pub fn image_size(&self, id: &str) -> Option<(u32, u32)> {
+        let image = &self.images.get(id)?.image;
+        Some((image.width, image.height))
     }
 
     pub fn has_image(&self, id: &str) -> bool {
@@ -146,6 +286,28 @@ impl Font {
                 run.glyphs.iter().filter_map(outline).collect(),
             ))
         })
+    }
+
+    /// What lines `width` CSS px wide along the outlines of `run` cover, see [`crate::contour`].
+    pub(crate) fn stroked(&mut self, run: &Run, size: f32, width: f32) -> Option<Arc<Outlines>> {
+        let scale = self.size(size)?.scale;
+        let em = f64::from(size) / scale;
+        Some(run.stroked(width.to_bits(), || {
+            let outline = |g: &Glyph| {
+                let outline = self.outline(g.id, size)?;
+                let draw = || {
+                    let line = contour::stroked(&outline, f64::from(width) / scale, em);
+                    Some(Arc::new(line))
+                };
+                let key = (g.id, size.to_bits(), width.to_bits());
+                Some(Outline {
+                    path: self.shaped.path(key, draw)?,
+                    x: g.x,
+                    y: g.y,
+                })
+            };
+            Outlines::new(run.glyphs.iter().filter_map(outline).collect())
+        }))
     }
 
     /// The box of a line's glyph outlines in CSS px from its origin; `None` without any.
@@ -229,7 +391,7 @@ impl Font {
             outline.draw(DrawMemory::Scratch, &mut sink).ok()?;
             (!sink.0.elements().is_empty()).then(|| Arc::new(sink.0))
         };
-        self.shaped.path((glyph, size.to_bits()), draw)
+        self.shaped.path((glyph, size.to_bits(), 0), draw)
     }
 }
 

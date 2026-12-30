@@ -115,8 +115,8 @@ impl Window {
         if let Some(canvas) = canvas {
             let screen = (self.target.width(), self.target.height());
             let scale = f64::from(scale());
-            self.core
-                .draw_board(&self.gpu, &mut self.painter, canvas, scale, screen);
+            // A picture of it has every effect.
+            while (self.core).draw_board(&self.gpu, &mut self.painter, canvas, scale, screen) {}
         }
         let jobs = self.context.tessellate(output.shapes, scale());
         self.painter.textures(&self.gpu, &output.textures_delta);

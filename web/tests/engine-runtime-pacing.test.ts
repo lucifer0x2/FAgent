@@ -332,6 +332,18 @@ test("worker: a camera stream that animation frames keep drawing does not stall 
   assert.ok(calls.filter((call) => call === "render:webgpu").length >= 3, "the pan was drawn");
 });
 
+test("worker: effects left out for want of time are drawn by the next frames, and then none is", async () => {
+  const { module, calls } = fakeModule({ unfinished: 2 });
+  const { attach, posted, flush } = runtime(module);
+  await attach("webgl2");
+  const renders = () => calls.filter((call) => call.startsWith("render")).length;
+  flush();
+  assert.equal(renders(), 1);
+  for (let frame = 0; frame < 6; frame++) flush();
+  assert.equal(renders(), 3, "one more for each draw that was not finished, then the board rests");
+  assert.equal(posted.filter((message) => message.type === "drawn").length, 3);
+});
+
 test("worker: a collapse threshold from the page reaches the engine once and redraws once", async () => {
   const { module, calls } = fakeModule();
   const { handle, attach, posted, flush } = runtime(module);

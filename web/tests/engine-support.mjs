@@ -71,8 +71,8 @@ export const LONG_TASKS = () => {
   }
 };
 
-export async function withFixture(action) {
-  const fixture = await startSceneFixture();
+export async function withFixture(action, options) {
+  const fixture = await startSceneFixture(options);
   const vite = await startVite(fixture.baseURL);
   try {
     return await action({ fixture, base: vite.base });

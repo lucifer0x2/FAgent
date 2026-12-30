@@ -15,6 +15,7 @@ async fn fixture(s: &Server) -> String {
         {"op":"create_node","id":"box","kind":"rectangle","parentId":"master","props":{"x":10,"y":10,"width":20,"height":20,"fill":"#aaaaaa","states":{"hover":{"fill":{"tokenId":"childHover"}}}}},
         {"op":"create_node","id":"hidden","kind":"rectangle","parentId":"master","props":{"x":40,"y":10,"width":20,"height":20,"fill":"#bbbbbb","states":{"hover":{"fill":{"tokenId":"childHover"},"opacity":1}}}},
         {"op":"create_node","id":"label","kind":"text","parentId":"master","props":{"x":70,"y":10,"text":"Hi","fontId":"font_bundled","fontSize":14,"lineHeight":20,"states":{"hover":{"fill":"#182230"}}}},
+        {"op":"create_node","id":"icon","kind":"vector","parentId":"master","props":{"x":110,"y":10,"path":"M4 4h16v16z"}},
         {"op":"create_node","id":"instance","kind":"instance","parentId":"frame","props":{"componentId":"master","x":20,"y":20,"overrides":{"hidden":{"visible":false}}}}
     ])).await;
     assert_eq!(result["committedRevision"], 1, "{result}");
@@ -96,13 +97,13 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             assert!(definition.get("resolvedStates").is_none());
         }
     }
-    // Font keys stay off instances; a text descendant has no state shadow (no box).
+    // Font keys stay off instances; a vector descendant has no state radius (no box).
     for (props, field) in [
         // Root `states` (FB-40) and `layout` (FB-30) are instance keys; font keys are not.
         (json!({"fontSize":12}), "props.fontSize"),
         (
-            json!({"overrides":{"label":{"states":{"focus":{"shadow":[]}}}}}),
-            "props.overrides.label.states.focus.shadow",
+            json!({"overrides":{"icon":{"states":{"focus":{"radius":4}}}}}),
+            "props.overrides.icon.states.focus.radius",
         ),
     ] {
         let rejected = s
@@ -115,17 +116,13 @@ async fn instances_states_context_keeps_master_virtual_variants_and_theme_resour
             .await;
         assert_eq!(rejected["error"]["field"], field, "{rejected}");
         let allowed = rejected["error"]["allowedKeys"].as_array().unwrap();
-        // Instance keys include the resting shadow; the text state keys do not.
+        // Instance keys include the resting radius; those of a vector's states do not.
         let state_keys = field.contains(".states.");
         assert_eq!(
-            !allowed.contains(&json!("shadow")),
+            !allowed.contains(&json!("radius")),
             state_keys,
             "{rejected}"
         );
-        if state_keys {
-            let message = rejected["error"]["message"].as_str().unwrap();
-            assert!(message.contains("wrap text in a frame"), "{rejected}");
-        }
     }
     assert_eq!(
         s.get(&format!("/api/v1/projects/{p}/snapshot")).await["revision"],

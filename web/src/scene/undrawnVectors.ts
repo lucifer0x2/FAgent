@@ -1,40 +1,80 @@
-/** What people see when Canvas2D shows a scene with vectors, which it leaves out. */
-import type { Scene } from "../../../renderer/types.ts";
+/**
+ * What people see when Canvas2D shows a scene with vectors, or with paints, effects, masks and turns it does
+ * not know: it leaves that out.
+ */
+import type { Scene, SceneNode } from "../../../renderer/types.ts";
 
 /** Starts the notice; the server's own note about a PNG has no colon here. */
 export const VECTOR_NOT_DRAWN = "VECTOR_NOT_DRAWN:";
 
-// Scenes are immutable and a board reports on every publish, so each is counted once.
-const counts = new WeakMap<Scene, number>();
+/** What a node has that Canvas2D does not draw, by property: the rows of
+ * `crates/scene-input/src/scene_diagnostics/undrawn.rs`. */
+const PROPERTIES: [string, (node: SceneNode) => unknown][] = [
+  // A gradient fills boxes only: such a text it leaves out.
+  ["fill", ({ kind, fill, extraFills }) => extraFills || (kind === "text" && typeof fill === "object")],
+  ["effects", (node) => node.effects],
+  ["stroke", (node) => node.textStroke || node.stroke?.paint],
+  [
+    "shadow",
+    (node) => node.textShadow || node.shadow?.some((one) => one.blendMode || one.showBehind),
+  ],
+  ["blendMode", (node) => node.blendMode],
+  ["adjust", (node) => node.adjust],
+  ["mask", (node) => node.mask],
+  ["isMask", (node) => node.isMask],
+  ["rotate", (node) => node.rotate],
+  ["flip", (node) => node.flip],
+  ["repeat", (node) => node.repeat],
+];
 
-function vectorCount(scene: Scene) {
-  let count = counts.get(scene);
-  if (count === undefined) {
+type Counts = { vectors: number; properties: number[] };
+
+// Scenes are immutable and a board reports on every publish, so each is counted once.
+const counts = new WeakMap<Scene, Counts>();
+
+function count(scene: Scene): Counts {
+  let found = counts.get(scene);
+  if (!found) {
     // What nobody would see is not missed: hidden, or faded out like its parent. The server counts
     // the same for its PNG. Parents come before their children.
     const shown = new Set<string>();
-    count = 0;
-    for (const { id, parentId, kind, hidden, opacity } of scene.nodes) {
+    found = { vectors: 0, properties: PROPERTIES.map(() => 0) };
+    for (const node of scene.nodes) {
+      const { id, parentId, kind, hidden, opacity } = node;
       if (hidden || opacity === 0 || (parentId && !shown.has(parentId)))
         continue;
       shown.add(id);
-      if (kind === "vector") count++;
+      const isVector = kind === "vector";
+      if (isVector) found.vectors++;
+      // A vector is missing as a whole, but what it masks is drawn.
+      for (const [i, [property, has]] of PROPERTIES.entries())
+        if ((!isVector || property === "isMask") && has(node)) found.properties[i]++;
     }
-    counts.set(scene, count);
+    counts.set(scene, found);
   }
-  return count;
+  return found;
 }
+
+const total = (scenes: (Scene | undefined)[], of: (counts: Counts) => number) =>
+  scenes.reduce((sum, scene) => sum + (scene ? of(count(scene)) : 0), 0);
 
 /** One notice for all shown scenes together, or none. */
 export function undrawnVectors(scenes: (Scene | undefined)[]): string[] {
-  const count = scenes.reduce(
-    (sum, scene) => sum + (scene ? vectorCount(scene) : 0),
-    0,
-  );
+  const count = total(scenes, (counts) => counts.vectors);
   if (!count) return [];
   const missing =
     count === 1
       ? "1 icon or shape is"
       : `${count} icons and shapes are`;
   return [`${VECTOR_NOT_DRAWN} ${missing} not drawn by the Canvas2D fallback`];
+}
+
+/** Likewise for what nodes lack, with the number of them for each property. */
+export function undrawnProperties(scenes: (Scene | undefined)[]): string[] {
+  const missing = PROPERTIES.flatMap(([property], i) => {
+    const count = total(scenes, (counts) => counts.properties[i]);
+    return count ? [`${property} (${count})`] : [];
+  });
+  if (!missing.length) return [];
+  return [`CANVAS_NOT_DRAWN: nodes are without ${missing.join(", ")} in the Canvas2D fallback`];
 }

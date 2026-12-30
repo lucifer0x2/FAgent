@@ -2,6 +2,7 @@
 mod export_support;
 #[allow(dead_code)]
 mod native_support;
+use base64::Engine;
 use export_support::{decode, design, pixel};
 use native_support::Server;
 use serde_json::{json, Value};
@@ -133,4 +134,75 @@ async fn native_exports_share_crops_scales_targets_transparency_svg_and_errors()
     assert_eq!(own["exports"][0]["files"][1]["fileName"], "Box-own.png");
     assert_eq!(own["exports"][0]["files"][1]["width"], 96);
     assert!(!s.root.path().join("worker").exists());
+}
+
+/// An image that nothing but fills refer to, from its import to the pixels of a box and an icon.
+#[tokio::test]
+async fn an_image_fill_is_drawn_and_its_missing_file_fails_the_export() {
+    let s = Server::start().await;
+    let p = s.project().await;
+    // Four pixels: two red, two blue.
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 4, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&[255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255])
+        .unwrap();
+    writer.finish().unwrap();
+    let base64 = base64::engine::general_purpose::STANDARD.encode(file);
+    let imported = s.call("import_asset", json!({"projectId":p,"expectedRevision":0,"idempotencyKey":"tile","mediaType":"image/png","base64":base64})).await;
+    let asset = imported["asset"]["id"].as_str().unwrap().to_owned();
+    let tile = json!({"type":"image","assetId":asset,"fit":"tile","scale":4});
+    let mut ops = design();
+    ops.as_array_mut().unwrap().extend([
+        json!({"op":"create_node","id":"tiled","kind":"rectangle","parentId":"frame",
+            "props":{"width":32,"height":32,"x":0,"y":0,"fill":tile}}),
+        json!({"op":"create_node","id":"icon","kind":"vector","parentId":"frame",
+            "props":{"width":32,"height":32,"x":0,"y":0,"viewBox":[4,4],"path":"M0 0h4v2H0z",
+                "fill":tile}}),
+    ]);
+    assert_eq!(s.batch(&p, 1, ops).await["committedRevision"], 2);
+    let nodes = json!(["tiled", "icon"]);
+    let result = export(&s, &p, nodes.clone(), json!([{"scale":1},{"format":"svg"}])).await;
+    for (item, below) in result["exports"].as_array().unwrap().iter().zip([255, 0]) {
+        assert_eq!(item["status"], "ready", "{result}");
+        assert!(item["files"][0].get("diagnostics").is_none(), "{result}");
+        let image = decode(&download(&s, &item["files"][0]).await);
+        // Eight px of each, twice across.
+        for (x, color) in [(4, [255, 0, 0, 255]), (12, [0, 0, 255, 255])] {
+            assert_eq!(pixel(&image, x, 3), color, "{x}");
+            assert_eq!(pixel(&image, x + 16, 13), color, "{x}");
+        }
+        assert_eq!(pixel(&image, 2, 25)[3], below);
+        let svg = String::from_utf8(download(&s, &item["files"][1]).await).unwrap();
+        assert!(svg.contains("<pattern") && svg.contains(&base64), "{svg}");
+    }
+
+    // Its bytes are gone: neither file pretends that nothing is missing.
+    let snapshot = s.get(&format!("/api/v1/projects/{p}/snapshot")).await;
+    let hash = snapshot["assets"][0]["contentHash"].as_str().unwrap();
+    let mut folders = vec![s.root.path().to_owned()];
+    let mut removed = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.to_string_lossy().contains(hash) {
+                std::fs::remove_file(path).unwrap();
+                removed += 1;
+            }
+        }
+    }
+    assert!(removed > 0);
+    for setting in [
+        json!({"scale":3}),
+        json!({"format":"svg","suffix":"-again"}),
+    ] {
+        let result = export(&s, &p, nodes.clone(), json!([setting])).await;
+        for item in result["exports"].as_array().unwrap() {
+            assert_eq!(item["error"]["code"], "RESOURCE_NOT_READY", "{result}");
+        }
+    }
 }

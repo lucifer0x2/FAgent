@@ -68,24 +68,62 @@ export interface SceneNode {
   letterSpacing?: number;
   decoration?: { line: string; offset: number; thickness: number };
   fill: Paint;
+  /** Fills painted over `fill`, in order. Drawn by the Vello engine, the HTML preview and SVG
+   * export; Canvas2D and Chromium export draw `fill` alone and report `CANVAS_NOT_DRAWN`. A box
+   * whose fill Canvas2D cannot draw has it here, over a transparent `fill`. */
+  extraFills?: SceneFill[];
   assetId: string | null;
   fit: string;
+  /** Of an image node; absent when nothing. Drawn by the Vello engine, the HTML preview and SVG export;
+   * Canvas2D and Chromium export report `CANVAS_NOT_DRAWN`. */
+  adjust?: Adjust;
   opacity: number;
   clip: boolean;
   /** Present when the author set `clip: true` (not a frame default); diagnostics only. */
   clipAuthored?: boolean;
   radius: number | Quad;
   shadow?: SceneShadow[];
+  /** Effects on the node and on what is behind it, at most one of each type. Drawn by the Vello
+   * engine and the HTML preview (SVG: `texture` and an even `blur`); Canvas2D and Chromium export report
+   * `CANVAS_NOT_DRAWN`. */
+  effects?: Effect[];
+  /** How the node, as one picture, is put on what its group painted before it; absent when normal and
+   * on the root. Drawn by the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium
+   * export report `CANVAS_NOT_DRAWN`. */
+  blendMode?: BlendMode;
+  /** The node with everything in it is seen through the alpha of this paint, in its box. This and
+   * `isMask`: the Vello engine, the HTML preview and SVG export; Canvas2D and Chromium export draw all
+   * of it and report `CANVAS_NOT_DRAWN`. */
+  mask?: ScenePaint;
+  /** Not drawn: the siblings after it, up to the next mask, are one group seen through it. */
+  isMask?: "alpha" | "luminance";
+  /** Degrees clockwise about the middle of the box, after `flip` has mirrored it there. `bounds`, here and in all
+   * that is in it, are those of the upright node. This, `flip` and `repeat`: the Vello engine, the HTML preview and
+   * SVG export; Canvas2D and Chromium export draw it upright and once and report `CANVAS_NOT_DRAWN`. */
+  rotate?: number;
+  flip?: "x" | "y" | "xy";
+  /** The node with everything in it is painted `count` times: each `offset` px further than the one before, or
+   * turned by `angle` degrees more, 360 / `count` without it, about `center` in parts of the box. */
+  repeat?:
+    | { type: "linear"; count: number; offset: [number, number] }
+    | { type: "radial"; count: number; center?: [number, number]; angle?: number };
   crop: { x: number; y: number; width: number; height: number } | null;
   stroke?: SceneStroke;
   /** Strokes painted over `stroke`, in order; only with `stroke`. Drawn by the Vello engine and
    * the HTML preview; Canvas2D, Chromium export and `?scene=server` draw `stroke` alone. */
   extraStrokes?: SceneStroke[];
+  /**
+   * The outline of a text's glyphs, and their shadows, first on top (`spread` 0, `inset` false).
+   * Drawn by the Vello engine and the HTML preview; SVG export leaves out the shadows, Canvas2D
+   * both. `stroke` and `shadow` are those of a box and never on a text.
+   */
+  textStroke?: TextStroke;
+  textShadow?: SceneShadow[];
   /** `visible:false` here or on an ancestor: a zero box at the parent origin, never painted or hit. */
   hidden?: boolean;
   /**
    * Present on nodes of kind `vector`, whose own `fill` is "transparent" and which have no
-   * stroke, shadow or radius. Drawn by the Vello engine, SVG export and the HTML preview;
+   * stroke, shadow or radius of a box. Drawn by the Vello engine, SVG export and the HTML preview;
    * Canvas2D draws nothing.
    */
   vector?: SceneVector;
@@ -93,7 +131,68 @@ export interface SceneNode {
 export type Quad = [number, number, number, number];
 export type Paint = string | { type: "linear"; angle: number; stops: [number, string][] }
   | { type: "radial"; center: [number, number]; radius: number | [number, number] | null; stops: [number, string][] };
-export interface SceneShadow { x: number; y: number; blur: number; spread: number; color: string; inset: boolean }
+type Stops = [number, string][];
+/** Every kind of paint; `from`, `to` and `center` are parts of the box, `angle`s degrees. */
+export type ScenePaint = Paint
+  | { type: "linear"; angle?: number; from: [number, number]; to: [number, number]; stops: Stops }
+  | RingPaint
+  | { type: "conic"; angle: number; center: [number, number]; stops: Stops }
+  | ImagePaint
+  | MadePaint;
+/** Pictures to the renderer: grain, the node `nodeId` repeated, and colors that melt into one another. */
+export type MadePaint =
+  | { type: "noise"; size: number; density: number; colors: string[]; seed: number }
+  | {
+    type: "pattern"; nodeId: string; scale?: number; gap?: number; offset?: "row" | "column";
+    /** Of the other two it is in the colors. */
+    opacity?: number;
+  }
+  | { type: "mesh"; points: [x: number, y: number, color: string][] };
+/** `radius` null reaches the farthest corner; `angle` turns the rings about the center. */
+interface Rings<Type> {
+  type: Type; center: [number, number]; radius: number | [number, number] | null;
+  angle?: number; stops: Stops;
+}
+export type RingPaint = Rings<"radial"> | Rings<"diamond">;
+/** `mix-blend-mode`. */
+export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
+  | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference" | "exclusion"
+  | "hue" | "saturation" | "color" | "luminosity" | "plus-lighter";
+/** A paint of a list. With a mode, a color is an object as well. */
+export type SceneFill = ScenePaint
+  | { type: "solid"; color: string; blendMode: BlendMode }
+  | (Exclude<ScenePaint, string> & { blendMode: BlendMode });
+/** What is done to the pixels of an image, each -1..1 and absent at 0: `web/src/preview/adjust.ts`. */
+export interface Adjust {
+  exposure?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number;
+  highlights?: number; shadows?: number;
+}
+/** `scale` is px per image pixel, for tiles; `crop` a part of the image, for the others. */
+export interface ImagePaint {
+  type: "image"; assetId: string; fit: "cover" | "contain" | "fit" | "tile";
+  crop?: { x: number; y: number; width: number; height: number }; scale?: number;
+  /** Of the other paints it is in the colors. */
+  opacity?: number;
+  adjust?: Adjust;
+}
+/** `showBehind`: it goes on under a box that lets it through, where CSS cuts it. That and `blendMode`
+ * only in the Vello engine and the HTML preview. */
+export interface SceneShadow {
+  x: number; y: number; blur: number; spread: number; color: string; inset: boolean;
+  blendMode?: BlendMode; showBehind?: boolean;
+}
+/** Those on the layer are applied in the order of the list. The `radius` of a blur is the standard
+ * deviation, as in CSS `blur()`, that of a texture how far a point is moved. */
+export type Effect =
+  | { type: "blur" | "backdrop-blur"; radius: number }
+  /** From one side of the box to the other, along `angle` as that of a gradient. */
+  | { type: "blur" | "backdrop-blur"; radius: [number, number]; angle: number }
+  | {
+      type: "glass"; radius: number; refraction: number; depth: number; dispersion: number;
+      splay: number; lightIntensity: number; lightAngle: number;
+    }
+  | { type: "texture"; size: number; radius: number }
+  | { type: "halftone" | "dither"; size: number; colors?: string[] };
 /** Resolved stroke, sides in CSS order [top, right, bottom, left]. */
 export interface SceneStroke {
   color: [string, string, string, string];
@@ -101,13 +200,26 @@ export interface SceneStroke {
   align: "inside" | "center" | "outside";
   /** [on, off] px, uniform width and color only; drawn by the Vello engine, Canvas2D draws solid. */
   dash?: [number, number];
+  /** What every side is painted with, over the node's bounds, by the Vello engine and the HTML
+   * preview. `color` then is its mean, which Canvas2D draws. */
+  paint?: Exclude<ScenePaint, string>;
+}
+/** `paint` runs over the node's bounds. `outside` is under the glyphs, the others are over them. */
+export interface TextStroke {
+  paint: ScenePaint;
+  width: number;
+  align: "inside" | "center" | "outside";
 }
 /** Outlines in the units of `viewBox`, drawn whole and centered in the node's bounds. */
 export interface SceneVector {
   viewBox: Quad;
-  /** Of every part without its own; "none" paints nothing, a gradient spans the bounds. */
-  fill?: Paint;
+  /** Of every part without its own, placed in the bounds; "none" paints nothing. */
+  fill?: ScenePaint;
+  /** Painted over `fill` in the same parts, in order. */
+  extraFills?: SceneFill[];
   stroke?: VectorStroke;
+  /** Of all it paints, as one shape and in px, first on top (`spread` 0, `inset` false). */
+  shadow?: SceneShadow[];
   /** Bottom first. Without any fill or stroke a part is filled like text (`#182230`). */
   parts: VectorPart[];
 }
@@ -117,14 +229,15 @@ export interface VectorPart {
   fillRule?: "nonzero" | "evenodd";
   /** A solid color, or "none". */
   fill?: string;
-  /** Merged key by key over the vector's stroke, or "none". */
-  stroke?: "none" | Partial<VectorStroke>;
+  /** Merged key by key over the vector's stroke, or "none". Its color is solid. */
+  stroke?: "none" | (Partial<VectorStroke> & { color?: string });
   /** Multiplies the alpha of this part's paints; not a group. */
   opacity?: number;
 }
 /** Centered on the path; the miter limit is 4. `width` and `dash` count in view box units. */
 export interface VectorStroke {
-  color: string;
+  /** Placed in the bounds of the node, as the fill is. */
+  color: ScenePaint;
   width: number;
   cap: "butt" | "round" | "square";
   join: "miter" | "round" | "bevel";

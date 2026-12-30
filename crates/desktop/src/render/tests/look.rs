@@ -518,7 +518,7 @@ fn photo(gpu: &Gpu, window: &mut Window<'_>) -> (Tab, fagent_paint_vello::vello_
     };
     let mut id = None;
     for resource in tab.take_requests() {
-        let (source, texture) = window.painter.upload(gpu, &image);
+        let (source, texture) = window.painter.upload(gpu, &image, u32::MAX);
         tab.image(resource, Some(source));
         id = Some(texture);
     }

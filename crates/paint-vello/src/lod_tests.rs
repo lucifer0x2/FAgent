@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::{Fill, ImageAlphaType};
+use vello_common::peniko::{BlendMode, Fill, ImageAlphaType};
 use vello_cpu::{Pixmap, RenderContext};
 
 /// One recorded painter call: a fill (path or rect) with its solid color, or a layer.
@@ -58,7 +58,13 @@ impl crate::Painter for Recorder {
     fn push_opacity_layer(&mut self, _: f32) {
         self.ops.push(Op::Push);
     }
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {
+        self.ops.push(Op::Push);
+    }
     fn push_filter_layer(&mut self, _: Filter) {
+        self.ops.push(Op::Push);
+    }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
         self.ops.push(Op::Push);
     }
     fn pop_layer(&mut self) {
@@ -190,6 +196,16 @@ fn coverage_colors_average_paint_by_area_in_paint_order() {
     );
     let gray = crate::lod::IMAGE_STAND_IN.to_rgba8().to_u8_array();
     assert_eq!(coverage(&s, 2), gray);
+    // A box with a paint of another kind has one too, and is not empty.
+    let conic = json!({"type": "conic", "stops": [[0, "#000"], [1, "#fff"]]});
+    let photo = json!({"type": "image", "assetId": "x", "fit": "tile"});
+    for (paint, expected) in [(conic, [128, 128, 128, 255]), (photo, gray)] {
+        let look = json!({"fill": "transparent", "extraFills": [paint]});
+        let s = scene(vec![node("a", None, "frame", box_, look)], 100.0, 100.0);
+        assert!(near(coverage(&s, 0), expected), "{:?}", coverage(&s, 0));
+        let own = crate::lod::own_fill(&Prepared::new(&s), 0, &s.nodes[0]);
+        assert!(near(own.to_rgba8().to_u8_array(), expected), "{own:?}");
+    }
     // Text: one bar of 100 × 0.55 · 16 px at 40% over a 100 × 20 box.
     let lines = json!([{"text": "Hi", "x": 0, "y": 16, "width": 100}]);
     let s = scene(
