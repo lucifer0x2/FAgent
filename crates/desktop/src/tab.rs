@@ -28,14 +28,19 @@ mod loading_tests;
 #[cfg(test)]
 #[path = "tab/order_tests.rs"]
 mod order_tests;
+mod pick;
 #[cfg(test)]
 #[path = "tab/revision_tests.rs"]
 mod revision_tests;
+mod stack;
 mod steering;
 
 use broken::Broken;
+use pick::Picked;
+pub use stack::Stack;
+use stack::Stacked;
 pub use steering::LABEL_ROOM;
-use steering::{Grid, Steering};
+use steering::{Grid, Rest, Steering};
 
 /// Packing frames into free space, as the web viewer does, is off for now (owner's decision).
 const ARRANGE: Arrange = Arrange::Rows;
@@ -78,7 +83,10 @@ pub struct Tab {
     /// The inspector card is put away.
     pub inspector_hidden: bool,
     steering: Steering,
+    rest: Rest,
     grid: Grid,
+    picked: Picked,
+    stacked: Stacked,
     /// What the user's pans still owe, less than a pixel.
     owed: (f64, f64),
     /// GPU images the model has no more.
@@ -118,7 +126,10 @@ impl Tab {
             layers: Layers::default(),
             inspector_hidden: false,
             steering: Steering::default(),
+            rest: Rest::default(),
             grid: Grid::default(),
+            picked: Picked::default(),
+            stacked: Stacked::default(),
             owed: (0.0, 0.0),
             released: Vec::new(),
             live: Live::On,
@@ -452,39 +463,15 @@ impl Tab {
         self.focus(id);
     }
 
-    /// Selects what is drawn at a canvas point: the topmost node, else the frame there, else
-    /// nothing.
-    pub fn select_at(&mut self, px: f64, py: f64) {
-        let hit = self.guard(|tab| tab.hit(px, py)).flatten();
-        self.select(hit);
-    }
-
-    fn hit(&self, px: f64, py: f64) -> Option<String> {
-        let (x, y) = self.camera.scene(px, py);
-        // Not `Model::hit_test`: it passes over frames that still show an earlier revision.
-        let drawn = self.board.frames.iter().rev().find_map(|at| {
-            let frame = self.model.frame(&at.id)?;
-            frame.hit_test(x - at.x, y - at.y)
-        });
-        // What an earlier revision had there may be gone.
-        let node = drawn.filter(|node| self.has(node));
-        node.or_else(|| self.frame_at(px, py)).map(str::to_owned)
-    }
-
-    /// The root frame at a canvas point.
-    pub fn frame_at(&self, px: f64, py: f64) -> Option<&str> {
-        let (x, y) = self.camera.scene(px, py);
-        let inside = |from: f64, side: f64, at: f64| at >= from && at <= from + side;
-        let mut frames = self.board.frames.iter().rev();
-        let hit = frames.find(|at| inside(at.x, at.width, x) && inside(at.y, at.height, y))?;
-        Some(&hit.id)
-    }
-
     /// Computed geometry of the selected node, frame-local, once its frame is shown.
     pub fn selected_bounds(&self) -> Option<NodeBounds> {
-        let selected = self.selection.clone()?;
-        let frame = self.holder(&selected)?;
-        self.model.bounds(frame, None, &[selected]).pop()
+        self.bounds(self.selection()?)
+    }
+
+    /// Those of any node of the page; `node` may be a virtual instance child.
+    pub fn bounds(&self, node: &str) -> Option<NodeBounds> {
+        let frame = self.holder(node)?;
+        self.model.bounds(frame, None, &[node.to_owned()]).pop()
     }
 
     /// The placed frame to read `node` from. Two can have it after it moved from one to the other,

@@ -15,6 +15,8 @@ pub struct Room {
     pub names: Vec<Rect>,
     /// The labels that have their place.
     pub labels: Vec<Rect>,
+    /// The lines between two nodes, which start where the badge would be.
+    pub lines: Vec<Rect>,
     pub pixels_per_point: f32,
 }
 
@@ -44,6 +46,46 @@ impl Room {
     pub fn is_free(&self, rect: Rect) -> bool {
         let mut taken = self.names.iter().chain(&self.labels);
         !taken.any(|other| other.intersects(rect))
+    }
+
+    pub fn spares_lines(&self, rect: Rect) -> bool {
+        !self.lines.iter().any(|line| line.intersects(rect))
+    }
+
+    /// `rect` if it is free, or as near to it on the same height as the lines and their labels
+    /// allow. Without lines it stays or goes.
+    pub fn aside(&self, area: Rect, rect: Rect) -> Option<Rect> {
+        let is_clear = |place: &Rect| self.is_free(*place) && self.spares_lines(*place);
+        if self.lines.is_empty() || is_clear(&rect) {
+            return self.is_free(rect).then_some(rect);
+        }
+        let taken = self.names.iter().chain(&self.labels).chain(&self.lines);
+        let taken = taken.filter(|other| other.y_range().intersects(rect.y_range()));
+        let lefts =
+            taken.flat_map(|other| [other.left() - GAP - rect.width(), other.right() + GAP]);
+        let places = lefts.map(|left| {
+            let place = Rect::from_min_size(pos2(left, rect.top()), rect.size());
+            self.within(area, place)
+        });
+        let far = |place: &Rect| (place.left() - rect.left()).abs();
+        places
+            .filter(|place| far(place) <= rect.width() && is_clear(place))
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// A label as large as `size` in the middle of what is seen of `band`. When that is taken, one
+    /// that `gives_way` is left out; another moves, and stays on the band.
+    pub fn on(&self, band: Rect, size: Vec2, gives_way: bool) -> Option<Rect> {
+        let seen = |area: Rect| (area.shrink(MARGIN).intersect(band), area);
+        let areas = self.areas(size).map(seen);
+        let areas = areas.filter(|(part, _)| part.is_positive());
+        let (part, area) = areas.max_by(|(a, _), (b, _)| a.area().total_cmp(&b.area()))?;
+        let rect = self.within(area, Rect::from_center_size(part.center(), size));
+        if gives_way {
+            return self.is_free(rect).then_some(rect);
+        }
+        let is_on = |place: Rect| place.intersects(band);
+        self.nearest(area, rect, band, is_on, Vec2::length)
     }
 
     /// `rect` if it is free and `spares` the node, else the place in `area` that is and has the

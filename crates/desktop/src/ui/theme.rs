@@ -34,6 +34,8 @@ pub const TAB: Color32 = rgb(0xeff1f5);
 /// Quiet buttons, disabled fields and the track of a segmented control.
 pub const QUIET: Color32 = rgb(0xf1f3f6);
 pub const ACCENT: Color32 = rgb(0x2866ec);
+/// The outline of the node under the pointer: [`ACCENT`], much lighter.
+pub const HOVER: Color32 = rgb(0x8fb1f7);
 /// Selected rows and soft buttons.
 pub const ACCENT_SOFT: Color32 = rgb(0xeaf1ff);
 /// A switch that is off.
@@ -45,6 +47,8 @@ pub const WARN: Color32 = rgb(0xe0982d);
 pub const WARN_SOFT: Color32 = rgb(0xfdf0da);
 pub const DANGER: Color32 = rgb(0xc93a3a);
 pub const DANGER_SOFT: Color32 = rgb(0xfdecec);
+/// Distances between nodes, paddings and gaps: no line from the frame, and nothing that went wrong.
+pub const MEASURE: Color32 = rgb(0xe5154f);
 /// Around popovers and the library's fields.
 pub const OUTLINE: Color32 = rgb(0xdde1e8);
 

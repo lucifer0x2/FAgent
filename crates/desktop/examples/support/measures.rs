@@ -52,6 +52,21 @@ pub fn measures(storage: &Storage) {
         ),
         text("price", "card", "48.50 per month", 20, "#17324d"),
         part("tabs", "group", "screen", [16., 764., 358., 64.], "#17324d"),
+        // Over the end of the banner.
+        part(
+            "offer",
+            "rectangle",
+            "screen",
+            [292., 122., 74., 44.],
+            "#1f6f5c",
+        ),
+        node(
+            "chips",
+            "group",
+            Some("screen"),
+            json!({"name":"Chips","x":24,"y":190,"width":342,"height":"hug","radius":18,"fill":"#eef3ea",
+                "layout":{"mode":"row","padding":[12,16],"gap":8,"wrap":true}}),
+        ),
         frame("night", "Night", 390, "#10243a"),
         part(
             "moon",
@@ -68,7 +83,35 @@ pub fn measures(storage: &Storage) {
             [-36., -28., 120., 72.],
             "#c2562f",
         ),
+        node(
+            "ticket",
+            "group",
+            Some("night"),
+            json!({"name":"Ticket","x":65,"y":560,"width":260,"height":96,"radius":12,"rotate":-14,
+                "fill":"#fff1c4","layout":{"mode":"row","padding":[16,20],"gap":24}}),
+        ),
+        part("stub", "rectangle", "ticket", [0., 0., 48., 64.], "#c2562f"),
+        part(
+            "seat",
+            "rectangle",
+            "ticket",
+            [0., 0., 124., 64.],
+            "#17324d",
+        ),
     ];
+    for (index, width) in [72., 104., 56., 88., 120., 64., 96.]
+        .into_iter()
+        .enumerate()
+    {
+        let id = format!("chip-{index}");
+        operations.push(part(
+            &id,
+            "rectangle",
+            "chips",
+            [0., 0., width, 32.],
+            "#c9d8c4",
+        ));
+    }
     for index in 0..2 {
         let id = format!("row-{index}");
         let props = json!({"name":"Row","componentId":"row"});
