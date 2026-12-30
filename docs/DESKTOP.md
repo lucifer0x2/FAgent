@@ -67,7 +67,9 @@ environment variables:
 One tab per project, each with its own engine model, page, camera and selection. Drag or scroll
 to pan, pinch or Cmd/Ctrl + scroll to zoom, click to select, double-click to zoom to a frame.
 The hand tool (H, or while the space bar is held) pans without selecting; V goes back to the
-select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the selection. The zoom
+select tool. `+` and `-` zoom, 0 fits the page, 1 is 100%, Escape clears the selection. Enter goes
+from the selected node to its first child on show and Shift + Enter to its parent, while no control
+has the focus. The zoom
 percentage opens a menu with the zooms and the level of detail, which is saved at once.
 Cmd/Ctrl + W closes the settings page, else the tab (or hides the window), Cmd/Ctrl + comma opens
 settings.
@@ -137,6 +139,29 @@ title bar.
   the nearest free one, first along the line away from the node, and into a node that has room for
   it. The badge is under the node, else above, inside or beside it, and is left out when all of that
   is taken. Nothing is written before the frame is computed.
+- **The node under the pointer** has the outline of a selected one in a lighter color, and no size.
+  There is none on the selected node itself, over a card or a frame's name, with the hand tool, while
+  a menu is open, and while the board moves: it comes back a tenth of a second after the board has come to
+  rest, so that it does not flicker between two steps of a trackpad.
+- **Distances between two nodes** (`src/ui/canvas/between.rs`): with a node selected and the pointer on
+  another one of the same root frame, red lines have the distances between their boxes. When one is in
+  the other, or they overlap, these are the distances between equal edges; when they are apart, the
+  gap on each axis on which they are. If they do not face each other, a line starts at the middle of
+  the selected node's edge, and a dashed one prolongs the edge of the other node to its end. A distance under
+  0.5 px is not drawn, so nodes that touch have none. The dashed lines to the frame are gone meanwhile;
+  the badge stays, and moves aside when a line starts where it was. A node of another frame only has
+  its outline: where frames are on the board is the viewer's choice.
+- **Padding and gaps** (`spacing.rs`) are tinted, with their sizes, while the pointer is on the selected
+  node itself and that lays out its children. The padding is that of the rule the frame was computed with
+  (`Model::stack`): tokens, breakpoints and what instances change are in it, and a stroke inside the box
+  is around it. A gap is the real space between two children, or between two lines of a wrapped row, so
+  it can be larger than the authored one (`space-between`). A turned stack has them turned as it is;
+  the numbers are those of its layout. A turned child counts with its upright box. A gap whose number
+  finds its place taken has only its tint. Nothing is shown while the frame is behind the newest revision.
+- **A right click** selects the node under the pointer and opens a menu (`src/ui/canvas/menu.rs`): up to
+  eight layers there from the topmost down, each of which a click selects, and Copy link, Copy ID,
+  Export PNG and Export SVG, which are the inspector's own actions. Where there is no node, it clears the
+  selection like any click, and opens nothing.
 - **A node that moved to another frame** can be in two for a moment, while the old one waits for a
   font or an image. Its numbers, outline, "Scene source" and the camera's aim then all come from the
   frame that the newest revision names, or from the old one until that is computed (`Tab::holder`).
@@ -281,6 +306,11 @@ some of their room, and shown as they are until then. Images that the
   the winit window. `layers` holds the open rows of the layers card, `covers` and `recent` what the
   library shows, `login` the login item. `lod` ports the screen-based threshold of `web/src/engine/lodSetting.ts`
   (Task 52); a test compares the constants.
+- **What is under the pointer** is looked up by `Tab::hit_at` (`tab/pick.rs`), again only when the pointer,
+  the camera or the content of the board has changed; a click then takes the same answer. Only frames
+  whose nodes reach the pointer are searched. The rule of a stack is resolved once for each revision,
+  when the pointer is first on it (`tab/stack.rs`). A pointer that rests asks for no frame, and
+  none of this draws the board's texture again.
 - `render/sheet`, `render/board`: the board's texture is a little larger than the canvas and its
   edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
   of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
@@ -465,6 +495,7 @@ cargo run --release -p fagent-desktop --example open_check                      
 cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
+cargo test --release -p fagent-desktop --lib tab:: -- --ignored --nocapture        # time of a hit test on 7,000 nodes, and of the rule of the largest stack
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
 ```
 

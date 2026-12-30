@@ -84,6 +84,25 @@ every node are known (`Tab::shape`, `Model::hit_test`), so nothing new is comput
 5. `pan_bench -- --window` and `delay_check` are no worse than before the phase. Hit testing on a 7k-node page is measured and stays under 0.5 ms.
 6. A screenshot of each case from `shell_snapshot`, looked at by the implementer and shown to the user.
 
+**Result (2026-12-30).** Built as described above; how it behaves is in `docs/DESKTOP.md`. AC 1 to 4 and
+6 hold with tests and pictures (`shell_snapshot … hover between-inside spacing-wrap board-menu`, 16 in all). Of
+AC 5 the hit test on 7,000 nodes is an ignored test, like the lookup of the largest stack; their numbers,
+`pan_bench` and `delay_check` need a quiet machine. What the text above did not say, or says otherwise:
+
+- The hovered node also waits until the board has stood still for 0.1 s: a scroll is neither a drag nor
+  `is_moving`, and between two steps of a trackpad the outline would flicker.
+- The badge moves aside when a line between two nodes starts where it was, under the selected node.
+- Boxes that face each other have their line in the middle of what both have in common, so that it needs
+  no extension.
+- The dashed lines to the frame stay while padding and gaps are shown: they are outside of the node.
+- A turned row or column has its padding and gaps turned with it, with the numbers of its layout.
+- The rule comes from the engine: `Model::stack` resolves the node as its frame was, and
+  `fagent_layout::Props::stack` picks the rule. `responsive` cannot change a padding or a gap; that it
+  hides or moves children shows in the computed boxes.
+- `hit_at` and `layers_at` are in `src/tab/pick.rs`. A click on a node that exists no more in a frame
+  that is behind now takes the next one under it, not the root frame at once.
+- A right click on a frame's name opens no menu.
+
 ## Phase 2 — Inspector for developers (M)
 
 - **Box model:** a small drawing for a node that lays out children: size inside, padding, stroke. A
