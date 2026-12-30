@@ -3,8 +3,8 @@
  * and what the path has outside it stays visible. Elements and attributes are created one by
  * one, never parsed from a string, so path data cannot add markup.
  */
-import type { SceneNode } from "../../../renderer/types.ts";
-import { isJoined, paintedParts, SHAPE_AREA, shapeMarkup, type Tapers } from "./joined.ts";
+import type { Bounds, SceneNode } from "../../../renderer/types.ts";
+import { isJoined, paintedParts, shapeArea, shapeMarkup, type Tapers } from "./joined.ts";
 import { applyDeclarations } from "./paintStyle.ts";
 import {
   gradientMarkup,
@@ -40,19 +40,40 @@ function gradient(id: string, { tag, attributes, stops }: GradientMarkup) {
   return created;
 }
 
+/**
+ * By node, what the shapes among `nodes` are cut from. Only the page knows how far a path reaches. It lays
+ * them out for that, each distinct one once and all in one go; nothing of it is painted.
+ */
+export function shapeAreas(nodes: SceneNode[]): Map<string, Bounds> {
+  const joined = nodes.filter(({ vector }) => vector && isJoined(vector));
+  const areas = new Map<string, Bounds>();
+  if (!joined.length) return areas;
+  const data = new Set(joined.flatMap(({ vector }) => vector!.parts.map((part) => part.d)));
+  const paths = [...data].map((d) => element("path", { d }));
+  const ruler = element("svg", { width: 0, height: 0 });
+  applyDeclarations(ruler, { position: "fixed", visibility: "hidden" });
+  ruler.append(...paths);
+  document.body.append(ruler);
+  const boxes = new Map([...data].map((d, k) => [d, paths[k].getBBox()]));
+  ruler.remove();
+  for (const { id, vector } of joined) areas.set(id, shapeArea(vector!, (d) => boxes.get(d)!));
+  return areas;
+}
+
 /** Vectors with a shape so far: their masks need names of their own. */
 let shapes = 0;
 
 /**
  * Appends the vector's `<svg>`: the element whose `fill` is the node's fill. `unfilled` are the
  * paths that do not inherit it at rest, although they take the node's fill. `tapers` are the outlines
- * of its strokes.
+ * of its strokes, and `area` is what its shape is cut from, when it is one.
  */
 export function appendVector(
   box: HTMLElement,
   node: SceneNode,
   servers: FillServer[] = [],
   tapers?: Tapers,
+  area?: Bounds,
 ): { paint: SVGSVGElement; unfilled: SVGElement[] } | undefined {
   const { vector, bounds } = node;
   if (!vector) return;
@@ -69,14 +90,11 @@ export function appendVector(
     const markup = gradientMarkup(server.paint, bounds, vector.viewBox);
     if (markup) svg.append(gradient(server.id, markup));
   }
-  let shape: ReturnType<typeof shapeMarkup> | undefined;
-  if (isJoined(vector)) {
-    shape = shapeMarkup(vector, `oc-shape-${++shapes}`);
-    svg.append(...shape.masks.map(draw));
-  }
+  const shape = area && { area, ...shapeMarkup(vector, `oc-shape-${++shapes}`, area) };
+  if (shape) svg.append(...shape.masks.map(draw));
   const outline = (name: string, d: string): SVGElement =>
     shape
-      ? element("rect", { class: name, ...SHAPE_AREA, mask: shape.url })
+      ? element("rect", { class: name, ...shape.area, mask: shape.url })
       : element("path", { class: name, d });
   const unfilled: SVGElement[] = [];
   paintedParts(vector).forEach((part, k) => {

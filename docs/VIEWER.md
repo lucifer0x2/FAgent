@@ -1513,7 +1513,8 @@ fill and a path inherits it unless its entry has its own; strokes are merged per
 spans the node's box. A stroke of a box with more than one pair of dashes, a cap or an offset is a path
 in an SVG over the box, one per stroke that some state has (`strokeRing.ts`).
 Entries with an `op` are one box with the vector's fill, seen through a `<mask>` that they are drawn into
-(`joined.ts`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,
+(`joined.ts`). It is around the shape and no larger, for its size is what a repaint costs; the page measures the
+paths for that, all shapes of a frame in one go (`shapeAreas`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,
 `made.ts`): one path for each that some state has; when they cannot be read the stroke is shown even, with a
 diagnostic. The stroke of a state replaces that of another one that holds at the same time, as of `:hover`
 while a node is pressed. Elements are created with `createElementNS`, never

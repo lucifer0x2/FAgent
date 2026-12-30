@@ -2,10 +2,11 @@
 // compares the pictures.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Scene, SceneNode, SceneVector } from "../../renderer/types.ts";
-import { SHAPE_AREA, shapeMarkup } from "../src/preview/joined.ts";
+import type { Bounds, Scene, SceneNode, SceneVector, VectorPart } from "../../renderer/types.ts";
+import { shapeArea, shapeMarkup } from "../src/preview/joined.ts";
 import { madePictures, needsPictures, readPictures, type MadePictures } from "../src/preview/made.ts";
 import { stateStyles } from "../src/preview/stateStyles.ts";
+import { appendVector, shapeAreas } from "../src/preview/vectorContent.ts";
 import { vectorDeclarations } from "../src/preview/vectorPaint.ts";
 
 const node = (patch: Partial<SceneNode>) =>
@@ -27,9 +28,13 @@ test("each entry of a shape is drawn into a mask by its operation", () => {
       { d: "E", op: "union" },
     ],
   }).vector!;
-  const { url, masks } = shapeMarkup(vector, "s");
+  const area = { x: -1, y: -2, width: 30, height: 40 };
+  const { url, masks } = shapeMarkup(vector, "s", area);
   assert.equal(url, 'url("#s-1")');
   assert.deepEqual(masks.map(({ attributes }) => attributes.id), ["s-0", "s-1"]);
+  for (const { attributes, children } of masks)
+    for (const one of [attributes, children![0].attributes])
+      assert.deepEqual({ x: one.x, y: one.y, width: one.width, height: one.height }, area);
   const looks = (k: number) =>
     masks[k].children!.map(({ tag, attributes: { d, fill, mask, style } }) => [tag, d, fill, mask ?? style]);
   assert.deepEqual(looks(0), [
@@ -145,7 +150,83 @@ test("pictures that cannot be read leave the rest of the preview", async () => {
   assert.deepEqual(await readPictures(jobs.slice(2), read), { made: undefined, diagnostics: [] });
 });
 
-test("a shape is cut from as much as path data can reach", () => {
-  const { x, y, width, height } = SHAPE_AREA;
-  assert.deepEqual([x, y, x + width, y + height], [-100_000, -100_000, 100_000, 100_000]);
+/** The boxes of paths, as a page would say them. */
+const BOXES: Record<string, Bounds> = {
+  disc: { x: 2, y: 2, width: 20, height: 20 },
+  far: { x: -500, y: 0, width: 40, height: 10 },
+  all: { x: -9000, y: -9000, width: 20_000, height: 20_000 },
+  half: { x: -9000, y: -9000, width: 9012, height: 20_000 },
+  line: { x: 0, y: 900, width: 9, height: 0 },
+};
+const shape = (...entries: [d: string, op?: VectorPart["op"]][]) =>
+  icon({ parts: entries.map(([d, op]) => ({ d, op })) }).vector!;
+
+test("the box that a shape is cut from is around what it can cover, however far out", () => {
+  const edges = (...entries: Parameters<typeof shape>) => {
+    const { x, y, width, height } = shapeArea(shape(...entries), (d) => BOXES[d]);
+    return [x, y, x + width, y + height].map((v) => Math.round(v * 10) / 10);
+  };
+  // A tenth of the view box is for the pixels along the edge.
+  const disc = [-0.4, -0.4, 24.4, 24.4];
+  assert.deepEqual(edges(["disc"], ["disc", "union"]), disc);
+  assert.deepEqual(edges(["disc"], ["far", "union"]), [-502.4, -2.4, 24.4, 24.4]);
+  assert.deepEqual(edges(["disc"], ["far", "exclude"]), [-502.4, -2.4, 24.4, 24.4]);
+  // What takes away or cuts off is often far larger.
+  assert.deepEqual(edges(["disc"], ["all", "subtract"]), disc);
+  assert.deepEqual(edges(["disc"], ["all", "intersect"]), disc);
+  assert.deepEqual(edges(["disc"], ["half", "intersect"]), [-0.4, -0.4, 14.4, 24.4]);
+  assert.deepEqual(edges(["disc"], ["line", "union"]), disc);
+  const nothing = [0, 0, 0, 0];
+  assert.deepEqual(edges(["disc"], ["far", "intersect"]), nothing);
+  assert.deepEqual(edges(["disc"], ["line", "intersect"], ["all", "intersect"]), nothing);
+  assert.deepEqual(edges(["disc"], ["far", "intersect"], ["disc", "union"]), disc);
+});
+
+test("a page lays out the paths of all shapes once, and each is cut from its own box", () => {
+  const log: string[] = [];
+  class Element {
+    tag: string;
+    children: Element[] = [];
+    attributes: Record<string, unknown> = {};
+    style = { setProperty: () => {} };
+    constructor(tag: string) {
+      this.tag = tag;
+    }
+    setAttribute(name: string, value: unknown) {
+      this.attributes[name] = value;
+    }
+    append(...children: Element[]) {
+      this.children.push(...children);
+    }
+    getBBox() {
+      log.push("box");
+      return BOXES[this.attributes.d as string];
+    }
+    remove() {
+      log.push("remove");
+    }
+  }
+  const body = { append: ({ children }: Element) => log.push(`${children.length} paths`) };
+  const before = globalThis.document;
+  globalThis.document = { body, createElementNS: (_: string, tag: string) => new Element(tag) } as never;
+  try {
+    const nodes = ["a", "b", "c"].map((id, k) => {
+      const vector = k ? shape(["disc"], [k > 1 ? "far" : "all", "exclude"]) : icon({}).vector!;
+      return { ...node({ vector }), id };
+    });
+    const areas = shapeAreas(nodes);
+    assert.deepEqual(log, ["3 paths", "box", "box", "box", "remove"]);
+    assert.deepEqual([...areas.keys()], ["b", "c"]);
+    const box = new Element("div");
+    appendVector(box as never, nodes[2], [], undefined, areas.get("c"));
+    const [mask, rect] = box.children[0].children;
+    assert.deepEqual([mask.tag, rect.tag], ["mask", "rect"]);
+    for (const { attributes } of [mask, rect])
+      assert.deepEqual([attributes.x, attributes.width], ["-502.4", "526.8"]);
+    // Without a shape nothing is laid out.
+    assert.equal(shapeAreas(nodes.slice(0, 1)).size, 0);
+    assert.equal(log.length, 5);
+  } finally {
+    globalThis.document = before;
+  }
 });

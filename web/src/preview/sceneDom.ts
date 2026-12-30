@@ -23,7 +23,7 @@ import {
 } from "./paintStyle";
 import type { MadePictures } from "./made";
 import { ringDeclarations, ringMarkup, ringsBox, strokeRings, type Ring } from "./strokeRing";
-import { appendVector, draw } from "./vectorContent";
+import { appendVector, draw, shapeAreas } from "./vectorContent";
 import { fillServers } from "./vectorPaint";
 
 export interface NodeElements {
@@ -107,6 +107,7 @@ export function buildSceneDom(
   root.style.height = `${scene.provenance.viewport.height}px`;
   const ids = new Set(scene.nodes.map((node) => node.id));
   const byId = new Map(scene.nodes.map((node) => [node.id, node]));
+  const areas = shapeAreas(scene.nodes);
   const elements = new Map<string, NodeElements>();
   // Scene order is paint order; a parent always precedes its children.
   for (const node of scene.nodes) {
@@ -131,7 +132,9 @@ export function buildSceneDom(
     if (node.clip || node.kind === "image") box.style.overflow = "hidden";
     if (node.kind === "text" && !appendText(box, node, resources)) placeholder(box, "[Missing font]");
     if (node.kind === "image") imageContent(box, node, scene, resources);
-    const vector = appendVector(box, node, servers.get(node.id), made?.tapers(node));
+    const vector = appendVector(
+      box, node, servers.get(node.id), made?.tapers(node), areas.get(node.id),
+    );
     if (insetIds.has(node.id)) {
       const inset=document.createElement("div"); inset.className="oc-inset";
       apply(inset,insetDeclarations(node)); box.append(inset);
