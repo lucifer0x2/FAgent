@@ -85,7 +85,11 @@ async fn look(machine: &Machine, choices: &Choices) -> Seen {
         if machine.program(agent, choice, &found).is_some() {
             seen.programs.push(agent);
         }
-        let main = machine.place(agent, found.folder(agent));
+        // As the login shell has it: that is what the sessions started there use.
+        let main = Place {
+            agent,
+            folder: found.folder(agent).map(Path::to_owned),
+        };
         let added = choice.folders.iter().map(|folder| {
             let place = machine.place(agent, Some(folder));
             (place, true)

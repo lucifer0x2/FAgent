@@ -51,7 +51,7 @@ case "$1 $2" in
     does add-lies && exit 0
     does add-fails && fails
     does add-breaks && { echo "{ broken" > "$file"; exit 1; }
-    does add-hangs && { (sleep 2; touch "$HOME/late") & sleep 30; }
+    does add-hangs && { (sleep 3; touch "$HOME/late") & sleep 30; }
     for url in "$@"; do :; done
     put "{\"type\":\"http\",\"url\":\"$url\"}"
     echo "Added HTTP MCP server fagent" ;;

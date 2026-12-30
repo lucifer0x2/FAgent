@@ -586,6 +586,10 @@ fn ask(window: &Window, proxy: &EventLoopProxy<UserEvent>, pick: Pick) {
             std::thread::spawn(move || send(pick, pollster::block_on(answer)));
         }
         Pick::AgentFolder(_) => {
+            let dialog = match paths::home() {
+                Some(home) => dialog.set_directory(home),
+                None => dialog,
+            };
             let answer = dialog.pick_folder();
             std::thread::spawn(move || send(pick, pollster::block_on(answer)));
         }

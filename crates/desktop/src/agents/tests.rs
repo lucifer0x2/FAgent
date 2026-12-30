@@ -45,7 +45,7 @@ impl Desk {
 
     /// Programs that take longer are stopped. The system looks at a new program before its first
     /// start, which takes a while: that is over then.
-    fn limited(mut self, limit: Duration) -> Self {
+    fn limited(mut self, shell: Duration, command: Duration) -> Self {
         for program in ["shell", "bin/claude", "bin/codex"] {
             let mut program = std::process::Command::new(self.home().join(program));
             program
@@ -57,11 +57,8 @@ impl Desk {
         for log in ["shell.log", "calls.log"] {
             fs::remove_file(self.home().join(log)).unwrap();
         }
-        let (home, limits) = (self.home(), self.machine.limits());
-        let limits = Limits {
-            shell: limit.min(limits.shell),
-            command: limit,
-        };
+        let home = self.home();
+        let limits = Limits { shell, command };
         let usual = vec![home.join("usual")];
         self.machine = Arc::new(Machine::new(
             home.clone(),
@@ -367,25 +364,24 @@ fn a_program_that_reports_success_is_not_taken_at_its_word() {
 
 #[test]
 fn a_program_that_hangs_is_stopped_with_all_it_started() {
-    let limit = Duration::from_millis(1500);
-    let desk = Desk::both().limited(limit);
+    let desk = Desk::both().limited(Duration::from_secs(20), Duration::from_secs(2));
     let old = r#"{"type":"http","url":"http://127.0.0.1:4000/mcp"}"#;
     desk.write(CLAUDE_FILE, &fake::claude_file(Some(old)));
     desk.write("claude-add-hangs", "");
     desk.write("codex-add-hangs", "");
     desk.look();
+    // What it starts would leave a file after 3 s.
     let started = Instant::now();
     let reason = failure(desk.install(Agent::Claude, &[]));
-    assert!(reason.starts_with("claude did not end within 1.5 s and was stopped"));
+    assert!(reason.starts_with("claude did not end within 2 s and was stopped"));
     assert!(reason.ends_with("is back as it was"), "{reason}");
     let reason = failure(desk.install(Agent::Codex, &[]));
-    assert_eq!(reason, "codex did not end within 1.5 s and was stopped");
+    assert_eq!(reason, "codex did not end within 2 s and was stopped");
     assert!(
-        started.elapsed() < Duration::from_secs(12),
-        "{:?}",
-        started.elapsed()
+        started.elapsed() < Duration::from_secs(20),
+        "they sleep 30 s"
     );
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_secs(4).saturating_sub(started.elapsed()));
     assert!(
         !desk.home().join("late").exists(),
         "what it had started went on"
@@ -570,6 +566,12 @@ fn a_folder_the_agent_uses_by_itself_is_not_named_to_it() {
     assert!(place(Agent::Claude, "work") && place(Agent::Codex, "work"));
     desk.write(".claude/.claude.json", "{}");
     assert!(place(Agent::Claude, ".claude"), "somebody does set it");
+
+    // A login shell that names it means it, whether the file is there or not.
+    let desk = Desk::both();
+    desk.write("profile", "export CLAUDE_CONFIG_DIR=\"$HOME/.claude\"\n");
+    let row = desk.look().rows.remove(0);
+    assert_eq!(row.file, desk.home().join(".claude/.claude.json"));
 }
 
 #[test]
@@ -588,22 +590,20 @@ fn the_login_shell_is_asked_once_and_again_when_the_user_wants_it() {
 
 #[test]
 fn a_shell_that_hangs_leaves_the_usual_folders_and_is_not_asked_again() {
-    let desk = Desk::both().limited(Duration::from_millis(1500));
+    let desk = Desk::both().limited(Duration::from_secs(2), Duration::from_secs(20));
     // Its interactive files wait for a terminal: the plain login shell answers.
     desk.write("shell-interactive-hangs", "");
     assert_eq!(desk.look().programs, Agent::ALL);
     assert_eq!(desk.text("shell.log"), "-l -i\n-l\n");
 
-    let desk = Desk::both().limited(Duration::from_millis(1500));
+    let desk = Desk::both().limited(Duration::from_secs(2), Duration::from_secs(20));
     desk.write("shell-hangs", "");
     fake::program(&desk.home().join("usual/codex"));
     assert_eq!(desk.look().programs, [Agent::Codex]);
-    let started = Instant::now();
+    let asked = desk.text("shell.log");
+    assert_eq!(asked, "-l -i\n-l\n");
     desk.look();
-    assert!(
-        started.elapsed() < Duration::from_millis(300),
-        "it was asked again"
-    );
+    assert_eq!(desk.text("shell.log"), asked, "it was asked again");
     assert_eq!(desk.install(Agent::Codex, &[]), Outcome::Installed);
 }
 

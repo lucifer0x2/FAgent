@@ -157,7 +157,12 @@ fn title(
         let name = format!("Choose another {what} for {}…", agent.name());
         let mut button = Button::new(label, Look::Outlined);
         button.name = Some(&name);
-        if button.show(ui, middle(rect)).clicked() {
+        let mut button = button.show(ui, middle(rect));
+        if cfg!(target_os = "macos") {
+            // Most of these folders are hidden, and the dialog cannot be told to show them.
+            button = button.on_hover_text("Cmd + Shift + . shows hidden folders in the dialog");
+        }
+        if button.clicked() {
             actions.push(Action::Pick(pick));
         }
     }

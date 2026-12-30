@@ -103,7 +103,7 @@ impl Machine {
         self.limits
     }
 
-    /// The config folder `folder` of an agent. One that the agent uses by itself is its own:
+    /// The config folder that the user picked for an agent. One that it uses by itself is its own:
     /// with the variable set to it, Claude Code would look for its file elsewhere.
     pub fn place(&self, agent: Agent, folder: Option<&Path>) -> Place {
         let is_own = |folder: &&Path| match agent {

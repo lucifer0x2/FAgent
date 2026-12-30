@@ -98,10 +98,14 @@ fn one_press_turns_mcp_on_and_an_agent_finds_fagent_at_what_was_installed() {
     // What an agent does with the entry.
     let address = desk.address();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let selection = runtime.block_on(async {
+    let (tools, selection) = runtime.block_on(async {
         let agent = Mcp::at(&address).await;
-        agent.call("get_selection", json!({})).await
+        let selection = agent.call("get_selection", json!({})).await;
+        (agent.tools().await, selection)
     });
+    for tool in ["get_design_context", "apply_batch", "get_selection"] {
+        assert!(tools.iter().any(|name| name == tool), "{tool}: {tools:?}");
+    }
     assert_eq!(selection["nodeId"], Value::Null);
 
     // Another port: the entry is one with another address then, until it is updated.

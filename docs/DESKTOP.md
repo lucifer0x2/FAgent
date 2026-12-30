@@ -99,7 +99,7 @@ MCP server `fagent`. It has a row for each config folder with the state, the add
   `/opt/homebrew/bin`, `/usr/local/bin`, and npm's global folder.
 - **The config folder** is the one a login shell names in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, else the
   agent's own (`~/.claude.json`, `~/.codex/config.toml`). "Other folder…" adds more, for people who
-  run an agent with several; the × takes one off the list and changes nothing in it. Folders and
+  run an agent with several (Cmd + Shift + . shows hidden folders in the dialog); the × takes one off the list and changes nothing in it. Folders and
   chosen programs are saved at once, in `desktop.json`.
 - **The login shell** is asked once per launch, when the page is first opened, and again only by "Check
   again". It runs as an interactive one, because most people export these variables in `.zshrc` or

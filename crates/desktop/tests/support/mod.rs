@@ -107,11 +107,10 @@ impl Mcp {
         response.text().await.unwrap()
     }
 
-    pub async fn call(&self, name: &str, arguments: Value) -> Value {
+    async fn rpc(&self, method: &str, params: Value) -> Value {
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
         let text = self
-            .post(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
-                "params":{"name":name,"arguments":arguments}}))
+            .post(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await;
         let raw = text
             .lines()
@@ -120,7 +119,22 @@ impl Mcp {
             .unwrap_or(&text);
         let value: Value = serde_json::from_str(raw).unwrap();
         assert!(value.get("error").is_none(), "{value}");
-        let content = value["result"]["structuredContent"].clone();
+        value["result"].clone()
+    }
+
+    /// The names of the tools an agent gets.
+    pub async fn tools(&self) -> Vec<String> {
+        let listed = self.rpc("tools/list", json!({})).await;
+        let tools = listed["tools"].as_array().unwrap().iter();
+        tools
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    pub async fn call(&self, name: &str, arguments: Value) -> Value {
+        let params = json!({"name":name,"arguments":arguments});
+        let result = self.rpc("tools/call", params).await;
+        let content = result["structuredContent"].clone();
         assert!(content.get("error").is_none(), "{content}");
         content
     }
