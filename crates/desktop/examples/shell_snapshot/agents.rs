@@ -32,6 +32,7 @@ pub const SHOTS: &[&str] = &[
     "agents-typed",
     "agents-external",
     "agents-viewer",
+    "agents-unreached",
     "agents-small",
 ];
 
@@ -222,7 +223,11 @@ pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
         window.events.push(egui::Event::Text("9".into()));
         shoot(window, "agents-typed");
     }
-    for (name, is_read_only) in [("agents-external", false), ("agents-viewer", true)] {
+    for (name, mode, is_read_only) in [
+        ("agents-external", "External 127.0.0.1:4100", false),
+        ("agents-viewer", "External 127.0.0.1:4100", true),
+        ("agents-unreached", "Not connected", false),
+    ] {
         let Some(desk) = desk(name) else { continue };
         desk.codex(&format!("url = \"{HERE}\""));
         let mut window = desk.open(false);
@@ -230,7 +235,7 @@ pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
         window.core.settings.mode = Mode::External;
         window.core.settings.external_url = "http://127.0.0.1:4100".into();
         window.core.status = Status {
-            mode: "External 127.0.0.1:4100".into(),
+            mode: mode.into(),
             is_read_only,
             ..Status::default()
         };

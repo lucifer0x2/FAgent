@@ -111,6 +111,7 @@ const SHOTS: &[&str] = &[
     "agents-typed",
     "agents-external",
     "agents-viewer",
+    "agents-unreached",
     "agents-small",
 ];
 

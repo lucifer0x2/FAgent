@@ -211,12 +211,22 @@ fn an_address_that_is_typed_has_to_be_applied_first() {
     assert!(window.presses().is_empty());
 }
 
+/// Whether it has an MCP server is known once the app is connected.
 #[test]
 fn a_public_viewer_has_nothing_to_install() {
-    let mut window = Window::with(found(Ok(None), entry(HERE)));
+    let at_viewer = entry("https://viewer.example.com/mcp");
+    let mut window = Window::with(found(Ok(None), at_viewer));
     window.settings.mode = Mode::External;
     window.settings.external_url = "https://viewer.example.com".into();
+    window.status = Status::default();
+    window.form().settings = window.settings.clone();
+    window.settle();
+    assert!(window.says("not connected to the external server"));
+    assert!(window.says("Installed"), "what is there is still known");
+    window.click("Install: Claude Code");
+    assert!(window.presses().is_empty());
     window.status = Status {
+        mode: "External viewer.example.com".into(),
         is_read_only: true,
         ..Status::default()
     };

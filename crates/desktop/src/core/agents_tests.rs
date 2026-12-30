@@ -181,6 +181,25 @@ fn an_agent_is_not_touched_when_mcp_cannot_be_turned_on() {
 }
 
 #[test]
+fn nothing_is_installed_for_a_server_that_was_not_reached() {
+    let mut app = App::with_agents();
+    app.core.settings.mode = Mode::External;
+    app.core.settings.external_url = "https://viewer.example.com".into();
+    app.core.status = Status::default();
+    app.press(Press::Install(CODEX));
+    assert!(
+        matches!(app.step(), Some(Step::Failed(_))),
+        "{:?}",
+        app.step()
+    );
+    assert_eq!((app.work().0, app.config()), (0, String::new()));
+    app.core.status.mode = "External viewer.example.com".into();
+    app.press(Press::Install(CODEX));
+    assert_eq!(app.work().0, 1);
+    assert!(app.config().contains("https://viewer.example.com/mcp"));
+}
+
+#[test]
 fn a_change_that_ends_after_the_page_closed_is_told_in_a_message() {
     let mut app = App::with_agents();
     app.core.status.listener = Some("http://127.0.0.1:4100".into());

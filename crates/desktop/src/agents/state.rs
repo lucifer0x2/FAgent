@@ -17,6 +17,9 @@ pub enum Reach {
     Ready(Address),
     /// There, once the MCP server is on.
     McpOff(Address),
+    /// The external server's. Whether it has an MCP server is not known before the app is
+    /// connected to it.
+    Unreached(Address),
     /// The external server is a public viewer, which has no MCP server.
     Viewer,
     /// No server is configured.
@@ -27,7 +30,13 @@ impl Reach {
     pub fn of(settings: &Settings, status: &Status) -> Self {
         let address = match (settings.mode, &status.listener) {
             (Mode::External, _) if status.is_read_only => return Self::Viewer,
-            (Mode::External, _) => Address::of(&settings.external_url).map(Self::Ready),
+            (Mode::External, _) => {
+                let reach = match status.is_running() {
+                    true => Self::Ready,
+                    false => Self::Unreached,
+                };
+                Address::of(&settings.external_url).map(reach)
+            }
             (Mode::Local, Some(origin)) => Address::of(origin).map(Self::Ready),
             (Mode::Local, None) => {
                 let origin = format!("http://127.0.0.1:{}", settings.mcp.port);
@@ -39,9 +48,16 @@ impl Reach {
 
     pub fn address(&self) -> Option<&Address> {
         match self {
-            Self::Ready(address) | Self::McpOff(address) => Some(address),
+            Self::Ready(address) | Self::McpOff(address) | Self::Unreached(address) => {
+                Some(address)
+            }
             Self::Viewer | Self::Nowhere => None,
         }
+    }
+
+    /// There is an MCP server at the address, or there will be once MCP is on.
+    pub fn can_be_installed(&self) -> bool {
+        matches!(self, Self::Ready(_) | Self::McpOff(_))
     }
 }
 

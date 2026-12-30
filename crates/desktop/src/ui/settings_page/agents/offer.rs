@@ -30,12 +30,15 @@ pub fn address_line(look: &View<'_>) -> (String, bool) {
         }
         Reach::Ready(address) => format!("Agents connect to {}.", address.as_str()),
         Reach::McpOff(_) => "The MCP server is off: no agent can connect until it is on.".into(),
+        Reach::Unreached(_) => "FAgent is not connected to the external server. It has to be, to \
+                                know whether agents can use that server."
+            .into(),
         Reach::Viewer => {
             "The external server is a public viewer, which has no MCP server for agents.".into()
         }
         Reach::Nowhere => "Enter the external server’s URL first.".into(),
     };
-    (line, matches!(look.reach, Reach::Viewer | Reach::Nowhere))
+    (line, !look.reach.can_be_installed())
 }
 
 /// Where the login shell did not say which folders its sessions use.
@@ -100,8 +103,9 @@ pub fn buttons(offer: Offer, look: &View<'_>, row: &Row) -> Vec<Spec> {
         does: Does::Press(press),
     };
     let is_off = matches!(look.reach, Reach::McpOff(_));
+    let can_install = look.reach.can_be_installed() && !look.is_moving;
     let install = |label, id| Spec {
-        is_enabled: look.reach.address().is_some() && !look.is_moving,
+        is_enabled: can_install,
         ..press(label, id, Look::Soft, Press::Install(place()))
     };
     let is_here = |entry: &Entry| look.reach.address().is_some_and(|here| entry.is_at(here));
@@ -114,7 +118,7 @@ pub fn buttons(offer: Offer, look: &View<'_>, row: &Row) -> Vec<Spec> {
             };
             let has_entry = matches!(row.entry, Ok(Some(_)));
             let copy = |address| row.place.by_hand(address, has_entry);
-            let copy = look.reach.address().filter(|_| !look.is_moving).map(copy);
+            let copy = look.reach.address().filter(|_| can_install).map(copy);
             vec![Spec {
                 label,
                 id: "main",
@@ -140,7 +144,7 @@ pub fn buttons(offer: Offer, look: &View<'_>, row: &Row) -> Vec<Spec> {
         Offer::Question => vec![
             press("Keep it", "main", Look::Quiet, Press::Decline(place())),
             Spec {
-                is_enabled: look.reach.address().is_some() && !look.is_moving,
+                is_enabled: can_install,
                 ..press("Update anyway", "yes", Look::Primary, Press::Agree(place()))
             },
         ],

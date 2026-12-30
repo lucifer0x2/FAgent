@@ -83,7 +83,8 @@ MCP server `fagent`. It has a row for each config folder with the state, the add
   with the saved settings; everything typed on the page stays there, not applied. When MCP
   cannot be turned on (a port that is taken), nothing is installed and the row says why.
 - **The address** is this app's `/mcp`, or in External mode the external server's. A public viewer has
-  no MCP server, so there is nothing to install. After another port the row offers Update. Agents
+  no MCP server, so there is nothing to install, nor before the app is connected to the external
+  server, which alone can tell. After another port the row offers Update. Agents
   reach this app only while it runs, and see a new entry after their session was restarted.
 - **The agents' own commands write**: `claude mcp add|remove --scope user` and `codex mcp add|remove`.
   The app only reads the files, keeps nothing of them but its own entry, and logs none of it. After every

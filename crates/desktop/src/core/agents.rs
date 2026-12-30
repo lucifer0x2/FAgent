@@ -89,6 +89,10 @@ impl Core {
                 let reason = "The settings are being changed. Try again in a moment";
                 self.agents.fail(&place, reason.into());
             }
+            Reach::Unreached(_) => {
+                let reason = "FAgent is not connected to the external server";
+                self.agents.fail(&place, reason.into());
+            }
             Reach::Viewer | Reach::Nowhere => {
                 let reason = "There is no MCP server at this address";
                 self.agents.fail(&place, reason.into());
