@@ -26,7 +26,7 @@ mod terminal_tests;
 mod tests;
 mod work;
 
-pub use find::{Limits, Machine};
+pub use find::{Limits, Machine, CHANGE};
 pub use state::{Agents, Press, Reach, Step};
 pub use work::{Answer, Ask, Task};
 

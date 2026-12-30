@@ -370,11 +370,15 @@ fn a_program_that_hangs_is_stopped_with_all_it_started() {
     desk.write("claude-add-hangs", "");
     desk.write("codex-add-hangs", "");
     desk.look();
+    desk.calls();
     // What it starts would leave a file after 3 s.
     let started = Instant::now();
     let reason = failure(desk.install(Agent::Claude, &[]));
     assert!(reason.starts_with("claude did not end within 2 s and was stopped"));
     assert!(reason.ends_with("is back as it was"), "{reason}");
+    // No change starts more programs than this one, and a launch waits for as many.
+    let programs = desk.calls().len() as u32;
+    assert_eq!(Limits::default().command * programs, CHANGE);
     let reason = failure(desk.install(Agent::Codex, &[]));
     assert_eq!(reason, "codex did not end within 2 s and was stopped");
     assert!(

@@ -94,7 +94,8 @@ MCP server `fagent`. It has a row for each config folder with the state, the add
   and when the new one is refused it puts the old one back with its other settings, through standard
   input and never on a command line. The row says so when a part or all of it could not be put back.
 - **A change that has begun is finished before the app quits.** Each command has 10 s (Codex looks for a login at
-  the address for up to 5) and is killed then, with all it started.
+  the address for up to 5) and is killed then, with all it started. An update of Claude Code can take three,
+  so a quit can take 30 s longer; a launch meanwhile waits for it, up to 50 s in all.
 - **Where the commands are**: an app that was opened from the Finder has a short `PATH`. In this order: the
   program the user chose, the login shell's `command -v`, that shell's `PATH`, `~/.local/bin`,
   `/opt/homebrew/bin`, `/usr/local/bin`, and npm's global folder.

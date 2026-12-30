@@ -19,6 +19,12 @@ use tokio::{process::Command, sync::Mutex};
 /// Between the answers of the shell, whose files may print something, too.
 const MARK: &str = "@fagent@";
 
+const COMMAND: Duration = Duration::from_secs(10);
+
+/// How long a change can take: an old entry is removed, the new one refused, and the old one put
+/// back, each at the limit.
+pub const CHANGE: Duration = COMMAND.saturating_mul(3);
+
 /// How long the programs may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -31,7 +37,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             shell: Duration::from_secs(3),
-            command: Duration::from_secs(10),
+            command: COMMAND,
         }
     }
 }
