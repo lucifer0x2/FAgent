@@ -786,3 +786,29 @@ fn a_marker_does_not_vanish_with_its_letters() {
     );
     assert_eq!(bars(&s).len(), 2);
 }
+
+/// An underline may be far out of the box of its text.
+#[test]
+fn a_marker_under_the_box_is_in_the_stand_in() {
+    let of = |decoration: Value| {
+        let look = json!({"fontId":"noto","fontSize":32,"fill":"#000000","decoration":decoration,
+            "lines":[{"text":"a","x":0,"y":31,"width":200}]});
+        let text = node("t", None, "text", [10.0, 20.0, 220.0, 40.0], look);
+        Prepared::new(&scene(vec![text], 300.0, 100.0))
+    };
+    let red = json!({"line":"underline","offset":10,"thickness":10,"color":"#ff0000"});
+    let prepared = of(red);
+    assert_eq!(prepared.lod.rect(0), [10.0, 20.0, 230.0, 71.0]);
+    let [r, .., a] = prepared.lod.premul(0);
+    // The bar of the letters is over the box, as it is over an underline in it.
+    let share = |ink: f32| ink / (220.0 * 51.0);
+    let expected = share(200.0 * 10.0) * (1.0 - share(0.4 * 200.0 * 17.6));
+    assert!((r - expected).abs() < 1e-3 && a > r, "{r} {a} {expected}");
+    // What bars leave out does not count here either: plain designs keep their stand-ins.
+    for usual in [
+        json!({"line":"underline","offset":30,"thickness":3}),
+        json!({"line":"underline","offset":4,"thickness":6,"style":"wavy"}),
+    ] {
+        assert_eq!(of(usual).lod.rect(0), [10.0, 20.0, 230.0, 60.0]);
+    }
+}

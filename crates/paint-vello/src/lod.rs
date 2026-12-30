@@ -194,10 +194,17 @@ pub(crate) fn build(nodes: &[SceneNode], prepared: &Prepared) -> StandIns {
             let outer = rings.iter().flatten().map(|e| e.outer);
             let mut r = non_empty(b).or_else(|| outer.reduce(|a, b| a.union(b)));
             // A path drawn for another view box may be many times as large as its node, and that of
-            // a text may lead far out of it.
+            // a text may lead far out of it, as may the marker under one.
             let band = prepared.bands.get(i, n);
             let away = band.map(|band| band.bounding_box());
-            for ink in prepared.vectors.ink(i).into_iter().chain(away) {
+            let marker = decoration::bars(n).map(|(bar, _)| bar);
+            for ink in prepared
+                .vectors
+                .ink(i)
+                .into_iter()
+                .chain(away)
+                .chain(marker)
+            {
                 r = Some(r.map_or(ink, |r| r.union(ink)));
             }
             for &c in kids {
