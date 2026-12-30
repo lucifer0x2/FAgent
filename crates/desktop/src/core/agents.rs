@@ -6,7 +6,7 @@ use crate::{
     backend::Command,
     settings::{Draft, Mode, Settings},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Core {
     /// Lets the settings page install FAgent in agents. Without it the card says why it cannot
@@ -47,16 +47,16 @@ impl Core {
                 self.send(task);
             }
             Press::Forget(place) => {
-                let file = |folder: &Path| {
-                    let machine = self.agents.machine()?;
-                    let place = machine.place(place.agent, Some(folder));
-                    Some(place.file(machine.home()))
+                let Some(machine) = self.agents.machine() else {
+                    return;
                 };
-                let gone = place.folder.as_deref().and_then(file);
-                let mut agents = self.settings.agents.clone();
-                let folders = &mut agents.of_mut(place.agent).folders;
-                folders.retain(|folder| file(folder) != gone);
-                self.settings.agents = agents;
+                // The agent's own folder has a place without one.
+                let is_other = |folder: &PathBuf| {
+                    let added = machine.place(place.agent, Some(folder));
+                    added.file(machine.home()) != place.file(machine.home())
+                };
+                let folders = &mut self.settings.agents.of_mut(place.agent).folders;
+                folders.retain(is_other);
                 self.choices_changed();
             }
         }

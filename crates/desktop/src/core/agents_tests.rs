@@ -291,6 +291,31 @@ fn a_folder_that_is_added_is_saved_at_once_and_outlives_an_apply() {
     assert_eq!(app.core.agents().seen().unwrap().rows.len(), 2);
 }
 
+/// The one that the agent uses by itself can be in the list, too: the login shell names another.
+#[test]
+fn every_folder_that_was_added_can_be_taken_off() {
+    let mut app = App::with_agents();
+    let home = app.dir.path().join("home");
+    let profile = "export CODEX_HOME=\"$HOME/work\"\nexport CLAUDE_CONFIG_DIR=\"$HOME/work\"\n";
+    std::fs::write(home.join("profile"), profile).unwrap();
+    app.press(Press::Check);
+    app.work();
+    for (agent, own) in [(Agent::Codex, ".codex"), (Agent::Claude, "")] {
+        let pick = Pick::AgentFolder(agent);
+        app.core.picked(pick, Some(home.join(own)));
+        app.work();
+        let rows = &app.core.agents().seen().unwrap().rows;
+        let added = rows.iter().find(|row| row.is_added).unwrap();
+        let place = added.place.clone();
+        assert_eq!((place.agent, &place.folder), (agent, &None));
+        app.press(Press::Forget(place));
+        app.work();
+        let rows = &app.core.agents().seen().unwrap().rows;
+        assert!(rows.iter().all(|row| !row.is_added), "{agent:?}");
+        assert!(app.core.settings.agents.of(agent).folders.is_empty());
+    }
+}
+
 #[test]
 fn without_a_machine_the_card_looks_at_nothing() {
     let mut app = App::new(&[]);
