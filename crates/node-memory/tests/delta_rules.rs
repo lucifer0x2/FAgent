@@ -123,6 +123,48 @@ fn a_style_change_reaches_its_users() {
     judge(&mut state, &[style("s", "text", text)], fails("styleId"));
 }
 
+/// A paint in a style may take its colors from others: who has it is a user of those too.
+#[test]
+fn a_style_change_reaches_the_users_of_styles_that_take_a_color_from_it() {
+    let noise = || json!({"type": "noise", "colors": [{"styleId": "red"}]});
+    let mesh = json!([[0, 0, {"styleId": "red"}], [1, 0, "#00ff00"], [0, 1, "#0000ff"]]);
+    let solid = json!({"type": "solid", "color": {"styleId": "red"}});
+    let (fill, as_style) = (
+        json!({"fill": {"styleId": "grain"}}),
+        json!({"styleId": "grain"}),
+    );
+    let line = json!({"stroke": {"color": {"styleId": "grain"}, "width": 2}});
+    let text = json!({"fontSize": 12, "fill": noise()});
+    let mesh = json!({"type": "mesh", "points": mesh});
+    for (kind, value, node, props, field) in [
+        ("fill", noise(), "a", fill.clone(), "fill.colors[0]"),
+        ("fill", mesh, "a", fill, "fill.points[0]"),
+        (
+            "fill",
+            json!(["#ffffff", solid]),
+            "a",
+            as_style.clone(),
+            "fill[1].color",
+        ),
+        ("fill", noise(), "a", line, "fill.colors[0]"),
+        ("text", text, "gt", as_style, "fill.colors[0]"),
+    ] {
+        let mut state = base(&[
+            token("c", "color", json!("#ff0000")),
+            style("red", "fill", json!({"tokenId": "c"})),
+            style("grain", kind, value),
+            update(node, props, true),
+        ]);
+        let gradient = json!({"type": "linear", "stops": [[0, "#ff0000"], [1, "#0000ff"]]});
+        judge(&mut state, &[style("red", "fill", gradient)], fails(field));
+        judge(
+            &mut state,
+            &[style("red", "fill", json!("#00ff00"))],
+            ACCEPT,
+        );
+    }
+}
+
 #[test]
 fn a_token_type_change_reaches_styles_using_it() {
     let mut state = base(&[
