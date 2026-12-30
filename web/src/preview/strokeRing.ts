@@ -14,7 +14,10 @@ export type Ring = Pick<SceneNode, "radius" | "bounds" | "cornerSmoothing"> & {
   stroke: SceneStroke;
 };
 
-const same = (a: Ring, b: Ring) => JSON.stringify(a) === JSON.stringify(b);
+/** The layout writes numbers of 32 bits, a state those that the author wrote. */
+const look = (ring: Ring) =>
+  JSON.stringify(ring, (_, value) => (typeof value === "number" ? Math.fround(value) : value));
+const same = (a: Ring, b: Ring) => look(a) === look(b);
 
 function ringOf(node: SceneNode, k: number): Ring | undefined {
   const stroke = sceneStrokes(node)[k];

@@ -94,6 +94,19 @@ test("a state that makes corners round keeps its dashes", () => {
   }
 });
 
+test("a look is known again with the smoothing that a state writes, which has more digits", () => {
+  const dots = (color: string) => stroke({ color: [color, color, color, color], dash: [8, 6], cap: "round" });
+  const look = { radius: 20, stroke: dots("#000") };
+  const rest = node({ ...look, cornerSmoothing: Math.fround(0.6) });
+  const hover = node({ ...look, cornerSmoothing: 0.6, stroke: dots("#f00") });
+  const down = node({ ...look, cornerSmoothing: 0.6, opacity: 0.5 });
+  const { css, rings } = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(down) });
+  assert.equal(rings.get("n")![0].length, 2);
+  assert.deepEqual(ringDeclarations(down, 0, rings.get("n")![0]).map(({ display }) => display), ["inline", "none"]);
+  // It says nothing of the stroke, so that of the pointer stays.
+  assert.equal(shown(css, pressed, "display").get(".oc-rings-0>.oc-ring-1"), "inline");
+});
+
 test("the stroke of a state is alone, whatever an earlier one shows", () => {
   const looks: Record<string, Partial<SceneNode>> = {
     solid: { stroke: stroke() },
