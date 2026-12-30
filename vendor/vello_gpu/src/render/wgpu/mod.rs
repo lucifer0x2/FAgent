@@ -69,7 +69,7 @@ pub struct RenderTarget<'a> {
     /// use [`TextureFormat::Depth24Plus`](wgpu::TextureFormat::Depth24Plus), have the same
     /// dimensions as `view`, have a sample count of one, and support
     /// [`TextureUsages::RENDER_ATTACHMENT`](wgpu::TextureUsages::RENDER_ATTACHMENT). Pass `None`
-    /// to render without a depth buffer.
+    /// to render without a depth buffer. Its contents are lost.
     ///
     /// The [WebGPU render pass validation rules] require every color and depth attachment view in
     /// a render pass to have matching render extents.
@@ -124,6 +124,10 @@ pub struct Renderer {
     scene_preparer: ScenePreparer,
     /// How many intermediate textures the last scene drew into.
     layer_textures_used: usize,
+    /// Takes the place of a transient depth texture in scenes that need the depth in several passes.
+    stored_depth: Option<TextureView>,
+    /// Whether the last scene did.
+    stored_depth_used: bool,
     /// Format of the render target that the pipelines are created for.
     #[cfg_attr(
         not(feature = "probe"),
@@ -190,6 +194,8 @@ impl Renderer {
             resources: gpu_resources,
             scene_preparer,
             layer_textures_used: 0,
+            stored_depth: None,
+            stored_depth_used: false,
             target_format: render_target_config.format,
             #[cfg(feature = "text")]
             atlas_clear_scratch: Vec::new(),
@@ -204,6 +210,30 @@ impl Renderer {
     /// [`TextureFormat::Depth24Plus`](wgpu::TextureFormat::Depth24Plus), and can be used as a
     /// render attachment.
     pub fn create_depth_texture_view(&self, render_size: &RenderSize) -> TextureView {
+        self.create_depth_texture_view_with(render_size, wgpu::TextureUsages::empty())
+    }
+
+    /// Creates a depth texture view like [`Self::create_depth_texture_view`] that takes no memory,
+    /// as its contents are only there during a pass. `None` if this GPU has no such textures, or
+    /// does not tell.
+    ///
+    /// A scene that is drawn into its target in several passes needs the depth in all of them. The
+    /// renderer draws it with a depth texture of its own instead, see [`Self::depth_memory`].
+    pub fn create_transient_depth_texture_view(
+        &self,
+        render_size: &RenderSize,
+    ) -> Option<TextureView> {
+        (self.device.adapter_info().transient_saves_memory == Some(true)).then(|| {
+            let transient = wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+            self.create_depth_texture_view_with(render_size, transient)
+        })
+    }
+
+    fn create_depth_texture_view_with(
+        &self,
+        render_size: &RenderSize,
+        usage: wgpu::TextureUsages,
+    ) -> TextureView {
         self.device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("Vello GPU Depth Texture"),
@@ -216,7 +246,7 @@ impl Renderer {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth24Plus,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
             })
             .create_view(&TextureViewDescriptor::default())
@@ -238,6 +268,7 @@ impl Renderer {
             self.scene_preparer.layers_config,
             self.resources.resource_texture_dimension_2d,
         );
+        self.release_depth_texture();
         #[cfg(feature = "text")]
         {
             self.atlas_clear_scratch = Vec::new();
@@ -265,6 +296,36 @@ impl Renderer {
         self.resources
             .release_layer_textures(&self.device, &self.programs, size);
         self.layer_textures_used = 0;
+    }
+
+    /// The memory of the renderer's own depth texture, in bytes: what it holds, and what the last
+    /// scene needed. That is nothing but for scenes that are drawn into their target in several
+    /// passes, have something opaque there, and were given a transient one.
+    pub fn depth_memory(&self) -> (u64, u64) {
+        let held = self.stored_depth.as_ref().map_or(0, |view| {
+            let texture = view.texture();
+            u64::from(texture.width()) * u64::from(texture.height()) * 4
+        });
+        (held, if self.stored_depth_used { held } else { 0 })
+    }
+
+    /// Frees the renderer's own depth texture. The next scene that needs one makes it.
+    ///
+    /// Must not be called between recording a scene and submitting its commands.
+    pub fn release_depth_texture(&mut self) {
+        self.stored_depth = None;
+        self.stored_depth_used = false;
+    }
+
+    /// The renderer's own depth texture, which keeps its contents between passes.
+    fn stored_depth(&mut self, render_size: &RenderSize) -> TextureView {
+        let size = (u32::from(render_size.width), u32::from(render_size.height));
+        let held = self.stored_depth.take().filter(|view| {
+            let texture = view.texture();
+            (texture.width(), texture.height()) == size
+        });
+        let view = held.unwrap_or_else(|| self.create_depth_texture_view(render_size));
+        self.stored_depth.insert(view).clone()
     }
 
     /// Render `scene` into `target`, recording the GPU commands into `encoder`.
@@ -456,7 +517,11 @@ impl Renderer {
         // TODO: For the time being, we upload the entire alpha buffer as one big chunk. As a future
         // refinement, we could have a bounded alpha buffer, and break draws when the alpha
         // buffer fills.
-        let draw_buffers = &self.scene_preparer.schedule_storage.buffers.draw_buffers;
+        let schedule_buffers = &self.scene_preparer.schedule_storage.buffers;
+        let root_passes = schedule.root_passes(schedule_buffers);
+        let draw_buffers = &schedule_buffers.draw_buffers;
+        // Without opaque strips there is no depth to hide anything by.
+        let depth_view = depth_view.filter(|_| !draw_buffers.opaque.is_empty());
         let strip_count = draw_buffers.opaque.strips().len() + draw_buffers.strips.len();
         let strip_bytes = (strip_count * size_of::<GpuStrip>()) as u64;
         self.resources.prepare(
@@ -476,17 +541,27 @@ impl Renderer {
             .strips_arena
             .begin_frame(&self.device, strip_bytes);
 
+        self.stored_depth_used = root_passes > 1
+            && depth_view.is_some_and(|view| {
+                let usage = view.texture().usage();
+                usage.contains(wgpu::TextureUsages::TRANSIENT_ATTACHMENT)
+            });
+        let stored_depth = self
+            .stored_depth_used
+            .then(|| self.stored_depth(render_size));
+
         let mut ctx = RendererContext {
             programs: &self.programs,
             resources: &mut self.resources,
             device: &self.device,
             encoder,
             view,
-            depth_view,
+            depth_view: stored_depth.as_ref().or(depth_view),
             texture_bindings,
             external_texture_bind_groups: HashMap::new(),
             scratch_buffers: &mut self.scene_preparer.scratch_buffers,
             root_load_op: wgpu::LoadOp::Load,
+            root_passes_left: root_passes,
         };
 
         ctx.init_root_clear(target_init, root_output_target);

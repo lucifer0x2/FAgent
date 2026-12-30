@@ -14,7 +14,7 @@ export async function sourceHashes(root) {
       else if (/\.(rs|mjs|ts|toml)$/.test(entry.name)) result[relative(root, path)] = hash(await readFile(path));
     }
   }
-  for (const dir of ["crates/paint-core/src", "crates/paint-vello/src", "crates/text/src", "renderer", "spikes/native-paint-parity"]) {
+  for (const dir of ["crates/paint-core/src", "crates/paint-vello/src", "crates/text/src", "vendor/vello_common/src", "renderer", "spikes/native-paint-parity"]) {
     // Do not traverse outputs/dependencies. Only these source directories are visited.
     if (dir.endsWith("native-paint-parity")) {
       for (const entry of await readdir(join(root, dir))) if (/\.(mjs|md)$/.test(entry)) {

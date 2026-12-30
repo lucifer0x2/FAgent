@@ -31,7 +31,8 @@ fagent-desktop ───────► egui + engine-wasm (native) → fagent-p
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
 | `crates/scene-wasm` | Snapshot → resolved scene in the browser |
 | `crates/engine-wasm` | Viewer engine Worker: scene-wasm compute + paint-vello + `vello_gpu`/`vello_cpu` |
-| `vendor/vello_gpu` | Fork of `vello_gpu` 0.4.0 that generates strips on several threads, for the desktop app ([vendor/README.md](../vendor/README.md)) |
+| `vendor/vello_gpu` | Fork of `vello_gpu` 0.4.0 that generates strips on several threads, for the desktop app, and draws boxes and computed blurs mostly without strips, in the web viewer as well ([vendor/README.md](../vendor/README.md)) |
+| `vendor/vello_common` | `vello_common` 0.4.0 with one fix, for everything that draws with Vello: exports, the web engine and the desktop app ([vendor/README.md](../vendor/README.md)) |
 | `crates/desktop` (`fagent-desktop`) | Native viewer app: tabs, settings, tray, local or external data source ([DESKTOP.md](DESKTOP.md)) |
 
 The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` and
@@ -44,8 +45,8 @@ transparent: Canvas2D and other code that fills boxes draws nothing for it. Pain
 they are drawn, by one helper (`SceneVector::paints`), because an interaction state may replace the
 node's after layout. `paint-vello` prepares each distinct path and stroke once per scene as an outline
 in view box units, and draws it as straight lines within 0.08 px of its curves, made anew at each step
-of 19 % in scale (`crates/paint-vello/src/lines.rs`): Vello's own curves are too coarse for icons, and it
-loses shapes with an almost straight cubic. Text and boxes go to Vello as before. What a commit takes is judged by the same
+of 19 % in scale (`crates/paint-vello/src/lines.rs`): Vello's own curves are too coarse for icons.
+Text and boxes go to Vello as before. What a commit takes is judged by the same
 parser (`crates/scene-input/src/validate/vector.rs`), and tree reads leave path data out
 (`crates/server/src/reads/path_data.rs`). `crates/server/src/vector` turns SVG markup into these props
 before a batch reaches storage: `input` takes `svg` out of the operations, `markup` reads the elements

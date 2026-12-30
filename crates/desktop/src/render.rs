@@ -152,6 +152,10 @@ impl Painter {
 #[cfg(test)]
 mod alpha_tests;
 #[cfg(test)]
+mod box_tests;
+#[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
 mod tests;

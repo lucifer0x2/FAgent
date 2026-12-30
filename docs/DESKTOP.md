@@ -304,8 +304,16 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   what is not found out by then keeps its layer or filter.
 - **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
   parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
-  without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
-  4K) and is released with the board's texture.
+  without: clearing all of it costs more than it saves there. Where the GPU can (Apple's chips), it is
+  a transient texture, which has no memory: its contents are gone when a render pass ends. So the
+  opaque parts and the others are drawn in one pass, unless layers in between need several: filtered
+  shadows, layers in layers, or more layers than fit into one layer texture. If there are opaque
+  parts outside of the layers, the renderer then takes a depth texture of its own with 4 bytes per
+  pixel (32 MiB at 4K) and frees it after 30 frames that did not need it, or with the window hidden.
+  On other GPUs the depth texture always has that memory, and is released with the board's texture.
+  At 4K, `pan_bench` with 60 screens peaks at 396 MB instead of 431 to 438 (M3 Pro, three runs each,
+  2026-12-28). A pass with 8 million strips, 100 times those of the bench's boards, was drawn
+  right on the M3 Pro; other chips were not tried.
 - **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
   limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
   to 256 px, and a blur too wide even for that is computed, with layers as well as without: the four
@@ -326,6 +334,21 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   than about half a millisecond, like most strips of a pan, wake no thread, and between scenes the
   threads sleep. They end with the renderer. If one panics, the UI thread does its batch again. On
   macOS they have the priority of the UI thread, which waits for them.
+- **Boxes without strips.** A path becomes strips: rows of 4 px, each with at least three parts. The
+  fork draws the straight part of a box with round corners as a rectangle, and a computed blur whose
+  area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
+  its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
+  instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
+  Solid boxes keep their pixels, but for a rare one that is off by 1/255, and so do blurs. In a
+  gradient a few pixels take the next color of its table, which at a hard stop is the other side of
+  it: the shader looks colors up from the corners of larger parts. Turned boxes keep their strips,
+  and so do those that a clip cuts without a layer: the encoder pushes each such clip as a path, even
+  that of a frame without round corners. In the prototype a pinch frame took 4.2 ms instead of 5.0
+  at fit, and 4.9 instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
+- **Glyphs of fonts with cubic curves** (OpenType with CFF outlines) could vanish at some sizes, on
+  boards and in exports: Vello dropped a whole path for one nearly straight curve in it. Vector
+  nodes are drawn as lines and never did. A copy of `vello_common` in `vendor/` has upstream's fix
+  until Vello 0.5.0 is used.
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
   next to it. On an M5 nothing was wrong at 62 MiB and half of the pixels were at 125. The bench's
