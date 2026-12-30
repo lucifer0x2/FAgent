@@ -329,7 +329,8 @@ On text nodes and in text styles, and as overrides (Task 65); not in states, bre
   makes a strike-through of an underline; a line alone replaces it.
 - Scene: `decoration {line, offset, thickness, style?, color?}`, without `style` when solid and without `color` when
   it is painted like the text. With `skipInk` each line has `gaps`, `[from, to]` px from its origin in order,
-  which the measurer finds. A line with a color of its own is behind the glyphs when it is under them, and over
+  which the measurer finds, and its answer says `gaps: true`; one that does not (Chromium, the Canvas2D scene module)
+  leaves the line whole: `TEXT_FEATURES_UNAVAILABLE`, for `skipInk` alone. A line with a color of its own is behind the glyphs when it is under them, and over
   them when it goes through, as in CSS.
 - Styles look as in Chromium (`crates/paint-vello/src/decoration.rs` has the numbers), but a thickness is not
   rounded to whole px, and the ends of a wave are cut across it, not upright. Canvas2D draws a solid line in the

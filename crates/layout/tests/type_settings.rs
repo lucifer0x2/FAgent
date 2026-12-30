@@ -35,7 +35,7 @@ impl TextMeasurer for Measurer {
             line["gaps"] = json!([[10, 14.5]]);
         }
         let measured = json!({"width":90,"height":r.line_height,"lines":[line],"ascent":21,
-            "typed":self.0});
+            "typed":self.0,"gaps":self.0});
         Ok(serde_json::from_value(measured).unwrap())
     }
 }

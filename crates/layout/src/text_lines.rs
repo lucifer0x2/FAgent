@@ -161,8 +161,9 @@ pub(crate) fn diagnostics(
     if p.text_overflow.as_deref() == Some("ellipsis") && visible(m, p).len() < m.lines.len() {
         out.push(format!("TEXT_ELLIPSIS_UNAVAILABLE node={}: measurer does not apply textOverflow:ellipsis; lines clipped at maxLines", node.id));
     }
-    if request.is_typed() && !m.typed {
-        out.push(format!("TEXT_FEATURES_UNAVAILABLE node={}: measurer does not apply fontFeatures, fontVariations or skipInk; drawn without them", node.id));
+    let not_applied = request.not_applied(m).join(", ");
+    if !not_applied.is_empty() {
+        out.push(format!("TEXT_FEATURES_UNAVAILABLE node={}: measurer does not apply {not_applied}; drawn without", node.id));
     }
     if !m.missing_axes.is_empty() {
         let axes = m.missing_axes.join(", ");

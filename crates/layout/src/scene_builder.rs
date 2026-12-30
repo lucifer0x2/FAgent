@@ -60,7 +60,7 @@ pub(crate) fn build(
             let req = request(n, &input.fonts, Some(l.size.width))?;
             if let Some(m) = source.get(&req)? {
                 ascent = m.ascent;
-                is_set = m.typed || !req.is_typed();
+                is_set = m.typed;
                 crate::text_lines::diagnostics(&mut diagnostics, n, &req, m);
                 crate::text_lines::align(m, p, quantize(l.size.width))
             } else {

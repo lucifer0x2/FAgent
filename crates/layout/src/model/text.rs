@@ -52,11 +52,15 @@ pub struct MeasureRequest {
 }
 
 impl MeasureRequest {
-    /// Whether it asks for what a browser's measurer does not know.
-    pub(crate) fn is_typed(&self) -> bool {
-        !self.font_features.is_empty()
-            || !self.font_variations.is_empty()
-            || self.ink_band.is_some()
+    /// What it asks for that `m` does not have: a browser's measurer knows none of it.
+    pub(crate) fn not_applied(&self, m: &Measurement) -> Vec<&'static str> {
+        let asked = [
+            ("fontFeatures", !self.font_features.is_empty(), m.typed),
+            ("fontVariations", !self.font_variations.is_empty(), m.typed),
+            ("skipInk", self.ink_band.is_some(), m.gaps),
+        ];
+        let lacking = asked.into_iter().filter(|(_, asked, had)| *asked && !had);
+        lacking.map(|(setting, ..)| setting).collect()
     }
 }
 
@@ -85,10 +89,13 @@ pub struct Measurement {
     pub missing: Vec<u32>,
     #[serde(default)]
     pub coverage_unavailable: bool,
-    /// The measurer knows `fontFeatures`, `fontVariations` and `inkBand`, and did what its request
-    /// asks. Only said when it asks for any of them.
+    /// The lines were measured with the `fontFeatures` and `fontVariations` of the request. Only said
+    /// when it has any.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub typed: bool,
+    /// The lines have the [`TextLine::gaps`] that `inkBand` asks for. Only said when there is one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gaps: bool,
     /// Those of the request that the face does not have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_features: Vec<String>,

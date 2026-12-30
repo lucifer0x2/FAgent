@@ -188,3 +188,31 @@ fn an_authored_overlay_clip_is_info_and_instances_keep_the_flag() {
     assert!(node("column").get("clipAuthored").is_none());
     assert_eq!(node("placed")["clipAuthored"], true);
 }
+
+/// This module is built without what finds the ink in an underline's way. A text that asks for that
+/// keeps the axis that its lines were measured with.
+#[test]
+fn what_an_underline_lacks_takes_no_axis_from_its_text() {
+    let mut base = snapshot();
+    base["nodes"][2]["props"] = json!({"text":"Agency type jig","fontId":"font","fontSize":24,
+        "lineHeight":32,"width":"hug","height":"hug","fontVariations":{"wdth":62.5}});
+    let plain = compute(&base);
+    base["nodes"][2]["props"]["textDecoration"] = json!({"line":"underline","skipInk":true});
+    let lined = compute(&base);
+    let text = |scene: &Value| scene["nodes"][1].clone();
+    assert_eq!(text(&lined)["bounds"], text(&plain)["bounds"]);
+    assert_eq!(text(&lined)["fontVariations"], json!({"wdth":62.5}));
+    let said = |scene: &Value, code: &str| {
+        let all = scene["diagnostics"].as_array().unwrap().iter();
+        let of =
+            all.filter(|d| d["code"] == code || d.as_str().is_some_and(|d| d.starts_with(code)));
+        Vec::from_iter(of.cloned())
+    };
+    let canvas = said(&lined, "CANVAS_NOT_DRAWN");
+    assert_eq!(canvas[0]["property"], "fontVariations", "{canvas:?}");
+    for unavailable in said(&lined, "TEXT_FEATURES_UNAVAILABLE") {
+        let unavailable = unavailable.as_str().unwrap();
+        assert!(unavailable.contains("skipInk"), "{unavailable}");
+        assert!(!unavailable.contains("fontVariations"), "{unavailable}");
+    }
+}

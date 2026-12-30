@@ -103,10 +103,8 @@ pub fn measure(font: &Font, r: &MeasureRequest) -> Result<Measurement, TextError
         height: round64(texts.len() as f64 * r.line_height as f64),
         ascent: metrics.ascent,
         missing: font.missing_codepoints(&rendered)?,
-        typed: match r.ink_band {
-            Some(_) => cfg!(feature = "gaps"),
-            None => is_typed,
-        },
+        typed: is_typed,
+        gaps: cfg!(feature = "gaps") && r.ink_band.is_some(),
         missing_features: font.lacks_features(&r.font_features),
         missing_axes: font.lacks_axes(&r.font_variations),
         ..Measurement::default()
