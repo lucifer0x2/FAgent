@@ -71,6 +71,10 @@ function design() {
       stroke: strokes["box-round"],
       ...states({ stroke: strokes["box-8"] }, { stroke: { color: INK, width: 3 } }),
     }),
+    vector("press-vector", {
+      ...stroked({ color: "#7a2ad0", width: 1, cap: "square" }), viewBox: [-4, -4, 32, 32], fill: "none",
+      ...states({ stroke: { width: 2.8, miterLimit: 2, dash: [4, 3] } }, { stroke: { color: INK } }),
+    }),
     box("press-box-corners", {
       radius: 10, stroke: { color: INK, width: 5 }, fill: "#fde047", ...states({ cornerSmoothing: 1 }, { radius: 40 }),
     }),

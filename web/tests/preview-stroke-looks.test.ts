@@ -161,6 +161,36 @@ test("the stroke of a state is alone, whatever an earlier one shows", () => {
       }
 });
 
+test("a vector that is pressed has nothing of the stroke that it has when hovered", () => {
+  const vector = (stroke: object) =>
+    node({
+      kind: "vector", fill: "transparent",
+      vector: {
+        viewBox: [0, 0, 24, 24],
+        stroke: { color: "#7a2ad0", width: 1, cap: "square", join: "round", miterLimit: 4, ...stroke } as never,
+        parts: [{ d: "M0 0h9" }, { d: "M0 9h9", stroke: { color: "#0f0" } }],
+      },
+    });
+  const rest = vector({});
+  const hover = vector({ width: 2.8, miterLimit: 2, dash: [4, 2] });
+  const down = vector({ color: "#1f2a44" });
+  const { css } = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(down) });
+  const looks = vectorDeclarations(down.vector!).parts;
+  const resting = vectorDeclarations(rest.vector!).parts;
+  for (const [k, look] of looks.entries())
+    for (const [key, value] of Object.entries(look)) {
+      const own = shown(css, pressed, key).get(`.oc-box>.oc-vector>.oc-part-${k}`);
+      assert.equal(own ?? resting[k][key], value, `${k} ${key}`);
+    }
+  // The second path has a color of its own: only what hover made of it is taken back.
+  assert.match(css, /:active>\.oc-box>\.oc-vector>\.oc-part-1\{stroke-width:1px [^}]*stroke-dasharray:none/);
+  // One that sets its fill leaves the stroke.
+  const filled = structuredClone(rest);
+  filled.vector!.fill = "#ff0000";
+  const other = stateStyles(scene(rest), { hover: scene(hover), pressed: scene(filled) }).css;
+  assert.doesNotMatch(other, /:active[^{]*\{[^}]*stroke/);
+});
+
 test("dashes with ends are there on a box without a height", () => {
   const flat = node({ bounds: { x: 0, y: 0, width: 40, height: 0 }, stroke: stroke({ dash: [4, 2], cap: "round" }) });
   assert.deepEqual(ringsBox(flat), { width: 40, height: 1 });

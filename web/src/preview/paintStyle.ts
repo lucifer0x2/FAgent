@@ -105,11 +105,3 @@ export function strokeDeclarations(
     ...smoothCorners(bounds, clamped, smoothing, grown(clamped)),
   };
 }
-
-/** Declarations that differ between two declaration sets (keys of `next` only). */
-export function changed(base: Declarations, next: Declarations): Declarations {
-  const out: Declarations = {};
-  for (const [key, value] of Object.entries(next))
-    if (base[key] !== value) out[key] = value;
-  return out;
-}

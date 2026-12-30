@@ -8,7 +8,6 @@ import type { Scene, SceneNode } from "../../../renderer/types.ts";
 import {
   boxDeclarations,
   insetDeclarations,
-  changed,
   nodeDeclarations,
   sceneStrokes,
   strokeDeclarations,
@@ -57,78 +56,16 @@ const rule = (selector: string, declarations: Declarations) => {
   return body ? `${selector}{${body}}` : "";
 };
 
-const differs = (base: Declarations, next: Declarations) =>
-  Object.keys(changed(base, next)).length > 0;
-
-/** `border-radius` and `corner-shape` go together: a state may not have one of them from another. */
-function changedCorners(base: Declarations, next: Declarations): Declarations {
-  const { "border-radius": radius, "corner-shape": shape } = next;
-  const corners = { "border-radius": radius, ...(shape && { "corner-shape": shape }) };
-  return { ...changed(base, next), ...(radius && differs(base, corners) && corners) };
-}
-
 /** A node at rest and in a state. */
 type Pair = [base: SceneNode, state: SceneNode];
 
-/** An element for strokes, at rest and in a state. */
-interface Overlay {
+/** What an element shows of one thing, at rest and in a state: by `keys`, or by all of its declarations.
+ * `at` is its selector below the node. */
+interface Look {
   at: string;
   from: Declarations;
   to: Declarations;
-}
-
-/** The strokes of a state replace those at rest, and those of an earlier state while both match:
- * once any of `all` differs, each that does says all of its look, and so does each that is in
- * `written`, which an earlier state changed. */
-function strokeRules(selector: string, all: Overlay[], written: Set<string>) {
-  if (!all.some(({ from, to }) => differs(from, to))) return [];
-  const own = all.filter(({ at, from, to }) => differs(from, to) || written.has(at));
-  own.forEach(({ at }) => written.add(at));
-  return own.map(({ at, to }) => rule(`${selector}>${at}`, to));
-}
-
-/** The border overlays of a node, `overlays` in all scenes, and the paths beside them. `css` is
- * `nodes` with what the borders need. */
-function boxStrokes(nodes: Pair, css: Pair, overlays: number, rings: Ring[][] = []): Overlay[] {
-  const border = (node: SceneNode, k: number) =>
-    strokeDeclarations(sceneStrokes(node)[k], node.radius ?? 0, node.bounds, node.cornerSmoothing);
-  const all: Overlay[] = Array.from({ length: overlays }, (_, k) => {
-    const [from, to] = css.map((node) => border(node, k));
-    return { at: `.oc-stroke-${k}`, from, to };
-  });
-  rings.forEach((own, k) => {
-    const [from, to] = nodes.map((node) => ringDeclarations(node, k, own));
-    to.forEach((ring, n) =>
-      all.push({ at: `.oc-rings-${k}>.oc-ring-${n}`, from: from[n], to: ring }),
-    );
-  });
-  return all;
-}
-
-/** Only what a state changes: its stroke is already merged over the resting one. Where paths of their
- * own stand for a stroke, they are replaced like those of boxes. */
-function vectorRules(
-  selector: string,
-  [base, state]: Pair,
-  { servers, written }: Known,
-  made?: MadePictures,
-) {
-  if (!base.vector || !state.vector) return [];
-  const from = vectorDeclarations(base.vector, servers, made?.tapers(base));
-  const to = vectorDeclarations(state.vector, servers, made?.tapers(state));
-  const own = ".oc-box>.oc-vector";
-  const svg = `${selector}>${own}`;
-  return [
-    rule(svg, changed(from.svg, to.svg)),
-    ...from.parts.map((part, k) =>
-      rule(`${svg}>.oc-part-${k}`, changed(part, to.parts[k] ?? {})),
-    ),
-    ...to.over.flatMap((over, k) => {
-      const at = (n: number) => `${own}>.oc-part-${k}-${n}`;
-      const all = over.map((part, n) => ({ at: at(n), from: from.over[k][n], to: part }));
-      return strokeRules(selector, all, written);
-    }),
-  ];
+  keys?: string[];
 }
 
 /** What the elements of a node are for, over all scenes. */
@@ -138,28 +75,103 @@ interface Known {
   rings?: Ring[][];
   /** Whether its corners are smoothed in some scene. */
   smooth: boolean;
-  /** The elements for strokes that states have rules for so far. */
+  /** The declarations that a state has made so far, by element. */
   written: Set<string>;
 }
 
-function nodeRules(selector: string, nodes: Pair, known: Known, made?: MadePictures) {
-  const { overlays, rings, smooth, written } = known;
-  // A scene leaves out what does not show: the rules have to say that corners are round.
-  const css = (smooth ? nodes.map((node) => ({ cornerSmoothing: 0, ...node })) : nodes) as Pair;
-  const [base, state] = css;
+/**
+ * The rules of a state. Each of `things` is all that one thing about a node is shown by: its fill, its
+ * strokes. A scene does not say what a state sets, only what that comes to: a thing that looks as at rest
+ * is not touched, and an earlier state that holds as well (a pressed node is hovered) keeps its
+ * look of it. Of one that differs the state says all that is not as at rest, and what an earlier state
+ * has made of it.
+ */
+function stateRules(selector: string, things: Look[][], written: Set<string>) {
+  const rules = new Map<string, Declarations>();
+  const keysOf = ({ to, keys = Object.keys(to) }: Look) => keys.filter((key) => key in to);
+  for (const looks of things) {
+    const differs = (look: Look) => keysOf(look).some((key) => look.from[key] !== look.to[key]);
+    if (!looks.some(differs)) continue;
+    for (const look of looks)
+      for (const key of keysOf(look)) {
+        const name = `${look.at}{${key}`;
+        if (look.from[key] === look.to[key] && !written.has(name)) continue;
+        written.add(name);
+        const own = rules.get(look.at) ?? {};
+        own[key] = look.to[key];
+        rules.set(look.at, own);
+      }
+  }
+  return [...rules].map(([at, declarations]) => rule(`${selector}${at}`, declarations));
+}
+
+const CORNERS = ["border-radius", "corner-shape"];
+const STROKE = [
+  "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+  "stroke-dasharray", "stroke-dashoffset",
+];
+
+/** The fill of a node, its corners, its shadows and the area of those inside. */
+function boxThings([base, state]: Pair): Look[][] {
+  const box = { at: ">.oc-box", from: boxDeclarations(base), to: boxDeclarations(state) };
+  const inset = {
+    at: ">.oc-box>.oc-inset", from: insetDeclarations(base), to: insetDeclarations(state),
+  };
   return [
-    rule(selector, changed(nodeDeclarations(base), nodeDeclarations(state))),
-    rule(
-      `${selector}>.oc-box`,
-      changedCorners(boxDeclarations(base), boxDeclarations(state)),
-    ),
-    rule(
-      `${selector}>.oc-box>.oc-inset`,
-      changedCorners(insetDeclarations(base), insetDeclarations(state)),
-    ),
-    ...strokeRules(selector, boxStrokes(nodes, css, overlays, rings), written),
-    ...vectorRules(selector, nodes, known, made),
-  ].filter(Boolean);
+    [{ ...box, keys: ["color", "background-color", "background-image"] }],
+    [{ ...box, keys: CORNERS }],
+    [box, inset].map((look) => ({ ...look, keys: ["box-shadow"] })),
+    [{ ...inset, keys: ["top", "right", "bottom", "left", ...CORNERS] }],
+  ];
+}
+
+/** The border overlays of a node, `overlays` in all scenes, and the paths beside them. `css` is
+ * `nodes` with what the borders need. */
+function boxStrokes(nodes: Pair, css: Pair, { overlays, rings = [] }: Known): Look[] {
+  const border = (node: SceneNode, k: number) =>
+    strokeDeclarations(sceneStrokes(node)[k], node.radius ?? 0, node.bounds, node.cornerSmoothing);
+  const all: Look[] = Array.from({ length: overlays }, (_, k) => {
+    const [from, to] = css.map((node) => border(node, k));
+    return { at: `>.oc-stroke-${k}`, from, to };
+  });
+  rings.forEach((own, k) => {
+    const [from, to] = nodes.map((node) => ringDeclarations(node, k, own));
+    to.forEach((ring, n) =>
+      all.push({ at: `>.oc-rings-${k}>.oc-ring-${n}`, from: from[n], to: ring }),
+    );
+  });
+  return all;
+}
+
+/** The fill of a vector, and its strokes: a state has one for all paths, merged over the resting one. */
+function vectorThings([base, state]: Pair, { servers }: Known, made?: MadePictures): Look[][] {
+  if (!base.vector || !state.vector) return [];
+  const from = vectorDeclarations(base.vector, servers, made?.tapers(base));
+  const to = vectorDeclarations(state.vector, servers, made?.tapers(state));
+  const at = ">.oc-box>.oc-vector";
+  const parts = to.parts.map((part, k) => ({ at: `${at}>.oc-part-${k}`, from: from.parts[k], to: part }));
+  const over = to.over.flatMap((all, k) =>
+    all.map((part, n) => ({ at: `${at}>.oc-part-${k}-${n}`, from: from.over[k][n], to: part })),
+  );
+  return [
+    [{ at, from: from.svg, to: to.svg }, ...parts.map((part) => ({ ...part, keys: ["fill"] }))],
+    [...parts.map((part) => ({ ...part, keys: STROKE })), ...over],
+  ];
+}
+
+function nodeRules(selector: string, nodes: Pair, known: Known, made?: MadePictures) {
+  // A scene leaves out what does not show: the rules have to say that corners are round.
+  const css = (
+    known.smooth ? nodes.map((node) => ({ cornerSmoothing: 0, ...node })) : nodes
+  ) as Pair;
+  const [from, to] = css.map(nodeDeclarations);
+  const things = [
+    [{ at: "", from, to }],
+    ...boxThings(css),
+    boxStrokes(nodes, css, known),
+    ...vectorThings(nodes, known, made),
+  ];
+  return stateRules(selector, things, known.written);
 }
 
 export function stateStyles(

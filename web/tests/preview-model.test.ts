@@ -178,18 +178,40 @@ test("hovered and focused at once, the focus list hides an overlay only hover sh
   const focus = scene([sceneNode("a", { stroke: ring("#00f") })]);
   const styles = stateStyles(base, { hover, focus });
   assert.deepEqual([...styles.strokeCounts], [["a", 3]]);
-  // Both selectors match and weigh the same, so the last matching rule per overlay wins.
+  // Both selectors match and weigh the same, so the last rule that says something of it wins; without
+  // one an overlay is there as at rest.
   const display = (k: number) => {
     const rules = styles.css
       .split("\n")
       .filter((r) => r.includes(`>.oc-stroke-${k}{`))
       .filter((r) => r.includes(":hover") || r.includes(":focus-visible"));
-    return rules.at(-1)?.match(/display:(\w+)/)?.[1];
+    return rules.flatMap((r) => r.match(/display:(\w+)/)?.[1] ?? []).at(-1) ?? "block";
   };
   assert.deepEqual([display(0), display(1), display(2)], ["block", "none", "none"], styles.css);
   // A state equal to the resting strokes writes no stroke rule.
   const same = stateStyles(base, { hover, pressed: base });
   assert.ok(!same.css.includes(":active"), same.css);
+});
+
+test("pressed and so hovered, a node has what it says of the fill or the shadow, and the rest of hover", () => {
+  const cast = (inset: boolean) => ({ x: 0, y: 0, blur: 0, spread: 2, color: "#00f", inset });
+  const fade = { type: "linear", angle: 90, stops: [[0, "#f00"], [1, "#00f"]] } as SceneNode["fill"];
+  const base = scene([sceneNode("a")]);
+  const hover = scene([sceneNode("a", { fill: fade, shadow: [cast(false)], radius: 9 })]);
+  const last = (pressed: Partial<SceneNode>, at: string, key: string) => {
+    const { css } = stateStyles(base, { hover, pressed: scene([sceneNode("a", pressed)]) });
+    const all = css.split("\n").filter((rule) => rule.includes(`>${at}{`));
+    return all.flatMap((rule) => rule.match(new RegExp(`[{;]${key}:(.*?) !important`))?.[1] ?? []).at(-1);
+  };
+  // A gradient would be over the color.
+  assert.equal(last({ fill: "#0f0" }, ".oc-box", "background-color"), "#0f0");
+  assert.equal(last({ fill: "#0f0" }, ".oc-box", "background-image"), "none");
+  assert.match(last({ fill: "#0f0" }, ".oc-box", "border-radius")!, /^9px /);
+  assert.match(last({ fill: "#0f0" }, ".oc-box", "box-shadow")!, /#00f$/);
+  // One inside takes the place of the one outside, which is an element's of its own.
+  assert.equal(last({ shadow: [cast(true)] }, ".oc-box", "box-shadow"), "none");
+  assert.match(last({ shadow: [cast(true)] }, ".oc-inset", "box-shadow")!, /^inset /);
+  assert.match(last({ shadow: [cast(true)] }, ".oc-box", "background-image")!, /^linear/);
 });
 
 test("the inset overlay sits inside the widest inside stroke on each side", () => {

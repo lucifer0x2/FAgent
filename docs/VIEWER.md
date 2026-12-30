@@ -1515,10 +1515,9 @@ in an SVG over the box, one per stroke that some state has (`strokeRing.ts`): da
 ring, cut from its outline.
 Entries with an `op` are one box with the vector's fill, seen through a `<mask>` that they are drawn into
 (`joined.ts`). It is around the shape and no larger, for its size is what a repaint costs; the page measures the
-paths for that, all shapes of a frame in one go (`shapeAreas`). A stroke that tapers is its outline, which comes from the server (`/jobs/:id/pictures`,
-`made.ts`): one path for each that some state has; when they cannot be read the stroke is shown even, with a
-diagnostic. The stroke of a state replaces that of another one that holds at the same time, as of `:hover`
-while a node is pressed. Elements are created with `createElementNS`, never
+paths for that, all shapes of a frame in one go (`shapeAreas`). A stroke that tapers is its outline, which
+comes from the server (`/jobs/:id/pictures`, `made.ts`): one path for each that some state has; when they cannot
+be read the stroke is shown even, with a diagnostic. Elements are created with `createElementNS`, never
 parsed, and only literal hex colors reach a style (`vectorPaint.ts`), so a path or a color cannot add
 markup, a CSS rule or a URL. Text is SVG `<text>` at the scene's baseline positions, so the browser never re-wraps;
 images use the shared `placeImage` with crop. The 1:1 frame is scaled
@@ -1558,7 +1557,10 @@ inline styles. Animations own `translate`/`scale`/`rotate`; for `opacity` and `f
 state that declares the property wins over the animated value, and the animation shows again
 when the state ends. A state stroke replaces the whole stroke overlay; on a vector the server has
 merged it over the resting stroke, and only the declarations that differ are written, on the `<svg>`
-(fill) or on single paths. A state shadow
+(fill) or on single paths. A pressed node is hovered as well: what a state makes of the fill, the
+corners, the shadows or the strokes replaces what an earlier one shows of the same, and the rest stays
+(`stateRules` in `stateStyles.ts`). Scenes do not say which keys a state sets, so one that sets just what the
+node has at rest leaves the look of `:hover`, unlike a PNG of that state. A state shadow
 replaces the `box-shadow` of `.oc-box` (outer layers) and of `.oc-inset` (inset layers); a
 node gets the inset overlay when its default scene or any state scene has an inset layer.
 
