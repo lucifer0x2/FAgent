@@ -87,8 +87,9 @@ fn a_view_box_places_the_path_as_that_of_a_vector() {
 
 #[test]
 fn a_text_longer_than_its_path_is_reported() {
-    let long = |align: &str| {
-        let path = json!({"path":"M0 50h30"});
+    let long = |align: &str, start: f64| {
+        // 30 px behind the start.
+        let path = json!({"path":format!("M0 50h{}", 30.0 / (1.0 - start)),"start":start});
         let scene = text(json!({"textAlign":align,"textPath":path})).unwrap();
         let [said] = &scene.diagnostics[..] else {
             panic!("{:?}", scene.diagnostics);
@@ -101,7 +102,13 @@ fn a_text_longer_than_its_path_is_reported() {
         );
         field(&scene, "textPath")["offset"].clone()
     };
-    assert_eq!((long("left"), long("center")), (json!(0.0), json!(-10.0)));
+    assert_eq!(long("left", 0.0), 0.0);
+    assert_eq!(long("center", 0.0), -10.0);
+    assert_eq!(long("right", 0.0), -20.0);
+    // What is left free at the start stays free.
+    for align in ["left", "center", "right"] {
+        assert_eq!(long(align, 0.25), 10.0, "{align}");
+    }
 }
 
 #[test]

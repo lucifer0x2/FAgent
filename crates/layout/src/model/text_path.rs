@@ -28,8 +28,8 @@ pub struct TextPath {
     /// the top left of these.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_box: Option<[f32; 4]>,
-    /// Px along the path to where the line begins; below 0 when that is longer than the path and does not
-    /// start with it. A glyph whose middle is not on the path is not drawn.
+    /// Px along the path to where the line begins; below 0 when that is longer than the path, which has no
+    /// `start`, and does not begin with it. A glyph whose middle is not on the path is not drawn.
     pub offset: f32,
     /// Around the path, px from the top left of the node's bounds.
     pub bounds: Bounds,
@@ -105,7 +105,11 @@ impl TextPathInput {
         let track = Track::new(&(at * scan(&self.path).ok()?.outline))?;
         let start = track.length() * f64::from(self.start.unwrap_or(0.0));
         let rest = track.length() - start;
-        let spare = rest - f64::from(long);
+        // A line that is too long loses its end, or both ends, but goes into no room that was left free.
+        let spare = match start > 0.0 {
+            true => (rest - f64::from(long)).max(0.0),
+            false => rest - f64::from(long),
+        };
         let share = match align {
             Some("center") => 0.5,
             Some("right") => 1.0,

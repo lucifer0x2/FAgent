@@ -298,7 +298,8 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
 - The text is one line on it, as SVG `<textPath>` has it: each letter, with its marks, is turned about the middle of its
   baseline, to which the `letterSpacing` after it belongs, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
 - `start` (0..1, 0) is the share of the path that stays free before the text; `textAlign` places it on the rest. One
-  that is longer says so: `TEXT_PATH_TOO_SHORT node=…`.
+  that is longer says so: `TEXT_PATH_TOO_SHORT node=…`. It loses its end where there is a `start`, else what its alignment
+  leaves out.
 - It needs a `width` and a `height` that are not `hug`, also in `responsive`: neither the text nor the path takes space, and layout, bounds and
   hit tests are those of the box. In one without an area a path with a `viewBox` has no place, and the text no `lines`. Line breaks, `maxLines`, `textOverflow` and `textDecoration` are refused, `textWrap` does nothing.
   Features, axes, spacing and case are as on a straight line.
