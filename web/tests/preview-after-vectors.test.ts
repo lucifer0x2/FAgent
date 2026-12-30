@@ -140,14 +140,36 @@ test("pictures that cannot be read leave the rest of the preview", async () => {
     if (path.includes("one")) return { outlines: [{ nodeId: "n", parts: ["ONE"] }] };
     throw new Error("Busy");
   };
-  const { made, diagnostics } = await readPictures(jobs, read);
+  const again = async (): Promise<never> => assert.fail("nobody has let go of it");
+  const { made, diagnostics } = await readPictures(jobs, read, again);
   assert.deepEqual(asked, ["/api/v1/jobs/one/pictures", "/api/v1/jobs/a%2Fb/pictures"]);
   assert.deepEqual(diagnostics, ["Strokes that taper are shown even: Busy"]);
   assert.deepEqual(made!.tapers(rest), { all: [["ONE"]], own: ["ONE"] });
   // The one without pictures shows its stroke, and not the outline of the other.
   const { over } = vectorDeclarations(hover.vector!, [], made!.tapers(hover));
   assert.deepEqual([over[0][0].stroke, over[0][1].display], ["#00f", "none"]);
-  assert.deepEqual(await readPictures(jobs.slice(2), read), { made: undefined, diagnostics: [] });
+  assert.deepEqual(await readPictures(jobs.slice(2), read, again), { made: undefined, diagnostics: [] });
+});
+
+test("a job that the server has let go of is asked for again, once", async () => {
+  const gone = Object.assign(new Error("Render job is unavailable"), { code: "JOB_NOT_FOUND" });
+  const jobs = [line({}), line({ taper: [1, 0] })].map((one, k) => ({ jobId: `old${k}`, scene: scene(one) }));
+  const pictures = { outlines: [{ nodeId: "n", parts: ["ONE"] }] };
+  const asked: (string | number)[] = [];
+  const read = (kept: string) => async (path: string) => {
+    asked.push(path.split("/")[4]);
+    if (!path.includes(kept)) throw gone;
+    return pictures;
+  };
+  const again = async (index: number) => {
+    asked.push(index);
+    return { jobId: "new", scene: scene(line({ taper: [1, 0] })) };
+  };
+  const { made, diagnostics } = await readPictures(jobs, read("new"), again);
+  assert.deepEqual([asked, diagnostics], [["old1", 1, "new"], []]);
+  assert.deepEqual(made!.tapers(jobs[1].scene.nodes[0])!.own, ["ONE"]);
+  const none = await readPictures(jobs, read("none"), again);
+  assert.deepEqual(none, { made: undefined, diagnostics: ["Strokes that taper are shown even: Render job is unavailable"] });
 });
 
 /** The boxes of paths, as a page would say them. */

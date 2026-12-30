@@ -39,19 +39,33 @@ export function madePictures(all: { scene: Scene; pictures: ScenePictures }[]): 
   };
 }
 
+/** A job of the server with its scene. */
+interface SceneJob {
+  jobId: string;
+  scene?: Scene;
+}
+
 /**
- * The pictures of those of `jobs` that need some. A scene whose pictures cannot be read shows plain
- * strokes, and `diagnostics` say so.
+ * The pictures of those of `jobs` that need some. The server keeps a few jobs: for one that it has let go
+ * of since, `again` asks for the same scene once more. A scene whose pictures cannot be read shows
+ * plain strokes, and `diagnostics` say so.
  */
 export async function readPictures(
-  jobs: { jobId: string; scene?: Scene }[],
+  jobs: SceneJob[],
   read: (path: string) => Promise<ScenePictures>,
+  again: (index: number) => Promise<SceneJob>,
 ): Promise<{ made?: MadePictures; diagnostics: string[] }> {
   const diagnostics = new Set<string>();
-  const drawn = jobs.map(async ({ jobId, scene }) => {
+  const ask = ({ jobId }: SceneJob) => read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`);
+  const drawn = jobs.map(async (job, index) => {
+    const { scene } = job;
     if (!scene || !needsPictures(scene)) return [];
     try {
-      return [{ scene, pictures: await read(`/api/v1/jobs/${encodeURIComponent(jobId)}/pictures`) }];
+      const pictures = await ask(job).catch(async (cause) => {
+        if (cause.code !== "JOB_NOT_FOUND") throw cause;
+        return ask(await again(index));
+      });
+      return [{ scene, pictures }];
     } catch (cause) {
       diagnostics.add(`Strokes that taper are shown even: ${(cause as Error).message}`);
       return [];
