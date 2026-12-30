@@ -12,6 +12,7 @@ use crate::{
     ui::{
         icons::Icon,
         press::{self, Change},
+        prose::LINE,
         theme,
         widgets::{self, bold, regular, Button, Look},
         Action, Pick, Shell,
@@ -22,7 +23,7 @@ use std::collections::HashMap;
 
 mod offer;
 
-use offer::{address_line, buttons, offer, said, state, Does, Offer, Tone, View};
+use offer::{address_line, buttons, offer, said, state, Does, Offer, Tone, View, DOUBT};
 
 /// How long "Copied" stands on a button, in seconds.
 const COPIED: f64 = 1.5;
@@ -107,6 +108,10 @@ pub fn show(
         card.space(18.0);
         return card.end(ui);
     };
+    if !seen.is_sure {
+        card.space(12.0);
+        message(ui, &mut card, DOUBT, Tone::Doubt);
+    }
     for agent in Agent::ALL {
         card.space(12.0);
         let line = card.inner(INDENT, 1.0);
@@ -305,6 +310,7 @@ fn message(ui: &mut Ui, card: &mut Card, said: &str, tone: Tone) {
         Tone::Plain => theme::ICON,
         Tone::Busy => theme::MUTED,
         Tone::Bad => theme::DANGER,
+        Tone::Doubt => theme::INK,
     };
     let galley = wrapped(ui, said, &regular(theme::TEXT, color), width, 6);
     let row = card.inner(INDENT, galley.size().y);
@@ -314,6 +320,10 @@ fn message(ui: &mut Ui, card: &mut Card, said: &str, tone: Tone) {
         egui::Spinner::new()
             .color(theme::MUTED)
             .paint_at(ui, spinner);
+    }
+    if tone == Tone::Doubt {
+        let center = pos2(row.left() + 4.0, row.top() + LINE / 2.0);
+        ui.painter().circle_filled(center, 4.0, theme::WARN);
     }
     text(ui, row.with_min_x(row.left() + DOT), galley);
 }

@@ -88,9 +88,8 @@ pub async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // What it starts is in its group, and ends with it.
     #[cfg(unix)]
-    command.process_group(0);
+    lead_a_session(&mut command);
     let mut child = command.spawn().map_err(Failure::NotStarted)?;
     let mut group = Group(child.id());
     let mut output = Gathered::from(child.stdout.take());
@@ -121,6 +120,24 @@ pub async fn run(
         output: output.text(),
         errors: errors.text(),
     })
+}
+
+/// Starts it as the first program of a session: what it starts is in its group and ends with it, and
+/// the terminal this app may have been started from is not its own. An interactive shell in a mere
+/// group of its own would open that terminal, find itself in the background and stop there.
+#[cfg(unix)]
+fn lead_a_session(command: &mut Command) {
+    extern "C" {
+        fn setsid() -> i32;
+    }
+    let lead = || match unsafe { setsid() } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    };
+    // SAFETY: this runs in the new process before the program does, where other threads may have left
+    // any lock behind. `setsid` may be called there (it is async-signal-safe), and reading the error
+    // takes no lock and no memory.
+    unsafe { command.pre_exec(lead) };
 }
 
 /// A program that runs, and what it has started: they are killed when this is dropped.

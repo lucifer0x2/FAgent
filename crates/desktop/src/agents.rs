@@ -20,6 +20,8 @@ pub(crate) mod fake_agents;
 mod find;
 mod run;
 mod state;
+#[cfg(all(test, target_os = "macos"))]
+mod terminal_tests;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -258,6 +260,9 @@ pub struct Row {
 /// All that was found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Seen {
+    /// The folders are those of the user's login shell. Else it did not say, and their sessions may
+    /// use others.
+    pub is_sure: bool,
     /// The agents whose command was found.
     pub programs: Vec<Agent>,
     pub rows: Vec<Row>,

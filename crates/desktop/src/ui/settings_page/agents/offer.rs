@@ -38,6 +38,11 @@ pub fn address_line(look: &View<'_>) -> (String, bool) {
     (line, matches!(look.reach, Reach::Viewer | Reach::Nowhere))
 }
 
+/// Where the login shell did not say which folders its sessions use.
+pub const DOUBT: &str = "Your login shell did not answer, so your sessions may use \
+    another config folder than those below. “Check again” asks it once more; “Other folder…” \
+    names one yourself.";
+
 /// What the buttons of a folder do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Offer {
@@ -160,6 +165,7 @@ pub enum Tone {
     Plain,
     Busy,
     Bad,
+    Doubt,
 }
 
 /// What there is to say below a folder.

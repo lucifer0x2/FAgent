@@ -182,7 +182,8 @@ stdio bridge `fagent mcp`, project-scoped installs.
 
 What differs from the plan above:
 - The login shell is asked as an interactive one first, then as a plain one: `zsh -l -c` does not read
-  `.zshrc`, where most people export `CLAUDE_CONFIG_DIR` and extend `PATH`.
+  `.zshrc`, where most people export `CLAUDE_CONFIG_DIR` and extend `PATH`. Where only the plain one
+  answers, the card says that the folder may be another one.
 - Claude Code loses the other keys of a replaced entry too, so it asks as Codex does.
 - An old entry goes back with `claude mcp add-json … -`, which reads standard input: its headers would be
   visible to other programs on a command line. Keys that Claude Code does not know are dropped by it, and the row names them.

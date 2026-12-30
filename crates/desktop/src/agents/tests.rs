@@ -593,7 +593,8 @@ fn a_shell_that_hangs_leaves_the_usual_folders_and_is_not_asked_again() {
     let desk = Desk::both().limited(Duration::from_secs(2), Duration::from_secs(20));
     // Its interactive files wait for a terminal: the plain login shell answers.
     desk.write("shell-interactive-hangs", "");
-    assert_eq!(desk.look().programs, Agent::ALL);
+    let seen = desk.look();
+    assert_eq!((seen.programs, seen.is_sure), (Agent::ALL.into(), false));
     assert_eq!(desk.text("shell.log"), "-l -i\n-l\n");
 
     let desk = Desk::both().limited(Duration::from_secs(2), Duration::from_secs(20));
@@ -686,4 +687,37 @@ fn a_message_is_one_line_without_colors() {
     assert_eq!(said(" \n", "only this"), "only this");
     assert_eq!(said("", ""), "It gave no reason");
     assert_eq!(said(&"é".repeat(900), "").chars().count(), 301);
+}
+
+/// Its files wait for a network this time, for example.
+#[test]
+fn a_shell_that_answers_no_more_does_not_take_back_what_it_said() {
+    let desk = Desk::both().limited(Duration::from_secs(2), Duration::from_secs(20));
+    let files = |again| {
+        let seen = desk.run(Ask::Look { again }).seen;
+        let files = seen.rows.iter().map(|row| {
+            let file = row.file.strip_prefix(desk.home()).unwrap();
+            file.to_str().unwrap().to_owned()
+        });
+        (files.collect::<Vec<_>>(), seen.is_sure)
+    };
+    let export = "export CLAUDE_CONFIG_DIR=\"$HOME/work\"\n";
+    desk.write("interactive", export);
+    let expected = |is_sure| {
+        (
+            vec!["work/.claude.json".to_owned(), CODEX_FILE.into()],
+            is_sure,
+        )
+    };
+    assert_eq!(files(false), expected(true));
+    desk.write("shell-interactive-hangs", "");
+    assert_eq!(files(true), expected(false), "the plain one does not know");
+    desk.write("shell-hangs", "");
+    assert_eq!(files(true), expected(false), "none answers");
+    // What it says again counts.
+    for flag in ["shell-hangs", "shell-interactive-hangs", "interactive"] {
+        fs::remove_file(desk.home().join(flag)).unwrap();
+    }
+    let own = vec![CLAUDE_FILE.to_owned(), CODEX_FILE.into()];
+    assert_eq!(files(true), (own, true));
 }

@@ -79,7 +79,10 @@ impl Task {
 
 async fn look(machine: &Machine, choices: &Choices) -> Seen {
     let found = machine.ask(false).await;
-    let mut seen = Seen::default();
+    let mut seen = Seen {
+        is_sure: found.is_sure(),
+        ..Seen::default()
+    };
     for agent in Agent::ALL {
         let choice = choices.of(agent);
         if machine.program(agent, choice, &found).is_some() {

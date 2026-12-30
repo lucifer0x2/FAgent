@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Answers from `profile`, like a shell from its files.
+/// Answers from `profile`, like a shell from its files, and from `interactive` like one with a
+/// prompt.
 const SHELL: &str = r#"#!/bin/sh
 echo "$*" | sed 's/ -c .*//' >> "$HOME/shell.log"
 case "$*" in
@@ -18,6 +19,9 @@ PATH="$HOME/bin:/usr/bin:/bin"
 export PATH
 echo "Welcome back"
 [ -e "$HOME/profile" ] && . "$HOME/profile"
+case "$*" in
+  *-i*) [ -e "$HOME/interactive" ] && . "$HOME/interactive" ;;
+esac
 for script in "$@"; do :; done
 eval "$script"
 "#;

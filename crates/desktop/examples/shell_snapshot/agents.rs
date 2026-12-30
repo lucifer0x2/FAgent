@@ -17,6 +17,7 @@ pub const SHOTS: &[&str] = &[
     "agents",
     "agents-mcp-off",
     "agents-mcp-off-other",
+    "agents-unsure",
     "agents-looking",
     "agents-working",
     "agents-installed",
@@ -132,6 +133,10 @@ pub fn shots(dir: &Path, wanted: &dyn Fn(&str) -> bool, path: &dyn Fn(&str) -> P
         let mut window = desk.open(true);
         window.until("the agents are found", looked);
         shoot(window, "agents-mcp-off-other");
+    }
+    if let Some(desk) = desk("agents-unsure") {
+        desk.write("shell-interactive-hangs", "");
+        shoot(desk.looked(), "agents-unsure");
     }
     if let Some(desk) = desk("agents-looking") {
         let mut window = desk.open(false);

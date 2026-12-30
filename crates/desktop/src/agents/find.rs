@@ -46,9 +46,24 @@ pub struct Machine {
     found: Mutex<Option<Arc<Found>>>,
 }
 
+/// Which shell the folders are from. Later is better.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    /// None answered.
+    #[default]
+    Nobody,
+    /// A login shell that is not interactive, which passes over files such as `.zshrc`.
+    Plain,
+    /// One like those the user's sessions start from.
+    Interactive,
+}
+
 /// What the login shell knows.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Found {
+    source: Source,
+    /// An interactive one answered the last time.
+    is_sure: bool,
     path: Option<OsString>,
     /// By [`Agent`], as [`Agent::ALL`] has them.
     programs: [Option<PathBuf>; 2],
@@ -61,6 +76,24 @@ impl Found {
     /// What the agent's variable names.
     pub fn folder(&self, agent: Agent) -> Option<&Path> {
         self.folders[agent as usize].as_deref()
+    }
+
+    /// Whether the user's sessions use these folders, or may use others.
+    pub fn is_sure(&self) -> bool {
+        self.is_sure
+    }
+
+    /// Keeps what a better answer said `before`.
+    fn keep(&mut self, before: &Self) {
+        if before.source <= self.source {
+            return;
+        }
+        let new = std::mem::replace(self, before.clone());
+        self.is_sure = new.is_sure;
+        self.path = self.path.take().or(new.path);
+        for (kept, new) in self.programs.iter_mut().zip(new.programs) {
+            *kept = kept.take().or(new);
+        }
     }
 }
 
@@ -128,8 +161,10 @@ impl Machine {
     }
 
     fn installed(&self, agent: Agent, found: &Found) -> Option<PathBuf> {
-        found.programs[agent as usize]
-            .clone()
+        // The answer can be an old one, and the program gone since.
+        let named = found.programs[agent as usize].clone();
+        named
+            .filter(|program| is_program(program))
             .or_else(|| self.search(agent.program(), found))
     }
 
@@ -175,6 +210,9 @@ impl Machine {
             return found.clone();
         }
         let mut found = self.ask_shell().await.unwrap_or_default();
+        if let Some(before) = &*known {
+            found.keep(before);
+        }
         let is_missing = |agent| self.installed(agent, &found).is_none();
         if Agent::ALL.into_iter().any(is_missing) {
             found.npm = self.ask_npm(&found).await;
@@ -187,15 +225,23 @@ impl Machine {
     async fn ask_shell(&self) -> Option<Found> {
         // Most people set variables where only an interactive shell reads them. Without a terminal
         // some of these files fail or wait for one, and then the plain login shell has to do.
-        for options in [&["-l", "-i", "-c"][..], &["-l", "-c"]] {
+        for (source, options) in [
+            (Source::Interactive, &["-l", "-i", "-c"][..]),
+            (Source::Plain, &["-l", "-c"]),
+        ] {
             let mut command = Command::new(&self.shell);
             command.args(options).arg(questions());
             self.prepare(&mut command, None);
             match run::run(command, None, self.limits.shell).await {
-                Ok(said) => match answers(&said.output) {
-                    None => {}
-                    found => return found,
-                },
+                Ok(said) => {
+                    if let Some(found) = answers(&said.output) {
+                        return Some(Found {
+                            source,
+                            is_sure: source == Source::Interactive,
+                            ..found
+                        });
+                    }
+                }
                 Err(Failure::NotStarted(_)) => return None,
                 Err(Failure::Late(_)) => {}
             }
@@ -243,7 +289,7 @@ fn answers(output: &str) -> Option<Found> {
             .map(OsString::from),
         programs: [program(claude, Agent::Claude), program(codex, Agent::Codex)],
         folders: [folder(claude_folder), folder(codex_folder)],
-        npm: None,
+        ..Found::default()
     })
 }
 

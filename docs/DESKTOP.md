@@ -102,9 +102,11 @@ MCP server `fagent`. It has a row for each config folder with the state, the add
   run an agent with several (Cmd + Shift + . shows hidden folders in the dialog); the × takes one off the list and changes nothing in it. Folders and
   chosen programs are saved at once, in `desktop.json`.
 - **The login shell** is asked once per launch, when the page is first opened, and again only by "Check
-  again". It runs as an interactive one, because most people export these variables in `.zshrc` or
-  `.bashrc`; if that gives no answer within 3 s, a plain login shell is asked. Only the two
-  commands, `PATH` and the two variables are asked for.
+  again". It runs as an interactive one, because most people export these variables in `.zshrc`,
+  which no other reads (bash reads `.bash_profile`, and `.bashrc` only if that names it). If it gives
+  no answer within 3 s, a plain login shell is asked, and the card says that the sessions may use
+  another folder. What an interactive one said before is kept then. Only the two commands, `PATH`
+  and the two variables are asked for.
 - **What is selected**: with MCP on, agents have a tool `get_selection` for the tab in front
   ([SERVER.md](SERVER.md)). While the settings page is open that is the tab below it.
 
@@ -286,7 +288,7 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and write small files of its own, and the settings page looks both data folders up on their disk
   when it is edited while tabs are open.
 - `agents`: FAgent in Claude Code and Codex. `find` asks the login shell, `run` runs a program in a process
-  group of its own, `claude` and `codex` are what differs, `work` looks and changes, and `state` is what the card
+  session of its own (without this app's terminal, and killed as a whole), `claude` and `codex` are what differs, `work` looks and changes, and `state` is what the card
   shows. The app hands it the computer (`Machine`); without one, as in tests, the card is off, and tests make one with a home folder and
   stand-ins of their own.
 - `selected`: the UI thread writes down what is selected after every pass, message and action, and `get_selection` reads it.

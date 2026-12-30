@@ -31,6 +31,7 @@ fn found(claude: Found, codex: Found) -> Seen {
         is_added: false,
     };
     Seen {
+        is_sure: true,
         programs: Agent::ALL.into(),
         rows: vec![row(Agent::Claude, claude), row(Agent::Codex, codex)],
     }
@@ -148,6 +149,22 @@ fn a_press_is_for_its_own_folder_and_has_nothing_to_do_with_apply() {
         window.actions.is_empty(),
         "nothing is taken back or applied"
     );
+}
+
+#[test]
+fn a_folder_that_is_only_a_guess_is_called_one() {
+    let mut window = Window::with(found(Ok(None), entry(HERE)));
+    let doubt = "your sessions may use another config folder";
+    assert!(!window.says(doubt));
+    let seen = Seen {
+        is_sure: false,
+        ..found(Ok(None), entry(HERE))
+    };
+    window.agents.receive(answer(seen, None));
+    window.settle();
+    assert!(window.says(doubt));
+    window.click("Install: Claude Code");
+    assert_eq!(window.presses().len(), 1, "it can be the right one");
 }
 
 /// The page shows an address that does not run yet: what would be installed is unclear.

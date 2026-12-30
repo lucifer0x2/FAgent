@@ -96,6 +96,7 @@ const SHOTS: &[&str] = &[
     "agents",
     "agents-mcp-off",
     "agents-mcp-off-other",
+    "agents-unsure",
     "agents-looking",
     "agents-working",
     "agents-installed",
