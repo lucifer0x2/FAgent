@@ -17,9 +17,11 @@ const RULES: &str = "\n\
 style references as resting props. No state inherits another or changes children or font weight.\n\
 - `update_node` replaces the entire `states` object (`merge:true` patches it); `{}` clears it.\n\
 - State strokes paint after layout, even inside ones: only resting borders reserve space. A \
-state's `shadow` or `stroke` replaces all resting layers; `[]` clears them. On a `vector` a \
+state's `fill`, `shadow`, `stroke` or `effects` replaces the whole resting list; `[]` clears them. On a `vector` a \
 `stroke` patches the resting one.\n\
 - Hover motion is `animations` with `on:\"hover\"` and one keyframe, not a state: there is no `to` \
 property or implicit `states.hover` target.\n\
 - Check with `render_frame` `state`: it shows one state on every node that declares it. \
-`get_design_context` `statesMode:\"resolved\"` returns `resolvedStates`.\n";
+`get_design_context` `statesMode:\"resolved\"` returns `resolvedStates`. In the HTML preview what is \
+pressed is hovered too: a `pressed` that only repeats a resting value, or clears what `hover` alone \
+has, keeps the look of `hover` there.\n";

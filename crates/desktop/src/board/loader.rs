@@ -7,12 +7,13 @@
 use super::FrameSpec;
 use fagent_engine_wasm::{AssetRef, Model};
 use fagent_paint_vello::{
+    asset_of,
     vello_common::{paint::ImageSource, TextureId},
     Image,
 };
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -29,8 +30,19 @@ pub enum ResourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Resource {
     pub kind: ResourceKind,
+    /// Of an image that of its [`AssetRef`]: one that is adjusted is an image of its own.
     pub id: String,
     pub hash: String,
+}
+
+impl Resource {
+    /// What to ask the server for.
+    pub fn source(&self) -> &str {
+        match self.kind {
+            ResourceKind::Font => &self.id,
+            ResourceKind::Image => asset_of(&self.id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,10 +79,17 @@ pub struct Loader {
     waiting: Vec<(Step, Vec<Resource>)>,
     /// Computed and staged, with all their images: to be shown.
     ready: Vec<FrameSpec>,
-    /// Images the model gets with the frames that wait for them.
+    /// Images the model gets with the frames that wait for them, and the pixels of those that
+    /// effects need.
     images: Vec<(String, Image)>,
     /// Images the model has, by asset ID.
     held: HashMap<String, Image>,
+    /// Textures that others of the same images took the place of.
+    replaced: Vec<TextureId>,
+    copies: Vec<(String, Image)>,
+    /// Images the model has or is about to get, asked for again because of their pixels alone. One
+    /// whose pixels did not come stays here for the next time.
+    repeated: HashSet<Resource>,
     shown_at: Option<Instant>,
     resources: HashMap<Resource, State>,
     requests: Vec<Resource>,
@@ -114,47 +133,55 @@ impl Loader {
     /// Every image the model has is gone: [`Loader::begin`] asks for them again.
     pub fn forget_images(&mut self, model: &mut Model) {
         self.images.clear();
-        self.held.clear();
+        self.copies.clear();
+        self.repeated.clear();
+        self.replaced.clear();
+        let held = std::mem::take(&mut self.held);
         model.paint.clear_images();
-        let gone = |resource: &Resource, state: &State| {
-            resource.kind == ResourceKind::Image && *state == State::Ready
+        let gone = |resource: &Resource, state: &State| match state {
+            State::Ready => resource.kind == ResourceKind::Image,
+            // It was there, and failed when it was asked for again.
+            State::Failed => held.contains_key(&resource.id),
+            State::Requested => false,
         };
         self.resources
             .retain(|resource, state| !gone(resource, state));
     }
 
     /// Takes the images from the model that no frame on the board has and `is_used` denies.
-    /// Their textures can be freed.
+    /// Their textures can be freed, and those of images that were brought again.
     pub fn release(&mut self, model: &mut Model, is_used: impl Fn(&str) -> bool) -> Vec<TextureId> {
         // A frame that cannot be computed shows an older revision.
         let is_drawn = |id: &str| model.placed().any(|frame| names(&frame.summary.assets, id));
         let unused = |id: &&String| !is_used(id) && !is_drawn(id);
         let unused: Vec<String> = self.held.keys().filter(unused).cloned().collect();
+        let mut free = std::mem::take(&mut self.replaced);
         if unused.is_empty() {
-            return Vec::new();
+            return free;
         }
         self.resources.retain(|resource, _| {
             resource.kind != ResourceKind::Image || !unused.contains(&resource.id)
         });
+        self.repeated.retain(|image| !unused.contains(&image.id));
         let released = unused.iter().filter_map(|id| self.held.remove(id));
-        let released = released.filter_map(|image| texture(&image)).collect();
-        // The model forgets all images or none.
-        model.paint.clear_images();
-        for (id, image) in &self.held {
-            model.add_image(id, same(image));
+        free.extend(released.filter_map(|image| texture(&image)));
+        for id in &unused {
+            model.paint.remove_image(id);
         }
-        released
+        free
     }
 
     /// The textures of the images it brought, when neither it nor the model is used any more.
     pub fn into_images(self) -> Vec<TextureId> {
         let new = self.images.iter().map(|(_, image)| image);
-        new.chain(self.held.values()).filter_map(texture).collect()
+        let images = new.chain(self.held.values()).filter_map(texture);
+        images.chain(self.replaced.iter().copied()).collect()
     }
 
     /// Work that `run` can do now or soon (not only waiting for resources).
     pub fn has_work(&self) -> bool {
-        !self.queue.is_empty() || !self.ready.is_empty() || !self.images.is_empty()
+        let arrived = !self.images.is_empty() || !self.copies.is_empty();
+        !self.queue.is_empty() || !self.ready.is_empty() || arrived
     }
 
     /// Frames not shown yet at this revision.
@@ -193,14 +220,37 @@ impl Loader {
         failed && loaded
     }
 
+    /// Whether the model has `image` already and only its pixels are missing.
+    pub fn has_image(&self, image: &Resource) -> bool {
+        self.repeated.contains(image)
+    }
+
+    /// The pixels of an image, when effects need them, before [`Loader::image`] of the same one.
+    pub fn copy(&mut self, image: &Resource, copy: Image) {
+        self.copies.push((image.id.clone(), copy));
+    }
+
     /// A decoded and uploaded image, or `None` when it is unavailable: the frame is then shown
-    /// without it.
-    pub fn image(&mut self, image: Resource, source: Option<Image>) {
-        let loaded = source.is_some();
+    /// without it. One that the model has needs no `source` again, and no pixels when no effect
+    /// needs them any more.
+    pub fn image(&mut self, model: &Model, image: Resource, source: Option<Image>) {
+        let is_there = self.repeated.contains(&image) && !self.lacks_copy(model, &image.id);
+        let loaded = source.is_some() || is_there;
+        if loaded {
+            self.repeated.remove(&image);
+        }
         if let Some(source) = source {
             self.images.push((image.id.clone(), source));
         }
         self.arrived(image, loaded);
+    }
+
+    /// Whether effects need the pixels of an image that are neither in the model nor on their way there.
+    fn lacks_copy(&self, model: &Model, id: &str) -> bool {
+        // An image that the CPU has brings them itself.
+        let whole = |(_, image): &&(String, Image)| matches!(image.source, ImageSource::Pixmap(_));
+        let mut came = self.copies.iter().chain(self.images.iter().filter(whole));
+        !came.any(|(own, _)| own == id) && model.copies_wanted().any(|wanted| wanted == id)
     }
 
     fn arrived(&mut self, resource: Resource, loaded: bool) {
@@ -303,6 +353,7 @@ impl Loader {
         let summary = model
             .compute(revision, &frame.id, frame.width, frame.height, &digest)
             .map_err(message)?;
+        self.repeat(model, &summary.assets);
         let needs = self.need(manifests(&summary.assets));
         if needs.is_empty() {
             self.ready.push(frame);
@@ -310,6 +361,31 @@ impl Loader {
             self.waiting.push((Step::Staged(frame), needs));
         }
         Ok(())
+    }
+
+    /// Forgets that images among `assets` are there when their pixels, which only the GPU has, are
+    /// needed after all.
+    fn repeat(&mut self, model: &Model, assets: &[AssetRef]) {
+        for (kind, id, hash) in manifests(assets) {
+            let resource = Resource { kind, id, hash };
+            let is_ready = self.resources.get(&resource) == Some(&State::Ready);
+            if is_ready && self.lacks_copy(model, &resource.id) {
+                self.resources.remove(&resource);
+                self.repeated.insert(resource);
+            }
+        }
+    }
+
+    /// Asks again for images that others have come to share their room with: the host makes them smaller. They
+    /// are shown as they are until then.
+    fn shrink(&mut self, model: &Model) {
+        let crowded = model.crowded();
+        for (resource, state) in &mut self.resources {
+            if *state == State::Ready && crowded.contains(&resource.id) {
+                *state = State::Requested;
+                self.requests.push(resource.clone());
+            }
+        }
     }
 
     /// The resources among `wanted` that are still on their way; new ones are requested.
@@ -332,13 +408,25 @@ impl Loader {
 
     /// Puts what is ready into the model. The board has to be drawn whole after it.
     pub fn show(&mut self, model: &mut Model, pass: &mut Pass) {
+        // A frame can be on the board without it and not wait for it: it failed before, or a
+        // new revision began since.
+        let is_late = |model: &Model, id: &str| {
+            let mut placed = model.placed();
+            placed.any(|frame| names(&frame.summary.assets, id))
+        };
+        let came = !self.images.is_empty();
         for (id, image) in self.images.drain(..) {
-            // A frame can be on the board without it and not wait for it: it failed before, or a
-            // new revision began since.
-            let is_late = (model.placed()).any(|frame| names(&frame.summary.assets, &id));
-            pass.images += usize::from(is_late);
+            pass.images += usize::from(is_late(model, &id));
             model.add_image(&id, same(&image));
-            self.held.insert(id, image);
+            let last = self.held.insert(id, image);
+            self.replaced.extend(last.as_ref().and_then(texture));
+        }
+        if came {
+            self.shrink(model);
+        }
+        for (id, copy) in self.copies.drain(..) {
+            pass.images += usize::from(is_late(model, &id));
+            model.paint.add_copy(id, copy);
         }
         for frame in self.ready.drain(..) {
             // Without a staged scene the frame is there already and got an image.

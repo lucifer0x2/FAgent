@@ -10,6 +10,7 @@ mod input;
 mod native;
 mod pace;
 mod painter;
+pub(crate) mod pictures;
 mod png;
 mod prepared;
 mod queue;
@@ -21,6 +22,7 @@ mod shared;
 mod states;
 mod stop;
 mod subtree;
+mod undrawn;
 mod wait;
 use crate::{
     error::{ApiError, Result},
@@ -29,6 +31,7 @@ use crate::{
 };
 use admission::Reuse;
 use axum::body::Bytes;
+pub(crate) use export::check_budget as check_export_bytes;
 pub use export::{ExportSetting, ExportSpec};
 pub use export_store::ExportRetention;
 use fagent_storage::Storage;
@@ -80,6 +83,7 @@ struct Entry {
     typed: Value,
     /// Warnings about a finished export's node: its record keeps no scene to find them in.
     warnings: Option<Warnings>,
+    pictures: pictures::Pictures,
 }
 /// Job records and the queue share one lock, so a queued job always has its record.
 #[derive(Default)]

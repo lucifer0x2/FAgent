@@ -2,14 +2,24 @@
 //! machine's GPU, which the boards use. Without a GPU the comparison is left out, unless
 //! `FAGENT_REQUIRE_GPU` is set.
 use fagent_paint_vello::vello_common::kurbo::Affine;
+use fagent_paint_vello::vello_common::paint::{ImageSource, TextureRegion};
 use fagent_paint_vello::vello_common::peniko::ImageAlphaType;
-use fagent_paint_vello::{encode, EncodeOptions, PaintScene, Painter, Resources};
+use fagent_paint_vello::vello_common::TextureId;
+use fagent_paint_vello::{
+    encode, pixmap_source, EncodeOptions, Image, PaintScene, Painter, Resources,
+};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
 /// Something to draw. It is generic over the backend, so it cannot be a closure.
 pub trait Picture {
-    fn draw<P: Painter>(&self, p: &mut P);
+    /// `images` are [`Picture::images`] on this backend.
+    fn draw<P: Painter>(&self, p: &mut P, images: Vec<Image>);
+
+    /// Premultiplied RGBA8 pictures it paints with: width, height, pixels.
+    fn images(&self) -> Vec<(u32, u32, Vec<u8>)> {
+        Vec::new()
+    }
 }
 
 /// Premultiplied RGBA8.
@@ -28,6 +38,8 @@ pub struct Drawn {
     pub options: EncodeOptions,
     /// Device pixels per px.
     pub scale: f64,
+    /// The images that are there: asset, width, height and premultiplied RGBA8.
+    pub assets: Vec<(&'static str, u32, u32, Vec<u8>)>,
 }
 
 impl Drawn {
@@ -37,18 +49,29 @@ impl Drawn {
             scene: serde_json::from_value(json!({ "nodes": nodes })).unwrap(),
             options: EncodeOptions::default(),
             scale: 1.0,
+            assets: Vec::new(),
         }
     }
 }
 
 impl Picture for Drawn {
-    fn draw<P: Painter>(&self, p: &mut P) {
+    fn draw<P: Painter>(&self, p: &mut P, images: Vec<Image>) {
         let camera = Affine::scale(self.scale);
         let mut resources = Resources::new();
+        for ((id, ..), image) in self.assets.iter().zip(images) {
+            resources.add_image(*id, image);
+        }
         if self.scene.nodes.iter().any(|n| n.kind == "text") {
             add_fonts(&mut resources);
         }
         encode(p, &self.scene, &mut resources, camera, self.options);
+    }
+
+    fn images(&self) -> Vec<(u32, u32, Vec<u8>)> {
+        let assets = self.assets.iter();
+        assets
+            .map(|(_, w, h, rgba)| (*w, *h, rgba.clone()))
+            .collect()
     }
 }
 
@@ -110,6 +133,15 @@ pub struct Apart {
 }
 
 impl Pixels {
+    /// The same size, for pixels that are changed.
+    pub fn copy(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            rgba: self.rgba.clone(),
+        }
+    }
+
     pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 4].try_into().unwrap()
@@ -156,8 +188,10 @@ impl Pixels {
 }
 
 pub fn cpu(picture: &impl Picture, (width, height): (u16, u16)) -> Pixels {
+    let images = picture.images().into_iter();
+    let images = images.map(|(w, h, rgba)| pixmap_source(rgba, w, h).unwrap());
     let mut context = vello_cpu::RenderContext::new(width, height);
-    picture.draw(&mut context);
+    picture.draw(&mut context, images.collect());
     context.flush();
     let mut pixmap = vello_cpu::Pixmap::new(width, height);
     context.render(&mut pixmap, &mut vello_cpu::Resources::new());
@@ -217,8 +251,28 @@ pub fn gpu(picture: &impl Picture, (width, height): (u16, u16)) -> Option<Pixels
             view_formats: &[],
         })
     };
+    let mut bindings = vello_gpu::TextureBindings::new();
+    let images = picture.images().into_iter().enumerate();
+    let images = images.map(|(i, (width, height, rgba))| {
+        use wgpu::TextureUsages as Usage;
+        let image = texture(width, height, Usage::TEXTURE_BINDING | Usage::COPY_DST);
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
+        };
+        queue.write_texture(image.as_image_copy(), &rgba, layout, image.size());
+        let id = TextureId(i as u64 + 1);
+        bindings.insert(id, image.create_view(&Default::default()));
+        Image {
+            source: ImageSource::external_texture(id, TextureRegion::Full, true),
+            width,
+            height,
+        }
+    });
+    let images = images.collect();
     let mut scene = vello_gpu::Scene::new(width, height);
-    picture.draw(&mut scene);
+    picture.draw(&mut scene, images);
     let config = vello_gpu::RenderTargetConfig {
         format,
         width,
@@ -240,7 +294,7 @@ pub fn gpu(picture: &impl Picture, (width, height): (u16, u16)) -> Option<Pixels
                 view: &target.create_view(&Default::default()),
                 depth_view: None,
             },
-            &vello_gpu::TextureBindings::new(),
+            &bindings,
             vello_gpu::RenderOptions::default(),
         )
         .unwrap();
@@ -300,13 +354,4 @@ pub fn both(name: &str, picture: &impl Picture, size: (u16, u16), share: f64) ->
         assert!(apart.share <= share, "{name}: {apart:?}");
     }
     cpu
-}
-
-/// Every pixel, with its place.
-pub fn pixels(of: &Pixels) -> impl Iterator<Item = ((u32, u32), [u8; 4])> + '_ {
-    (0..of.height).flat_map(move |y| (0..of.width).map(move |x| ((x, y), of.at(x, y))))
-}
-
-pub fn near(a: [u8; 4], b: [u8; 4], most: u8) -> bool {
-    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= most)
 }

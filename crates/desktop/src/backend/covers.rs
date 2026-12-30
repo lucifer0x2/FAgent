@@ -198,7 +198,7 @@ impl Job {
             for (resource, media) in wanted {
                 let bytes = match resource.kind {
                     ResourceKind::Font => self.source.font(project, &resource.id).await,
-                    ResourceKind::Image => self.source.asset(project, &resource.id).await,
+                    ResourceKind::Image => self.source.asset(project, resource.source()).await,
                 };
                 let bytes = match bytes {
                     // Asked for again soon, and not drawn without it until then.
@@ -213,7 +213,7 @@ impl Job {
                             ResourceKind::Image => {
                                 let image = bytes
                                     .zip(media)
-                                    .and_then(|(b, media)| decode(&b, &resource.hash, &media));
+                                    .and_then(|(b, media)| decode(&b, &resource, &media));
                                 sketch.image(resource, image);
                             }
                         }

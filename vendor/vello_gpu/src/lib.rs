@@ -110,6 +110,7 @@ extern crate alloc;
 extern crate std;
 
 pub(crate) mod blend;
+mod boxes;
 pub(crate) mod copy;
 pub(crate) mod filter;
 mod gradient_cache;

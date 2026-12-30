@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { nodeName } from "../state";
+import type { Corners } from "../engine/protocol";
 import type { DesignNode } from "../types";
 import { Icon, type IconName } from "./Icon";
 import { shownPath } from "./pathData";
@@ -12,6 +13,15 @@ export interface ComputedNode {
   lines: number;
   /** `visible:false` here or on an ancestor: a zero box that takes no layout space. */
   hidden?: boolean;
+  /** Its corners as they are seen, when it or something around it is turned. */
+  quad?: Corners;
+}
+
+/** The box around `quad`, which is where a turned node is seen. */
+function seen(quad: Corners) {
+  const side = (k: 0 | 1, pick: (...all: number[]) => number) =>
+    Math.round(pick(...quad.map((corner) => corner[k])) * 100) / 100;
+  return `x ${side(0, Math.min)} to ${side(0, Math.max)}, y ${side(1, Math.min)} to ${side(1, Math.max)}`;
 }
 
 function Property({ name, value }: { name: string; value: unknown }) {
@@ -102,6 +112,11 @@ export const Inspector = memo(function Inspector({
                     />
                   ))}
                 </dl>
+                {computed.quad && (
+                  <p className="section-note">
+                    Turned: seen at {seen(computed.quad)}; layout keeps the upright box
+                  </p>
+                )}
                 {computed.hidden && (
                   <p className="section-note">
                     Hidden (visible:false): takes no layout space

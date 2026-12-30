@@ -1,11 +1,13 @@
 //! Reject malformed untrusted scenes before any destination or layer allocation.
 use crate::{color, resources, PaintScene, RenderError, RenderOptions, Resources};
 use fagent_layout::{
-    valid_dash, valid_tag, Gradient, Paint, Radius, SceneNode, SceneVector, TextLine, MAX_AXES,
-    MAX_FEATURES, MAX_FEATURE_VALUE, MAX_STROKES, RENDERER_VERSION, SCENE_VERSION,
+    copied_nodes, valid_dash, valid_effects, valid_tag, Paint, SceneNode, SceneVector, TextLine,
+    MAX_AXES, MAX_COPIED_NODES, MAX_FEATURES, MAX_FEATURE_VALUE, MAX_FILLS, MAX_STROKES,
+    MAX_TEXT_SHADOWS, MAX_TURN, RENDERER_VERSION, SCENE_VERSION,
 };
 use fagent_vector::{limits::MAX_FRAME_PATH_BYTES, scan_node};
 use std::collections::BTreeSet;
+mod paint;
 
 pub(crate) fn resource_identities(
     s: &PaintScene,
@@ -115,6 +117,11 @@ pub fn validate(
     if text_bytes > 3 * 1024 * 1024 {
         return Err(RenderError::scene("Scene text budget exceeded"));
     }
+    let repeats = s.nodes.iter();
+    let repeats = repeats.map(|n| (n.id.as_str(), n.parent_id.as_deref(), n.repeat.as_deref()));
+    if copied_nodes(repeats) > MAX_COPIED_NODES {
+        return Err(RenderError::scene("Scene repeat budget exceeded"));
+    }
     Ok((w as u32, h as u32))
 }
 fn finite(v: f32) -> bool {
@@ -128,11 +135,13 @@ fn positive(v: f32) -> bool {
 /// A vector paints what is in `v` and nothing else, so it must not look like a box.
 fn vector(n: &SceneNode, v: &SceneVector) -> Result<(), RenderError> {
     let boxed = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent")
+        || !n.extra_fills.is_empty()
         || n.stroke.is_some()
         || !n.shadow.is_empty()
         || n.radius.each().iter().any(|r| *r != 0.0);
     let parts: Vec<&str> = v.parts.iter().map(|part| part.d.as_str()).collect();
-    if boxed || v.check().is_err() || scan_node(&parts).is_err() {
+    let many = v.extra_fills.len() > MAX_FILLS;
+    if boxed || many || v.check().is_err() || scan_node(&parts).is_err() {
         return Err(RenderError::scene("Invalid vector"));
     }
     Ok(())
@@ -246,16 +255,30 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         for c in &s.color {
             color::rgba8(c)?;
         }
+        s.paint.as_deref().map_or(Ok(()), paint::check)?;
+    }
+    if let Some(s) = &n.text_stroke {
+        if n.kind != "text"
+            || !positive(s.width)
+            || !["inside", "center", "outside"].contains(&s.align.as_str())
+        {
+            return Err(invalid());
+        }
+        paint::check(&s.paint)?;
     }
     if let Some(path) = &n.text_path {
         if n.kind != "text" || n.lines.len() > 1 || n.decoration.is_some() || !path.valid() {
             return Err(invalid());
         }
     }
-    if n.shadow.len() > 8 {
+    let of_text = n.text_shadow.iter().all(|s| s.valid_on_outline()) && n.kind == "text";
+    if n.shadow.len() > 8
+        || n.text_shadow.len() > MAX_TEXT_SHADOWS
+        || !(of_text || n.text_shadow.is_empty())
+    {
         return Err(invalid());
     }
-    for s in &n.shadow {
+    for s in n.shadow.iter().chain(&n.text_shadow) {
         if ![s.x, s.y].into_iter().all(finite)
             || !s.blur.is_finite()
             || !(0.0..=1000.0).contains(&s.blur)
@@ -266,55 +289,20 @@ fn node(n: &SceneNode) -> Result<(), RenderError> {
         }
         color::rgba8(&s.color)?;
     }
-    match &n.fill {
-        Paint::Solid(s) => {
-            color::rgba8(s)?;
-        }
-        Paint::Gradient(g) => {
-            if n.kind == "text" {
-                return Err(RenderError::new(
-                    "UNSUPPORTED_FEATURE",
-                    "Text gradient is not a scene-3 paint",
-                ));
-            }
-            let stops = match g {
-                Gradient::Linear { angle, stops } => {
-                    if !angle.is_finite() {
-                        return Err(invalid());
-                    }
-                    stops
-                }
-                Gradient::Radial {
-                    center,
-                    radius,
-                    stops,
-                } => {
-                    if !center.iter().all(|v| finite(*v)) {
-                        return Err(invalid());
-                    }
-                    let r = match radius {
-                        None => [1.0; 2],
-                        Some(Radius::Circle(r)) => [*r; 2],
-                        Some(Radius::Ellipse(r)) => *r,
-                    };
-                    if !r.into_iter().all(|r| positive(r) && r > 0.0) {
-                        return Err(invalid());
-                    }
-                    stops
-                }
-            };
-            if !(2..=16).contains(&stops.len())
-                || stops
-                    .iter()
-                    .any(|(p, _)| !p.is_finite() || !(0.0..=1.0).contains(p))
-                || stops.windows(2).any(|p| p[0].0 > p[1].0)
-            {
-                return Err(invalid());
-            }
-            for (_, c) in stops {
-                color::rgba8(c)?;
-            }
-        }
+    if !valid_effects(&n.effects, &n.kind) {
+        return Err(invalid());
     }
-    Ok(())
+    let turns = n.rotate.is_finite() && n.rotate.abs() <= MAX_TURN;
+    if !turns || n.repeat.as_ref().is_some_and(|repeat| !repeat.valid()) {
+        return Err(invalid());
+    }
+    n.mask.as_deref().map_or(Ok(()), paint::check)?;
+    // Text has one fill until a scene can say how several share its glyphs. A box without a bottom one
+    // that every painter knows has it among the others.
+    let bottom = !matches!(&n.fill, Paint::Solid(fill) if fill == "transparent");
+    let most = if n.kind == "text" { 1 } else { MAX_FILLS };
+    if n.extra_fills.len() + usize::from(bottom || n.kind == "text") > most {
+        return Err(invalid());
+    }
+    n.fills().try_for_each(|(fill, _)| paint::check(fill))
 }

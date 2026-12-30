@@ -101,6 +101,8 @@ fn anything(rng: &mut Rng) -> Value {
         json!("M0 0h1e9v1e9z"),
         json!([0, 0, 0, 0]),
         json!([-1, 1e300, 5, null]),
+        json!({"type":"linear","count":100,"offset":[3e38,-3e38]}),
+        json!({"type":"radial","count":u64::MAX,"center":[1e300,0],"angle":1e300}),
     ];
     match rng.below(3) {
         0 => extreme(rng),
@@ -214,6 +216,9 @@ fn property(project: &mut Value, rng: &mut Rng) {
         "stroke",
         "shadow",
         "opacity",
+        "rotate",
+        "flip",
+        "repeat",
         "clip",
         "layout",
         "states",

@@ -1,6 +1,6 @@
 //! Scenes with so much coverage that the GPU loses its place in it.
 use super::{
-    tests::{board, difference, gpu, read, Window, SCALE},
+    tests::{board, difference, gpu, rendered, Depth, Window, SCALE},
     vello_target::COVERAGE_MAX,
 };
 use crate::board::Camera;
@@ -38,44 +38,8 @@ fn draw(gpu: &super::Gpu, padding: usize) -> (Vec<u8>, usize) {
     }
     scene.set_paint(Color::BLACK);
     scene.fill_path(&bars);
-    let size = wgpu::Extent3d {
-        width: WIDTH,
-        height: HEIGHT,
-        depth_or_array_layers: 1,
-    };
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let config = vello_gpu::RenderTargetConfig {
-        format,
-        width: WIDTH as u16,
-        height: HEIGHT as u16,
-    };
-    let (mut renderer, mut resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    renderer
-        .render(
-            &scene,
-            &mut resources,
-            &mut encoder,
-            vello_gpu::RenderTarget {
-                view: &texture.create_view(&Default::default()),
-                depth_view: None,
-            },
-            &vello_gpu::TextureBindings::new(),
-            vello_gpu::RenderOptions::default(),
-        )
-        .unwrap();
-    gpu.queue.submit([encoder.finish()]);
-    let lower = read(gpu, &texture).split_off((TOP * WIDTH * 4) as usize);
+    let (mut pixels, _) = rendered(gpu, &scene, Depth::None);
+    let lower = pixels.split_off((TOP * WIDTH * 4) as usize);
     (lower, scene.coverage_bytes())
 }
 

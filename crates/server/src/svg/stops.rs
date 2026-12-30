@@ -3,7 +3,7 @@
 //! interpolate color and opacity separately, so a stop fading to `transparent` (`#0000`)
 //! would pass through gray: a zero-alpha stop takes each neighbor's color, and a segment
 //! between unequal nonzero alphas is subdivided along the premultiplied curve.
-use super::markup::num;
+use super::markup::{color, num};
 use std::fmt::Write;
 
 type Rgba = [f64; 4];
@@ -59,6 +59,29 @@ pub(super) fn expand(stops: &[(f64, &str)]) -> Vec<(f64, Rgba)> {
         }
     }
     out
+}
+
+/// The color attributes of `stops` between `from` and `to`, taken in the middle.
+pub(super) fn mean(stops: &[(f64, &str)], from: f64, to: f64) -> String {
+    let at = f64::midpoint(from, to);
+    let after = stops.partition_point(|(position, _)| *position <= at);
+    let one = |i: usize| rgba(stops[i].1).unwrap_or([0.0; 4]);
+    let [r, g, b, a] = match (after.checked_sub(1), stops.get(after)) {
+        (None, _) => one(0),
+        (Some(last), None) => one(last),
+        (Some(i), Some((end, _))) => {
+            let (a, b) = (one(i), one(after));
+            let t = (at - stops[i].0) / (end - stops[i].0);
+            let alpha = a[3] * (1.0 - t) + b[3] * t;
+            let channel = |k: usize| match alpha {
+                0.0 => 0.0,
+                _ => (a[k] * a[3] * (1.0 - t) + b[k] * b[3] * t) / alpha,
+            };
+            [channel(0), channel(1), channel(2), alpha]
+        }
+    };
+    let [r, g, b, a] = [r, g, b, a * 255.0].map(|v| v.round().clamp(0.0, 255.0) as u8);
+    color(&format!("#{r:02x}{g:02x}{b:02x}{a:02x}"), 1.0)
 }
 
 /// `<stop>` elements for SVG 1.1 consumers: six-digit hex plus `stop-opacity`.

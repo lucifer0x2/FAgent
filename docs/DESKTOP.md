@@ -99,29 +99,37 @@ title bar.
 - **Inspect** copies a property's value on a click, or with Enter or Space; the rows are one Tab
   stop and the arrow keys walk them. Every tab keeps its own scroll position and whether the card
   is put away. A token or style shows its name and copies its value: colors
-  as `#RRGGBB` or `#RRGGBBAA`, gradients as text. A number with more than two decimals is
+  as `#RRGGBB` or `#RRGGBBAA`, gradients and images as text (`Image, tile at 50%: <asset>`), a paint of
+  a kind it does not know as its JSON. A number with more than two decimals is
   shown rounded and copied whole. The name of an instance's component is a link that opens the
   component's page and selects it. What an instance changes is told in the words of the other
   sections, by node (`inspector/changes.rs`); what has no words says "Changed" and copies its JSON.
 - **A vector** has a section of its own (`inspector/vector.rs`) with its view box, fill rule, stroke
-  and path; its fill is under Layout as everywhere. Lengths there are in view box units, so they
+  and path; its fill and shadow are under Layout as everywhere. Lengths there are in view box units, so they
   have no unit and are not rounded. A path shows its first 200 characters and its length, and copies
   whole. A list has a row for each entry with its own paint and opacity: a filled square is a fill, a
   ring a stroke. Such a row copies the path data, and its tooltip has the rest of the entry. An icon
   that is a component reads "Component", and its instances link to it inside its frame.
+- **Masks and adjusted images**: a layer that masks its siblings has a mark of its own in the layer list, a square with
+  a hole, whatever its kind. Under Layout are `Mask`, a paint like a fill, and `Masks siblings`, by alpha or by
+  luminance; under Image a row for each slider that is moved.
 - **Icons** are one bundled subset of Material Symbols Rounded (fill 1, weight 400, optical size
   24) with only the icons in `src/ui/icons.rs`; a new icon needs a new subset that keeps the `rclt`
-  feature. Two are not in it: `src/ui/outlines.rs` draws the outlines of Font Awesome's
-  `hand-paper` and of the `shapes` of Material Symbols, which stand for a vector in the layers and
-  the inspector. Sources and licenses: `crates/desktop/assets/icons/README.md`.
+  feature. Three are not in it: `src/ui/outlines.rs` draws the outlines of Font Awesome's
+  `hand-paper`, of the `shapes` of Material Symbols, which stand for a vector in the layers and
+  the inspector, and the one for masks. Sources and licenses: `crates/desktop/assets/icons/README.md`.
 - **Layers** start closed and open one level at a time; closing a row forgets what was open below
   it. A selection on the board opens the rows around it and scrolls to it. A click on a row moves
   the camera there.
-- **The selection outline** is a plain rectangle on the node's edge, as in the web viewer.
+- **Turns and copies**: under Layout are `Rotation`, `Flip` and `Repeat` with its step. "Computed bounds" are those of layout, the
+  upright box; a turned node has the place of the box around what is seen of it below them.
+- **The selection outline** is a plain rectangle on the node's edge, as in the web viewer; that of a turned node, or of one in a
+  turned node, is turned (`tab::Shape::quad`). A click finds a node where it is seen; copies of a repeated node are not hit.
 - **Size and place of the selected node** are written on the board (`src/ui/canvas/overlay.rs`; the
   geometry is in `measure.rs`, the free places in `room.rs`): a badge `W × H`, and dashed lines to
   the top and left edges of its root frame with the distances. The numbers are X, Y, W and H of the
-  inspector's "Computed bounds", measured from the root frame. "Position" under "Layout" is what was
+  inspector's "Computed bounds", measured from the root frame; for a turned node the lines go to the box around it, whose
+  distances they have, while the badge has the size it was given. "Position" under "Layout" is what was
   authored: it counts from the parent, and a parent that stacks its children ignores it. A line
   under 0.5 px is left out, a node that sticks out has a negative number, and a root frame has only
   the badge. All labels stay between the cards and off each other and the frame names. A distance
@@ -263,8 +271,10 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   content digest is unchanged. New frames and their images enter the model together, at most every
   100 ms while more are on their way, and the board is drawn whole when they do. In between the
   model is exactly what the board shows, so a pan can add strips to it. A reload, or a connection
-  that comes back, asks again for images that failed, without computing anything. Images that the
-  latest revision uses on no page are freed on the GPU; those of pages that were left stay. The
+  that comes back, asks again for images that failed, without computing anything. Adjusted ones are fetched again when others need
+some of their room, and shown as they are until then. Images that the
+  latest revision uses on no page are freed on the GPU; those of pages that were left stay, but for adjusted
+  ones, which go with the last frame on the board that has them. The
   board layout fills rows (`Arrange::Rows`); `Arrange::Packed`, unused for now, is a port of
   `web/src/scene/frameLayout.ts`, checked against boards computed by it.
 - `render`, `ui`, `core`, `app`: Vello into a texture, egui over it, the state behind both, and
@@ -280,6 +290,15 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   the camera. Blurred shadows may differ from a direct render by up to 5/255, as two direct renders
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
+- **Effects** and the paints `noise`, `pattern` and `mesh` are pictures made on the CPU, once, and kept as textures
+  ([ARCHITECTURE.md](ARCHITECTURE.md)). Before the board is drawn it makes those of the view and of the
+  68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
+  are left; the frame that makes the last one asks for none. The largest ones take longer than that and hold up one frame: 1 Mpx of
+  `glass` or of a blur that grows 25 to 30 ms, a texture up to 53. A new picture is drawn where it shows, in
+  patches; more than 8 of them, or half the board, is a whole draw. After a
+  commit the old ones are drawn until the new ones are made. The textures are freed with their
+  frame, tab or project. Frames out of view keep up to 64 MiB of them. An image that is on the
+  GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
   `direct` drawing instead (`crates/paint-vello/src/direct.rs`): a clip cuts each part that reaches
@@ -297,15 +316,24 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   it is narrow, strong, or on uneven corners. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
-  another plan once those have arrived.
+  another plan once those have arrived. A blend mode can make any difference larger, so what lies below
+  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
   view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
   which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and
   what is not found out by then keeps its layer or filter.
 - **Depth.** A whole redraw has a depth texture as large as the board's: Vello then draws opaque
   parts first, front to back, and skips what they hide. It changes no pixel. Panned strips go
-  without: clearing all of it costs more than it saves there. It takes 4 bytes per pixel (33 MiB at
-  4K) and is released with the board's texture.
+  without: clearing all of it costs more than it saves there. Where the GPU can (Apple's chips), it is
+  a transient texture, which has no memory: its contents are gone when a render pass ends. So the
+  opaque parts and the others are drawn in one pass, unless layers in between need several: filtered
+  shadows, layers in layers, or more layers than fit into one layer texture. If there are opaque
+  parts outside of the layers, the renderer then takes a depth texture of its own with 4 bytes per
+  pixel (32 MiB at 4K) and frees it after 30 frames that did not need it, or with the window hidden.
+  On other GPUs the depth texture always has that memory, and is released with the board's texture.
+  At 4K, `pan_bench` with 60 screens peaks at 396 MB instead of 431 to 438 (M3 Pro, three runs each,
+  2026-12-28). A pass with 8 million strips, 100 times those of the bench's boards, was drawn
+  right on the M3 Pro; other chips were not tried.
 - **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
   limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
   to 256 px, and a blur too wide even for that is computed, with layers as well as without: the four
@@ -326,6 +354,21 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   than about half a millisecond, like most strips of a pan, wake no thread, and between scenes the
   threads sleep. They end with the renderer. If one panics, the UI thread does its batch again. On
   macOS they have the priority of the UI thread, which waits for them.
+- **Boxes without strips.** A path becomes strips: rows of 4 px, each with at least three parts. The
+  fork draws the straight part of a box with round corners as a rectangle, and a computed blur whose
+  area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
+  its edges are not on whole pixels. A 4K view of the bench's board with 60 screens has 32,000 strips
+  instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
+  Solid boxes keep their pixels, but for a rare one that is off by 1/255, and so do blurs. In a
+  gradient a few pixels take the next color of its table, which at a hard stop is the other side of
+  it: the shader looks colors up from the corners of larger parts. Turned boxes keep their strips,
+  and so do those that a clip cuts without a layer: the encoder pushes each such clip as a path, even
+  that of a frame without round corners. In the prototype a pinch frame took 4.2 ms instead of 5.0
+  at fit, and 4.9 instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
+- **Glyphs of fonts with cubic curves** (OpenType with CFF outlines) could vanish at some sizes, on
+  boards and in exports: Vello dropped a whole path for one nearly straight curve in it. Vector
+  nodes are drawn as lines and never did. A copy of `vello_common` in `vendor/` has upstream's fix
+  until Vello 0.5.0 is used.
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
   next to it. On an M5 nothing was wrong at 62 MiB and half of the pixels were at 125. The bench's

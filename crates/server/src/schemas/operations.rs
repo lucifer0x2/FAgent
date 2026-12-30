@@ -44,7 +44,7 @@ pub fn schema() -> Value {
     );
     add(
         "upsert_style",
-        json!({"style":object(json!({"id":id(),"name":text(256),"kind":{"enum":["fill","text"]},"value":{"oneOf":[{"type":"string","maxLength":16},{"type":"object","maxProperties":50}]}}),&["id","name","kind","value"])}),
+        json!({"style":object(json!({"id":id(),"name":text(256),"kind":{"enum":["fill","text"]},"value":{"oneOf":[{"type":"string","maxLength":16},{"type":"object","maxProperties":50},{"type":"array","maxItems":8}]}}),&["id","name","kind","value"])}),
         &["style"],
     );
     let limits = fagent_storage::note_limits();

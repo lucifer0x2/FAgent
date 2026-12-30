@@ -20,6 +20,7 @@ fn ready(export: bool) -> Entry {
         overflow: Vec::new(),
         typed: Value::Null,
         warnings: None,
+        pictures: Default::default(),
     }
 }
 

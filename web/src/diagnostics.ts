@@ -1,6 +1,6 @@
 /**
  * Display texts of a server scene's diagnostics for a page that draws the scene itself. The
- * server's notes that its Chromium PNG lacks vectors or properties of texts are about that file
+ * server's notes that its Chromium PNG lacks vectors or properties of nodes are about that file
  * only: the preview draws them, and the viewer reports what its own canvas leaves out
  * (`scene/undrawnVectors.ts`).
  */

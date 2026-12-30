@@ -1,4 +1,5 @@
 import { frameLabelMetrics } from "../scene/frameLabels.ts";
+import type { Corners } from "./protocol.ts";
 
 export interface OverlayFrame {
   id: string;
@@ -19,6 +20,8 @@ export interface OverlayBox {
   y: number;
   width: number;
   height: number;
+  /** Its corners, when they are not those: it is turned. */
+  quad?: Corners;
 }
 
 export interface OverlayInput {
@@ -67,9 +70,17 @@ export function paintOverlay(
     context.globalAlpha = alpha;
     context.strokeStyle = SELECTION;
     context.lineWidth = width / scale;
-    context.strokeRect(box.x, box.y, box.width, box.height);
+    outline(context, box);
     context.globalAlpha = 1;
   }
+}
+
+function outline(context: CanvasRenderingContext2D, { x, y, width, height, quad }: OverlayBox) {
+  if (!quad) return context.strokeRect(x, y, width, height);
+  context.beginPath();
+  for (const corner of quad) context.lineTo(...corner);
+  context.closePath();
+  context.stroke();
 }
 
 /** 12 CSS px labels, drawn in screen space (a board-space font would be 12/zoom px). */

@@ -42,7 +42,8 @@ pub fn inspect_svg_resources(
             "image" => Some((node.asset_id.as_deref(), "asset")),
             _ => None,
         };
-        if let Some((id, kind)) = wanted {
+        let painted = node.paint_assets().map(|id| (Some(id), "asset"));
+        for (id, kind) in wanted.into_iter().chain(painted) {
             failed |= !observed
                 .iter()
                 .any(|r| Some(r.id.as_str()) == id && r.kind == kind && r.status == "ready");

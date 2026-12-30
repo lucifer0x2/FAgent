@@ -20,13 +20,13 @@ pub(crate) fn instance_root_props(master: &Value, instance: &Value) -> Option<Va
     Some(root)
 }
 
-/// Applies `patch` to `base`: `stroke` and `layout` merge key by key (a `layout` patch's
+/// Applies `patch` to `base`: `stroke`, `layout` and `adjust` merge key by key (a `layout` patch's
 /// `breakpoints` replace the master's whole list), and so does a `textDecoration` without a `line`,
 /// `states` merge per state, the rest replace.
 pub fn merge_props(base: &mut Value, patch: &Map<String, Value>) {
     for (key, value) in patch {
         match key.as_str() {
-            "stroke" | "layout" => merge_object(&mut base[key], value),
+            "stroke" | "layout" | "adjust" => merge_object(&mut base[key], value),
             "textDecoration" => {
                 if let Some(look) = value.as_object() {
                     under_look(&mut base[key], look);

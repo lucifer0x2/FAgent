@@ -123,6 +123,7 @@ impl Candidate {
         time("validate.instances", || {
             self.validate_instances(&themes, go_on)
         })?;
+        time("validate.patterns", || self.validate_patterns(go_on))?;
         Ok(())
     }
     fn place(

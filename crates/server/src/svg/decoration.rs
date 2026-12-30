@@ -4,8 +4,8 @@ use super::markup::{color, num, paint};
 use super::text::coordinate;
 use super::Node;
 use fagent_layout::TextLine;
-use fagent_paint_vello::decoration::{marks, scene_top, Mark};
-use fagent_paint_vello::vello_common::kurbo::{PathEl, Point};
+use fagent_paint_vello::decoration::{extent, marks, scene_top, Mark};
+use fagent_paint_vello::vello_common::kurbo::{PathEl, Point, Rect};
 use std::fmt::Write;
 
 /// The lines of `node` as the painter knows them, each with the place where its baseline begins.
@@ -24,8 +24,15 @@ fn lines(node: &Node) -> impl Iterator<Item = (TextLine, Point)> + '_ {
     })
 }
 
+/// Everything the decorations of `node` may cover.
+pub(super) fn area(node: &Node) -> Option<Rect> {
+    let d = node.decoration.as_ref()?;
+    let areas = lines(node).map(|(line, at)| extent(d, &line) + at.to_vec2());
+    areas.reduce(|a, b| a.union(b))
+}
+
 /// One element for each solid piece, and one for all dots, dashes or waves of a line. `own` is the
-/// color of the text, for a decoration without one.
+/// color or paint of the text, for a decoration without a color.
 pub(super) fn write(out: &mut String, node: &Node, own: &str, opacity: f64) {
     let Some(d) = &node.decoration else {
         return;

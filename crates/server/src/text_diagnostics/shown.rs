@@ -7,7 +7,9 @@ use crate::vector_diagnostics::{
     not_drawn, not_measured, properties_not_drawn, shown, NOT_DRAWN, NOT_MEASURED,
 };
 use fagent_layout::{lacks_feature, missing_feature, FONT_FEATURE_MISSING};
-use fagent_scene_input::scene_diagnostics::CANVAS_NOT_DRAWN;
+use fagent_scene_input::scene_diagnostics::{
+    effects_not_shown, CANVAS_NOT_DRAWN, EFFECT_LIMIT, PATTERN_EMPTY,
+};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
@@ -29,7 +31,7 @@ const NAMED: [&str; 10] = [
 ];
 /// Of those, what a picture lacks: it cannot be seen in it, so it is listed before anything else is
 /// left out.
-const LACKS: [&str; 2] = [NOT_DRAWN, CANVAS_NOT_DRAWN];
+const LACKS: [&str; 4] = [NOT_DRAWN, CANVAS_NOT_DRAWN, EFFECT_LIMIT, PATTERN_EMPTY];
 /// Of those, what changes nothing in a picture: it is the first to be left out.
 const HARMLESS: &str = FONT_FEATURE_MISSING;
 /// The layout stops listing its diagnostics at some point and says so with this code.
@@ -84,8 +86,16 @@ pub(crate) fn warnings(
         }
         Some(item)
     });
+    // And so do its effects and patterns, which a picture with fewer nodes may have.
+    let mut all = scene["diagnostics"].as_array().into_iter().flatten();
+    let some = all.any(|item| item["code"] == EFFECT_LIMIT || item["code"] == PATTERN_EMPTY);
+    let effects = some.then(|| effects_not_shown(scene, &|id| visible.contains(id)));
+    let effects = effects.into_iter().flatten().map(|item| {
+        json!({"code":item["code"],"severity":"warning","nodeId":item["nodeIds"][0],
+            "count":item["count"],"message":item["message"]})
+    });
     let named = unset.as_deref().into_iter().chain(texts);
-    let named = named.filter_map(named_item).chain(undrawn);
+    let named = named.filter_map(named_item).chain(undrawn).chain(effects);
     let measured = of_picture(scene, root, intentional);
     let measured = measured.iter().filter(|issue| is_warning(issue));
     for item in named.chain(measured.map(overflow)).chain(harmless) {

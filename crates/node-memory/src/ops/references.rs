@@ -26,7 +26,15 @@ pub(super) fn direct(store: &Store, op: &Operation) -> BTreeSet<String> {
         }
         Operation::UpsertStyle { style } => {
             let mut keys = reference_keys(&style.value);
-            keys.retain(|key| key.starts_with("token:") || key.starts_with("font:"));
+            // A fill style is a paint or a list of them, a text style may have one.
+            let mut listed = style.value.as_array().into_iter().flatten();
+            let one = is_image(&style.value) || is_image(&style.value["fill"]);
+            let image = one || listed.any(is_image);
+            keys.retain(|key| match key.split_once(':') {
+                Some(("token" | "font", _)) => true,
+                Some(("asset", _)) => image,
+                _ => false,
+            });
             return keys;
         }
         _ => return BTreeSet::new(),
@@ -79,7 +87,7 @@ fn place(above: u64, step: &str) -> u64 {
     hasher.finish()
 }
 
-/// The references of property `key`: itself one, or tokens and styles in its value.
+/// The references of property `key`: itself one, or tokens, styles and images in its value.
 fn property(above: u64, key: &str, value: &Value, found: &mut Vec<Placed>) {
     let at = place(above, key);
     let kind = match key {
@@ -94,14 +102,22 @@ fn property(above: u64, key: &str, value: &Value, found: &mut Vec<Placed>) {
     }
 }
 
+/// Whether it is a paint that takes an asset.
+fn is_image(paint: &Value) -> bool {
+    paint["type"] == "image"
+}
+
 fn nested(at: u64, value: &Value, found: &mut Vec<Placed>) {
     match value {
         Value::Object(map) => {
-            for (key, value) in map {
-                match (key.as_str(), value.as_str()) {
+            for (key, inner) in map {
+                match (key.as_str(), inner.as_str()) {
                     ("tokenId", Some(id)) => found.push((at, format!("token:{id}"))),
                     ("styleId", Some(id)) => found.push((at, format!("style:{id}"))),
-                    _ => nested(place(at, key), value, found),
+                    ("assetId", Some(id)) if is_image(value) => {
+                        found.push((at, format!("asset:{id}")));
+                    }
+                    _ => nested(place(at, key), inner, found),
                 }
             }
         }

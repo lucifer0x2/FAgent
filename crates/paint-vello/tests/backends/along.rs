@@ -1,12 +1,10 @@
-//! Text along a path (Task 65), against the same text on a straight line.
-use crate::support::{both, cpu, near, node, pixels, Drawn, Pixels, PARITY};
+//! Text along a path (Task 65, P9), against the same text on a straight line.
+use crate::support::{both, cpu, node, Drawn, Pixels, PARITY};
+use crate::text::{halves, near, pixels};
 use fagent_paint_vello::vello_common::kurbo::{Point, Rect, Vec2};
 use serde_json::{json, Value};
 
-const SIZE: (u16, u16) = (300, 200);
-const WHITE: [u8; 4] = [255; 4];
-
-/// `nodes` on a white sheet.
+/// `nodes` on a white sheet, with the image `halves`.
 fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
     let bounds = [0.0, 0.0, 4000.0, 4000.0];
     let ground = node(
@@ -18,8 +16,12 @@ fn sheet(nodes: Vec<Value>, scale: f64) -> Drawn {
     );
     let mut drawn = Drawn::new([vec![ground], nodes].concat());
     drawn.scale = scale;
+    drawn.assets.push(halves());
     drawn
 }
+
+const SIZE: (u16, u16) = (300, 200);
+const WHITE: [u8; 4] = [255; 4];
 
 /// `words`, `width` px long, in a box of 260 × 160 px at 20, 20.
 fn text(words: &str, width: f64, look: Value) -> Value {
@@ -58,9 +60,36 @@ fn middle(of: &Pixels) -> (Point, f64) {
 }
 
 fn looks() -> Vec<(&'static str, Value)> {
+    let sweep = json!({"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let line = |align: &str, paint: Value| json!({"paint":paint,"width":2,"align":align});
     vec![
         ("plain", json!({})),
         ("faint", json!({"fill":"#1f2a4480","opacity":0.7})),
+        ("paint", json!({ "fill": sweep })),
+        (
+            "image",
+            json!({"fill":{"type":"image","assetId":"halves","fit":"fit"}}),
+        ),
+        (
+            "outside",
+            json!({"textStroke":line("outside", json!("#f97316"))}),
+        ),
+        (
+            "hollow",
+            json!({"fill":"#ffffff00","textStroke":line("outside", sweep.clone())}),
+        ),
+        (
+            "inside",
+            json!({"fill":"#fde68a","textStroke":line("inside", json!("#b45309"))}),
+        ),
+        (
+            "center",
+            json!({"fill":"#fde68a","textStroke":line("center", sweep.clone())}),
+        ),
+        (
+            "shadow",
+            json!({"textShadow":[{"x":2,"y":4,"blur":4,"color":"#0008"},{"x":-3,"color":"#0a08"}]}),
+        ),
         (
             "tracked",
             json!({"letterSpacing":3,"fontFeatures":{"liga":0}}),
@@ -295,9 +324,10 @@ fn a_text_far_from_its_box_is_seen_and_cut_where_it_is() {
     );
 }
 
-/// The same words are kept once for each path and offset.
+/// The same words are kept once for each path, offset and width around them.
 #[test]
 fn the_same_words_go_along_many_paths() {
+    let line = |color: &str, width: f64| json!({"paint":color,"width":width,"align":"center"});
     let looks = [
         json!({"textPath":along("M10 30h200", 0.0, [10.0, 30.0, 200.0, 0.0])}),
         json!({"textPath":along("M10 30h200", 80.0, [10.0, 30.0, 200.0, 0.0])}),
@@ -311,6 +341,9 @@ fn the_same_words_go_along_many_paths() {
     }
     // The same path, smaller in a smaller box.
     looks[4]["bounds"] = json!({"x":80,"y":20,"width":200,"height":100});
+    for (look, outline) in [(2, line("#ff0000", 1.0)), (3, line("#0000ff", 3.0))] {
+        looks[look]["textStroke"] = outline;
+    }
     let texts: Vec<Value> = looks
         .into_iter()
         .map(|look| text("abc", 60.0, look))

@@ -141,7 +141,7 @@ fn tell(meta: &mut Value, lines: impl IntoIterator<Item = String>) {
     }
 }
 
-fn check_budget(total: usize) -> Result<()> {
+pub(crate) fn check_budget(total: usize) -> Result<()> {
     if total > MAX_JOB_BYTES {
         return Err(budget_error());
     }

@@ -15,7 +15,7 @@ const scene = (...kinds) => ({
 const VECTORS =
   "VECTOR_NOT_DRAWN: 12 icons and shapes are not drawn by the Canvas2D fallback";
 const TEXTS =
-  "CANVAS_NOT_DRAWN: texts are without fontVariations (1) in the Canvas2D fallback";
+  "CANVAS_NOT_DRAWN: nodes are without fontVariations (1) in the Canvas2D fallback";
 const ENGINE = "Vello renderer unavailable; using Canvas2D: no GPU";
 const SERVER = "Browser scene unavailable; using server scene: no module";
 
@@ -68,9 +68,39 @@ test("what texts lack is counted by property over all scenes", () => {
   };
   const other = { nodes: [text("f", { textPath: { path: "M0 0h9" }, decoration: { ...plain, color: "#f00" } })] };
   assert.deepEqual(undrawnProperties([one, other]), [
-    "CANVAS_NOT_DRAWN: texts are without fontFeatures (2), textDecoration (3), textPath (1) in the Canvas2D fallback",
+    "CANVAS_NOT_DRAWN: nodes are without fontFeatures (2), textDecoration (3), textPath (1) in the Canvas2D fallback",
   ]);
   assert.deepEqual(undrawnVectors([one, other]), []);
+});
+
+test("what nodes lack is counted by property over all scenes", () => {
+  const node = (id, more) => ({ id, parentId: null, kind: "rectangle", opacity: 1, fill: "#fff", ...more });
+  const plain = { width: [1, 1, 1, 1], align: "inside" };
+  const linear = { type: "linear", angle: 0, stops: [] };
+  const none = [undefined, scene("vector"), { nodes: [
+    node("a", { fill: linear, shadow: [{ y: 1 }] }), node("b", { stroke: plain }),
+    node("c", { kind: "vector", effects: [{ type: "blur" }], rotate: 4 }),
+  ] }];
+  assert.deepEqual(undrawnProperties(none), []);
+  const one = {
+    nodes: [
+      node("a", { extraFills: ["#0003"], rotate: 30, effects: [{ type: "blur", radius: 2 }] }),
+      node("b", { kind: "text", fill: linear, textStroke: {}, textShadow: [{}] }),
+      node("c", { stroke: { ...plain, paint: linear }, shadow: [{ y: 1 }, { blendMode: "multiply" }] }),
+      node("d", { rotate: 1, hidden: true }),
+      node("e", { rotate: 1, opacity: 0 }),
+      node("f", { kind: "vector", isMask: "alpha", mask: "#000" }),
+      node("h", { kind: "text", fontFeatures: { tnum: 1 }, fontVariations: { wdth: 85 }, textPath: {}, decoration: { line: "underline" } }),
+      node("i", { kind: "text", decoration: { line: "underline", style: "wavy" } }),
+      node("j", { kind: "text", lines: [{ text: "a" }, { text: "g", gaps: [[0, 4]] }] }),
+    ],
+  };
+  const other = { nodes: [node("g", { repeat: { type: "radial", count: 3 }, flip: "x", mask: "#000", adjust: {}, blendMode: "hue" })] };
+  assert.deepEqual(undrawnProperties([one, other]), [
+    "CANVAS_NOT_DRAWN: nodes are without fill (2), effects (1), stroke (2), shadow (2), fontFeatures (1), " +
+      "fontVariations (1), textDecoration (2), textPath (1), blendMode (1), adjust (1), mask (1), isMask (1), " +
+      "rotate (1), flip (1), repeat (1) in the Canvas2D fallback",
+  ]);
 });
 
 test("a scene is counted once, however often a board publishes", () => {

@@ -4,23 +4,22 @@
 //! The pattern starts where the top-left corner ends and runs clockwise (SVG `<rect>`).
 use crate::geometry::{self, Radii};
 use crate::painter::Painter;
-use crate::stroke::{self, Edges};
+use crate::stroke::{self, Edges, Ink};
 use vello_common::kurbo::{
     self, BezPath, Cap, Join, PathEl, Point, Rect, Shape, Stroke, StrokeOpts,
 };
-use vello_common::peniko::Color;
 
 /// Patterns finer than this many device px per period, or with more periods than
 /// [`MAX_PERIODS`], draw as a solid ring at the dash's mean coverage.
 const MIN_PERIOD_PX: f64 = 2.0;
 const MAX_PERIODS: f64 = 4096.0;
 
-/// `e` comes from a stroke with one width `w` and one color `c` (parsed, before
-/// `alpha`) on every side. Returns the number of layers pushed.
+/// `e` comes from a stroke with one width `w` and one `ink` on every side. Returns the number of
+/// layers pushed.
 pub(crate) fn paint<P: Painter>(
     p: &mut P,
     e: &Edges,
-    c: Option<Color>,
+    ink: Ink<'_>,
     w: f64,
     dash: [f32; 2],
     alpha: f32,
@@ -42,20 +41,20 @@ pub(crate) fn paint<P: Painter>(
     {
         // The ring has no hole: nothing to run a dash along (and a dash would notch the
         // filled square at its corners).
-        stroke::ring(p, e, c, alpha);
-        return 0;
+        return stroke::ring(p, e, ink, alpha);
     }
     if period * device_scale < MIN_PERIOD_PX
         || 2.0 * (mid.width() + mid.height()) / period > MAX_PERIODS
     {
-        stroke::ring(p, e, c, alpha * (on / period) as f32);
-        return 0;
+        return stroke::ring(p, e, ink, alpha * (on / period) as f32);
     }
     let centreline = centreline(mid, e, h);
     if on >= centreline.perimeter(1e-3) {
         // One dash covers the whole loop: kurbo would stroke it as a closed path, which
         // leaves a hole at a rounded start corner.
-        stroke::ring(p, e, c, alpha);
+        return stroke::ring(p, e, ink, alpha);
+    }
+    if !ink.shows(alpha) {
         return 0;
     }
     // Overshoot the ring by 2 device px per side; the clip draws the antialiased edges.
@@ -66,14 +65,10 @@ pub(crate) fn paint<P: Painter>(
         .with_dashes(0.0, [on, off]);
     let tolerance = (0.1 / device_scale).clamp(1e-3, 0.5);
     let dashes = kurbo::stroke(centreline, &style, &StrokeOpts::default(), tolerance);
-    let Some(color) = crate::color::solid_color(c, alpha) else {
-        return 0;
-    };
     p.push_clip_layer(&stroke::ring_path(e));
-    p.set_paint(color.into());
-    p.fill_path(&dashes);
+    let layers = ink.fill(p, alpha, || dashes);
     p.pop_layer();
-    1
+    1 + layers
 }
 
 /// The ring's centreline `mid` with the outer radii less half the width `h`. A centreline

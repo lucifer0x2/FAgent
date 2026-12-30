@@ -14,18 +14,18 @@ pub(super) fn render() -> String {
         "\nAn `instance` accepts only {}.\n\nA reusable master is a `frame` with `component: {{name: \"TableRow\"}}`; it may use \
          fill/hug sizing (a rendered root frame still needs a numeric width). An `instance` with \
          its `componentId` inherits layout and paint. Instances of an icon (a `vector` \
-         with `component`) take no `layout`, `theme`, `clip`, `radius`, `shadow` or children.\n\n\
+         with `component`) take no `layout`, `theme`, `clip`, corners or children.\n\n\
          ## Root and overrides\n\n\
          The other `instance` keys patch the master root: to change its fill, size or padding, \
-         write the key on the instance itself, next to `componentId`: \
+         write the key on the instance, next to `componentId`: \
          `{{\"componentId\":\"card\",\"fill\":\"#ffffff\",\"layout\":{{\"padding\":8}}}}`. \
          `layout`, `states` and `stroke` objects merge.\n\n\
          `overrides` is keyed by authored master descendant IDs, never the master root's own ID. \
          `<nestedInstanceId>/<descendantId>` (`btn/label`, deeper paths alike) reaches into a \
-         nested instance and wins over that instance's own override. Each value is a partial \
-         props object accepting {}, validated for the target's kind after merging. `layout` \
-         and a `textDecoration` without `line` merge per key; `breakpoints`, like `responsive`, replace the master's list (no \
-         `x`/`y` in entries), and an entry that applies wins over the patched base, so patch \
+         nested instance and wins over its own override. Each value is a partial \
+         props object accepting {}, validated for the target's kind after merging. `layout`, `adjust` \
+         and a `textDecoration` without `line` merge per key; `breakpoints` and `responsive` replace the \
+         master's list (no `x`/`y` in entries), and an entry that applies wins over the patched base: patch \
          that list too. Shadow arrays and stroke lists replace; states merge per state and \
          property. Not overridable: font, size, line height, `x`/`y`, structure, component references.\n\n\
          {REST}",

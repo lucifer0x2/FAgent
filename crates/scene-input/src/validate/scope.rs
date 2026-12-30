@@ -29,7 +29,8 @@ pub(super) fn check_node_at(lookup: &dyn Lookup, node: &Node, theme: &str) -> Re
         overlay: None,
         theme,
     }
-    .node(node)
+    .node(node)?;
+    super::states::check_written(&node.props).map_err(|e| e.on_node(&node.id, node.kind.as_str()))
 }
 
 pub(super) fn check_style_at(lookup: &dyn Lookup, style: &Style, theme: &str) -> Result<()> {

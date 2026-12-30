@@ -111,22 +111,30 @@ fn stroke_on_image_is_accepted() {
 }
 
 #[test]
-fn stroke_on_text_names_the_key_and_says_to_wrap() {
+fn a_text_takes_one_outline_and_a_page_none() {
     let (_temp, _store, p) = project();
-    let op = Operation::UpdateNode {
-        merge: false,
-        id: "text".into(),
-        props: json!({"stroke":{"color":"#000"}}),
+    let update = |id: &str, stroke: Value| Operation::UpdateNode {
+        merge: true,
+        id: id.into(),
+        props: json!({ "stroke": stroke }),
     };
-    let e = reject(&p, op);
+    let e = reject(&p, update("page", json!({"color":"#000"})));
     assert_eq!(e.field.as_deref(), Some("props.stroke"));
     let node = e.node.as_deref().unwrap();
-    assert_eq!(node.node_kind.as_deref(), Some("text"));
-    assert!(node
-        .allowed_keys
-        .as_ref()
-        .is_some_and(|k| !k.iter().any(|k| k == "stroke")));
-    assert!(e.message.contains("wrap text in a frame"), "{}", e.message);
+    assert_eq!(node.node_kind.as_deref(), Some("page"));
+    assert!(e.message.contains("inside a frame"), "{}", e.message);
+    let e = reject(&p, update("text", json!({"color":"#000","width":[1,2]})));
+    assert_eq!(e.field.as_deref(), Some("stroke.width"));
+    let outline = json!({"color":{"tokenId":"line"},"width":{"tokenId":"hairline"}});
+    let op = update("text", outline.clone());
+    p.apply_batch(request(&p, 1, "outline", vec![op])).unwrap();
+    let s = p.snapshot().unwrap();
+    let text = |nodes: Vec<Node>| nodes.into_iter().find(|n| n.id == "text").unwrap().props;
+    assert_eq!(text(s.nodes.clone())["stroke"], outline, "authored kept");
+    assert_eq!(
+        text(resolved_nodes(&s).unwrap())["stroke"],
+        json!({"color":"#D0D5DD","width":2})
+    );
 }
 
 #[test]
@@ -188,11 +196,11 @@ fn border_aliases_suggest_stroke() {
 }
 
 #[test]
-fn catalog_lists_stroke_for_box_kinds_only() {
+fn catalog_lists_stroke_for_all_that_is_drawn() {
     for kind in &NODE_KINDS {
         let listed = allowed_props(kind).contains(&"stroke");
         // Instances support stroke as paint on the expanded component root.
-        let expected = !matches!(kind, NodeKind::Page | NodeKind::Text);
+        let expected = *kind != NodeKind::Page;
         assert_eq!(listed, expected, "{kind:?}");
     }
 }

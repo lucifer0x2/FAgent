@@ -9,7 +9,7 @@ pub(crate) mod copy;
 pub(crate) mod filter;
 pub(crate) mod strip;
 
-use crate::draw::{ExternalTextureBindings, ExternalTextureRun};
+use crate::draw::{ExternalTextureBindings, ExternalTextureRun, OpaqueDraw};
 use crate::render::wgpu::RenderTargetConfig;
 use crate::render::wgpu::bindings::TextureBindings;
 use crate::render::wgpu::passes::blend::BlendPipeline;
@@ -171,6 +171,8 @@ pub(crate) struct RendererContext<'a> {
     pub(crate) external_texture_bind_groups: HashMap<ExternalTextureBindings, BindGroup>,
     pub(crate) scratch_buffers: &'a mut ScratchBuffers,
     pub(crate) root_load_op: wgpu::LoadOp<wgpu::Color>,
+    /// Passes that draw into the root target and are still to come. The last one discards the depth.
+    pub(crate) root_passes_left: usize,
 }
 
 impl RendererContext<'_> {
@@ -207,6 +209,7 @@ impl RendererContext<'_> {
 
 impl Backend for RendererContext<'_> {
     type Error = core::convert::Infallible;
+    const ONE_ROOT_PASS: bool = true;
 
     fn opaque_draw_pass(
         &mut self,
@@ -216,9 +219,27 @@ impl Backend for RendererContext<'_> {
         self.strip_pass_inner(
             strips,
             RangedSlice::empty(),
-            external_texture_runs,
+            [external_texture_runs, &[]],
             DrawPassTarget::Root(RootTarget::UserSurface),
             None,
+        );
+
+        Ok(())
+    }
+
+    fn root_pass(
+        &mut self,
+        opaque: &OpaqueDraw,
+        strips: RangedSlice<'_, GpuStrip>,
+        external_texture_runs: &[ExternalTextureRun],
+        bindings: DrawPassBindings,
+    ) -> Result<(), Self::Error> {
+        self.strip_pass_inner(
+            opaque.strips(),
+            strips,
+            [opaque.external_texture_runs(), external_texture_runs],
+            bindings.target,
+            bindings.child,
         );
 
         Ok(())
@@ -233,7 +254,7 @@ impl Backend for RendererContext<'_> {
         self.strip_pass_inner(
             &[],
             strips,
-            external_texture_runs,
+            [&[], external_texture_runs],
             bindings.target,
             bindings.child,
         );

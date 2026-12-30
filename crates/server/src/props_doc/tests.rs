@@ -36,6 +36,27 @@ fn keys_of(kind: &NodeKind) -> Vec<&'static str> {
     keys
 }
 
+/// The kinds of effect a commit accepts, and the code for each consumer that leaves one out.
+#[test]
+fn effects_are_explained_in_their_own_document() {
+    let doc = text("skill://fagent/effects.md");
+    for spec in fagent_storage::EFFECTS {
+        assert!(doc.contains(&format!("| `{}` | {} |", spec.kind, spec.value)));
+    }
+    let undrawn = include_str!("../jobs/undrawn.rs");
+    assert!(undrawn.contains("SVG_EFFECT_NOT_EXPORTED"));
+    let limit = format!("At most {} backdrops", fagent_layout::MAX_BACKDROPS);
+    for named in [
+        "SVG_EFFECT_NOT_EXPORTED",
+        "CANVAS_NOT_DRAWN",
+        "EFFECT_LIMIT",
+        "EFFECT_HIDDEN",
+        &limit,
+    ] {
+        assert!(doc.contains(named), "{named}");
+    }
+}
+
 #[test]
 fn every_kind_and_key_is_published_once() {
     // An instance has its own list, below.

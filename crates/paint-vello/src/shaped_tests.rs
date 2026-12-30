@@ -170,12 +170,12 @@ fn curved(offset: f64) -> SceneNode {
     )
 }
 
-/// Draws a line along its path, as far as the caches are concerned.
-fn bend(font: &mut Font, label: &str, offset: f64) -> Bent {
+/// Draws a line along its path, or lines `width` px wide around that, as far as the caches are concerned.
+fn bend(font: &mut Font, label: &str, offset: f64, width: f32) -> Bent {
     let node = curved(offset);
     let set = font.setting(&node);
     let run = font.run(label, set).unwrap();
-    text_path::bent(&node, label, &run, font, set).unwrap()
+    text_path::bent(&node, label, &run, font, set, width).unwrap()
 }
 
 /// Every glyph on a path has an outline of its own, which is most of what is kept.
@@ -187,8 +187,12 @@ fn curved_labels_that_are_gone_are_forgotten() {
     for edit in 0..300 {
         resources.forget_beyond(LIMIT);
         let label = format!("The label after edit {edit} of this long session");
-        let bent = bend(font(&mut resources), &label, 0.0);
-        all.push(Arc::downgrade(&bent.outlines));
+        // Every third with an outline.
+        let widths: &[f32] = if edit % 3 == 0 { &[0.0, 1.5] } else { &[0.0] };
+        for width in widths {
+            let bent = bend(font(&mut resources), &label, 0.0, *width);
+            all.push(Arc::downgrade(&bent.outlines));
+        }
     }
     let bytes = |line: Arc<Outlines>| {
         let elements = line.iter().map(|o| o.path.elements().len());
@@ -208,7 +212,12 @@ fn what_a_picture_has_is_there_for_the_next_one() {
         // As if the one before had too much.
         resources.forget_beyond(1);
         let font = font(resources);
-        let lines = (0..40).map(|i| bend(font, "Round and round", f64::from(i)).outlines);
+        // Also with as many outlines.
+        let place = |i: i32| (f64::from(i / 2), (i % 2) as f32 * 0.1 * (1 + i) as f32);
+        let lines = (0..40).map(|i| {
+            let (offset, width) = place(i);
+            bend(font, "Round and round", offset, width).outlines
+        });
         let lines: Vec<_> = lines.collect();
         let narrow = |i| {
             text(

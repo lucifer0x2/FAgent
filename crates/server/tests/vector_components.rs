@@ -185,13 +185,6 @@ async fn mistakes_with_icons_name_their_place() {
             2,
             not("radius"),
         ),
-        (
-            "@in bar\n  use#x search shadow=[]",
-            "props.shadow",
-            "x",
-            2,
-            not("shadow"),
-        ),
         ("@set s2 r=4", "props.radius", "s2", 1, not("radius")),
         ("@in home\n  use#x search", "parentId", "x", 2, page.into()),
         ("@move s2 home", "parentId", "s2", 1, page.into()),

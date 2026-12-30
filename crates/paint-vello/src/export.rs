@@ -7,13 +7,16 @@
 //! [`render_png`] (Task 57) paints a target above 16 Mpx in full-width row bands, each
 //! culled to the rows it draws (its own, grown to hold its blurred shadows whole; see
 //! `export_bands.rs`), and streams the kept rows into one PNG; memory stays near one band.
+use crate::adjust::{adjust, image_keys};
 use crate::encode::{encode_nodes, EncodeOptions, Prepared};
-use crate::{pixmap_source, Resources, Shadows};
+use crate::{copy_side, pixmap_source, shrunk, CpuShelf, Resources, Shadows};
 use fagent_paint_core::{
-    encode_png, encode_png_bands, validate, DrawStats, PaintScene, Raster, RenderError,
-    RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex, PNG_BYTES_EXCEEDED,
+    encode_png, encode_png_bands, validate, DecodedImage, DrawStats, PaintScene, Raster,
+    RenderError, RenderOptions, ResourceReadiness, Resources as Bytes, SceneIndex,
+    PNG_BYTES_EXCEEDED,
 };
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext, RenderSettings};
@@ -21,6 +24,11 @@ use vello_cpu::{Pixmap, RenderContext, RenderSettings};
 #[path = "export_bands.rs"]
 mod bands;
 use bands::{Bands, Plan, BANDS};
+#[path = "export_pictures.rs"]
+mod pictures;
+/// Of the noise that a texture is moved by, for SVG's `feTurbulence`.
+pub use crate::made::{frequency, OCTAVES};
+pub use pictures::{picture, pictures, Embedded, Pictures};
 
 /// Provenance `engineVersion` of PNGs from [`render`].
 pub const ENGINE_VERSION: &str = "fagent-paint-vello-0.1.0/vello_cpu-0.4.0";
@@ -104,7 +112,7 @@ fn render_png_with(
     let w = u16::try_from(width).map_err(|_| RenderError::budget())?;
     options.check()?;
     let plan = Plan::new(scene, options.scale, (width, height), bands)?;
-    let mut setup = Setup::new(scene, resources, options)?;
+    let mut setup = Setup::new(scene, resources, options, false)?;
     let stride = width as usize * 4;
     let mut layers = 0;
     let png = encode_png_bands(width, height, max_bytes, |y| {
@@ -139,7 +147,7 @@ fn render_validated(
 ) -> Result<Raster, RenderError> {
     let size = target(width, height)?;
     options.check()?;
-    let mut setup = Setup::new(scene, resources, options)?;
+    let mut setup = Setup::new(scene, resources, options, false)?;
     let (rgba, layers) = setup.draw(size, Affine::scale(options.scale), None, options)?;
     Ok(Raster {
         width,
@@ -170,30 +178,34 @@ struct Setup<'s> {
 }
 
 impl<'s> Setup<'s> {
+    /// `whole_tiles`: the pictures of patterns are for boxes of any size, not just those in `scene`.
     fn new(
         scene: &'s PaintScene,
         resources: &Bytes<'_>,
         options: &RenderOptions<'_>,
+        whole_tiles: bool,
     ) -> Result<Self, RenderError> {
         let prepared = resources.prepare(scene, options)?;
         SceneIndex::new(&scene.nodes)?;
         let mut paint = Resources::new();
-        for (id, image) in prepared.images {
-            options.check()?;
-            let image = pixmap_source(image.rgba, image.width, image.height).map_err(|_| {
-                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
-            })?;
-            paint.add_image(id, image);
-        }
+        add_images(
+            &mut paint,
+            &image_keys(&scene.nodes),
+            prepared.images,
+            options,
+        )?;
         for font in &scene.fonts {
             if let Some(face) = prepared.fonts.get(&font.id) {
                 paint.insert_font(font.id.clone(), face.clone());
             }
         }
         check_text(scene, &mut paint, options)?;
+        let mut pictures = Prepared::from_nodes(&scene.nodes);
+        pictures.effects.whole_tiles = whole_tiles;
+        make_pictures(&pictures, scene, &mut paint, options)?;
         Ok(Self {
             nodes: &scene.nodes,
-            prepared: Prepared::from_nodes(&scene.nodes),
+            prepared: pictures,
             paint,
             diagnostics: prepared.diagnostics,
             readiness: prepared.readiness,
@@ -237,6 +249,70 @@ impl<'s> Setup<'s> {
             opacity_layers,
             opacity_layer_fallbacks: 0,
         }
+    }
+}
+
+/// Puts `images` into `paint` in every way of `keys` that they are shown in. The copies that takes are coarser
+/// where they would be more than fit ([`copy_side`]).
+fn add_images(
+    paint: &mut Resources,
+    keys: &BTreeMap<String, BTreeSet<String>>,
+    images: BTreeMap<String, DecodedImage>,
+    options: &RenderOptions<'_>,
+) -> Result<(), RenderError> {
+    let ways = |id: &String| keys.get(id).map_or(0, BTreeSet::len);
+    let assets = images
+        .iter()
+        .map(|(id, image)| ((image.width, image.height), ways(id)));
+    let assets: Vec<_> = assets.collect();
+    for (id, image) in images {
+        let size = (image.width, image.height);
+        let mut add = |key: &String, mut rgba: Vec<u8>, own: (u32, u32)| {
+            options.check()?;
+            adjust(key, &mut rgba);
+            let image = pixmap_source(rgba, own.0, own.1).map_err(|_| {
+                RenderError::new("RESOURCE_LIMIT", "Image exceeds the vello_cpu size limit")
+            })?;
+            paint.add_image(key, image.stretched(size.0, size.1));
+            Ok(())
+        };
+        let mut keys = keys.get(&id).map(BTreeSet::iter).unwrap_or_default();
+        let Some(first) = keys.next() else {
+            continue;
+        };
+        if keys.len() > 0 {
+            let most = copy_side(size, assets.iter().copied());
+            let small = shrunk(&image.rgba, size.0, size.1, most);
+            let (rgba, own) = match &small {
+                Some((rgba, width, height)) => (rgba, (*width, *height)),
+                None => (&image.rgba, size),
+            };
+            for key in keys {
+                add(key, rgba.clone(), own)?;
+            }
+        }
+        add(first, image.rgba, size)?;
+    }
+    Ok(())
+}
+
+/// Makes every picture that an effect needs, or the export fails. They are the same for every band.
+fn make_pictures(
+    prepared: &Prepared,
+    scene: &PaintScene,
+    paint: &mut Resources,
+    options: &RenderOptions<'_>,
+) -> Result<(), RenderError> {
+    let mut stopped = Ok(());
+    let mut more = || {
+        stopped = options.check();
+        stopped.is_ok()
+    };
+    let making = prepared.make(&scene.nodes, paint, &mut CpuShelf, None, &mut more);
+    stopped?;
+    match making.failed {
+        None => Ok(()),
+        Some(error) => Err(RenderError::new("RESOURCE_LIMIT", &error)),
     }
 }
 

@@ -165,7 +165,7 @@ fn random_icon_batches_match_candidate() {
     let kinds: Vec<&String> = tally.rejected.keys().collect();
     for kind in [
         "op VALIDATION_FAILED Some(\"props.layout\")",
-        "op VALIDATION_FAILED Some(\"props.shadow\")",
+        "op VALIDATION_FAILED Some(\"props.crop\")",
         "op VALIDATION_FAILED Some(\"parentId\")",
         "end VALIDATION_FAILED Some(\"parentId\")",
         "end VALIDATION_FAILED Some(\"props.componentId\")",

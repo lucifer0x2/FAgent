@@ -103,6 +103,7 @@ mod tests {
             overflow: Vec::new(),
             typed: serde_json::Value::Null,
             warnings: None,
+            pictures: Default::default(),
         }
     }
     fn ids(table: &Table) -> Vec<String> {

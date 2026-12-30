@@ -259,6 +259,7 @@ fn the_scene_keeps_the_paint_of_a_vector_apart() {
     let props = json!({"name": "Icon", "fill": "#ff0000", "radius": 4, "fillRule": "evenodd",
         "viewBox": [1, 2, 24, 24], "opacity": 0.5,
         "stroke": {"color": "#00ff00", "width": 1.5, "cap": "butt", "dash": [4, 2]},
+        "shadow": [{"y": 2, "color": "#000"}],
         "path": [{"d": "M1 2h9"},
             {"d": "m1 2 3 4", "fillRule": "nonzero", "fill": "none", "opacity": 0.25,
                 "stroke": {"width": 3, "dash": []}},
@@ -270,6 +271,7 @@ fn the_scene_keeps_the_paint_of_a_vector_apart() {
         json!({"viewBox": [1.0, 2.0, 24.0, 24.0], "fill": "#ff0000",
             "stroke": {"color": "#00ff00", "width": 1.5, "cap": "butt", "join": "round",
                 "dash": [4.0, 2.0]},
+            "shadow": [{"x": 0.0, "y": 2.0, "blur": 0.0, "spread": 0.0, "color": "#000", "inset": false}],
             "parts": [{"d": "M1 2h9", "fillRule": "evenodd"},
                 {"d": "m1 2 3 4", "fill": "none", "opacity": 0.25,
                     "stroke": {"width": 3.0, "dash": []}},
@@ -280,7 +282,7 @@ fn the_scene_keeps_the_paint_of_a_vector_apart() {
         (&node["radius"], &node["opacity"]),
         (&json!(0.0), &json!(0.5))
     );
-    for key in ["stroke", "extraStrokes", "shadow", "hidden"] {
+    for key in ["stroke", "extraStrokes", "shadow", "textShadow", "hidden"] {
         assert!(node.get(key).is_none(), "{key}: {node}");
     }
     let frame = wire["nodes"][0].as_object().unwrap();
@@ -309,9 +311,10 @@ fn paints(value: Value) -> Vec<String> {
         let fill = match part.fill {
             None => "none",
             Some(VectorFill::Solid(color)) => color,
-            Some(VectorFill::Gradient(_)) => "gradient",
+            Some(VectorFill::Paint(_)) => "gradient",
         };
-        let stroke = part.stroke.map_or("none".into(), |s| s.color);
+        let stroke = part.stroke.as_ref();
+        let stroke = stroke.map_or("none", |stroke| stroke.color.as_solid());
         format!("{fill} / {stroke}")
     });
     paints.collect()
@@ -426,7 +429,6 @@ fn what_a_vector_cannot_be_is_refused_with_a_reason() {
         json!({"path": [{"d": "M0 0", "stroke": {"color": "x"}}]}),
         json!({"path": [{"d": "M0 0", "stroke": {"width": 1e6}}]}),
         json!({"path": [{"d": "M0 0", "stroke": {"dash": [-1, 1]}}]}),
-        json!({"shadow": [{"color": "#000"}]}),
         json!({"layout": {"mode": "row"}}),
     ] {
         assert!(!error(props).is_empty());
@@ -517,4 +519,63 @@ fn a_hidden_vector_keeps_its_field_and_takes_no_space() {
     let hidden = &scene.nodes[1];
     assert!(hidden.hidden && hidden.vector.is_some());
     assert_eq!((hidden.bounds.width, scene.nodes[2].bounds.x), (0., 0.));
+}
+
+/// The paint of a stroke is the vector's; a part takes it, or has a color of its own.
+#[test]
+fn a_stroke_and_its_paint_are_the_vectors_and_so_are_its_shadows() {
+    let paint = json!({"type": "linear", "stops": [[0, "#000"], [1, "#fff"]]});
+    let own = vector(json!({
+        "path": [{"d": "M0 0h5"}, {"d": "M0 0h5", "stroke": {"color": "#ff0000"}},
+            {"d": "M0 0h5", "stroke": {"width": 3}}],
+        "stroke": {"color": paint, "join": "miter", "dash": [4, 2]},
+        "shadow": [{"y": 2, "color": "#000"}]
+    }));
+    let wire = serde_json::to_value(&own).unwrap();
+    assert_eq!(
+        wire["stroke"],
+        json!({"color": serde_json::to_value(&own.stroke.as_ref().unwrap().color).unwrap(), "width": 1.0,
+            "cap": "round", "join": "miter", "dash": [4.0, 2.0]})
+    );
+    assert_eq!(
+        wire["shadow"],
+        json!([{"x": 0.0, "y": 2.0, "blur": 0.0, "spread": 0.0, "color": "#000", "inset": false}])
+    );
+    let strokes: Vec<VectorStroke> = own.paints().filter_map(|part| part.stroke).collect();
+    let solid = |i: usize| matches!(&strokes[i].color, Paint::Solid(color) if color == "#ff0000");
+    assert_eq!((solid(0), solid(1), solid(2)), (false, true, false));
+    // Nothing of the kind, nothing in the scene.
+    let plain = serde_json::to_value(vector(json!({"stroke": {"color": "#000"}, "shadow": []})));
+    let plain = plain.unwrap();
+    assert!(plain.get("shadow").is_none());
+    assert!(plain["stroke"].get("dash").is_none());
+    for bad in [
+        json!({"stroke": {"color": {"type": "linear", "stops": []}}}),
+        json!({"path": [{"d": "M0 0", "stroke": {"color": paint}}]}),
+        json!({"shadow": [{"color": "#000", "spread": 1}]}),
+        json!({"shadow": [{"color": "#000", "inset": true}]}),
+        json!({"shadow": vec![json!({"color": "#000"}); 5]}),
+    ] {
+        error(bad);
+    }
+    // A scene from elsewhere is held to the same.
+    for bad in [
+        json!({"shadow": [{"color": "#000", "spread": 1}]}),
+        json!({"shadow": vec![json!({"color": "#000"}); 5]}),
+        json!({"stroke": {"color": paint, "width": -1}}),
+        json!({"parts": [{"d": "M0 0", "stroke": {"color": paint}}]}),
+    ] {
+        let mut wire = json!({"viewBox": [0, 0, 24, 24], "parts": []});
+        assert!(
+            serde_json::from_value::<SceneVector>(wire.clone())
+                .unwrap()
+                .check()
+                .is_ok()
+        );
+        wire.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let own: SceneVector = serde_json::from_value(wire).unwrap();
+        assert!(own.check().is_err(), "{bad}");
+    }
 }

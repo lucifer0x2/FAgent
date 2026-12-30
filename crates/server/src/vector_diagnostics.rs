@@ -1,5 +1,5 @@
 //! What a PNG of the Chromium backend lacks: it draws with Canvas2D, which knows no vectors and not
-//! every property of a text.
+//! every property of a box.
 use fagent_scene_input::scene_diagnostics::{left_out_by_canvas, CANVAS_NOT_DRAWN};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -28,7 +28,7 @@ pub(crate) fn not_drawn(scene: &Value, root: &str) -> Option<String> {
 const THIS_PNG: &str = "this PNG: this server draws with Chromium. Start it with \
      RENDER_BACKEND=vello, or export SVG";
 
-/// Those of `ids` that the picture of `root` shows, as `node=<first> <all> without <what>`.
+/// Those of `ids` that are `shown`, as `node=<first> <all> without <what>`.
 fn without<'a>(
     shown: &HashSet<&str>,
     ids: impl IntoIterator<Item = &'a Value>,
@@ -44,8 +44,8 @@ fn without<'a>(
     Some(format!("node={first} {nodes} {what}"))
 }
 
-/// Each property of texts that the picture of `root` lacks where it would be seen, with a line that
-/// says so. The scene has the same as objects
+/// Each property of boxes that the picture of `root` lacks where it would be seen, with a line that
+/// says so. A vector is missing whole, which [`not_drawn`] says. The scene has the same as objects
 /// ([`fagent_scene_input::scene_diagnostics::report_canvas`]).
 pub(crate) fn properties_not_drawn(scene: &Value, root: &str) -> Vec<(&'static str, String)> {
     let shown = shown(scene, root);
@@ -160,27 +160,30 @@ mod tests {
     }
 
     #[test]
-    fn a_property_is_reported_for_the_texts_that_would_be_seen() {
+    fn a_property_is_reported_for_the_boxes_that_would_be_seen() {
         let mut scene = scene();
         for node in scene["nodes"].as_array_mut().unwrap() {
             let id = node["id"].as_str().unwrap();
             if ["hidden", "under", "bar", "box"].contains(&id) {
-                node["kind"] = json!("text");
-                node["fontFeatures"] = json!({"tnum":1});
+                node["kind"] = json!("rectangle");
+                node["extraFills"] = json!([{"type":"conic"}]);
+            } else if id == "search" {
+                // A vector is missing with its blur.
+                node["effects"] = json!([{"type":"blur","radius":4}]);
             }
         }
         let start = "CANVAS_NOT_DRAWN node=";
         let end = "in this PNG: this server draws with Chromium. Start it with \
                    RENDER_BACKEND=vello, or export SVG";
         for (root, expected) in [
-            ("frame", Some("bar 2 nodes are without their fontFeatures")),
-            ("under", Some("under 1 node is without its fontFeatures")),
-            ("box", Some("box 1 node is without its fontFeatures")),
+            ("frame", Some("bar 2 nodes are without their fill")),
+            ("under", Some("under 1 node is without its fill")),
+            ("box", Some("box 1 node is without its fill")),
             ("search", None),
             ("hidden", None),
         ] {
             let expected = expected.map(|text| format!("{start}{text} {end}"));
-            let expected = expected.map(|line| ("fontFeatures", line));
+            let expected = expected.map(|line| ("fill", line));
             let found = properties_not_drawn(&scene, root);
             assert_eq!(found, Vec::from_iter(expected), "{root}");
         }

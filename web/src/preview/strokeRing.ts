@@ -1,0 +1,132 @@
+/**
+ * Strokes of a box that a CSS border does not have, with a paint: a ring in an SVG over the box. A
+ * paint server is placed in the box. Pure.
+ */
+import type { Bounds, Scene, SceneNode, SceneStroke } from "../../../renderer/types.ts";
+import { clampedCorners, corners } from "../../../renderer/corners.ts";
+import { strokeEdges } from "../../../renderer/stroke.ts";
+import { spreadRadius } from "./boxLayers.ts";
+import { isRing, sceneStrokes, type Declarations } from "./paintStyle.ts";
+import { serverUrl, strokePaint, type FillServer } from "./vectorPaint.ts";
+import type { Markup } from "./vectorServer.ts";
+
+/** One stroke of a node, as some scene has it. */
+export type Ring = Pick<SceneNode, "radius" | "bounds"> & { stroke: SceneStroke };
+
+const same = (a: Ring, b: Ring) => JSON.stringify(a) === JSON.stringify(b);
+
+function ringOf(node: SceneNode, k: number): Ring | undefined {
+  const stroke = sceneStrokes(node)[k];
+  const { radius, bounds } = node;
+  return stroke && isRing(stroke) ? { stroke, radius, bounds } : undefined;
+}
+
+/** Per node and per stroke of it, every ring at rest or in a state. */
+export function strokeRings(base: Scene, states: Scene[] = []): Map<string, Ring[][]> {
+  const rings = new Map<string, Ring[][]>();
+  const known = new Set(base.nodes.map((node) => node.id));
+  for (const node of [base, ...states].flatMap((scene) => scene.nodes)) {
+    if (!known.has(node.id)) continue;
+    sceneStrokes(node).forEach((_, k) => {
+      const ring = ringOf(node, k);
+      if (!ring) return;
+      const own = rings.get(node.id) ?? [];
+      const list = (own[k] ??= []);
+      if (!list.some((other) => same(other, ring))) list.push(ring);
+      rings.set(node.id, own);
+    });
+  }
+  return rings;
+}
+
+/** Which of `rings`, those of stroke `k`, `node` shows. */
+export const ringDeclarations = (node: SceneNode, k: number, rings: Ring[]): Declarations[] => {
+  const own = ringOf(node, k);
+  return rings.map((ring) => ({ display: own && same(own, ring) ? "inline" : "none" }));
+};
+
+/** The size of the element for the rings of `node`, which reach out of it. One without an area shows nothing. */
+export const ringsBox = ({ bounds: { width, height } }: SceneNode) => ({
+  width: Math.max(1, width),
+  height: Math.max(1, height),
+});
+
+/** Radii. */
+interface Corner {
+  x: number;
+  y: number;
+}
+type Point = [number, number];
+
+interface Side {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const round = (value: number) => Math.round(value * 1e4) / 1e4;
+
+/** A box with corners [tl, tr, br, bl], clockwise from the end of the first. */
+function box({ x, y, w, h }: Side, corners: Corner[]): string {
+  // Where each corner is, and which way is into the box.
+  const places = [[x, y, 1, 1], [x + w, y, -1, 1], [x + w, y + h, -1, -1], [x, y + h, 1, -1]];
+  const points = (i: number) => {
+    const [cx, cy, ux, uy] = places[i];
+    const at = ([u, v]: Point) => `${round(cx + ux * u)} ${round(cy + uy * v)}`;
+    const corner = corners[i];
+    const ends: Point[] = [[corner.x, 0], [0, corner.y]];
+    const own = corner.x > 0 && corner.y > 0 ? ends.map(at) : [at([0, 0])];
+    // The path comes to the first and the third along y.
+    return i % 2 ? own : own.reverse();
+  };
+  const turn = (i: number) => {
+    const [first, last] = points(i);
+    if (!last) return `L${first}`;
+    return `L${first}A${round(corners[i].x)} ${round(corners[i].y)} 0 0 1 ${last}`;
+  };
+  return `M${points(0).at(-1)}${[1, 2, 3, 0].map(turn).join("")}Z`;
+}
+
+/** The path of the box of `node`, in px of that, or `more` around it, as a shadow with that spread. */
+export function outline(node: Omit<Ring, "stroke">, more = 0): string {
+  const { width, height } = node.bounds;
+  const around = clampedCorners(node.bounds, node.radius).map((r): Corner => {
+    const own = more ? spreadRadius(r, more) : r;
+    return { x: own, y: own };
+  });
+  const [w, h] = [width + 2 * more, height + 2 * more];
+  return w > 0 && h > 0 ? box({ x: -more, y: -more, w, h }, around) : "";
+}
+
+/** The path of `ring`, in px of the box of its node. `paint` is what it is painted with, which one of
+ * `servers` is otherwise. */
+export function ringMarkup(
+  ring: Ring,
+  servers: FillServer[],
+  paint = serverUrl(strokePaint(ring.stroke) as FillServer["paint"], servers) ?? "none",
+): Markup {
+  const { stroke, radius, bounds } = ring;
+  const own: Bounds = { ...bounds, x: 0, y: 0 };
+  const { o, oR, i, iR } = strokeEdges(own, corners(radius), stroke.width, stroke.align);
+  const hollow = i.w > 0 && i.h > 0;
+  if (!stroke.dash || !hollow) {
+    const d = box(o, oR) + (hollow ? box(i, iR) : "");
+    return { tag: "path", attributes: { d, fill: paint, "fill-rule": "evenodd" } };
+  }
+  // Dashes run along the middle, clockwise from the end of the first corner, as Vello has them.
+  const w = stroke.width[0];
+  const middle = { x: o.x + w / 2, y: o.y + w / 2, w: o.w - w, h: o.h - w };
+  const inner = (r: Corner): Corner =>
+    r.x < w || r.y < w ? { x: 0, y: 0 } : { x: r.x - w / 2, y: r.y - w / 2 };
+  return {
+    tag: "path",
+    attributes: {
+      d: box(middle, oR.map(inner)),
+      fill: "none",
+      stroke: paint,
+      "stroke-width": w,
+      "stroke-dasharray": stroke.dash.join(" "),
+    },
+  };
+}

@@ -1,6 +1,7 @@
-//! OpenType features, axes of a variable font, and every look of an underline (Task 65). Lines
+//! OpenType features, axes of a variable font, and every look of an underline (Task 65, P6). Lines
 //! come from the measurer that layouts use, so what is drawn is held against what was measured.
 use crate::support::{both, cpu, node, patched, Drawn, Pixels, PARITY};
+use crate::text::near;
 use fagent_paint_vello::vello_common::kurbo::Rect;
 use fagent_text::{Font, FontSet, MeasureRequest, TextLine};
 use serde_json::{json, Value};
@@ -165,6 +166,7 @@ fn tabular_digits_line_up() {
 /// Texts that differ in this alone, in one picture and drawn again, do not take each other's glyphs.
 #[test]
 fn a_text_with_features_has_a_shape_of_its_own() {
+    let ring = json!({"paint":"#ff0000","width":2,"align":"outside"});
     let looks = [
         json!({}),
         json!({"fontFeatures":{"smcp":1}}),
@@ -172,17 +174,21 @@ fn a_text_with_features_has_a_shape_of_its_own() {
         json!({"fontId":"graded","fontVariations":{"wdth":62.5}}),
         json!({"fontId":"graded","fontVariations":{"wdth":62.5},"fontFeatures":{"smcp":1}}),
         json!({}),
+        // Lines along the outlines are kept as well.
+        json!({"fontId":"graded","textStroke":ring}),
+        json!({"fontId":"graded","textStroke":ring,"fontVariations":{"wdth":62.5}}),
+        json!({"fontId":"graded","textStroke":ring,"fontVariations":{"GRAD":900}}),
     ];
     let at = |i: usize| [10.0, 50.0 * i as f64];
     let of = |i: usize| text(&i.to_string(), at(i), "office", looks[i].clone());
     let all = both(
         "type-apart",
-        &drawn((0..6).map(of).collect(), 1.0),
-        (200, 300),
+        &drawn((0..9).map(of).collect(), 1.0),
+        (200, 450),
         PARITY,
     );
-    for i in 0..6 {
-        let alone = cpu(&drawn(vec![of(i)], 1.0), (200, 300));
+    for i in 0..9 {
+        let alone = cpu(&drawn(vec![of(i)], 1.0), (200, 450));
         for (x, y) in (0..200).flat_map(|x| (0..50).map(move |y| (x, 50 * i as u32 + y))) {
             assert_eq!(all.at(x, y), alone.at(x, y), "{i} at {x}, {y}");
         }
@@ -323,6 +329,48 @@ fn a_color_of_its_own_shows_the_order() {
     assert!(count(&shown, RED) > 200 && count(&shown, BLACK) == 0);
 }
 
+/// Paints, outlines and shadows of a text take its line along.
+#[test]
+fn a_dressed_text_dresses_its_line() {
+    let sweep = json!({"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let look = |color: Value| {
+        let mut look = under(json!({"style":"wavy","thickness":5}));
+        look["fill"] = sweep.clone();
+        look["decoration"]["color"] = color;
+        look["textShadow"] = json!([{"x":0,"y":30,"color":"#00aa00"}]);
+        look
+    };
+    let painted = both(
+        "type-dressed",
+        &line("Hamburn", look(Value::Null)),
+        SIZE,
+        PARITY,
+    );
+    let ends = [22..40, 170..190].map(|xs: std::ops::Range<u32>| {
+        let mut colors = xs.flat_map(|x| (TOP..TOP + 12).map(move |y| (x, y)));
+        colors.find_map(|(x, y)| {
+            let p = painted.at(x, y);
+            (p[1] < 8).then_some(p)
+        })
+    });
+    let [Some(left), Some(right)] = ends else {
+        panic!("{ends:?}");
+    };
+    assert!(left[0] > 200 && right[2] > 200, "{left:?} {right:?}");
+    let own = both(
+        "type-dressed-own",
+        &line("Hamburn", look(json!("#ffcc00"))),
+        SIZE,
+        PARITY,
+    );
+    assert!(count(&own, [255, 204, 0, 255]) > 200);
+    for shown in [&painted, &own] {
+        // Its shadow is a wave too, 30 px below.
+        let green = (20..200).filter(|x| shown.at(*x, TOP + 30 + 9) == [0, 170, 0, 255]);
+        assert!((30..150).contains(&green.count()));
+    }
+}
+
 /// All of it on a board of clipping cards, with fewer layers as well, in part, and at two scales.
 #[test]
 fn a_board_and_an_export_look_alike() {
@@ -408,6 +456,43 @@ fn culling_counts_a_line_that_is_far_away() {
             assert_eq!(count(&shown, RED) > 100, shows, "{offset} {style}");
             all.options.viewport = Some(Rect::new(0.0, 0.0, 300.0, 120.0));
             assert_eq!(cpu(&all, SIZE).rgba, shown.rgba, "{offset} {style}");
+        }
+    }
+}
+
+/// Of a text of many lines only those have marks that are seen, or whose shadows are.
+#[test]
+fn a_part_of_a_long_text_has_all_marks_that_are_seen_in_it() {
+    let dress = json!({
+        "fill":{"type":"linear","angle":90,"stops":[[0,"#ff0000"],[1,"#0000ff"]]},
+        "textStroke":{"paint":"#00aaff","width":1,"align":"outside"},
+        "textShadow":[{"x":0,"y":110,"color":"#00aa00"},{"x":40,"y":-90,"blur":12,"color":"#aa00aa"}],
+    });
+    for (color, turn) in [
+        (Value::Null, 0),
+        (json!("#ffcc00"), 0),
+        (json!("#ffcc00"), 25),
+    ] {
+        let mut look = under(json!({"style":"wavy","thickness":5,"color":color}));
+        let dress = dress.as_object().unwrap().clone();
+        look.as_object_mut().unwrap().extend(dress);
+        if turn != 0 {
+            look["rotate"] = json!(turn);
+        }
+        let words = "one\ntwo\nthree\nfour\nfive\nsix";
+        let mut all = drawn(vec![text("t", [110.0, 20.0], words, look)], 1.0);
+        assert_eq!(all.scene.nodes[1].lines.len(), 6);
+        let size = (300, 400);
+        let whole = cpu(&all, size);
+        for part in 0..10 {
+            let rows = 40 * part..40 * (part + 1);
+            let view = Rect::new(0.0, rows.start.into(), 300.0, rows.end.into());
+            all.options.viewport = Some(view);
+            let seen = cpu(&all, size);
+            for (x, y) in rows.flat_map(|y| (0..300).map(move |x| (x, y))) {
+                let (a, b) = (seen.at(x, y), whole.at(x, y));
+                assert!(near(a, b, 3), "{turn} {part}: {x}, {y}: {a:?} {b:?}");
+            }
         }
     }
 }

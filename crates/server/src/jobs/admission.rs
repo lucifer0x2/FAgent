@@ -184,6 +184,7 @@ impl Table {
             overflow,
             typed: Value::Null,
             warnings: None,
+            pictures: Default::default(),
         });
         Ok(value)
     }

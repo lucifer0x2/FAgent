@@ -43,6 +43,9 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// How far beyond the view patches reach, at most.
+    pub const AHEAD: i32 = STRIDE + CELL;
+
     /// A sheet that holds a view of `view` pixels and what a pan adds to it, with the view
     /// drawn: all of [`Sheet::first`].
     pub fn new(view: (u32, u32)) -> Self {
@@ -90,6 +93,35 @@ impl Sheet {
         }
         self.drawn = next;
         Some(new.into_iter().flat_map(|patch| self.cut(patch)).collect())
+    }
+
+    /// The parts of `changed` that the sheet holds, to be drawn once more: on whole cells, and not
+    /// across its edges. `None` when that is so much that a new sheet is the better choice.
+    pub fn again(&self, changed: impl Iterator<Item = Patch>) -> Option<Vec<Patch>> {
+        /// Each one is a draw of its own.
+        const MOST: usize = 8;
+        let cells = |(from, to): (i32, i32)| (from.div_euclid(CELL) * CELL, up(to, CELL));
+        let mut again = Vec::new();
+        for patch in changed {
+            let patch = Patch {
+                x: cells(patch.x),
+                y: cells(patch.y),
+            };
+            let held = patch.and(self.drawn);
+            if !held.is_empty() {
+                again.push(held);
+            }
+        }
+        let area = again.iter().map(|patch| patch.area()).sum::<i64>();
+        if again.len() > MOST || area > self.drawn.area() / 2 {
+            return None;
+        }
+        Some(
+            again
+                .into_iter()
+                .flat_map(|patch| self.cut(patch))
+                .collect(),
+        )
     }
 
     /// Where a point of the board is on the sheet.

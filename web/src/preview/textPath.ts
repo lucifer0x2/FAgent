@@ -1,6 +1,6 @@
 /** The path that a text runs along, as SVG has it: `<textPath>` turns each glyph like the renderer. Pure. */
 import type { SceneNode } from "../../../renderer/types.ts";
-import type { Markup } from "./vectorContent.ts";
+import type { Markup } from "./vectorServer.ts";
 
 /** The `<path>` of a text in px of its box, and what its `<textPath>` says; nothing without one. */
 export function textPathMarkup({ textPath, bounds }: SceneNode, id: string) {

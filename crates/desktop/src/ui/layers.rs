@@ -210,13 +210,11 @@ fn row(ui: &mut egui::Ui, card: Rect, rect: Rect, index: usize, tab: &Tab) -> Op
     }
     let left = left + CHEVRON + GAP;
     let center = pos2(left + GLYPH / 2.0, rect.center().y);
-    widgets::icon(
-        &painter,
-        center,
-        Icon::of_kind(node.kind()),
-        GLYPH,
-        shade(glyph),
-    );
+    let kind = match layer.mask {
+        true => Icon::Mask,
+        false => Icon::of_kind(node.kind()),
+    };
+    widgets::icon(&painter, center, kind, GLYPH, shade(glyph));
     let style = match selected {
         true => bold(theme::TEXT, shade(ink)),
         false => regular(theme::TEXT, shade(ink)),
@@ -249,7 +247,11 @@ fn describe(
     row: &Response,
     disclosure: Option<&Response>,
 ) {
-    row.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, selected, name));
+    let spoken = match layer.mask {
+        true => format!("{name}, mask"),
+        false => name.to_owned(),
+    };
+    row.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, selected, &spoken));
     ui.ctx().accesskit_node_builder(row.id, |node| {
         node.set_level(layer.depth + 1);
         if layer.expandable {

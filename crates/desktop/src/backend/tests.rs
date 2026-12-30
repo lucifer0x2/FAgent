@@ -175,6 +175,39 @@ async fn a_font_that_was_not_there_for_a_moment_is_asked_for_again() {
     }
 }
 
+/// The board and covers get the pixels that an export has, to the bit.
+#[test]
+fn an_adjusted_image_has_its_sliders_in_its_pixels() {
+    let png = {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, 2, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        let pixels = [200, 60, 30, 255, 20, 90, 220, 128];
+        writer.write_image_data(&pixels).unwrap();
+        drop(writer);
+        out
+    };
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&png);
+    let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let of = |id: &str| {
+        let (kind, id, hash) = (ResourceKind::Image, id.to_owned(), hash.clone());
+        let image = Resource { kind, id, hash };
+        assert_eq!(image.source(), "photo");
+        fetch::decode(&png, &image, "image/png").unwrap().rgba
+    };
+    let plain = of("photo");
+    assert_eq!(plain[..4], [200, 60, 30, 255]);
+    let key = "photo?0.25,0,-1,0,0,0,0";
+    let mut expected = plain.clone();
+    fagent_paint_vello::adjust(key, &mut expected);
+    assert_eq!(of(key), expected);
+    assert!(
+        expected[0] == expected[1] && expected[0] > 60,
+        "{expected:?}"
+    );
+}
+
 /// A page asks for all its images at once, and few are fetched at a time.
 #[tokio::test]
 async fn the_images_of_a_closed_tab_hold_up_no_other_one() {

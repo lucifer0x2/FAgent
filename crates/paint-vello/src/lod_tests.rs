@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
-use vello_common::peniko::{Fill, ImageAlphaType};
+use vello_common::peniko::{BlendMode, Fill, ImageAlphaType};
 use vello_cpu::{Pixmap, RenderContext};
 
 /// One recorded painter call: a fill (path or rect) with its solid color, or a layer.
@@ -58,7 +58,13 @@ impl crate::Painter for Recorder {
     fn push_opacity_layer(&mut self, _: f32) {
         self.ops.push(Op::Push);
     }
+    fn push_blend_layer(&mut self, _: BlendMode, _: f32) {
+        self.ops.push(Op::Push);
+    }
     fn push_filter_layer(&mut self, _: Filter) {
+        self.ops.push(Op::Push);
+    }
+    fn push_faint_filter_layer(&mut self, _: Filter, _: f32) {
         self.ops.push(Op::Push);
     }
     fn pop_layer(&mut self) {
@@ -190,6 +196,16 @@ fn coverage_colors_average_paint_by_area_in_paint_order() {
     );
     let gray = crate::lod::IMAGE_STAND_IN.to_rgba8().to_u8_array();
     assert_eq!(coverage(&s, 2), gray);
+    // A box with a paint of another kind has one too, and is not empty.
+    let conic = json!({"type": "conic", "stops": [[0, "#000"], [1, "#fff"]]});
+    let photo = json!({"type": "image", "assetId": "x", "fit": "tile"});
+    for (paint, expected) in [(conic, [128, 128, 128, 255]), (photo, gray)] {
+        let look = json!({"fill": "transparent", "extraFills": [paint]});
+        let s = scene(vec![node("a", None, "frame", box_, look)], 100.0, 100.0);
+        assert!(near(coverage(&s, 0), expected), "{:?}", coverage(&s, 0));
+        let own = crate::lod::own_fill(&Prepared::new(&s), 0, &s.nodes[0]);
+        assert!(near(own.to_rgba8().to_u8_array(), expected), "{own:?}");
+    }
     // Text: one bar of 100 × 0.55 · 16 px at 40% over a 100 × 20 box.
     let lines = json!([{"text": "Hi", "x": 0, "y": 16, "width": 100}]);
     let s = scene(
@@ -811,4 +827,54 @@ fn a_marker_under_the_box_is_in_the_stand_in() {
     ] {
         assert_eq!(of(usual).lod.rect(0), [10.0, 20.0, 230.0, 60.0]);
     }
+}
+
+/// The line around hollow letters is not around their underline, which is as little there as their fill.
+#[test]
+fn the_bar_of_a_dressed_underline_has_the_paint_of_the_fill() {
+    let hollow = json!("#ffffff00");
+    let sweep = json!({"type":"linear","stops":[[0,"#ff0000"],[1,"#0000ff"]]});
+    let mut resources = crate::direct_random_tests::resources();
+    let mut bars = |fill: &Value, color: Value| {
+        let look = json!({"fontId":"noto","fontSize":16,"fill":fill,
+            "textStroke":{"paint":"#00aa00","width":2,"align":"center"},
+            "decoration":{"line":"underline","offset":2,"thickness":8,"color":color},
+            "lines":[{"text":"a","x":0,"y":16,"width":100}]});
+        let text = node("t", None, "text", [0.0, 0.0, 100.0, 30.0], look);
+        let s = scene(vec![text], 100.0, 30.0);
+        let mut recorder = Recorder::default();
+        let options = EncodeOptions {
+            greek_below_px: 100.0,
+            ..EncodeOptions::default()
+        };
+        let prepared = Prepared::new(&s);
+        encode_prepared(
+            &mut recorder,
+            &s,
+            &prepared,
+            &mut resources,
+            Affine::IDENTITY,
+            options,
+        );
+        let colors = recorder.ops.iter().map(|op| match op {
+            Op::Rect(color, _) => *color,
+            op => panic!("{op:?}"),
+        });
+        (colors.collect::<Vec<_>>(), coverage(&s, 0))
+    };
+    let (own, all) = bars(&hollow, Value::Null);
+    assert!(matches!(own[..], [[0, 170, 0, 255]]), "{own:?}");
+    assert!(all[1] == 170 && all[0] == 0 && all[2] == 0, "{all:?}");
+    let (own, all) = bars(&hollow, json!("#ffd400"));
+    assert!(
+        matches!(own[..], [[255, 212, 0, 255], [0, 170, 0, 255]]),
+        "{own:?}"
+    );
+    assert!(all[0] > 80, "{all:?}");
+    let (own, _) = bars(&sweep, Value::Null);
+    // The line is so wide that nothing is seen of the fill in the letters.
+    let [[0, 170, 0, 255], [r, g, b, 255]] = own[..] else {
+        panic!("{own:?}");
+    };
+    assert!(r > 100 && g < 20 && b > 100, "{own:?}");
 }

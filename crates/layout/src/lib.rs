@@ -1,4 +1,6 @@
 //! Taffy layout with batched cached or synchronous text measurement.
+#[cfg(test)]
+mod adjust_tests;
 mod engine;
 #[cfg(test)]
 mod free_fill_tests;

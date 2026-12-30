@@ -11,9 +11,10 @@ use std::collections::{BTreeSet, HashMap};
 mod tests;
 
 /// The keys [`Lookup::referencing`] finds a node under: every key of
-/// [`references_of`] (`token:`, `style:`, `font:`, `asset:`, `component:`, `link:`)
+/// [`references_of`] (`token:`, `style:`, `font:`, `asset:`, `component:`, `link:`, `node:`)
 /// plus `theme:<name>` for the node's own string `props.theme` and `flow:<name>` for its
-/// string `props.flowStart`.
+/// string `props.flowStart`, `paint:pattern` for a node or a style with a pattern, and `repeat` for a node
+/// that repeats something.
 pub fn reference_keys(props: &Value) -> BTreeSet<String> {
     let mut keys = references_of(props);
     if let Some(theme) = props.get("theme").and_then(Value::as_str) {
@@ -21,6 +22,12 @@ pub fn reference_keys(props: &Value) -> BTreeSet<String> {
     }
     if let Some(flow) = crate::links::flow_start(props) {
         keys.insert(format!("flow:{flow}"));
+    }
+    if crate::patterns::has_pattern(props) {
+        keys.insert(super::patterns::KEY.into());
+    }
+    if super::copies::has_repeat(props) {
+        keys.insert(super::copies::KEY.into());
     }
     keys
 }

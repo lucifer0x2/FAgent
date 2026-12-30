@@ -1,6 +1,6 @@
 //! Paint interaction overrides after layout/measurement, including inside stroke changes.
 //! A variant never changes bounds, line wrapping, or descendant positions.
-use fagent_layout::{VectorStroke, VectorStrokePatch};
+use fagent_layout::{Fill, Fills, Shadow, VectorStroke, VectorStrokePatch, MAX_TEXT_SHADOWS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -38,16 +38,48 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
         // The box of a vector stays empty: its paint is in a field of its own.
         if let Some(vector) = node.get_mut("vector") {
             vector_paint(vector, overrides);
+            if let Some(shadow) = overrides.get("shadow") {
+                match shadow_layers(shadow, true) {
+                    Some(layers) => {
+                        set(
+                            vector,
+                            "shadow",
+                            (!layers.is_empty()).then(|| json!(layers)),
+                        );
+                    }
+                    None => invalid_shadow = true,
+                }
+            }
         }
         let painted = node.get("vector").is_some();
         let boxed = |key: &str| matches!(key, "fill" | "stroke" | "shadow" | "radius");
+        let text = node["kind"] == "text";
         for (key, value) in overrides.iter().filter(|(key, _)| !(painted && boxed(key))) {
-            if key == "stroke" {
+            if key == "fill" {
+                // A state fill (one or a list) replaces every resting one, as a state stroke does.
+                let Ok(fills) = Fills::deserialize(value) else {
+                    continue;
+                };
+                let (fill, extra) = match fills.text().filter(|_| text) {
+                    Some(own) => (own.clone(), Vec::new()),
+                    None => fills.scene(),
+                };
+                node[key] = json!(fill);
+                set(node, "extraFills", listed(&extra));
+            } else if key == "blendMode" {
+                // As in a layout: there is nothing behind the root.
+                let shows = value != "normal" && !node["parentId"].is_null();
+                set(node, key, shows.then(|| value.clone()));
+            } else if key == "stroke" {
                 // A state stroke (object or list) replaces every resting stroke, through the
                 // layout's scene rules. Validation rejects a value that does not read.
                 let Ok(stroke) = fagent_layout::StrokeProp::deserialize(value) else {
                     continue;
                 };
+                if text {
+                    set(node, "textStroke", stroke.text_scene().map(|s| json!(s)));
+                    continue;
+                }
                 let (first, extra) = stroke.scene();
                 let fields = node.as_object_mut().unwrap();
                 fields.remove("extraStrokes");
@@ -64,18 +96,27 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
                 }
             } else if key == "shadow" {
                 // A state list replaces the resting list; `[]` clears it, like the scene omits it.
-                match shadow_layers(value) {
-                    Some(layers) if layers.is_empty() => {
-                        node.as_object_mut().unwrap().remove(key);
+                match shadow_layers(value, text) {
+                    Some(layers) => {
+                        let field = if text { "textShadow" } else { "shadow" };
+                        set(node, field, (!layers.is_empty()).then(|| json!(layers)));
                     }
-                    Some(layers) => node[key] = json!(layers),
                     // Validation should have caught it; never let a bad list erase the resting one.
                     None => invalid_shadow = true,
                 }
+            } else if key == "effects" {
+                // As a shadow's. Validation rejects a value that does not read.
+                let effects = Vec::<fagent_layout::Effect>::deserialize(value);
+                let shown = effects.map(|effects| fagent_layout::shown_effects(&effects));
+                match shown {
+                    Ok(shown) if shown.is_empty() => {
+                        node.as_object_mut().unwrap().remove(key);
+                    }
+                    Ok(shown) => node[key] = json!(shown),
+                    Err(_) => {}
+                }
             } else if key == "radius" && value.is_array() {
                 node[key] = json!(sides(value));
-            } else if key == "fill" && value.is_object() {
-                node[key] = gradient(value);
             } else {
                 node[key] = value.clone();
             }
@@ -95,13 +136,12 @@ pub(super) fn apply(scene: &mut Value, input: &Value) {
 
 /// A state's `fill` replaces the one that parts without their own take. Its `stroke` changes the
 /// resting one key by key, so that a color alone does not thin the icon; without a resting stroke
-/// it is one of its own if it has a color.
+/// it is one of its own if it has a color, which may be a paint.
 fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) {
-    if let Some(fill) = overrides.get("fill") {
-        vector["fill"] = match fill.is_object() {
-            true => gradient(fill),
-            false => fill.clone(),
-        };
+    if let Some(Ok(fills)) = overrides.get("fill").map(Fills::deserialize) {
+        let (fill, extra) = fills.vector();
+        vector["fill"] = json!(fill);
+        set(vector, "extraFills", listed(&extra));
     }
     // A list would be read by position.
     let patch = overrides.get("stroke").filter(|stroke| stroke.is_object());
@@ -114,28 +154,33 @@ fn vector_paint(vector: &mut Value, overrides: &serde_json::Map<String, Value>) 
     }
 }
 
-/// A gradient with the paint defaults of the layout.
-fn gradient(value: &Value) -> Value {
-    let mut paint = value.clone();
-    let props = paint.as_object_mut().unwrap();
-    if value["type"] == "linear" {
-        props.entry("angle").or_insert(json!(180));
-    }
-    if value["type"] == "radial" {
-        props.entry("center").or_insert(json!([0.5, 0.5]));
-        props.entry("radius").or_insert(Value::Null);
-    }
-    paint
+/// What a scene has of a list of fills over the bottom one.
+fn listed(extra: &[Fill]) -> Option<Value> {
+    (!extra.is_empty()).then(|| json!(extra))
 }
 
 /// Reported once per scene when a state shadow cannot be painted; the resting shadow stays.
 const STATE_SHADOW_INVALID: &str = "STATE_SHADOW_INVALID";
 
 /// Normalized state layers (defaults filled in), or `None` when any layer is malformed or out
-/// of the scene limits, or the list is longer than the 8 layers a box accepts.
-fn shadow_layers(value: &Value) -> Option<Vec<fagent_layout::Shadow>> {
-    let layers = Vec::<fagent_layout::Shadow>::deserialize(value).ok()?;
-    (layers.len() <= 8 && layers.iter().all(fagent_layout::Shadow::valid)).then_some(layers)
+/// of the scene limits, or the list is longer than what a box accepts, or what has an `outline` of its
+/// own: a text or a vector.
+fn shadow_layers(value: &Value, outline: bool) -> Option<Vec<Shadow>> {
+    let layers = Vec::<Shadow>::deserialize(value).ok()?;
+    let valid = match outline {
+        true => layers.len() <= MAX_TEXT_SHADOWS && layers.iter().all(Shadow::valid_on_outline),
+        false => layers.len() <= 8 && layers.iter().all(Shadow::valid),
+    };
+    valid.then_some(layers)
+}
+
+/// Puts `value` into `field` of a scene node, or of its `vector`, which has none without a value.
+fn set(node: &mut Value, field: &str, value: Option<Value>) {
+    let fields = node.as_object_mut().unwrap();
+    match value {
+        Some(value) => fields.insert(field.into(), value),
+        None => fields.remove(field),
+    };
 }
 
 fn sides(value: &Value) -> Vec<Value> {

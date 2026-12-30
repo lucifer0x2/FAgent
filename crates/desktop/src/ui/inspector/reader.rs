@@ -71,12 +71,21 @@ impl<'a> Reader<'a> {
             self.row(key, label, |v| values.size(v));
         }
         self.row("opacity", "Opacity", |v| values.percent(v));
+        self.row("blendMode", "Blend mode", named);
+        let mask = self.take("mask", |v| values.paint(v));
+        self.rows.extend(mask.map(|paint| Row::Paint {
+            label: "Mask".into(),
+            paint,
+        }));
+        self.row("isMask", "Masks siblings", masks);
+        self.row("rotate", "Rotation", |v| values.number(v, "°"));
+        self.row("flip", "Flip", flips);
+        let repeat = self.take("repeat", |v| repeats(values, v));
+        self.rows.extend(repeat.into_iter().flatten());
         self.row("visible", "Visible", on_off);
         self.arrangement();
-        if let Some(paint) = self.take("fill", |v| values.paint(v)) {
-            let label = "Fill".into();
-            self.rows.push(Row::Paint { label, paint });
-        }
+        let rows = self.take("fill", |v| fills(values, v));
+        self.rows.extend(rows.into_iter().flatten());
         // A vector's runs along its path, in other units.
         if kind != "vector" {
             let rows = self.take("stroke", |v| each(v, "Stroke", |v, l| stroke(values, v, l)));
@@ -84,6 +93,9 @@ impl<'a> Reader<'a> {
         }
         if let Some(rows) = self.take("shadow", |v| each(v, "Shadow", |v, l| shadow(values, v, l)))
         {
+            self.rows.extend(rows);
+        }
+        if let Some(rows) = self.take("effects", |v| each(v, "", |v, _| effect(values, v))) {
             self.rows.extend(rows);
         }
         self.section("Layout")
@@ -114,7 +126,6 @@ impl<'a> Reader<'a> {
             self.props.insert(format!("layout.{key}"), value);
         }
         self.props.remove("layout");
-        let named = |v: &Value| Some(words(v.as_str()?).into());
         // `free` places children by their own position, as no layout does: not a direction.
         self.row("layout.mode", "Direction", |v| {
             named(v).filter(|_| v != "free")
@@ -146,6 +157,8 @@ impl<'a> Reader<'a> {
                 ..sides
             })
         });
+        let adjust = self.take("adjust", |v| adjustments(values, v));
+        self.rows.extend(adjust.into_iter().flatten());
         self.section("Image")
     }
 
@@ -169,7 +182,6 @@ impl<'a> Reader<'a> {
         self.row("styleId", "Style", |v| {
             Some(registry.style(v.as_str()?)?.name.as_str().into())
         });
-        let named = |v: &Value| Some(words(v.as_str()?).into());
         let font = self.take("fontId", |v| registry.font(v.as_str()?));
         match font {
             Some(font) => self.rows.push(Row::value("Font", font.family.as_str())),
@@ -207,6 +219,16 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// A row for each slider that is moved.
+fn adjustments(values: Values<'_>, adjust: &Value) -> Option<Vec<Row>> {
+    let moved = values.adjustments(adjust)?.into_iter();
+    Some(
+        moved
+            .map(|(label, value)| Row::value(&label, value))
+            .collect(),
+    )
+}
+
 /// The rows of one entry, or of each entry of a list with its number. `None` when an entry
 /// cannot be shown: the property then stays among the others.
 fn each(
@@ -231,6 +253,40 @@ pub fn numbered(label: &str, index: usize, count: usize) -> String {
         1 => label.to_owned(),
         _ => format!("{label} {}", index + 1),
     }
+}
+
+/// A fill, or each of a list, bottom first, with its number and its blend mode.
+fn fills(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let list = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), |list| list);
+    if list.is_empty() {
+        let (label, paint) = ("Fill".into(), Paint::none());
+        return Some(vec![Row::Paint { label, paint }]);
+    }
+    let mut rows = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let label = numbered("Fill", index, list.len());
+        let paint = values.paint(value)?;
+        rows.push(Row::Paint { label, paint });
+        if let Some(entry) = value.as_object() {
+            rows.extend(mode(entry)?);
+        }
+    }
+    Some(rows)
+}
+
+/// The row for the blend mode of a paint or a shadow that has one.
+fn mode(of: &Map<String, Value>) -> Option<Option<Row>> {
+    let mode = of.get("blendMode").map(named);
+    match mode {
+        None => Some(None),
+        Some(mode) => Some(Some(Row::value("Blend mode", mode?))),
+    }
+}
+
+fn named(value: &Value) -> Option<Shown> {
+    Some(words(value.as_str()?).into())
 }
 
 fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
@@ -268,7 +324,8 @@ fn stroke(values: Values<'_>, stroke: &Map<String, Value>, label: String) -> Opt
 }
 
 fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Option<Vec<Row>> {
-    only(layer, &["color", "x", "y", "blur", "spread", "inset"])?;
+    let known = ["color", "x", "y", "blur", "spread", "inset"];
+    only(layer, &[&known[..], &["blendMode", "showBehind"]].concat())?;
     let paint = values.paint(layer.get("color")?)?;
     let mut rows = vec![Row::Paint { label, paint }];
     let side = |key: &str| match layer.get(key) {
@@ -284,8 +341,119 @@ fn shadow(values: Values<'_>, layer: &Map<String, Value>, label: String) -> Opti
             rows.push(Row::value(label, values.number(value, " px")?));
         }
     }
-    if let Some(inset) = layer.get("inset") {
-        rows.push(Row::value("Inset", on_off(inset)?));
+    for (key, label) in [("inset", "Inset"), ("showBehind", "Show behind")] {
+        if let Some(value) = layer.get(key) {
+            rows.push(Row::value(label, on_off(value)?));
+        }
+    }
+    rows.extend(mode(layer)?);
+    Some(rows)
+}
+
+fn effect(values: Values<'_>, effect: &Map<String, Value>) -> Option<Vec<Row>> {
+    let label = match effect.get("type")?.as_str()? {
+        "blur" => "Layer blur",
+        "backdrop-blur" => "Background blur",
+        "glass" => return glass(values, effect),
+        kind => return super::made::effect(values, kind, effect),
+    };
+    only(effect, &["type", "radius", "angle"])?;
+    let radius = effect.get("radius")?;
+    let Some(ends) = radius.as_array() else {
+        return Some(vec![Row::value(label, values.number(radius, " px")?)]);
+    };
+    let ends: Option<Vec<Shown>> = ends.iter().map(|end| values.number(end, "")).collect();
+    let angle = effect.get("angle").unwrap_or(&Value::Null);
+    let angle = match angle {
+        Value::Null => "180°".into(),
+        angle => values.number(angle, "°")?,
+    };
+    let radius = Row::value(label, Shown::list(&ends?, " px"));
+    Some(vec![radius, Row::value("Angle", angle)])
+}
+
+/// What is written of a glass, its frost first.
+fn glass(values: Values<'_>, own: &Map<String, Value>) -> Option<Vec<Row>> {
+    let shares = [
+        ("refraction", "Refraction"),
+        ("dispersion", "Dispersion"),
+        ("splay", "Splay"),
+        ("lightIntensity", "Light"),
+    ];
+    let known = ["type", "radius", "depth", "lightAngle"];
+    only(own, &[&known[..], &shares.map(|(key, _)| key)].concat())?;
+    let frost = match own.get("radius") {
+        Some(radius) => values.number(radius, " px")?,
+        None => "On".into(),
+    };
+    let mut rows = vec![Row::value("Glass", frost)];
+    if let Some(depth) = own.get("depth") {
+        rows.push(Row::value("Depth", values.number(depth, " px")?));
+    }
+    for (key, label) in shares {
+        if let Some(value) = own.get(key) {
+            rows.push(Row::value(label, values.percent(value)?));
+        }
+    }
+    if let Some(angle) = own.get("lightAngle") {
+        rows.push(Row::value("Light from", values.number(angle, "°")?));
+    }
+    Some(rows)
+}
+
+/// What of a layer masks the siblings after it.
+fn masks(value: &Value) -> Option<Shown> {
+    Some(match value.as_str() {
+        None => match value.as_bool()? {
+            true => "By alpha".into(),
+            false => "Off".into(),
+        },
+        Some("alpha") => "By alpha".into(),
+        Some("luminance") => "By luminance".into(),
+        Some(_) => return None,
+    })
+}
+
+/// Which sides of a layer change places.
+fn flips(value: &Value) -> Option<Shown> {
+    Some(match value.as_str()? {
+        "x" => "Horizontal".into(),
+        "y" => "Vertical".into(),
+        "xy" => "Both ways".into(),
+        "none" => "None".into(),
+        _ => return None,
+    })
+}
+
+/// How often a layer is painted, and the way from one to the next.
+fn repeats(values: Values<'_>, value: &Value) -> Option<Vec<Row>> {
+    let count = |shown: Shown| Row::value("Repeat", shown);
+    if value == "none" {
+        return Some(vec![count("None".into())]);
+    }
+    let repeat = value.as_object()?;
+    let kind = repeat.get("type")?.as_str()?;
+    only(repeat, &["type", "count", "offset", "center", "angle"])?;
+    // `3.0` is 3 here, as in a scene.
+    let times = repeat.get("count")?.as_f64()?;
+    let mut rows = vec![count(format!("{times} times, {kind}").into())];
+    if let Some(offset) = repeat.get("offset") {
+        let [x, y] = offset.as_array()?.as_slice() else {
+            return None;
+        };
+        let offset = [values.number(x, "")?, values.number(y, "")?];
+        rows.push(Row::value("Step", Shown::list(&offset, " px")));
+    }
+    if let Some(center) = repeat.get("center") {
+        let center: Option<Vec<_>> = center
+            .as_array()?
+            .iter()
+            .map(|v| values.percent(v))
+            .collect();
+        rows.push(Row::value("Around", Shown::list(&center?, "")));
+    }
+    if let Some(angle) = repeat.get("angle") {
+        rows.push(Row::value("Step", values.number(angle, "°")?));
     }
     Some(rows)
 }

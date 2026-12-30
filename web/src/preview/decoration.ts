@@ -6,7 +6,7 @@
  */
 import type { SceneNode, TextLine } from "../../../renderer/types.ts";
 import type { Declarations } from "./paintStyle.ts";
-import type { Markup } from "./vectorContent.ts";
+import type { Markup } from "./vectorServer.ts";
 
 type Span = [number, number];
 

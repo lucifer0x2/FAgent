@@ -268,12 +268,85 @@ fn what_changes_nothing_is_told_last_and_of_the_texts_in_the_picture() {
         .all(|code| code == "TEXT_CONTENT_OUTSIDE_BOX"));
 }
 
+/// A text may lack several properties, too.
+#[test]
+fn each_missing_property_of_a_text_is_told() {
+    let text = json!({"id":"a","parentId":"frame","kind":"text","opacity":1,
+        "extraFills":[{"type":"conic"}],"textShadow":[{}],"fontFeatures":{"tnum":1},"textPath":{"path":"M0 0h9"}});
+    let mut scene = scene(vec![frame("frame", None), text], vec![]);
+    fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
+    let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
+    let (frame, alone) = (of("frame"), of("a"));
+    let shown = report(vec![("frame", Some(&frame)), ("a", Some(&alone))]);
+    assert_eq!(shown["total"], 4, "{shown}");
+    let items = shown["items"].as_array().unwrap().iter();
+    let properties: Vec<_> = items.map(|item| &item["property"]).collect();
+    let all = ["fill", "shadow", "fontFeatures", "textPath"];
+    assert_eq!(properties, all, "{shown}");
+}
+
+/// Backdrops beyond the limit and patterns of nothing are told for the picture that has them.
+#[test]
+fn effects_and_patterns_that_do_not_show_are_told() {
+    let sized = |id: &str, parent: &str, more: Value| {
+        let mut node = frame(id, Some(parent));
+        node["bounds"] = json!({"x":0,"y":0,"width":9,"height":9});
+        let more = more.as_object().unwrap().clone();
+        node.as_object_mut().unwrap().extend(more);
+        node
+    };
+    let glass = json!({"effects":[{"type":"glass"}]});
+    let mut nodes = vec![
+        frame("frame", None),
+        frame("many", Some("frame")),
+        frame("few", Some("frame")),
+        sized("gone", "frame", json!({"hidden":true})),
+        sized(
+            "tiled",
+            "few",
+            json!({"extraFills":[{"type":"pattern","nodeId":"gone"}]}),
+        ),
+    ];
+    nodes.extend((0..40).map(|i| sized(&format!("b{i}"), "many", glass.clone())));
+    nodes.extend((0..4).map(|i| sized(&format!("c{i}"), "few", glass.clone())));
+    let mut scene = scene(nodes, vec![]);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut scene);
+    // One that is faded out does not count, for the scene as for the picture.
+    let mut faded = scene.clone();
+    let first = faded["nodes"].as_array_mut().unwrap().iter_mut();
+    first.for_each(|n| n["opacity"] = json!(f64::from(n["id"] != "b0")));
+    faded["diagnostics"] = json!([]);
+    fagent_scene_input::scene_diagnostics::report_effects(&mut faded);
+    let first = &warnings(&faded, "frame", &[], &Value::Null).items[0];
+    assert_eq!(first["nodeId"], "b33");
+    assert_eq!(faded["diagnostics"][0]["nodeIds"][0], "b33");
+    let told = |root: &str| {
+        let shown = report(vec![(
+            root,
+            Some(&warnings(&scene, root, &[], &Value::Null)),
+        )]);
+        let items = shown["items"].as_array().unwrap().iter();
+        let items = items.map(|item| json!([item["code"], item["nodeId"], item["count"]]));
+        json!([shown["total"], items.collect::<Vec<_>>()])
+    };
+    let empty = json!(["PATTERN_EMPTY", "tiled", 1]);
+    assert_eq!(
+        told("frame"),
+        json!([2, [["EFFECT_LIMIT", "b32", 12], empty]])
+    );
+    assert_eq!(told("many"), json!([1, [["EFFECT_LIMIT", "b32", 8]]]));
+    // Drawn alone it has room for all of them.
+    assert_eq!(told("few"), json!([1, [empty]]));
+    assert_eq!(told("b39"), json!([0, []]));
+}
+
 /// One node may lack several properties, in one picture and in the next.
 #[test]
 fn each_missing_property_of_a_node_is_told() {
-    let text = json!({"id":"a","parentId":"frame","kind":"text","opacity":1,
-        "fontFeatures":{"tnum":1},"textPath":{"path":"M0 0h9"}});
-    let mut scene = scene(vec![frame("frame", None), text], vec![]);
+    let mut boxed = frame("a", Some("frame"));
+    boxed["extraFills"] = json!([{"type":"conic"}]);
+    boxed["rotate"] = json!(30);
+    let mut scene = scene(vec![frame("frame", None), boxed], vec![]);
     fagent_scene_input::scene_diagnostics::report_canvas(&mut scene);
     let of = |root: &str| warnings(&scene, root, &[], &Value::Null);
     let (frame, alone) = (of("frame"), of("a"));
@@ -281,18 +354,18 @@ fn each_missing_property_of_a_node_is_told() {
     assert_eq!(shown["total"], 2, "{shown}");
     let items = shown["items"].as_array().unwrap().iter();
     let properties: Vec<_> = items.map(|item| &item["property"]).collect();
-    assert_eq!(properties, ["fontFeatures", "textPath"], "{shown}");
+    assert_eq!(properties, ["fill", "rotate"], "{shown}");
 }
 
-/// What Canvas2D leaves out of texts is told like a missing vector, beside one.
+/// The fill that Canvas2D leaves out of boxes is told like a missing vector, beside one.
 #[test]
-fn a_missing_property_is_told_for_the_picture_that_lacks_it() {
-    let set = |id: &str, parent: &str| {
-        json!({"id":id,"parentId":parent,"kind":"text","opacity":1,
-            "fontFeatures":{"tnum":1}})
+fn a_missing_fill_is_told_for_the_picture_that_lacks_it() {
+    let filled = |id: &str, parent: &str| {
+        json!({"id":id,"parentId":parent,"kind":"rectangle","opacity":1,
+            "extraFills":[{"type":"conic"}]})
     };
     let mut nodes = vec![frame("frame", None), frame("card", Some("frame"))];
-    nodes.extend([set("a", "frame"), set("b", "card")]);
+    nodes.extend([filled("a", "frame"), filled("b", "card")]);
     nodes.push(json!({"id":"v","parentId":"card","kind":"vector","opacity":1}));
     let outside: Vec<_> = (0..LISTED)
         .map(|i| {

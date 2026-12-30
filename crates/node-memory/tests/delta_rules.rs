@@ -123,6 +123,48 @@ fn a_style_change_reaches_its_users() {
     judge(&mut state, &[style("s", "text", text)], fails("styleId"));
 }
 
+/// A paint in a style may take its colors from others: who has it is a user of those too.
+#[test]
+fn a_style_change_reaches_the_users_of_styles_that_take_a_color_from_it() {
+    let noise = || json!({"type": "noise", "colors": [{"styleId": "red"}]});
+    let mesh = json!([[0, 0, {"styleId": "red"}], [1, 0, "#00ff00"], [0, 1, "#0000ff"]]);
+    let solid = json!({"type": "solid", "color": {"styleId": "red"}});
+    let (fill, as_style) = (
+        json!({"fill": {"styleId": "grain"}}),
+        json!({"styleId": "grain"}),
+    );
+    let line = json!({"stroke": {"color": {"styleId": "grain"}, "width": 2}});
+    let text = json!({"fontSize": 12, "fill": noise()});
+    let mesh = json!({"type": "mesh", "points": mesh});
+    for (kind, value, node, props, field) in [
+        ("fill", noise(), "a", fill.clone(), "fill.colors[0]"),
+        ("fill", mesh, "a", fill, "fill.points[0]"),
+        (
+            "fill",
+            json!(["#ffffff", solid]),
+            "a",
+            as_style.clone(),
+            "fill[1].color",
+        ),
+        ("fill", noise(), "a", line, "fill.colors[0]"),
+        ("text", text, "gt", as_style, "fill.colors[0]"),
+    ] {
+        let mut state = base(&[
+            token("c", "color", json!("#ff0000")),
+            style("red", "fill", json!({"tokenId": "c"})),
+            style("grain", kind, value),
+            update(node, props, true),
+        ]);
+        let gradient = json!({"type": "linear", "stops": [[0, "#ff0000"], [1, "#0000ff"]]});
+        judge(&mut state, &[style("red", "fill", gradient)], fails(field));
+        judge(
+            &mut state,
+            &[style("red", "fill", json!("#00ff00"))],
+            ACCEPT,
+        );
+    }
+}
+
 #[test]
 fn a_token_type_change_reaches_styles_using_it() {
     let mut state = base(&[
@@ -176,4 +218,35 @@ fn an_ancestor_responsive_entry_reaches_descendants() {
         update("mb", fixed, true),
     ];
     judge(&mut state, &repaired, ACCEPT);
+}
+
+/// What the repeats of a root frame paint is known when a batch ends, wherever in it, in its instances or in
+/// their master something was added.
+#[test]
+fn copies_are_counted_where_a_batch_adds_to_them() {
+    let row = json!({"type": "linear", "count": 100, "offset": [1, 0]});
+    let mut state = base(&[
+        create("many", NodeKind::Group, "f1", json!({"repeat": row})),
+        update("m1", json!({"width": 10, "height": 10}), true),
+        create(
+            "use",
+            NodeKind::Instance,
+            "many",
+            json!({"componentId": "m1"}),
+        ),
+    ]);
+    let boxes = |count: usize, parent: &str| -> Vec<_> {
+        let own = |i| {
+            let size = json!({"width": 1, "height": 1});
+            create(&format!("{parent}-b{i}"), NodeKind::Rectangle, parent, size)
+        };
+        (0..count).map(own).collect()
+    };
+    judge(&mut state, &boxes(21, "many"), fails("repeat"));
+    judge(&mut state, &boxes(10, "many"), ACCEPT);
+    // Its master is on another page.
+    judge(&mut state, &boxes(12, "m1"), fails("repeat"));
+    judge(&mut state, &boxes(3, "m1"), ACCEPT);
+    let glass = json!({"effects": [{"type": "backdrop-blur", "radius": 2}]});
+    judge(&mut state, &[update("m1", glass, true)], fails("repeat"));
 }

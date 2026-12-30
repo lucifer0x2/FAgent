@@ -1,10 +1,10 @@
-//! Text that runs along a path (`textPath`, Task 65). As in SVG, each glyph, with the marks on it, is
+//! Text that runs along a path (`textPath`, Task 65, P9). As in SVG, each glyph, with the marks on it, is
 //! turned about the middle of its baseline, which is on the path, and one whose middle is not on it is
 //! not drawn.
 //!
-//! What comes out are outlines like those of a straight line, so fills and clips need nothing of their
-//! own. They are kept like shaped lines: the same badge in many places is turned once. Baselines are
-//! never moved to whole pixels, as [`crate::text::Placement`] does with others.
+//! What comes out are outlines like those of a straight line, so fills, outlines, shadows and clips need
+//! nothing of their own. They are kept like shaped lines: the same badge in many places is turned
+//! once. Baselines are never moved to whole pixels, as [`crate::text::Placement`] does with others.
 use crate::outlines::{Outline, Outlines};
 use crate::resources::Font;
 use crate::shaped::Run;
@@ -34,31 +34,32 @@ fn track(n: &SceneNode, path: &TextPath) -> Option<Track> {
 }
 
 /// What decides about the line `text` along `path`, besides how it is set.
-fn key(n: &SceneNode, path: &TextPath, text: &str) -> u64 {
+fn key(n: &SceneNode, path: &TextPath, text: &str, width: f32) -> u64 {
     let mut hasher = DefaultHasher::new();
     (text, &path.path).hash(&mut hasher);
     path.view_box.map(|v| v.map(f32::to_bits)).hash(&mut hasher);
     let size = path.view_box.map(|_| (n.bounds.width, n.bounds.height));
     let size = size.map(|(w, h)| (w.to_bits(), h.to_bits()));
-    (size, path.offset.to_bits()).hash(&mut hasher);
+    (size, path.offset.to_bits(), width.to_bits()).hash(&mut hasher);
     hasher.finish()
 }
 
-/// The glyphs of `run`, the line `text` of `n`, along the path of that. `None` for a text without a
-/// path.
+/// The glyphs of `run`, the line `text` of `n`, along the path of that; the lines around them when
+/// `width` is not 0. `None` for a text without a path.
 pub(crate) fn bent(
     n: &SceneNode,
     text: &str,
     run: &Run,
     font: &mut Font,
     set: Setting,
+    width: f32,
 ) -> Option<Bent> {
     let path = n.text_path.as_deref()?;
-    let key = (set, key(n, path, text));
+    let key = (set, key(n, path, text, width));
     if let Some(known) = font.known_bent(&key) {
         return Some(known);
     }
-    let outlines = turned(n, path, text, run, font, set);
+    let outlines = turned(n, path, text, run, font, set, width);
     let scale = font.size(set).map_or(0.0, |size| size.scale);
     let boxes = outlines.iter().flatten().map(|outline| {
         let b = outline.path.bounding_box();
@@ -86,10 +87,14 @@ fn turned(
     run: &Run,
     font: &mut Font,
     set: Setting,
+    width: f32,
 ) -> Option<Vec<Outline>> {
     let track = track(n, path)?;
     let middles = font.middles(text, set)?;
-    let straight = font.outlines(run, set).clone();
+    let straight = match width > 0.0 {
+        true => font.stroked(run, set, width)?,
+        false => font.outlines(run, set).clone(),
+    };
     // Only glyphs with ink have an outline.
     let glyphs = run.glyphs.iter().zip(middles);
     let inked = glyphs.filter(|(glyph, _)| font.outline(glyph.id, set).is_some());

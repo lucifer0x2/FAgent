@@ -325,6 +325,10 @@ mod tests {
             stroked(json!({"width":1.5,"dash":[]})).unwrap(),
             ["Stroke width=1.5", "Stroke dash=Solid"]
         );
+        let sweep = json!({"type":"linear","stops":[[0,"#000"],[1,"#fff"]]});
+        let painted = stroked(json!({"color":sweep,"width":2})).unwrap();
+        assert_eq!(painted[1], "Width=2");
+        assert!(painted[0].starts_with("Stroke=Linear"), "{painted:?}");
         // Whatever else is in it stays with the properties that no section shows.
         for odd in [
             json!({"color":"#000","taper":1}),

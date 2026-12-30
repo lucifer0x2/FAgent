@@ -10,6 +10,7 @@ import type { NodeMotion } from "./model";
 import type { SceneDom, NodeElements } from "./sceneDom";
 import type { TokenTable } from "./tokens";
 import type { LinkDef } from "./types";
+import { flipScale } from "./turns.ts";
 import { restingFill } from "./vectorPaint.ts";
 
 export interface MotionOptions {
@@ -135,7 +136,11 @@ export function wireMotion(
           : "transparent",
       text: node.kind === "text",
       vector: !!node.vector,
-      gradient: typeof fill === "object" && fill !== null,
+      gradient:
+        (typeof fill === "object" && fill !== null) ||
+        !!node.extraFills?.length,
+      rotate: node.rotate,
+      flip: node.flip && flipScale(node.flip),
     };
     const themed = {
       ...table,

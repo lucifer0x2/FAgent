@@ -6,7 +6,7 @@ import { CANVAS_NOT_DRAWN, VECTOR_NOT_DRAWN } from "../scene/undrawnVectors";
 
 /**
  * The text of the notice bar, or nothing. A renderer fallback and what Canvas2D leaves out, vectors
- * and settings of texts, show even when the person switched the bar off (`optIn` false): the canvas
+ * and properties of nodes, show even when the person switched the bar off (`optIn` false): the canvas
  * is not what the design says. They show side by side; a fallback replaces the lesser notices.
  */
 export function viewerNotice(

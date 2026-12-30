@@ -57,7 +57,7 @@ impl TextDecoration {
         ["none", "underline", "line-through"].contains(&look.line.as_str())
             && (look.thickness).is_none_or(|v| (0.0..=MAX_DECORATION).contains(&v))
             && (look.offset).is_none_or(|v| v.abs() <= MAX_DECORATION)
-            && look.color.is_none_or(|color| super::fill::solid(&color))
+            && look.color.is_none_or(|color| super::paint::solid(&color))
     }
 
     /// What is drawn for text of this size, whose font rises `ascent` over the baseline.

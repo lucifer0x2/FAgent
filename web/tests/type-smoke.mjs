@@ -1,4 +1,4 @@
-// OpenType features, variation axes and every look of an underline (Task 65) in all three
+// OpenType features, variation axes and every look of an underline (Task 65, P6) in all three
 // pictures (`pictures.mjs`), and the glyphs as wide in the browser as in the layout.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -56,9 +56,16 @@ const lines = Object.fromEntries(
     ];
   }),
 );
+const sweep = { type: "linear", angle: 90, stops: [[0, "#7a2ad0"], [1, "#ff7a18"]] };
 const mixed = {
+  "gradient-wavy": { fill: sweep, textDecoration: { line: "underline", style: "wavy", thickness: 3 } },
+  "outline-under": { fill: "#ffffff", stroke: { color: "#1f2a44", width: 3 }, textDecoration: { line: "underline", thickness: 6, color: red, offset: 1 } },
+  "outline-set": { fontId: "graded", text: "Agency 1177", fill: "#ffffff", stroke: { color: "#1f2a44", width: 3 }, fontVariations: { wdth: 70, GRAD: 700 }, fontFeatures: { onum: 1 }, textDecoration: { line: "underline", style: "dotted", thickness: 5, offset: 5 } },
+  "shadow-set": { fontId: "graded", text: "Agency 1177", fill: sweep, shadow: [{ x: 3, y: 4, blur: 2, color: "#13182acc" }], fontVariations: { wdth: 70 }, textDecoration: { line: "underline", style: "wavy", thickness: 3, color: red, skipInk: true } },
   "faint-dotted": { opacity: 0.5, textDecoration: { line: "underline", style: "dotted", thickness: 5, color: "#e11d4880", skipInk: true } },
 };
+/** Far under its box, in a frame of its own. */
+const far = { fontSize: 16, lineHeight: 20, shadow: [{ x: 4, y: 3, blur: 1, color: "#13182acc" }], textDecoration: { line: "underline", style: "wavy", thickness: 2, offset: 36 } };
 const TYPE = { text: "Typography jig", fontId: "font_bundled", fontSize: 24, lineHeight: 30, fill: "#1f2a44", textWrap: "nowrap" };
 
 function design() {
@@ -66,12 +73,14 @@ function design() {
   const nodes = [
     ...Object.entries({ ...texts, ...lines, ...mixed }).map(([id, props]) => text(id, props)),
     text("hover-line", { textDecoration: { line: "underline", style: "wavy", thickness: 2 }, states: { hover: { fill: red } } }),
+    { id: "shadow-far", kind: "frame", props: { layout: { mode: "free" } } },
   ].map((node, i) => {
     const x = GAP + (i % COLUMNS) * (WIDTH + GAP);
     const y = GAP + Math.floor(i / COLUMNS) * (HEIGHT + GAP);
     return { ...node, props: { ...node.props, x, y, width: WIDTH, height: HEIGHT } };
   });
   const rows = Math.ceil(nodes.length / COLUMNS);
+  nodes.push({ ...text("far", { ...far, x: 0, y: 0, width: WIDTH, height: 20 }), parent: "shadow-far" });
   return { nodes, size: [GAP + COLUMNS * (WIDTH + GAP), GAP + rows * (HEIGHT + GAP)] };
 }
 
@@ -99,9 +108,13 @@ await comparePictures({
   name: "type",
   design,
   fonts,
-  codes: ["SVG_TEXT_NOT_OUTLINED"],
-  // Chromium's glyphs differ at their edges: plain text is off by 3.6 % and 2.4 on average.
-  allowed: () => ({ off: 0.08, mean: 3.6 }),
+  codes: ["SVG_TEXT_NOT_OUTLINED", "SVG_SHADOW_NOT_EXPORTED"],
+  // Chromium's glyphs differ at their edges: plain text is off by 3.6 % and 2.4 on average. An outline
+  // has edges on both sides.
+  allowed: (picture, id) => {
+    if (picture === "svg" && id.includes("shadow")) return { off: 1, mean: 255 };
+    return { off: 0.08, mean: id === "outline-under" ? 5.2 : 3.6 };
+  },
   inspect,
 });
 console.log("ok - features, axes and underlines look alike in the PNG, the SVG file and the preview");

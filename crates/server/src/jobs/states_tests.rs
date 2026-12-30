@@ -31,6 +31,68 @@ fn invalid_state_shadow_keeps_the_resting_shadow_and_reports_it() {
 }
 
 #[test]
+fn a_state_fill_replaces_every_resting_one() {
+    let mut scene =
+        json!({"diagnostics":[],"nodes":[{"id":"a","fill":"#fff","extraFills":["#0003"]}]});
+    let input = |state: Value| json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":state}}}]});
+    apply(&mut scene, &input(json!({"opacity":0.5})));
+    assert_eq!(scene["nodes"][0]["extraFills"], json!(["#0003"]));
+    apply(&mut scene, &input(json!({"fill":"#111"})));
+    assert_eq!(
+        scene["nodes"][0],
+        json!({"id":"a","fill":"#111","opacity":0.5})
+    );
+}
+
+/// A state fill goes where the same fill goes at rest, with its defaults.
+#[test]
+fn a_state_fill_that_canvas_does_not_know_goes_over_a_transparent_one() {
+    let mut scene = json!({"diagnostics":[],"nodes":[{"id":"a","kind":"frame","fill":"#fff"}]});
+    let input = |fill: Value| json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":{"fill":fill}}}}]});
+    apply(
+        &mut scene,
+        &input(json!({"type":"image","assetId":"photo"})),
+    );
+    assert_eq!(scene["nodes"][0]["fill"], "transparent");
+    assert_eq!(
+        scene["nodes"][0]["extraFills"],
+        json!([{"type":"image","assetId":"photo","fit":"cover"}])
+    );
+    let stops = json!([[0., "#fff"], [1., "#000"]]);
+    apply(&mut scene, &input(json!({"type":"radial","stops":stops})));
+    assert_eq!(
+        scene["nodes"][0]["fill"],
+        json!({"type":"radial","center":[0.5,0.5],"radius":null,"stops":stops})
+    );
+    assert!(scene["nodes"][0].get("extraFills").is_none());
+}
+
+#[test]
+fn state_effects_replace_the_resting_ones() {
+    let resting = json!([{"type":"blur","radius":4.0}]);
+    let run = |kind: &str, state: Value| {
+        let mut scene = json!({"diagnostics":[],"nodes":[{"id":"a","effects":resting}]});
+        if kind == "vector" {
+            scene["nodes"][0]["vector"] = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}]});
+        }
+        let states = json!({"hover":state});
+        let input = json!({"state":"hover","nodes":[{"id":"a","props":{"states":states}}]});
+        apply(&mut scene, &input);
+        scene["nodes"][0].get("effects").cloned()
+    };
+    for kind in ["rectangle", "vector"] {
+        assert_eq!(run(kind, json!({"opacity":0.5})), Some(resting.clone()));
+        let more = json!([{"type":"backdrop-blur","radius":0},{"type":"blur","radius":9}]);
+        let shown = json!([{"type":"blur","radius":9.0}]);
+        assert_eq!(run(kind, json!({"effects":more})), Some(shown), "{kind}");
+        assert_eq!(run(kind, json!({"effects":[]})), None, "{kind}");
+        // Validation refuses it; the resting one stays.
+        let bad = json!([{"type":"blur"}]);
+        assert_eq!(run(kind, json!({"effects":bad})), Some(resting.clone()));
+    }
+}
+
+#[test]
 fn state_shadow_replaces_resting_layers_with_normalized_defaults() {
     let node = run(
         json!({"shadow":[{"y":8,"color":"#000"},{"inset":true,"spread":2,"color":"#fff"}]}),
@@ -152,8 +214,19 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
     assert_eq!(filled["vector"]["fill"], "#00ff00");
     assert_eq!(filled["fill"], "transparent", "its box is not filled");
     let stops = json!([[0, "#fff"], [1, "#000"]]);
-    let faded = state_vector(json!({"fill":{"type":"linear","stops":stops}}), resting);
-    assert_eq!(faded["vector"]["fill"]["angle"], 180);
+    let faded = state_vector(
+        json!({"fill":{"type":"linear","stops":stops}}),
+        resting.clone(),
+    );
+    assert_eq!(faded["vector"]["fill"]["angle"], 180.0);
+    // Any paint stays in that field, also one that a box has over a transparent fill.
+    let photo = json!({"type":"image","assetId":"photo"});
+    let pictured = state_vector(json!({"fill":photo}), resting);
+    assert_eq!(
+        pictured["vector"]["fill"],
+        json!({"type":"image","assetId":"photo","fit":"cover"})
+    );
+    assert!(pictured.get("extraFills").is_none());
 
     // Without a resting stroke it needs a color, and gets the defaults of a vector.
     let bare = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}]});
@@ -171,4 +244,131 @@ fn a_state_changes_the_paint_of_a_vector_in_its_own_field() {
         assert_eq!(node["vector"], bare);
         assert!(node.get("radius").is_none() && node.get("shadow").is_none());
     }
+}
+
+/// From a paint to a color and back, key by key; its shadows are replaced as a whole.
+#[test]
+fn a_state_changes_the_paint_of_a_stroke_and_the_shadow_of_a_vector() {
+    let shadow =
+        |y: f64| json!([{"x":0.,"y":y,"blur":0.,"spread":0.,"color":"#123","inset":false}]);
+    let resting = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M0 0h5"}],"shadow":shadow(2.0),
+        "stroke":{"color":"#111111","width":2.0,"cap":"butt","join":"round","dash":[4.,2.]}});
+    let conic = json!({"type":"conic","stops":[[0,"#fff"],[1,"#000"]]});
+    let read =
+        json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":[[0.,"#fff"],[1.,"#000"]]});
+    let hover = json!({"stroke":{"color":conic},"shadow":[{"y":8,"color":"#123"}]});
+    let node = state_vector(hover, resting.clone());
+    let mut painted = resting["stroke"].clone();
+    painted["color"] = read;
+    assert_eq!(node["vector"]["stroke"], painted);
+    assert_eq!(node["vector"]["shadow"], shadow(8.0));
+    assert!(node.get("shadow").is_none() && node.get("stroke").is_none());
+    let mut other = resting.clone();
+    other["stroke"] = painted;
+    let back = json!({"stroke":{"color":"#ff0000","dash":[3,3]},"shadow":[]});
+    let node = state_vector(back, other);
+    assert_eq!(
+        node["vector"]["stroke"],
+        json!({"color":"#ff0000","width":2.0,"cap":"butt","join":"round","dash":[3.,3.]})
+    );
+    assert!(node["vector"].get("shadow").is_none());
+    // What a box may have and a vector may not.
+    let mut scene =
+        json!({"nodes":[{"id":"v","kind":"vector","opacity":1,"vector":resting}],"diagnostics":[]});
+    let inset = json!({"shadow":[{"color":"#000","inset":true}]});
+    let input = json!({"state":"hover","nodes":[{"id":"v","props":{"states":{"hover":inset}}}]});
+    apply(&mut scene, &input);
+    assert_eq!(scene["nodes"][0]["vector"], resting);
+    assert_eq!(scene["diagnostics"], json!([STATE_SHADOW_INVALID]));
+}
+
+/// Its box fields stay empty: every renderer reads them as the border and shadow of a box.
+#[test]
+fn a_state_dresses_the_glyphs_of_a_text_in_fields_of_their_own() {
+    let resting = json!({"id":"t","kind":"text","opacity":1,"fill":"#111",
+        "textStroke":{"paint":"#fff","width":2.0,"align":"outside"},
+        "textShadow":[{"x":0.,"y":2.,"blur":4.,"spread":0.,"color":"#123","inset":false}]});
+    let hovered = |state: Value| {
+        let mut scene = json!({"nodes":[resting.clone()],"diagnostics":[]});
+        let input =
+            json!({"state":"hover","nodes":[{"id":"t","props":{"states":{"hover":state}}}]});
+        apply(&mut scene, &input);
+        for field in ["stroke", "extraStrokes", "shadow", "extraFills"] {
+            assert!(scene["nodes"][0].get(field).is_none(), "{field}");
+        }
+        scene
+    };
+    let conic = json!({"type":"conic","stops":[[0,"#fff"],[1,"#000"]]});
+    let node = hovered(
+        json!({"fill":conic,"stroke":[{"color":conic,"align":"center"}],
+        "shadow":[{"y":8,"color":"#000"}]}),
+    );
+    let node = &node["nodes"][0];
+    let read =
+        json!({"type":"conic","angle":0.,"center":[0.5,0.5],"stops":[[0.,"#fff"],[1.,"#000"]]});
+    assert_eq!(node["fill"], read);
+    assert_eq!(
+        node["textStroke"],
+        json!({"paint":read,"width":1.0,"align":"center"})
+    );
+    assert_eq!(node["textShadow"][0]["y"], 8.0);
+    let none = &hovered(json!({"stroke":[],"shadow":[]}))["nodes"][0];
+    assert!(none.get("textStroke").is_none() && none.get("textShadow").is_none());
+    // What a box may have and a text may not.
+    let bad = hovered(json!({"shadow":[{"y":8,"spread":2,"color":"#000"}]}));
+    assert_eq!(bad["nodes"][0], resting);
+    assert_eq!(bad["diagnostics"], json!([STATE_SHADOW_INVALID]));
+}
+
+/// A list replaces every resting fill, a mode the resting one; both as a layout has them.
+#[test]
+fn a_state_lists_fills_and_blends() {
+    let after = |mut node: Value, state: Value| {
+        node["id"] = json!("a");
+        let mut scene = json!({"diagnostics":[],"nodes":[node]});
+        let input =
+            json!({"state":"hover","nodes":[{"id":"a","props":{"states":{"hover":state}}}]});
+        apply(&mut scene, &input);
+        scene["nodes"][0].take()
+    };
+    let glow = json!({"type":"solid","color":"#ff0000","blendMode":"screen"});
+    let resting = json!({"parentId":"f","kind":"rectangle","fill":"#fff","extraFills":["#0003"],
+        "blendMode":"multiply"});
+    let node = after(resting.clone(), json!({"fill":["#111", glow]}));
+    assert_eq!(
+        (&node["fill"], &node["extraFills"]),
+        (&json!("#111"), &json!([glow]))
+    );
+    assert_eq!(node["blendMode"], "multiply");
+    let node = after(resting.clone(), json!({"fill":[glow]}));
+    assert_eq!(
+        (&node["fill"], &node["extraFills"]),
+        (&json!("transparent"), &json!([glow]))
+    );
+    let node = after(resting.clone(), json!({"fill":[]}));
+    assert_eq!(node["fill"], "transparent");
+    assert!(node.get("extraFills").is_none());
+
+    let node = after(resting.clone(), json!({"blendMode":"hue"}));
+    assert_eq!(node["blendMode"], "hue");
+    let node = after(resting.clone(), json!({"blendMode":"normal"}));
+    assert!(node.get("blendMode").is_none());
+    let mut root = resting;
+    root["parentId"] = Value::Null;
+    root.as_object_mut().unwrap().remove("blendMode");
+    assert!(after(root, json!({"blendMode":"hue"}))
+        .get("blendMode")
+        .is_none());
+
+    let text = json!({"parentId":"f","kind":"text","fill":"#fff"});
+    let faint = json!({"type":"solid","color":"#ff0000","opacity":0.5});
+    assert_eq!(after(text, json!({"fill":faint}))["fill"], "#ff000080");
+
+    let icon = json!({"viewBox":[0,0,24,24],"parts":[{"d":"M4 4h16"}],"extraFills":["#0003"]});
+    let node = state_vector(json!({"fill":["#111", glow]}), icon.clone());
+    assert_eq!(node["vector"]["fill"], "#111");
+    assert_eq!(node["vector"]["extraFills"], json!([glow]));
+    let node = state_vector(json!({"fill":"#222"}), icon);
+    assert!(node["vector"].get("extraFills").is_none());
+    assert!(node.get("extraFills").is_none());
 }

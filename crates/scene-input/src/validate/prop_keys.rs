@@ -38,10 +38,6 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
                 return Err(e);
             }
             Some(spec) if !spec.scope.allows(kind) => {
-                if key == "shadow" {
-                    let message = super::shadow::needs_box("Shadow", kind);
-                    return Err(key_error(kind, key, &message));
-                }
                 let message = format!(
                     "{} ('{key}' on {} node)",
                     spec.scope.requirement(),
@@ -56,7 +52,7 @@ pub(super) fn check_keys(kind: &NodeKind, props: &Map<String, Value>) -> Result<
 }
 
 /// The props of an instance patch the root of its master, so it takes only what that kind has: an
-/// instance of a vector has no layout, theme, clip, corners or shadow.
+/// instance of a vector has no layout, theme, clip or corners.
 pub(super) fn check_instance_of(master: &Node, instance: &Node) -> Result<()> {
     let applies = |key: &str| {
         prop_spec(key)

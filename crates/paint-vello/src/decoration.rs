@@ -1,5 +1,5 @@
-//! Underlines and strike-throughs: what they cover, for all that paints it or writes it to a
-//! file. Styles look as in Chromium: the numbers of a wave are in `fagent_layout`,
+//! Underlines and strike-throughs: what they cover, for all that paints it, casts it as a shadow or
+//! writes it to a file. Styles look as in Chromium: the numbers of a wave are in `fagent_layout`,
 //! those of dots and dashes here.
 use crate::color;
 use crate::painter::Painter;
@@ -364,6 +364,16 @@ pub(crate) fn of_line(
     })
 }
 
+/// Of all lines of `n` that are not out of `view`.
+pub(crate) fn of_node(
+    n: &SceneNode,
+    placement: Placement,
+    view: Option<Rect>,
+) -> impl Iterator<Item = Mark> + '_ {
+    let lines = n.lines.iter();
+    lines.flat_map(move |line| of_line(n, line, placement, view))
+}
+
 /// Stand-ins for a decoration whose text is too small to read, if there is more to see of it than of
 /// letters: one with a color of its own, or a thick one. A rect for each line, scene px, and how much
 /// of that is covered.
@@ -436,7 +446,7 @@ pub(crate) fn paint_own<P: Painter>(
     n: &SceneNode,
     placement: Placement,
     under: bool,
-    drawing: Drawing,
+    drawing: Drawing<'_>,
 ) {
     if is_under(n) != under {
         return;
@@ -444,9 +454,7 @@ pub(crate) fn paint_own<P: Painter>(
     if let Some(color) = color::solid_color(own_color(n), drawing.alpha) {
         p.set_transform(drawing.camera);
         p.set_paint(color.into());
-        for line in &n.lines {
-            fill(p, of_line(n, line, placement, drawing.view));
-        }
+        fill(p, of_node(n, placement, drawing.view));
     }
 }
 

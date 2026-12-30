@@ -1,4 +1,4 @@
-//! Lines in place of curves: which are kept, and shapes that Vello loses when it gets the curves.
+//! Lines in place of curves: which are kept, and shapes that Vello lost when it got the curves.
 use super::*;
 use crate::lod_tests::Rng;
 use crate::tests::{px, render, scene};
@@ -118,8 +118,8 @@ fn a_scene_keeps_no_more_lines_than_it_may() {
     assert!(4 * huge[0].lines(100.0).len() > MOST_KEPT);
 }
 
-/// A cubic that is almost straight makes Vello 0.4 lose the whole shape (linebender/vello#2104).
-/// Lines have nothing to lose. When the first check fails, Vello has been fixed.
+/// A cubic that is almost straight made Vello 0.4 lose the whole shape (linebender/vello#2104, fixed
+/// in `vendor/vello_common`). Lines have nothing to lose.
 #[test]
 fn shapes_with_an_almost_straight_cubic_are_drawn() {
     for d in [
@@ -128,7 +128,8 @@ fn shapes_with_an_almost_straight_cubic_are_drawn() {
     ] {
         let path = scan(d).unwrap().outline;
         let area = covered(&exact(&path), 1.0);
-        assert_eq!(covered(&path, 1.0), 0.0, "{d}");
+        // The first is thinner than how closely Vello follows a curve, so not all of it is there.
+        assert!(covered(&path, 1.0) > area / 4.0, "{d}: Vello loses it");
         let lines = covered(drawn(d).lines(1.0).path(), 1.0);
         // In px along the edge of the shape.
         let off = (lines - area).abs() / path.perimeter(1e-3);
@@ -171,7 +172,7 @@ fn random_shapes_with_a_gentle_curve_are_never_lost() {
         let (mut p, mut q) = (on(t, at(-bend, bend)), on(u, at(-bend, bend)));
         let (mut a, mut b) = (a, b);
         if round % 2 == 1 {
-            // As drawn by hand on a grid, and the same from both ends: that is what Vello loses.
+            // As drawn by hand on a grid, and the same from both ends: that is what Vello lost.
             let grid = |v: [f64; 2]| v.map(|v| (v * 2.0).round() / 2.0);
             (a, b, p) = (grid(a), grid(b), grid(p));
             q = [a[0] + b[0] - p[0], a[1] + b[1] - p[1]];
@@ -211,7 +212,8 @@ fn random_shapes_with_a_gentle_curve_are_never_lost() {
         let off = (own - fine).abs() / (2.0 * path.perimeter(1e-3) * scale);
         assert!(own > 1.0 && off < 0.05, "{round}: {own} {fine} {path:?}");
     }
-    println!("{rounds} shapes: Vello lost {lost} of them; lines are off by {worst:.4} px at most");
+    println!("{rounds} shapes; lines are off by {worst:.4} px at most");
+    assert_eq!(lost, 0, "of {rounds} shapes are lost by Vello");
 }
 
 #[test]
