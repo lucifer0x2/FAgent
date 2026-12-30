@@ -1517,7 +1517,9 @@ opacity, radius, stroke, shadow, text lines, fonts and assets. For each state de
 differences against the default scene become the state visuals, so the server keeps owning
 theme/token resolution. Where several states match, as `:hover` while a node is pressed, the last one that changes a
 property has all of it, with every element that shows it (`stateStyles.ts`): corners and strokes count as one
-property there, and so do shadows and effects. What it leaves at rest stays that of the other state. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
+property there, and so do shadows and effects. What it leaves at rest stays that of the other state.
+Scenes do not say which keys a state sets, so one that sets just what the
+node has at rest leaves the look of `:hover`, unlike a PNG of that state. Scene jobs share `fetchSceneJob` (`web/src/sceneJob.ts`) with
 `useScene`. Width/height default to the authored frame size (800×600 fallback).
 
 **DOM.** One absolutely positioned element per scene node (`.oc-node` → `.oc-box` for fill,
