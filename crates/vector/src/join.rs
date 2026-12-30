@@ -366,10 +366,15 @@ const ROWS: usize = 96;
 
 /// A box around what `shapes` cover together; `None` when that is nothing.
 pub fn around(shapes: &[Joined<'_>]) -> Option<Rect> {
+    around_inks(shapes.iter().map(|shape| (ink(shape.path), shape.op)))
+}
+
+/// [`around`] shapes of which only the [`ink`] of each is known.
+pub fn around_inks(shapes: impl IntoIterator<Item = (Option<Rect>, Op)>) -> Option<Rect> {
     let mut around: Option<Rect> = None;
-    for (index, shape) in shapes.iter().enumerate() {
-        let op = if index == 0 { Op::Union } else { shape.op };
-        around = match (around, ink(shape.path), op) {
+    for (index, (ink, op)) in shapes.into_iter().enumerate() {
+        let op = if index == 0 { Op::Union } else { op };
+        around = match (around, ink, op) {
             (Some(around), Some(ink), Op::Intersect) => {
                 Some(around.intersect(ink)).filter(|r| r.area() > 0.0)
             }

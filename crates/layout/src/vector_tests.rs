@@ -482,6 +482,32 @@ fn a_path_far_outside_its_view_box_is_reported() {
     );
 }
 
+/// What is taken away or cut off by a larger shape is not in the picture.
+#[test]
+fn a_shape_cut_by_something_larger_than_its_view_box_is_fine() {
+    let disc = json!({"d": "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z"});
+    let said = |more: &[(&str, &str)]| {
+        let more = more.iter().map(|(d, op)| json!({"d": d, "op": op}));
+        let path: Vec<Value> = std::iter::once(disc.clone()).chain(more).collect();
+        scene(one(json!({ "path": path }))).diagnostics
+    };
+    let half = "M-30-30h42v90h-42z";
+    for op in ["subtract", "intersect"] {
+        let all = [(half, op)];
+        assert!(said(&all).is_empty(), "{op}: {:?}", said(&all));
+    }
+    // What is left reaches out.
+    let ink = |more: &[(&str, &str)]| said(more)[0].split(" (").next().unwrap().to_owned();
+    let wrong = "VECTOR_OUTSIDE_VIEW_BOX node=i the path covers ";
+    for op in ["union", "exclude"] {
+        assert_eq!(ink(&[(half, op)]), format!("{wrong}-30,-30,52,90"));
+    }
+    let cut = [(half, "union"), ("M-60-30h55v30h-55z", "intersect")];
+    assert_eq!(ink(&cut), format!("{wrong}-30,-30,25,30"));
+    let nothing = [("M50 50h9v9h-9z", "intersect"), (half, "subtract")];
+    assert!(said(&nothing).is_empty());
+}
+
 /// One icon in many places says the same many times. The text after them keeps its warning.
 #[test]
 fn many_wrong_view_boxes_leave_a_missing_glyph_on_the_list() {

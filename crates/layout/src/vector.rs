@@ -2,7 +2,7 @@
 //! limits of a node and a frame, and the size a view box gives a node.
 use crate::model::*;
 use crate::util::{err, is_hug};
-use fagent_vector::{MITER_LIMIT, ViewBox, ink, kurbo::Rect, limits, scan_node};
+use fagent_vector::{MITER_LIMIT, ViewBox, ink, join::around_inks, kurbo::Rect, limits, scan_node};
 use std::collections::HashMap;
 use taffy::prelude::{NodeId, Size, TaffyTree, length};
 
@@ -41,14 +41,14 @@ impl<'a> Vectors<'a> {
         Ok(Self { inks })
     }
 
-    /// Says so when the paths of node `id` reach far out of their view box: mostly it is not the
-    /// one they were drawn for.
+    /// Says so when what the paths of node `id` cover together reaches far out of their view box:
+    /// mostly it is not the one they were drawn for.
     pub fn diagnostics(&self, out: &mut Vec<String>, id: &str, vector: &SceneVector) {
-        let inks = vector.parts.iter().filter_map(|part| {
+        let inks = vector.parts.iter().map(|part| {
             let ink = self.inks.get(part.d.as_str());
-            ink.copied().flatten()
+            (ink.copied().flatten(), part.op.unwrap_or_default().into())
         });
-        let (Some(ink), Some(view)) = (inks.reduce(|a, b| a.union(b)), vector.view()) else {
+        let (Some(ink), Some(view)) = (around_inks(inks), vector.view()) else {
             return;
         };
         if view.is_left_by(ink) {
