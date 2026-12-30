@@ -180,17 +180,18 @@ impl Values<'_> {
         // A style may be more than a color, which it shows under its own name.
         let style = reference(value, "styleId").and_then(|id| self.registry.style(id));
         let typed = style.and_then(|style| self.typed(&style.value));
-        let (swatch, value, meaning) = match (color, typed) {
+        let (swatch, value, meaning, opacity) = match (color, typed) {
             (Some(color), _) => {
                 let value = hex(color);
-                (Some(Swatch::Solid(color)), Some(value.clone()), Some(value))
+                let swatch = Some(Swatch::Solid(color));
+                (swatch, Some(value.clone()), Some(value), Some(alpha(color)))
             }
             (None, Some(paint)) => {
                 let value = paint.shown.copied().to_owned();
                 let note = paint.shown.note.unwrap_or_else(|| value.clone());
-                (paint.swatch, Some(value), Some(note))
+                (paint.swatch, Some(value), Some(note), paint.opacity)
             }
-            (None, None) => (None, None, None),
+            (None, None) => (None, None, None, None),
         };
         Some(Paint {
             swatch,
@@ -199,7 +200,7 @@ impl Values<'_> {
                 value,
                 note: meaning.map(|meaning| format!("{name} = {meaning}")),
             },
-            opacity: color.map(alpha),
+            opacity,
         })
     }
 
@@ -590,6 +591,38 @@ mod tests {
             json!({"type":"image","assetId":"a1","adjust":{"glow":1}}),
         ] {
             assert_eq!(values.paint(&value), None, "{value}");
+        }
+    }
+
+    /// What a style is painted with has the opacity that it has on a node.
+    #[test]
+    fn a_style_shows_the_opacity_of_its_paint() {
+        let stops = json!([[0, "#fff"], [1, "#000"]]);
+        let paints = [
+            json!({"type":"solid","color":"#f00","opacity":0.5}),
+            json!({"type":"linear","stops":stops,"opacity":{"tokenId":"t1"}}),
+            json!({"type":"image","assetId":"a1","opacity":0.25}),
+            json!({"type":"solid","color":"#f00"}),
+            json!({"type":"linear","stops":stops}),
+        ];
+        let styles = paints.iter().enumerate().map(
+            |(i, value)| json!({"id":format!("s{i}"),"name":"Own","kind":"fill","value":value}),
+        );
+        let document = fixture::document(json!({
+            "tokens":[{"id":"t1","name":"Half","type":"number","value":0.5}],
+            "styles":styles.collect::<Vec<_>>()
+        }));
+        let registry = Registry::new(document.view().metadata().clone());
+        let values = Values {
+            registry: &registry,
+            theme: "default",
+        };
+        let known = [Some("50%"), Some("50%"), Some("25%"), Some("100%"), None];
+        for (i, (paint, opacity)) in paints.iter().zip(known).enumerate() {
+            let own = values.paint(paint).unwrap();
+            let style = values.paint(&json!({"styleId":format!("s{i}")})).unwrap();
+            assert_eq!(style.opacity.as_deref(), opacity, "{paint}");
+            assert_eq!((style.opacity, style.swatch), (own.opacity, own.swatch));
         }
     }
 
