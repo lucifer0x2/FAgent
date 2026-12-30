@@ -296,7 +296,7 @@ and the viewer's Canvas2D fallback leave it out and say so (`VECTOR_NOT_DRAWN`).
   as a vector's when there is a `viewBox`, of which it may be a million times the size. A merge write changes single
   keys.
 - The text is one line on it, as SVG `<textPath>` has it: each letter, with its marks, is turned about the middle of its
-  baseline, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
+  baseline, to which the `letterSpacing` after it belongs, and not drawn when that is before the path or beyond it. The end of a subpath leads on to the next one.
 - `start` (0..1, 0) is the share of the path that stays free before the text; `textAlign` places it on the rest. One
   that is longer says so: `TEXT_PATH_TOO_SHORT node=…`.
 - It needs a `width` and a `height` that are not `hug`, also in `responsive`: neither the text nor the path takes space, and layout, bounds and

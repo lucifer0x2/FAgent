@@ -109,8 +109,8 @@ fn an_upright_path_turns_the_text() {
     assert!(ink > 1000, "{ink}");
 }
 
-/// A letter on a circle is turned about the middle of its baseline, with the mark on it and without
-/// the space after it, and stands on the circle.
+/// A letter on a circle is turned about the middle of its baseline, with the mark on it and, as in a
+/// browser, the space after it, and stands on the circle.
 #[test]
 fn letters_stand_on_a_circle_with_their_middle() {
     let arc = |offset: f64| {
@@ -121,16 +121,13 @@ fn letters_stand_on_a_circle_with_their_middle() {
         )
     };
     // The last one is an x with a circumflex, which the font has no glyph of its own for.
-    let letters = [
-        ("o", json!({})),
-        ("o", json!({"letterSpacing":12})),
-        ("x\u{302}", json!({})),
-    ];
-    for (letter, look) in letters {
+    let letters = [("o", 0.0), ("o", 12.0), ("o", -6.0), ("x\u{302}", 0.0)];
+    for (letter, space) in letters {
+        let look = json!({"letterSpacing":space});
         let (level, whole) = middle(&shown("along-letter", letter, look.clone()));
         // From the origin of the line, which is at 20, 80.
         let from = level - Point::new(20.0, 80.0);
-        let wide = width(letter);
+        let wide = width(letter) + space;
         for step in 0..12 {
             let offset = 10.0 + 18.0 * f64::from(step);
             let mut look = look.clone();

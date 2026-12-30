@@ -12,6 +12,8 @@ const texts = {
   "text-left": words("Round and round"),
   "text-center": words("Centered", { textAlign: "center" }),
   "text-right": words("At the end", { textAlign: "right", letterSpacing: 2 }),
+  "text-tracked": words("SPACED", { letterSpacing: 12 }),
+  "text-tracked-end": words("FAR APART", { textAlign: "right", letterSpacing: 14 }),
   "text-start": words("Later", { textPath: { ...ARC, start: 0.5 } }),
   "text-view": words("In a view box", { textPath: { path: "M1 9Q6 1 11 9", viewBox: [12, 10] } }),
   "text-wave": words("Up, down & up again", { textPath: { path: "M4 60C30 0 50 20 66 48S110 90 128 30" }, fontSize: 15 }),

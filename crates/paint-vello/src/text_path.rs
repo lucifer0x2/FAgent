@@ -117,8 +117,9 @@ pub(crate) fn around(n: &SceneNode) -> Option<Rect> {
         f64::from(n.bounds.y) + f64::from(b.y),
     );
     let size = (f64::from(b.width), f64::from(b.height));
-    // Half a wide letter goes on where the path ends, and accents go up.
-    let reach = 1.3 * f64::from(n.font_size);
+    // Half a wide letter goes on where the path ends, and accents go up. So does half of the space
+    // after a letter: it is turned with it.
+    let reach = 1.3 * f64::from(n.font_size) + f64::from(n.letter_spacing).abs() / 2.0;
     Some(Rect::from_origin_size(corner, size).inflate(reach, reach))
 }
 
@@ -189,10 +190,18 @@ mod tests {
     #[test]
     fn letters_are_where_culling_and_plans_look_for_them() {
         let mut resources = resources();
-        for (offset, words) in [(0.0, "ẪWg—"), (100.0, "ẪWg—"), (70.0, "jJ—Ậ")] {
+        // The space after a letter is half before and half behind the place where it is turned.
+        for (offset, words, space) in [
+            (0.0, "ẪWg—", 0.0),
+            (100.0, "ẪWg—", 0.0),
+            (70.0, "jJ—Ậ", 0.0),
+            (-200.0, "Wg", 400.0),
+            (60.0, "gW—", -120.0),
+        ] {
             let bounds = json!({"x":10,"y":20,"width":60,"height":100});
             let path = json!({"path":"M10 20l60 100l0 20","offset":offset,"bounds":bounds});
             let look = json!({"fontId":"noto","fontSize":40,"lineHeight":44,"fill":"#000","textPath":path,
+                "letterSpacing":space,
                 "lines":[{"text":words,"x":0,"y":30,"width":10}]});
             let scene = scene(
                 vec![node("t", None, "text", [300.0, 300.0, 20.0, 20.0], look)],
@@ -202,7 +211,10 @@ mod tests {
             let n = &scene.nodes[0];
             let font = resources.fonts.get_mut("noto").unwrap();
             let ink = text::extent(n, font);
-            assert!(ink.width() > 20.0 && ink.y0 > 280.0, "{ink:?}");
+            assert!(
+                ink.width() > 10.0 && (space != 0.0 || ink.y0 > 280.0),
+                "{ink:?}"
+            );
             assert!(direct::room(n).contains_rect(ink), "{ink:?}");
             assert!(
                 Prepared::new(&scene).extents[0].contains_rect(ink),
