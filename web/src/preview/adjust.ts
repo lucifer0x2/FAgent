@@ -4,6 +4,7 @@
  * `fixtures/adjust.json`. The painters do the same to the pixels themselves. Pure.
  */
 import type { Adjust, Scene, SceneFill, SceneNode } from "../../../renderer/types.ts";
+import { paintsOf } from "./made.ts";
 import type { Markup } from "./vectorServer.ts";
 
 const KEYS = ["exposure", "contrast", "saturation", "temperature", "tint", "highlights", "shadows"] as const;
@@ -78,11 +79,7 @@ function filter(adjust: Adjust): Markup {
 export const adjustOf = (fill: SceneFill | undefined): Adjust | undefined =>
   typeof fill === "object" && fill.type === "image" ? fill.adjust : undefined;
 
-function adjusts(node: SceneNode): (Adjust | undefined)[] {
-  const strokes = [node.stroke, ...(node.extraStrokes ?? [])].map((stroke) => stroke?.paint);
-  const fills = [node.fill, ...(node.extraFills ?? []), node.vector?.fill, ...(node.vector?.extraFills ?? [])];
-  return [node.adjust, ...[...fills, ...strokes, node.textStroke?.paint].map(adjustOf)];
-}
+const adjusts = (node: SceneNode) => [node.adjust, ...paintsOf(node).map(adjustOf)];
 
 /** One filter for each way in which an image of `scenes` is adjusted. */
 export function adjustFilters(scenes: Scene[]): Markup[] {

@@ -42,8 +42,12 @@ test("there is one filter for each way an image is adjusted, in any place and st
   );
   const state = scene(node({ id: "d", extraFills: [photo({ tint: 1 })] }));
   const filters = adjustFilters([base, state]);
-  const ids = filters.map(({ attributes }) => `url("#${attributes.id}")`);
-  assert.deepEqual(ids, [adjustUrl(gray), adjustUrl(warm), adjustUrl({ tint: 1 })]);
+  const urls = (all: typeof filters) => all.map(({ attributes }) => `url("#${attributes.id}")`);
+  assert.deepEqual(urls(filters), [adjustUrl(gray), adjustUrl(warm), adjustUrl({ tint: 1 })]);
+  const line = (color: ImagePaint) => scene(node({ kind: "vector", fill: "transparent", vector: {
+    viewBox: [0, 0, 9, 9], stroke: { color, width: 1, cap: "round", join: "round" }, parts: [{ d: "M0 0h9" }],
+  } }));
+  assert.deepEqual(urls(adjustFilters([line(photo(gray)), line(photo(warm))])), [adjustUrl(gray), adjustUrl(warm)]);
   assert.deepEqual(filters[0].children!.map(({ tag }) => tag), ["feComponentTransfer", "feColorMatrix"]);
   assert.deepEqual(adjustFilters([scene(node({ extraFills: [photo()] }))]), []);
 });

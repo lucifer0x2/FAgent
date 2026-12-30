@@ -51,6 +51,7 @@ function design(assetId) {
   add("list", "rectangle", { fill: ["#ffffff", fill(assetId, { opacity: 0.6 }), "#ff2d5530"] });
   add("tiles", "rectangle", { fill: fill(assetId, { fit: "tile", scale: 0.25 }) });
   add("icon", "vector", { viewBox: [24, 24], path: "M12 1l3 8h8l-6 5 2 9-7-5-7 5 2-9-6-5h8z", fill: fill(assetId) });
+  add("line", "vector", { viewBox: [24, 24], path: "M3 21C3 3 21 21 21 3", stroke: { color: fill(assetId), width: 4 } });
   add("text", "text", { text: "Sun", fontId: "font_bundled", fontSize: 60, lineHeight: 80, fill: fill(assetId) });
   add("hover-fill", "rectangle", { fill: "#35c2a0", states: { hover: { fill: fill(assetId, { adjust: { saturation: -1 } }) } } });
   add("hover-other", "rectangle", { fill: fill(assetId), states: { hover: { fill: { type: "image", assetId } } } });

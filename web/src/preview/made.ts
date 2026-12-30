@@ -39,7 +39,7 @@ const onPixels = ({ type }: Effect) => type === "halftone" || type === "dither";
 export const isPictured = (node: SceneNode) => !!node.effects?.some(onPixels);
 
 /** Everything that `node` is painted with. */
-const paintsOf = (node: SceneNode): (SceneFill | undefined)[] => [
+export const paintsOf = (node: SceneNode): (SceneFill | undefined)[] => [
   node.fill,
   ...(node.extraFills ?? []),
   node.vector?.fill,
