@@ -57,8 +57,8 @@ comparator tests are authored sources, not checked-in binary goldens.
   and spawned browser PID; `ps` reads only that PID's executable/arguments (the
   pinned build disables `Browser.getBrowserCommandLine`). The nominal Playwright
   executable is distinguished from the actual headless executable.
-- Changes to render (including `icc.rs` / `images.rs`), text, layout, manifests,
-  root lock or borrowed G3 sources invalidate the run as
+- Changes to render (including `icc.rs` / `images.rs`), text, layout, the vendored
+  `vello_common`, manifests, root lock or borrowed G3 sources invalidate the run as
   **INCONCLUSIVE_SOURCE_DRIFT**. No polling another worker or deploying to settle it.
 
 ## Fixtures, validity and license
@@ -140,6 +140,6 @@ and CMYK profiles on non-JPEG sources must remain explicit `UNSUPPORTED_FEATURE`
 limitations, never an untagged fallback. These bounded captures do not establish
 global ICC support or Task11 paint acceptance.
 
-Module checks: 8 Node comparator/reference/cleanup tests and 4 Rust fixture tests;
+Module checks: 9 Node comparator/reference/cleanup tests and 4 Rust fixture tests;
 strict own-workspace Clippy, own Rust formatting and JS syntax checks are rerunnable
 above. Every authored source module is below 200 lines; no size exception needed.

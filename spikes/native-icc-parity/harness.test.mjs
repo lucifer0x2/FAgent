@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compare } from "../native-paint-parity/compare.mjs";
 import { serve, withOracle } from "../native-paint-parity/oracle.mjs";
 import { expected, checkReference, effect } from "./reference.mjs";
-import { changed, browserIdentity } from "./runtime.mjs";
+import { changed, browserIdentity, identities } from "./runtime.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const raster = (width, pixel) => ({ width, height: 1, data: Buffer.from(Array.from({ length: width }, () => pixel).flat()) });
 
@@ -50,6 +51,18 @@ test("nontrivial profiles must have observed effect; sRGB control must not", () 
 test("source guard detects mutations, additions and removal", () => {
   assert.deepEqual(changed({ a: "1", b: "2" }, { a: "3", c: "4" }).sort(), ["a", "b", "c"]);
   assert.deepEqual(changed({ a: "1" }, { a: "1" }), []);
+});
+test("source guard sees the vendored Vello crate", async () => {
+  const root = resolve(here, "../.."), file = "vendor/vello_common/src/flatten_simd.rs";
+  const before = await identities(root, here);
+  assert.ok(before[file]); assert.ok(before["vendor/vello_common/Cargo.toml"]);
+  const copy = await mkdtemp(join(tmpdir(), "icc-sources-"));
+  try {
+    for (const name of Object.keys(before)) await cp(join(root, name), join(copy, name));
+    await appendFile(join(copy, file), "// changed\n");
+    const after = await identities(copy, join(copy, "spikes/native-icc-parity"));
+    assert.deepEqual(changed(before, after), [file]);
+  } finally { await rm(copy, { recursive: true, force: true }); }
 });
 test("loopback fixture server has ephemeral port and cleanup", async () => {
   const server = await serve(new Map([["/resource", { type: "application/octet-stream", bytes: Buffer.from([1, 2, 3]) }]]));
