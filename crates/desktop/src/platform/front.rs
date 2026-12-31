@@ -29,7 +29,7 @@ pub fn is_in_front(window: &Window, at: PhysicalPosition<f64>) -> bool {
     let at = view.convertPoint_toView(NSPoint::new(at.x, at.y), None);
     let at = native.convertPointToScreen(at);
     let front = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, 0, mtm);
-    front == native.windowNumber() && is_in_its_place(&native, mtm)
+    is_in_its_place(&native, mtm) && front == native.windowNumber()
 }
 
 /// Where the pointer is in the window, if the window is in front there.

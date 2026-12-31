@@ -256,6 +256,8 @@ impl App {
         let mut egui = recovery::egui_state(&self.context, &window, event_loop, &graphics.gpu);
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
+        // The first question takes three frames' time, which no move has to wait for.
+        platform::pointer(&window);
         self.graphics = Some(graphics);
         let clock = self.watch.as_ref().is_none_or(|watch| watch.clock);
         self.window = Some(AppWindow {

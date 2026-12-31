@@ -382,10 +382,14 @@ some of their room, and shown as they are until then. Images that the
 - **Whether the window is in front** (`platform/front.rs`): macOS tells nobody that Mission Control is open, and may
   go on sending the pointer's moves, placed on the picture it shows of the window. AppKit's answer for
   the window at a point is no help there: it passes the Dock's own windows and names ours. So the window
-  also has to be shown in its own size, which `CGWindowListCopyWindowInfo` tells without a permission: Mission Control
-  scales every window, App Exposé even a single one, by some 4%. Both questions together take about
-  0.3 ms, once per move or step of a scroll, and none while a button is held. A move that comes
-  while the window is on its way to its place is looked up again for a second.
+  also has to be shown in its own place and size, which `CGWindowListCopyWindowInfo` tells without a permission: Mission
+  Control scales every window, App Exposé even a single one, by some 4%.
+- **That question is asked seldom** (`pointer.rs`), because the thread that draws waits for the window server: 1 to 2 ms
+  as a rule, 5 to 6 at worst. An answer holds for 100 ms, and for all of a scroll or pinch with its momentum, and is
+  asked for once more when it runs out. A hand that moves asks 10 times a second, a scroll or pinch at
+  its start and after its end, a drag only when it is over. The first question of all takes longer, so it is asked while the
+  window opens. A window on its way to its place is asked about for a second after the last move.
+  With a question for every event, as at first, it was 120 a second, which took 7 to 16% of the thread's time.
 - `render/sheet`, `render/board`: the board's texture is a little larger than the canvas and its
   edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
   of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
