@@ -47,14 +47,15 @@ that one that shows others comes after them. `Prepared::make` (`made/make.rs`) d
 `vello_cpu` through the same encoder: a layer blur is the node with everything in it, a backdrop what its
 group painted before it, up to the root frame's edge and mirrored there, with the solid fills of the node
 over it: a bar and its backdrop are one image, whose frame needs no layer for its edge. On the desktop's board (`Prepared::for_board`) that
-goes for fills that blend as well, which `vello_cpu` then does. A blur is made at
+goes for fills that blend as well, which `vello_cpu` then does, but not in what a pattern repeats: a node paints its fills
+in one way everywhere. Until the picture is there they are left out. A blur is made at
 3 px for one standard deviation, a few kilobytes that serve every zoom, patch and export band. The host
 keeps them on its `Shelf` (textures, or pixels for `vello_cpu`), gives `make` a time limit per frame, and
 asks for another frame while some are left; until then the effect is left out. An export and a cover make
 all of them first. Pictures go with their `Prepared`: a lost device or another backend
 drops them, and what a late font or image changes is made again. After a commit those of the revision before stand in
 until the new ones are made (`made/last.rs`), for effects that are as they were, in the same place and with the same
-nodes in them. Images inside a picture, of nodes and of
+nodes in them. That of what is behind a box goes with the box wherever that is moved, unless a node behind it is gone. Images inside a picture, of nodes and of
 fills, need pixels on the CPU, so a GPU host keeps a copy of those images alone, 512 px at most
 (`Resources::add_copy`); an export has all of theirs. A picture is much smaller than what it shows, so the encoder takes the copy
 halved as often as its scale needs: without that a fine pattern would come out as one of its dots instead
@@ -67,8 +68,9 @@ coarser. What each may have goes in powers of two, down when it has to and up on
 as many, so frames that come and go do not have the pictures of all others made anew. The old ones are drawn until the new ones are there. Beyond 64 MB frames out of view
 keep none. That is the web viewer's way (`engine-wasm/src/draw.rs`). The desktop app has a thread that makes them: the one that draws
 asks `Prepared::wanted`, the other one makes each as pixels with fonts and images it shares (`Sources`), and
-`Prepared::take` puts them on the shelf (`made/ordered.rs`). They are then only as fine as they are looked at
-([DESKTOP.md](DESKTOP.md)).
+`Prepared::take` puts them on the shelf (`made/ordered.rs`). What shows through a glass is then only as fine as it is looked at,
+unless another kind of picture shows the glass ([DESKTOP.md](DESKTOP.md)). A pixel of it that is wider than the line of light along the
+outline has the mean of that (`made/glass.rs`).
 Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px
 and come with halves of themselves, which are drawn from further away. The
 effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A blur that grows

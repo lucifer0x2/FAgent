@@ -391,23 +391,31 @@ some of their room, and shown as they are until then. Images that the
   the frame before asked for, takes what is done, 8 MiB per frame at most but one at least, and never waits: until a
   picture is there the effect is left out, or a coarser one is drawn. What is made waits in its version of the frame on
   the board, and goes with that after a commit, with a closed tab or a project that is loaded anew; a new GPU gets
-  what the old one had not taken yet. If making one panics, the effect is left out until the next commit. A new picture is drawn where it
+  what the old one had not taken yet. One that shows others is not made while one of those is missing (`made/ordered.rs`).
+  If making one panics, the effect is left out until the next commit. A new picture is drawn where it
   shows, in patches; more than 8 of them, or half the board, is a whole draw. After a commit the old ones are drawn until the
-  new ones are made. The textures are freed with their frame, tab or project.
+  new ones are made; that of a glass or a backdrop blur moves with its box and is stretched to that (`made/last.rs`). The
+  textures are freed with their frame, tab or project.
 - **Fills over a glass are in its picture**, also those that blend with what is behind it, as every fill of a liquid
   glass does (`Prepared::for_board`): each would be a layer, a blend pass and a copy back, after all that lies before it in its
   frame, and that frame would keep its layers. That needs a frosted glass or a backdrop blur over a root frame with an opaque
-  fill, outside of faded, masked and blending groups, and solid fills, over a plain blur not by `color-dodge` or
-  `saturation`: then the picture has all that they meet. Along
-  the outline one part covers a pixel where three did, which is up to 40 of 255 off. Until the picture is
-  there the fills are drawn as plain ones. `render::glass_tests` counts the render passes of a whole page: 5 to 15 up to
-  200 %.
+  fill, outside of faded, masked and blending groups and of what a pattern repeats, and solid fills, over a plain blur not
+  by `color-dodge` or `saturation`: then the picture has all that they meet. Along
+  the outline one part covers a pixel where three did, which is up to 40 of 255 off. A glass that has neither its picture nor
+  one of the revision before, because it is new or its picture was dropped, is drawn without the fills that blend: it is clear for a
+  moment, and never a plate in their color. `render::glass_tests` counts the layers and, on Metal, the render passes of a
+  whole page: 5 to 15 passes up to 200 %.
 - **How fine those of glass are** follows the zoom, in steps of 2, from 1/64 to 2 pixels per px: 0.85 to 1.7 for each device px. So a page
   with 165 of them has all in 27 MiB and 0.2 s when it is looked at as a whole, instead of 217 MiB and 0.6 s, and the
-  next step is ordered before the last one has to be stretched. Finer ones stay, so zooming out and back makes nothing. When the view has all it
-  needs, the frames around it get coarse ones, the nearest first, for the moment they are panned to. Beyond 256 MiB the
-  frames that were not in view for the longest lose theirs, then those in view their finest sizes, and tabs that are not in front all of
-  them. If those in view want more than 40 Mpx together, the largest are coarser (`engine-wasm/src/pictures.rs`). An image that is on the
+  next step is ordered before the last one has to be stretched. Finer ones stay, so zooming out and back makes nothing. A
+  glass in a picture that has the same pixels at every zoom (a layer effect, a backdrop blur, a tile, a mask) has 2 pixels per px at
+  every zoom too, and one in another glass follows the zoom with that. When the view has all it
+  needs, the frames around it get theirs, those of glass coarse ones, the nearest first, for the moment they are panned to.
+- **Pictures take 256 MiB**, those of all tabs together, with those made ahead and those that wait to be shown. Only what is in
+  view may take more; if that wants more than 40 Mpx, the largest are coarser. Beyond 256 MiB tabs that are
+  not in front lose theirs, then the frames that were not in view for the longest, then those in view their finest sizes.
+  What is made ahead ends where the most that a frame's pictures can take would not fit any more, so none is
+  dropped for it, and a view at rest comes to rest (`engine-wasm/src/pictures.rs`). An image that is on the
   GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
@@ -438,8 +446,9 @@ some of their room, and shown as they are until then. Images that the
   every side, in every frame of a zoom, so shadows are computed where that shows little (`direct/blur.rs`). From
   a deviation of 12 px on, at the smallest scale of the band, one is computed whatever lies around it, unless
   smoothed corners put it off by more than 2. Those from 3 px on may be off by 8 together, wherever they lie on
-  one another. A thinner one is a line that moves by a part of a pixel: it may be off by 40, or 80 inside of its
-  box, for black on white. On designs that is half as much at most: 20, and 40 on an outline one pixel wide. Lines
+  one another. A thinner one is a line that moves by a part of a pixel: it may be off by 40, or 80 inside of a pane of
+  glass, for black on white. On designs that is half as much at most: 20, and 40 on the outline of a glass. Several
+  of them in one place come to 1.5 times that together. Lines
   count along the side of the box that they are on. If that is too much, all shadows of the node that are not
   wide have their filter. Shadows of text and vectors still go through the filter up to 400 px.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a

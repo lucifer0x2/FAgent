@@ -57,7 +57,8 @@ fn load(gpu: &Gpu, window: &mut Window<'_>, tab: &mut Tab) {
     assert_eq!(tab.remaining(), 0);
 }
 
-/// It was up to 860 when shadows went through filters and every fill that blends had a layer.
+/// It was up to 860 when shadows went through filters and every fill that blends had a layer. Passes are only counted
+/// on Metal, layers everywhere: there were 2,700 at just over 25 %, and 670 with the shadows computed.
 #[test]
 fn a_page_of_glass_takes_few_render_passes_at_any_zoom() {
     let Some(gpu) = gpu() else { return };
@@ -70,7 +71,19 @@ fn a_page_of_glass_takes_few_render_passes_at_any_zoom() {
     let at = &tab.board().frames[6];
     let (x, y) = (at.x + at.width / 2.0, at.y + at.height / 2.0);
     let mut counted = Vec::new();
-    for zoom in [0.12, 0.2, 0.249, 0.251, 0.35, 0.5, 0.75, 1.0, 2.0, 4.0] {
+    // With the most layers that it may take there.
+    for (zoom, most) in [
+        (0.12, 170),
+        (0.2, 120),
+        (0.249, 70),
+        (0.251, 390),
+        (0.35, 350),
+        (0.5, 90),
+        (0.75, 50),
+        (1.0, 30),
+        (2.0, 10),
+        (4.0, 10),
+    ] {
         tab.camera = Camera {
             zoom,
             x: 960.0 - x * zoom,
@@ -79,15 +92,17 @@ fn a_page_of_glass_takes_few_render_passes_at_any_zoom() {
         while window.draw(&mut tab) {}
         // Once more, as in a pinch: with all pictures there.
         tab.camera.zoom *= 1.001;
-        let before = passes::count();
+        let (before, layers) = (passes::count(), window.painter.draws().layers);
         window.draw(&mut tab);
         counted.push((
             zoom,
+            (window.painter.draws().layers - layers, most),
             passes::count().zip(before).map(|(now, then)| now - then),
         ));
     }
     println!("{counted:?}");
-    for (zoom, passes) in counted {
+    for (zoom, (layers, most), passes) in counted {
+        assert!((1..=most).contains(&layers), "{layers} layers at {zoom}");
         // From there the light along the smoothed corners is as wide as what they differ by from round ones, and has
         // its filter.
         let most = if zoom < 4.0 { 20 } else { 30 };
