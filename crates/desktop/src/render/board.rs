@@ -86,6 +86,10 @@ pub struct Draws {
     pub whole: usize,
     /// Parts that came into view.
     pub patches: usize,
+    /// Layers in all of these.
+    pub layers: usize,
+    /// Pictures that were made for effects.
+    pub pictures: usize,
 }
 
 pub struct BoardPainter {
@@ -211,6 +215,7 @@ impl BoardPainter {
         if let Some(error) = making.failed {
             eprintln!("board: a picture was not made: {error}");
         }
+        self.draws.pictures += making.shown.len();
         (making.shown, making.left)
     }
 
@@ -235,6 +240,7 @@ impl BoardPainter {
         let drawn = self
             .vello
             .render(&gpu.device, &gpu.queue, &mut tab.model, &view, at);
+        self.draws.layers = self.vello.layers;
         let Err(failure) = drawn else {
             return true;
         };

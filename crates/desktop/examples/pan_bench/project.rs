@@ -1,6 +1,6 @@
 //! A large synthetic project: one page of landing pages and phone screens with the mix a real
 //! one has (clipping cards, soft shadows, strokes, gradients, a lot of small text).
-use fagent_storage::{BatchRequest, Storage};
+use fagent_storage::{BatchRequest, ImportAssetRequest, Storage};
 use serde_json::{json, Value};
 
 const COPY: [&str; 4] = [
@@ -159,13 +159,44 @@ pub fn operations(screens: usize, bars: Option<&str>) -> Vec<Value> {
     (0..screens).flat_map(|index| screen(index, bars)).collect()
 }
 
+/// A picture of 192 × 128 px.
+fn sky(project: &str) -> ImportAssetRequest {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 192, 128);
+    encoder.set_color(png::ColorType::Rgb);
+    let rows =
+        (0..128u32).flat_map(|y| (0..192u32).flat_map(move |x| [90 + x / 2, 210 - y, 230 - x / 3]));
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&rows.map(|value| value as u8).collect::<Vec<_>>())
+        .unwrap();
+    writer.finish().unwrap();
+    ImportAssetRequest {
+        project_id: project.into(),
+        expected_revision: 0,
+        idempotency_key: "sky".into(),
+        media_type: "image/png".into(),
+        bytes,
+        font: None,
+    }
+}
+
 /// A project with these `frames` on its page `home`; returns its ID.
 pub fn seed(storage: &Storage, frames: &[Value]) -> String {
     let project = storage.create_project("large", "Large").unwrap();
+    // Images are those of `glass`, which are all the same one.
+    let mut frames = frames.to_vec();
+    let mut photo = None;
+    for frame in &mut frames {
+        if let Some(asset) = frame["props"].get_mut("assetId") {
+            let import = || project.import_asset(sky(project.id())).unwrap().asset.id;
+            *asset = photo.get_or_insert_with(import).clone().into();
+        }
+    }
     let home = json!({"op":"create_node","id":"home","kind":"page","parentId":null,
         "props":{"name":"Home"}});
     let mut operations = vec![home];
-    operations.extend_from_slice(frames);
+    operations.extend(frames);
     for (index, operations) in operations.chunks(500).enumerate() {
         let request: BatchRequest = serde_json::from_value(json!({
             "projectId":project.id(),"idempotencyKey":format!("seed-{index}"),

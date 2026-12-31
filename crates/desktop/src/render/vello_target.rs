@@ -37,6 +37,8 @@ pub struct VelloTarget {
     /// The same for the renderer's own depth texture.
     depth_needed: u64,
     depth_unneeded: Unneeded,
+    /// Layers of everything drawn since launch.
+    pub(super) layers: usize,
     /// [`COVERAGE_MAX`].
     pub(super) coverage_max: usize,
     /// How often a view was divided.
@@ -138,6 +140,7 @@ impl VelloTarget {
             layers_unneeded: Unneeded::default(),
             depth_needed: 0,
             depth_unneeded: Unneeded::default(),
+            layers: 0,
             coverage_max: COVERAGE_MAX,
             #[cfg(test)]
             divided: 0,
@@ -360,7 +363,7 @@ impl VelloTarget {
             // Outline paths, as the browser engine: the glyph atlas fails the parity gate.
             text: GpuText::Outlines,
         };
-        draw(&mut painter, model, view);
+        self.layers += draw(&mut painter, model, view).layers;
         self.scene.flush();
         let divisible = view.width.max(view.height) > SMALLEST_PART;
         if self.scene.coverage_bytes() > self.coverage_max && divisible {

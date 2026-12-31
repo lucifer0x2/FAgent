@@ -563,7 +563,7 @@ scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignore
 cargo test -p fagent-desktop --test real_agents -- --ignored --nocapture            # the installed claude and codex, in temporary folders
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
-cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board; `--sheet glass` for one of liquid glass
 SEEDS=0..20000 cargo test --release -p fagent-desktop --lib hunt_tests -- --nocapture             # more damaged projects than the 300 of a normal run
 cargo run --release -p fagent-desktop --features fault-injection --example panic_check             # real window: a panic in three places, and a kill while opening
 cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a project; more sizes in the file
