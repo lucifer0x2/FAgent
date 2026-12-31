@@ -4,10 +4,10 @@ resolver = "2"
 
 # Changed copies of four Vello crates, from one commit of a repository of their own.
 [patch.crates-io]
-vello_gpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
-vello_cpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
-vello_common = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
-vello_gpu_shaders = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
+vello_gpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }
+vello_cpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }
+vello_common = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }
+vello_gpu_shaders = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }
 
 [workspace.package]
 edition = "2021"

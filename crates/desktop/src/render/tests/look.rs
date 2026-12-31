@@ -338,7 +338,7 @@ fn pages_panned_show_what_a_first_look_would() {
     assert!(most <= 5, "{most} of 255");
 }
 
-/// Vello blurs this one with a filter, in a layer larger than the view.
+/// This one is computed. A filter would need a layer larger than the view.
 #[test]
 fn a_strong_shadow_far_zoomed_in_does_not_empty_the_board() {
     let Some(gpu) = gpu() else { return };
