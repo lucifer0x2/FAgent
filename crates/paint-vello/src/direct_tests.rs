@@ -191,12 +191,50 @@ fn a_clip_with_smoothed_corners_cuts_what_only_a_round_one_holds() {
     assert!(cut > 4, "{cut}");
 }
 
+/// The filter blurs whole pixels, which makes a narrow shadow another one.
 #[test]
-fn a_strong_shadow_keeps_its_filter() {
-    let shadow = json!([{"x": 0, "y": 6, "blur": 20, "spread": 0, "color": "#000000cc"}]);
-    let look = json!({"fill": "#ffffff", "shadow": shadow});
-    let pair = look_at_one(look);
-    assert_eq!((pair.direct.layers, pair.over(0)), (1, 0));
+fn a_strong_narrow_shadow_keeps_its_filter() {
+    let look = |blur: u32| {
+        let shadow = json!([{"x": 0, "y": 6, "blur": blur, "spread": 0, "color": "#000000cc"}]);
+        look_at_one(json!({"fill": "#ffffff", "shadow": shadow}))
+    };
+    let narrow = look(3);
+    assert_eq!((narrow.direct.layers, narrow.over(0)), (1, 0));
+    let wide = look(20);
+    assert_eq!((wide.direct.layers, wide.over(5)), (0, 0));
+}
+
+/// Far zoomed in a filter needs layers far larger than the screen, for any number of shadows.
+#[test]
+fn wide_shadows_are_computed_whatever_is_around_them() {
+    let glow = json!({"blur": 16, "color": "#ffffffff", "inset": true});
+    let look = |radius: f64, smoothing: f64| {
+        json!({"fill": "#ffffff66", "radius": radius, "cornerSmoothing": smoothing,
+            "shadow": [{"y": 4, "blur": 24, "color": "#1d2433ff"}, glow]})
+    };
+    let nodes = |smoothing: f64| -> Vec<Value> {
+        let place = |i: usize| [3.0 * i as f32, 2.0 * i as f32, 30.0, 26.0];
+        let one = |i: usize| {
+            node(
+                &format!("n{i}"),
+                None,
+                "frame",
+                place(i),
+                look(12.0, smoothing),
+            )
+        };
+        (0..6).map(one).collect()
+    };
+    for smoothing in [0.0, 0.6, 1.0] {
+        let near = Affine::translate((40.0, 30.0)) * Affine::scale(8.0);
+        let pair = pair(nodes(smoothing), near, &mut Resources::new());
+        assert!(pair.layered.layers >= 12, "{}", pair.layered.layers);
+        assert_eq!(pair.direct.layers, 0, "{smoothing}");
+        // Each of the twelve is off by as much as the filter is.
+        let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+        println!("{smoothing}: {far}");
+        assert!(far <= 12, "{smoothing}: {far}");
+    }
 }
 
 fn look_at_one(look: Value) -> Pair {
@@ -273,7 +311,7 @@ fn what_sticks_out_is_cut_with_its_children_shadows_and_strokes() {
 /// A row as high as its cards cuts their shadows, which meet in the gaps between them.
 #[test]
 fn cards_that_fill_a_row_need_no_layer_for_soft_shadows() {
-    for (color, layers) in [("#1d243322", 0), ("#1d2433", 4)] {
+    for (color, layers) in [("#1d243322", 0), ("#1d2433", 3)] {
         let shadow = json!([{"x": 0, "y": 4, "blur": 12, "spread": 0, "color": color}]);
         let row = json!({"fill": "transparent", "clip": true});
         let mut nodes = vec![node("row", None, "frame", [20.0, 20.0, 288.0, 100.0], row)];

@@ -28,6 +28,7 @@ pub(crate) fn gpu() -> Option<Gpu> {
 
 /// Three frames with everything a patch could cut in two: text, round clips, strokes, gradients,
 /// half transparent groups and `shadow` around and inside every card.
+/// `shadow` is for shadows of the cards, which are computed, and of a text in each, which a filter draws.
 pub(super) fn board(shadow: bool) -> Tab {
     let mut nodes = vec![node("home", None, "page", json!({}))];
     for (frame, fill) in [("one", "#ffffff"), ("two", "#f6efe2"), ("three", "#17324d")] {
@@ -42,7 +43,7 @@ pub(super) fn board(shadow: bool) -> Tab {
             let id = format!("{frame}-{card}");
             let (x, y) = (24 + card % 2 * 284, 24 + card / 2 * 256);
             let opacity = if card == 4 { 0.6 } else { 1.0 };
-            let shadow = if shadow {
+            let shadows = if shadow {
                 json!([{"x":3,"y":9,"blur":24,"color":"#13182a33"},
                     {"x":0,"y":0,"blur":14,"inset":true,"color":"#c2562f55"}])
             } else {
@@ -56,17 +57,22 @@ pub(super) fn board(shadow: bool) -> Tab {
                     "opacity":opacity,
                     "fill":{"type":"linear","angle":30,"stops":[[0,"#dbe8ff"],[1,"#fff1c4"]]},
                     "stroke":{"color":"#35507a","width":3,"align":"inside"},
-                    "shadow":shadow,
+                    "shadow":shadows,
                     "layout":{"mode":"free"}}),
             ));
+            let glow = match shadow {
+                true => json!([{"y":2,"blur":6,"color":"#c2562f99"}]),
+                false => json!([]),
+            };
             for (row, size) in [30, 17, 12, 9].into_iter().enumerate() {
+                let glow = if row == 0 { &glow } else { &json!([]) };
                 nodes.push(node(
                     &format!("{id}-{row}"),
                     Some(&id),
                     "text",
                     json!({"x":18,"y":16 + row * 50,"width":280,"height":44,"fontId":FONT,
                         "text":"Patches meet in the middle of words","fontSize":size,
-                        "lineHeight":size + 4,"fill":"#1d2433"}),
+                        "lineHeight":size + 4,"fill":"#1d2433","shadow":glow}),
                 ));
             }
         }

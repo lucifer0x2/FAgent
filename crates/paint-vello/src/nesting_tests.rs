@@ -1,6 +1,7 @@
 //! A painter that draws nothing and fails where a layer is inside a clip path, or where what is
 //! pushed and popped does not match: [`Painter::push_clip_path`] is not for layers.
 use crate::Painter;
+use vello_common::blurred_rounded_rect::BlurredCorners;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -34,7 +35,15 @@ impl Painter for Nesting {
     fn set_fill_rule(&mut self, _: Fill) {}
     fn fill_path(&mut self, _: &BezPath) {}
     fn fill_rect(&mut self, _: &Rect) {}
-    fn fill_blurred_rounded_rect_in(&mut self, _: &BezPath, _: &Rect, _: f32, _: f32, _: bool) {}
+    fn fill_blurred_rounded_rect_in(
+        &mut self,
+        _: &BezPath,
+        _: &Rect,
+        _: BlurredCorners,
+        _: f32,
+        _: bool,
+    ) {
+    }
     fn push_clip_layer(&mut self, _: &BezPath) {
         self.layer();
     }

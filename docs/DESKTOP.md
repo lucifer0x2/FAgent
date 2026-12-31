@@ -404,16 +404,21 @@ some of their room, and shown as they are until then. Images that the
   for what is in view: a strip that a pan brings in has to look as it would in the whole. It bounds
   how far any pixel can be from the layered drawing and keeps the layer above 8 of 255. At the edge
   of a clip that is what all parts sharing a device pixel can differ by, whatever their colors; to
-  it come the error of computed blurs (4 at most, neighbors included), what clips further in are off
+  it come the error of computed blurs (4 at most, narrow neighbors included), what clips further in are off
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
   its own fill, or a card with its photo end at or cross the same edge. A blur keeps its filter when
-  it is narrow, strong, or on uneven corners; smoothed corners are computed as round ones, and what
-  that is off by counts too. A text whose letters or lines share a pixel at such an
+  it is both narrow and strong, or on corners that are wider than high. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
   another plan once those have arrived. A blend mode can make any difference larger, so what lies below
   a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer.
+- **Computed blurs** are the Gaussian of the box to within 1.5 of 255, with another radius for each corner;
+  of smoothed corners they know the area, middle and spread of what those lack of an arc
+  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). The filter is off by up to 4 itself. So from a
+  deviation of 12 device px on a shadow is computed whatever lies around it. Its filter would need a layer
+  that is three deviations larger than the view on every side, for every shadow, in every frame of a zoom.
+  Shadows of text and vectors still go through the filter up to 400 px.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
   view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
   which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and
@@ -432,8 +437,7 @@ some of their room, and shown as they are until then. Images that the
   right on the M3 Pro; other chips were not tried.
 - **Layer textures** may grow to 6144 px. Vello draws nothing at all when a layer is larger than its
   limit, and a filtered shadow needs one larger than the view: such a view is drawn in halves, down
-  to 256 px, and a blur too wide even for that is computed, with layers as well as without: the four
-  quarters of a box each with the radius of their corner. The label of a missing image is wider than
+  to 256 px, and a blur too wide even for that is computed, with layers as well as without. The label of a missing image is wider than
   the image, and counts for culling on the desktop, so that halves and strips have all of it. A draw that fails for another reason is
   not taken for the board; the next frame tries again. Layer textures of more than 128 MiB are freed
   after 30 frames that did not need them, and hiding the window frees all that scenes made the

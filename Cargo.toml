@@ -2,11 +2,12 @@
 members = ["crates/vector", "crates/layout", "crates/storage", "crates/server", "crates/text", "crates/paint-core", "crates/scene-input", "crates/scene-wasm", "crates/node-memory", "crates/paint-vello", "crates/engine-wasm", "crates/desktop", "spikes/vello-gpu/wasm", "spikes/desktop-shell"]
 resolver = "2"
 
-# Changed copies of three Vello crates, from one commit of a repository of their own.
+# Changed copies of four Vello crates, from one commit of a repository of their own.
 [patch.crates-io]
-vello_gpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "70c66351d89ed4ffd786b447cb462458ef1cf25a" }
-vello_common = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "70c66351d89ed4ffd786b447cb462458ef1cf25a" }
-vello_gpu_shaders = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "70c66351d89ed4ffd786b447cb462458ef1cf25a" }
+vello_gpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
+vello_cpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
+vello_common = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
+vello_gpu_shaders = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "4fb7fbaccf7dc3e3e97aa068d250848d52f74de1" }
 
 [workspace.package]
 edition = "2021"

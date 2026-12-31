@@ -8,6 +8,9 @@
 //!
 //! `--sheet hole|joined|taper|curve` (Task 65): 200 shapes of 88 px on every sheet, joined by a fill rule or
 //! by layers, tapered lines, or as many words along an arc.
+//!
+//! `--sheet wallet`: one phone screen with the shadows of a glass design, around and in cards, a bar
+//! and round buttons. The bar is in the middle, to be looked at from very near.
 use serde_json::{json, Value};
 
 const SIZE: (usize, usize) = (1920, 1080);
@@ -94,8 +97,78 @@ fn shape(kind: &str, frame: &str, i: usize) -> Option<Value> {
     Some(json!({"op":"create_node","id":id,"kind":node,"parentId":frame,"props":props}))
 }
 
+/// A phone screen with a bar of round buttons over cards; the button in the middle is dark.
+fn wallet() -> Vec<Value> {
+    let node = |id: &str, kind: &str, parent: &str, at: [i32; 4], look: Value| {
+        let mut props = json!({"x":at[0],"y":at[1],"width":at[2],"height":at[3]});
+        let (Value::Object(all), Value::Object(look)) = (&mut props, look) else {
+            unreachable!("both are objects");
+        };
+        all.extend(look);
+        json!({"op":"create_node","id":id,"kind":kind,"parentId":parent,"props":props})
+    };
+    let glow = |blur: u32| json!({"blur":blur,"color":"#ffffffb0","inset":true});
+    let sky = json!({"type":"linear","angle":120,"stops":[[0,"#8fe3e0"],[1,"#b0a8ee"]]});
+    let glass = json!([{"type":"backdrop-blur","radius":12}]);
+    let screen =
+        json!({"name":"Wallet","fill":sky,"radius":40,"clip":true,"layout":{"mode":"free"}});
+    let mut operations = vec![node("screen-0", "frame", "home", [0, 0, 390, 844], screen)];
+    for i in 0..18 {
+        let id = format!("card-{i}");
+        let at = [16 + 124 * (i % 3), 30 + 134 * (i / 3), 110, 118];
+        let look = json!({"fill":"#ffffff80","radius":24,"cornerSmoothing":0.6,"layout":{"mode":"free"},
+            "stroke":{"color":"#ffffffc0","width":1},
+            "shadow":[{"y":4,"blur":12,"color":"#1d243330"},glow(8)]});
+        operations.push(node(&id, "frame", "screen-0", at, look));
+        let flag = json!({"fill":"#d22630","radius":12,"cornerSmoothing":0.6});
+        operations.push(node(
+            &format!("{id}-flag"),
+            "rectangle",
+            &id,
+            [12, 12, 36, 36],
+            flag,
+        ));
+        let price = json!({"text":"1,240","fontId":"font_bundled","fontSize":18,"lineHeight":24,"fill":INK});
+        operations.push(node(
+            &format!("{id}-price"),
+            "text",
+            &id,
+            [12, 70, 90, 24],
+            price,
+        ));
+    }
+    let bar = json!({"fill":"#ffffff66","radius":38,"effects":glass,"layout":{"mode":"free"},
+        "stroke":{"color":"#ffffffd0","width":1.5},
+        "shadow":[{"y":8,"blur":24,"color":"#1d243340"},glow(16)]});
+    operations.push(node("bar", "frame", "screen-0", [16, 384, 358, 76], bar));
+    let ring = json!({"type":"conic","stops":[[0,"#f7b7dc"],[0.3,"#ffee00"],[0.6,"#b5ebeb"],[1,"#f7b7dc"]]});
+    for i in 0..5 {
+        let id = format!("button-{i}");
+        let dark = i == 2;
+        let mut look = json!({"fill":if dark { "#05040a" } else { "#faf8fc" },"radius":26,
+            "layout":{"mode":"free"},"shadow":[{"y":4,"blur":20,"color":"#1d243366"}]});
+        if dark {
+            look["stroke"] = json!({"color":ring,"width":2});
+        }
+        operations.push(node(&id, "frame", "bar", [14 + 70 * i, 12, 52, 52], look));
+        let mut icon = icons()[i as usize].clone();
+        icon["fill"] = json!(if dark { "#b5ebeb" } else { INK });
+        operations.push(node(
+            &format!("{id}-icon"),
+            "vector",
+            &id,
+            [14, 14, 24, 24],
+            icon,
+        ));
+    }
+    operations
+}
+
 /// The operations that make the frames of `kind` on the page `home`.
 pub fn operations(kind: &str) -> Vec<Value> {
+    if kind == "wallet" {
+        return wallet();
+    }
     let icons = icons();
     let mut operations = Vec::new();
     for sheet in 0..SHEETS {

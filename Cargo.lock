@@ -6166,7 +6166,7 @@ dependencies = [
 [[package]]
 name = "vello_common"
 version = "0.4.0"
-source = "git+https://github.com/lucifer0x2/fagent-vello?rev=70c66351d89ed4ffd786b447cb462458ef1cf25a#70c66351d89ed4ffd786b447cb462458ef1cf25a"
+source = "git+https://github.com/lucifer0x2/fagent-vello?rev=4fb7fbaccf7dc3e3e97aa068d250848d52f74de1#4fb7fbaccf7dc3e3e97aa068d250848d52f74de1"
 dependencies = [
  "bytemuck",
  "fearless_simd 1.2.0",
@@ -6193,8 +6193,7 @@ dependencies = [
 [[package]]
 name = "vello_cpu"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
+source = "git+https://github.com/lucifer0x2/fagent-vello?rev=4fb7fbaccf7dc3e3e97aa068d250848d52f74de1#4fb7fbaccf7dc3e3e97aa068d250848d52f74de1"
 dependencies = [
  "bytemuck",
  "fearless_simd 1.2.0",
@@ -6207,7 +6206,7 @@ dependencies = [
 [[package]]
 name = "vello_gpu"
 version = "0.4.0"
-source = "git+https://github.com/lucifer0x2/fagent-vello?rev=70c66351d89ed4ffd786b447cb462458ef1cf25a#70c66351d89ed4ffd786b447cb462458ef1cf25a"
+source = "git+https://github.com/lucifer0x2/fagent-vello?rev=4fb7fbaccf7dc3e3e97aa068d250848d52f74de1#4fb7fbaccf7dc3e3e97aa068d250848d52f74de1"
 dependencies = [
  "bytemuck",
  "glifo 0.5.0",
@@ -6225,7 +6224,7 @@ dependencies = [
 [[package]]
 name = "vello_gpu_shaders"
 version = "0.4.0"
-source = "git+https://github.com/lucifer0x2/fagent-vello?rev=70c66351d89ed4ffd786b447cb462458ef1cf25a#70c66351d89ed4ffd786b447cb462458ef1cf25a"
+source = "git+https://github.com/lucifer0x2/fagent-vello?rev=4fb7fbaccf7dc3e3e97aa068d250848d52f74de1#4fb7fbaccf7dc3e3e97aa068d250848d52f74de1"
 dependencies = [
  "naga",
  "wesl",

@@ -169,7 +169,7 @@ pub struct DrawStats {
 }
 
 const BACKDROP_SHADOW: Color = Color::from_rgba8(29, 36, 51, 31); // #1d2433 at 0.12
-const BACKDROP_BLUR_SIGMA: f64 = 10.0; // Konva shadowBlur 20
+const BACKDROP_BLUR_SIGMA: f64 = 7.07; // Konva shadowBlur 20, as Vello 0.4 drew it
 const BACKDROP_OFFSET_Y: f64 = 5.0;
 
 /// [`Backdrop::Card`], far shadow first; the same proportions as a 390 px wide phone screen of
@@ -178,12 +178,12 @@ const CARD_SHADOWS: [CardShadow; 2] = [
     CardShadow {
         color: Color::from_rgba8(0x13, 0x2f, 0x3c, 0x13),
         y: 17.14,
-        sigma: 14.29,
+        sigma: 10.1,
     },
     CardShadow {
         color: Color::from_rgba8(0x17, 0x2c, 0x41, 0x11),
         y: 2.86,
-        sigma: 4.29,
+        sigma: 3.03,
     },
 ];
 
@@ -205,7 +205,7 @@ fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
                 p.fill_blurred_rounded_rect_in(
                     &source.inflate(reach, reach).to_path(0.1),
                     &source,
-                    0.0,
+                    0.0.into(),
                     BACKDROP_BLUR_SIGMA as f32,
                     false,
                 );

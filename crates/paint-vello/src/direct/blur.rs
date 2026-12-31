@@ -14,29 +14,40 @@ use vello_common::peniko::Color;
 /// may be off is for the edges of clips.
 pub(super) const MOST: f64 = 4.0;
 
+/// A blur of this deviation, device px, is computed whatever lies around it: it is nearer to a Gaussian
+/// than the filter's, which needs a layer far larger than the box then.
+const WIDE: f64 = 12.0;
+
 /// One shadow of a node.
 #[derive(Clone, Copy)]
 struct Blur {
     /// Its node.
     node: usize,
-    /// Within one and a half deviations of the edge of its box, where the formula is off most,
+    /// Within one and a half deviations of the edge of its box, where the two are apart most,
     /// and by how much.
     near: (Rect, f64),
     /// Everything it covers, and how far it is off outside of `near`.
     area: Rect,
     far: f64,
+    /// [`WIDE`], and its corners do not matter.
+    settled: bool,
 }
 
-/// How far the computed blur of a box `side` wide with corners of `radius` is off by, for an
-/// opaque shadow: at the most, and beyond one and a half deviations. In 255ths, all in device px.
+/// How far the computed blur of a box and the one of the filter are apart, for an opaque shadow whose
+/// deviation is `sigma` device px: at the most, and beyond one and a half deviations. In 255ths.
 ///
-/// Measured against the Gaussian for boxes up to ten times as long as wide, `sigma` from 0.02 to
-/// 2 sides and every radius. The filter blurs whole pixels, which shows when it is narrow.
-fn error(side: f64, radius: f64, sigma: f64) -> (f64, f64) {
-    let gentle = sigma <= 0.2 * side && radius <= 0.35 * side;
-    let (most, far) = if gentle { (6.0, 2.2) } else { (21.0, 6.5) };
-    let narrow = 10.0 / (sigma * sigma);
-    ((most + narrow).min(255.0), (far + narrow).min(255.0))
+/// Measured for boxes with round corners of every size. The computed one is within 1.5 of the
+/// Gaussian. The filter is off by up to 4 where it is wide, which is not counted there. It blurs whole
+/// pixels, which shows when it is narrow.
+fn error(sigma: f64) -> (f64, f64) {
+    if sigma >= WIDE {
+        return (1.5, 1.5);
+    }
+    let narrow = 1.0 / (sigma * sigma);
+    (
+        (2.0 + 24.0 * narrow).min(255.0),
+        (2.0 + 5.0 * narrow).min(255.0),
+    )
 }
 
 /// How far off `s`, a shadow of `n` in `color`, is when it is computed at `scale`; `None` when it
@@ -49,21 +60,15 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
     }
     let bounds = geometry::rect(&n.bounds);
     let corners = geometry::corners(n);
-    let radius = corners.largest();
     let moved = bounds + Vec2::new(f64::from(s.x), f64::from(s.y));
     let spread = f64::from(s.spread) * if s.inset { -1.0 } else { 1.0 };
     let core = moved.inflate(spread, spread);
-    let side = core.width().min(core.height());
-    if side <= 0.0 {
+    if core.width() <= 0.0 || core.height() <= 0.0 {
         return None;
     }
-    let (most, far) = error(
-        side * scale,
-        (radius + spread).max(0.0) * scale,
-        sigma * scale,
-    );
-    // What is computed has round corners.
-    let sliver = 255.0 * corners.from_round_blurred(sigma);
+    let (most, far) = error(sigma * scale);
+    // What is computed knows little of how smoothed corners differ from round ones.
+    let sliver = 255.0 * corners.from_slivers_blurred(sigma);
     let (most, far) = ((most + sliver).min(255.0), (far + sliver / 3.0).min(255.0));
     let area = shadow::area(n, s);
     Some(Blur {
@@ -74,6 +79,7 @@ fn blur(node: usize, n: &SceneNode, s: &Shadow, color: Color, scale: f64) -> Opt
         ),
         area,
         far: alpha * far,
+        settled: sigma * scale >= WIDE && alpha * sliver <= 2.0,
     })
 }
 
@@ -86,7 +92,7 @@ pub(super) fn most(n: &SceneNode, s: &Shadow, color: Color, band: Band) -> f64 {
 }
 
 /// For each of `nodes`, whether its shadows can be computed, all at once, as close to what the
-/// filter draws as [`MOST`]. `shown` names those that are drawn.
+/// filter draws as [`MOST`]; [`WIDE`] ones do not count. `shown` names those that are drawn.
 ///
 /// A blur too wide for the filter ([`shadow::is_too_wide`]) is computed with layers as well, so it
 /// is off by nothing here, however far it may be from a real blur.
@@ -118,11 +124,12 @@ pub(super) fn choose(
         let even = |inset: bool| {
             let radius = if inset { padding } else { geometry::corners(n) };
             let round = band.filters || shadow::is_as_round(radius, band.scale);
-            !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_even(radius) && round
+            !n.shadow.iter().any(|s| s.inset == inset) || shadow::is_circular(radius) && round
         };
         if !even(false) || !even(true) {
             computed[i] = false;
         } else if band.filters {
+            let own: Vec<Blur> = own.into_iter().filter(|blur| !blur.settled).collect();
             let sum: f64 = own.iter().map(|blur| blur.near.1).sum();
             computed[i] = sum <= MOST;
             // What the filter draws adds nothing.

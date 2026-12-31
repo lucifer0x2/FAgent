@@ -110,3 +110,10 @@ Append-only. Rules for entries:
 
 - Asked by the user, so that a problem can be traced to one side and read there: `vendor/` is now [fagent-vello](https://github.com/lucifer0x2/fagent-vello), public, with its history. FAgent takes `vello_gpu`, `vello_common` and, new, `vello_gpu_shaders` from one commit of it (`[patch.crates-io]`). Chosen by the user over a fork of upstream's whole repository.
 - The files are the same as before. Passed: the crates' own tests there, the desktop's and the painter's here. Docker was not built: the image now fetches from GitHub.
+
+### Shadows without a filter from near — 2026-12-31
+
+- Reported by the user with a recording: zooming stutters from about 600 % on, on a glass design. Every soft shadow went through a blur filter in every frame of a zoom, in a layer three deviations larger than the view.
+- Asked for by the user: compute them right, in the fork. The blur of a box in `vello_gpu_shaders` and `vello_cpu` is now within 1.5 of 255 of the Gaussian, with a radius for each corner and for smoothed corners as well; it was up to 22 off. `direct/blur.rs` lets it stand in for the filter nearly always. Exports still use the filter.
+- A 4K view of `pan_bench --sheet wallet`, a new scene like the one in the recording, on an M3 Pro, ms of a whole pinch frame, median: 25.6 → 12.7 at 800 %, 40.6 → 14.8 at 1600 %, 81.7 → 13.8 at 4000 %. No frame over 16.7 from 200 to 6400 %.
+- Open: shadows of text and vectors still use the filter up to a deviation of 400 device px. Not tried on the user's other machine.
