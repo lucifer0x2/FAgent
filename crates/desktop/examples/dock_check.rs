@@ -42,8 +42,8 @@ mod check {
     /// The Dock keeps a tile for about 550 ms after its app left.
     const HIDDEN: [u64; 10] = [0, 30, 100, 200, 300, 400, 500, 600, 1000, 2000];
 
-    /// The log does not say whose tile it is, and another app may open or close meanwhile. What the
-    /// app itself does wrong it does every time.
+    /// The log says whose picture it is but not whose tile, and another app may open or close
+    /// meanwhile. What the app itself does wrong it does every time.
     const TRIES: usize = 3;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +60,7 @@ mod check {
 
     impl Tiles {
         fn follow() -> (Self, Child) {
+            let picture = format!(" SetProcessBitmap psn=({})", own_number());
             let mut log = Command::new("/usr/bin/log")
                 .args(["stream", "--level", "debug", "--style", "compact"])
                 .args(["--predicate", "subsystem == 'com.apple.dock'"])
@@ -74,7 +75,7 @@ mod check {
                     let tile = match line {
                         line if line.contains("Inserting tile") => Tile::Inserted,
                         line if line.contains("Removing tiles") => Tile::Removed,
-                        line if line.contains(" SetProcessBitmap ") => Tile::Picture,
+                        line if line.contains(&picture) => Tile::Picture,
                         _ => continue,
                     };
                     seen.0.lock().unwrap().push(tile);
@@ -83,8 +84,25 @@ mod check {
             (tiles, log)
         }
 
-        fn last(&self) -> Option<Tile> {
-            self.0.lock().unwrap().last().copied()
+        fn count(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+
+        fn since(&self, count: usize) -> Vec<Tile> {
+            self.0.lock().unwrap()[count..].to_vec()
+        }
+    }
+
+    /// The app's number as the Dock writes it, `0x0 0x123456`.
+    fn own_number() -> String {
+        let me = format!("pid={}", std::process::id());
+        let found = Command::new("lsappinfo").args(["find", &me]).output();
+        let found = String::from_utf8(found.expect("lsappinfo").stdout).unwrap();
+        // `ASN:0x0-0x123456-"name":`
+        let mut parts = found.trim_start_matches("ASN:").split(['-', ':']);
+        match (parts.next(), parts.next()) {
+            (Some(high), Some(low)) if low.starts_with("0x") => format!("{high} {low}"),
+            _ => panic!("the system does not know this app: {found:?}"),
         }
     }
 
@@ -116,19 +134,28 @@ mod check {
         let (tiles, mut log) = Tiles::follow();
         let steps = thread::spawn(move || {
             let after = |command, ms| {
+                let before = tiles.count();
                 script.send(command);
                 thread::sleep(Duration::from_millis(ms));
-                tiles.last()
+                tiles.since(before)
+            };
+            // The Dock takes a picture for an app without a tile, too.
+            let has_picture = |tiles: &[Tile]| {
+                tiles.contains(&Tile::Inserted) && tiles.last() == Some(&Tile::Picture)
             };
             thread::sleep(Duration::from_secs(2));
             let is_right = |ms: u64| {
                 let first = after(AppCommand::Open, 1500);
-                assert!(first.is_some(), "the Dock's log cannot be read");
+                assert!(!first.is_empty(), "the Dock's log cannot be read");
                 after(AppCommand::Hide, ms);
                 let back = after(AppCommand::Open, 1500);
                 let gone = after(AppCommand::Hide, 1200);
-                println!("hidden for {ms} ms: {first:?}, {back:?}, hidden {gone:?}");
-                [first, back, gone] == [Tile::Picture, Tile::Picture, Tile::Removed].map(Some)
+                let ok = has_picture(&first) && has_picture(&back) && gone == [Tile::Removed];
+                println!("hidden for {ms} ms: {}", if ok { "ok" } else { "WRONG" });
+                if !ok {
+                    println!("  shown {first:?}\n  shown again {back:?}\n  hidden {gone:?}");
+                }
+                ok
             };
             let wrong = |ms: &u64| !(0..TRIES).any(|_| is_right(*ms));
             hidden.into_iter().filter(wrong).collect::<Vec<_>>()
@@ -141,7 +168,10 @@ mod check {
         let _ = log.kill();
         let _ = log.wait();
         let wrong = steps.join().unwrap();
-        assert!(wrong.is_empty(), "no picture after {wrong:?} ms");
+        assert!(
+            wrong.is_empty(),
+            "no tile with the picture after {wrong:?} ms"
+        );
         println!("pass");
     }
 

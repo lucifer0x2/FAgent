@@ -293,9 +293,10 @@ is shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 While the window is hidden the app has no tile in the Dock (macOS), and it gets a new one when the
 window is shown. The Dock keeps the old tile for about 550 ms, and a picture that comes meanwhile
 goes away with it: a program without a bundle then showed the system's "exec" icon until it was
-hidden again. So the app gives its picture again 100 ms, 700 ms and 3 s after the window was shown
-(`src/app/dock.rs`). A window that is opened again within half a second of closing has the "exec"
-icon until then. `dock_check` reads in the Dock's log what became of the tile.
+hidden again. So the app gives its picture again 600 ms after the window was hidden, and 100 ms,
+700 ms and 3 s after it was shown (`src/app/dock.rs`). If the window is opened again within that half
+second, the Dock shows two tiles until the old one is gone, the new one with the "exec" icon; that is
+the Dock's doing. `dock_check` reads in the Dock's log what became of the tile.
 
 ## Files and passwords
 

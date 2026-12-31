@@ -110,7 +110,11 @@ pub fn set_hidden(hidden: bool) {
     } else {
         NSApplicationActivationPolicy::Regular
     };
-    let _ = NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
+    let app = NSApplication::sharedApplication(mtm);
+    // It also says no when there is nothing to change.
+    if !app.setActivationPolicy(policy) && app.activationPolicy() != policy {
+        eprintln!("activation policy: still {:?}", app.activationPolicy());
+    }
 }
 
 /// The content reaches under a transparent title bar; its three buttons stay.

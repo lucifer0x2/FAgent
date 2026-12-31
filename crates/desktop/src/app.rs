@@ -293,7 +293,7 @@ impl App {
             graphics.painter.release_board(&graphics.gpu);
         }
         platform::set_hidden(true);
-        self.dock.hidden();
+        self.dock.hidden(Instant::now());
         self.hidden = true;
     }
 
