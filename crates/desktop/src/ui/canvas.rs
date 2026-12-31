@@ -7,19 +7,26 @@ use crate::{
     scroll,
     tab::{Shape, Tab},
 };
-use egui::{
-    emath::GuiRounding, pos2, vec2, Align, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui,
-};
+use egui::{pos2, vec2, Align, CursorIcon, Pos2, Rect, Response, Role, Sense, Ui};
 use fagent_engine_wasm::Placement;
 use fagent_paint_vello::{
     vello_common::kurbo::{self, PathEl, Size},
     Corners,
 };
+use menu::{Asked, Clicks};
+use std::time::Duration;
 
+mod between;
+#[cfg(test)]
+mod dev_mode_tests;
 mod measure;
+mod menu;
 mod overlay;
+#[cfg(test)]
+mod pointer_tests;
 mod room;
+mod segment;
+mod spacing;
 mod states;
 #[cfg(test)]
 mod tests;
@@ -35,7 +42,7 @@ const LABEL_MIN_TEXT: f32 = 24.0;
 /// The most lines a rounded corner is drawn with; one of a million points needs about 2,000.
 const MAX_STEPS: f32 = 4096.0;
 
-/// The selection outline, as wide as the web viewer's.
+/// The outlines of the selected node and of the one under the pointer, as wide as the web viewer's.
 const OUTLINE: f32 = 1.5;
 
 /// `part` of the board as the camera sees it.
@@ -74,21 +81,29 @@ pub(super) fn show(
     let response = ui.interact(rect, id, Sense::click_and_drag());
     scroll::mark(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(Role::Canvas, true, "Design board"));
-    controls::keys(ui, tab, &mut shell.state.tool, aim, now);
+    controls::keys(ui, id, tab, shell.state, aim, now);
     let hand = controls::is_hand(ui, shell.state.tool);
     navigate(ui, &response, rect, tab, hand);
     // A click beside an open menu only closes it.
-    if !hand && !egui::Popup::is_any_open(ui) {
-        pick(&response, rect, tab);
-    }
+    let picks = !hand && !egui::Popup::is_any_open(ui);
+    let clicks = Clicks::of(ui);
+    let asked = match picks {
+        true => pick(&response, rect, tab, clicks),
+        false => None,
+    };
     tab.steer(now, aim);
+    let hovered = match picks && asked.is_none() {
+        true => hovered(ui, &response, rect, tab, now),
+        false => None,
+    };
 
     backdrop::dots(ui, rect);
     ui.painter().add(board_picture(rect));
-    frames(ui, rect, tab, hand);
-    selection(ui, rect, tab);
-    overlay::show(ui, rect, cards, tab);
+    let asked = asked.or(frames(ui, rect, tab, hand, clicks));
+    let says = shell.state.dev_mode;
+    overlay::show(ui, rect, cards, tab, hovered.as_deref(), says);
     states::notice(ui, free(cards), tab, index, actions);
+    menu::show(ui, &response, asked, index, shell, actions);
 }
 
 fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: bool) {
@@ -121,21 +136,50 @@ fn navigate(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, hand: boo
     }
 }
 
-/// A click selects what is under it; a double click also fits its frame.
-fn pick(response: &Response, canvas: Rect, tab: &mut Tab) {
-    let Some(at) = response
-        .interact_pointer_pos()
-        .filter(|_| response.clicked())
-    else {
-        return;
-    };
-    let (x, y) = ((at.x - canvas.min.x).into(), (at.y - canvas.min.y).into());
+/// The place of the pointer on the board, from the canvas' top left corner.
+fn on_canvas(canvas: Rect, at: Pos2) -> (f64, f64) {
+    ((at.x - canvas.min.x).into(), (at.y - canvas.min.y).into())
+}
+
+/// A click selects what is under it; a double click also fits its frame. Answers one that asks for the
+/// menu.
+fn pick(response: &Response, canvas: Rect, tab: &mut Tab, clicks: Clicks) -> Option<Asked> {
+    let is_asked = clicks.ask(response);
+    let is_clicked = is_asked || response.clicked();
+    let at = response.interact_pointer_pos().filter(|_| is_clicked)?;
+    let (x, y) = on_canvas(canvas, at);
     tab.select_at(x, y);
+    if is_asked {
+        let layers = tab.layers_at(x, y, menu::MOST);
+        return Some(Asked { at, layers });
+    }
     if response.double_clicked() {
         if let Some(frame) = tab.frame_at(x, y).map(str::to_owned) {
             tab.focus(frame);
         }
     }
+    None
+}
+
+/// How long the board has to stand still, in seconds, before it says what is under the pointer:
+/// fingers on a trackpad rest between two steps.
+const REST: f64 = 0.1;
+
+/// The node under the pointer, unless the board moves or something is over it there.
+fn hovered(ui: &Ui, response: &Response, canvas: Rect, tab: &mut Tab, now: f64) -> Option<String> {
+    let at = ui.input(|input| input.pointer.hover_pos());
+    let at = at.filter(|_| response.hovered() && !response.dragged())?;
+    if tab.is_moving() {
+        return None;
+    }
+    let left = REST - tab.rested(now);
+    if left > 0.0 {
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(left));
+        return None;
+    }
+    let (x, y) = on_canvas(canvas, at);
+    tab.hit_at(x, y)
 }
 
 /// Scene px on the window.
@@ -147,8 +191,9 @@ fn on_screen(camera: &Camera, canvas: Rect, [x, y, width, height]: [f64; 4]) -> 
     )
 }
 
-/// Every frame's name, and a placeholder where its picture is missing.
-fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
+/// Every frame's name, and a placeholder where its picture is missing. A click on a name does what one
+/// on the frame does, but only the frame is there: see [`pick`].
+fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool, clicks: Clicks) -> Option<Asked> {
     let mut picked = None;
     let list = tab.page().map_or(&[][..], |page| &page.frames);
     for (frame, at) in list.iter().zip(&tab.board().frames) {
@@ -173,18 +218,24 @@ fn frames(ui: &mut Ui, canvas: Rect, tab: &mut Tab, hand: bool) {
             error,
         };
         if let Some(response) = label.show(ui, &frame.id, hand) {
-            if response.clicked() {
-                picked = Some((frame.id.clone(), response.double_clicked()));
+            let is_asked = clicks.ask(&response);
+            if is_asked || response.clicked() {
+                let at = response.interact_pointer_pos().filter(|_| is_asked);
+                picked = Some((frame.id.clone(), at, response.double_clicked()));
             }
         }
     }
     // Beside an open menu it only closes that, like any click on the board.
-    if let Some((frame, fit)) = picked.filter(|_| !egui::Popup::is_any_open(ui)) {
-        tab.select(Some(frame.clone()));
-        if fit {
-            tab.focus(frame);
-        }
+    let (frame, asked, fit) = picked.filter(|_| !egui::Popup::is_any_open(ui))?;
+    tab.select(Some(frame.clone()));
+    if let Some(at) = asked {
+        let layers = vec![frame];
+        return Some(Asked { at, layers });
     }
+    if fit {
+        tab.focus(frame);
+    }
+    None
 }
 
 /// Where the name of a frame is on the window, its icon included, cut at the frame's right edge.
@@ -246,34 +297,6 @@ impl Label<'_> {
             None => response,
         }
     }
-}
-
-/// The outline of the selected node, on the edge of its box as in the web viewer: no gap, and
-/// square whatever the node's corners are (owner's decision, 2026-12-24). That of a turned node is
-/// turned.
-fn selection(ui: &Ui, canvas: Rect, tab: &Tab) {
-    let Some(selected) = tab.selection() else {
-        return;
-    };
-    let is_frame = tab.board().frames.iter().any(|at| at.id == selected);
-    let shape = if is_frame {
-        tab.frame_shape(selected)
-    } else {
-        tab.shape(selected)
-    };
-    let Some(shape) = shape else {
-        return;
-    };
-    let stroke = Stroke::new(OUTLINE, theme::ACCENT);
-    if let Some(corners) = shape.quad {
-        let corners = corners.map(|[x, y]| on_screen(&tab.camera, canvas, [x, y, 0.0, 0.0]).min);
-        let outline = egui::Shape::closed_line(corners.into(), stroke);
-        ui.painter_at(canvas).add(outline);
-        return;
-    }
-    let rect = on_screen(&tab.camera, canvas, shape.rect).round_to_pixels(ui.pixels_per_point());
-    ui.painter_at(canvas)
-        .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
 }
 
 fn scaled(shape: &Shape, zoom: f64) -> [f32; 4] {

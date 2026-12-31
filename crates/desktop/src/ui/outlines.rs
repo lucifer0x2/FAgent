@@ -43,6 +43,13 @@ pub static MASK: Outline = Outline {
     view_box: [0, 0, 24, 24],
 };
 
+/// `</>`, with lines as thick as those of the symbols beside it.
+pub static CODE: Outline = Outline {
+    name: "code",
+    path: "M6.49 6.19A1 1 0 0 1 7.91 7.61L2.81 12.71A1 1 0 0 1 1.39 11.29zM1.39 12.71A1 1 0 0 1 2.81 11.29L7.91 16.39A1 1 0 0 1 6.49 17.81zM16.09 7.61A1 1 0 0 1 17.51 6.19L22.61 11.29A1 1 0 0 1 21.19 12.71zM21.19 11.29A1 1 0 0 1 22.61 12.71L17.51 17.81A1 1 0 0 1 16.09 16.39zM12.52 4.79A1 1 0 0 1 14.48 5.21L11.48 19.21A1 1 0 0 1 9.52 18.79z",
+    view_box: [0, 0, 24, 24],
+};
+
 /// Paints it `size` points high, or wide where it is wider.
 pub fn show(painter: &Painter, outline: &Outline, center: Pos2, size: f32, color: Color32) {
     let side = (size * painter.pixels_per_point()).round().max(1.0) as u16;
@@ -170,6 +177,23 @@ mod tests {
         let alpha = |x: usize, y: usize| image.pixels[y * 96 + x].a();
         assert_eq!((alpha(18, 18), alpha(78, 48)), (255, 255));
         assert_eq!((alpha(48, 48), alpha(4, 48)), (0, 0));
+    }
+
+    #[test]
+    fn the_code_is_two_brackets_around_a_slash() {
+        let image = draw(&CODE, 96);
+        let alpha = |x: usize, y: usize| image.pixels[y * 96 + x].a();
+        // Through the middle: a tip, the slash and the other tip, each a line of its own.
+        let lines = |y: usize| {
+            let inked: Vec<bool> = (0..96).map(|x| alpha(x, y) > 128).collect();
+            inked.windows(2).filter(|pair| !pair[0] && pair[1]).count()
+        };
+        assert_eq!((lines(48), lines(34), lines(62)), (3, 3, 3));
+        assert_eq!((lines(20), lines(76)), (1, 1), "the slash is the highest");
+        assert_eq!(
+            (alpha(8, 48), alpha(48, 48), alpha(87, 48)),
+            (255, 255, 255)
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The open tabs, saved on Quit and restored at the next launch (`session.json`).
+//! The open tabs and the Dev Mode switch, saved on Quit and restored at the next launch
+//! (`session.json`).
 use crate::{
     board::Camera,
     files,
@@ -19,6 +20,19 @@ pub struct Session {
     pub active: Option<String>,
     /// Inner size of the window in logical points.
     pub window: Option<[f64; 2]>,
+    pub dev_mode: DevMode,
+}
+
+/// Whether sizes and distances are written over the board: on until the user turns it off, also
+/// for a session from before there was a switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DevMode(pub bool);
+
+impl Default for DevMode {
+    fn default() -> Self {
+        Self(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

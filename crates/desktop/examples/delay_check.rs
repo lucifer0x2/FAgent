@@ -276,6 +276,7 @@ mod mac {
             }],
             active: Some(project),
             window: Some([1440.0, 860.0]),
+            ..Session::default()
         };
         session.save(&config).unwrap();
         screen::watch();

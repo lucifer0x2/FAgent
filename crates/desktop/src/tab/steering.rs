@@ -61,6 +61,10 @@ impl Grid {
     }
 }
 
+/// The camera of the last pass, and since when it is there.
+#[derive(Debug, Default)]
+pub(super) struct Rest(Option<(Camera, f64)>);
+
 #[derive(Debug, Default)]
 pub(super) struct Steering {
     pending: Option<Pending>,
@@ -165,6 +169,14 @@ impl Tab {
                 self.steering.motion = None;
             }
         }
+        if self.rest.0.is_none_or(|(camera, _)| camera != self.camera) {
+            self.rest.0 = Some((self.camera, now));
+        }
+    }
+
+    /// For how many seconds the camera has stood still at `now`, whoever moved it.
+    pub fn rested(&self, now: f64) -> f64 {
+        self.rest.0.map_or(0.0, |(_, since)| now - since)
     }
 
     fn pursue(&mut self, now: f64, area: Area) {

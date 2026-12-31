@@ -104,6 +104,14 @@ pub struct Master {
 /// Tells the theme in effect at a node, by its ID.
 pub type Themes<'a> = &'a dyn Fn(&str) -> String;
 
+/// What a node is called; an instance around it may have another name for it.
+pub fn name(document: &Document, id: &str) -> Option<String> {
+    let node = document.node(id)?;
+    let props = patched(node.props(), &patches(document, id));
+    let name = props.get("name").and_then(Value::as_str);
+    Some(name.unwrap_or(node.id()).to_owned())
+}
+
 /// `None` when the document has no such node.
 pub fn sheet(document: &Document, id: &str, themes: Themes<'_>) -> Option<Sheet> {
     let node = document.node(id)?;

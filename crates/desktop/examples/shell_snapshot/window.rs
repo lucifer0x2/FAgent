@@ -132,13 +132,17 @@ impl Window {
 
     /// Presses and releases the primary button at a point of the window.
     pub fn click(&mut self, x: f32, y: f32) {
+        self.click_with(egui::PointerButton::Primary, x, y);
+    }
+
+    pub fn click_with(&mut self, button: egui::PointerButton, x: f32, y: f32) {
         let pos = egui::pos2(x, y);
         self.events.push(egui::Event::PointerMoved(pos));
         self.frame();
         for pressed in [true, false] {
             self.events.push(egui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             });

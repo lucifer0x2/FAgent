@@ -1,4 +1,4 @@
-use super::super::{build, Tool, UiState};
+use super::super::{build, Pick, Tool, UiState};
 use super::*;
 use crate::{
     service::Status,
@@ -9,21 +9,34 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use serde_json::json;
 use std::time::Duration;
 
+#[derive(Debug, PartialEq)]
+pub enum Asked {
+    Copied(String),
+    /// The name of the file.
+    Export(String),
+    Other,
+}
+
 /// The shell around one tab, in the design's window, without a GPU.
-struct Window {
+pub struct Window {
     context: egui::Context,
-    tabs: Vec<Tab>,
-    state: UiState,
+    pub tabs: Vec<Tab>,
+    pub state: UiState,
     actions: Vec<Action>,
     time: f64,
     /// A text field over the shell has the keyboard.
-    typing: bool,
+    pub typing: bool,
+    pub size: egui::Vec2,
+    /// The tab in front.
+    pub front: usize,
+    /// What a screen reader gets, once it is asked for.
+    pub tree: Option<egui::accesskit::TreeUpdate>,
     latch: crate::scroll::Latch,
 }
 
 impl Window {
     /// Two frames side by side; `box` is a rectangle in the middle of the first.
-    fn open() -> Self {
+    pub fn open() -> Self {
         let frame = json!({"width":400,"height":600,"radius":32,"fill":"#ffffff"});
         let mut tab = fixture::tab(json!([
             node("home", None, "page", json!({})),
@@ -46,6 +59,9 @@ impl Window {
             actions: Vec::new(),
             time: 0.0,
             typing: false,
+            size: vec2(1440.0, 900.0),
+            front: 0,
+            tree: None,
             latch: Default::default(),
         };
         window.settle();
@@ -53,11 +69,11 @@ impl Window {
     }
 
     /// One pass; returns when egui wants the next one.
-    fn pass(&mut self, mut events: Vec<Event>) -> Duration {
+    pub fn pass(&mut self, mut events: Vec<Event>) -> Duration {
         self.time += 1.0 / 60.0;
         self.latch.hold(&self.context, &mut events, self.time);
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -65,7 +81,7 @@ impl Window {
         let mut output = self.context.run_ui(input, |ui| {
             let shell = Shell {
                 tabs: &mut self.tabs,
-                active: Some(0),
+                active: Some(self.front),
                 projects: None,
                 status: &Status::default(),
                 running: true,
@@ -84,11 +100,12 @@ impl Window {
         });
         // Nothing is painted here.
         output.textures_delta.clear();
+        self.tree = output.platform_output.accesskit_update.take();
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
     }
 
     /// Passes for as long as egui asks for them; returns how many.
-    fn settle(&mut self) -> usize {
+    pub fn settle(&mut self) -> usize {
         for count in 1..200 {
             if self.pass(Vec::new()) > Duration::from_secs(1) {
                 return count;
@@ -97,7 +114,7 @@ impl Window {
         panic!("the window never rests");
     }
 
-    fn key(&mut self, key: Key, modifiers: Modifiers) {
+    pub fn key(&mut self, key: Key, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.pass(vec![Event::Key {
                 key,
@@ -109,28 +126,42 @@ impl Window {
         }
     }
 
-    fn button(&mut self, pos: Pos2, pressed: bool) {
+    fn button(&mut self, button: PointerButton, pos: Pos2, pressed: bool) {
+        self.button_with(button, pos, pressed, Modifiers::NONE);
+    }
+
+    pub fn button_with(
+        &mut self,
+        button: PointerButton,
+        pos: Pos2,
+        pressed: bool,
+        modifiers: Modifiers,
+    ) {
         self.pass(vec![Event::PointerButton {
             pos,
-            button: PointerButton::Primary,
+            button,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers,
         }]);
     }
 
-    fn click(&mut self, at: Pos2) {
+    pub fn click(&mut self, at: Pos2) {
+        self.click_with(PointerButton::Primary, at);
+    }
+
+    pub fn click_with(&mut self, button: PointerButton, at: Pos2) {
         self.pass(vec![Event::PointerMoved(at)]);
-        self.button(at, true);
-        self.button(at, false);
+        self.button(button, at, true);
+        self.button(button, at, false);
     }
 
     fn drag(&mut self, from: Pos2, by: egui::Vec2) {
         self.pass(vec![Event::PointerMoved(from)]);
-        self.button(from, true);
+        self.button(PointerButton::Primary, from, true);
         for step in 1..=4 {
             self.pass(vec![Event::PointerMoved(from + by * (step as f32 / 4.0))]);
         }
-        self.button(from + by, false);
+        self.button(PointerButton::Primary, from + by, false);
     }
 
     /// One step of two fingers on a trackpad.
@@ -144,19 +175,45 @@ impl Window {
         }]);
     }
 
-    fn tab(&self) -> &Tab {
+    pub fn tab(&self) -> &Tab {
         &self.tabs[0]
     }
 
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[0]
+    }
+
+    pub fn context(&self) -> &egui::Context {
+        &self.context
+    }
+
+    pub fn actions(&self) -> &[Action] {
+        &self.actions
+    }
+
+    /// What was asked for, in words.
+    pub fn asked(&self) -> Vec<Asked> {
+        let said = |action: &Action| match action {
+            Action::Copy(text) => {
+                // Of a link the part that names the node.
+                let node = text.rsplit('&').next().unwrap_or(text);
+                Asked::Copied(node.to_owned())
+            }
+            Action::Pick(Pick::Export(export)) => Asked::Export(export.file_name.clone()),
+            _ => Asked::Other,
+        };
+        self.actions.iter().map(said).collect()
+    }
+
     /// Where a frame-local point of `left` is in the window.
-    fn at(&self, x: f64, y: f64) -> Pos2 {
+    pub fn at(&self, x: f64, y: f64) -> Pos2 {
         let frame = &self.tab().board().frames[0];
         let (x, y) = self.tab().camera.canvas(frame.x + x, frame.y + y);
         pos2(x as f32, y as f32 + super::super::layout::TOP_BAR)
     }
 
     /// The middle of the name above `left`.
-    fn name(&self) -> Pos2 {
+    pub fn name(&self) -> Pos2 {
         self.at(0.0, 0.0) + vec2(34.0, -LABEL_GAP.1 - LABEL_HEIGHT / 2.0)
     }
 }
@@ -177,6 +234,61 @@ fn a_click_selects_and_a_double_click_fits_the_frame() {
     assert_eq!(window.tab().selection(), Some("left"));
     window.key(Key::Escape, Modifiers::NONE);
     assert_eq!(window.tab().selection(), None);
+}
+
+#[test]
+fn enter_steps_into_a_node_and_shift_enter_out_of_it() {
+    let mut window = Window::open();
+    let selected = |window: &Window| window.tab().selection().map(str::to_owned);
+    window.click(window.at(50.0, 100.0));
+    assert_eq!(selected(&window).as_deref(), Some("left"));
+    window.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&window).as_deref(), Some("box"));
+    window.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&window).as_deref(), Some("box"), "it has no child");
+    window.key(Key::Enter, Modifiers::SHIFT);
+    assert_eq!(selected(&window).as_deref(), Some("left"));
+    window.key(Key::Enter, Modifiers::SHIFT);
+    assert_eq!(selected(&window).as_deref(), Some("left"));
+
+    // The board itself may have the focus, while the pointer is on something else.
+    let focus = |window: &Window, id| window.context.memory_mut(|memory| memory.request_focus(id));
+    let board = window.context.viewport(|viewport| {
+        let layer = egui::LayerId::background();
+        let mut widgets = viewport.prev_pass.widgets.get_layer(layer);
+        let is_board = |widget: &&egui::WidgetRect| {
+            widget.sense.senses_drag()
+                && widget.rect.width() == 1440.0
+                && widget.rect.height() > 700.0
+        };
+        widgets.find(is_board).unwrap().id
+    });
+    window.pass(vec![Event::PointerMoved(window.at(50.0, 100.0))]);
+    focus(&window, board);
+    window.settle();
+    assert_eq!(
+        window.context.memory(|memory| memory.focused()),
+        Some(board)
+    );
+    window.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&window).as_deref(), Some("box"));
+
+    // A row of the layers card has the arrow keys, and Enter with them.
+    window.click(pos2(140.0, 411.0));
+    window.settle();
+    assert_eq!(selected(&window).as_deref(), Some("left"));
+    assert!(window.context.memory(|memory| memory.focused()).is_some());
+    window.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&window).as_deref(), Some("left"));
+    // A click on the board gives it back.
+    window.click(window.at(50.0, 100.0));
+    window.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&window).as_deref(), Some("box"));
+    // Not in a text field, nor in a menu.
+    window.typing = true;
+    window.pass(Vec::new());
+    window.key(Key::Enter, Modifiers::SHIFT);
+    assert_eq!(selected(&window).as_deref(), Some("box"));
 }
 
 #[test]
@@ -254,7 +366,7 @@ fn a_scroll_that_began_beside_the_board_does_not_move_it_later() {
         pos2(140.0, 180.0),
         pos2(140.0, 600.0),
         pos2(1290.0, 400.0),
-        pos2(714.0, 805.0),
+        pos2(737.0, 805.0),
         pos2(720.0, 890.0),
     ] {
         window.pass(vec![Event::PointerMoved(at)]);
@@ -344,7 +456,7 @@ fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
     window.settle();
     assert!((window.tab().camera.zoom - 1.0).abs() < 1e-9);
     // Nor do they scale the shell while a menu or a text field has the keys.
-    window.click(pos2(714.0, 805.0));
+    window.click(pos2(737.0, 805.0));
     assert!(egui::Popup::is_any_open(&window.context));
     window.key(Key::Equals, Modifiers::COMMAND);
     window.pass(Vec::new());
@@ -366,7 +478,7 @@ fn zoom_keys_work_with_and_without_the_command_key_but_not_while_typing() {
 fn the_zoom_menu_sets_the_zoom_and_the_detail_and_keeps_the_selection() {
     let mut window = Window::open();
     window.click(window.at(200.0, 300.0));
-    let percentage = pos2(714.0, 805.0);
+    let percentage = pos2(737.0, 805.0);
     let row = |index: f32| pos2(720.0, 58.0 + 723.0 - 8.0 - 6.0 - 32.0 * (index + 0.5));
     window.click(percentage);
     window.pass(Vec::new());

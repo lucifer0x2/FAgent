@@ -12,6 +12,7 @@ mod spaces;
 mod web;
 
 pub use draw::{draw, make_pictures, Backdrop, DrawStats, View};
+pub use fagent_layout::Stack;
 pub use frame::{AssetRef, NodeBounds, Placement, Summary};
 pub use model::{Model, Result};
 pub use record::RECORD_FORMAT;

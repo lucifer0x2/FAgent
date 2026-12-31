@@ -63,6 +63,7 @@ icons! {
     Title = '\u{e264}',
     Visibility = '\u{e8f4}',
     ;
+    Code = outlines::CODE,
     Hand = outlines::HAND,
     Mask = outlines::MASK,
     Shapes = outlines::SHAPES,

@@ -53,6 +53,11 @@ impl ResolvedNodes {
         }
     }
 
+    /// A node by its ID; virtual instance children have IDs such as `card/title`.
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.first.get(id).map(|&index| &self.all[index])
+    }
+
     /// `id` and its descendants in sibling order (pre-order). Iterative, and each node is
     /// taken once, so a corrupt tree can neither recurse without bound nor loop.
     fn collect(&self, id: &str, out: &mut Vec<Node>) {

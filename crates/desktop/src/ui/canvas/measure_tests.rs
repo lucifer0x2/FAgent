@@ -3,6 +3,7 @@ use crate::tab::{
     fixture::{self, node},
     Tab,
 };
+use egui::{emath::GuiRounding, vec2, Rangef};
 use serde_json::json;
 
 const LABEL: Vec2 = vec2(30.0, 16.0);
@@ -18,6 +19,7 @@ fn room() -> Room {
         areas: vec![rect(100.0, 50.0, 800.0, 600.0).expand(MARGIN)],
         names: Vec::new(),
         labels: Vec::new(),
+        lines: Vec::new(),
         pixels_per_point: 2.0,
     }
 }
@@ -28,11 +30,12 @@ fn placed(node: Rect, frame: Rect, room: &Room) -> [Option<Rect>; 3] {
         areas: room.areas.clone(),
         names: room.names.clone(),
         labels: Vec::new(),
+        lines: Vec::new(),
         pixels_per_point: room.pixels_per_point,
     };
     let [up, left] = [Line::up(node, frame), Line::left(node, frame)].map(|line| {
         let label = line.label(LABEL, &room);
-        let is_seen = room.areas.iter().any(|area| line.seen(*area).is_some());
+        let is_seen = room.areas.iter().any(|area| line.run.seen(*area).is_some());
         assert_eq!(label.is_some(), is_seen, "{node:?} in {frame:?}");
         if let Some(label) = label {
             let is_clear = room.is_free(label) && line.spares_node(label);
@@ -54,7 +57,7 @@ fn marks(node: Rect, frame: Rect, room: &Room) -> [Rect; 3] {
 
 /// The ends of a line, from the first dash at the node to the last one.
 fn drawn(line: Line) -> Rect {
-    let dashes = line.dashes(Rect::EVERYTHING, 2.0);
+    let dashes = line.run.dashes(Rect::EVERYTHING, 2.0);
     dashes.into_iter().reduce(Rect::union).unwrap()
 }
 
@@ -113,10 +116,10 @@ fn a_line_shorter_than_its_label_has_it_beside_it() {
         let node = rect(200.0 + x, 100.0 + y, 80.0, 40.0);
         let [up, left, badge] = marks(node, frame, &room());
         let (over, beside) = (Line::up(node, frame), Line::left(node, frame));
-        for dash in over.dashes(Rect::EVERYTHING, 2.0) {
+        for dash in over.run.dashes(Rect::EVERYTHING, 2.0) {
             assert!(!dash.intersects(up), "{x} {y}");
         }
-        for dash in beside.dashes(Rect::EVERYTHING, 2.0) {
+        for dash in beside.run.dashes(Rect::EVERYTHING, 2.0) {
             assert!(!dash.intersects(left), "{x} {y}");
         }
         // Clear of the outline as well.
@@ -140,7 +143,9 @@ fn a_label_is_in_the_middle_of_what_is_seen_of_its_line() {
     let [up, left, _] = marks(node, frame, &room());
     assert_eq!(up.center(), pos2(550.0, 200.0));
     assert_eq!(left.center(), pos2(300.0, 375.0));
-    let dashes = Line::up(node, frame).dashes(rect(0.0, 0.0, 1000.0, 700.0), 2.0);
+    let dashes = Line::up(node, frame)
+        .run
+        .dashes(rect(0.0, 0.0, 1000.0, 700.0), 2.0);
     assert!((49..=51).contains(&dashes.len()), "{}", dashes.len());
     // A line that passes beside the free board has none.
     let hidden = rect(20.0, 350.0, 40.0, 40.0);
@@ -160,7 +165,7 @@ fn dashes_keep_their_size_and_move_with_the_node() {
     let frame = rect(200.0, 100.0, 390.0, 500.0);
     let node = |y: f32| rect(300.0, y, 100.0, 60.0);
     for y in [250.0, 251.5, 252.0] {
-        let dashes = Line::up(node(y), frame).dashes(Rect::EVERYTHING, 2.0);
+        let dashes = Line::up(node(y), frame).run.dashes(Rect::EVERYTHING, 2.0);
         assert_eq!(dashes[0], rect(349.5, y - 4.0, 1.0, 4.0));
         assert_eq!(dashes[1], rect(349.5, y - 11.0, 1.0, 4.0));
         for dash in dashes {
@@ -421,6 +426,6 @@ fn a_virtual_child_is_measured_in_the_frame_of_its_instance() {
     };
     let (dot, screen) = (on_window("use/dot"), on_window("screen"));
     let (up, left) = (Line::up(dot, screen), Line::left(dot, screen));
-    let long = |line: Line| (line.from - line.to).round_to_pixels(8.0);
+    let long = |line: Line| (line.run.from - line.run.to).round_to_pixels(8.0);
     assert_eq!((long(up), long(left)), (129.0, 56.0));
 }

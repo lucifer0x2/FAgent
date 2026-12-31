@@ -67,7 +67,7 @@ impl Bench {
                 selection: Some("screen-1".into()),
             }],
             active: Some(project),
-            window: None,
+            ..Session::default()
         };
         session.save(&config).unwrap();
         let (sender, messages) = mpsc::channel();

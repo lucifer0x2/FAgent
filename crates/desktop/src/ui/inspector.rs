@@ -9,6 +9,9 @@ use super::{
 };
 use crate::tab::Tab;
 use egui::{pos2, vec2, Align, Color32, Id, Pos2, Rect, Shadow, Stroke, StrokeKind, Ui};
+pub(super) use head::EXPORT_RUNS;
+pub(super) use link::{copy as copy_link, copy_id, export};
+pub(super) use sheet::name;
 use sheet::Sheet;
 use std::{sync::Arc, time::Duration};
 pub(super) use value::decimal;
@@ -44,10 +47,20 @@ pub(super) fn show(
 ) {
     let tab = &shell.tabs[index];
     link::key(ui, tab, shell, actions);
-    let link = tab.selection().map(|node| link::control(tab, node));
+    let copied = tab.selection().map(|node| {
+        [
+            (link::control(tab, node), "Link copied"),
+            (link::id_control(tab, node), "ID copied"),
+        ]
+    });
     let hidden = &mut shell.tabs[index].inspector_hidden;
     let Some(card) = cards.inspector else {
-        let copied = link.is_some_and(|link| just_copied(ui, link));
+        let copied = copied.into_iter().flatten();
+        let copied = copied.filter(|(control, _)| just_copied(ui, *control));
+        // There is room for one note: that of the last.
+        let copied =
+            copied.max_by(|(a, _), (b, _)| copied_at(ui, *a).total_cmp(&copied_at(ui, *b)));
+        let copied = copied.map(|(_, note)| note);
         return put_away(ui, cards.free.right_top(), hidden, copied);
     };
     let mut ui = widgets::card_ui(ui, card, "Inspect");
@@ -112,21 +125,21 @@ fn header(ui: &Ui, card: Rect, hidden: &mut bool) {
     widgets::line(painter, card.min + vec2(0.0, HEADER - 1.0), card.width());
 }
 
-/// The button that brings the card back, where its corner was. It is all there is to say that
-/// Cmd + C `copied` a link.
-fn put_away(ui: &Ui, corner: Pos2, hidden: &mut bool, copied: bool) {
+/// The button that brings the card back, where its corner was. It is all there is to say what
+/// Cmd + C or the board's menu `copied`.
+fn put_away(ui: &Ui, corner: Pos2, hidden: &mut bool, copied: Option<&str>) {
     let button = Rect::from_min_size(corner + vec2(-18.0 - 40.0, 20.0), vec2(40.0, 40.0));
     widgets::card(ui.painter(), button);
     let inner = button.shrink(6.0);
     if icon_button(ui, inner, Icon::DockToLeft, 18.0, "Show inspector").clicked() {
         *hidden = false;
     }
-    if copied {
+    if let Some(copied) = copied {
         let note = Rect::from_min_max(button.min - vec2(108.0, 0.0), button.left_bottom());
         let note = note.translate(vec2(-8.0, 0.0));
         widgets::card(ui.painter(), note);
         let style = bold(theme::SMALL, theme::ACCENT);
-        label(ui.painter(), note, Align::Center, "Link copied", &style);
+        label(ui.painter(), note, Align::Center, copied, &style);
     }
 }
 
@@ -254,9 +267,14 @@ fn copy(ui: &Ui, control: Id, text: String, actions: &mut Vec<Action>) {
     ui.data_mut(|data| data.insert_temp(control.with("copied"), now));
 }
 
-fn just_copied(ui: &Ui, control: Id) -> bool {
+/// Long ago for a control that never did.
+fn copied_at(ui: &Ui, control: Id) -> f64 {
     let at: Option<f64> = ui.data(|data| data.get_temp(control.with("copied")));
-    let left = at.map_or(0.0, |at| at + COPIED - ui.input(|input| input.time));
+    at.unwrap_or(f64::NEG_INFINITY)
+}
+
+fn just_copied(ui: &Ui, control: Id) -> bool {
+    let left = copied_at(ui, control) + COPIED - ui.input(|input| input.time);
     if left > 0.0 {
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(left));

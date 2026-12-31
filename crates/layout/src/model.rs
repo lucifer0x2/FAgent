@@ -24,7 +24,7 @@ pub use effects::{
     Effect, Glass, MAX_BACKDROPS, MAX_BLUR, MAX_DEPTH, MAX_DITHER_COLORS, MAX_ROUGHNESS,
     backdrops_beyond_limit, shown_effects, valid_effects,
 };
-pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing};
+pub use layout::{Layout, LayoutBreakpoint, LayoutRule, Padding, Sizing, Stack};
 pub use mask::{IsMask, MaskKind, luminance};
 pub use paint::{
     Fill, Fills, GRAIN, Gradient, ImagePaint, MAX_FILLS, MAX_GAP, MAX_MESH_POINTS,

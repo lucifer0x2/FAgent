@@ -67,6 +67,41 @@ impl Layout {
     }
 }
 
+/// How a node lays out its children in a row or a column. Sides are `[top, right, bottom, left]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stack {
+    pub is_row: bool,
+    pub wrap: bool,
+    pub gap: f32,
+    pub padding: [f32; 4],
+    /// What a stroke inside of its box takes, around the padding.
+    pub insets: [f32; 4],
+}
+
+impl super::Props {
+    /// The rule its children are laid out by in a scene `width` px wide; `None` when each has a
+    /// place of its own.
+    pub fn stack(&self, width: f64) -> Option<Stack> {
+        let rule = self.layout.as_ref()?.at_width(width);
+        let mode = rule.mode.as_str();
+        matches!(mode, "row" | "column").then(|| Stack {
+            is_row: mode == "row",
+            wrap: rule.wrap,
+            gap: rule.gap,
+            padding: rule.padding.edges().unwrap_or_default(),
+            insets: self.insets(mode),
+        })
+    }
+
+    /// An inside stroke takes space in a stack like a CSS border; free children keep x/y.
+    pub(crate) fn insets(&self, mode: &str) -> [f32; 4] {
+        match (&self.stroke, mode) {
+            (Some(stroke), "row" | "column") => stroke.inside_insets(),
+            _ => [0.0; 4],
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LayoutBreakpoint {

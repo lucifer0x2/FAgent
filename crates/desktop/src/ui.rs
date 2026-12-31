@@ -13,7 +13,7 @@ use crate::{
     recent::Opened,
     scroll,
     service::{ApplyError, Status},
-    session::SavedTab,
+    session::{DevMode, SavedTab},
     settings::{Draft, Settings},
     source::{ProjectRef, SourceError},
     tab::Tab,
@@ -32,6 +32,7 @@ mod layout;
 mod library;
 mod list;
 mod memory;
+mod menu;
 mod notices;
 mod outlines;
 mod pages;
@@ -142,6 +143,8 @@ pub struct UiState {
     /// When the last one went.
     dismissed: press::Change,
     pub tool: Tool,
+    /// For all tabs of the window.
+    pub dev_mode: DevMode,
     /// The window fills the screen, without title bar buttons.
     pub fullscreen: bool,
     /// The export that is running; one at a time.

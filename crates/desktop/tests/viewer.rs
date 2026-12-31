@@ -274,6 +274,7 @@ fn a_session_restores_tabs_and_a_project_that_is_gone_is_reported() {
         tabs: vec![tab(&project), tab("p_gone")],
         active: Some(project.clone()),
         window: Some([900.0, 700.0]),
+        ..Session::default()
     };
     session.save(config.path()).unwrap();
     let session = Session::load(config.path());

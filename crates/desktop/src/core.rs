@@ -100,6 +100,8 @@ impl Core {
     pub fn new(backend: Backend, config_dir: PathBuf, settings: Settings) -> Self {
         let session = Session::load(&config_dir);
         let (opening, left) = Opening::load(&config_dir);
+        // Whichever server the last run showed.
+        let kept = settings.restore_session.then_some(session.dev_mode);
         let mut core = Self {
             recent: Recent::load(&config_dir),
             config_dir,
@@ -129,6 +131,7 @@ impl Core {
             given_up: false,
             detail_unsaved: false,
         };
+        core.ui.dev_mode = kept.unwrap_or_default();
         core.start();
         core
     }
@@ -508,6 +511,7 @@ impl Core {
                 .and_then(|index| self.tabs.get(index))
                 .map(|tab| tab.project.clone()),
             window: self.window,
+            dev_mode: self.ui.dev_mode,
         });
         if let Err(error) = session.save(&self.config_dir) {
             eprintln!("session: {error}");

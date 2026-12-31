@@ -110,6 +110,7 @@ fn seed(dir: &Path, parts: usize, themes: usize, pages: usize) {
         tabs: tab.into_iter().collect(),
         active: (pages > 0).then(|| project.id().into()),
         window: Some([1200.0, 800.0]),
+        ..Session::default()
     };
     session.save(&config).unwrap();
 }

@@ -6,7 +6,7 @@ use crate::{
     tab::fixture::{self, node},
     ui::{self, layout, Shell, UiState},
 };
-use egui::{pos2, Event, Pos2, Shape};
+use egui::{epaint::ColorMode, pos2, Event, Pos2, Shape};
 use serde_json::json;
 use std::time::Duration;
 
@@ -16,17 +16,21 @@ const WINDOW: Rect = Rect {
 };
 
 /// The whole shell around one tab, without a GPU: the board's labels and the inspector's rows.
-struct Window {
+pub struct Window {
     context: egui::Context,
-    tab: Tab,
-    state: UiState,
+    pub tab: Tab,
+    pub state: UiState,
     time: f64,
     /// What was painted as text in the last pass, and where.
-    texts: Vec<(String, Rect)>,
+    pub texts: Vec<(String, Rect)>,
     /// Those with a surface of their own, and that.
     tags: Vec<(String, Rect)>,
     /// Closed lines with four corners that are neither level nor upright.
     turned: usize,
+    /// The outlines of boxes, level or turned, with their color.
+    pub lined: Vec<(Color32, Rect)>,
+    /// The boxes filled with a color, level or turned.
+    pub filled: Vec<(Color32, Rect)>,
 }
 
 /// Of the symbol font.
@@ -35,7 +39,7 @@ fn is_icon(letter: char) -> bool {
 }
 
 impl Window {
-    fn open() -> Self {
+    pub fn open() -> Self {
         let paint = "#112233";
         let window = Self::of(json!([
             node("home", None, "page", json!({})),
@@ -118,7 +122,7 @@ impl Window {
         window
     }
 
-    fn of(nodes: serde_json::Value) -> Self {
+    pub fn of(nodes: serde_json::Value) -> Self {
         let mut tab = fixture::tab(nodes);
         fixture::load(&mut tab);
         let context = egui::Context::default();
@@ -131,13 +135,15 @@ impl Window {
             texts: Vec::new(),
             tags: Vec::new(),
             turned: 0,
+            lined: Vec::new(),
+            filled: Vec::new(),
         };
         window.settle();
         window
     }
 
     /// One pass; returns when egui wants the next one.
-    fn pass(&mut self, events: Vec<Event>) -> Duration {
+    pub fn pass(&mut self, events: Vec<Event>) -> Duration {
         self.time += 1.0 / 60.0;
         let input = egui::RawInput {
             screen_rect: Some(WINDOW),
@@ -165,6 +171,8 @@ impl Window {
         self.texts.clear();
         self.tags.clear();
         self.turned = 0;
+        self.lined.clear();
+        self.filled.clear();
         let mut under = None;
         for shape in output.shapes {
             let surface = under.take();
@@ -177,11 +185,20 @@ impl Window {
                 }
                 Shape::Rect(shape) if shape.fill != Color32::TRANSPARENT => {
                     under = Some(shape.rect);
+                    self.filled.push((shape.fill, shape.rect));
+                }
+                Shape::Rect(shape) => self.lined.push((shape.stroke.color, shape.rect)),
+                Shape::Path(path) if path.closed && path.fill != Color32::TRANSPARENT => {
+                    self.filled
+                        .push((path.fill, Rect::from_points(&path.points)));
                 }
                 Shape::Path(path) if path.closed && path.points.len() == 4 => {
                     let sides = path.points.windows(2).map(|side| side[1] - side[0]);
                     let is_askew = |side: Vec2| side.x.abs() > 1.0 && side.y.abs() > 1.0;
                     self.turned += usize::from(sides.into_iter().all(is_askew));
+                    if let ColorMode::Solid(color) = path.stroke.color {
+                        self.lined.push((color, Rect::from_points(&path.points)));
+                    }
                 }
                 _ => {}
             }
@@ -190,14 +207,14 @@ impl Window {
     }
 
     /// Passes for as long as egui asks for them.
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         let mut passes = 0..200;
         while self.pass(Vec::new()) < Duration::from_secs(1) {
             assert!(passes.next().is_some(), "the window never rests");
         }
     }
 
-    fn cards() -> Cards {
+    pub fn cards() -> Cards {
         let board = WINDOW
             .with_min_y(layout::TOP_BAR)
             .with_max_y(WINDOW.bottom() - layout::STATUS_BAR);
@@ -205,7 +222,7 @@ impl Window {
     }
 
     /// Selects `id` and looks at its middle.
-    fn look_at(&mut self, id: &str, zoom: f64) {
+    pub fn look_at(&mut self, id: &str, zoom: f64) {
         self.look_from(id, zoom, free(&Self::cards()).center());
     }
 
@@ -222,7 +239,7 @@ impl Window {
     }
 
     /// What is written on the board, besides the names of the frames and their icons.
-    fn on_board(&self) -> Vec<&str> {
+    pub fn on_board(&self) -> Vec<&str> {
         let free = free(&Self::cards());
         let texts = self.texts.iter().filter(|(text, rect)| {
             let is_name = ["screen", "next"].contains(&text.as_str());
@@ -252,12 +269,12 @@ impl Window {
     }
 
     /// The outlines of turned nodes on show.
-    fn outlines(&self) -> usize {
+    pub fn outlines(&self) -> usize {
         self.turned
     }
 
     /// X, Y, W and H under "Computed bounds" of the inspector.
-    fn inspected(&self) -> [&str; 4] {
+    pub fn inspected(&self) -> [&str; 4] {
         let title = self
             .texts
             .iter()
