@@ -116,13 +116,14 @@ impl Shared {
                 resources.start_picture();
                 #[cfg(test)]
                 self.gate.pass();
-                order.make(&mut resources);
+                order.make(&mut resources)
             });
-            if made.is_err() {
+            let is_awaited = made.unwrap_or_else(|_| {
                 // The effect is left out. What was in the middle of something is made anew.
                 (resources, adopted) = (Resources::default(), None);
-            }
-            let wake = wake.filter(|_| order.is_seen);
+                order.give_up()
+            });
+            let wake = wake.filter(|_| is_awaited);
             // The frame may be gone, and is then let go of here.
             drop(order);
             if let Some(wake) = wake {

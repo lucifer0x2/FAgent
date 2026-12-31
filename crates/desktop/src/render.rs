@@ -100,6 +100,12 @@ impl Painter {
         board.draw(gpu, picture, tab, view)
     }
 
+    /// Says how many bytes of pictures for effects the tabs have that are not in front: with those there is less room
+    /// for what is made ahead.
+    pub fn pictures_elsewhere(&mut self, bytes: usize) {
+        self.board.elsewhere = bytes;
+    }
+
     /// Uses another number of threads for the board than the default, to measure them.
     pub fn set_strip_threads(&mut self, threads: usize) {
         self.board.vello.set_strip_threads(threads);

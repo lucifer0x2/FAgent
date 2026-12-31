@@ -10,6 +10,7 @@ use fagent_paint_vello::vello_common::{
     TextureId,
 };
 use fagent_paint_vello::{shelf_id, Bin, GpuPainter, GpuText, Image, Keep, Making, Shelf};
+use std::borrow::Cow;
 use std::sync::Arc;
 use vello_gpu::{IntermediateTextureError, RenderError};
 
@@ -492,7 +493,12 @@ impl Shelf for OnGpu<'_> {
         self.target.shelf
     }
 
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
         let target = &mut *self.target;
         let (image, id) = target.upload_image(self.device, self.queue, &rgba, width, height);
         Ok((image, target.bin.keep(id)))

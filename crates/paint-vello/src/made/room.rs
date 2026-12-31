@@ -2,7 +2,7 @@
 //! of use, and where they do not, the largest ones are made coarser until they do. So no design takes more memory
 //! than that, and none fails for it. The scenes that a board shows share as much once more ([`Room`]).
 use super::drawn;
-use super::make::{Fine, WHOLE};
+use super::make::{smallest, Fine, WHOLE};
 use crate::effects::{Cell, Item, Recipe};
 use crate::encode::EncodeOptions;
 use crate::geometry;
@@ -142,13 +142,44 @@ impl Prepared {
     /// Pixels of picture `k` where they may be so `fine`.
     pub(super) fn pixels(&self, nodes: &[SceneNode], k: usize, fine: Fine) -> f64 {
         let item = &self.effects.items[k];
-        let alone = match item.recipe {
-            Recipe::GrowingBackdropBlur(_) | Recipe::Glass(_) => {
-                self.of_one(nodes, item, fine.glass)
-            }
-            _ => self.wants(nodes).0[k],
+        let alone = match item.follows_zoom {
+            true => self.of_one(nodes, item, fine.glass),
+            false => self.wants(nodes).0[k],
         };
         alone.min(fine.most)
+    }
+
+    /// Bytes that picture `k` takes at most where it may be so `fine`, in all its sizes, and as pixels too if another one
+    /// shows it.
+    pub(super) fn most_bytes(&self, nodes: &[SceneNode], k: usize, fine: Fine) -> usize {
+        let item = &self.effects.items[k];
+        let (width, height) = match &item.recipe {
+            Recipe::Tile(cell) => {
+                let (width, height) = self.tiles(nodes, item, *cell, fine.most).size;
+                (f64::from(width), f64::from(height))
+            }
+            Recipe::Drawn(_) => {
+                let side = self.pixels(nodes, k, fine).sqrt().max(16.0);
+                (side, side)
+            }
+            recipe => {
+                let area = match recipe {
+                    Recipe::GrowingBackdropBlur(_) | Recipe::Glass(_) => item.display,
+                    _ => self.source(item),
+                };
+                let per_px = (self.pixels(nodes, k, fine) / area.area()).sqrt();
+                let side = |length: f64| length * per_px + 2.0 * (WHOLE as f64 + 1.0);
+                (side(area.width()), side(area.height()))
+            }
+        };
+        let (mut width, mut height) = (width.ceil(), height.ceil());
+        let (mut pixels, smallest) = (width * height, f64::from(smallest(item, fine)));
+        while width.max(height) > smallest {
+            (width, height) = ((width / 2.0).ceil(), (height / 2.0).ceil());
+            pixels += width * height;
+        }
+        let copies = if item.shown_in_another { 2 } else { 1 };
+        4 * copies * pixels as usize
     }
 
     /// Those that a draw with `seen` needs, for all that it shows. What shows through a glass has `per_px` for one px.

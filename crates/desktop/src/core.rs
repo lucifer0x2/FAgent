@@ -493,6 +493,7 @@ impl Core {
         pixels_per_point: f64,
         screen: (u32, u32),
     ) -> bool {
+        let elsewhere = self.others().map(Tab::picture_bytes).sum();
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return false;
         };
@@ -510,12 +511,17 @@ impl Core {
             pixels_per_point,
             collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
         };
-        let pictures = painter.draws().pictures;
+        painter.pictures_elsewhere(elsewhere);
         let more = painter.draw_board(gpu, tab, view);
-        if painter.draws().pictures > pictures {
-            self.spare_pictures(PICTURES_KEPT);
-        }
+        self.spare_pictures(PICTURES_KEPT);
         more
+    }
+
+    /// The tabs that are not in front.
+    fn others(&self) -> impl Iterator<Item = &Tab> {
+        let tabs = self.tabs.iter().enumerate();
+        let others = tabs.filter(|(index, _)| Some(*index) != self.active);
+        others.map(|(_, tab)| tab)
     }
 
     /// Has all tabs together keep no more than `kept` bytes of pictures for effects, unless the one in front has
@@ -523,9 +529,7 @@ impl Core {
     fn spare_pictures(&mut self, kept: usize) {
         let there: usize = self.tabs.iter().map(Tab::picture_bytes).sum();
         if there > kept {
-            let tabs = self.tabs.iter().enumerate();
-            let others = tabs.filter(|(index, _)| Some(*index) != self.active);
-            others.for_each(|(_, tab)| tab.drop_pictures());
+            self.others().for_each(Tab::drop_pictures);
         }
     }
 

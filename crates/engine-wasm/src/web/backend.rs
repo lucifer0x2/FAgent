@@ -14,6 +14,7 @@ use fagent_paint_vello::vello_common::TextureId;
 use fagent_paint_vello::{
     pixmap_source, shelf_id, Bin, CpuShelf, GpuPainter, GpuText, Image, Keep, Shelf,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 use vello_gpu::ProbeFeature;
 use wasm_bindgen::prelude::*;
@@ -492,7 +493,12 @@ impl Shelf for Surface {
         self.shelf
     }
 
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
         if let Backend::Cpu(_) = self.backend {
             return CpuShelf.put(rgba, width, height);
         }

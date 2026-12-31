@@ -92,6 +92,8 @@ mod mask_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod nesting_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod ordered_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
 #[cfg(test)]
 mod shaped_tests;

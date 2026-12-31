@@ -6,6 +6,7 @@ use crate::{
     Keep, Making, PaintScene, Prepared, Resources, Room, Shelf,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{ImageSource, TextureRegion};
@@ -43,14 +44,19 @@ impl Shelf for Gpu {
     fn id(&self) -> u64 {
         self.id
     }
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
         if width > self.widest {
             self.refused += 1;
             return Err("too wide".into());
         }
         self.puts.push((width, height));
         let id = TextureId(self.puts.len() as u64);
-        let mut image = pixmap_source(rgba, width, height)?;
+        let mut image = pixmap_source(rgba.into_owned(), width, height)?;
         if self.textures {
             image.source = ImageSource::external_texture(id, TextureRegion::Full, true);
         }

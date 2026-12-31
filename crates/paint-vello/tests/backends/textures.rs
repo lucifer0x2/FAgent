@@ -7,6 +7,7 @@ use fagent_paint_vello::{
     Resources, Shelf,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 type Photo = (u32, u32, Vec<u8>);
 
@@ -35,12 +36,17 @@ impl Shelf for Puts {
     fn id(&self) -> u64 {
         0
     }
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
         let image = match self.images.next() {
             Some(image) => image,
-            None => pixmap_source(rgba.clone(), width, height)?,
+            None => pixmap_source(rgba.to_vec(), width, height)?,
         };
-        self.seen.push((width, height, rgba));
+        self.seen.push((width, height, rgba.into_owned()));
         Ok((image, Keep::default()))
     }
 }

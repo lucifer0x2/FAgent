@@ -8,7 +8,7 @@ use super::{
     Gpu,
 };
 use crate::{board::Camera, tab::Tab};
-use fagent_engine_wasm::{order_pictures, View};
+use fagent_engine_wasm::{order_pictures, View, PICTURES_KEPT};
 use fagent_paint_vello::vello_common::kurbo::Rect;
 
 /// Bytes of pictures for effects that one frame may bring to the GPU: about a millisecond.
@@ -96,6 +96,8 @@ pub struct BoardPainter {
     pub vello: VelloTarget,
     /// What effects need, made on a thread.
     pub pictures: Pictures,
+    /// Bytes of those that tabs have which are not in front: all together share [`PICTURES_KEPT`].
+    pub elsewhere: usize,
     /// The longest side of a view whose sheet fits a texture. What a canvas has beyond it stays
     /// empty.
     pub max_side: u32,
@@ -110,6 +112,7 @@ impl BoardPainter {
         Self {
             vello,
             pictures: Pictures::default(),
+            elsewhere: 0,
             max_side: Sheet::largest_view(device.limits().max_texture_dimension_2d),
             shown: None,
             draws: Draws::default(),
@@ -225,8 +228,11 @@ impl BoardPainter {
             self.draws.pictures += making.shown.len();
             shown.extend(making.shown);
             left = making.left;
-            let ahead = is_woken && self.pictures.is_idle();
-            let orders = order_pictures(&mut tab.model, &view, ahead);
+            // What is ordered already is not in what there is.
+            let ahead = (is_woken && self.pictures.is_idle())
+                .then(|| PICTURES_KEPT.saturating_sub(self.elsewhere + tab.picture_bytes()));
+            let (orders, is_there) = order_pictures(&mut tab.model, &view, ahead);
+            left |= is_there;
             let is_done = orders.is_empty();
             self.pictures.order(orders, || tab.model.paint.sources());
             if is_woken || is_done {

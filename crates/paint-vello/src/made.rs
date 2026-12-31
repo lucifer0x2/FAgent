@@ -61,7 +61,12 @@ pub trait Shelf {
     /// anew: pictures of another shelf are never drawn.
     fn id(&self) -> u64;
     /// Puts premultiplied RGBA8 there. The image can be drawn until the last [`Keep`] is gone.
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String>;
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String>;
 }
 
 /// For a new [`Shelf`].
@@ -81,8 +86,13 @@ impl Shelf for CpuShelf {
         0
     }
 
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
-        let image = crate::resources::pixmap_source(rgba, width, height)?;
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
+        let image = crate::resources::pixmap_source(rgba.into_owned(), width, height)?;
         Ok((image, Keep::default()))
     }
 }
@@ -123,29 +133,11 @@ pub(crate) struct Level {
     _keep: Keep,
 }
 
-#[cfg(feature = "cpu")]
-impl Level {
-    /// The same pixels.
-    fn copy(&self) -> Self {
-        let source = self.image.source.clone();
-        let (width, height) = (self.image.width, self.image.height);
-        Self {
-            image: Image {
-                source,
-                width,
-                height,
-            },
-            pixels: None,
-            _keep: Keep::default(),
-        }
-    }
-}
-
 /// One picture.
 pub(crate) struct Picture {
     /// At least one, each half as large as the one before. A picture with edges as fine as pixels
-    /// would lose some of them where it is drawn smaller.
-    levels: Vec<Level>,
+    /// would lose some of them where it is drawn smaller. One that stands in for the next version has the same.
+    levels: Arc<Vec<Level>>,
     /// What it covers, scene px; for the tile of a paint, from the corner where the tiles begin.
     area: Rect,
     /// How a tile goes on across and down.
@@ -257,8 +249,23 @@ struct Made {
     /// [`Shelf::id`] of the shelf they are on.
     shelf: u64,
     slots: Vec<Slot>,
+    /// How often some of them were dropped. What was ordered before that is not made, or not kept: it may be without
+    /// one that shows in it.
+    #[cfg(feature = "cpu")]
+    drops: u64,
     #[cfg(feature = "cpu")]
     room: Room,
+}
+
+impl Made {
+    /// Drops all of them.
+    fn clear(&mut self) {
+        self.slots.clear();
+        #[cfg(feature = "cpu")]
+        {
+            self.drops += 1;
+        }
+    }
 }
 
 /// The place of one picture.
@@ -270,16 +277,27 @@ struct Slot {
     tried: Option<Try>,
     /// Of the version of the frame before this one, until it is tried ([`Prepared::follow`]).
     last: Option<Arc<Picture>>,
-    /// Another thread is at it, or came to grief over it.
+    /// Another thread is at it.
     #[cfg(feature = "cpu")]
     begun: Option<Try>,
-    /// That has made it, as pixels, or there is nothing to see. It is not on the shelf yet.
+    /// And a view shows it, which is to be drawn again when it is done.
+    #[cfg(feature = "cpu")]
+    awaited: bool,
+    /// That has made it, as pixels, or there is nothing to see. It stays until it is on the shelf: others may show it.
     #[cfg(feature = "cpu")]
     waiting: Option<(Try, Option<Arc<Picture>>)>,
 }
 
-/// [`crate::missing::Missing::key`], and pixels there were for it: infinite when it needed no more.
-type Try = (u64, f64);
+/// What a picture was made with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Try {
+    /// [`crate::missing::Missing::key`].
+    missing: u64,
+    /// Pixels there were for it: infinite when it needed no more.
+    pixels: f64,
+    /// Pixels per px of those that show in it, if they have more at another zoom ([`crate::effects::Item::shows_follower`]).
+    within: f64,
+}
 
 impl Pictures {
     fn with<R>(&self, f: impl FnOnce(&mut Made) -> R) -> R {
@@ -365,6 +383,6 @@ impl Prepared {
 
     /// Drops every picture. They are made again when they are next needed.
     pub fn drop_pictures(&self) {
-        self.effects.made.with(|made| made.slots.clear());
+        self.effects.made.with(Made::clear);
     }
 }

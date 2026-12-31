@@ -417,3 +417,38 @@ fn panning_and_zooming_there_and_back_make_a_picture_once() {
         assert_eq!(look(&mut tab, 0.2 * 1.2_f64.powi(step), 0.0), 0, "{step}");
     }
 }
+
+/// Nobody orders it a second time, and nothing else may move once the view is there.
+#[test]
+fn a_picture_begun_ahead_wakes_the_window_when_its_frame_has_come_into_view() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = tab(TITLE);
+    let mut woken = Woken::open(&gpu);
+    // What is made ahead is as fine as this needs. A part of one frame is in view, and then one of the other.
+    let zoom = 0.25;
+    let [first, second] = [0, 1].map(|index: usize| tab.board().frames[index].x);
+    let looks_at = |tab: &mut Tab, x: f64| {
+        tab.camera = Camera {
+            zoom,
+            x: 400.0 - x * zoom,
+            y: 10.0,
+        };
+    };
+    looks_at(&mut tab, first);
+    woken.window.draw(&mut tab);
+    woken.pictures().rest();
+    woken.gate().shut(true);
+    woken.window.draw(&mut tab);
+    woken.gate().until_held();
+    let wakes = woken.wakes.load(Ordering::Relaxed);
+    assert_eq!(wakes, PICTURES / 2, "those of the first frame");
+    looks_at(&mut tab, second);
+    assert!(!woken.window.draw(&mut tab), "it is woken for more");
+    woken.gate().shut(false);
+    woken.pictures().rest();
+    assert_eq!(woken.wakes.load(Ordering::Relaxed), wakes + PICTURES / 2);
+    woken.window.draw(&mut tab);
+    let shown = woken.window.pixels();
+    assert_eq!(woken.settle(&mut tab), 0, "all are there");
+    assert_same(&shown, &first_look(&gpu, &mut tab));
+}

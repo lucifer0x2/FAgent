@@ -3,7 +3,8 @@ use super::growing::{self, Ramp};
 use super::room::{finest, growing_scale, scale, Tiles, FINENESS, FINEST, LARGEST};
 use super::sampled::Sampled;
 use super::texture::Grid;
-use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf, Slot};
+use super::{brush, drawn, glass, screen, shrink, texture};
+use super::{Level, Making, Picture, Shelf, Slot, Try};
 use crate::effects::{bent, Cell, Growing, Item, Recipe, Step};
 use crate::encode::{EncodeOptions, Encoder};
 use crate::paint::FAINTEST;
@@ -73,7 +74,7 @@ impl Prepared {
         let (made, id) = (&self.effects.made, shelf.id());
         made.with(|made| {
             if made.shelf != id {
-                made.slots.clear();
+                made.clear();
                 made.shelf = id;
             }
             made.slots.resize_with(items.len(), Slot::default);
@@ -90,10 +91,11 @@ impl Prepared {
                 most,
                 glass: FINEST,
             };
-            let now = |k: usize| match wants[k] > most {
-                true => (missing(k), most),
-                // It is as it would be alone.
-                false => (missing(k), f64::INFINITY),
+            let now = |k: usize| Try {
+                missing: missing(k),
+                // As it would be alone, if that is less.
+                pixels: if wants[k] > most { most } else { f64::INFINITY },
+                within: FINEST,
             };
             let is_tried = |k: usize| made.is_tried(k, now(k));
             let mut needed: Vec<bool> = items
@@ -156,7 +158,7 @@ impl Prepared {
             _ => [Extend::Repeat; 2],
         };
         Ok(Some(Picture {
-            levels: levels(item, smallest(item, fine), rgba, size, shelf)?,
+            levels: Arc::new(levels(item, smallest(item, fine), rgba, size, shelf)?),
             area,
             extend,
         }))
@@ -478,7 +480,7 @@ impl Prepared {
 }
 
 /// The longest side of the smallest one of the picture of `item`.
-fn smallest(item: &Item, fine: Fine) -> u32 {
+pub(super) fn smallest(item: &Item, fine: Fine) -> u32 {
     match &item.recipe {
         Recipe::Steps(_)
         | Recipe::GrowingBackdropBlur(_)
@@ -505,7 +507,7 @@ fn levels(
     loop {
         let next = (width.max(height) > smallest).then(|| shrink::half(&rgba, width, height));
         let pixels = item.shown_in_another.then(|| rgba.clone());
-        let (image, keep) = shelf.put(rgba, width, height)?;
+        let (image, keep) = shelf.put(rgba.into(), width, height)?;
         let has_pixels = matches!(image.source, ImageSource::Pixmap(_));
         let pixels = pixels.filter(|_| !has_pixels);
         levels.push(Level {

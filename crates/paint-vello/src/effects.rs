@@ -227,6 +227,12 @@ impl Recipe {
         }
     }
 
+    /// Whether its picture may be as coarse as it is looked at. The others have their pixels at every zoom: they are
+    /// few, or another number of them would look different.
+    fn may_be_coarse(&self) -> bool {
+        matches!(self, Self::GrowingBackdropBlur(_) | Self::Glass(_))
+    }
+
     /// Whether it is for a paint, which any number of nodes may have.
     pub fn is_paint(&self) -> bool {
         matches!(self, Self::Tile(_) | Self::Drawn(_))
@@ -280,6 +286,11 @@ pub(crate) struct Item {
     pub within: Vec<usize>,
     /// Another picture shows it.
     pub shown_in_another: bool,
+    /// It is as fine as the view needs: [`Recipe::may_be_coarse`], and no picture shows it that is not made anew for
+    /// another zoom.
+    pub follows_zoom: bool,
+    /// One like that shows in it, or in what does.
+    pub shows_follower: bool,
     /// The fills of the node are in it, over what is behind them or blended with that. Two parts that end together at
     /// the edge of a clip would need a layer for that, and a bar mostly ends where its frame does.
     pub filled: bool,
@@ -378,7 +389,10 @@ impl Effects {
             walk.shown.clear();
             walk.node(root, Around::root(bounds, EVERYWHERE));
         }
-        let Walk { items, paints, .. } = walk;
+        let Walk {
+            mut items, paints, ..
+        } = walk;
+        find_followers(&mut items);
         let keys = items.iter().enumerate();
         let keys = keys.filter(|(_, item)| !item.recipe.is_paint());
         let (masks, others): (Vec<_>, Vec<_>) =
@@ -707,6 +721,8 @@ impl Walk<'_> {
             group: around.group,
             within: Vec::new(),
             shown_in_another: false,
+            follows_zoom: false,
+            shows_follower: false,
             filled: false,
             tile: self.open.last().copied(),
             users: Vec::new(),
@@ -757,6 +773,8 @@ impl Walk<'_> {
             group: 0,
             within: Vec::new(),
             shown_in_another: false,
+            follows_zoom: false,
+            shows_follower: false,
             filled: false,
             tile: None,
             users: Vec::new(),
@@ -817,6 +835,23 @@ impl Walk<'_> {
         }
         self.repeated.insert(i, within.clone());
         Some(within)
+    }
+}
+
+/// Sets [`Item::follows_zoom`] and [`Item::shows_follower`].
+fn find_followers(items: &mut [Item]) {
+    let mut follows: Vec<bool> = items.iter().map(|i| i.recipe.may_be_coarse()).collect();
+    // Those that show others come after them.
+    for (k, item) in items.iter().enumerate().rev() {
+        if !follows[k] {
+            debug_assert!(item.within.iter().all(|&other| other < k));
+            item.within.iter().for_each(|&other| follows[other] = false);
+        }
+    }
+    for k in 0..items.len() {
+        let mut within = items[k].within.iter().map(|&other| &items[other]);
+        let shows = within.any(|other| other.follows_zoom || other.shows_follower);
+        (items[k].follows_zoom, items[k].shows_follower) = (follows[k], shows);
     }
 }
 
