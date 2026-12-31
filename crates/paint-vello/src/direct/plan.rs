@@ -1,7 +1,7 @@
 //! What a scene can do without layers at one band of scales, found by walking it as the encoder
 //! does.
 use super::edge::{self, Edge};
-use super::exact::exact;
+use super::exact::{exact, Exact};
 use super::part::{is_empty, Part};
 use super::sweep::{GaveUp, Work};
 use super::{blur, glyphs, ink, room, Band, Computed};
@@ -34,8 +34,7 @@ pub(crate) struct Plan {
     computed: Vec<Computed>,
     /// Texts and vectors that a clip cuts in a layer of their own.
     apart: Vec<bool>,
-    /// [`exact`].
-    exact: Vec<bool>,
+    exact: Exact,
 }
 
 impl Plan {
@@ -48,17 +47,19 @@ impl Plan {
         let mut work = Work::new();
         let pixel = PIXEL / band.scale;
         let exact = exact(nodes, prepared, band.detail(), pixel, &mut work);
-        let is_exact = |i: usize| exact.get(i).copied().unwrap_or(false);
         let mut computed = blur::choose(
             nodes,
-            |i| lod::paints(&nodes[i]) && !is_exact(i),
+            |i| lod::paints(&nodes[i]) && !exact.is_steep(i),
             |i| prepared.cached(i, &nodes[i]).get().shadows.to_vec(),
             band,
             &mut work,
         );
         let mut layers = vec![false; nodes.len()];
-        for i in (0..nodes.len()).filter(|&i| is_exact(i)) {
-            (computed[i], layers[i]) = (Computed::None, true);
+        for i in 0..nodes.len() {
+            layers[i] = exact.is_exact(i);
+            if exact.is_steep(i) {
+                computed[i] = Computed::None;
+            }
         }
         let whole = (!prepared.turns.is_empty())
             .then(|| prepared.missing.labels(nodes, prepared, resources))
@@ -99,16 +100,22 @@ impl Plan {
         self.apart[i]
     }
 
-    /// Whether node `i` is drawn as without a plan.
+    /// Whether node `i` is drawn as without a plan, but for its shadows.
     pub fn is_exact(&self, i: usize) -> bool {
-        self.exact.get(i).copied().unwrap_or(false)
+        self.exact.is_exact(i)
+    }
+
+    /// Whether they are too.
+    pub fn is_steep(&self, i: usize) -> bool {
+        self.exact.is_steep(i)
     }
 
     pub fn heap_bytes(&self) -> usize {
         self.layers.capacity()
             + self.computed.capacity() * std::mem::size_of::<Computed>()
             + self.apart.capacity()
-            + self.exact.capacity()
+            + self.exact.nodes.capacity()
+            + self.exact.steep.capacity()
     }
 }
 

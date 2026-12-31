@@ -50,6 +50,8 @@ const OPTIONS: EncodeOptions = EncodeOptions {
     widest_blur: 0.0,
     whole_labels: false,
     device_baselines: true,
+    #[cfg(test)]
+    direct_shadows: false,
 };
 
 /// A strict export already encoded as PNG: [`Raster`] without the pixels.

@@ -341,7 +341,8 @@ impl Encoder<'_> {
 
     /// The plan, where node `i` is to be drawn with it.
     pub(super) fn plan(&self, i: usize) -> Option<&Plan> {
-        self.plan.as_deref().filter(|plan| !plan.is_exact(i))
+        let plan = self.plan.as_deref().filter(|_| self.options.direct);
+        plan.filter(|plan| !plan.is_exact(i))
     }
 
     /// Whether node `i` is painted without layers where that can be.
@@ -359,7 +360,7 @@ impl Encoder<'_> {
     }
 
     pub(super) fn shadows(&self, i: usize) -> shadow::How {
-        let plan = self.plan(i);
+        let plan = self.plan.as_deref().filter(|plan| !plan.is_steep(i));
         shadow::How {
             shadows: self.options.shadows,
             direct: plan.is_some(),

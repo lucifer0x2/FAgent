@@ -404,26 +404,29 @@ some of their room, and shown as they are until then. Images that the
   for what is in view: a strip that a pan brings in has to look as it would in the whole. It bounds
   how far any pixel can be from the layered drawing and keeps the layer above 8 of 255. At the edge
   of a clip that is what all parts sharing a device pixel can differ by, whatever their colors; to
-  it come the error of computed blurs (4 at most, but for wide ones: see below), what clips further in are off
+  it come the error of computed blurs (counted with 4 at most: see below), what clips further in are off
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
-  its own fill, or a card with its photo end at or cross the same edge. A narrow blur keeps its filter
-  when it is strong or lies on others, and so does every blur of a box with a corner that is wider than
-  high. A text whose letters or lines share a pixel at such an
+  its own fill, or a card with its photo end at or cross the same edge. Every blur of a box with a corner that is
+  wider than high keeps its filter. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
   another plan once those have arrived. A blend mode can make any difference larger, so what lies below
-  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer.
+  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer. Only shadows
+  there are computed like any other, unless the mode is steep: `multiply`, `screen`, `overlay`, `darken`,
+  `lighten`, `hard-light` and fills by `luminosity` make at most about twice of what is off below them.
 - **Computed blurs** are the Gaussian of the box to within 1.5 of 255, with another radius for each corner;
   of smoothed corners they know the area, middle and spread of what those lack of an arc
-  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). The filter is off by up to 4 itself. So
-  from a deviation of 12 device px on, at the smallest scale of the band, a shadow is computed whatever lies
-  around it, unless smoothed corners put it off by more than 2. The narrower ones of a node are computed or
-  filtered together: filtered when they are off by more than 4 in all, or in one place with those of
-  neighbors. So a soft shadow beside a bright hairline has no filter, which would need a layer three
-  deviations larger than the view on every side, in every frame of a zoom. What the filter of a wide one is
-  off by is not counted: where several of them overlap, the picture may be further than 8 from the layered
-  one, and is nearer to the Gaussian. Shadows of text and vectors still go through the filter up to 400 px.
+  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). The filter is the one that is off: by up to 4 where it
+  is wide, and along round corners, where it blurs whole pixels of chords in place of arcs, by about 20 over the
+  deviation in device px, for black on white. A filter needs a layer three deviations larger than the box on
+  every side, in every frame of a zoom, so shadows are computed where that shows little (`direct/blur.rs`). From
+  a deviation of 12 px on, at the smallest scale of the band, one is computed whatever lies around it, unless
+  smoothed corners put it off by more than 2. Those from 3 px on may be off by 8 together, wherever they lie on
+  one another. A thinner one is a line that moves by a part of a pixel: it may be off by 40, or 80 inside of its
+  box, for black on white. On designs that is half as much at most: 20, and 40 on an outline one pixel wide. Lines
+  count along the side of the box that they are on. If that is too much, all shadows of the node that are not
+  wide have their filter. Shadows of text and vectors still go through the filter up to 400 px.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
   view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
   which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and

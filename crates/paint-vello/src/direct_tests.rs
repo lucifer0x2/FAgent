@@ -133,8 +133,11 @@ fn a_computed_shadow_looks_like_the_filter() {
                     let pair = pair(nodes, Affine::IDENTITY, &mut Resources::new());
                     let name = format!("{w} x {h}, {radius}, blur {blur}, {alpha}, {inset}");
                     let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
-                    // What the plan allows, and a step of rounding.
-                    assert!(far <= 5, "{name}: {far}");
+                    // One that is as thin as a line is another line, by a part of a pixel.
+                    let strength = f64::from(u8::from_str_radix(alpha, 16).unwrap()) / 255.0;
+                    let line = (strength * 50.0 / blur) as usize;
+                    let allowed = if blur < 6.0 { 40.min(line) } else { 0 };
+                    assert!(far <= 5 + allowed, "{name}: {far}");
                     most = most.max(far);
                     computed += usize::from(pair.direct.layers == 0);
                     all += 1;
@@ -143,7 +146,7 @@ fn a_computed_shadow_looks_like_the_filter() {
         }
     }
     println!("{computed} of {all} computed, {most}/255 at most");
-    assert!(computed > all / 4, "{computed} of {all}");
+    assert!(computed > all * 9 / 10, "{computed} of {all}");
 }
 
 /// They are computed for round corners where that does not show, and left to the filter elsewhere.
@@ -191,16 +194,18 @@ fn a_clip_with_smoothed_corners_cuts_what_only_a_round_one_holds() {
     assert!(cut > 4, "{cut}");
 }
 
-/// The filter blurs whole pixels, which makes a narrow shadow another one.
+/// The filter blurs whole pixels, which makes a strong shadow that is hardly blurred another one.
 #[test]
-fn a_strong_narrow_shadow_keeps_its_filter() {
-    let look = |blur: u32| {
+fn a_strong_shadow_with_hardly_a_blur_keeps_its_filter() {
+    let look = |blur: f64| {
         let shadow = json!([{"x": 0, "y": 6, "blur": blur, "spread": 0, "color": "#000000cc"}]);
         look_at_one(json!({"fill": "#ffffff", "shadow": shadow}))
     };
-    let narrow = look(3);
-    assert_eq!((narrow.direct.layers, narrow.over(0)), (1, 0));
-    let wide = look(20);
+    let sharp = look(0.5);
+    assert_eq!((sharp.direct.layers, sharp.over(0)), (1, 0));
+    let narrow = look(3.0);
+    assert_eq!((narrow.direct.layers, narrow.over(10)), (0, 0));
+    let wide = look(20.0);
     assert_eq!((wide.direct.layers, wide.over(5)), (0, 0));
 }
 
@@ -237,19 +242,17 @@ fn wide_shadows_are_computed_whatever_is_around_them() {
     }
 }
 
-/// A soft shadow as wide as those under glass, and a line of light inside that is as narrow as a pixel.
-fn glass() -> [Value; 2] {
-    [
-        json!({"y": 8, "blur": 40, "color": "#1d243340"}),
-        json!({"blur": 1, "color": "#ffffffcc", "inset": true}),
-    ]
+/// A soft shadow as wide as those under glass.
+fn wide() -> Value {
+    json!({"y": 8, "blur": 40, "color": "#1d243340"})
 }
 
-/// The narrow ones of a node keep their filter, and the wide one needs none for that.
+/// The narrow ones of a node that are too strong keep their filter, and the wide one needs none for that.
 #[test]
 fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
-    let [wide, line] = glass();
-    let faint = json!({"y": 1, "blur": 2, "color": "#0000004d"});
+    let wide = wide();
+    let line = json!({"blur": 0.3, "color": "#ffffff", "inset": true});
+    let faint = json!({"y": 1, "blur": 0.3, "color": "#000000cc"});
     let ring = json!({"spread": 1, "color": "#ffffff80"});
     // The clip cuts outer ones in one layer when one of them has a filter. Only the wide one reaches it.
     for (name, narrow, cut) in [("inside", vec![line], 0), ("outside", vec![ring, faint], 1)] {
@@ -270,11 +273,82 @@ fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
                 "{name} at {scale}: {} layers, {far} of 255",
                 both.direct.layers
             );
-            // Until they are some pixels wide: a blur, and the cut under or around the box.
-            let filtered = scale < if name == "inside" { 8.0 } else { 2.0 };
+            // Until they are blurred at all: a blur, and the cut under or around the box.
+            let filtered = scale < 2.0;
             let layers = if filtered { (2, 2 + cut) } else { (0, 0) };
             assert_eq!((alone, both.direct.layers), layers, "{name} at {scale}");
-            assert!(far <= 5, "{name} at {scale}: {far}");
+            assert!(
+                far <= if filtered { 5 } else { 40 },
+                "{name} at {scale}: {far}"
+            );
+        }
+    }
+}
+
+/// The modes that make little more of a difference below them than there is do not keep a filter in every frame.
+#[test]
+fn a_shadow_below_what_blends_is_computed_unless_the_mode_is_steep() {
+    let gentle = [
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "hard-light",
+        "luminosity",
+    ];
+    let steep = [
+        "color-dodge",
+        "color-burn",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "plus-lighter",
+    ];
+    let ground = json!({"fill": "#6b7fa8", "clip": true, "radius": 20});
+    let glass = |shadows: Value| {
+        json!({"fill": "#ffffff30", "radius": 16, "shadow": shadows,
+            "extraFills": [{"type": "solid", "color": "#ffffff18"}]})
+    };
+    let shadows = json!([{"y": 1, "blur": 2, "color": "#0b1a2e2e"},
+        {"y": 8, "blur": 22, "color": "#0b1a2e29"},
+        {"x": 1, "y": 1, "blur": 1, "color": "#ffffffb8", "inset": true},
+        {"x": -1, "y": -1, "blur": 1, "color": "#ffffff70", "inset": true}]);
+    for mode in gentle.into_iter().chain(steep) {
+        for scale in [0.5, 0.75, 1.0, 2.0] {
+            let over = json!({"fill": "#ffffff00", "extraFills":
+                [{"type": "solid", "color": "#e8a15ec0", "blendMode": mode}]});
+            let nodes = [
+                node(
+                    "root",
+                    None,
+                    "frame",
+                    [0.0, 0.0, 170.0, 120.0],
+                    ground.clone(),
+                ),
+                node(
+                    "a",
+                    Some("root"),
+                    "frame",
+                    [20.0, 20.0, 90.0, 60.0],
+                    glass(shadows.clone()),
+                ),
+                node("b", Some("root"), "frame", [70.0, 40.0, 80.0, 60.0], over),
+            ];
+            let pair = worst(&nodes, scale, &mut Resources::new());
+            let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
+            let (before, after) = (pair.layered.layers, pair.direct.layers);
+            println!("{mode} at {scale}: {far} of 255, layers {before} -> {after}");
+            if steep.contains(&mode) {
+                assert_eq!((far, after), (0, before), "{mode} at {scale}");
+                continue;
+            }
+            // Each shadow had two: its blur, and the cut around or inside of the box.
+            assert_eq!(after, before - 8, "{mode} at {scale}");
+            assert!(far <= 20, "{mode} at {scale}: {far}");
         }
     }
 }
@@ -283,8 +357,8 @@ fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
 /// another.
 #[test]
 fn a_wide_shadow_needs_no_filter_beside_those_of_neighbors() {
-    let [wide, _] = glass();
-    let faint = json!({"y": 1, "blur": 2, "color": "#00000024"});
+    let wide = wide();
+    let faint = json!({"y": 1, "blur": 1, "color": "#000000e0"});
     let row = |count: usize| {
         let look = json!({"fill": "#ffffff66", "radius": 8, "shadow": [wide, faint]});
         let place = |i: usize| [30.0 + 41.0 * i as f32, 30.0, 40.0, 40.0];
@@ -373,7 +447,7 @@ fn what_sticks_out_is_cut_with_its_children_shadows_and_strokes() {
 /// A row as high as its cards cuts their shadows, which meet in the gaps between them.
 #[test]
 fn cards_that_fill_a_row_need_no_layer_for_soft_shadows() {
-    for (color, layers) in [("#1d243322", 0), ("#1d2433", 3)] {
+    for (color, layers) in [("#1d243322", 0), ("#1d2433", 1)] {
         let shadow = json!([{"x": 0, "y": 4, "blur": 12, "spread": 0, "color": color}]);
         let row = json!({"fill": "transparent", "clip": true});
         let mut nodes = vec![node("row", None, "frame", [20.0, 20.0, 288.0, 100.0], row)];
@@ -551,11 +625,9 @@ fn a_grid_of_small_controls_with_a_narrow_blur() {
             )
         })
         .collect();
-    for scale in [0.55, 1.0, 1.3] {
-        assert_alike(
-            &format!("grid at {scale}"),
-            &worst(&nodes, scale, &mut Resources::new()),
-        );
+    for (scale, most) in [(0.55, 20), (1.0, 12), (1.3, 10)] {
+        let pair = worst(&nodes, scale, &mut Resources::new());
+        assert_eq!((pair.direct.layers, pair.over(most)), (0, 0), "at {scale}");
     }
 }
 

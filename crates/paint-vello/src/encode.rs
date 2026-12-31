@@ -97,12 +97,24 @@ pub struct EncodeOptions {
     /// scale: in a view, every text would jump by a device px now and then while it zooms. Not
     /// with `direct`, whose plan looks for texts where the scene has them.
     pub device_baselines: bool,
+    /// Every layer, but the shadows that `direct` computes: to see what else is different with it.
+    #[cfg(test)]
+    pub direct_shadows: bool,
 }
 
 impl EncodeOptions {
     /// Whether the text `n` is drawn as bars.
     fn is_greek(&self, n: &SceneNode, device_scale: f64) -> bool {
         f64::from(n.font_size) * device_scale < self.greek_below_px
+    }
+
+    /// Whether a plan is needed, for all or for the shadows.
+    fn is_planned(&self) -> bool {
+        #[cfg(test)]
+        if self.direct_shadows {
+            return true;
+        }
+        self.direct
     }
 
     /// The scale of the screen whose baselines texts get, if not those of the scene.
@@ -192,7 +204,7 @@ pub fn encode_nodes<P: Painter>(
         let aside = if prepared.turns.is_empty() { 0.0 } else { far };
         options.viewport = Some(view.inflate(aside, far));
     }
-    let plan = options.direct.then(|| {
+    let plan = options.is_planned().then(|| {
         let band = Band::of(&options, device_scale);
         prepared.plans.get(nodes, prepared, resources, band)
     });

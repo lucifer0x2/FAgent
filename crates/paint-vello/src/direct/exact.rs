@@ -6,13 +6,17 @@
 //! of 255 can become all of them. So nothing below what blends, and nothing in it, may be off at all: it
 //! keeps its layers and filters. What is painted after it is free again.
 //!
+//! Most modes are not like that: those that are gentle ([`is_gentle`]) make a difference below them at most
+//! twice as large. A shadow there may be computed like any other ([`super::blur`]), and only what is under or in
+//! one of the others is [`Exact::steep`] and has the filter for its shadows.
+//!
 //! What a plan knows of edges is about level and upright ones, and about boxes that lie in one space. So
 //! everything in a node that is turned or repeated ([`crate::turns`]) keeps its layers too.
 use super::sweep::{GaveUp, Work};
 use crate::blend::{isolates, Blends, Detail, Own};
 use crate::lod;
 use crate::prepared::Prepared;
-use fagent_layout::SceneNode;
+use fagent_layout::{BlendMode, SceneNode};
 use vello_common::kurbo::Rect;
 
 /// Deeper nodes are not painted.
@@ -21,22 +25,90 @@ const MAX_DEPTH: usize = 128;
 /// What asking about one node costs, in the steps of [`Work`].
 const STEP: usize = 10;
 
-/// By node; empty when nothing blends or is turned. All of them when there is no time to find out.
+/// What keeps its layers, by node. Both lists are empty when nothing blends or is turned.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Exact {
+    /// All of them when there is no time to find out.
+    pub nodes: Vec<bool>,
+    /// Those of them whose shadows keep their filter too.
+    pub steep: Vec<bool>,
+}
+
+impl Exact {
+    pub fn is_exact(&self, i: usize) -> bool {
+        self.nodes.get(i).copied().unwrap_or(false)
+    }
+
+    pub fn is_steep(&self, i: usize) -> bool {
+        self.steep.get(i).copied().unwrap_or(false)
+    }
+}
+
+/// Whether what `mode` makes of two colors changes by no more than twice as much as one of them does: the slope
+/// of its formula is 2 at the most. That of a fill by `luminosity` is up to 4, but only over strong colors that it
+/// makes nearly black or white.
+fn is_gentle(mode: BlendMode) -> bool {
+    matches!(
+        mode,
+        BlendMode::Normal
+            | BlendMode::Multiply
+            | BlendMode::Screen
+            | BlendMode::Overlay
+            | BlendMode::Darken
+            | BlendMode::Lighten
+            | BlendMode::HardLight
+            | BlendMode::Luminosity
+    )
+}
+
+/// Whether `n` itself or something it paints blends in another way.
+fn is_steep(n: &SceneNode) -> bool {
+    let vector = n.vector.iter().flat_map(|vector| &vector.extra_fills);
+    let fills = n.extra_fills.iter().chain(vector).map(|f| f.blend_mode);
+    let shadows = n.shadow.iter().chain(n.cast_shadows());
+    let shadows = shadows.map(|s| s.blend_mode);
+    // Of a whole node by `luminosity` it is more: there the shadows are in what gives the light.
+    fills
+        .chain(shadows)
+        .chain([n.blend_mode])
+        .any(|mode| !is_gentle(mode))
+        || n.blend_mode == BlendMode::Luminosity
+}
+
 pub(super) fn exact(
     nodes: &[SceneNode],
     prepared: &Prepared,
     detail: Detail,
     pixel: f64,
     work: &mut Work,
+) -> Exact {
+    if prepared.blends.is_empty() && prepared.turns.is_empty() {
+        return Exact::default();
+    }
+    let mut found = |only: fn(&SceneNode) -> bool| {
+        let around = (nodes, prepared, detail, pixel);
+        under(around, only, work)
+    };
+    let all = found(|_| true);
+    let steep = match nodes.iter().any(is_steep) || !prepared.turns.is_empty() {
+        true => found(is_steep),
+        false => vec![false; nodes.len()],
+    };
+    Exact { nodes: all, steep }
+}
+
+/// What is under or in the nodes that blend and that `only` names, and whatever is turned.
+fn under(
+    (nodes, prepared, detail, pixel): (&[SceneNode], &Prepared, Detail, f64),
+    only: fn(&SceneNode) -> bool,
+    work: &mut Work,
 ) -> Vec<bool> {
     let (blends, turns) = (&prepared.blends, &prepared.turns);
-    if blends.is_empty() && turns.is_empty() {
-        return Vec::new();
-    }
     let mut walk = Walk {
         nodes,
         prepared,
         blends,
+        only,
         detail,
         pixel,
         path: Vec::new(),
@@ -67,6 +139,8 @@ struct Walk<'a> {
     nodes: &'a [SceneNode],
     prepared: &'a Prepared,
     blends: &'a Blends,
+    /// Whether a node that blends counts.
+    only: fn(&SceneNode) -> bool,
     detail: Detail,
     /// In scene px.
     pixel: f64,
@@ -96,12 +170,13 @@ impl Walk<'_> {
             }
         }
         let group = if run.is_some() { here } else { group };
-        if self.blends.mode(i).is_some() {
+        let counts = (self.only)(n);
+        if counts && self.blends.mode(i).is_some() {
             self.whole(i, work)?;
             self.below(group, area, work)?;
         }
         let group = if isolates(n) { here } else { group };
-        if self.blends.blends(i, n) {
+        if counts && self.blends.blends(i, n) {
             self.found[i] = self.found[i].max(Found::Node);
             let outer = n.shadow.iter().filter(|s| !s.inset);
             let mut outer = outer.chain(n.cast_shadows());
