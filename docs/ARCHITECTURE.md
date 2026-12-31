@@ -46,7 +46,8 @@ lists the pictures a scene needs (`paint-vello/src/effects.rs`) in the order in 
 that one that shows others comes after them. `Prepared::make` (`made/make.rs`) draws them with
 `vello_cpu` through the same encoder: a layer blur is the node with everything in it, a backdrop what its
 group painted before it, up to the root frame's edge and mirrored there, with the solid fills of the node
-over it: a bar and its backdrop are one image, whose frame needs no layer for its edge. A blur is made at
+over it: a bar and its backdrop are one image, whose frame needs no layer for its edge. On the desktop's board (`Prepared::for_board`) that
+goes for fills that blend as well, which `vello_cpu` then does. A blur is made at
 3 px for one standard deviation, a few kilobytes that serve every zoom, patch and export band. The host
 keeps them on its `Shelf` (textures, or pixels for `vello_cpu`), gives `make` a time limit per frame, and
 asks for another frame while some are left; until then the effect is left out. An export and a cover make

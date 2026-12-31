@@ -183,6 +183,8 @@ mod depth_tests;
 #[cfg(test)]
 mod effect_tests;
 #[cfg(test)]
+mod glass_tests;
+#[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
 pub(crate) mod tests;

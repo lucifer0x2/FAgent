@@ -4,14 +4,14 @@ use super::room::{finest, growing_scale, scale, Tiles, FINENESS, FINEST, LARGEST
 use super::sampled::Sampled;
 use super::texture::Grid;
 use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf, Slot};
-use crate::cull;
 use crate::effects::{bent, Cell, Growing, Item, Recipe, Step};
 use crate::encode::{EncodeOptions, Encoder};
 use crate::paint::FAINTEST;
 use crate::prepared::Prepared;
 use crate::resources::{pixmap_source, Resources};
+use crate::{blend, cull};
 use crate::{color, geometry};
-use fagent_layout::{luminance, Glass, MadePaint, PatternOffset, SceneNode};
+use fagent_layout::{luminance, BlendMode, Glass, MadePaint, PatternOffset, SceneNode};
 use std::sync::Arc;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -222,8 +222,9 @@ impl Prepared {
         }?;
         if item.filled {
             let lookup = self.cached(item.node, &nodes[item.node]);
-            let fills = lookup.get().fills().filter_map(|fill| fill.solid);
-            fill(&mut drawn.0, fills);
+            let fills = lookup.get().fills();
+            let fills = fills.filter_map(|fill| Some((fill.solid?, fill.blend)));
+            fill(&mut drawn, &fills.collect::<Vec<_>>())?;
         }
         Some(drawn)
     }
@@ -551,8 +552,13 @@ fn frame(nodes: &[SceneNode], item: &Item) -> Rect {
     root.map_or(item.root, |&root| geometry::rect(&nodes[root].bounds))
 }
 
-/// Puts `colors` over premultiplied `rgba`, one after the other.
-fn fill(rgba: &mut [u8], colors: impl Iterator<Item = Color>) {
+/// Puts `fills` over `drawn`, one after the other.
+fn fill((rgba, size, _): &mut Drawn, fills: &[(Color, BlendMode)]) -> Option<()> {
+    if fills.iter().any(|(_, mode)| !mode.is_normal()) {
+        *rgba = blended(std::mem::take(rgba), *size, fills)?;
+        return Some(());
+    }
+    let colors = fills.iter().map(|(color, _)| *color);
     let over = colors.fold([0.0; 4], |under: [f32; 4], color| {
         let over = color.premultiply().components;
         std::array::from_fn(|k| over[k] + under[k] * (1.0 - over[3]))
@@ -563,6 +569,34 @@ fn fill(rgba: &mut [u8], colors: impl Iterator<Item = Color>) {
             *value = (f32::from(*value) * through + over * 255.0).round() as u8;
         }
     }
+    Some(())
+}
+
+/// The same where some of them blend, as the layers of a board do it.
+fn blended(
+    rgba: Vec<u8>,
+    (width, height): (u32, u32),
+    fills: &[(Color, BlendMode)],
+) -> Option<Vec<u8>> {
+    let size = (width as u16, height as u16);
+    let area = Rect::new(0.0, 0.0, width.into(), height.into());
+    let canvas = Canvas { area, size };
+    let image = pixmap_source(rgba, width, height).ok()?;
+    let mut context = canvas.context();
+    context.set_paint(brush(&image, area, [Extend::Pad; 2], 1.0).0);
+    context.fill_rect(&area);
+    for &(color, mode) in fills {
+        let mode = blend::layer_mode(mode);
+        if let Some(mode) = mode {
+            context.push_blend_layer(mode);
+        }
+        context.set_paint(color);
+        context.fill_rect(&area);
+        if mode.is_some() {
+            context.pop_layer();
+        }
+    }
+    Some(canvas.pixels(context))
 }
 
 /// The deviation of a blur that something else adds `spread` to, which is a variance.

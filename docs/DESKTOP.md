@@ -394,6 +394,14 @@ some of their room, and shown as they are until then. Images that the
   what the old one had not taken yet. If making one panics, the effect is left out until the next commit. A new picture is drawn where it
   shows, in patches; more than 8 of them, or half the board, is a whole draw. After a commit the old ones are drawn until the
   new ones are made. The textures are freed with their frame, tab or project.
+- **Fills over a glass are in its picture**, also those that blend with what is behind it, as every fill of a liquid
+  glass does (`Prepared::for_board`): each would be a layer, a blend pass and a copy back, after all that lies before it in its
+  frame, and that frame would keep its layers. That needs a frosted glass or a backdrop blur over a root frame with an opaque
+  fill, outside of faded, masked and blending groups, and solid fills, over a plain blur not by `color-dodge` or
+  `saturation`: then the picture has all that they meet. Along
+  the outline one part covers a pixel where three did, which is up to 40 of 255 off. Until the picture is
+  there the fills are drawn as plain ones. `render::glass_tests` counts the render passes of a whole page: 5 to 15 up to
+  200 %.
 - **How fine those of glass are** follows the zoom, in steps of 2, from 1/64 to 2 pixels per px: 0.85 to 1.7 for each device px. So a page
   with 165 of them has all in 27 MiB and 0.2 s when it is looked at as a whole, instead of 217 MiB and 0.6 s, and the
   next step is ordered before the last one has to be stretched. Finer ones stay, so zooming out and back makes nothing. When the view has all it

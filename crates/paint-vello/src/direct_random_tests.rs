@@ -1202,7 +1202,7 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
         )];
         all.extend(nodes);
         let scene = scene(all, 400.0, 300.0);
-        let prepared = Prepared::new(&scene);
+        let prepared = Prepared::for_board(&scene);
         // Every third one is seen before there was time for its pictures.
         if seed % 3 != 0 {
             prepared.make(

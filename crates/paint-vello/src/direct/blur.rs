@@ -134,40 +134,38 @@ struct Place {
     line: bool,
 }
 
-/// Those of the `shadows` of `n`, each with its share, at `scale`: a line along the sides of the box that it is moved
-/// to, any other where most of it is. The light and the dark edge of a glass are on different sides.
+/// Those of the `shadows` of `n`, each with its share, at `scale`: along the sides of the box that they are moved to. The
+/// light and the dark edge of a glass are on different sides.
 fn places(n: &SceneNode, shadows: &[(&Shadow, f64)], scale: f64) -> Vec<Place> {
-    let mut places = Vec::new();
-    // Inside of the box, and around it.
-    let mut lines = [(0.0_f64, [0.0; 4]); 2];
-    for &(s, share) in shadows.iter().filter(|(_, share)| *share > 0.0) {
-        let sigma = shadow::std_dev(s);
-        if sigma * scale >= THIN {
-            let near = core(n, s).inflate(1.5 * sigma, 1.5 * sigma);
-            let (area, line) = (near.intersect(shadow::area(n, s)), false);
-            places.push(Place { area, share, line });
-            continue;
-        }
-        let (reach, along) = &mut lines[usize::from(!s.inset)];
-        let moved = f64::from(s.x.abs().max(s.y.abs()) + s.spread.abs());
-        *reach = reach.max(moved + 1.5 * sigma + 1.0 / scale);
-        // The way into the box from its upper, lower, left and right side.
-        for (sum, inwards) in along.iter_mut().zip([s.y, -s.y, s.x, -s.x]) {
-            let shows = if s.inset {
-                inwards >= 0.0
-            } else {
-                inwards <= 0.0
-            };
-            *sum += if shows { share } else { 0.0 };
-        }
-    }
     let bounds = geometry::rect(&n.bounds);
-    let [(inside, inner), (outside, outer)] = lines;
     let round = rim(geometry::corners(n).largest());
-    let inner = sides(bounds, 0.0, inside + round).into_iter().zip(inner);
-    let outer = sides(bounds, outside, 0.0).into_iter().zip(outer);
-    let line = true;
-    places.extend((inner.chain(outer)).map(|(area, share)| Place { area, share, line }));
+    let mut places = Vec::new();
+    for (inset, line) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (mut reach, mut along) = (0.0_f64, [0.0; 4]);
+        for &(s, share) in shadows {
+            let sigma = shadow::std_dev(s);
+            if share <= 0.0 || (s.inset, sigma * scale < THIN) != (inset, line) {
+                continue;
+            }
+            let moved = f64::from(s.x.abs().max(s.y.abs()) + s.spread.abs());
+            reach = reach.max(moved + 1.5 * sigma + 1.0 / scale);
+            // The way into the box from its upper, lower, left and right side.
+            for (sum, inwards) in along.iter_mut().zip([s.y, -s.y, s.x, -s.x]) {
+                let shows = if inset {
+                    inwards >= 0.0
+                } else {
+                    inwards <= 0.0
+                };
+                *sum += if shows { share } else { 0.0 };
+            }
+        }
+        let areas = match inset {
+            true => sides(bounds, 0.0, reach + round),
+            false => sides(bounds, reach, 0.0),
+        };
+        let own = areas.into_iter().zip(along);
+        places.extend(own.map(|(area, share)| Place { area, share, line }));
+    }
     places.retain(|place| place.share > 0.0 && !is_empty(place.area));
     places
 }

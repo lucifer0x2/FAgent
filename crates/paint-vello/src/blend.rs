@@ -151,7 +151,9 @@ impl Blends {
             }
             let lookup = prepared.cached(i, n);
             let vector = prepared.vectors.get(i);
-            let (own, base) = own(n, lookup.get(), vector);
+            // Those in the picture of what is behind it have blended with that.
+            let filled = prepared.effects.has_fills(i);
+            let (own, base) = own(n, lookup.get(), vector, filled);
             let size = prepared.lod.longest(i);
             let is_there = |&&k: &&usize| lod::paints(&nodes[k]);
             let kids = prepared.children[i].iter().filter(is_there);
@@ -276,8 +278,9 @@ fn blends(n: &SceneNode, mark: &Mark) -> bool {
         || (n.shadow.iter().chain(n.cast_shadows())).any(|s| !s.blend_mode.is_normal())
 }
 
-/// How `n` paints itself, and its topmost fill that hides those below it and what is behind.
-fn own(n: &SceneNode, c: Cached<'_>, vector: Option<&Vector>) -> (Own, Option<u8>) {
+/// How `n` paints itself, without its fills if it is `filled` already, and its topmost fill that hides those below it
+/// and what is behind.
+fn own(n: &SceneNode, c: Cached<'_>, vector: Option<&Vector>, filled: bool) -> (Own, Option<u8>) {
     if let Some(vector) = vector {
         return (vector.own(), None);
     }
@@ -290,7 +293,7 @@ fn own(n: &SceneNode, c: Cached<'_>, vector: Option<&Vector>) -> (Own, Option<u8
         .filter(|(_, fill)| fill.hides())
         .last();
     let base = base.and_then(|(at, _)| u8::try_from(at).ok());
-    let fills = c.fills().any(|fill| fill.blends() && fill.is_visible());
+    let fills = !filled && c.fills().any(|fill| fill.blends() && fill.is_visible());
     let insets = n.shadow.iter().filter(|s| s.inset);
     let blends = fills || insets.clone().any(|s| !s.blend_mode.is_normal());
     let own = match (blends, base) {

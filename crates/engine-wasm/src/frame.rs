@@ -132,8 +132,10 @@ fn around(quad: Quad) -> [f64; 4] {
 }
 
 impl Frame {
-    /// `request` is the viewport the frame was asked for (`compute`'s width and height).
+    /// `request` is the viewport the frame was asked for (`compute`'s width and height). `for_board`:
+    /// [`Prepared::for_board`].
     pub fn new(
+        for_board: bool,
         scene: Scene,
         diagnostics: Vec<serde_json::Value>,
         digest: String,
@@ -193,7 +195,10 @@ impl Frame {
             fonts: scene.fonts,
             assets: scene.assets,
         };
-        let prepared = Prepared::new(&paint);
+        let prepared = match for_board {
+            true => Prepared::for_board(&paint),
+            false => Prepared::new(&paint),
+        };
         let copied = prepared.copied_images(&paint.nodes);
         Self {
             copied: copied.into_iter().map(Cow::into_owned).collect(),

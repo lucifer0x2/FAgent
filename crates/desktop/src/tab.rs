@@ -114,7 +114,7 @@ impl Tab {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             project,
             name,
-            model: Model::new(),
+            model: Model::for_board(),
             loader: Loader::default(),
             document: None,
             incoming: None,
