@@ -187,18 +187,27 @@ const CARD_SHADOWS: [CardShadow; 2] = [
     },
 ];
 
+/// Under LOD a backdrop shadow of a smaller deviation than this, device px, is not drawn. It was half a
+/// pixel when Vello blurred by the deviation over √2, as those above allow for: they go at the same zoom.
+const LEAST_BACKDROP_BLUR: f64 = 0.5 * std::f64::consts::FRAC_1_SQRT_2;
+
+/// Whether a backdrop shadow of `sigma` is drawn in `view`.
+fn shows_shadow(view: &View, sigma: f64) -> bool {
+    !view.lod_on() || sigma * view.scale >= LEAST_BACKDROP_BLUR
+}
+
 /// Draws `frame`'s sheet or card with the frame's own transform.
 fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
-    // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
-    let shown = |sigma: f64| !view.lod_on() || sigma * view.scale >= 0.5;
     match (view.backdrop, frame.node(frame.id())) {
         (Backdrop::Card, Some(root)) => {
-            let shadows = CARD_SHADOWS.into_iter().filter(|s| shown(s.sigma));
+            let shadows = CARD_SHADOWS
+                .into_iter()
+                .filter(|s| shows_shadow(view, s.sigma));
             card(p, root, shadows);
         }
         _ => {
             let sheet = Rect::new(0.0, 0.0, frame.placement.width, frame.placement.height);
-            if shown(BACKDROP_BLUR_SIGMA) {
+            if shows_shadow(view, BACKDROP_BLUR_SIGMA) {
                 let source = sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y);
                 let reach = 3.0 * BACKDROP_BLUR_SIGMA + 1.0;
                 p.set_paint(BACKDROP_SHADOW.into());
@@ -593,6 +602,28 @@ mod tests {
                 scale < LOD_GATE_SCALE,
                 "{scale}"
             );
+        }
+    }
+
+    #[test]
+    fn backdrop_shadows_go_at_the_zoom_where_they_always_did() {
+        let [far, near] = CARD_SHADOWS.map(|shadow| shadow.sigma);
+        // Where the deviations that were given for the same look, 10, 14.29 and 4.29, are half a pixel.
+        for (sigma, limit) in [
+            (BACKDROP_BLUR_SIGMA, 0.5 / 10.0),
+            (far, 0.5 / 14.29),
+            (near, 0.5 / 4.29),
+        ] {
+            let shows = |collapse_below_px, scale| {
+                let view = View {
+                    scale,
+                    collapse_below_px,
+                    ..View::default()
+                };
+                shows_shadow(&view, sigma)
+            };
+            assert!(shows(32.0, 1.01 * limit) && !shows(32.0, 0.99 * limit));
+            assert!(shows(0.0, 0.1 * limit), "without a level of detail");
         }
     }
 
