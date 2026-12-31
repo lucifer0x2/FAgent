@@ -81,6 +81,12 @@ fn drawn(scene: &PaintScene, for_board: bool) -> (Vec<u8>, EncodeStats) {
     let mut resources = Resources::new();
     let all = &mut || true;
     prepared.make(&scene.nodes, &mut resources, &mut CpuShelf, None, all);
+    drawn_with(scene, &prepared, for_board)
+}
+
+/// With the pictures that there are.
+fn drawn_with(scene: &PaintScene, prepared: &Prepared, for_board: bool) -> (Vec<u8>, EncodeStats) {
+    let mut resources = Resources::new();
     let options = EncodeOptions {
         viewport: Some(Rect::new(0.0, 0.0, SIZE.0.into(), SIZE.1.into())),
         direct: for_board,
@@ -91,7 +97,7 @@ fn drawn(scene: &PaintScene, for_board: bool) -> (Vec<u8>, EncodeStats) {
     let stats = encode_prepared(
         &mut context,
         scene,
-        &prepared,
+        prepared,
         &mut resources,
         camera,
         options,
@@ -270,4 +276,186 @@ fn another_color_makes_another_picture() {
     let (old, new) = (drawn(&old, true).0, drawn(&new, true).0);
     let far = old.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
     assert!(far.unwrap() > 40, "{far:?}");
+}
+
+/// Its glass has other pictures there than on the board, and may be in both views at once.
+#[test]
+fn a_pattern_that_repeats_a_glass_blends_its_fills() {
+    let pattern = |id: &str| json!({"type": "pattern", "nodeId": id, "scale": 0.5});
+    let tiles = |fill: Value| {
+        let place = [0.0, 90.0, 200.0, 60.0];
+        node(
+            "tiles",
+            Some("f"),
+            "rectangle",
+            place,
+            json!({"fill": fill}),
+        )
+    };
+    let card = |parent: &str| {
+        let place = [20.0, 10.0, 160.0, 70.0];
+        let look = json!({"fill": "#6b7fa8", "clip": true});
+        node("card", Some(parent), "frame", place, look)
+    };
+    let own = |parent: &str| {
+        let look = tinted("luminosity", frosted());
+        node(
+            "glass",
+            Some(parent),
+            "frame",
+            [40.0, 20.0, 100.0, 50.0],
+            look,
+        )
+    };
+    let mut inner = card("f");
+    inner["id"] = json!("outer");
+    for (name, nodes) in [
+        (
+            "the frame around it",
+            vec![card("f"), own("card"), tiles(pattern("card"))],
+        ),
+        (
+            "the glass itself",
+            vec![card("f"), own("card"), tiles(pattern("glass"))],
+        ),
+        (
+            "something around that",
+            vec![inner, card("outer"), own("card"), tiles(pattern("outer"))],
+        ),
+        (
+            "one that is painted with it",
+            vec![card("f"), own("card"), tiles(pattern("dot")), {
+                let place = [2.0, 2.0, 12.0, 12.0];
+                node(
+                    "dot",
+                    Some("f"),
+                    "rectangle",
+                    place,
+                    json!({"fill": pattern("card")}),
+                )
+            }],
+        ),
+    ] {
+        let scene = page(root(), nodes);
+        let (as_ever, on_the_board) = (drawn(&scene, false).0, drawn(&scene, true).0);
+        let far = as_ever
+            .iter()
+            .zip(&on_the_board)
+            .map(|(a, b)| a.abs_diff(*b));
+        let most = far.max().unwrap();
+        println!("{name}: {most}");
+        assert!(most <= 4, "{name}: {most}");
+    }
+    // Another glass keeps them in its picture.
+    let mut other = own("f");
+    other["id"] = json!("other");
+    let scene = page(
+        root(),
+        vec![card("f"), own("card"), tiles(pattern("card")), other],
+    );
+    let prepared = Prepared::for_board(&scene);
+    let has = |id: &str| {
+        prepared
+            .effects
+            .has_fills(scene.nodes.iter().position(|n| n.id == id).unwrap())
+    };
+    assert_eq!((has("glass"), has("other")), (false, true));
+}
+
+/// The mean color of what `pixels` have in the box, which is in px, without the edge of that.
+fn mean(pixels: &[u8], [x, y, width, height]: [f32; 4]) -> [f64; 3] {
+    let range = |from: f32, length: f32| {
+        let at = |v: f32| (f64::from(v) * SCALE) as usize;
+        at(from + 0.3 * length)..at(from + 0.7 * length)
+    };
+    let (rows, columns) = (range(y, height), range(x, width));
+    let count = (rows.len() * columns.len()) as f64;
+    let mut sum = [0.0; 3];
+    for (row, column) in rows.flat_map(|row| columns.clone().map(move |column| (row, column))) {
+        let pixel = &pixels[4 * (row * usize::from(SIZE.0) + column)..];
+        sum.iter_mut()
+            .zip(pixel)
+            .for_each(|(sum, value)| *sum += f64::from(*value) / count);
+    }
+    sum
+}
+
+fn far(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
+}
+
+/// Until the picture of a glass is there, however it came to be without: it looks about as it will, and never like a
+/// plate in the color of its fill.
+#[test]
+fn a_glass_without_its_picture_is_no_plate() {
+    for (color, mode) in [
+        ("#ffffff", "overlay"),
+        ("#ffffff80", "overlay"),
+        ("#e8a15e", "luminosity"),
+        ("#101418", "multiply"),
+    ] {
+        let at = |place: [f32; 4]| {
+            let look = json!({"fill": "#ffffff00", "radius": 14, "effects": [frosted()],
+                "extraFills": [{"type": "solid", "color": color, "blendMode": mode}]});
+            page(root(), vec![node("glass", Some("f"), "frame", place, look)])
+        };
+        // It is added, and then moved and resized from one commit to the next, with no time for any picture.
+        let places = [
+            PLACE,
+            [31.0, 30.0, 140.0, 80.0],
+            [36.0, 34.0, 140.0, 80.0],
+            [36.0, 34.0, 152.0, 92.0],
+            [36.0, 34.0, 100.0, 60.0],
+        ];
+        let first = at(places[0]);
+        let mut last = (Prepared::for_board(&first), first);
+        let plate = crate::color::parse(color).unwrap().to_rgba8();
+        let plate = [plate.r, plate.g, plate.b].map(f64::from);
+        let check =
+            |name: &str, place: [f32; 4], prepared: &Prepared, scene: &PaintScene, near: f64| {
+                let whole = mean(&drawn(scene, false).0, place);
+                let seen = mean(&drawn_with(scene, prepared, true).0, place);
+                println!("{color} by {mode}, {name}: {seen:.0?}, then {whole:.0?}");
+                assert!(
+                    far(seen, whole) <= near,
+                    "{color} by {mode}, {name}: {seen:?}, {whole:?}"
+                );
+                assert!(
+                    far(seen, plate) > 40.0 || far(whole, plate) < 60.0,
+                    "{name}: a plate"
+                );
+            };
+        // The fill is left out: it is what is behind it, sharp.
+        check("added", places[0], &last.0, &last.1, 150.0);
+        let bare = drawn_with(
+            &page(root(), vec![]),
+            &Prepared::new(&page(root(), vec![])),
+            true,
+        )
+        .0;
+        assert!(
+            far(
+                mean(&drawn_with(&last.1, &last.0, true).0, PLACE),
+                mean(&bare, PLACE)
+            ) < 2.0
+        );
+        let all = &mut || true;
+        let nodes = last.1.nodes.clone();
+        last.0
+            .make(&nodes, &mut Resources::new(), &mut CpuShelf, None, all);
+        check("made", places[0], &last.0, &last.1, 8.0);
+        for place in &places[1..] {
+            let scene = at(*place);
+            let next = Prepared::for_board(&scene);
+            next.follow(&scene.nodes, &last.0, &last.1.nodes);
+            check(&format!("at {place:?}"), *place, &next, &scene, 60.0);
+            last = (next, scene);
+        }
+        // Its frame was out of view.
+        last.0.drop_pictures();
+        check("dropped", places[4], &last.0, &last.1, 150.0);
+    }
 }

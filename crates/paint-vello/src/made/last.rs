@@ -2,17 +2,20 @@
 //! some frames: without those of the version before, every commit would have the effects vanish for as long.
 use super::Picture;
 use crate::effects::{Item, Recipe};
-use crate::lod;
 use crate::prepared::Prepared;
+use crate::{geometry, lod};
 use fagent_layout::SceneNode;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use vello_common::kurbo::{Affine, Rect};
 
 impl Prepared {
     /// Has the pictures of `last` stand in for those that this has yet to make. `last` is of the version of the
     /// frame before, whose nodes were `last_nodes`; `nodes` is the list this was built from. Only an effect that
     /// is as it was, in the same place and with the same nodes in it, has one: what those look like may have
-    /// changed, but nothing is shown that is gone.
+    /// changed, but nothing is shown that is gone. One on what is behind a box may be another one now, or in another
+    /// place: the picture goes with the box, whatever size that has. A glass that is moved again and again shows what
+    /// was behind it a moment ago, and not in turns that and nothing.
     pub fn follow(&self, nodes: &[SceneNode], last: &Self, last_nodes: &[SceneNode]) {
         let (items, old) = (&self.effects.items, &last.effects.items);
         let (shelf, mut pictures) = last.effects.made.with(|made| {
@@ -28,18 +31,39 @@ impl Prepared {
         if by_node.is_empty() {
             return;
         }
-        let mut stand_in = |item: &Item| -> Option<Arc<Picture>> {
-            let old_ones = by_node.get(nodes[item.node].id.as_str())?.iter();
-            let mut alike = old_ones.filter(|&&k| item.is_like(&old[k]));
+        let old_ones = |item: &Item| by_node.get(nodes[item.node].id.as_str());
+        let mut as_it_was = |item: &Item| -> Option<Arc<Picture>> {
+            let mut alike = old_ones(item)?.iter().filter(|&&k| item.is_like(&old[k]));
             let names = self.names(nodes, item);
             let k = alike.find(|&&k| names == last.names(last_nodes, &old[k]))?;
             pictures[*k].take()
         };
+        let mut stand_ins: Vec<_> = items.iter().map(&mut as_it_was).collect();
+        let mut moved = |item: &Item| -> Option<Arc<Picture>> {
+            let mut alike = old_ones(item)?.iter().filter(|&&k| {
+                item.recipe.is_backdrop()
+                    && old[k].recipe.is_backdrop()
+                    && (item.filled, item.tile.is_some()) == (old[k].filled, old[k].tile.is_some())
+            });
+            let names: HashSet<&str> = self.names(nodes, item).into_iter().collect();
+            let k = alike.find(|&&k| {
+                let before = last.names(last_nodes, &old[k]);
+                pictures[k].is_some() && before.iter().all(|name| names.contains(name))
+            })?;
+            let from = geometry::rect(&last_nodes[old[*k].node].bounds);
+            let to = geometry::rect(&nodes[item.node].bounds);
+            pictures[*k].take()?.moved(from, to).map(Arc::new)
+        };
+        for (item, stand_in) in items.iter().zip(&mut stand_ins) {
+            if stand_in.is_none() {
+                *stand_in = moved(item);
+            }
+        }
         self.effects.made.with(|made| {
             made.shelf = shelf;
             made.slots.resize_with(items.len(), Default::default);
-            for (slot, item) in made.slots.iter_mut().zip(items) {
-                slot.last = stand_in(item);
+            for (slot, stand_in) in made.slots.iter_mut().zip(stand_ins) {
+                slot.last = stand_in;
             }
         });
     }
@@ -67,5 +91,23 @@ impl Prepared {
             }
         }
         found
+    }
+}
+
+impl Picture {
+    /// The same for a box that was `from` and is `to` now.
+    fn moved(&self, from: Rect, to: Rect) -> Option<Self> {
+        if from.width() <= 0.0 || from.height() <= 0.0 {
+            return None;
+        }
+        let (x, y) = (to.width() / from.width(), to.height() / from.height());
+        let way = Affine::translate(to.origin().to_vec2())
+            * Affine::scale_non_uniform(x, y)
+            * Affine::translate(-from.origin().to_vec2());
+        Some(Self {
+            levels: self.levels.clone(),
+            area: way.transform_rect_bbox(self.area),
+            extend: self.extend,
+        })
     }
 }

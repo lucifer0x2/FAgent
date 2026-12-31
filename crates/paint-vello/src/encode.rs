@@ -494,7 +494,9 @@ impl Encoder<'_> {
         if n.kind != "text" && !filled {
             let b = geometry::rect(&n.bounds);
             let images = &Images::new(&self.resources.images, self.prepared, self.target());
-            for fill in c.fills() {
+            // One that blends is only here when it does so in the picture of what is behind the node. Until that is
+            // there it is left out: over what is there now it would be a plate in its own color.
+            for fill in c.fills().filter(|fill| fill.blend.is_normal()) {
                 self.stats.placeholders += usize::from(fill.is_missing(images));
                 let brushes = fill.brushes(b, alpha, images);
                 self.stats.layers += brushes.paint(p, |p, _| p.fill_path(c.path()));

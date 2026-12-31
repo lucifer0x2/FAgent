@@ -29,7 +29,7 @@ use fagent_layout::{
     MAX_DITHER_COLORS,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(feature = "cpu")]
 use std::sync::OnceLock;
 use vello_common::kurbo::{Affine, Rect};
@@ -370,12 +370,20 @@ impl Effects {
         }
         let beyond = backdrops_beyond_limit(nodes).map(|n| n.id.as_str());
         let index = nodes.iter().enumerate().filter(|_| has_paint);
+        let index: HashMap<&str, usize> = index.map(|(i, n)| (n.id.as_str(), i)).collect();
+        let sources = nodes.iter().flat_map(made_paints).filter_map(|paint| {
+            let MadePaint::Pattern { node_id, .. } = paint else {
+                return None;
+            };
+            index.get(node_id.as_str()).copied()
+        });
         let mut walk = Walk {
             nodes,
             prepared,
             for_board,
             beyond: beyond.collect(),
-            index: index.map(|(i, n)| (n.id.as_str(), i)).collect(),
+            sources: sources.collect(),
+            index,
             items: Vec::new(),
             paints: HashMap::new(),
             repeated: HashMap::new(),
@@ -565,6 +573,8 @@ struct Walk<'a> {
     beyond: Vec<&'a str>,
     /// By ID, where there are patterns.
     index: HashMap<&'a str, usize>,
+    /// The nodes that patterns repeat.
+    sources: HashSet<usize>,
     items: Vec<Item>,
     paints: HashMap<u64, usize>,
     /// The nodes that patterns repeat, with the pictures that show in each.
@@ -693,9 +703,11 @@ impl Walk<'_> {
 
     /// Whether the board shows nothing through what is behind the last node of the path: it is not in a group within
     /// its root frame, which has an opaque fill. What blends with a picture of that meets all it would meet on the
-    /// board.
+    /// board. What a pattern repeats meets less where that is painted, and a node paints its fills in the same way
+    /// everywhere ([`crate::blend`]).
     fn is_over_opaque(&self, around: Around) -> bool {
-        if !self.for_board || !self.open.is_empty() || around.group > 0 {
+        let is_repeated = |i| self.sources.contains(i);
+        if !self.for_board || around.group > 0 || self.path.iter().any(is_repeated) {
             return false;
         }
         let root = self.path[0];

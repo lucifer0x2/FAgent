@@ -446,9 +446,14 @@ fn until_a_new_version_has_its_pictures_those_of_the_last_one_are_shown() {
         same(&|nodes| nodes[2]["effects"][0]["radius"] = json!(4)),
         [true, false]
     );
+    // What is behind a box goes with that. A layer in another place is another picture.
     assert_eq!(
         same(&|nodes| nodes[1]["bounds"]["height"] = json!(41)),
-        [false, true]
+        [true, true]
+    );
+    assert_eq!(
+        same(&|nodes| nodes[2]["bounds"]["height"] = json!(61)),
+        [true, false]
     );
 
     // Not on another backend, and not once it is known that there will be no new one.

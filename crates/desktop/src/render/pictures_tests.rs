@@ -4,7 +4,7 @@ use crate::{
     board::Camera,
     render::{
         instance,
-        tests::{difference, gpu, Window},
+        tests::{difference, gpu, Window, TOP},
         Gpu,
     },
     tab::{
@@ -451,4 +451,91 @@ fn a_picture_begun_ahead_wakes_the_window_when_its_frame_has_come_into_view() {
     let shown = woken.window.pixels();
     assert_eq!(woken.settle(&mut tab), 0, "all are there");
     assert_same(&shown, &first_look(&gpu, &mut tab));
+}
+
+/// A glass over stripes that turn from blue to yellow, `x` px to the right, and as wide as that.
+fn drag(x: f64, width: f64) -> Value {
+    let mut nodes = vec![node("home", None, "page", json!({}))];
+    let look =
+        json!({"width":390,"height":300,"clip":true,"fill":"#6b7fa8","layout":{"mode":"free"}});
+    nodes.push(node("one", Some("home"), "frame", look));
+    for i in 0..13 {
+        let red = 40 + 16 * i;
+        let color = format!("#{red:02x}{:02x}{:02x}", 60 + 11 * i, 220 - 15 * i);
+        let look = json!({"x":30 * i,"y":0,"width":22,"height":300,"fill":color});
+        nodes.push(node(&format!("stripe{i}"), Some("one"), "rectangle", look));
+    }
+    let text = json!({"x":10,"y":100,"width":370,"height":100,"fontId":FONT,"text":TITLE,
+        "fontSize":30,"lineHeight":40,"fill":"#13182a"});
+    nodes.push(node("text", Some("one"), "text", text));
+    let fill = json!([{"type":"solid","color":"#ffffff","blendMode":"overlay"},
+        {"type":"solid","color":"#ffffff14"}]);
+    let look = json!({"x":x,"y":80,"width":width,"height":120,"radius":24,"fill":fill,
+        "effects":[{"type":"glass","radius":5,"depth":24,"lightIntensity":0.8}],"layout":{"mode":"free"}});
+    // They lie on one another by ID.
+    nodes.push(node("top", Some("one"), "frame", look));
+    nodes.into()
+}
+
+/// One commit after the other, each drawn before any picture for it can be there.
+#[test]
+fn a_glass_that_is_dragged_and_resized_never_turns_into_a_plate() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = fixture::with_text(drag(20.0, 150.0));
+    tab.camera.zoom = 1.0;
+    let mut woken = Woken::open(&gpu);
+    // The mean color in the middle of the glass.
+    let mean = |pixels: &[u8], tab: &Tab, x: f64, width: f64| -> [f64; 3] {
+        let frame = &tab.board().frames[0];
+        let range = |from: f64, length: f64| {
+            let at = |share: f64| (2.0 * (from + share * length)) as usize;
+            at(0.3)..at(0.7)
+        };
+        let columns = range(tab.camera.x + frame.x + x, width);
+        let rows = range(tab.camera.y + frame.y + 80.0 + f64::from(TOP), 120.0);
+        let count = (columns.len() * rows.len()) as f64;
+        let mut sum = [0.0; 3];
+        for (row, column) in rows.flat_map(|row| columns.clone().map(move |column| (row, column))) {
+            let pixel = &pixels[4 * (row * 840 + column)..];
+            sum.iter_mut()
+                .zip(pixel)
+                .for_each(|(sum, value)| *sum += f64::from(*value) / count);
+        }
+        sum
+    };
+    let far = |a: [f64; 3], b: [f64; 3]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+    };
+    woken.gate().shut(true);
+    woken.window.draw(&mut tab);
+    let bare = mean(&woken.window.pixels(), &tab, 20.0, 150.0);
+    woken.gate().shut(false);
+    woken.settle(&mut tab);
+    let whole = mean(&woken.window.pixels(), &tab, 20.0, 150.0);
+    println!("at first {bare:.0?}, then {whole:.0?}");
+    assert!(far(bare, [255.0; 3]) > 60.0, "{bare:?}");
+    let steps = (1..=8).map(|step| (20.0 + 15.0 * f64::from(step), 150.0));
+    let steps = steps.chain((1..=4).map(|step| (140.0, 150.0 + 20.0 * f64::from(step))));
+    for (revision, (x, width)) in steps.enumerate() {
+        woken.gate().shut(true);
+        fixture::receive(&mut tab, 2 + revision as u64, drag(x, width));
+        fixture::load(&mut tab);
+        woken.window.draw(&mut tab);
+        let shown = woken.window.pixels();
+        let first = mean(&shown, &tab, x, width);
+        // Every third picture is too late for its version.
+        if revision % 3 == 2 {
+            continue;
+        }
+        woken.gate().shut(false);
+        assert_eq!(woken.settle(&mut tab), 1);
+        let shown = woken.window.pixels();
+        let then = mean(&shown, &tab, x, width);
+        println!("{x}, {width}: {first:.0?}, then {then:.0?}");
+        assert!(far(first, then) < 24.0, "{x}, {width}: {first:?}, {then:?}");
+    }
+    woken.gate().shut(false);
 }
