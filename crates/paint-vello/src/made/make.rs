@@ -320,12 +320,13 @@ impl Prepared {
             None
         };
         let behind = behind.map(Sampled::new);
+        let is_coarse = scale < finest(item.display, FINEST, fine.largest());
         let rgba = glass::seen(
             &canvas,
-            bounds,
-            geometry::corners(n),
+            (bounds, geometry::corners(n)),
             glass,
             behind.as_ref(),
+            is_coarse,
         );
         canvas.cut(&rgba, item.display, WHOLE)
     }

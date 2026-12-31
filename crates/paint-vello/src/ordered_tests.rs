@@ -415,3 +415,60 @@ fn a_picture_takes_no_more_bytes_than_are_counted_for_it() {
     println!("{taken} of {counted}");
     assert!(counted < taken * 3 / 2, "{taken} of {counted}");
 }
+
+/// The light of a glass as a view from afar shows it: against the finest picture, averaged down.
+#[test]
+fn a_glass_from_afar_has_its_light_on_all_sides() {
+    let lit = |size: f32| {
+        let effect = json!({"type": "glass", "radius": 3, "depth": 16, "lightAngle": -45,
+            "lightIntensity": 1, "splay": 0.3});
+        let look = json!({"fill": "#ffffff00", "radius": 18, "effects": [effect]});
+        let at = [23.0, 23.0, size, size];
+        let ground = json!({"fill": "#101418", "clip": true});
+        let nodes = vec![
+            node("f", None, "frame", [0.0, 0.0, SIDE, SIDE], ground),
+            node("glass", Some("f"), "frame", at, look),
+        ];
+        scene(nodes, SIDE.into(), SIDE.into())
+    };
+    for (zoom, per_px) in [
+        (0.0625, 0.0625),
+        (0.125, 0.125),
+        (0.25, 0.25),
+        (0.29, 0.25),
+        (0.5, 0.5),
+        (0.9, 1.0),
+    ] {
+        for size in [101.0, 128.0, 150.0] {
+            let scene = lit(size);
+            let whole = Board::at_once(&scene).drawn(zoom);
+            let mut board = Board::new(&scene);
+            board.rest(per_px);
+            let seen = board.drawn(zoom);
+            let side = (f64::from(SIDE) * zoom).round() as usize;
+            let middle = ((23.0 + f64::from(size) / 2.0) * zoom) as usize;
+            // The brightest pixel of each side, half way along that.
+            let sides = |pixels: &[u8]| -> [u8; 4] {
+                let at = |x: usize, y: usize| pixels[4 * (y * side + x)];
+                let most = |range: std::ops::Range<usize>, of: &dyn Fn(usize) -> u8| {
+                    range.map(of).max().unwrap()
+                };
+                [
+                    most(0..middle, &|x| at(x, middle)),
+                    most(0..middle, &|y| at(middle, y)),
+                    most(middle..side, &|x| at(x, middle)),
+                    most(middle..side, &|y| at(middle, y)),
+                ]
+            };
+            let (seen_sides, whole_sides) = (sides(&seen), sides(&whole));
+            let (most, _) = apart(&seen, &whole);
+            println!("{size} at {zoom}: {seen_sides:?} as {whole_sides:?}, {most}");
+            // At a sixteenth all of it are nine pixels, and those at the far end are half beyond it.
+            let near = if zoom < 0.1 { 14 } else { 6 };
+            for (seen, whole) in seen_sides.iter().zip(whole_sides) {
+                assert!(seen.abs_diff(whole) <= near, "{size} at {zoom}");
+            }
+            assert!(most <= 16, "{size} at {zoom}: {most}");
+        }
+    }
+}

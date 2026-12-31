@@ -184,15 +184,49 @@ fn folded(area: Rect, k: usize, [x, y]: [f64; 2]) -> [f64; 2] {
     ]
 }
 
-/// The pixels of `canvas` with `area` as a pane of `glass`. `behind` is what is there, blurred already;
+/// How much light the edge gives a pixel: what falls on the round edge, as [`Edge`] says how far in that is, and
+/// what the line along the outline adds to that and takes away.
+struct Shares {
+    part: f64,
+    line: f64,
+    /// Of the line, beyond `glow` times the part.
+    over: f64,
+}
+
+/// The mean over a pixel that reaches `half` as far in both directions from `distance`, of an edge that is `depth`
+/// wide and glows by `glow`. A pixel that is wider than the line has a part of it, wherever its middle is.
+fn shares(distance: f64, half: f64, depth: f64, glow: f64) -> Shares {
+    let mean =
+        |sum: &dyn Fn(f64) -> f64| (sum(distance + half) - sum(distance - half)) / (2.0 * half);
+    // Each is the area below a curve up to there: outside of the box they go on as they are at the outline.
+    let part = mean(&|to| match to.clamp(0.0, depth) {
+        _ if depth <= 0.0 => 0.0,
+        inside => to.min(0.0) + depth / 4.0 * (1.0 - (1.0 - inside / depth).powi(4)),
+    });
+    // It is whole in the outer half of the line, and `least` is left out of it.
+    let above = |least: f64| {
+        let ends = LINE * (1.0 - least / 2.0);
+        mean(&move |to| {
+            let slope = (to.min(ends) - LINE / 2.0).max(0.0);
+            (1.0 - least) * to.min(LINE / 2.0) + slope * (1.0 - least - slope / LINE)
+        })
+    };
+    Shares {
+        part,
+        line: above(0.0),
+        over: above(glow),
+    }
+}
+
+/// The pixels of `canvas` with a box as a pane of `glass`. `behind` is what is there, blurred already;
 /// without it only the light is seen. Where the glass changes nothing, the pixels are empty: that is seen
-/// itself, as sharp as it is.
+/// itself, as sharp as it is. If they are `coarse`, each has the mean of the light that falls on it.
 pub(super) fn seen(
     canvas: &Canvas,
-    area: Rect,
-    corners: Corners,
+    (area, corners): (Rect, Corners),
     glass: &Glass,
     behind: Option<&Sampled>,
+    is_coarse: bool,
 ) -> Vec<u8> {
     let (grid, (width, height)) = (canvas.grid(Point::ORIGIN), canvas.pixels_of());
     let depth = f64::from(glass.depth).min(area.width().min(area.height()) / 2.0);
@@ -209,6 +243,11 @@ pub(super) fn seen(
     let light = Light::new(glass);
     // The outline is within this of that of the lens, or further out.
     let near = LINE + corners.from_round();
+    let half = |out: [f64; 2]| {
+        let [x, y] = grid.pixel;
+        (out[0].abs() * x + out[1].abs() * y) / 2.0
+    };
+    let reach = if is_coarse { half([1.0, 1.0]) } else { 0.0 };
     let (width, height) = (width as usize, height as usize);
     let mut rows = behind.map(|behind| behind.rows(grid, width));
     let mut out = Vec::with_capacity(width * height * 4);
@@ -248,14 +287,24 @@ pub(super) fn seen(
                 _ => [0.0; 4],
             };
             let mut lit = light.glow(edge) * part;
-            if edge.distance < near {
+            if edge.distance < near + reach {
                 let edge = outline.edge(at);
-                let line = (2.0 * (1.0 - edge.distance / LINE)).clamp(0.0, 1.0);
+                let (line, bright, dark);
+                if is_coarse {
+                    let shares = shares(edge.distance, half(edge.out), depth, light.glow);
+                    line = shares.line;
+                    (_, dark) = light.line(edge);
+                    bright =
+                        light.strength * light.on(edge) * (light.glow * shares.part + shares.over);
+                } else {
+                    line = (2.0 * (1.0 - edge.distance / LINE)).clamp(0.0, 1.0);
+                    let lines = light.line(edge);
+                    (bright, dark) = (lines.0 * line, lines.1);
+                }
                 if line > 0.0 {
-                    let (bright, dark) = light.line(edge);
                     color = color.map(|v| v * (1.0 - (dark * line) as f32));
                     color[3] = (color[3] + (255.0 - color[3]) * (dark * line) as f32).min(255.0);
-                    lit = lit.max(bright * line);
+                    lit = lit.max(bright);
                 }
             }
             let lit = lit as f32;
