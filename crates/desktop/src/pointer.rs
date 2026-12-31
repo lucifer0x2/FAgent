@@ -3,75 +3,114 @@
 //! window is a picture among others. The app then hears that the pointer left, and nothing more
 //! until its window is in front again. What was pressed in the window is the app's until it is
 //! let go of, wherever that happens.
+//!
+//! Whether the window is in front is a question to another process, and the thread that draws
+//! waits for the answer. So it is asked seldom: an answer holds for a while, and for all of a
+//! scroll or pinch.
 use std::time::{Duration, Instant};
 use winit::{
     dpi::PhysicalPosition,
-    event::{DeviceId, ElementState, MouseButton, WindowEvent},
+    event::{DeviceId, ElementState, MouseButton, TouchPhase, WindowEvent},
 };
 
+#[cfg(test)]
+mod tests;
+
+/// How long an answer holds. The hover of a covered window is gone after this at the latest;
+/// Mission Control takes almost three times as long to open.
+const HOLDS: Duration = Duration::from_millis(100);
 /// A window that is on its way to its place, when it opens or Mission Control closes, is not in
-/// front yet, and the pointer may have come to rest by then. So the app looks again: this often,
-/// and for this long after the last move that was kept from it.
-const AGAIN: Duration = Duration::from_millis(100);
+/// front yet, and the pointer may have come to rest by then. So the app asks on for this long
+/// after the last move that was kept from it.
 const ON_ITS_WAY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 pub struct Pointer {
+    /// Where the system had it last, since it came to the window.
+    at: Option<(DeviceId, PhysicalPosition<f64>)>,
     /// The app knows of it.
     is_here: bool,
-    /// The buttons that were pressed while it was here.
+    /// The buttons that were pressed in the window.
     held: Vec<MouseButton>,
-    /// The last move was kept from the app.
-    kept: Option<Kept>,
+    /// Between the start and the end of a scroll or pinch, or of its momentum. A mouse wheel
+    /// tells neither.
+    is_scrolling: bool,
+    answer: Option<Answer>,
+    /// When a move was last kept from the app.
+    kept: Option<Instant>,
 }
 
+/// Whether the window is in front at the pointer.
 #[derive(Debug)]
-struct Kept {
-    device_id: DeviceId,
-    next: Instant,
+struct Answer {
+    is_in_front: bool,
+    /// How long it holds.
     until: Instant,
+    /// To be asked again then, although nothing moves.
+    again: bool,
 }
+
+/// What the app hears for one event, in order.
+pub type Heard = [Option<WindowEvent>; 2];
 
 impl Pointer {
-    /// What the app is to hear instead of `event`, if anything. `is_in_front` answers for a
-    /// position in the window.
+    /// What the app is to hear instead of `event`. `is_in_front` answers for a position in the
+    /// window.
     pub fn hear(
         &mut self,
         event: WindowEvent,
         now: Instant,
         is_in_front: impl FnOnce(PhysicalPosition<f64>) -> bool,
-    ) -> Option<WindowEvent> {
-        match event {
+    ) -> Heard {
+        let mut before = None;
+        match &event {
             WindowEvent::CursorMoved {
                 device_id,
                 position,
             } => {
-                if self.held.is_empty() && !is_in_front(position) {
-                    self.kept = Some(Kept {
-                        device_id,
-                        next: now + AGAIN,
-                        until: now + ON_ITS_WAY,
-                    });
-                    let was_here = std::mem::take(&mut self.is_here);
-                    return was_here.then_some(WindowEvent::CursorLeft { device_id });
+                let was_covered = self.is_covered();
+                let is_still = self.at.is_some_and(|(_, at)| at == *position);
+                self.at = Some((*device_id, *position));
+                if self.held.is_empty() && !self.finds_window(now, is_still, is_in_front) {
+                    // Also for a pointer it did not know of: the cursor is no longer its own.
+                    return [self.leave(now).filter(|_| !was_covered), None];
                 }
                 self.is_here = true;
-                self.kept = None;
             }
             WindowEvent::CursorLeft { .. } => {
-                self.is_here = false;
-                self.kept = None;
+                *self = Self {
+                    held: std::mem::take(&mut self.held),
+                    ..Self::default()
+                };
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.held.retain(|held| *held != button);
-                // egui takes no press from a pointer it does not know of.
-                if state == ElementState::Pressed && self.is_here {
-                    self.held.push(button);
+                let was_held = !self.held.is_empty();
+                self.held.retain(|held| held != button);
+                if *state == ElementState::Pressed {
+                    // The system gives a press to the window it hit. egui takes none from a
+                    // pointer it does not know of.
+                    if let (false, Some(at)) = (self.is_here, self.at) {
+                        before = Some(moved(at));
+                        self.is_here = true;
+                    }
+                    if self.is_here {
+                        self.held.push(*button);
+                    }
+                } else if was_held && self.held.is_empty() {
+                    // Nobody asked during the drag.
+                    self.answer = self.at.map(|_| Answer {
+                        is_in_front: true,
+                        until: now,
+                        again: true,
+                    });
                 }
             }
+            WindowEvent::MouseWheel { phase, .. }
+            | WindowEvent::PinchGesture { phase, .. }
+            | WindowEvent::RotationGesture { phase, .. } => self.step(*phase, now),
             _ => {}
         }
-        Some(event)
+        [before, Some(event)]
     }
 
     /// The system took over what the hand was doing, and tells nobody how it ends.
@@ -79,188 +118,99 @@ impl Pointer {
         self.held.clear();
     }
 
-    /// Whether the cursor over the window is none of the app's business.
-    pub fn is_away(&self) -> bool {
-        !self.is_here && self.held.is_empty()
+    /// The system has the pointer over the window and the app does not: something covers it.
+    pub fn is_covered(&self) -> bool {
+        !self.is_here && self.answer.as_ref().is_some_and(|last| !last.is_in_front)
     }
 
     /// When to call [`Pointer::look`].
     pub fn due(&self) -> Option<Instant> {
-        self.kept.as_ref().map(|kept| kept.next)
+        let last = self.answer.as_ref().filter(|last| last.again)?;
+        let waits = self.is_scrolling && last.is_in_front || !self.held.is_empty();
+        (!waits).then_some(last.until)
     }
 
-    /// A move the app did not hear of, once the window is in front: `find` has the pointer's
-    /// position then.
+    /// Asks without a move: `is_in_front` about the last one, or, when the app does not know of
+    /// the pointer, `find`, which has its position once the window is in front.
     pub fn look(
         &mut self,
         now: Instant,
+        is_in_front: impl FnOnce(PhysicalPosition<f64>) -> bool,
         find: impl FnOnce() -> Option<PhysicalPosition<f64>>,
     ) -> Option<WindowEvent> {
-        let kept = self.kept.as_mut().filter(|kept| kept.next <= now)?;
-        let device_id = kept.device_id;
-        if let Some(position) = find() {
-            self.kept = None;
-            return Some(WindowEvent::CursorMoved {
-                device_id,
-                position,
-            });
+        self.due().filter(|due| *due <= now)?;
+        let (device_id, at) = self.at?;
+        if self.is_here {
+            let is_in_front = self.keep(now, is_in_front(at), false);
+            return if is_in_front { None } else { self.leave(now) };
         }
-        kept.next = now + AGAIN;
-        if kept.next > kept.until {
-            self.kept = None;
+        let Some(at) = find() else {
+            let end = self.kept.map(|kept| kept + ON_ITS_WAY);
+            self.keep(now, false, end.is_some_and(|end| now + HOLDS <= end));
+            return None;
+        };
+        self.keep(now, true, false);
+        self.is_here = true;
+        self.at = Some((device_id, at));
+        self.at.map(moved)
+    }
+
+    /// The answer for a move, asked for if the last one does not hold.
+    fn finds_window(
+        &mut self,
+        now: Instant,
+        is_still: bool,
+        is_in_front: impl FnOnce(PhysicalPosition<f64>) -> bool,
+    ) -> bool {
+        if let Some(last) = &mut self.answer {
+            // Fingers that scroll rest on the pointer: when it moves, their end was lost.
+            let scrolls = last.is_in_front && self.is_scrolling && is_still;
+            if scrolls || now < last.until {
+                last.again = true;
+                return last.is_in_front;
+            }
         }
-        None
+        let is_in_front = self.at.is_none_or(|(_, at)| is_in_front(at));
+        self.keep(now, is_in_front, false)
+    }
+
+    fn keep(&mut self, now: Instant, is_in_front: bool, again: bool) -> bool {
+        self.answer = Some(Answer {
+            is_in_front,
+            until: now + HOLDS,
+            again,
+        });
+        is_in_front
+    }
+
+    /// The window is covered: what the app hears of it.
+    fn leave(&mut self, now: Instant) -> Option<WindowEvent> {
+        self.kept = Some(now);
+        self.is_here = false;
+        if let Some(last) = &mut self.answer {
+            last.again = true;
+        }
+        let (device_id, _) = self.at?;
+        Some(WindowEvent::CursorLeft { device_id })
+    }
+
+    /// A step of a scroll or pinch. winit tells its position before it.
+    fn step(&mut self, phase: TouchPhase, now: Instant) {
+        self.is_scrolling = match phase {
+            TouchPhase::Started => true,
+            TouchPhase::Moved => self.is_scrolling,
+            TouchPhase::Ended | TouchPhase::Cancelled => false,
+        };
+        if let Some(last) = self.answer.as_mut().filter(|last| last.is_in_front) {
+            // The next step asks nothing.
+            last.until = now + HOLDS;
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const LEFT: MouseButton = MouseButton::Left;
-
-    fn device_id() -> DeviceId {
-        DeviceId::dummy()
-    }
-
-    fn moved(x: f64) -> WindowEvent {
-        WindowEvent::CursorMoved {
-            device_id: device_id(),
-            position: PhysicalPosition::new(x, 0.0),
-        }
-    }
-
-    fn left() -> WindowEvent {
-        WindowEvent::CursorLeft {
-            device_id: device_id(),
-        }
-    }
-
-    fn button(state: ElementState) -> WindowEvent {
-        WindowEvent::MouseInput {
-            device_id: device_id(),
-            state,
-            button: LEFT,
-        }
-    }
-
-    /// A pointer, and whether its window is in front.
-    struct Desk {
-        pointer: Pointer,
-        is_in_front: bool,
-        now: Instant,
-    }
-
-    impl Desk {
-        fn new() -> Self {
-            Self {
-                pointer: Pointer::default(),
-                is_in_front: true,
-                now: Instant::now(),
-            }
-        }
-
-        /// What the app hears, in order.
-        fn hears(&mut self, events: impl IntoIterator<Item = WindowEvent>) -> Vec<WindowEvent> {
-            let Self {
-                pointer,
-                is_in_front,
-                now,
-            } = self;
-            let hear = |event| pointer.hear(event, *now, |_| *is_in_front);
-            events.into_iter().filter_map(hear).collect()
-        }
-
-        fn looks(&mut self, after: Duration, x: f64) -> Option<WindowEvent> {
-            self.now += after;
-            let found = self.is_in_front.then(|| PhysicalPosition::new(x, 0.0));
-            self.pointer.look(self.now, || found)
-        }
-    }
-
-    #[test]
-    fn a_covered_window_hears_once_that_the_pointer_left() {
-        let mut desk = Desk::new();
-        assert_eq!(
-            desk.hears([moved(1.0), moved(2.0)]),
-            [moved(1.0), moved(2.0)]
-        );
-        assert!(!desk.pointer.is_away());
-        desk.is_in_front = false;
-        assert_eq!(desk.hears([moved(3.0), moved(4.0)]), [left()]);
-        assert!(desk.pointer.is_away());
-        desk.is_in_front = true;
-        assert_eq!(desk.hears([moved(5.0)]), [moved(5.0)], "no click needed");
-        assert!(!desk.pointer.is_away());
-    }
-
-    #[test]
-    fn a_pointer_that_comes_to_a_covered_window_is_not_heard_of() {
-        let mut desk = Desk::new();
-        assert_eq!(desk.hears([moved(1.0), left()]), [moved(1.0), left()]);
-        desk.is_in_front = false;
-        assert_eq!(desk.hears([moved(2.0), moved(3.0)]), []);
-    }
-
-    #[test]
-    fn a_drag_goes_on_over_whatever_covers_the_window() {
-        let mut desk = Desk::new();
-        let (press, release) = (
-            button(ElementState::Pressed),
-            button(ElementState::Released),
-        );
-        desk.hears([moved(1.0), press]);
-        desk.is_in_front = false;
-        // It also leaves the window.
-        let drag = [moved(2.0), left(), moved(-3.0), release];
-        assert_eq!(desk.hears(drag.clone()), drag);
-        assert_eq!(desk.hears([moved(4.0)]), [left()], "it is over");
-    }
-
-    #[test]
-    fn a_press_on_what_covers_the_window_is_no_drag() {
-        let mut desk = Desk::new();
-        desk.is_in_front = false;
-        desk.hears([moved(1.0), button(ElementState::Pressed)]);
-        assert_eq!(desk.hears([moved(2.0)]), []);
-    }
-
-    #[test]
-    fn a_window_the_system_moves_is_no_drag_any_more() {
-        let mut desk = Desk::new();
-        desk.hears([moved(1.0), button(ElementState::Pressed)]);
-        desk.pointer.let_go();
-        desk.is_in_front = false;
-        assert_eq!(desk.hears([moved(2.0)]), [left()]);
-    }
-
-    #[test]
-    fn a_pointer_at_rest_is_found_when_the_window_has_come_to_its_place() {
-        let mut desk = Desk::new();
-        assert_eq!(desk.pointer.due(), None);
-        desk.is_in_front = false;
-        desk.hears([moved(1.0)]);
-        assert_eq!(desk.pointer.due(), Some(desk.now + AGAIN));
-        assert_eq!(desk.looks(AGAIN / 2, 7.0), None);
-        assert_eq!(desk.looks(AGAIN / 2, 7.0), None);
-        desk.is_in_front = true;
-        assert_eq!(desk.looks(AGAIN / 2, 7.0), None, "not due");
-        assert_eq!(desk.looks(AGAIN / 2, 7.0), Some(moved(7.0)));
-        assert_eq!(desk.pointer.due(), None);
-    }
-
-    #[test]
-    fn nobody_looks_for_the_pointer_for_long_or_after_it_left() {
-        let mut desk = Desk::new();
-        desk.is_in_front = false;
-        desk.hears([moved(1.0)]);
-        let looks = std::iter::from_fn(|| {
-            desk.pointer.due()?;
-            desk.looks(AGAIN, 7.0);
-            Some(())
-        });
-        assert_eq!(looks.take(100).count(), 10);
-        desk.hears([moved(2.0), left()]);
-        assert_eq!(desk.pointer.due(), None);
+fn moved((device_id, position): (DeviceId, PhysicalPosition<f64>)) -> WindowEvent {
+    WindowEvent::CursorMoved {
+        device_id,
+        position,
     }
 }

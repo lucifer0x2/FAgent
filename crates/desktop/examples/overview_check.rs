@@ -5,7 +5,7 @@
 //!
 //! `cargo run --release -p fagent-desktop --example overview_check`
 //!
-//! Mission Control opens twice, for some seconds. Leave the pointer alone meanwhile.
+//! Mission Control opens three times, for some seconds. Leave the pointer alone meanwhile.
 #[cfg(target_os = "macos")]
 #[path = "support/hand.rs"]
 mod hand;
@@ -33,7 +33,7 @@ mod mac {
         support,
     };
     use fagent_desktop::{
-        app::{self, Launch, UserEvent, Watch},
+        app::{self, AppCommand, Launch, UserEvent, Watch},
         backend::{Backend, Notify},
         board::Camera,
         core::Core,
@@ -103,30 +103,33 @@ mod mac {
             at
         }
 
-        /// By how much the board moves with a drag from `from`, `during` which something happens.
-        fn drag<T>(&self, from: f64, during: impl FnOnce() -> T) -> f64 {
+        /// By how much the board moves with a drag, `during` which something happens.
+        fn drag<T>(&self, during: impl FnOnce() -> T) -> (f64, T) {
             let board = || SEEN.lock().unwrap().board;
             let before = board();
-            self.send_past_queue(NSEventType::MouseMoved, from, 430.0);
-            self.send_past_queue(NSEventType::LeftMouseDown, from, 430.0);
-            self.send_past_queue(NSEventType::LeftMouseDragged, from + 20.0, 430.0);
+            self.press();
+            self.send_past_queue(NSEventType::LeftMouseDragged, 620.0, 430.0);
             rest(100);
             let during = during();
             // egui takes the first move after the system said that the pointer left for its return.
-            for x in [40.0, 60.0] {
-                self.send_past_queue(NSEventType::LeftMouseDragged, from + x, 430.0);
+            for x in [640.0, 660.0] {
+                self.send_past_queue(NSEventType::LeftMouseDragged, x, 430.0);
                 rest(100);
             }
-            self.send_past_queue(NSEventType::LeftMouseUp, from + 60.0, 430.0);
+            self.send_past_queue(NSEventType::LeftMouseUp, 660.0, 430.0);
             rest(300);
             let moved = board() - before;
             println!("  dragged by 60: the board moved by {moved}");
-            drop(during);
-            moved
+            (moved, during)
+        }
+
+        fn press(&self) {
+            self.send_past_queue(NSEventType::MouseMoved, 600.0, 430.0);
+            self.send_past_queue(NSEventType::LeftMouseDown, 600.0, 430.0);
         }
     }
 
-    fn script() {
+    fn script(app: &Script) {
         let window = loop {
             rest(100);
             if let Some(window) = SEEN.lock().unwrap().window {
@@ -137,19 +140,35 @@ mod mac {
         let hand = Hand { window };
         println!("the window in front");
         assert_eq!(hand.move_to(700.0), Some(700.0));
-        assert!(hand.drag(600.0, || {}) > 0.0);
+        assert!(hand.drag(|| {}).0 > 0.0);
         println!("Mission Control open");
         let overview = MissionControl::open();
         assert_eq!(hand.move_to(710.0), None);
         assert_eq!(hand.move_to(720.0), None);
-        assert_eq!(hand.drag(600.0, || {}), 0.0);
         println!("closed again");
         drop(overview);
         assert_eq!(hand.move_to(730.0), Some(730.0));
         println!("a drag, during which Mission Control opens");
-        assert!(hand.drag(600.0, MissionControl::open) > 0.0);
+        let (moved, overview) = hand.drag(MissionControl::open);
+        assert!(moved > 0.0);
+        let at = SEEN.lock().unwrap().pointer;
+        println!("  let go of: the app has the pointer at {at:?}");
+        assert_eq!(at, None);
         println!("closed again");
+        drop(overview);
         assert_eq!(hand.move_to(740.0), Some(740.0));
+        println!("hidden with a button down, shown, and Mission Control open");
+        hand.press();
+        rest(100);
+        for command in [AppCommand::Hide, AppCommand::Open] {
+            app.send(command);
+            rest(1000);
+        }
+        let overview = MissionControl::open();
+        assert_eq!(hand.move_to(750.0), None);
+        println!("closed again");
+        drop(overview);
+        assert_eq!(hand.move_to(760.0), Some(760.0));
     }
 
     pub fn main() {
@@ -190,8 +209,7 @@ mod mac {
         let backend = Backend::spawn(service, secrets, config.clone(), notify).unwrap();
         let core = Core::new(backend, config, settings);
         let steps = thread::spawn(move || {
-            let _end = Script(end);
-            script();
+            script(&Script(end));
         });
         let watch = Watch {
             frame: Box::new(|core, context| {

@@ -8,7 +8,7 @@ use crate::{
     instance::Instance,
     pace::Pace,
     paths, platform,
-    pointer::Pointer,
+    pointer::{Heard, Pointer},
     render::{self, Gpu, Painter},
     scroll::{Latch, Trackpad},
     tray::Tray,
@@ -285,6 +285,8 @@ impl App {
             return;
         };
         self.core.hidden();
+        // A button that is down may come up without a word.
+        self.pointer.let_go();
         if self.tray.is_none() {
             // Nothing could bring a hidden window back except a second launch.
             win.window.set_minimized(true);
@@ -321,23 +323,62 @@ impl App {
     }
 
     /// What the app is to know of an event: see [`Pointer`].
-    fn hear(&mut self, event: WindowEvent) -> Option<WindowEvent> {
+    fn hear(&mut self, event: WindowEvent) -> Heard {
         let Some(win) = &self.window else {
-            return Some(event);
+            return [Some(event), None];
         };
         let is_in_front = |at| platform::is_in_front(&win.window, at);
         self.pointer.hear(event, Instant::now(), is_in_front)
     }
 
-    /// Finds a pointer that came to rest before the window was in front.
+    /// Whether the window is still, or again, in front of a pointer that rests.
     fn look(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
         let Some(win) = self.window.as_ref().filter(|_| !self.hidden) else {
             return;
         };
-        let id = win.window.id();
-        let found = self.pointer.look(now, || platform::pointer(&win.window));
-        if let Some(event) = found {
-            self.window_event(event_loop, id, event);
+        let is_in_front = |at| platform::is_in_front(&win.window, at);
+        let find = || platform::pointer(&win.window);
+        if let Some(event) = self.pointer.look(now, is_in_front, find) {
+            self.handle(event_loop, event);
+        }
+    }
+
+    /// An event of the window, once the app is to know of it.
+    fn handle(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        match &event {
+            WindowEvent::CloseRequested => return self.hide(),
+            WindowEvent::RedrawRequested => return self.redraw(event_loop),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput { event, .. } if self.shortcut(event) => return,
+            _ => {}
+        }
+        let (Some(win), Some(graphics)) = (&mut self.window, &self.graphics) else {
+            return;
+        };
+        if let WindowEvent::Resized(size) = &event {
+            win.config.width = size.width.max(1);
+            win.config.height = size.height.max(1);
+            if let Some(surface) = &win.surface {
+                surface.configure(&graphics.gpu.device, &win.config);
+            }
+            // In full screen it is the screen's, which is no size to open a window with. winit
+            // sets that state before the window grows and clears it after it has shrunk.
+            if win.window.fullscreen().is_none() {
+                let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
+                self.core.window = Some([logical.width, logical.height]);
+            }
+        }
+        let response = win.egui.on_window_event(&win.window, &event);
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+        ) {
+            win.pace.step();
+        }
+        if response.repaint {
+            self.request_redraw();
         }
     }
 
@@ -505,8 +546,8 @@ impl App {
         };
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
-        if self.pointer.is_away() {
-            // egui leaves the last one, which the system may show over a picture of the window.
+        if self.pointer.is_covered() {
+            // egui leaves the last one, which macOS may show over a picture of the window.
             win.window.set_cursor(CursorIcon::Default);
         }
         let ppp = output.pixels_per_point;
@@ -738,43 +779,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(event) = self.hear(event) else {
-            return;
-        };
-        match &event {
-            WindowEvent::CloseRequested => return self.hide(),
-            WindowEvent::RedrawRequested => return self.redraw(event_loop),
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::KeyboardInput { event, .. } if self.shortcut(event) => return,
-            _ => {}
-        }
-        let (Some(win), Some(graphics)) = (&mut self.window, &self.graphics) else {
-            return;
-        };
-        if let WindowEvent::Resized(size) = &event {
-            win.config.width = size.width.max(1);
-            win.config.height = size.height.max(1);
-            if let Some(surface) = &win.surface {
-                surface.configure(&graphics.gpu.device, &win.config);
-            }
-            // In full screen it is the screen's, which is no size to open a window with. winit
-            // sets that state before the window grows and clears it after it has shrunk.
-            if win.window.fullscreen().is_none() {
-                let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
-                self.core.window = Some([logical.width, logical.height]);
-            }
-        }
-        let response = win.egui.on_window_event(&win.window, &event);
-        if matches!(
-            event,
-            WindowEvent::CursorMoved { .. }
-                | WindowEvent::MouseWheel { .. }
-                | WindowEvent::PinchGesture { .. }
-        ) {
-            win.pace.step();
-        }
-        if response.repaint {
-            self.request_redraw();
+        for event in self.hear(event).into_iter().flatten() {
+            self.handle(event_loop, event);
         }
     }
 
