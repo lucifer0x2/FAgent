@@ -2,21 +2,11 @@ mod postgres_support;
 use fagent_storage::*;
 use postgres_support::*;
 
-/// Drops the test's own schema even when an assertion fails.
-struct DropSchema(String);
-impl Drop for DropSchema {
-    fn drop(&mut self) {
-        let _ = sql().batch_execute(&format!("DROP SCHEMA IF EXISTS \"{}\" CASCADE", self.0));
-    }
-}
-
 #[test]
 #[ignore = "requires fresh PostgreSQL via scripts/task19-check.sh"]
 fn a_configured_schema_holds_every_runtime_table_and_project() {
-    let name = format!("fagent_schema_{}", uuid::Uuid::new_v4().simple());
-    let _cleanup = DropSchema(name.clone());
-    let mut settings = config();
-    settings.schema = DatabaseSchema::parse(&name).unwrap();
+    let schema = OwnSchema::new();
+    let (name, settings) = (schema.0.clone(), schema.config());
     let backend = PostgresBackend::with_config(settings.clone()).unwrap();
     let namespace = backend.database_namespace().to_owned();
     let storage = Storage::new(backend);
