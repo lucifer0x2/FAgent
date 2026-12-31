@@ -79,6 +79,7 @@ impl Window {
                 running: true,
                 problem: None,
                 settings: &self.settings,
+                agents: &crate::agents::Agents::unavailable(""),
                 opened: &Default::default(),
                 state: &mut self.state,
                 memory: None,

@@ -1,6 +1,6 @@
 //! What the settings page holds until Apply: a copy of the settings, the fields as typed, and
 //! where Apply is. No drawing.
-use super::secrets::Secrets;
+use super::{agents::Presses, secrets::Secrets};
 use crate::{
     backend::Test,
     login,
@@ -18,6 +18,7 @@ use std::{
 pub enum Section {
     Connection,
     Mcp,
+    Agents,
     Database,
 }
 
@@ -45,6 +46,8 @@ pub struct SettingsForm {
     pub(super) external_test: Tested,
     /// When "Copy MCP URL" was pressed, in egui's time.
     pub(super) copied: Option<f64>,
+    /// Of the "Agents" card.
+    pub(super) agents: Presses,
     phase: Phase,
     /// The question about the open tabs last came or went by a press.
     pub(super) turned: Change,
@@ -152,6 +155,7 @@ impl SettingsForm {
             database_test: Tested::No,
             external_test: Tested::No,
             copied: None,
+            agents: Presses::default(),
             phase: Phase::Editing,
             turned: Change::default(),
             error: None,
@@ -168,7 +172,8 @@ impl SettingsForm {
 
     /// Goes to a section, in the mode that has it.
     pub fn focus(&mut self, section: Section) {
-        if section != Section::Connection && self.settings.mode != Mode::Local {
+        let is_local = !matches!(section, Section::Connection | Section::Agents);
+        if is_local && self.settings.mode != Mode::Local {
             if self.is_applying() {
                 // What was sent stays on the page until its answer.
                 return;
@@ -262,12 +267,19 @@ impl SettingsForm {
         Ok(draft)
     }
 
+    /// What an Apply would run.
+    #[cfg(test)]
+    pub(crate) fn typed(&self, saved: &Settings) -> Settings {
+        self.draft(saved).unwrap().settings
+    }
+
     /// The draft without the MCP port, which the connection tests do not need. A field that is
     /// not on the page keeps its saved value when what was typed into it is not valid.
     pub(super) fn connection(&self, saved: &Settings) -> Result<Draft, String> {
         let mut settings = self.settings.clone();
-        // The board's zoom menu owns it.
+        // The board's zoom menu and the "Agents" card own these.
         settings.detail = saved.detail;
+        settings.agents = saved.agents.clone();
         settings.mcp.port = self.port().unwrap_or(saved.mcp.port);
         settings.external_url = settings.external_url.trim().to_owned();
         let left = settings.mode == Mode::Local && !settings.external_url.is_empty();
@@ -308,6 +320,18 @@ impl SettingsForm {
             .ok()
             .filter(|port| *port != 0)
             .ok_or_else(|| "The MCP port must be a number from 1 to 65535".into())
+    }
+
+    /// An Apply would change where agents find FAgent.
+    pub(super) fn moves_address(&self, saved: &Settings) -> bool {
+        let origin = |url: &str| parse_origin(url).ok().map(|url| url.origin());
+        self.settings.mode != saved.mode
+            || match saved.mode {
+                Mode::Local => self.port() != Ok(saved.mcp.port),
+                Mode::External => {
+                    origin(&self.settings.external_url) != origin(&saved.external_url)
+                }
+            }
     }
 
     /// The default folder stays unsaved, so it keeps following `FAGENT_DATA_ROOT`.

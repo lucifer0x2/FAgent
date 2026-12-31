@@ -3,6 +3,9 @@
 //! tray and no server.
 //!
 //! `cargo run -p fagent-desktop --example shell_snapshot -- <directory> [--1x] [name…]`
+mod agents;
+#[path = "../../tests/support/fake_agents.rs"]
+mod fake_agents;
 mod measure;
 mod memory;
 mod settings;
@@ -110,6 +113,26 @@ const SHOTS: &[&str] = &[
     "memory-long-question",
     "broken",
     "settings-check",
+    "agents",
+    "agents-mcp-off",
+    "agents-mcp-off-other",
+    "agents-unsure",
+    "agents-looking",
+    "agents-working",
+    "agents-installed",
+    "agents-removed",
+    "agents-other",
+    "agents-off",
+    "agents-question",
+    "agents-no-command",
+    "agents-no-command-installed",
+    "agents-unreadable",
+    "agents-failed",
+    "agents-typed",
+    "agents-external",
+    "agents-viewer",
+    "agents-unreached",
+    "agents-small",
 ];
 
 fn main() {
@@ -198,6 +221,9 @@ fn main() {
 
     if SHOTS.iter().any(|n| measure::is_shot(n) && wanted(n)) {
         measure::shots(&dir.path().join("measure"), &wanted, &path);
+    }
+    if agents::SHOTS.iter().any(|name| wanted(name)) {
+        agents::shots(&dir.path().join("agents"), &wanted, &path);
     }
     if memory::SHOTS.iter().any(|name| wanted(name)) {
         memory::shots(&dir.path().join("memory"), &wanted, &path);

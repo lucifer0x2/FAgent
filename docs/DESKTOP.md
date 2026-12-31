@@ -20,8 +20,8 @@ environment variables:
 
 - `FAGENT_DATA_ROOT`: the default SQLite data root (else `~/.fagent`, as `fagent-server`).
 - `FAGENT_DESKTOP_CONFIG_DIR`: another directory for settings and session. Passwords are then
-  kept in memory only, never in the system keychain, and launch at login is off limits. Tests
-  and measurements set both.
+  kept in memory only, never in the system keychain, and launch at login and the agents' config
+  files are off limits. Tests and measurements set both.
 
 ## Modes
 
@@ -61,6 +61,56 @@ environment variables:
 - **Downloads** from an external server take as long as a slow link needs; one has failed after 60 s
   of silence. The app reads at most 256 MiB for a snapshot, 64 MiB for a font or an exported file,
   24 MiB for an image, 4 MiB for any other answer, and 100 pages of the project list.
+
+## Agents
+
+The "Agents" card of the settings page adds FAgent to Claude Code and Codex, for the user, as the
+MCP server `fagent`. It has a row for each config folder with the state, the address and the file.
+
+| State | Meaning | Buttons |
+| --- | --- | --- |
+| Not installed | no `fagent` entry | Install |
+| Installed | the entry has the address of this app (`localhost` is `127.0.0.1`, a last `/` does not count) | Remove |
+| Another address | it has another one, or starts a program; shown without password and query | Update, Remove |
+| Turned off | Codex, `enabled = false` | Turn on, or Update if the address is another one; Remove |
+| No command found | `claude` or `codex` is missing | Copy command (Claude Code) or Copy config text (Codex), Choose program… |
+| Config not readable | the file, and why, with the line; never its text | none: it is left alone |
+
+- **These buttons act at once**, on another program's file, and have nothing to do with Apply and
+  Cancel; the card says so. They work with the settings that run, not with what is typed on the
+  page. While the typed mode, port or URL differs, nothing can be installed: apply that first.
+- **"Turn on MCP and install"** stands there while MCP is off. It turns MCP on like the switch in the tray,
+  with the saved settings; everything typed on the page stays there, not applied. When MCP
+  cannot be turned on (a port that is taken), nothing is installed and the row says why.
+- **The address** is this app's `/mcp`, or in External mode the external server's. A public viewer has
+  no MCP server, so there is nothing to install, nor before the app is connected to the external
+  server, which alone can tell. After another port the row offers Update. Agents
+  reach this app only while it runs, and see a new entry after their session was restarted.
+- **The agents' own commands write**: `claude mcp add|remove --scope user` and `codex mcp add|remove`.
+  The app only reads the files, keeps nothing of them but its own entry, and logs none of it. After every
+  command it reads the file again: that decides what the row says, not what the command reported.
+- **An update takes the entry's other settings away** (headers, timeouts, `enabled_tools`), so the
+  row names them and asks first. Claude Code cannot replace an entry: the app removes and adds it,
+  and when the new one is refused it puts the old one back with its other settings, through standard
+  input and never on a command line. The row says so when a part or all of it could not be put back.
+- **A change that has begun is finished before the app quits.** Each command has 10 s (Codex looks for a login at
+  the address for up to 5) and is killed then, with all it started. An update of Claude Code can take three,
+  so a quit can take 30 s longer; a launch meanwhile waits for it, up to 50 s in all.
+- **Where the commands are**: an app that was opened from the Finder has a short `PATH`. In this order: the
+  program the user chose, the login shell's `command -v`, that shell's `PATH`, `~/.local/bin`,
+  `/opt/homebrew/bin`, `/usr/local/bin`, and npm's global folder.
+- **The config folder** is the one a login shell names in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, else the
+  agent's own (`~/.claude.json`, `~/.codex/config.toml`). "Other folder…" adds more, for people who
+  run an agent with several (Cmd + Shift + . shows hidden folders in the dialog); the × takes one off the list and changes nothing in it. Folders and
+  chosen programs are saved at once, in `desktop.json`.
+- **The login shell** is asked once per launch, when the page is first opened, and again only by "Check
+  again". It runs as an interactive one, because most people export these variables in `.zshrc`,
+  which no other reads (bash reads `.bash_profile`, and `.bashrc` only if that names it). If it gives
+  no answer within 3 s, a plain login shell is asked, and the card says that the sessions may use
+  another folder. What an interactive one said before is kept then. Only the two commands, `PATH`
+  and the two variables are asked for.
+- **What is selected**: with MCP on, agents have a tool `get_selection` for the tab in front
+  ([SERVER.md](SERVER.md)). While the settings page is open that is the tab below it.
 
 ## Window, tabs and tray
 
@@ -244,8 +294,9 @@ is shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 
 | Where | What |
 | --- | --- |
-| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings), `session.json` (tabs), `recent.json` (when each project was last opened), `opening.json` (the projects that are being opened, until they are on screen, and those that are held back, until they are opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
+| Config directory (`~/Library/Application Support/FAgent` on macOS) | `desktop.json` (settings, with the agents' folders and programs that were chosen), `session.json` (tabs), `recent.json` (when each project was last opened), `opening.json` (the projects that are being opened, until they are on screen, and those that are held back, until they are opened), `covers/` (pictures for the project library, at most 500 files and 64 MB; safe to delete), `instance.lock`, `focus.sock`; JSON files and covers are readable by the user only |
 | System keychain, service "FAgent Desktop" | The PostgreSQL URL when it has a password, and one viewer password per server origin |
+| `~/.claude.json`, `~/.codex/config.toml`, or in the folders shown | One entry, `fagent`, written by `claude` and `codex` when a button of the "Agents" card is pressed |
 | Login items, only while "Launch FAgent at login" is on | macOS: `~/Library/LaunchAgents/org.fagent.desktop.plist`; Linux: `org.fagent.desktop.desktop` in the XDG autostart folder |
 
 The settings file holds the PostgreSQL URL without its password. Percent-encode `#`, `/`, `?`,
@@ -272,6 +323,11 @@ this machine. Plain HTTP to a host outside private networks shows a warning.
   and follows open projects. The UI thread waits for no server, database or keychain. It does read
   and write small files of its own, and the settings page looks both data folders up on their disk
   when it is edited while tabs are open.
+- `agents`: FAgent in Claude Code and Codex. `find` asks the login shell, `run` runs a program in a process
+  session of its own (without this app's terminal, and killed as a whole), `claude` and `codex` are what differs, `work` looks and changes, and `state` is what the card
+  shows. The app hands it the computer (`Machine`); without one, as in tests, the card is off, and tests make one with a home folder and
+  stand-ins of their own.
+- `selected`: the UI thread writes down what is selected after every pass, message and action, and `get_selection` reads it.
 - **Panics** (`guard`): what a tab does with its project runs in `Tab::guard`, the drawing in
   `Gpu::draw` and the shell in `Core::pass`. After one the tab drops model, loader and document
   (`tab/broken.rs`), and what was in the middle of its work is made anew: the GPU half through
@@ -495,6 +551,7 @@ them than the test does by itself.
 ```sh
 cargo test -p fagent-desktop                                        # headless: sources, service, tabs, state
 scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignored   # C4, disposable database
+cargo test -p fagent-desktop --test real_agents -- --ignored --nocapture            # the installed claude and codex, in temporary folders
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
 cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board

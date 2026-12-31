@@ -319,6 +319,10 @@ Protocol 2026-07-28 is also supported (`server/discover` lists every version rmc
 
 Every session pays for the whole `tools/list` before its first call. `tests/tools_budget.rs` is the one size budget for it (total and per tool, both printed with `--nocapture`) and also checks that `tools/list` publishes exactly the catalog (`fagent_server::catalog_tool_names()`). A change that adds or grows a tool records the bytes before and after; feature tests measure only what their feature adds.
 
+### `get_selection` (desktop app only)
+
+A host with a window adds this tool with `AppState::with_selection(provider)`; `AppState::replacing` keeps it. `fagent-server` has no window: its `tools/list` stays the same to the byte and a call is `UNKNOWN_TOOL` (`tests/selection_tool.rs`). It takes no arguments and answers `{projectId, projectName, pageId, frameId, nodeId, name, revision}` of the tab in front. Every field is always there: with nothing selected `frameId`, `nodeId` and `name` are `null`, with the project library in front or no tab all of them are. `nodeId` may be a node inside an instance (`card/title`), with the name it has in its component. `revision` is the one on screen; it can be behind the latest one while the window is hidden. The tool adds 475 bytes at the end of `tools/list`.
+
 ### `apply_batch` concurrency (Task28 I3)
 
 `apply_batch` and `apply_batch_file` take `{projectId, idempotencyKey, operations|source|path,

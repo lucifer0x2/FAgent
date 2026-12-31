@@ -4,11 +4,14 @@
 //! - `source`, `service`, `backend`: where the data comes from and what runs behind the viewer;
 //! - `covers`, `recent`: what the project library shows besides the list;
 //! - `memory`: the projects in RAM, as the status bar shows them;
+//! - `agents`: FAgent as an MCP server in Claude Code and Codex, for the settings page;
+//! - `selected`: what an agent hears of the selection;
 //! - `board`, `layers`, `tab`: one open project, free of GPU and window types;
 //! - `guard`, `opening`: a panic that stays in the tab it happened in, and a project that ended
 //!   the last run;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it; `mark`: the FAgent mark;
 //! - `app`, `pace`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
+pub mod agents;
 pub mod app;
 pub mod backend;
 pub mod board;
@@ -33,6 +36,7 @@ pub mod recent;
 pub mod render;
 mod scroll;
 pub mod secrets;
+pub mod selected;
 pub mod service;
 pub mod session;
 pub mod settings;

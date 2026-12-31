@@ -11,6 +11,7 @@ use crate::{
 };
 use fagent_engine_wasm::{Model, NodeBounds, Placement, Quad};
 use fagent_paint_vello::{vello_common::TextureId as ImageId, Image};
+use fagent_server::embed::Selection;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -528,6 +529,27 @@ impl Tab {
             smoothing: number("cornerSmoothing").unwrap_or(0.0),
             quad: None,
         }
+    }
+
+    /// What an agent is told is selected here: nothing before the project is loaded.
+    pub fn told(&self) -> Selection {
+        let mut told = Selection {
+            project_id: Some(self.project.clone()),
+            project_name: Some(self.name().to_owned()),
+            ..Selection::default()
+        };
+        let Some(document) = self.document() else {
+            return told;
+        };
+        told.revision = Some(document.revision);
+        told.page_id = self.page().map(|page| page.id.clone());
+        let node = self.selection().filter(|id| self.has(id));
+        if let Some((id, node)) = node.and_then(|id| Some((id, document.node(id)?))) {
+            told.frame_id = self.selected_frame().map(|frame| frame.id.clone());
+            told.node_id = Some(id.to_owned());
+            told.name = Some(node.name().to_owned());
+        }
+        told
     }
 
     /// The page frame that holds the selection.

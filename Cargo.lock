@@ -1585,6 +1585,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "toml",
  "tray-icon",
  "vello_cpu 0.4.0",
  "vello_gpu",

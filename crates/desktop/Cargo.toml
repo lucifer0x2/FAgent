@@ -43,6 +43,8 @@ sha2 = "=0.10.9"
 # Files replaced in one step (src/files.rs); already built in through fagent-storage.
 tempfile = "3"
 tokio = { version = "1.48", features = ["full"] }
+# Codex's config file (src/agents/codex.rs), read only.
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 tray-icon = "=0.27.0"
 # Covers (src/covers/picture.rs), drawn off the UI thread and the shared GPU.
 vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }

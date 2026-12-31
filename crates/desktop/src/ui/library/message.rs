@@ -462,6 +462,7 @@ mod tests {
                     running: true,
                     problem: None,
                     settings: &Settings::default(),
+                    agents: &crate::agents::Agents::unavailable(""),
                     memory: None,
                     state: &mut UiState::default(),
                 };

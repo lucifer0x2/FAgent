@@ -1,11 +1,14 @@
 //! The settings page, between the top bar and the status bar. It edits a copy; nothing changes
-//! until Apply, and a failed Apply leaves what runs as it is.
+//! until Apply, and a failed Apply leaves what runs as it is. Only the "Agents" card acts at once.
 //!
-//! `form` holds the copy, `connection`, `database` and `startup` are the cards, `footer` has
+//! `form` holds the copy, `connection`, `agents`, `database` and `startup` are the cards, `footer` has
 //! Cancel and Apply, `parts` what the cards share, and `secrets` forgets typed passwords.
 use super::{theme, widgets::bold, Action, Shell};
 use egui::{pos2, text::LayoutJob, vec2, Align, Rect, ScrollArea, Sense, Ui};
 
+mod agents;
+#[cfg(test)]
+mod agents_tests;
 mod connection;
 mod database;
 mod footer;
@@ -93,6 +96,7 @@ fn cards(
     }
     let below = |card: Rect| card.left_bottom() + vec2(0.0, GAP);
     let mut card = connection::show(ui, below(heading), width, form, shell, actions);
+    card = agents::show(ui, below(card), width, form, shell, actions);
     if form.settings.mode == Mode::Local {
         card = database::show(ui, below(card), width, form, shell, actions);
     }

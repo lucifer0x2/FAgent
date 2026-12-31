@@ -1,5 +1,6 @@
 //! One running app per config dir: a file lock decides, and a Unix socket beside it carries
 //! "come to the front" from a second launch. No TCP port is involved.
+use crate::agents;
 use std::{
     fs::{self, File},
     io,
@@ -17,8 +18,9 @@ const LOCK: &str = "instance.lock";
 const SOCKET: &str = "focus.sock";
 
 /// How long a launch waits for an app that quits: longer than that takes at most, with open
-/// requests of agents, a running export and an Apply on its way.
-const QUIT: Duration = Duration::from_secs(20);
+/// requests of agents, a running export and an Apply on its way (20 s), and a change to an agent's
+/// settings, which is never cut off. One that does not quit answers at once.
+const QUIT: Duration = Duration::from_secs(20).saturating_add(agents::CHANGE);
 /// How long each side of the socket waits for the other's one byte.
 #[cfg(unix)]
 const WORD: Duration = Duration::from_secs(1);
@@ -168,6 +170,14 @@ mod tests {
         assert!(dir.path().join(SOCKET).exists());
         let next = claim(dir.path(), true, || {}).unwrap();
         assert!(matches!(next, Claim::First(_)));
+    }
+
+    /// Both ends of a wait that are far apart in the code.
+    #[test]
+    fn a_launch_waits_longer_than_an_app_needs_that_changes_an_agent_as_it_quits() {
+        // Exports, the server, its jobs, the storage and the runtime.
+        let rest = Duration::from_secs(16);
+        assert!(QUIT > agents::CHANGE + rest, "{QUIT:?}");
     }
 
     #[test]

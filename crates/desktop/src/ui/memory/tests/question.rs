@@ -296,11 +296,18 @@ fn the_second_press_of_a_double_click_on_the_answer_opens_no_project() {
 
 #[test]
 fn the_second_press_of_a_double_click_on_an_answer_reaches_nothing_below() {
-    // "Browse…" on the settings page is under the right part of the button.
+    // In a window of this height "Browse…" on the settings page is under the right part of the
+    // button.
     let mut window = Window::asking();
+    window.size.y = 1180.0;
     window.show_settings();
-    let below = window.at("Browse…");
-    let at = window.at("Close tab and unload").intersect(below).center();
+    let both = window.at("Close tab and unload");
+    let both = both.intersect(window.at("Browse…"));
+    assert!(
+        both.is_positive(),
+        "the page has moved: choose another height"
+    );
+    let at = both.center();
     window.time += 1.0;
     window.clicks_at(at, 2);
     assert_eq!(window.unloaded(), ["atlas"]);

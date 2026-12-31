@@ -1,6 +1,7 @@
 use crate::{
     error::{ApiError, Result},
     jobs::Jobs,
+    selection::SelectionProvider,
     snapshot_http::SnapshotRepresentations,
     RenderBackend,
 };
@@ -76,6 +77,8 @@ pub struct AppState {
     /// clone of this state and ends by itself only after its idle timeout
     /// (`close_mcp_sessions`).
     pub(crate) mcp_sessions: Arc<LocalSessionManager>,
+    /// What is selected in the window of the host, if it has one.
+    pub(crate) selection: Option<SelectionProvider>,
 }
 impl AppState {
     pub fn new(store: impl Into<Storage>, config: Config) -> Self {
@@ -86,7 +89,17 @@ impl AppState {
     /// (`ServerHandle::stop`): both send their events to one channel, so whoever follows a
     /// project here learns of that commit too. Stop `old` first; its streams end with it.
     pub fn replacing(old: &Self, config: Config) -> Self {
-        Self::over(old.store.clone(), config, old.events.clone())
+        Self {
+            selection: old.selection.clone(),
+            ..Self::over(old.store.clone(), config, old.events.clone())
+        }
+    }
+    /// Adds the tool `get_selection`, which answers with what `provider` says.
+    pub fn with_selection(self, provider: SelectionProvider) -> Self {
+        Self {
+            selection: Some(provider),
+            ..self
+        }
     }
     fn over(store: Storage, config: Config, events: broadcast::Sender<Value>) -> Self {
         let config = Arc::new(config);
@@ -105,6 +118,7 @@ impl AppState {
             shutdown: Arc::new(shutdown),
             mcp_cancel: CancellationToken::new(),
             mcp_sessions: Arc::default(),
+            selection: None,
         }
     }
     /// Tells long-lived streams, and the timer of node memory, to finish. Without it an open event stream holds a graceful

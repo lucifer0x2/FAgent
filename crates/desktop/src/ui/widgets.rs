@@ -230,6 +230,8 @@ pub enum Look {
 
 pub struct Button<'a> {
     pub text: &'a str,
+    /// What a screen reader says, where `text` alone does not tell it from another button.
+    pub name: Option<&'a str>,
     /// One name for a button whose `text` changes: to egui it is another button otherwise, and
     /// the keyboard loses its place.
     pub id: Option<&'static str>,
@@ -250,6 +252,7 @@ impl<'a> Button<'a> {
     pub fn new(text: &'a str, look: Look) -> Self {
         Self {
             text,
+            name: None,
             id: None,
             icon: None,
             gap: 5.0,
@@ -264,7 +267,8 @@ impl<'a> Button<'a> {
     pub fn show(self, ui: &mut Ui, rect: Rect) -> Response {
         ui.add_enabled_ui(self.enabled, |ui| {
             let id = hit_id(ui, self.id.unwrap_or(self.text));
-            let response = area(ui, rect, id, Sense::click(), Role::Button, self.text);
+            let name = self.name.unwrap_or(self.text);
+            let response = area(ui, rect, id, Sense::click(), Role::Button, name);
             if self.ring && response.has_focus() {
                 focus_ring(ui, rect);
             }

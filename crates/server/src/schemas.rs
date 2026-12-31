@@ -40,6 +40,10 @@ pub fn validate(name: &str, args: &Value) -> crate::error::Result<()> {
         .ok_or_else(|| crate::ApiError::new("UNKNOWN_TOOL", "Tool is not available"))?;
     validation::validate(schema, args)
 }
+/// [`validate`] for a tool that is not in the catalog.
+pub fn check(schema: &Value, args: &Value) -> crate::error::Result<()> {
+    validation::validate(schema, args)
+}
 /// Checks `import_assets` item `index` against the strict single-source form of
 /// `import_asset`; a rejection names the full path (`items[1].mediaType`).
 pub fn validate_import_item(item: &Value, index: usize) -> crate::error::Result<()> {

@@ -1,5 +1,6 @@
 //! The app without a window: one turn of its loop at a time, and what it shows as a PNG file.
 use fagent_desktop::{
+    agents::Agents,
     backend::{Backend, Message, Notify},
     core::Core,
     login::{Login, State, System},
@@ -75,6 +76,13 @@ impl Window {
             events: Vec::new(),
             told: None,
             tree: None,
+        }
+    }
+
+    pub fn with_agents(self, agents: Agents) -> Self {
+        Self {
+            core: self.core.with_agents(agents),
+            ..self
         }
     }
 

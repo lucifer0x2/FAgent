@@ -40,6 +40,8 @@ pub fn page(
     }
     if wanted("settings-postgres") {
         window.form(&postgres);
+        window.scroll_to(Section::Database);
+        window.settle();
         window.press("Limits");
         window.scroll_to(Section::Database);
         window.save(path("settings-postgres"));
@@ -70,6 +72,7 @@ pub fn page(
         let login = State::Unavailable("Not supported on this system yet".into());
         let form = SettingsForm::new(settings, login, Section::Connection);
         window.core.ui.settings = Some(form);
+        window.scroll_to(Section::Database);
         window.save(path("settings-login-off"));
     }
     window.core.ui.settings = None;
