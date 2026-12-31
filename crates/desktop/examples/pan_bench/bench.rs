@@ -100,11 +100,14 @@ impl Bench {
         let backend = Backend::spawn(service, secrets, config.clone(), notify).unwrap();
         let context = egui::Context::default();
         ui::install(&context);
+        let mut painter = Painter::new(&gpu, format);
+        // There is another frame soon enough.
+        painter.wake_with(Arc::new(|| {}));
         Self {
             core: Core::new(backend, config, settings),
             messages,
             context,
-            painter: Painter::new(&gpu, format),
+            painter,
             gpu,
             time: 0.0,
             unfinished: false,
@@ -189,9 +192,13 @@ impl Bench {
     pub fn settle(&mut self, events: Vec<egui::Event>, target: &wgpu::TextureView) {
         self.frame(events, || Some(target.clone()));
         self.wait();
-        while self.unfinished {
+        loop {
+            let is_making = self.painter.is_making();
             self.frame(vec![], || Some(target.clone()));
             self.wait();
+            if !is_making && !self.unfinished && !self.painter.is_making() {
+                return;
+            }
         }
     }
 
@@ -282,8 +289,7 @@ impl Bench {
 
     /// Forgets every picture that was made for effects.
     pub fn drop_pictures(&self) {
-        let frames = self.core.tabs[0].model.placed();
-        frames.for_each(|frame| frame.prepared.drop_pictures());
+        self.core.tabs[0].drop_pictures();
     }
 }
 

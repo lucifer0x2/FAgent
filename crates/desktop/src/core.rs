@@ -17,6 +17,7 @@ use crate::{
     tab::Tab,
     ui::{self, Action, Pick, Problem, Shell, UiState},
 };
+use fagent_engine_wasm::PICTURES_KEPT;
 use fagent_paint_vello::{small_copy, vello_common::TextureId as ImageId};
 use std::{
     collections::{HashMap, VecDeque},
@@ -509,7 +510,23 @@ impl Core {
             pixels_per_point,
             collapse_below_px: crate::lod::collapse_below_px(self.settings.detail, screen),
         };
-        painter.draw_board(gpu, tab, view)
+        let pictures = painter.draws().pictures;
+        let more = painter.draw_board(gpu, tab, view);
+        if painter.draws().pictures > pictures {
+            self.spare_pictures(PICTURES_KEPT);
+        }
+        more
+    }
+
+    /// Has all tabs together keep no more than `kept` bytes of pictures for effects, unless the one in front has
+    /// as much alone. The others get theirs again when they are in front.
+    fn spare_pictures(&mut self, kept: usize) {
+        let there: usize = self.tabs.iter().map(Tab::picture_bytes).sum();
+        if there > kept {
+            let tabs = self.tabs.iter().enumerate();
+            let others = tabs.filter(|(index, _)| Some(*index) != self.active);
+            others.for_each(|(_, tab)| tab.drop_pictures());
+        }
     }
 
     /// Saves the session, then stops the backend and waits for it (within its own limits).

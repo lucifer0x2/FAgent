@@ -298,6 +298,8 @@ fn shoot(args: &Args, folder: &Path, bench: &mut Bench, window: &wgpu::Texture) 
     let target = window.create_view(&Default::default());
     for zoom in &args.zooms {
         bench.start(zoom, &target);
+        // Without the outline of the node under the pointer.
+        bench.settle(vec![egui::Event::PointerGone], &target);
         let rows = bench.rows(window);
         std::fs::write(folder.join(format!("{zoom}.bgra")), rows).unwrap();
     }

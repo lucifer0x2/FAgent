@@ -146,3 +146,35 @@ fn an_adjusted_image_is_one_of_its_own_and_goes_with_its_value() {
     }
     assert_eq!(painter.images(), 1, "the others are off the GPU");
 }
+
+#[test]
+fn a_tab_that_is_not_in_front_gives_its_pictures_when_memory_is_short() {
+    let Some(gpu) = crate::render::tests::gpu() else {
+        return;
+    };
+    let mut painter = Painter::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    let mut app = App::new(&[]);
+    for (index, id) in ["p", "q"].into_iter().enumerate() {
+        let tab = fixture::named(id, id, photo("image", true));
+        app.core.tabs.push(tab);
+        app.core.active = Some(index);
+        load(&mut app, &gpu, &mut painter);
+        draw(&mut app, &gpu, &mut painter);
+    }
+    let bytes = |app: &App| [0, 1].map(|index: usize| app.core.tabs[index].picture_bytes());
+    let [first, second] = bytes(&app);
+    assert!(first > 0 && second > 0);
+    app.core.spare_pictures(first + second);
+    assert_eq!(bytes(&app), [first, second], "there is room for both");
+    app.core.spare_pictures(second);
+    assert_eq!(bytes(&app), [0, second]);
+    app.core.spare_pictures(0);
+    assert_eq!(
+        bytes(&app),
+        [0, second],
+        "the one in front has as much as it needs"
+    );
+    app.core.active = Some(0);
+    draw(&mut app, &gpu, &mut painter);
+    assert_eq!(bytes(&app), [first, second], "it is in front again");
+}

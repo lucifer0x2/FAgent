@@ -29,6 +29,8 @@ mod last;
 #[cfg(feature = "cpu")]
 mod make;
 #[cfg(feature = "cpu")]
+mod ordered;
+#[cfg(feature = "cpu")]
 mod room;
 #[cfg(feature = "cpu")]
 mod sampled;
@@ -40,6 +42,8 @@ mod shrink;
 mod texture;
 #[cfg(feature = "export")]
 pub(crate) use make::square as paint_picture;
+#[cfg(feature = "cpu")]
+pub use ordered::Wanted;
 #[cfg(feature = "cpu")]
 pub(crate) use room::share;
 #[cfg(feature = "cpu")]
@@ -117,6 +121,24 @@ pub(crate) struct Level {
     /// Its pixels, when `image` has none and other pictures show it.
     pixels: Option<Image>,
     _keep: Keep,
+}
+
+#[cfg(feature = "cpu")]
+impl Level {
+    /// The same pixels.
+    fn copy(&self) -> Self {
+        let source = self.image.source.clone();
+        let (width, height) = (self.image.width, self.image.height);
+        Self {
+            image: Image {
+                source,
+                width,
+                height,
+            },
+            pixels: None,
+            _keep: Keep::default(),
+        }
+    }
 }
 
 /// One picture.
@@ -240,7 +262,7 @@ struct Made {
 }
 
 /// The place of one picture.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Slot {
     picture: Option<Arc<Picture>>,
     /// Of when it was made, or when that came to nothing: there is nothing to see, or the shelf did not take
@@ -248,6 +270,12 @@ struct Slot {
     tried: Option<Try>,
     /// Of the version of the frame before this one, until it is tried ([`Prepared::follow`]).
     last: Option<Arc<Picture>>,
+    /// Another thread is at it, or came to grief over it.
+    #[cfg(feature = "cpu")]
+    begun: Option<Try>,
+    /// That has made it, as pixels, or there is nothing to see. It is not on the shelf yet.
+    #[cfg(feature = "cpu")]
+    waiting: Option<(Try, Option<Arc<Picture>>)>,
 }
 
 /// [`crate::missing::Missing::key`], and pixels there were for it: infinite when it needed no more.
@@ -263,10 +291,15 @@ impl Pictures {
     /// lies there is drawn as if its own picture were still to be made.
     pub fn get(&self, item: usize, screen: Screen) -> Option<Arc<Picture>> {
         self.with(|made| {
-            let Slot { picture, last, .. } = made.slots.get(item)?;
+            let slot = made.slots.get(item)?;
+            let Slot { picture, last, .. } = slot;
             match screen.on_cpu {
                 // Nor does anything of the version before go into a new one.
-                true => picture.as_ref().filter(|picture| picture.has_pixels()),
+                true => {
+                    #[cfg(feature = "cpu")]
+                    let picture = slot.waiting.as_ref().map_or(picture, |waiting| &waiting.1);
+                    picture.as_ref().filter(|picture| picture.has_pixels())
+                }
                 false => picture.as_ref().or(last.as_ref()),
             }
             .cloned()
@@ -289,8 +322,10 @@ impl Pictures {
     /// Of the pictures, wherever they are.
     pub fn bytes(&self) -> usize {
         let of = |slot: &Slot| -> usize {
-            let both = slot.picture.iter().chain(&slot.last);
-            both.map(|picture| picture.bytes()).sum()
+            let all = slot.picture.iter().chain(&slot.last);
+            #[cfg(feature = "cpu")]
+            let all = all.chain(slot.waiting.iter().flat_map(|waiting| &waiting.1));
+            all.map(|picture| picture.bytes()).sum()
         };
         self.with(|made| made.slots.iter().map(of).sum())
     }

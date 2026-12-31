@@ -2,7 +2,7 @@
 //! of use, and where they do not, the largest ones are made coarser until they do. So no design takes more memory
 //! than that, and none fails for it. The scenes that a board shows share as much once more ([`Room`]).
 use super::drawn;
-use super::make::WHOLE;
+use super::make::{Fine, WHOLE};
 use crate::effects::{Cell, Item, Recipe};
 use crate::encode::EncodeOptions;
 use crate::geometry;
@@ -15,7 +15,7 @@ use vello_common::peniko::Extend;
 pub(super) const FINENESS: f64 = 3.0;
 
 /// Pixels per px, of blurs too fine to need more and of pictures with edges.
-const FINEST: f64 = 2.0;
+pub(super) const FINEST: f64 = 2.0;
 
 /// Pixels of one picture, and the longest side of it that every backend can have. A larger one is
 /// made coarser.
@@ -39,9 +39,9 @@ pub(super) fn scale(area: Rect, wanted: f64, largest: f64) -> f64 {
 }
 
 /// The same for one with edges, which begins and ends at whole ones.
-pub(super) fn finest(area: Rect, largest: f64) -> f64 {
+pub(super) fn finest(area: Rect, wanted: f64, largest: f64) -> f64 {
     let longest = (LONGEST - 2.0 * WHOLE as f64) / area.width().max(area.height());
-    scale(area, FINEST, largest).min(longest)
+    scale(area, wanted, largest).min(longest)
 }
 
 /// The most that each of `wants` can have when all of them together get no more than `all`: those that
@@ -82,7 +82,8 @@ impl Room {
         self.0
     }
 
-    pub(crate) fn fit_in(&mut self, wants: Vec<f64>, all: f64) {
+    /// The same for `all` pixels.
+    pub fn fit_in(&mut self, wants: Vec<f64>, all: f64) {
         let step = |most: f64| match most.is_finite() {
             true => most.log2().floor().exp2(),
             false => most,
@@ -115,7 +116,7 @@ impl Prepared {
     pub(super) fn wants(&self, nodes: &[SceneNode]) -> &(Vec<f64>, f64) {
         self.effects.wanted.get_or_init(|| {
             let items = self.effects.items.iter();
-            let wants: Vec<_> = items.map(|item| self.wanted(nodes, item)).collect();
+            let wants: Vec<_> = items.map(|item| self.of_one(nodes, item, FINEST)).collect();
             let most = share(wants.clone(), ALL);
             (wants, most)
         })
@@ -138,13 +139,37 @@ impl Prepared {
         self.effects.made.with(|made| made.room = room);
     }
 
-    /// The same for one that shows something of the scene.
-    pub(super) fn largest(&self, nodes: &[SceneNode]) -> f64 {
-        LARGEST.min(self.most(nodes))
+    /// Pixels of picture `k` where they may be so `fine`.
+    pub(super) fn pixels(&self, nodes: &[SceneNode], k: usize, fine: Fine) -> f64 {
+        let item = &self.effects.items[k];
+        let alone = match item.recipe {
+            Recipe::GrowingBackdropBlur(_) | Recipe::Glass(_) => {
+                self.of_one(nodes, item, fine.glass)
+            }
+            _ => self.wants(nodes).0[k],
+        };
+        alone.min(fine.most)
     }
 
-    /// Pixels of the picture of `item` if it were the only one.
-    fn wanted(&self, nodes: &[SceneNode], item: &Item) -> f64 {
+    /// Those that a draw with `seen` needs, for all that it shows. What shows through a glass has `per_px` for one px.
+    pub fn pixels_shown(
+        &self,
+        nodes: &[SceneNode],
+        seen: (Affine, &EncodeOptions),
+        per_px: f64,
+    ) -> Vec<f64> {
+        let fine = Fine {
+            most: f64::INFINITY,
+            glass: per_px,
+        };
+        let items = self.effects.items.iter().enumerate();
+        let shown = items.filter(|(_, item)| self.is_seen(item, Some(seen)));
+        shown.map(|(k, _)| self.pixels(nodes, k, fine)).collect()
+    }
+
+    /// Pixels of the picture of `item` if it were the only one, with `glass` for one px at most of what shows through
+    /// one.
+    fn of_one(&self, nodes: &[SceneNode], item: &Item, glass: f64) -> f64 {
         let area = match &item.recipe {
             Recipe::Drawn(paint) => return drawn::pixels(paint),
             Recipe::Tile(cell) => {
@@ -156,7 +181,8 @@ impl Prepared {
         };
         let wanted = match &item.recipe {
             Recipe::Blur(sigma) | Recipe::BackdropBlur(sigma) => FINENESS / sigma,
-            Recipe::GrowingBackdropBlur(growing) => growing_scale(growing.finest()),
+            Recipe::GrowingBackdropBlur(growing) => growing_scale(growing.finest()).min(glass),
+            Recipe::Glass(_) => glass,
             _ => FINEST,
         };
         let scale = scale(area, wanted, LARGEST);

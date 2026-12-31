@@ -2,7 +2,7 @@
 //! into an offscreen `Rgba8Unorm` texture on the shared device, whole or a part at a time. The
 //! window shows the same texture (`picture`), so nothing is copied through the CPU.
 use super::sheet::CELL;
-use fagent_engine_wasm::{draw, make_pictures, Model, View};
+use fagent_engine_wasm::{draw, take_pictures, Model, View, PICTURES_KEPT};
 use fagent_paint_vello::vello_common::{
     geometry::RectU16,
     paint::{ImageSource, TextureRegion},
@@ -226,21 +226,22 @@ impl VelloTarget {
         self.bindings.remove(id).is_some()
     }
 
-    /// Makes the pictures that drawing `view` needs ([`make_pictures`]).
-    pub fn make_pictures(
+    /// Puts those of the pictures that were made for `view` on the GPU, `bytes` of them at most
+    /// ([`take_pictures`]).
+    pub fn take_pictures(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &mut Model,
         view: &View,
-        more: &mut dyn FnMut() -> bool,
+        bytes: usize,
     ) -> Making {
         let mut shelf = OnGpu {
             target: self,
             device,
             queue,
         };
-        let making = make_pictures(model, view, &mut shelf, more);
+        let making = take_pictures(model, view, &mut shelf, (bytes, PICTURES_KEPT));
         // With those that the new ones replace: a board at rest makes no other.
         self.empty_bin();
         making

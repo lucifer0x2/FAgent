@@ -64,7 +64,10 @@ coarser until they fit, so nothing fails for it; of a tile that would be too coa
 On a board all frames in view share as much as one alone has (`Room`): from afar, where many are seen, theirs are
 coarser. What each may have goes in powers of two, down when it has to and up only when there would be room for twice
 as many, so frames that come and go do not have the pictures of all others made anew. The old ones are drawn until the new ones are there. Beyond 64 MB frames out of view
-keep none.
+keep none. That is the web viewer's way (`engine-wasm/src/draw.rs`). The desktop app has a thread that makes them: the one that draws
+asks `Prepared::wanted`, the other one makes each as pixels with fonts and images it shares (`Sources`), and
+`Prepared::take` puts them on the shelf (`made/ordered.rs`). They are then only as fine as they are looked at
+([DESKTOP.md](DESKTOP.md)).
 Pictures with edges (`texture`, `halftone`, `dither`, `glass`, blurs that grow, and the tile of a pattern) are made at 2 pixels per px
 and come with halves of themselves, which are drawn from further away. The
 effects of a node are steps over the pixels of one picture (`made/texture.rs`, `made/screen.rs`). A blur that grows

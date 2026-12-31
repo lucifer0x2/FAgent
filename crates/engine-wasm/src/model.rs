@@ -35,6 +35,9 @@ pub struct Model {
     layout: Vec<Placement>,
     /// For the pictures of all frames in view ([`crate::make_pictures`]).
     pub(crate) room: Room,
+    /// How often they were taken ([`crate::take_pictures`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) turn: u64,
     /// For copies of images ([`Model::longest_side`]).
     copies: Room,
     /// Width and height of images, and the longest side that they were given.

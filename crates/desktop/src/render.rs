@@ -7,6 +7,7 @@ use fagent_paint_vello::{vello_common::TextureId as ImageId, Image};
 mod board;
 mod gpu;
 mod picture;
+mod pictures;
 mod sheet;
 mod shrink;
 pub mod threads;
@@ -15,6 +16,7 @@ mod vello_target;
 pub use board::{BoardView, Draws};
 pub use gpu::{instance, Gpu};
 pub(crate) use picture::board as board_picture;
+pub use pictures::Wake;
 
 pub(crate) use vello_target::WIDEST_BLUR;
 
@@ -65,6 +67,17 @@ impl Painter {
         self.board.vello.drain_images()
     }
 
+    /// Has `wake` called, from another thread, when a picture is done that the board shows. Without it a
+    /// draw waits for all it needs, as nobody would draw them afterwards.
+    pub fn wake_with(&mut self, wake: Wake) {
+        self.board.pictures.wake_with(wake);
+    }
+
+    /// Whether pictures are still being made.
+    pub fn is_making(&self) -> bool {
+        !self.board.pictures.is_idle()
+    }
+
     fn board(&mut self) -> (&mut BoardPainter, &mut Picture) {
         let picture = self.egui.callback_resources.get_mut();
         (&mut self.board, picture.expect("made with the painter"))
@@ -76,8 +89,8 @@ impl Painter {
         board.release(gpu, picture);
     }
 
-    /// Draws what changed of `tab` in `view`. True when drawing it again would show more: some
-    /// effects still need pictures that there was no time for. Frees the images it has no more.
+    /// Draws what changed of `tab` in `view`. True when drawing it again would show more: there was no time
+    /// for some pictures that effects need. Frees the images it has no more.
     pub fn draw_board(&mut self, gpu: &Gpu, tab: &mut Tab, view: BoardView) -> bool {
         tab.reach(Fault::Drawing);
         for image in tab.take_released() {

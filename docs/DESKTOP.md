@@ -386,13 +386,20 @@ some of their room, and shown as they are until then. Images that the
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
 - **Effects** and the paints `noise`, `pattern` and `mesh` are pictures made on the CPU, once, and kept as textures
-  ([ARCHITECTURE.md](ARCHITECTURE.md)). Before the board is drawn it makes those of the view and of the
-  68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
-  are left; the frame that makes the last one asks for none. The largest ones take longer than that and hold up one frame: 1 Mpx of
-  `glass` or of a blur that grows 25 to 30 ms, a texture up to 53. A new picture is drawn where it shows, in
-  patches; more than 8 of them, or half the board, is a whole draw. After a
-  commit the old ones are drawn until the new ones are made. The textures are freed with their
-  frame, tab or project. Frames out of view keep up to 64 MiB of them. An image that is on the
+  ([ARCHITECTURE.md](ARCHITECTURE.md)). A thread makes them (`render/pictures.rs`), as one takes 4 ms on average and up to 50,
+  and wakes the window when one is done. Every frame hands it what the view and the 68 px around it need, in place of what
+  the frame before asked for, takes what is done, 8 MiB per frame at most but one at least, and never waits: until a
+  picture is there the effect is left out, or a coarser one is drawn. What is made waits in its version of the frame on
+  the board, and goes with that after a commit, with a closed tab or a project that is loaded anew; a new GPU gets
+  what the old one had not taken yet. If making one panics, the effect is left out until the next commit. A new picture is drawn where it
+  shows, in patches; more than 8 of them, or half the board, is a whole draw. After a commit the old ones are drawn until the
+  new ones are made. The textures are freed with their frame, tab or project.
+- **How fine those of glass are** follows the zoom, in steps of 2, from 1/64 to 2 pixels per px: 0.85 to 1.7 for each device px. So a page
+  with 165 of them has all in 27 MiB and 0.2 s when it is looked at as a whole, instead of 217 MiB and 0.6 s, and the
+  next step is ordered before the last one has to be stretched. Finer ones stay, so zooming out and back makes nothing. When the view has all it
+  needs, the frames around it get coarse ones, the nearest first, for the moment they are panned to. Beyond 256 MiB the
+  frames that were not in view for the longest lose theirs, then those in view their finest sizes, and tabs that are not in front all of
+  them. If those in view want more than 40 Mpx together, the largest are coarser (`engine-wasm/src/pictures.rs`). An image that is on the
   GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for

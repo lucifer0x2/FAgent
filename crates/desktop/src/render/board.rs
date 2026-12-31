@@ -2,17 +2,17 @@
 //! only where something comes into view while the camera pans (`sheet`).
 use super::{
     picture::Picture,
+    pictures::Pictures,
     sheet::{Patch, Sheet},
     vello_target::{Failure, VelloTarget},
     Gpu,
 };
 use crate::{board::Camera, tab::Tab};
-use fagent_engine_wasm::View;
+use fagent_engine_wasm::{order_pictures, View};
 use fagent_paint_vello::vello_common::kurbo::Rect;
-use std::time::{Duration, Instant};
 
-/// Time one frame may spend on the pictures that effects need.
-const PICTURES: Duration = Duration::from_millis(4);
+/// Bytes of pictures for effects that one frame may bring to the GPU: about a millisecond.
+const PICTURES: usize = 8 << 20;
 
 /// How the active tab is drawn into the canvas.
 #[derive(Clone, Copy, PartialEq)]
@@ -94,6 +94,8 @@ pub struct Draws {
 
 pub struct BoardPainter {
     pub vello: VelloTarget,
+    /// What effects need, made on a thread.
+    pub pictures: Pictures,
     /// The longest side of a view whose sheet fits a texture. What a canvas has beyond it stays
     /// empty.
     pub max_side: u32,
@@ -107,6 +109,7 @@ impl BoardPainter {
     pub fn new(device: &wgpu::Device, vello: VelloTarget) -> Self {
         Self {
             vello,
+            pictures: Pictures::default(),
             max_side: Sheet::largest_view(device.limits().max_texture_dimension_2d),
             shown: None,
             draws: Draws::default(),
@@ -117,6 +120,7 @@ impl BoardPainter {
     /// Frees the texture until the board is drawn again.
     pub fn release(&mut self, gpu: &Gpu, picture: &mut Picture) {
         self.shown = None;
+        self.pictures.clear();
         self.vello.release();
         if !gpu.is_lost() {
             self.vello.shrink();
@@ -132,8 +136,9 @@ impl BoardPainter {
     }
 
     /// Makes the texture hold what `tab` shows in `view`, and the picture show it. True when some
-    /// effects are left out because there was no time for the pictures they need: the next frame
-    /// draws them where they show.
+    /// effects are left out, or are not as sharp as they could be, because there was no time to bring the pictures
+    /// they need to the GPU: the next frame draws them where they show. One that is still being made
+    /// wakes the window when it is done ([`Pictures::wake_with`]).
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -147,7 +152,7 @@ impl BoardPainter {
         );
         let view = BoardView { size, ..view };
         self.vello.trim();
-        let (made, left) = self.make_pictures(gpu, tab, &view);
+        let (made, left) = self.take_pictures(gpu, tab, &view);
         if let Some(mut shown) = self.shown.take() {
             // A patch of other content would not fit what is there.
             let same = (shown.tab, shown.content) == (tab.id(), tab.content);
@@ -194,9 +199,9 @@ impl BoardPainter {
         left
     }
 
-    /// Makes pictures that `view`, and what a pan soon adds to it, needs, for as long as a frame may
-    /// take. Returns where new ones show, in scene px, and whether some are left.
-    fn make_pictures(&mut self, gpu: &Gpu, tab: &mut Tab, view: &BoardView) -> (Vec<Rect>, bool) {
+    /// Takes the pictures that were made for `view` and what a pan soon adds to it, as many as a frame has time for,
+    /// and orders those that it still needs. Returns where new ones show, in scene px, and whether some are left.
+    fn take_pictures(&mut self, gpu: &Gpu, tab: &mut Tab, view: &BoardView) -> (Vec<Rect>, bool) {
         let (device, around) = (view.device(), f64::from(Sheet::AHEAD));
         let view = View {
             tx: device.tx + around,
@@ -205,18 +210,26 @@ impl BoardPainter {
             height: device.height + 2.0 * around,
             ..device
         };
-        let until = Instant::now() + PICTURES;
-        let mut first = true;
-        // One at least, so that the last one gets its turn.
-        let mut more = || std::mem::take(&mut first) || Instant::now() < until;
-        let making =
-            self.vello
-                .make_pictures(&gpu.device, &gpu.queue, &mut tab.model, &view, &mut more);
-        if let Some(error) = making.failed {
-            eprintln!("board: a picture was not made: {error}");
+        let mut shown = Vec::new();
+        let is_woken = self.pictures.wakes();
+        loop {
+            let bytes = if is_woken { PICTURES } else { usize::MAX };
+            let making =
+                (self.vello).take_pictures(&gpu.device, &gpu.queue, &mut tab.model, &view, bytes);
+            if let Some(error) = making.failed {
+                eprintln!("board: a picture was not made: {error}");
+            }
+            self.draws.pictures += making.shown.len();
+            shown.extend(making.shown);
+            let ahead = is_woken && self.pictures.is_idle();
+            let orders = order_pictures(&mut tab.model, &view, ahead);
+            let is_done = orders.is_empty();
+            self.pictures.order(orders, || tab.model.paint.sources());
+            if is_woken || is_done {
+                return (shown, making.left);
+            }
+            self.pictures.rest();
         }
-        self.draws.pictures += making.shown.len();
-        (making.shown, making.left)
     }
 
     /// Draws `patch` of the board as `first` sees it, over what the texture has `at` that point;

@@ -6,6 +6,7 @@ use fagent_paint_vello::{image_keys, PaintScene, Prepared, Provenance, Viewport}
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// Board position (scene px) and the box the frame backdrop covers.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -81,8 +82,12 @@ pub struct Source {
 }
 
 pub struct Frame {
-    pub scene: PaintScene,
-    pub prepared: Prepared,
+    /// These two do not change. A thread that makes pictures of them ([`crate::Order`]) has them as well.
+    pub scene: Arc<PaintScene>,
+    pub prepared: Arc<Prepared>,
+    /// [`crate::take_pictures`] counts, and this is when the frame was last in view.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) seen: std::sync::atomic::AtomicU64,
     index: HashMap<String, usize>,
     spaces: Spaces,
     pub placement: Placement,
@@ -192,7 +197,9 @@ impl Frame {
         let copied = prepared.copied_images(&paint.nodes);
         Self {
             copied: copied.into_iter().map(Cow::into_owned).collect(),
-            prepared,
+            prepared: Arc::new(prepared),
+            #[cfg(not(target_arch = "wasm32"))]
+            seen: Default::default(),
             placement: Placement {
                 id: summary.frame_id.clone(),
                 width: summary.width,
@@ -201,7 +208,7 @@ impl Frame {
             },
             revision: summary.revision,
             summary,
-            scene: paint,
+            scene: Arc::new(paint),
             index,
             spaces,
             digest,
