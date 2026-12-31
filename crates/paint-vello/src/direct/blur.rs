@@ -10,7 +10,7 @@ use super::sweep::{each_stack, GaveUp, Work};
 use super::{edge, Band};
 use crate::shadow;
 use crate::{color, geometry, stroke};
-use fagent_layout::{SceneNode, Shadow};
+use fagent_layout::{Effect, SceneNode, Shadow};
 use std::cell::RefCell;
 use std::ops::ControlFlow;
 use vello_common::kurbo::{Rect, Vec2};
@@ -27,15 +27,15 @@ const WIDE: f64 = 12.0;
 /// A blur of a smaller deviation, device px, is a line.
 const THIN: f64 = 3.0;
 
-/// How far a computed shadow may be off, in 255ths, where it is black on white or the other way round. One that
+/// How far a computed shadow of `n` may be off, in 255ths, where it is black on white or the other way round. One that
 /// is no line may be off by as much as anything else. Designs have half of that contrast at most: what
-/// shows of a line is off by 20 at the most, and by 40 inside of its box, where it is part of an outline and
-/// as light as what is around it.
-fn allowed(s: &Shadow, scale: f64) -> f64 {
-    match (shadow::std_dev(s) * scale < THIN, s.inset) {
-        (false, _) => edge::MOST,
-        (true, false) => 40.0,
-        (true, true) => 80.0,
+/// shows of a line is off by 20 at the most, and by 40 inside of a pane of glass, whose outline it is part of.
+fn allowed(n: &SceneNode, s: &Shadow, scale: f64) -> f64 {
+    let is_glass = matches!(n.backdrop(), Some(Effect::Glass(_)));
+    match shadow::std_dev(s) * scale < THIN {
+        false => edge::MOST,
+        true if s.inset && is_glass => 80.0,
+        true => 40.0,
     }
 }
 
@@ -203,7 +203,7 @@ pub(super) fn choose(
             .filter_map(|(s, color)| {
                 let off = off(n, s, color?, band.scale)?;
                 let settled = is_settled(n, s, color?, band.scale);
-                let share = (off + STEP) / allowed(s, band.scale);
+                let share = (off + STEP) / allowed(n, s, band.scale);
                 Some((s, if settled { 0.0 } else { share }))
             })
             .collect();

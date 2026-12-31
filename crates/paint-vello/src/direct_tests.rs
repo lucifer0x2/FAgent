@@ -255,7 +255,10 @@ fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
     let faint = json!({"y": 1, "blur": 0.3, "color": "#000000cc"});
     let ring = json!({"spread": 1, "color": "#ffffff80"});
     // The clip cuts outer ones in one layer when one of them has a filter. Only the wide one reaches it.
-    for (name, narrow, cut) in [("inside", vec![line], 0), ("outside", vec![ring, faint], 1)] {
+    for (name, narrow, cut, from) in [
+        ("inside", vec![line], 0, 4.0),
+        ("outside", vec![ring, faint], 1, 2.0),
+    ] {
         for scale in [0.75, 1.0, 1.9, 3.0, 5.0, 9.0] {
             let look = |shadows: Vec<Value>| {
                 let clip = json!({"fill": "#8fe3e0", "clip": true});
@@ -274,7 +277,7 @@ fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
                 both.direct.layers
             );
             // Until they are blurred at all: a blur, and the cut under or around the box.
-            let filtered = scale < 2.0;
+            let filtered = scale < from;
             let layers = if filtered { (2, 2 + cut) } else { (0, 0) };
             assert_eq!((alone, both.direct.layers), layers, "{name} at {scale}");
             assert!(
@@ -309,15 +312,21 @@ fn a_shadow_below_what_blends_is_computed_unless_the_mode_is_steep() {
         "plus-lighter",
     ];
     let ground = json!({"fill": "#6b7fa8", "clip": true, "radius": 20});
-    let glass = |shadows: Value| {
-        json!({"fill": "#ffffff30", "radius": 16, "shadow": shadows,
+    let look = |shadows: Value, effects: Value| {
+        json!({"fill": "#ffffff30", "radius": 16, "shadow": shadows, "effects": effects,
             "extraFills": [{"type": "solid", "color": "#ffffff18"}]})
     };
+    // The lines are the outline of a pane, or of a box. Of that they have to be nearer to what a filter draws.
+    let glass = json!([{"type": "glass", "radius": 4}]);
     let shadows = json!([{"y": 1, "blur": 2, "color": "#0b1a2e2e"},
         {"y": 8, "blur": 22, "color": "#0b1a2e29"},
         {"x": 1, "y": 1, "blur": 1, "color": "#ffffffb8", "inset": true},
         {"x": -1, "y": -1, "blur": 1, "color": "#ffffff70", "inset": true}]);
-    for mode in gentle.into_iter().chain(steep) {
+    let modes = gentle.into_iter().chain(steep);
+    let modes = modes.flat_map(|mode| [(mode, &glass), (mode, &Value::Null)]);
+    for (mode, effects) in modes {
+        let is_glass = !effects.is_null();
+        let effects = if is_glass { effects.clone() } else { json!([]) };
         for scale in [0.5, 0.75, 1.0, 2.0] {
             let over = json!({"fill": "#ffffff00", "extraFills":
                 [{"type": "solid", "color": "#e8a15ec0", "blendMode": mode}]});
@@ -334,15 +343,17 @@ fn a_shadow_below_what_blends_is_computed_unless_the_mode_is_steep() {
                     Some("root"),
                     "frame",
                     [20.0, 20.0, 90.0, 60.0],
-                    glass(shadows.clone()),
+                    look(shadows.clone(), effects.clone()),
                 ),
                 node("b", Some("root"), "frame", [70.0, 40.0, 80.0, 60.0], over),
             ];
             let pair = worst(&nodes, scale, &mut Resources::new());
             let far = (0..256).rev().find(|&i| pair.apart[i] > 0).unwrap();
             let (before, after) = (pair.layered.layers, pair.direct.layers);
-            println!("{mode} at {scale}: {far} of 255, layers {before} -> {after}");
-            if steep.contains(&mode) {
+            println!(
+                "{mode} at {scale}, glass {is_glass}: {far} of 255, layers {before} -> {after}"
+            );
+            if steep.contains(&mode) || !is_glass && scale < 1.0 {
                 assert_eq!((far, after), (0, before), "{mode} at {scale}");
                 continue;
             }
