@@ -8,6 +8,7 @@ use crate::{
     instance::Instance,
     pace::Pace,
     paths, platform,
+    pointer::Pointer,
     render::{self, Gpu, Painter},
     scroll::{Latch, Trackpad},
     tray::Tray,
@@ -23,7 +24,7 @@ use winit::{
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState},
-    window::{Fullscreen, Window, WindowId},
+    window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
 mod recovery;
@@ -56,10 +57,13 @@ impl From<accesskit_winit::Event> for UserEvent {
     }
 }
 
+/// Called for every frame, with the state it shows and what egui was told for it, before it goes to
+/// the screen.
+pub type OnFrame = Box<dyn FnMut(&Core, &egui::Context)>;
+
 /// Follows the app from outside, to measure it.
 pub struct Watch {
-    /// Called for every frame, with the state it shows, before it goes to the screen.
-    pub frame: Box<dyn FnMut(&Core)>,
+    pub frame: OnFrame,
     /// Whether the window follows the screen's clock; without, it is drawn as on systems that
     /// have none.
     pub clock: bool,
@@ -134,6 +138,7 @@ pub struct App {
     /// The tray asked for a change that is on its way.
     asked: bool,
     modifiers: ModifiersState,
+    pointer: Pointer,
     latch: Latch,
     trackpad: Trackpad,
     revival: Revival,
@@ -195,6 +200,7 @@ pub fn run_watched(
         hidden: false,
         asked: false,
         modifiers: ModifiersState::default(),
+        pointer: Pointer::default(),
         latch: Latch::default(),
         trackpad: Trackpad::default(),
         revival: Revival::default(),
@@ -312,6 +318,27 @@ impl App {
 
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();
+    }
+
+    /// What the app is to know of an event: see [`Pointer`].
+    fn hear(&mut self, event: WindowEvent) -> Option<WindowEvent> {
+        let Some(win) = &self.window else {
+            return Some(event);
+        };
+        let is_in_front = |at| platform::is_in_front(&win.window, at);
+        self.pointer.hear(event, Instant::now(), is_in_front)
+    }
+
+    /// Finds a pointer that came to rest before the window was in front.
+    fn look(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        let Some(win) = self.window.as_ref().filter(|_| !self.hidden) else {
+            return;
+        };
+        let id = win.window.id();
+        let found = self.pointer.look(now, || platform::pointer(&win.window));
+        if let Some(event) = found {
+            self.window_event(event_loop, id, event);
+        }
     }
 
     fn request_redraw(&self) {
@@ -478,6 +505,10 @@ impl App {
         };
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
+        if self.pointer.is_away() {
+            // egui leaves the last one, which the system may show over a picture of the window.
+            win.window.set_cursor(CursorIcon::Default);
+        }
         let ppp = output.pixels_per_point;
         let screen = win
             .window
@@ -486,7 +517,7 @@ impl App {
                 monitor.size().into()
             });
         if let Some(watch) = &mut self.watch {
-            (watch.frame)(&self.core);
+            (watch.frame)(&self.core, &self.context);
         }
         let front = self.core.front();
         let drawn = gpu.draw(|| {
@@ -533,6 +564,7 @@ impl App {
                             modifiers: egui::Modifiers::NONE,
                         };
                         win.egui.egui_input_mut().events.push(release);
+                        self.pointer.let_go();
                     }
                 }
                 Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
@@ -706,6 +738,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(event) = self.hear(event) else {
+            return;
+        };
         match &event {
             WindowEvent::CloseRequested => return self.hide(),
             WindowEvent::RedrawRequested => return self.redraw(event_loop),
@@ -749,8 +784,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.repaint_at = None;
             self.request_redraw();
         }
+        self.look(event_loop, now);
         let due = self.window.as_ref().and_then(|win| win.pace.wake());
-        let wake = self.repaint_at.into_iter().chain(due).min();
+        let look = self.pointer.due();
+        let wake = self.repaint_at.into_iter().chain(due).chain(look).min();
         event_loop.set_control_flow(match wake.filter(|_| !self.hidden) {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

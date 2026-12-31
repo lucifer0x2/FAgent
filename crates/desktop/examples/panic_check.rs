@@ -156,7 +156,7 @@ fn run(dir: &Path, steps: impl FnOnce(&Script, &Mutex<Seen>) + Send + 'static) -
     let watch = Watch {
         frame: Box::new({
             let seen = seen.clone();
-            move |core| {
+            move |core, _| {
                 let mut seen = seen.lock().unwrap();
                 let tab = core.tabs.first();
                 *seen = Seen {

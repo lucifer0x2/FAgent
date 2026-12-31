@@ -10,7 +10,7 @@
 //! - `guard`, `opening`: a panic that stays in the tab it happened in, and a project that ended
 //!   the last run;
 //! - `render`, `ui`, `core`: drawing, the egui shell and the state behind it; `mark`: the FAgent mark;
-//! - `app`, `pace`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
+//! - `app`, `pace`, `pointer`, `scroll`, `tray`, `platform`, `instance`: the window and its life on the desktop.
 pub mod agents;
 pub mod app;
 pub mod backend;
@@ -32,6 +32,7 @@ pub mod opening;
 pub mod pace;
 pub mod paths;
 mod platform;
+mod pointer;
 pub mod recent;
 pub mod render;
 mod scroll;
