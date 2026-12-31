@@ -441,7 +441,7 @@ some of their room, and shown as they are until then. Images that the
 - **Strips on several threads**: Vello turns every path into sparse strips on the CPU, which is most
   of the work of a whole redraw. Five threads (`render/threads`; fewer on machines with less than
   six cores) do it together with the UI thread, through a fork of `vello_gpu`
-  ([vendor/README.md](../vendor/README.md)). While the UI thread walks the tree, commands go into
+  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). While the UI thread walks the tree, commands go into
   batches of about 50 µs of work. The threads and, once it is through, the UI thread take the batches
   and generate their strips; the UI thread joins them in recording order. The scene is the one a
   single thread would have made, strip by strip. A line of text is one command: whoever generates
@@ -452,7 +452,7 @@ some of their room, and shown as they are until then. Images that the
   macOS they have the priority of the UI thread, which waits for them.
 - **Boxes without strips.** A path becomes strips: rows of 4 px, each with at least three parts. The
   fork draws the straight part of a box with round corners as a rectangle, and a computed blur whose
-  area is one as a whole (`vendor/vello_gpu/src/boxes.rs`). A rectangle has one part, or five when
+  area is one as a whole (`vello_gpu/src/boxes.rs` there). A rectangle has one part, or five when
   its edges are not on whole pixels. Boxes with smoothed corners are strips as a whole. A 4K view of the bench's board with 60 screens has 32,000 strips
   instead of 105,000 at fit, 64,000 instead of 99,000 at 16 % and 28,000 instead of 52,000 at 50 %.
   Solid boxes keep their pixels, but for a rare one that is off by 1/255, and so do blurs. In a
@@ -463,7 +463,7 @@ some of their room, and shown as they are until then. Images that the
   at fit, and 4.9 instead of 5.4 at 16 % (M5, frames without a beat, 2026-12-28).
 - **Glyphs of fonts with cubic curves** (OpenType with CFF outlines) could vanish at some sizes, on
   boards and in exports: Vello dropped a whole path for one nearly straight curve in it. Vector
-  nodes are drawn as lines and never did. A copy of `vello_common` in `vendor/` has upstream's fix
+  nodes are drawn as lines and never did. Our copy of `vello_common` has upstream's fix
   until Vello 0.5.0 is used.
 - **Very full views** are drawn in halves as well. The shaders look a strip's coverage up by its
   column, as an `f32`: with more than 4 million columns before it (16 MiB) they may read the column
@@ -862,7 +862,7 @@ for a window, not for export (see above).
 | `egui`, `egui-winit` (`accesskit`, `clipboard`, `wayland`, `x11`), `egui-wgpu` | =0.37.0 | MIT OR Apache-2.0 | UI, winit input, wgpu painting |
 | `winit` | =0.30.13 | Apache-2.0 | Window and event loop |
 | `wgpu` (`metal`, `vulkan`, `dx12`, `wgsl`) | =30.0.2 | MIT OR Apache-2.0 | Shared device (already a workspace pin) |
-| `vello_gpu` (`wgpu`, `text`) | =0.4.0 | Apache-2.0 OR MIT | Already used by the browser engine; a fork since 2026-12-25 ([vendor/README.md](../vendor/README.md)) |
+| `vello_gpu` (`wgpu`, `text`) | =0.4.0 | Apache-2.0 OR MIT | Already used by the browser engine; a fork since 2026-12-25 ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)) |
 | `vello_cpu` | =0.4.0 | Apache-2.0 OR MIT | Parity reference (already used) |
 | `tray-icon` (+ `muda` 0.22.0) | =0.27.0 | MIT OR Apache-2.0 | Tray/menu-bar icon and menu |
 | `directories` | =6.0.0 | MIT OR Apache-2.0 | Config dir (pulls `option-ext`, MPL-2.0) |

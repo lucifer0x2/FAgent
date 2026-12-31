@@ -18,7 +18,7 @@ export async function identities(root, here) {
   }
   await walk(here);
   await walk(join(root, "crates/layout/src"));
-  for (const name of ["Cargo.toml", "Cargo.lock", "crates/paint-core/Cargo.toml", "crates/paint-vello/Cargo.toml", "crates/layout/Cargo.toml", "crates/text/Cargo.toml", "vendor/vello_common/Cargo.toml"])
+  for (const name of ["Cargo.toml", "Cargo.lock", "crates/paint-core/Cargo.toml", "crates/paint-vello/Cargo.toml", "crates/layout/Cargo.toml", "crates/text/Cargo.toml"])
     result[name] = hash(await readFile(join(root, name)));
   return Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b)));
 }

@@ -31,8 +31,8 @@ fagent-desktop ───────► egui + engine-wasm (native) → fagent-p
 | `crates/paint-vello` | scene-3 encoded for Vello: `vello_cpu` export and the viewer's `vello_gpu` path |
 | `crates/scene-wasm` | Snapshot → resolved scene in the browser |
 | `crates/engine-wasm` | Viewer engine Worker: scene-wasm compute + paint-vello + `vello_gpu`/`vello_cpu` |
-| `vendor/vello_gpu` | Fork of `vello_gpu` 0.4.0 that generates strips on several threads, for the desktop app, and draws boxes and computed blurs mostly without strips, in the web viewer as well ([vendor/README.md](../vendor/README.md)) |
-| `vendor/vello_common` | `vello_common` 0.4.0 with one fix, for everything that draws with Vello: exports, the web engine and the desktop app ([vendor/README.md](../vendor/README.md)) |
+| [`vello_gpu`](https://github.com/lucifer0x2/fagent-vello) | In a repository of its own, pinned by commit in `Cargo.toml`: a fork of 0.4.0 that generates strips on several threads, for the desktop app, and draws boxes and computed blurs mostly without strips, in the web viewer as well |
+| [`vello_common`, `vello_gpu_shaders`](https://github.com/lucifer0x2/fagent-vello) | Beside it: 0.4.0 with one fix, for everything that draws with Vello (exports, the web engine and the desktop app), and the shaders as published. Its README says which side a problem is on, and how to try a change here before it is pushed there |
 | `crates/desktop` (`fagent-desktop`) | Native viewer app: tabs, settings, tray, local or external data source ([DESKTOP.md](DESKTOP.md)) |
 
 The server's `vello` export and the viewer share `fagent-layout`, `fagent-text` and

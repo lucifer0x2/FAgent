@@ -14,7 +14,7 @@ export async function sourceHashes(root) {
       else if (/\.(rs|mjs|ts|toml)$/.test(entry.name)) result[relative(root, path)] = hash(await readFile(path));
     }
   }
-  for (const dir of ["crates/paint-core/src", "crates/paint-vello/src", "crates/text/src", "vendor/vello_common/src", "renderer", "spikes/native-paint-parity"]) {
+  for (const dir of ["crates/paint-core/src", "crates/paint-vello/src", "crates/text/src", "renderer", "spikes/native-paint-parity"]) {
     // Do not traverse outputs/dependencies. Only these source directories are visited.
     if (dir.endsWith("native-paint-parity")) {
       for (const entry of await readdir(join(root, dir))) if (/\.(mjs|md)$/.test(entry)) {
@@ -24,6 +24,8 @@ export async function sourceHashes(root) {
       for (const entry of await readdir(join(root, dir))) if (entry.endsWith(".ts")) result[`${dir}/${entry}`] = hash(await readFile(join(root, dir, entry)));
     } else await walk(join(root, dir));
   }
+  // They say which commit of the Vello crates everything is built with.
+  for (const name of ["Cargo.toml", "Cargo.lock"]) result[name] = hash(await readFile(join(root, name)));
   return result;
 }
 // The server's `vello` export (paint-vello + vello_cpu + shared paint-core), same adapter protocol.
