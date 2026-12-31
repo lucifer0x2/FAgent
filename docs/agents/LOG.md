@@ -105,3 +105,10 @@ Append-only. Rules for entries:
 - Decided by the user: PostgreSQL saves the time of commits now; the public viewer shows history too, deleted content included; the first comparison is a frame against its own past, without instance against component. [Task 62](../../tasks/62-desktop-dev-mode.md), phase 4.
 - Built and reviewed once: the board says distances, paddings and gaps, with a menu and a Dev Mode switch (`</>`, Shift + D; asked for by the user); the settings page connects Claude Code and Codex, and `get_selection` tells agents what is selected; PostgreSQL stores the time of commits. The review found 12 things, two of them important; all are fixed.
 - Open: the user has not tried it. Nothing was tried with a real mouse or trackpad, nor with a session of an agent that is logged in; `pan_bench -- --window` and `delay_check` were not run (off screen there is no difference to before). `postgres_statements` fails, also before this.
+
+### The Dock icon after closing to the tray (desktop) — 2026-12-31
+
+- Reported by the user: sometimes the app has no icon in the Dock after it was closed to the tray and opened again. Rare, and not easy to repeat.
+- Found: the Dock keeps the old tile for about 550 ms after the app hides. A picture given in that time goes to the old tile and away with it, so a program without a bundle showed the system's "exec" icon until it was hidden again. In 20 rounds of hiding and showing that happened 12 times before and not once now; `dock_check` repeats it at ten delays.
+- Built: the picture is given again when the old tile is gone; how: [`docs/DESKTOP.md`](../DESKTOP.md). It has 256 pixels instead of 1024, which takes 5 ms instead of 60 to 90.
+- Open: whether this is what the user saw. The packaged app has an icon of its own in its bundle and did not lose it in any try.
