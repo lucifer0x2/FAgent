@@ -322,6 +322,26 @@ fn nobody_waits_for_the_thread_to_end() {
     }
 }
 
+/// Those of a project that is closed must not stay.
+#[test]
+fn fonts_and_images_are_let_go_of_after_a_while() {
+    let Some(gpu) = gpu() else { return };
+    let mut tab = tab(TITLE);
+    let mut woken = Woken::open(&gpu);
+    woken.settle(&mut tab);
+    let until = Instant::now() + Duration::from_secs(20);
+    while woken.pictures().shared.queue().sources.is_some() {
+        assert!(Instant::now() < until, "it keeps them");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // It asks for them again.
+    fixture::receive(&mut tab, 2, page("Other words behind it all"));
+    fixture::load(&mut tab);
+    assert_eq!(woken.settle(&mut tab), PICTURES);
+    let mut alone = self::tab("Other words behind it all");
+    assert_same(&woken.window.pixels(), &first_look(&gpu, &mut alone));
+}
+
 #[test]
 fn a_picture_that_panics_is_left_out_and_the_others_are_made() {
     let Some(gpu) = gpu() else { return };

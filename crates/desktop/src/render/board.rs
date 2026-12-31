@@ -210,9 +210,12 @@ impl BoardPainter {
             height: device.height + 2.0 * around,
             ..device
         };
+        /// Without a window each turn has what the one before ordered, and one is enough for that.
+        const TURNS: usize = 8;
         let mut shown = Vec::new();
+        let mut left = false;
         let is_woken = self.pictures.wakes();
-        loop {
+        for _ in 0..TURNS {
             let bytes = if is_woken { PICTURES } else { usize::MAX };
             let making =
                 (self.vello).take_pictures(&gpu.device, &gpu.queue, &mut tab.model, &view, bytes);
@@ -221,15 +224,17 @@ impl BoardPainter {
             }
             self.draws.pictures += making.shown.len();
             shown.extend(making.shown);
+            left = making.left;
             let ahead = is_woken && self.pictures.is_idle();
             let orders = order_pictures(&mut tab.model, &view, ahead);
             let is_done = orders.is_empty();
             self.pictures.order(orders, || tab.model.paint.sources());
             if is_woken || is_done {
-                return (shown, making.left);
+                break;
             }
             self.pictures.rest();
         }
+        (shown, left)
     }
 
     /// Draws `patch` of the board as `first` sees it, over what the texture has `at` that point;

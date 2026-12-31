@@ -13,6 +13,7 @@ use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
+    time::Duration,
 };
 
 /// Called from the other thread when a frame would show more.
@@ -46,32 +47,61 @@ struct Queue {
     is_closed: bool,
 }
 
+enum Next {
+    Make(Order, Option<Arc<Sources>>, Option<Wake>),
+    /// Nothing for now. The fonts and images may be those of a project that is closed.
+    Rest,
+    End,
+}
+
+/// The fonts and images of the last orders are kept for so long.
+const WHILE: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 20_000 });
+
 impl Shared {
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The next one, once there is one; `None` at the end.
-    fn next(&self) -> Option<(Order, Option<Arc<Sources>>, Option<Wake>)> {
+    /// What to do next, once there is something, or after a [`WHILE`].
+    fn next(&self) -> Next {
         let mut queue = self.queue();
         loop {
             if queue.is_closed {
-                return None;
+                return Next::End;
             }
             if let Some(order) = queue.orders.pop_front() {
                 queue.is_busy = true;
-                return Some((order, queue.sources.clone(), queue.wake.clone()));
+                let sources = queue.sources.clone();
+                return Next::Make(order, sources, queue.wake.clone());
             }
             queue.is_busy = false;
             self.rests.notify_all();
-            queue = (self.asked.wait(queue)).unwrap_or_else(PoisonError::into_inner);
+            if queue.sources.is_none() {
+                queue = (self.asked.wait(queue)).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            let waited = self.asked.wait_timeout(queue, WHILE);
+            let (woken, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+            queue = woken;
+            if waited.timed_out() && queue.orders.is_empty() && !queue.is_closed {
+                queue.sources = None;
+                return Next::Rest;
+            }
         }
     }
 
     fn work(&self) {
         let mut resources = Resources::default();
         let mut adopted: Option<Arc<Sources>> = None;
-        while let Some((order, sources, wake)) = self.next() {
+        loop {
+            let (order, sources, wake) = match self.next() {
+                Next::Make(order, sources, wake) => (order, sources, wake),
+                Next::Rest => {
+                    (resources, adopted) = (Resources::default(), None);
+                    continue;
+                }
+                Next::End => return,
+            };
             if !order.begin() {
                 continue;
             }

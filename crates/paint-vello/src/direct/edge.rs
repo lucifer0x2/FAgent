@@ -187,7 +187,7 @@ fn stacked(parts: &mut [Here], pixel: f64, work: &mut Work) -> Result<Option<f64
 
 /// The error of `parts` that all reach one pixel, and what blending has in it.
 fn blend(parts: &[Here]) -> (f64, f64) {
-    // Blurs are never further off than that in one place.
+    // How far off a blur may be is not for the clip to decide.
     let blurs = parts.iter().map(|part| part.blur).sum::<f64>();
     let own = blurs.min(blur::MOST) + parts.iter().map(|part| part.error).sum::<f64>();
     let visible = parts.iter().filter(|part| part.alpha > 0.0);

@@ -16,8 +16,8 @@ use std::ops::ControlFlow;
 use vello_common::kurbo::{Rect, Vec2};
 use vello_common::peniko::Color;
 
-/// Up to how much, in 255ths, shadows that are not thin may be off, for an edge that a clip cuts. The rest of
-/// what a pixel may be off there is for the clip.
+/// What all computed shadows of a pixel count for at most, in 255ths, where it is found out what a clip may cut without
+/// a layer. The rest of what the pixel may be off there is for the clip.
 pub(super) const MOST: f64 = 4.0;
 
 /// A blur of this deviation, device px, is computed whatever lies around it: it is nearer to a Gaussian
