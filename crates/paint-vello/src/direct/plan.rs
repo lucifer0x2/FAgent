@@ -4,7 +4,7 @@ use super::edge::{self, Edge};
 use super::exact::exact;
 use super::part::{is_empty, Part};
 use super::sweep::{GaveUp, Work};
-use super::{blur, glyphs, ink, room, Band};
+use super::{blur, glyphs, ink, room, Band, Computed};
 use crate::blend::Own;
 use crate::cull::Shape;
 use crate::encode::is_one;
@@ -30,8 +30,8 @@ const MAX_DEPTH: usize = 128;
 pub(crate) struct Plan {
     /// Clipping nodes that keep their layer.
     layers: Vec<bool>,
-    /// Nodes whose shadows are computed.
-    computed: Vec<bool>,
+    /// By node, which of its shadows are computed.
+    computed: Vec<Computed>,
     /// Texts and vectors that a clip cuts in a layer of their own.
     apart: Vec<bool>,
     /// [`exact`].
@@ -58,7 +58,7 @@ impl Plan {
         );
         let mut layers = vec![false; nodes.len()];
         for i in (0..nodes.len()).filter(|&i| is_exact(i)) {
-            (computed[i], layers[i]) = (false, true);
+            (computed[i], layers[i]) = (Computed::None, true);
         }
         let whole = (!prepared.turns.is_empty())
             .then(|| prepared.missing.labels(nodes, prepared, resources))
@@ -91,7 +91,7 @@ impl Plan {
         self.layers[i]
     }
 
-    pub fn computes_shadows(&self, i: usize) -> bool {
+    pub fn computed(&self, i: usize) -> Computed {
         self.computed[i]
     }
 
@@ -106,7 +106,7 @@ impl Plan {
 
     pub fn heap_bytes(&self) -> usize {
         self.layers.capacity()
-            + self.computed.capacity()
+            + self.computed.capacity() * std::mem::size_of::<Computed>()
             + self.apart.capacity()
             + self.exact.capacity()
     }
@@ -118,7 +118,7 @@ struct Walk<'a> {
     resources: &'a mut Resources,
     band: Band,
     /// [`blur::choose`].
-    computed: &'a [bool],
+    computed: &'a [Computed],
     /// In scene px.
     pixel: f64,
     /// The clips that the walk is in.
@@ -475,24 +475,31 @@ impl Walk<'_> {
     fn shadows(&self, i: usize, inset: bool, alpha: f64, parts: &mut Vec<Part>) {
         let n = &self.nodes[i];
         let lookup = self.prepared.cached(i, n);
-        let shadows = n.shadow.iter().zip(lookup.get().shadows);
-        let own: Vec<Part> = shadows
+        let colors = lookup.get().shadows;
+        let (computed, scale) = (self.computed[i], self.band.scale);
+        let own: Vec<Part> = (n.shadow.iter().zip(colors))
             .filter(|(s, _)| s.inset == inset)
             .filter_map(|(s, color)| {
                 let color = (*color)?;
                 let strength = alpha * f64::from(color::alpha(color));
+                // The filter is what it is compared with.
+                let most = match computed.has(n, s, color, scale) {
+                    true => blur::most(n, s, color, self.band),
+                    false => 0.0,
+                };
                 (strength > 0.0).then(|| Part {
-                    blur: alpha * blur::most(n, s, color, self.band),
+                    blur: alpha * most,
                     ..shadow::part(n, s, strength)
                 })
             })
             .collect();
-        if self.computed[i] {
+        if !computed.needs_filter(n, colors, inset, (self.band.widest, scale)) {
             parts.extend(own);
             return;
         }
-        // Those of a filter are cut as one, in a layer.
+        // When one has a filter they are cut as one, in a layer.
         parts.extend(whole(&own, 1.0).map(|all| Part {
+            blur: own.iter().map(|part| part.blur).sum(),
             steps: own.iter().map(|part| part.steps).sum::<f64>() + 0.5,
             ..all
         }));

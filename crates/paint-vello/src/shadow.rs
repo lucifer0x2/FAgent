@@ -7,7 +7,7 @@ pub(crate) mod cast;
 mod rows;
 
 use crate::color;
-use crate::direct::Part;
+use crate::direct::{Computed, Part};
 use crate::geometry::{self, Corners};
 use crate::painter::Painter;
 use crate::prepared::Cached;
@@ -36,20 +36,21 @@ pub(crate) fn paint<P: Painter>(
     let (padding, padding_r) = edges.map_or((bounds, radius), |e| (e.inner, e.inner_r));
     let shadows = n.shadow.iter().zip(cached.shadows).enumerate().rev();
     let mut layers = 0;
-    for (k, (s, c)) in shadows.filter(|(_, (s, _))| s.inset == inset) {
+    for (k, (s, own)) in shadows.filter(|(_, (s, _))| s.inset == inset) {
         if how.only.is_some_and(|only| only != k) {
             continue;
         }
-        let Some(c) = color::solid_color(*c, alpha) else {
+        let Some(c) = color::solid_color(*own, alpha) else {
             continue;
         };
         p.set_paint(c.into());
+        let found = own.is_some_and(|own| how.computed.has(n, s, own, how.widest.1));
         layers += if inset {
-            inner(p, s, padding, padding_r, how)
+            inner(p, (s, found), padding, padding_r, how)
         } else {
             // What is behind a bar or a pane is painted over what its shadow has there.
             let cut = !s.show_behind || n.backdrop().is_some();
-            outer(p, (cached, cut), s, bounds, radius, how)
+            outer(p, (cached, cut), (s, found), bounds, radius, how)
         };
     }
     layers
@@ -61,9 +62,9 @@ pub(crate) struct How {
     pub shadows: Shadows,
     /// [`crate::EncodeOptions::direct`]: no layers but those of the filter.
     pub direct: bool,
-    /// [`crate::direct`] found that these can be computed.
-    pub computed: bool,
-    /// [`crate::EncodeOptions::widest_blur`], and the scale it is compared at.
+    /// Which of them [`crate::direct`] found can be computed.
+    pub computed: Computed,
+    /// [`crate::EncodeOptions::widest_blur`], and the scale it is compared at, that of the plan.
     pub widest: (f64, f64),
     /// Outer shadows end at this rect, in scene px.
     pub within: Option<Rect>,
@@ -74,12 +75,13 @@ pub(crate) struct How {
 }
 
 impl How {
-    /// Whether Vello computes the blur of `s`, a box with corners `r`, without a filter.
-    fn computes(self, r: Corners, s: &Shadow) -> bool {
+    /// Whether Vello computes the blur of `s`, a box with corners `r`, without a filter; `found` when
+    /// it is one of [`How::computed`].
+    fn computes(self, r: Corners, (s, found): (&Shadow, bool)) -> bool {
         let (widest, scale) = self.widest;
         let analytic = self.shadows == Shadows::Analytic && is_circular(r) && is_as_round(r, scale);
         // What was found holds, also when a spread makes more of radii that were as good as the same.
-        std_dev(s) > 0.0 && (analytic || self.computed || is_too_wide(s, scale, widest))
+        std_dev(s) > 0.0 && (analytic || found || is_too_wide(s, scale, widest))
     }
 }
 
@@ -167,7 +169,7 @@ pub(crate) fn blur(sigma: f64) -> Filter {
 fn outer<P: Painter>(
     p: &mut P,
     (cached, cut): (Cached<'_>, bool),
-    s: &Shadow,
+    (s, found): (&Shadow, bool),
     bounds: Rect,
     radius: Corners,
     how: How,
@@ -188,7 +190,7 @@ fn outer<P: Painter>(
     // CSS never paints an outer shadow under its own box, unless it is to show there. Skipping the
     // cut is invisible when the box fill is opaque, and saves a layer.
     let cut = cut && !cached.fills().any(|fill| fill.is_opaque());
-    let computed = how.computes(r, s);
+    let computed = how.computes(r, (s, found));
     let direct = how.direct && (sigma <= 0.0 || computed);
     if cut {
         let mut keep = reach.union(bounds).inflate(1.0, 1.0).to_path(0.1);
@@ -230,7 +232,13 @@ fn outer<P: Painter>(
     layers
 }
 
-fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Corners, how: How) -> usize {
+fn inner<P: Painter>(
+    p: &mut P,
+    (s, found): (&Shadow, bool),
+    padding: Rect,
+    padding_r: Corners,
+    how: How,
+) -> usize {
     if padding.width() <= 0.0 || padding.height() <= 0.0 {
         return 0;
     }
@@ -251,7 +259,7 @@ fn inner<P: Painter>(p: &mut P, s: &Shadow, padding: Rect, padding_r: Corners, h
     let r = padding_r.with_radii(padding_r.radii().map(|c| c.map(smaller)));
     let r = geometry::reduced(source, r);
     let sigma = std_dev(s);
-    if how.computes(r, s) {
+    if how.computes(r, (s, found)) {
         paint_blur(p, &box_path, (source, r), s, true);
         return 0;
     }

@@ -155,7 +155,7 @@ impl Encoder<'_> {
         inset: bool,
     ) {
         let n = &self.nodes[i];
-        let layered = self.has_filter(i);
+        let layered = self.has_filter(i, c, inset);
         for (k, s) in n.shadow.iter().enumerate().rev() {
             if s.inset != inset {
                 continue;

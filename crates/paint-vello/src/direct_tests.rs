@@ -237,6 +237,68 @@ fn wide_shadows_are_computed_whatever_is_around_them() {
     }
 }
 
+/// A soft shadow as wide as those under glass, and a line of light inside that is as narrow as a pixel.
+fn glass() -> [Value; 2] {
+    [
+        json!({"y": 8, "blur": 40, "color": "#1d243340"}),
+        json!({"blur": 1, "color": "#ffffffcc", "inset": true}),
+    ]
+}
+
+/// The narrow ones of a node keep their filter, and the wide one needs none for that.
+#[test]
+fn a_wide_shadow_needs_no_filter_beside_a_narrow_one() {
+    let [wide, line] = glass();
+    let faint = json!({"y": 1, "blur": 2, "color": "#0000004d"});
+    let ring = json!({"spread": 1, "color": "#ffffff80"});
+    // The clip cuts outer ones in one layer when one of them has a filter. Only the wide one reaches it.
+    for (name, narrow, cut) in [("inside", vec![line], 0), ("outside", vec![ring, faint], 1)] {
+        for scale in [0.75, 1.0, 1.9, 3.0, 5.0, 9.0] {
+            let look = |shadows: Vec<Value>| {
+                let clip = json!({"fill": "#8fe3e0", "clip": true});
+                let look = json!({"fill": "#ffffff66", "radius": 20, "shadow": shadows});
+                let nodes = [
+                    node("clip", None, "frame", [0.0, 0.0, 80.0, 60.0], clip),
+                    node("a", Some("clip"), "frame", [10.0, 6.0, 60.0, 44.0], look),
+                ];
+                worst(&nodes, scale, &mut Resources::new())
+            };
+            let alone = look(narrow.clone()).direct.layers;
+            let both = look([vec![wide.clone()], narrow.clone()].concat());
+            let far = (0..256).rev().find(|&i| both.apart[i] > 0).unwrap();
+            println!(
+                "{name} at {scale}: {} layers, {far} of 255",
+                both.direct.layers
+            );
+            // Until they are some pixels wide: a blur, and the cut under or around the box.
+            let filtered = scale < if name == "inside" { 8.0 } else { 2.0 };
+            let layers = if filtered { (2, 2 + cut) } else { (0, 0) };
+            assert_eq!((alone, both.direct.layers), layers, "{name} at {scale}");
+            assert!(far <= 5, "{name} at {scale}: {far}");
+        }
+    }
+}
+
+/// Nor does it need one where the narrow ones of its node are too much only together with those of
+/// another.
+#[test]
+fn a_wide_shadow_needs_no_filter_beside_those_of_neighbors() {
+    let [wide, _] = glass();
+    let faint = json!({"y": 1, "blur": 2, "color": "#00000024"});
+    let row = |count: usize| {
+        let look = json!({"fill": "#ffffff66", "radius": 8, "shadow": [wide, faint]});
+        let place = |i: usize| [30.0 + 41.0 * i as f32, 30.0, 40.0, 40.0];
+        let one = |i: usize| node(&format!("n{i}"), None, "frame", place(i), look.clone());
+        let nodes: Vec<Value> = (0..count).map(one).collect();
+        worst(&nodes, 1.0, &mut Resources::new())
+    };
+    assert_eq!(row(1).direct.layers, 0);
+    let two = row(2);
+    // The narrow one of each: its blur, and the cut under its box.
+    assert_eq!((two.layered.layers, two.direct.layers), (8, 4));
+    assert_alike("neighbors", &two);
+}
+
 fn look_at_one(look: Value) -> Pair {
     let bounds = [40.0, 40.0, 100.0, 60.0];
     self::look(vec![node("a", None, "rectangle", bounds, look)])
